@@ -52,7 +52,7 @@ import {
   pathSegmentsOf,
   queryValuesOf,
   requestStringLeaves,
-  requestTargetsOf,
+  requestTargetsReading,
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
@@ -342,7 +342,10 @@ export function inferFirstSightBindings(
   const ledger = priorLedgerOf(view, others, probeWitness)
   if (ledger.kind === 'unplaceable') return { status: 'none', reason: 'unordered_exchange' }
   const witnesses = ledger.witnesses
-  const values = [...new Set(requestTargetsOf(probe))].filter(v => v.length > 0)
+  // A clipped probe body may name a second candidate: no value is provably the only one.
+  const sent = requestTargetsReading(probe)
+  if (sent.kind === 'clipped') return { status: 'none', reason: 'unreadable_plane' }
+  const values = [...new Set(sent.targets)].filter(v => v.length > 0)
   const bound = new Map<string, Extract<CandidateSight, { kind: 'owner_minted' }>>()
   let ambiguity: FirstSightAmbiguity | null = null
   let gap: FirstSightGap | null = null

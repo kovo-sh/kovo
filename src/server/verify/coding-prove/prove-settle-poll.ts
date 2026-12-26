@@ -20,6 +20,7 @@
  */
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
+import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   OOB_CUSTODY_GRACE_MAX_MS,
@@ -107,16 +108,25 @@ function canonicalJson(value: unknown): string {
   )
 }
 
-/** Body normalization: a JSON body compares structurally (key order ignored); any other body compares as text. */
-function normalizedBody(body: string): string {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    // Not JSON: the raw text IS the normalized form (no structure to canonicalize).
-    return `text:${body}`
+declare const settleBody: unique symbol
+/** A body in its one comparable form: two reads share it only when no wire value differs. */
+type NormalizedSettleBody = string & { readonly [settleBody]: true }
+
+/**
+ * Body normalization: a JSON body compares structurally (key order ignored) with every leaf as spelled on the wire, so
+ * ids past 2^53 stay distinct. A body with a repeated key, or that is not one JSON document, compares as text.
+ */
+function normalizedBody(body: string): NormalizedSettleBody {
+  const wire = parseWireJsonText(body)
+  switch (wire.kind) {
+    case 'unique':
+      return `json:${canonicalJson(spelledJsonReading(wire))}` as NormalizedSettleBody
+    case 'duplicate_key':
+    case 'invalid_or_truncated':
+      return `text:${body}` as NormalizedSettleBody
+    default:
+      return assertNever(wire, 'WireJson')
   }
-  return `json:${canonicalJson(parsed)}`
 }
 
 /** Oracle-blind digest of one read: sha256 over status + normalized body. */

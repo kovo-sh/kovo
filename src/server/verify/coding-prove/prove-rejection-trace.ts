@@ -87,7 +87,7 @@ function jsonLeavesOf(root: object): string {
     }
     return false
   })
-  return `{${leaves.join(', ')}${walk.exhausted ? ', …walk_exhausted' : ''}}`
+  return `{${leaves.join(', ')}${walk.kind === 'clipped' ? `, …walk_clipped:${walk.by}` : ''}}`
 }
 
 /** Collapsed response text; markup media drops tags first ({@link markupTextOf}). */

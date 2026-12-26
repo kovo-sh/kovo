@@ -123,6 +123,30 @@ test('digest is oracle-blind but status- and value-sensitive', () => {
   assert.notEqual(d(200, 'ok'), d(200, '"ok"'))
 })
 
+test('digest keeps what JSON.parse folds: ids past 2^53 and repeated keys never fake convergence', async () => {
+  const d = (body: string) => settleReadDigest({ status: 200, body })
+  assert.notEqual(d('{"cursor":9007199254740992}'), d('{"cursor":9007199254740993}'))
+  assert.notEqual(d('{"s":"queued","s":"done"}'), d('{"s":"done"}'))
+  assert.notEqual(d('{"id":1}'), d('{"id":"1"}'))
+  const poll = (bodies: readonly string[]) =>
+    runSettlePoll({
+      read: scriptedReads(bodies),
+      project: identity,
+      until: CONVERGE,
+      budgetMs: PROVE_SETTLE_POLL_INTERVAL_MS * 3,
+      signal: new AbortController().signal,
+      timer: fakeTimer(),
+      readsOriginQuiesceWindow: true,
+      releaseLease: () => {},
+      onCounter: undefined,
+    })
+  const moving = await poll(['{"c":9007199254740992}', '{"c":9007199254740993}', '{"c":1}', '{"c":2}'])
+  assert.equal(moving.outcome, 'budget_exhausted')
+  const settled = await poll(['{"c":9007199254740993,"d":1}', '{"d":1,"c":9007199254740993}'])
+  assert.equal(settled.outcome, 'converged')
+  assert.equal(settled.reads.length, 2)
+})
+
 test('budget: default window = OOB custody grace, clamped to the max grace and the round remaining time', () => {
   assert.equal(
     settleBudgetMs(undefined, 10 * OOB_CUSTODY_GRACE_MAX_MS),

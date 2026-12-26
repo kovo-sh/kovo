@@ -53,7 +53,7 @@ import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from '../p
 import { rbacTwinProbeArms } from '../prove-rbac-twin-arms.ts'
 import { custodiedCreatedLocation } from '../prove-redirect-create.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import { isHttp2xx, isTenantAttributedActor, requestTargetsOf } from '../prove-request-targets.ts'
+import { isHttp2xx, isTenantAttributedActor, requestTargetsReading } from '../prove-request-targets.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { hopSettlementIntentOf } from '../prove-universal-intent.ts'
 import {
@@ -358,12 +358,14 @@ function servesValue(
   return leaves.some(l => l.kind !== 'boolean' && values.has(l.value)) ? 'served' : 'absent'
 }
 
-/** The non-empty values the probe addresses (path segments, query values) that `create` did not send itself. */
+/** The non-empty values the probe addresses (path segments, query values) that `create` did not send itself (none when its body was clipped). */
 function addressedBeyond(
   hop: PreProbeHop,
   create: RoundState['exchanges'][number],
 ): ReadonlySet<string> {
-  const sent = new Set(requestTargetsOf(create))
+  const reading = requestTargetsReading(create)
+  if (reading.kind === 'clipped') return new Set()
+  const sent = new Set(reading.targets)
   const segments = requestPathSegments(hop.resolvedUrl.pathname) ?? []
   const query = queryPairsOf(hop.resolvedUrl).map(([, v]) => v)
   return new Set([...segments, ...query].filter(v => v !== '' && !sent.has(v)))

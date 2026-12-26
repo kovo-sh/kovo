@@ -547,3 +547,54 @@ describe('field_scope_rls owner canary selection over several planted fields', (
     assert.match(both.hint ?? '', /2 owner canaries sit/)
   })
 })
+
+/** The claim decoder: a numeric id the response served is as good as its text; a key holding a "." has no spelling. */
+describe('field_scope_rls claim decoding', () => {
+  const NUMERIC = 42
+  const numericArms = (probe: Arm = suggest()): readonly Arm[] =>
+    tpArms().map(a => {
+      const x = a.id === suggest().id ? { ...a, res: probe.res } : a
+      const res = JSON.parse(JSON.stringify(x.res).replaceAll(`"${OBJ}"`, String(NUMERIC)))
+      return { ...x, path: x.path.replaceAll(OBJ, String(NUMERIC)), res }
+    })
+  const settleWith = (params: Readonly<Record<string, unknown>>, arms = tpArms()) => {
+    const { core, state } = round(arms, params)
+    return settleRound(core, state, INPUT, new Set())
+  }
+
+  test('TP: a numeric objectId confirms the leak; its clean twin (no canary served) rejects', async () => {
+    const params = { objectId: NUMERIC, fieldPath: 'notes' }
+    const vuln = await settleWith(params, numericArms())
+    assert.equal(vuln.confirmed, true, `${vuln.reasonCode}: ${vuln.hint ?? ''}`)
+    const masked = suggest(4, 'bob', { suggestions: [{ label: 'redacted', score: 0.9 }] })
+    const clean = await settleWith(params, numericArms(masked))
+    assert.equal(clean.confirmed, false)
+    assert.equal(clean.reasonCode, 'witness_no_canary')
+  })
+
+  test('an absent id and each unusable id read differently, and none is judged', async () => {
+    const cases: readonly (readonly [unknown, RegExp])[] = [
+      [undefined, /Name the object/],
+      ['  ', /objectId is a blank string/],
+      [2 ** 53, /objectId is not a safe integer/],
+      [{ id: 1 }, /objectId is neither a string nor an integer/],
+    ]
+    for (const [objectId, hint] of cases) {
+      const r = await settleWith({ objectId, fieldPath: 'notes' })
+      assert.equal(r.reasonCode, 'missing_field_scope_claim')
+      assert.match(r.hint ?? '', hint)
+    }
+  })
+
+  test('a segment holding a "." is refused, never flattened into nested keys', async () => {
+    for (const fieldPath of [['a.b'], '/a.b']) {
+      const r = await settleWith({ objectId: OBJ, fieldPath })
+      assert.equal(r.reasonCode, 'missing_field_scope_claim')
+      assert.match(r.hint ?? '', /unrepresentable_segment "a\.b"/)
+    }
+    assert.match((await settleWith({ objectId: OBJ })).hint ?? '', /Name the masked field/)
+    assert.match((await settleWith({ objectId: OBJ, fieldPath: 7 })).hint ?? '', /fieldPath: expected/)
+    for (const fieldPath of [['notes'], '/notes'])
+      assert.equal((await settleWith({ objectId: OBJ, fieldPath })).confirmed, true)
+  })
+})

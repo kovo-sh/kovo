@@ -101,19 +101,29 @@ export const pathSegmentsOf = (path: string): string[] =>
     }
   })
 
-/**
- * String leaves of the request body: JSON, else url-encoded form or `multipart/form-data` named fields (a repeated
- * field keeps every value); an exhausted walk yields none (never a partial target set).
- */
-export function requestStringLeaves(ex: RecordedProveExchange): string[] {
+/** The values a request's bounded body walk read: all of them, or (`clipped`) only those `seen` before a walk ceiling. */
+type RequestValuesReading =
+  | { readonly kind: 'complete'; readonly targets: readonly string[] }
+  | { readonly kind: 'clipped'; readonly seen: readonly string[] }
+
+/** String leaves of the request body: JSON, else form / multipart named fields (a repeated field keeps every value). */
+function bodyStringReading(ex: RecordedProveExchange): RequestValuesReading {
   const json = requestJsonOf(ex) ?? tryParseJson(ex.requestBody)
-  if (typeof json === 'string') return [json]
-  if (!json || typeof json !== 'object') return []
+  if (typeof json === 'string') return { kind: 'complete', targets: [json] }
+  if (!json || typeof json !== 'object') return { kind: 'complete', targets: [] }
   const leaves: string[] = []
   const walk = walkJsonBfs(json, node => {
     for (const value of Object.values(node)) if (typeof value === 'string') leaves.push(value)
   })
-  return walk.exhausted ? [] : leaves
+  return walk.kind === 'complete'
+    ? { kind: 'complete', targets: leaves }
+    : { kind: 'clipped', seen: leaves }
+}
+
+/** The request body's string leaves; a clipped walk yields none (never a partial target set). */
+export function requestStringLeaves(ex: RecordedProveExchange): string[] {
+  const reading = bodyStringReading(ex)
+  return reading.kind === 'complete' ? [...reading.targets] : []
 }
 
 /**
@@ -144,6 +154,18 @@ export const requestTargetsOf = (ex: RecordedProveExchange): string[] => [
   ...requestStringLeaves(ex),
   ...decodedArgTargets(ex),
 ]
+
+/**
+ * {@link requestTargetsOf} for a reader that must not take a missing value as "never sent" (a veto or a uniqueness
+ * test): `clipped` says the body walk hit a ceiling, with every value it did see.
+ */
+export function requestTargetsReading(ex: RecordedProveExchange): RequestValuesReading {
+  const body = bodyStringReading(ex)
+  const targets = requestTargetsOf(ex)
+  return body.kind === 'complete'
+    ? { kind: 'complete', targets }
+    : { kind: 'clipped', seen: [...targets, ...body.seen] }
+}
 
 type ActorView = Pick<
   RecordedProveExchange,
@@ -177,16 +199,16 @@ export const stepOf = (
   ex: RecordedProveExchange,
 ): string => `#${exchanges.indexOf(ex) + 1} [${ex.roleTag ?? '-'}] HTTP ${ex.status}`
 
-/** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included. */
+/** Scalar values under id-classified keys (`baselineIdKeyKind`) of a response, numeric ones included; none when clipped. */
 function responseIdValues(json: unknown): string[] {
   const out: string[] = []
   if (!json || typeof json !== 'object') return out
-  walkJsonBfs(json, node => {
+  const walk = walkJsonBfs(json, node => {
     for (const [k, v] of Object.entries(node))
       if ((typeof v === 'string' || typeof v === 'number') && baselineIdKeyKind(k) !== null)
         out.push(String(v).trim())
   })
-  return out
+  return walk.kind === 'complete' ? out : []
 }
 
 /** Small-int (`isSmallIntKey`) scalars under id-classified keys of a response: an owner-returned small-int id. */
@@ -201,7 +223,7 @@ export function requestScalarLeaves(ex: RecordedProveExchange): string[] {
     const walk = walkJsonBfs(json, node => {
       for (const v of Object.values(node)) if (Number.isSafeInteger(v)) ints.push(String(v))
     })
-    if (walk.exhausted) return []
+    if (walk.kind !== 'complete') return []
   }
   return [...requestStringLeaves(ex), ...ints]
 }
