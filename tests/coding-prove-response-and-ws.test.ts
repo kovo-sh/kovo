@@ -24,6 +24,7 @@ import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/pr
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 
@@ -173,13 +174,13 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
           pathAndQuery: req.pathAndQuery,
           personaHandle: persona,
           originHeader: req.originHeader ?? null,
-          requestHeaders: {
+          requestHeaders: recordedWsHeaders({
             ...req.headers,
             ...(req.originHeader ? { origin: req.originHeader } : {}),
-          },
+          }),
           connected: true,
           upgradeStatus: 101,
-          upgradeHeaders: {},
+          upgradeHeaders: recordedWsHeaders(),
           subprotocol: null,
           sentFrames: req.sendMessages?.length ?? 0,
           receivedFrames: 1,

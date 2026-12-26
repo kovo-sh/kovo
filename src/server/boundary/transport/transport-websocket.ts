@@ -572,15 +572,16 @@ type FoldedUpgradeHeaders = Readonly<Record<string, string>> & {
  * wire order, malformed lines skipped. The lines themselves stay the unfolded Plane-1 record.
  */
 export function foldHeaderLines(lines: readonly string[]): FoldedUpgradeHeaders {
-  const folded: Record<string, string> = {}
+  const folded = new Map<string, string>()
   for (const line of lines) {
     const idx = line.indexOf(':')
     if (idx <= 0) continue
     const name = line.slice(0, idx).trim().toLowerCase()
     const value = line.slice(idx + 1).trim()
-    folded[name] = folded[name] ? `${folded[name]}, ${value}` : value
+    const prior = folded.get(name)
+    folded.set(name, prior ? `${prior}, ${value}` : value)
   }
-  return folded as FoldedUpgradeHeaders
+  return Object.fromEntries(folded) as FoldedUpgradeHeaders
 }
 
 type FrameBudgetExhausted = 'frame_budget_exhausted' | 'byte_budget_exhausted'

@@ -31,6 +31,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import type { CodingProveRejection } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 }
@@ -314,10 +315,10 @@ test('kovo.ws record: host-minted exchange id (target header ignored) and per-fr
         pathAndQuery: req.pathAndQuery,
         personaHandle: persona,
         originHeader: null,
-        requestHeaders: { ...req.headers },
+        requestHeaders: recordedWsHeaders({ ...req.headers }),
         connected: true,
         upgradeStatus: 101,
-        upgradeHeaders: { 'x-kovo-exchange-id': 'forged-by-target' },
+        upgradeHeaders: recordedWsHeaders({ 'x-kovo-exchange-id': 'forged-by-target' }),
         subprotocol: null,
         sentFrames: 1,
         receivedFrames: 2,
