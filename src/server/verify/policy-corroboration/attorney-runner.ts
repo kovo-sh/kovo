@@ -268,15 +268,21 @@ const labelsOf = (draw: HostDraw): LabelPermutation => {
 
 /** Every witness of a lead, read back; malformed evidence names no witness set that can be trusted. */
 function witnessesOf({ snapshotOf }: Tier2JudgedPass, lead: StoredVerificationLead): LeadWitnesses {
-  const read = (ref: StoredWitnessRef): LeadWitness[] => {
+  const read = (ref: StoredWitnessRef): LeadWitness | null => {
     const snapshot = snapshotOf(lead, ref)
-    return snapshot === null ? [] : [{ ref, snapshot }]
+    return snapshot === null ? null : { ref, snapshot }
   }
   const own = read(ownWitnessRefOf(lead))
   const refs = alternateWitnessRefsOf(lead)
-  if (own.length === 0 || refs === null) return { readable: [], complete: false }
-  const alternates = refs.flatMap(read)
-  return { readable: [...own, ...alternates], complete: alternates.length === refs.length }
+  if (own === null || refs === null) return { kind: 'unreadable' }
+  const alternates = refs.map(ref => ({ ref, witness: read(ref) }))
+  const witnesses = [own, ...alternates.flatMap(({ witness }) => witness ?? [])] as const
+  const [lost, ...others] = alternates.flatMap(({ ref, witness }) =>
+    witness === null ? [ref] : [],
+  )
+  return lost === undefined
+    ? { kind: 'complete', witnesses }
+    : { kind: 'partial', witnesses, unreadable: [lost, ...others] }
 }
 
 /** The brief of one sealed case: a function of the case and the draw alone, so nothing withheld can reach it. */
@@ -355,7 +361,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
       leads: pass.leads,
       witnessesOf: lead => {
         const witnesses = witnessesOf(pass, lead)
-        witnessesSettled += witnesses.readable.length
+        witnessesSettled += witnesses.kind === 'unreadable' ? 0 : witnesses.witnesses.length
         return witnesses
       },
       observedDenialsOf: pass.observedDenialsOf,

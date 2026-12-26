@@ -56,7 +56,7 @@ import {
 } from './helpers/two-role-verifier-fixture.ts'
 import type { SpanClaimCheck } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const INVOICE = `/api/invoices/${SEEDED.invoice}`
 const ARCHIVE = `${INVOICE}/archive`
@@ -162,10 +162,8 @@ function intakeOf(
   return selectUnifiedReviewCandidates(
     {
       leads: sealed === null ? [] : [lead],
-      witnessesOf: () => ({
-        readable: sealed === null ? [] : [leadWitness(lead, sealed.snapshot)],
-        complete: true,
-      }),
+      witnessesOf: () =>
+        leadWitnessesOf(sealed === null ? [] : [leadWitness(lead, sealed.snapshot)]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects,

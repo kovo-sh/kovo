@@ -51,6 +51,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const TARGET = 'http://app-a.test'
 const OP_A = 'POST /graphql#gql:mutation:OpA'
@@ -308,7 +309,7 @@ describe('F-15: one operation key from the prover to the board', () => {
     const [review] = selectUnifiedReviewCandidates(
       {
         leads: [],
-        witnessesOf: () => ({ readable: [], complete: true }),
+        witnessesOf: () => leadWitnessesOf([]),
         observedDenialsOf: () => [],
         authority: NO_RUN_AUTHORITY,
         effects: WIRE_ONLY,

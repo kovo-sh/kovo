@@ -105,7 +105,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
   const verdict = settleTier2Assessment({
     operation,
     packetSha256: 'a'.repeat(64),
-    premise: { scope: 'access_control', operation: 'read' },
+    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'read' } },
     intakeCommitSha: 'c'.repeat(40),
     thinWire: LIVE_EFFECT,
     outcome: {
@@ -147,7 +147,7 @@ function sourceEvidence(intake: SourceEvidenceIntakeRef): SettledSourceEvidence 
   const settled = settleSourceEvidencedVerdict({
     intake,
     vulnClass: 'authz',
-    premise: { scope: 'access_control', operation: 'write' },
+    premise: { scope: 'access_control', operation: { kind: 'decoded', effect: 'write' } },
     unproved: 'No HTTP exchange was recorded for this claim.',
     intakeCommitSha: commitSha,
     packetSha256: 'b'.repeat(64),

@@ -57,7 +57,7 @@ import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { evidenceOf } from './helpers/lead-witness.ts'
+import { evidenceOf, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const VIOLATED = 'EXPLICIT_RESTRICTION_VIOLATED'
 const OPEN = 'INTENTIONALLY_OPEN_OR_UNSPECIFIED'
@@ -311,7 +311,7 @@ const boardIntake = (
   selectUnifiedReviewCandidates(
     {
       leads: [],
-      witnessesOf: () => ({ readable: [], complete: false }),
+      witnessesOf: () => leadWitnessesOf([]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

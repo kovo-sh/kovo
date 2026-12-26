@@ -106,8 +106,8 @@ export const decodedRequestOf = (f: KisFact): DecodedRequest =>
 /** The probe's host-decoded operation (a protocol read, never a verb: a GraphQL query over `POST` is a read). */
 export function reviewedOperationOf(snapshot: KernelInputSnapshotV1): ReviewedOperation {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
-  if (probe === undefined) return 'unstated'
-  return decodedRequestOf(probe).isReadOperation ? 'read' : 'write'
+  if (probe === undefined) return { kind: 'unstated' }
+  return { kind: 'decoded', effect: decodedRequestOf(probe).isReadOperation ? 'read' : 'write' }
 }
 
 /** The fact's canonical operation key (the capsule's own opId stands in when the request decodes none). */

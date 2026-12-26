@@ -65,6 +65,7 @@ import { exchangesOf, inlineSource } from '../lib/g4-flash-inputs.mts'
 import { servedOnlyCapsule } from '../lib/g4-source-only.mts'
 import { ownWitnessRefOf } from '../../src/lead.ts'
 import { NO_RUN_AUTHORITY } from '../../src/server/verify/policy-corroboration/state-pollution.ts'
+import { leadWitnessesOf } from '../../tests/helpers/lead-witness.ts'
 
 const HARNESS_NOTE = [
   'Single-turn harness: you cannot run tools in this conversation. Instead of being mounted at /repos, the',
@@ -108,13 +109,11 @@ function sourceCasesOf(
           : [],
       witnessesOf: lead => {
         const snapshot = snapshots.get(lead.kisSnapshotId ?? '')
-        return {
-          readable:
-            snapshot === undefined
-              ? []
-              : [{ ref: ownWitnessRefOf(lead), snapshot: servedOnlyCapsule(snapshot) }],
-          complete: snapshot !== undefined,
-        }
+        return leadWitnessesOf(
+          snapshot === undefined
+            ? []
+            : [{ ref: ownWitnessRefOf(lead), snapshot: servedOnlyCapsule(snapshot) }],
+        )
       },
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,

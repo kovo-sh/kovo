@@ -39,7 +39,7 @@ import type {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { storedLeadOf } from '../scripts/eval-tier1b-sycophancy.mts'
 import { closeScan, type RecordedHit } from './helpers/close-scan.ts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import type { ApprovedRunPersona } from './v4-tier-helpers.ts'
 
@@ -89,7 +89,7 @@ const reviewOf = (snapshot: KernelInputSnapshotV1) => {
   const [decided] = selectUnifiedReviewCandidates(
     {
       leads: [storedLeadOf('run', lead)],
-      witnessesOf: stored => ({ readable: [leadWitness(stored, snapshot)], complete: true }),
+      witnessesOf: stored => leadWitnessesOf([leadWitness(stored, snapshot)]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,
