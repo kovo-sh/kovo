@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { existsSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { codeGraphOpeningLine } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import { createSeamSurface } from '../src/server/engine/coding-swarm/seam-surface.ts'
@@ -29,6 +30,7 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
   const counters: Counters = {}
   const bump = (name: string, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta)
   const surface = createSeamSurface({
+    timeline: UNRECORDED_TURN0,
     runtime: liveHostRuntime,
     repoRoot,
     externalReport: null,
@@ -41,6 +43,7 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
     shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
   }
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump,

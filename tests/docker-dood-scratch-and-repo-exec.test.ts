@@ -21,6 +21,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, test } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import {
   execInPatchedRepo,
@@ -143,6 +144,7 @@ test('sticky workspace release widens its scratch for the host before dropping t
   }
   const counters: string[] = []
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     leaseMode: 'sticky_workspace',
     pool: {
       acquire: async () =>

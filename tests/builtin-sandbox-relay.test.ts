@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { MAX_SHELL_COMMAND_BYTES } from '../src/server/core/budgets/run-safety-budgets-shell.ts'
 import {
   type BuiltinSandboxRelay,
@@ -317,6 +318,7 @@ test('seam workspace: each sticky lease gets the shim PATH + a fresh token; rele
     },
   }
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: c.bump,

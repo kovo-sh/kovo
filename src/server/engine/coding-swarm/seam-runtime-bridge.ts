@@ -60,7 +60,12 @@ import {
 import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
-import { createSeamSurface, publishPlanePersonas } from './seam-surface.ts'
+import { createSeamSurface, PLANE_PERSONAS_FILE, publishPlanePersonas } from './seam-surface.ts'
+import {
+  openTurn0Timeline,
+  PLAIN_STEP,
+  type Turn0Timeline,
+} from '../../observability/turn0-timeline.ts'
 import { createSeamLlmPort } from './seam-llm-port.ts'
 import type { SeamBrokerRefusalCode } from './broker-refusal.ts'
 import { readSurfaceCheckpoint, writeSurfaceCheckpoint } from './seam-surface-checkpoint.ts'
@@ -112,6 +117,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   readonly workspaces: MinimalSwarmRuntime['workspaces']
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
   readonly runScratchDir: string | null
+  readonly timeline: Turn0Timeline
 }
 
 /** Measured bridge state projected into the run's completion contract (never estimated). */
@@ -418,7 +424,9 @@ export function buildCodingSwarmRuntimeFromSeam(
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const repoRoot = targetModeRepoRoot(contract.targetMode)
   const vault = createSeamVaultPort(st, allowedOrigins)
+  const timeline = openTurn0Timeline(seam.storage, run.id, runScratchDir, seam.hostRuntime)
   const surface = createSeamSurface({
+    timeline,
     runtime: seam.hostRuntime,
     repoRoot,
     listTemplates: vault.listTemplates,
@@ -432,9 +440,19 @@ export function buildCodingSwarmRuntimeFromSeam(
     st,
     resolveRunWorkspacePort(seam.swarmRuntime),
     async (sharedDir, signal) => {
-      publishPlanePersonas(sharedDir, personas.prove) // every run: the `kovo.personas` views (sanitized labels)
+      // every run: the `kovo.personas` views (sanitized labels)
+      timeline.workspace.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'persona_list_published' },
+        run: () => publishPlanePersonas(sharedDir, personas.prove),
+        succeeded: () => ({
+          kind: 'persona_list_published',
+          files: timeline.files(sharedDir, [PLANE_PERSONAS_FILE]),
+        }),
+      })
       await surface.seedSharedPlane(sharedDir, signal) // white-box: resolves once code-graph.md is on the plane
     },
+    timeline,
   )
   const factLog = seam.swarmRuntime!.factLog!
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
@@ -465,6 +483,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     personas: personas.summaries,
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
+    timeline,
     kernel: escalation.observeKernel(
       duplicates.observeKernel(
         createSeamKernelPort(

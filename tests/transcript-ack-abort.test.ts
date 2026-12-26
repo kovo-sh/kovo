@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { KovoEngine, KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../src/server/engine/coding-swarm/index.ts'
@@ -177,6 +178,7 @@ describe('pre-aborted run signals never open a workspace lease', () => {
     run.abort(new Error('operator stop'))
     const before = replDirs()
     const sandbox = createSeamSandbox({
+      timeline: UNRECORDED_TURN0,
       leaseMode: 'sticky_workspace',
       pool: p,
       runSignal: run.signal,
@@ -204,6 +206,7 @@ describe('pre-aborted run signals never open a workspace lease', () => {
   it('a pre-aborted worker signal rejects its own workspace without closing the sandbox', async () => {
     const p = pool()
     const sandbox = createSeamSandbox({
+      timeline: UNRECORDED_TURN0,
       leaseMode: 'sticky_workspace',
       pool: p,
       bump: () => undefined,

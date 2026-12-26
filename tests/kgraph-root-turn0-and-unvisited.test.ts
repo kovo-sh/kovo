@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import {
   readCodeGraphIndex,
@@ -49,7 +50,12 @@ describe('the Root over a real code graph', () => {
       ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
     ]
     const solo = { explicitOverride: 1 }
-    const { seen, coverage, summary } = await runRootOverCorpus(corpus(), turns, solo)
+    const { seen, coverage, summary } = await runRootOverCorpus(
+      corpus(),
+      turns,
+      UNRECORDED_TURN0,
+      solo,
+    )
     assert.equal(
       seen.length,
       4,
@@ -117,7 +123,13 @@ describe('the graph the unvisited lists start from', () => {
     const plane = tmp()
     const adapter = adapterOver(plane)
     // The build marks the plane `pending` before its first await.
-    const build = stageCodeGraph(corpus(), plane, () => {}, new AbortController().signal)
+    const build = stageCodeGraph(
+      corpus(),
+      plane,
+      () => {},
+      new AbortController().signal,
+      UNRECORDED_TURN0,
+    )
     assert.equal(adapter.tally().codeGraph, null)
     assert.equal(adapter.coverage().unvisited_graph_files, null)
     await build

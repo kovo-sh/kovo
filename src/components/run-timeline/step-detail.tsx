@@ -201,6 +201,8 @@ function DetailBody({ detail, renderFile }: { detail: Detail; renderFile: Render
     case 'readme_published':
     case 'brief_repo_tree_published':
       return <Files files={detail.files} renderFile={renderFile} />
+    case 'code_graph_not_run':
+      return <p className={NOTE}>Not run: {SKIP_REASONS[detail.reason]}.</p>
     case 'repo_files_read':
       return (
         <>
@@ -283,7 +285,7 @@ function LoginBody({ detail }: { detail: Extract<Detail, { kind: 'persona_login'
         <Requests requests={requests.requests} />
       ) : (
         <Block title="Requests">
-          <p className={NOTE}>This sign-in method does not record its requests.</p>
+          <p className={NOTE}>The requests of this sign-in were not recorded.</p>
         </Block>
       )}
     </>

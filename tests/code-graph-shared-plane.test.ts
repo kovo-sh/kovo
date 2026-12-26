@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { REPO_TREE_DOC } from '../src/server/discovery/repo-topology.ts'
 import {
@@ -58,6 +59,7 @@ async function seed(
 ): Promise<{ counters: Counters; drain: () => Promise<void> }> {
   const counters: Counters = {}
   const surface = createSeamSurface({
+    timeline: UNRECORDED_TURN0,
     runtime: liveHostRuntime,
     repoRoot,
     externalReport: null,
@@ -154,6 +156,7 @@ describe('code graph on the run-shared plane', () => {
     const ac = new AbortController()
     const counters: Counters = {}
     const surface = createSeamSurface({
+      timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: repo,
       externalReport: null,

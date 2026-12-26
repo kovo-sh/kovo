@@ -48,10 +48,12 @@ import {
 import {
   buildStage1StructuralIndex,
   bumpStage1StructuralIndex,
+  STRUCTURAL_INDEX_DOC,
   writeStage1StructuralIndex,
 } from '../../discovery/stage1-structural-index.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../../discovery/surface-topology.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
+import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
 import { redact } from '../../redact.ts'
 import { RUN_SHARED_SDK_DIRNAME } from '../../runtime/sandbox/worker-backend-mounts.ts'
@@ -64,7 +66,7 @@ import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shar
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
 import { KOVO_SDK_DTS_FILE } from './kovo-run-render.ts'
-import { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
+import { OPENAPI_ROUTES_DOC, SEED_MANIFEST_FILE } from './shared-plane-readme.ts'
 
 export { OPENAPI_ROUTES_DOC } from './shared-plane-readme.ts'
 /** Every doc `writeSurfaceTopologyDocs` writes. */
@@ -80,6 +82,9 @@ export interface OpenapiRouteRow {
   readonly guardChain: readonly string[]
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
 }
+
+/** `sourceFile` directory of a row read from a spec stored on the project (a served spec names its exchange body). */
+export const PROJECT_SPEC_SOURCE_DIR = 'project-spec/'
 
 /** The ONE `openapi-routes.jsonl` row projection of a declared-spec route-IR record (repo walk + served specs). */
 export const openapiRouteRow = (r: RouteGuardIRRecord): OpenapiRouteRow => ({
@@ -160,6 +165,7 @@ export interface SeamSurfaceDeps {
   readonly seedManifest?: SeedManifest | null
   /** Stored OpenAPI references (`projectSpecOpenapiRowsOf`) + Phase-0 served specs (`phase0ServedSpecsOf`). */
   readonly runtimeSpecRows: readonly OpenapiRouteRow[]
+  readonly timeline: Turn0Timeline
 }
 
 export interface SeamSurfaceBinding {
@@ -175,8 +181,30 @@ export interface SeamSurfaceBinding {
   drainCodeGraph(): Promise<void>
 }
 
+/** The run's one repo walk, recorded as the scan for declared API specs. */
+const scanDeclaredSpecs = (repoRoot: string, timeline: Turn0Timeline): SurfaceTopology =>
+  timeline.surface.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'api_specs_scanned' },
+    run: () => buildSurfaceTopology(repoRoot, null),
+    succeeded: ({ openapiRoutes }) => ({
+      kind: 'api_specs_scanned',
+      specPaths: [...new Set(openapiRoutes.records.map(r => r.sourceFile))],
+    }),
+  })
+
+const recordNoCodeGraph = (timeline: Turn0Timeline): void =>
+  timeline.codeGraph.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'code_graph_not_run' },
+    run: () => undefined,
+    succeeded: () => ({ kind: 'code_graph_not_run', reason: 'no_repository' }),
+  })
+
 export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
-  const topology = deps.repoRoot === null ? null : buildSurfaceTopology(deps.repoRoot, null)
+  const { repoRoot, timeline } = deps
+  const topology = repoRoot === null ? null : scanDeclaredSpecs(repoRoot, timeline)
+  if (repoRoot === null) recordNoCodeGraph(timeline)
   // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor). Its
   // `route` rows are the repo's declared spec operations only (empty for a spec-less repo);
   // `openapi-routes.jsonl` also holds project-spec and served-spec rows.
@@ -203,21 +231,69 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
     port: { read },
     async seedSharedPlane(sharedDir, signal) {
       if (deps.externalReport !== null) {
-        stageExternalReport(deps.externalReport, sharedDir)
+        const report = deps.externalReport
+        timeline.workspace.trace({
+          ...PLAIN_STEP,
+          atom: { kind: 'operator_report_staged' },
+          run: () => stageExternalReport(report, sharedDir),
+          succeeded: () => ({
+            kind: 'operator_report_staged',
+            files: timeline.files(sharedDir, [report.sharedDoc]),
+          }),
+        })
         deps.bump('surface.external_report.staged')
       }
       if (deps.seedManifest) {
-        publishSeedManifest(sharedDir, deps.seedManifest)
+        const manifest = deps.seedManifest
+        timeline.workspace.trace({
+          ...PLAIN_STEP,
+          atom: { kind: 'seed_manifest_published' },
+          run: () => publishSeedManifest(sharedDir, manifest),
+          succeeded: () => ({
+            kind: 'seed_manifest_published',
+            files: timeline.files(sharedDir, [SEED_MANIFEST_FILE]),
+          }),
+        })
         deps.bump('seam.shared_plane.seed_manifest_published')
       }
-      if (topology !== null) writeSurfaceTopologyDocs(topology, sharedDir, row => row)
-      seedRuntimeSpecRows(sharedDir, deps.runtimeSpecRows, deps.bump) // black- and white-box, before turn 1
+      if (topology !== null)
+        timeline.surface.trace({
+          ...PLAIN_STEP,
+          atom: { kind: 'repo_tree_and_routes_written' },
+          run: () => writeSurfaceTopologyDocs(topology, sharedDir, row => row),
+          succeeded: () => ({
+            kind: 'repo_tree_and_routes_written',
+            files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),
+          }),
+        })
+      // black- and white-box, before turn 1
+      timeline.surface.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'spec_routes_added' },
+        run: () => seedRuntimeSpecRows(sharedDir, deps.runtimeSpecRows, deps.bump),
+        succeeded: added => {
+          const fromProject = added.filter(r => r.sourceFile.startsWith(PROJECT_SPEC_SOURCE_DIR))
+          return {
+            kind: 'spec_routes_added',
+            projectSpecRouteCount: fromProject.length,
+            servedSpecRouteCount: added.length - fromProject.length,
+          }
+        },
+      })
       if (topology === null || index === null) return
-      writeStage1StructuralIndex(index, sharedDir)
+      timeline.surface.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'structural_index_written' },
+        run: () => writeStage1StructuralIndex(index, sharedDir),
+        succeeded: () => ({
+          kind: 'structural_index_written',
+          files: timeline.files(sharedDir, [STRUCTURAL_INDEX_DOC]),
+        }),
+      })
       deps.bump('surface.mounted')
-      if (deps.repoRoot === null) return
+      if (repoRoot === null) return
       // `stageCodeGraph` never rejects (a failed build is counted, fail-open); the set tracks it for the teardown join.
-      const build = stageCodeGraph(deps.repoRoot, sharedDir, deps.bump, closing.signal)
+      const build = stageCodeGraph(repoRoot, sharedDir, deps.bump, closing.signal, timeline)
       builds.add(build)
       void build.finally(() => builds.delete(build))
       await awaitCodeGraphStage(deps.runtime, build, signal, deps.bump)
@@ -232,13 +308,14 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
 /**
  * Append the project-spec and Phase-0 served-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
  * walk's rows win), so the Root's turn 1 and `seedDeclaredRoutes` already see the project-declared operations.
+ * Returns the appended rows.
  */
 function seedRuntimeSpecRows(
   sharedDir: string,
   rows: readonly OpenapiRouteRow[],
   bump: (name: string, delta?: number) => void,
-): void {
-  if (rows.length === 0) return
+): readonly OpenapiRouteRow[] {
+  if (rows.length === 0) return []
   const held = new Set(planeOpenapiRoutesOf(sharedDir).map(r => r.opKey))
   const fresh: OpenapiRouteRow[] = []
   for (const r of rows) {
@@ -247,12 +324,13 @@ function seedRuntimeSpecRows(
     fresh.push(r)
   }
   bump('surface.openapi_routes.runtime_spec_rows', fresh.length)
-  if (fresh.length === 0) return
+  if (fresh.length === 0) return fresh
   mkdirShared(sharedDir)
   appendLineShared(
     join(sharedDir, OPENAPI_ROUTES_DOC),
     fresh.map(r => JSON.stringify(r)).join('\n'),
   )
+  return fresh
 }
 
 type CodeGraphStageWait = 'settled' | 'timeout' | 'aborted'

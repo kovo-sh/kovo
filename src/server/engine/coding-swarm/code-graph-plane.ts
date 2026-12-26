@@ -28,6 +28,7 @@ import {
 } from '../../discovery/code-graph/index.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { CodeGraphIndexRead } from './code-graph-frontier.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
@@ -69,36 +70,54 @@ const OVERVIEW_OPTIONS = {
   spawnChild: spawnDisposable,
 } as const
 
+/** Seal the built graph read-only and render its overview text. */
+async function renderOverview(dbPath: string): Promise<string> {
+  chmodSync(dbPath, CODE_GRAPH_DB_MODE)
+  const overview = await runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
+  if (overview.code !== 0)
+    throw new Error(`code-graph overview exit ${overview.code}: ${overview.stderr.join(' ')}`)
+  return `${overview.stdout.join('\n')}\n`
+}
+
 /**
  * Build the graph of `repoRoot` into `sharedDir`, then its summary. Never rejects: a failed build is counted, leaves no
  * summary and records its cause for the workers. What a published graph is missing is counted per reason. An aborted
- * `signal` (the run is closing) ends the build promptly, counted `build_aborted`.
+ * `signal` (the run is closing) ends the build promptly, counted `build_aborted`. The failure swallowed here is on
+ * `timeline`, at the stage it happened in.
  */
 export async function stageCodeGraph(
   repoRoot: string,
   sharedDir: string,
   bump: (name: string, delta?: number) => void,
   signal: AbortSignal,
+  timeline: Pick<Turn0Timeline, 'codeGraph' | 'files'>,
 ): Promise<void> {
   const dbPath = join(sharedDir, CODE_GRAPH_DB_FILE)
   try {
     writeBuildMark(sharedDir, { kind: 'pending' })
-    const stats = await buildCodeGraph(repoRoot, dbPath, signal)
-    chmodSync(dbPath, CODE_GRAPH_DB_MODE)
-    const overview = await runCodeGraphQuery(dbPath, ['overview'], OVERVIEW_OPTIONS)
-    if (overview.code !== 0)
-      throw new Error(`code-graph overview exit ${overview.code}: ${overview.stderr.join(' ')}`)
-    const heads = renderHeaderHeads(dbPath)
-    writeFileAtomic(join(sharedDir, CODE_GRAPH_HEADS_FILE), heads, SHARED_FILE_MODE)
-    writeFileAtomic(
-      join(sharedDir, CODE_GRAPH_SUMMARY_FILE),
-      `${overview.stdout.join('\n')}\n`,
-      SHARED_FILE_MODE,
-    )
-    rmSync(join(sharedDir, CODE_GRAPH_STATUS_FILE), { force: true })
+    const stats = await buildCodeGraph(repoRoot, dbPath, signal, timeline)
+    const overview = await timeline.codeGraph.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'graph_overview_rendered' },
+      run: () => renderOverview(dbPath),
+      succeeded: () => ({ kind: 'graph_overview_rendered' }),
+    })
+    timeline.codeGraph.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'graph_summary_published' },
+      run: () => {
+        const heads = renderHeaderHeads(dbPath)
+        writeFileAtomic(join(sharedDir, CODE_GRAPH_HEADS_FILE), heads, SHARED_FILE_MODE)
+        writeFileAtomic(join(sharedDir, CODE_GRAPH_SUMMARY_FILE), overview, SHARED_FILE_MODE)
+        rmSync(join(sharedDir, CODE_GRAPH_STATUS_FILE), { force: true })
+      },
+      succeeded: () => ({
+        kind: 'graph_summary_published',
+        files: timeline.files(sharedDir, [CODE_GRAPH_HEADS_FILE, CODE_GRAPH_SUMMARY_FILE]),
+      }),
+    })
     bump('surface.code_graph.built')
     bump('surface.code_graph.files', stats.files)
-    bump('surface.code_graph.build_ms', stats.totalMs)
     if (stats.walkTruncated) bump('surface.code_graph.walk_truncated')
     if (stats.oversizeSkipped > 0)
       bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)

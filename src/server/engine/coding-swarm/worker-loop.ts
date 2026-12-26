@@ -34,6 +34,7 @@ import { agenticConfirmationOf } from './shared-plane-receipts.ts'
 import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
+import type { Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
@@ -123,6 +124,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly workspaces: SwarmWorkspaceProvider
   /** The run's persistent scratch root (`<dataDir>/scratch/<runId>`); absent/null = ephemeral temp host scratch. */
   readonly runScratchDir?: string | null
+  /** Where this session records its Turn-0 steps. */
+  readonly timeline: Turn0Timeline
 }
 
 /** Run ledger: the Root and every worker write into the same one. */

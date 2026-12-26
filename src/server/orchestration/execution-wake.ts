@@ -25,6 +25,7 @@ import {
   ensureEffectiveConfigRecorded,
   ensureRunPersonasAuthenticated,
   needsLoginPersonaAuth,
+  recordPersonasWithoutSignIn,
 } from './execution-lanes.ts'
 import { reapOrphanedAssignments, startRetestWorker } from './execution-scheduling.ts'
 import {
@@ -396,6 +397,7 @@ function driveRunnableRun(
           loaded.resolution.provenance,
         )
       }
+      recordPersonasWithoutSignIn(ctx, run)
       ctx.startThreatModel(run, profiles)
     }
     return

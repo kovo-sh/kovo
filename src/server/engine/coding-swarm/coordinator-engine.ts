@@ -34,12 +34,16 @@ import type {
   KovoScanRuntime,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
+import { PLAIN_STEP } from '../../observability/turn0-timeline.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
+import { redact } from '../../redact.ts'
 import { readCodeGraphIndex } from './code-graph-plane.ts'
 import { leadPacketReader } from './anchor-packet-attach.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
-import { renderRootBrief } from './coordinator-prompts.ts'
+import { renderRootBrief, type RootBriefFacts } from './coordinator-prompts.ts'
 import { openEngineScratch } from './engine-scratch.ts'
+import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import { RoundProjections } from './round-projections.ts'
@@ -174,18 +178,39 @@ interface RootBriefInput {
 function renderRootBriefFor(i: RootBriefInput): string {
   const { srt, cfg } = i.ctx
   const plane = i.scratch.shared
-  const projection = srt.surface.read()
+  const { rootBrief, files } = srt.timeline
+  const projection = rootBrief.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'surface_snapshot_read' },
+    run: () => srt.surface.read(),
+    succeeded: () => ({ kind: 'surface_snapshot_read' }),
+  })
   if (srt.repo && (projection?.templates ?? []).length === 0)
     srt.telemetry.recordCounter('session.advisory_stage.degraded', 1)
   const repoTree = projection?.repoTree ?? null
-  if (repoTree !== null) publishRepoTree(plane, repoTree)
-  return renderRootBrief({
+  if (repoTree !== null)
+    rootBrief.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'brief_repo_tree_published' },
+      run: () => publishRepoTree(plane, repoTree),
+      succeeded: () => ({
+        kind: 'brief_repo_tree_published',
+        files: files(plane.hostDir, [REPO_TREE_DOC]),
+      }),
+    })
+  const facts: RootBriefFacts = {
     target: cfg.target,
     targetMode: targetModeOf(srt, cfg.target),
     maxChildren: i.maxChildren,
     wireIndex: { path: planePath(plane, WIRE_INDEX_FILE) },
     ...(cfg.focusReport ? { focusReport: cfg.focusReport } : {}),
     ...(cfg.focusEndpoints ? { focusEndpoints: cfg.focusEndpoints } : {}),
+  }
+  return rootBrief.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'brief_rendered' },
+    run: () => renderRootBrief(facts),
+    succeeded: brief => ({ kind: 'brief_rendered', text: redact(brief, srt.vaultSecrets()) }),
   })
 }
 
@@ -218,9 +243,11 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
   counter(`seam.horizon.${engineHorizonKind(cfg)}`)
   // Live read: on the live seam `cfg.deadlineMs` moves with every credited provider stall (one run clock).
   const deadlineMs = (): number | null => cfg.deadlineMs ?? null
+  const { timeline } = srt
   const engineScratch = await openEngineScratch(
     CODING_SWARM_COORDINATOR_ID,
     srt.runScratchDir ?? null,
+    timeline.workspace,
   )
   const { root: scratchRoot, hostPlane } = engineScratch
   let pool: SwarmWorkerPool | null = null
@@ -329,21 +356,54 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       return { accepted: null, rootExit: null }
     }
     const scratchDir = workspace?.scratchDir ?? join(scratchRoot, ROOT_ID)
-    await mkdir(scratchDir, { recursive: true })
+    const makeScratchDir = () => mkdir(scratchDir, { recursive: true })
+    // A provisioned workspace came with the Root's folder (`seam-workspace.ts` recorded it).
+    if (workspace) await makeScratchDir()
+    else
+      await timeline.workspace.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'root_folder_created' },
+        run: makeScratchDir,
+        succeeded: () => ({ kind: 'root_folder_created' }),
+      })
     const scratch = new WorkerScratch(scratchDir, workspace, hostPlane)
     wireIndexFile = sharedWireIndexFile(scratch.shared)
-    ctx.factMirror.bindPlane(scratch.shared)
-    ctx.receiptCapsules.bindPlane(scratch.shared)
     const repoRoot = srt.repo?.rootDir ?? null
     const spillRouteCoverage = () => orchestrator.spillRouteCoverage()
-    sourceRoutes.bind({ repoRoot, plane: scratch.shared, routeLedger, spillRouteCoverage })
-    orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
+    timeline.workspace.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'root_bound_to_shared' },
+      run: () => {
+        ctx.factMirror.bindPlane(scratch.shared)
+        ctx.receiptCapsules.bindPlane(scratch.shared)
+        sourceRoutes.bind({ repoRoot, plane: scratch.shared, routeLedger, spillRouteCoverage })
+        orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
+      },
+      succeeded: () => ({ kind: 'root_bound_to_shared' }),
+    })
     spillFinalCoverage = spillRouteCoverage
-    routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
-    routeLedger.bindCodeGraph(() => readCodeGraphIndex(scratch.shared.hostDir, counter))
-    routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
+    timeline.surface.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'coverage_ledger_loaded' },
+      run: () => {
+        const declared = planeOpenapiRoutesOf(scratch.shared.hostDir)
+        routeLedger.seedDeclaredRoutes(declared) // raw coverage only
+        routeLedger.bindCodeGraph(() => readCodeGraphIndex(scratch.shared.hostDir, counter))
+        routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
+        return declared.length
+      },
+      succeeded: routeCount => ({ kind: 'coverage_ledger_loaded', routeCount }),
+    })
     // `route-coverage.json` carries the declared-spec operations from turn 0.
-    orchestrator.spillRouteCoverage()
+    timeline.surface.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'route_coverage_written' },
+      run: spillRouteCoverage,
+      succeeded: () => ({
+        kind: 'route_coverage_written',
+        files: timeline.files(scratch.shared.hostDir, [ROUTE_COVERAGE_FILE]),
+      }),
+    })
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren })
     let rootExit: MinimalWorkerStopReason | null = null
     // ONE continuous Root session on the Root's workspace: it ends on its accepted `finish_scan` or the run's stop.

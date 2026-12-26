@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   KOVO_SDK_DOCS,
@@ -359,6 +360,7 @@ describe('read-only /kovo-sdk mount', () => {
   it('the workspace seeds kovo.d.ts + oracles/*.md; the unmounted read-only fallback serves the same table', async () => {
     const root = fresh('kovo-c48-ws-')
     const sandbox = createSeamSandbox({
+      timeline: UNRECORDED_TURN0,
       leaseMode: 'sticky_workspace',
       pool: {
         acquire: async (_signal, mounts) => ({

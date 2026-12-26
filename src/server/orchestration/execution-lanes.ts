@@ -12,6 +12,8 @@ import {
   deterministicWallMarginMs,
 } from '../discovery/detectors/deterministic-engine.ts'
 import { effectiveProofReceiptMode } from '../verify/inline/exec-verify.ts'
+import { loadRunPersonas } from '../boundary/auth/persona-auth-refresh.ts'
+import { StepAttempt } from '../observability/run-timeline-tracer.ts'
 import { personaSecrets, resolveRunPersonas } from '../boundary/custody/vault.ts'
 import {
   getOrCreatePrincipalCustodyStore,
@@ -134,6 +136,17 @@ export function needsLoginPersonaAuth(ctx: ExecutionContext, run: Run): boolean 
     return [...resolved.values()].some(p => p.authKind === 'login')
   } catch {
     return false
+  }
+}
+
+/** A run no persona of which signs in: its personas still belong on the timeline. Recorded once per session start. */
+export function recordPersonasWithoutSignIn(ctx: ExecutionContext, run: Run): void {
+  if (ctx.runAuthStarted.has(run.id)) return // the sign-in preflight recorded them
+  try {
+    const timeline = new StepAttempt(ctx.storage, run.id, 'persona_auth')
+    loadRunPersonas(timeline, ctx.storage, run.projectId, run.approvedPersonaIds)
+  } catch {
+    // The timeline holds the failure; the session resolves the same personas and reports it.
   }
 }
 

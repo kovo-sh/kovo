@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { SWARM_AGENT_HOST_MEMORY_BOUNDS } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import {
@@ -97,7 +98,7 @@ function workspaceOver(
   })
   const st = { seam: { v9RepoDir: repo, signal: null }, bump }
   const port = { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') } as const
-  const binding = bindSeamWorkspace(st, port, () => {})
+  const binding = bindSeamWorkspace(st, port, () => {}, UNRECORDED_TURN0)
   assert.ok(binding.kind === 'docker_pool')
   t.after(async () => {
     await disposeSeamWorkspace(binding)

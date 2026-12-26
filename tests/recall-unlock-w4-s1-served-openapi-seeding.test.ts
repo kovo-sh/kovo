@@ -10,6 +10,7 @@
  *     `openapi-routes.jsonl` through `createSeamSurface().seedSharedPlane` before turn 1, black-box included, and a
  *     parameterized op the repo spec repeats dedupes on the repo walk's exact `opKey` (never a second `:id` row).
  */
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -319,6 +320,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
   ) => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
+      timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot,
       externalReport: null,

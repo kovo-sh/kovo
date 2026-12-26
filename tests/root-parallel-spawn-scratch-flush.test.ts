@@ -26,6 +26,7 @@ import {
   MAX_SHELL_TIMEOUT_MS,
   MIN_SHELL_TIMEOUT_MS,
 } from '../src/server/core/budgets/run-safety-budgets-shell.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { SWARM_DRAIN_FLUSH_GRACE_MS } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
 import { renderRootBrief } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import {
@@ -189,6 +190,7 @@ async function releaseWithRealFlush(
     },
   }
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: name => void counters.push(name),

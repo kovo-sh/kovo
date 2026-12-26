@@ -5,6 +5,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import {
+  UNRECORDED_TURN0,
+  type Turn0Timeline,
+} from '../../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { KovoConcurrencyTopology } from '../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -32,9 +36,11 @@ export const bash = (command: string): RootCall => ['bash', { command }]
 export async function runRootOverCorpus(
   rootDir: string,
   turns: readonly RootCall[],
+  timeline: Turn0Timeline = UNRECORDED_TURN0,
   concurrencyTopology: KovoConcurrencyTopology = {},
 ) {
   const surface = createSeamSurface({
+    timeline,
     runtime: liveHostRuntime,
     repoRoot: rootDir,
     externalReport: null,
@@ -47,6 +53,7 @@ export async function runRootOverCorpus(
     shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
   }
   const sandbox = createSeamSandbox({
+    timeline,
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump: () => {},
@@ -78,6 +85,7 @@ export async function runRootOverCorpus(
   }
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
+    timeline,
     hostRuntime: liveHostRuntime,
     runId: 'run-kgraph-root',
     allowedOrigins: [ORIGIN],

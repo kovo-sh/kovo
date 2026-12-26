@@ -27,6 +27,7 @@ import {
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
+import { UNRECORDED_TURN0 } from '../../src/server/observability/turn0-timeline.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { fencedBlocks } from '../lib/flash-dx-eval-graders.mts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
@@ -375,7 +376,7 @@ function graphOf(s: Scenario): Promise<string> {
     writeFileSync(join(repo, path), text)
   }
   const db = join(graphRoot, `${s.id}.sqlite`)
-  const built = buildCodeGraph(repo, db, null).then(() => db)
+  const built = buildCodeGraph(repo, db, null, UNRECORDED_TURN0).then(() => db)
   graphs.set(s.id, built)
   return built
 }

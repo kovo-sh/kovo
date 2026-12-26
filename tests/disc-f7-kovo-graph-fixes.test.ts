@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { buildCodeGraph, runCodeGraphQuery } from '../src/server/discovery/code-graph/index.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 
@@ -61,7 +62,7 @@ describe('kovo-graph path, callback and frontier blind spots', () => {
       writeFileSync(join(root, rel), text)
     }
     const db = join(base, `${name}.sqlite`)
-    await buildCodeGraph(root, db, null)
+    await buildCodeGraph(root, db, null, UNRECORDED_TURN0)
     return db
   }
   let app = ''

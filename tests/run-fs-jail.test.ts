@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, test } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RUN_FS_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-run-fs.ts'
 import type { ActionContext } from '../src/server/app/action-context.ts'
 import {
@@ -325,6 +326,7 @@ describe('run scratch producer -> run-file viewer loopback', () => {
     assert.equal(list('').rootExists, false)
     const counters: string[] = []
     const sandbox = createSeamSandbox({
+      timeline: UNRECORDED_TURN0,
       leaseMode: 'sticky_workspace',
       pool: { acquire: () => Promise.reject(new Error('no container in this loopback')) },
       bump: name => void counters.push(name),
