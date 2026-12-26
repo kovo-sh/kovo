@@ -2,7 +2,11 @@ import { stepHostOrder, type HostOrderVerdict } from '../support/host-order.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { orderDomains, stepBodyFields } from './impact-step-custody.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
-import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import {
+  collectJsonLeavesBounded,
+  leafVisitor,
+  walkJsonBounded,
+} from '../support/bounded-json-walk.ts'
 import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange } from '../evidence-view/types.ts'
@@ -429,13 +433,33 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   // that an array insert shifts to another index. TP: the token is new in (equal to or embedded in) a changed field.
   const carriers = (fields: ReadonlyMap<string, string>, token: string): number =>
     labels.changedFields.filter(path => fields.get(path)?.includes(token)).length
-  // A whole read may also gain the token as a new object key (`{"flags":{"<token>":true}}`), absent from the raw before-read
-  // (raw, so a key that served `null` or `{}` is not new).
-  const beforeText = JSON.stringify(beforeRead?.json ?? null)
-  const gainedAsKey = (token: string): boolean =>
+  // A whole read may also gain the token as a new object key (`{"flags":{"<token>":true}}`), absent from every key and
+  // value of the before-read (a key that served `null` or `{}` is not new). A gained key is a real object key: a joined
+  // field path the request names (`{"sort":"shipping.stage"}`) is none, so that field drifting is never the probe's. Both
+  // sides compare raw strings, never JSON text: JSON escapes a quote, and a name cut inside a surrogate pair.
+  const servedBefore: string[] = []
+  const afterKeys: string[] = []
+  const keysWhole =
+    delta !== null &&
     afterView === afterRead?.json &&
-    !beforeText.includes(token) &&
-    labels.changedFields.some(path => afterFields.has(path) && path.includes(token))
+    walkJsonBounded(
+      beforeRead?.json,
+      leafVisitor(value => void servedBefore.push(String(value)), {
+        onEntry: key => (servedBefore.push(key), 'descend'),
+      }),
+    ).kind === 'complete' &&
+    walkJsonBounded(
+      afterView,
+      leafVisitor(() => undefined, { onEntry: key => (afterKeys.push(key), 'descend') }),
+    ).kind === 'complete'
+  const gainedAsKey = (token: string): boolean =>
+    keysWhole &&
+    !servedBefore.some(text => text.includes(token)) &&
+    afterKeys.some(
+      key =>
+        key.includes(token) &&
+        labels.changedFields.some(path => afterFields.has(path) && path.includes(key)),
+    )
   // An action (`POST /orders/<id>/refund {"orderId":"<id>"}`) that sends only the probe object's own id has no value to
   // land: naming the object is its whole request. Any other sent value, or a write to the record itself, must land.
   const idOnlyAction =
