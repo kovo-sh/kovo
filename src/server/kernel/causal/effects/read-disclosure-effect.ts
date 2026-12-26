@@ -605,6 +605,26 @@ function plantedEntityMiss(
   return known ? 'plant_entity_not_fresh' : null
 }
 
+/**
+ * The ids an address-shaped value names besides itself: a link's last non-empty segment (`/users/7/`), every decimal
+ * segment or query value of it (`/users/7/avatar`, `/users?id=7`), and the tail of a prefixed id (`user:7`, never the
+ * seconds of a clock time).
+ */
+function addressedIds(value: string): readonly string[] {
+  const parts = value.includes('/')
+    ? ['?', '#', '&', '=']
+        .reduce((t, c) => t.replaceAll(c, '/'), value)
+        .split('/')
+        .map(v => v.trim())
+        .filter(v => v !== '')
+    : []
+  const colon = value.lastIndexOf(':')
+  const before = value.charCodeAt(colon - 1)
+  const prefixed = colon > 0 && !(before >= 48 && before <= 57)
+  const tail = prefixed ? value.slice(colon + 1).trim() : ''
+  return [...parts.slice(-1), ...parts.filter(isDecimalIntKey), ...(tail === '' ? [] : [tail])]
+}
+
 /** What a response may identify its reader by (`null`: a served body with no whole JSON reading, never ruled out). */
 function shownValues(p: FactEvidenceProjection, arm: CustodyArm): readonly string[] | null {
   const locations = responseHeaders(p, arm, 'location')
@@ -613,10 +633,13 @@ function shownValues(p: FactEvidenceProjection, arm: CustodyArm): readonly strin
   const text = 'kind' in body ? '' : p.view.read(body)
   const json = jsonTexts(text)
   if (json.kind !== 'json' && text.trim() !== '' && !wireDenied(p, arm)) return null
-  const leaves = json.kind === 'json' ? [...json.strings, ...json.numerals] : []
-  // A resource link (`/users/7`) also shows the id it ends in.
+  // A map keyed by account id shows it as a key; any other key is a field name.
+  const leaves =
+    json.kind === 'json'
+      ? [...json.strings, ...json.numerals, ...json.keys.filter(isDecimalIntKey)]
+      : []
   return [...leaves, ...locations]
-    .flatMap(v => [v, v.slice(v.lastIndexOf('/') + 1)])
+    .flatMap(v => [v, ...addressedIds(v)])
     .map(v => v.trim())
     .filter(v => v !== '')
 }
@@ -654,8 +677,8 @@ function createMentions(p: FactEvidenceProjection, e: SecretMintEffect, value: s
 }
 
 /**
- * The create may have been made for the viewer: its request mentions, or its response serves as a whole leaf, a value
- * another response showed the viewer. No identity floor applies: a created record has no earlier viewer refusal to show
+ * The create may have been made for the viewer: its request mentions, or its response serves as a whole leaf, a decimal
+ * key or an id a leaf or `Location` addresses ({@link addressedIds}), a value another response showed the viewer. No identity floor applies: a created record has no earlier viewer refusal to show
  * that a short id granted nothing. Exempt: the exposure and its repeats (the claimed leak itself), the secret, and the
  * one leaf that minted the record's own handle (a later viewer listing shows both).
  */
@@ -666,12 +689,19 @@ function plantNamesViewer(
 ): boolean {
   const bound = bindCreatedEntity(documentOf(p, e.plant), entityPath)
   const returned = jsonTexts(bodyText(p, e.plant) ?? '')
-  if (!bound.ok || returned.kind !== 'json') return true
-  const created = [...returned.strings, ...returned.numerals].map(v => v.trim())
-  const minted = created.indexOf(String(bound.binding.handle.value))
-  if (minted >= 0) created.splice(minted, 1)
+  const locations = responseHeaders(p, e.plant, 'location')
+  if (!bound.ok || returned.kind !== 'json' || locations === null) return true
+  const handle = String(bound.binding.handle.value)
+  const leaves = [...returned.strings, ...returned.numerals].map(v => v.trim())
+  // The record's own link names the record, never a recipient.
+  const addressed = [...leaves, ...locations].flatMap(addressedIds).filter(v => v !== handle)
+  const minted = leaves.indexOf(handle)
+  if (minted >= 0) leaves.splice(minted, 1)
+  const created = [...leaves, ...addressed, ...returned.keys.filter(isDecimalIntKey)].map(v =>
+    v.toLowerCase(),
+  )
   const names = (v: string): boolean =>
-    v !== e.mint.value && (created.includes(v) || createMentions(p, e, v))
+    v !== e.mint.value && (created.includes(v.toLowerCase()) || createMentions(p, e, v))
   return p.facts.some(fact => {
     if (fact.exchangeId === e.exposure.fact.exchangeId) return false
     const arm = p.arm(fact)

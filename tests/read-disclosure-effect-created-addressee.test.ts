@@ -34,16 +34,17 @@ const me = (body: unknown, over: Partial<Row> = {}): Row => ({
 })
 const sent = (extra: Record<string, unknown>) => ({ send: { memo: SECRET, ...extra } })
 
-const FILE = 'r305-created-record-addressee-83b8502479cf-fp.json'
-const corpus = JSON.parse(
-  readFileSync(new URL(`./parity/corpus/${FILE}`, import.meta.url), 'utf8'),
-) as {
+interface Corpus {
   readonly id: string
   readonly causalSealerPins: readonly (CausalSealerPin & {
     readonly expected: { readonly confirmed: boolean; readonly reason: string }
   })[]
 }
-for (const pin of corpus.causalSealerPins)
+const corpusOf = (file: string): Corpus =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${file}`, import.meta.url), 'utf8')) as Corpus
+const corpus = corpusOf('r305-created-record-addressee-83b8502479cf-fp.json')
+const spelled = corpusOf('r305-created-record-addressee-address-spelling-fp.json')
+for (const pin of [...corpus.causalSealerPins, ...spelled.causalSealerPins])
   test(`@kernel corpus ${pin.side}: ${pin.id}`, () => {
     assert.equal(settle(pin.request), pin.expected.reason)
   })
@@ -117,7 +118,7 @@ test('@kernel every Family BM variant applies to the confirming rounds and rejec
     m => mutatorCategoryOf(m.name) === 'r305_bm_created_record_addressee',
   )
   assert.equal(family.length, R305_BM_VARIANTS.addressCreatedRecordToViewer.length)
-  const seeds = kisSeedsOf([corpus]).filter(s => s.side === 'tp')
+  const seeds = kisSeedsOf([corpus, spelled]).filter(s => s.side === 'tp')
   assert.ok(seeds.length > 0)
   for (const seed of seeds)
     for (const m of family) {
