@@ -6,7 +6,7 @@
   "description": "R3-05 review babdd7e8f8b1: the victim's setup POST carries the digest-bound id inside a refused JSON5 array whose first inner lexeme is a comment opener in a urlencoded query value; a JSON5 reader opens that document, so its members are unproven and the id is never proven fresh: the cross-tenant read must not confirm (only bracket-led prose that no JSON / JSON5 reader opens reads as one scalar).",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

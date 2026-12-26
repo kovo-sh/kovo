@@ -61,6 +61,7 @@ function ex(id: string, o: ExOpts): HostTranscriptEntry {
     pathAndQuery: o.pq,
     actor: { handle: o.actor, role: 'member', tenant, auth: 'bearer', sameSite: null },
     ...(o.json !== undefined ? { json: o.json } : {}),
+    ...(o.json !== undefined ? { body: JSON.stringify(o.json) } : {}),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     ...(o.requestBody !== undefined ? { requestBody: o.requestBody } : {}),
     requestHeaders: {
@@ -74,6 +75,7 @@ function ex(id: string, o: ExOpts): HostTranscriptEntry {
     origin: ORIGIN,
     step,
     timestampMs: o.ts,
+    seq: o.ts,
     actorPersona: o.actor,
     actorRoleLabel: `member (${tenant})`,
     actorTenant: tenant,

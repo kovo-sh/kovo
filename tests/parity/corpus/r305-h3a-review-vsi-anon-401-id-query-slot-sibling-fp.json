@@ -6,7 +6,7 @@
   "description": "R3-05 independent review of KERNEL-FIXES-H3A. Near-miss through the ID-query-slot sibling arm: user_a (tenant_a) creates a note, user_b (tenant_b) reads it by an id query parameter with 200, and the only denied control is an anonymous 401 on the same exact path with a different sibling id in that query slot. The anonymous auth-denial arm must require the exact probed id, so a query-slot sibling (not just a path sibling) must not count as the denied control.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

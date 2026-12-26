@@ -209,23 +209,24 @@ test('TP twin: a DELETE still qualifies beside a credential-free 401 on the obje
 
 describe('clean twins of every chain', () => {
   for (const [name, chain] of Object.entries({ READ, WRITE, DELETE })) {
-    test(`${name}: an unlisted credentialed hop is refused`, () => {
-      const list = {
-        arm: 'cleanup',
-        method: 'GET',
-        pathAndQuery: '/api/inbox',
-        status: 200,
-      } as const
-      const share = { ...list, method: 'POST', pathAndQuery: `${OWN}/members` }
+    const list = { arm: 'cleanup', method: 'GET', pathAndQuery: '/api/inbox', status: 200 } as const
+    const beside = (
+      who: Pick<CorpusExchange, 'persona'>,
+      hop: Partial<CorpusExchange>,
+      answer: unknown,
+    ) => inserted(chain, 'prb', send({ ...who, ...list, ...hop, id: 'extra' }, answer))
+    test(`${name}: an unlisted write, or a read that showed the prober the object, is refused`, () => {
+      const share = { method: 'POST', pathAndQuery: `${OWN}/members` }
       for (const who of [owner, prober])
-        for (const [hop, reason] of [
-          [list, UNPROVEN],
-          [share, 'owner_planted_chain_unlisted_hop'],
-        ] as const)
-          refuses(
-            inserted(chain, 'prb', send({ ...who, ...hop, id: 'extra' }, { ok: true })),
-            reason,
-          )
+        refuses(beside(who, share, { ok: true }), 'owner_planted_chain_unlisted_hop')
+      refuses(beside(prober, {}, { items: [RECORD] }), UNPROVEN)
+      const used = 'owner_planted_delete_needs_two_alike_owner_reads'
+      const preview = beside(prober, { pathAndQuery: `${OWN}/preview` }, { ok: true })
+      refuses(preview, chain === DELETE ? used : UNPROVEN)
+    })
+    test(`TP twin: ${name} qualifies beside an unlisted read that showed the prober nothing of the object`, () => {
+      for (const who of [owner, prober]) qualifies(beside(who, {}, { ok: true }))
+      qualifies(beside(owner, {}, { items: [RECORD] }))
     })
     test(`${name}: one principal on both sides plants no object`, () => {
       refuses(patched(chain, 'setup', prober), 'not_claimed')
@@ -299,7 +300,7 @@ describe('DELETE clean twins', () => {
     refuses(inserted(DELETE, 'prb', hidden), notDeleted)
   })
   test('a not-found beside another owner read that serves or hides the object is refused', () => {
-    refuses([...DELETE, ownerRead('rb2', RECORD)], UNPROVEN)
+    refuses([...DELETE, ownerRead('rb2', RECORD)], 'owner_planted_object_unchanged')
     refuses([...DELETE, ownerRead('rb2', { items: [] })], 'owner_planted_object_unobserved')
   })
   test('a not-found the owner read before the terminal is refused', () => {

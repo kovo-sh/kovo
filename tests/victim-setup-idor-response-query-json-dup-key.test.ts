@@ -1,6 +1,6 @@
 /**
  * @kernel
- * pmr-a3ca59f3b06e: `jsonText` (victim-setup-idor-response) refuses a repeated-key JSON container through the sealed
+ * pmr-a3ca59f3b06e: `jsonText` (`support/response-json.ts`) refuses a repeated-key JSON container through the sealed
  * codec, so a query parameter carrying one decodes to `undefined`. A lenient server still reads its last-wins members,
  * so the request-value walk (`requestValueSink.addParams`) must report the walk exhausted, never a complete walk of
  * the raw parameter text alone: otherwise values the attacker already SENT count as victim-unique served data.
@@ -56,6 +56,7 @@ function ex(
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     requestHeaders: o.actor ? { authorization: `Bearer tok-${o.actor}` } : {},
     responseHeaders: { 'content-type': 'application/json' },
@@ -65,6 +66,7 @@ function ex(
     origin: ORIGIN,
     step,
     timestampMs: o.ts,
+    seq: o.ts,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant ? { actorTenant: tenant } : {}),

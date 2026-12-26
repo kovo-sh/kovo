@@ -3,7 +3,7 @@
  *   - `tenancy-visibility`: a bare `index` key carrying a number is a list ordinal, never a public-indexing flag.
  *     Explicit public-indexing flags keep vetoing. PMR-B69F419592AF: a verb token (`preventIndexing`) never flips a
  *     key toward private; it only fails the key closed to `ambig`, which vetoes for every value.
- *   - `LOGIN_HTML_RE` (fact-graph builder + victim-setup-idor): `auth` in a form action is boundary-anchored, so an
+ *   - `LOGIN_HTML_RE` (fact-graph builder + session boundary): `auth` in a form action is boundary-anchored, so an
  *     authenticated page posting to an embedded `...-oauth` import route is not a login shell, while a genuine
  *     `/auth/...` form still is.
  */
@@ -11,11 +11,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
-import { isDenialOrLoginHtmlResponse } from '../src/server/kernel/invariants/victim-setup-idor.ts'
+import { decodeEntryRequest } from '../src/server/kernel/support/protocol-entry-codec.ts'
+import { foldTranscriptEntryOutcome } from '../src/server/kernel/support/typed-outcome.ts'
+import { classifySessionBoundary } from '../src/server/kernel/support/session-boundary.ts'
 import {
   objectHasPublicShareIntent,
   objectHasShareKey,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+
+/** Whether the entry's answer says the session was lost, as the composite AuthZ core reads it. */
+const isLostSession = (e: HostTranscriptEntry): boolean =>
+  classifySessionBoundary({
+    outcome: foldTranscriptEntryOutcome(e, decodeEntryRequest(e)),
+    presentedCredential: true,
+    responseHeaders: e.step.responseHeaders,
+    body: e.step.body ?? null,
+  }) === 'boundary'
 
 const publicVeto = (node: unknown): boolean =>
   objectHasShareKey(node) || objectHasPublicShareIntent(node)
@@ -107,7 +118,7 @@ const htmlEntry = (body: string): HostTranscriptEntry => ({
 test('embedded oauth import action is not a login shell; boundary-anchored auth action still is', () => {
   const imported = PAGE('/import/trakt-oauth')
   assert.equal(htmlFact(imported).isSubstantive, true)
-  assert.equal(isDenialOrLoginHtmlResponse(htmlEntry(imported)), false)
+  assert.equal(isLostSession(htmlEntry(imported)), false)
   for (const action of [
     '/auth/login',
     '/auth/session',
@@ -117,6 +128,6 @@ test('embedded oauth import action is not a login shell; boundary-anchored auth 
   ]) {
     const page = PAGE(action)
     assert.equal(htmlFact(page).isSubstantive, false, action)
-    assert.equal(isDenialOrLoginHtmlResponse(htmlEntry(page)), true, action)
+    assert.equal(isLostSession(htmlEntry(page)), true, action)
   }
 })

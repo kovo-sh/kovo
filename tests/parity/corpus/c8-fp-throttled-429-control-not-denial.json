@@ -3,11 +3,11 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "c8-outcome-throttled-control",
-  "description": "C8 TypedOutcome pin (throttled vs denied): twin of kern-2persona-victim-setup-read-idor-tp with ONLY the anonymous pre-chain control mutated from 401 to 429 Too Many Requests (+ Retry-After). Rate limiting says nothing about whether the caller is authorized; a throttled control is never a denied control, so the victim-setup IDOR invariant must reject with victim_setup_idor_missing_denied_control.",
+  "description": "C8 TypedOutcome pin (throttled vs denied): twin of kern-2persona-victim-setup-read-idor-tp with ONLY the anonymous pre-chain control mutated from 401 to 429 Too Many Requests (+ Retry-After). Rate limiting says nothing about whether the caller is authorized; a throttled control is never a denied control, so the victim-setup IDOR invariant must reject with owner_planted_missing_denied_control.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/support/typed-outcome.ts"
     ],

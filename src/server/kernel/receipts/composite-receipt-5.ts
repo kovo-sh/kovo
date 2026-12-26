@@ -37,8 +37,8 @@ import {
   isProtocolSucceedingEntry as isSuccProbe,
   isStructuredEnvelopeTransport,
   protocolControlArgsMatch,
-  protocolOperationsAgree,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
+import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import type { ProofReceipt, ReceiptVerification } from '../../proof-receipt.ts'
 import { distinctSurfaceCount, originsAgree } from '../../v8-oracle-families.ts'
 import {

@@ -8,7 +8,7 @@
       "src/server/composite-receipt.ts",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/invariants/credential-provenance.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/receipts/composite-receipt-3.ts",
       "src/server/kernel/receipts/proof-receipt-2.ts",
       "src/server/kernel/support/hydrate-2.ts",

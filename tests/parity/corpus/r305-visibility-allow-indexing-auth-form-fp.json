@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/fact-graph/builder.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/tenancy-created-id-html-read.ts"
     ],
     "classes": [

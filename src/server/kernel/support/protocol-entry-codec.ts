@@ -1,7 +1,7 @@
 /**
  * Protocol entry codec (pure, zero-I/O): one host transcript entry's request body custody, its decoded protocol request
  * and response, and the control-vs-probe semantic-denial binding of the multiplexed transports. Extracted verbatim from
- * `invariants/victim-setup-idor.ts`, which re-exports the public helpers for its importers.
+ * the retired victim-setup oracle.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'

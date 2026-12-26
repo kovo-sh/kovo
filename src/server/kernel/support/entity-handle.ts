@@ -73,18 +73,6 @@ export function dbPlantedObjectHandle(plantedPk: string): BindableObjectHandle {
   return text === null ? ABSENT : { kind: 'db_planted', id: text as AttestedObjectId }
 }
 
-/** A worker-asserted object id (e.g. a transcript entry's `entityId`): typed undecidable, never bound. */
-export function workerClaimObjectHandle(claim: string | null | undefined): ObjectHandle {
-  const text = foldIdentityText(claim)
-  return text === null ? ABSENT : { kind: 'worker_claim', claim: text }
-}
-
-/** A pre-existing or setup-request-echoed wire literal (not freshly minted by setup): typed undecidable, never bound. */
-export function publicLiteralObjectHandle(literal: string | null | undefined): ObjectHandle {
-  const text = foldIdentityText(literal)
-  return text === null ? ABSENT : { kind: 'public_literal', literal: text }
-}
-
 /**
  * The attested id an object handle binds, or `null` for every undecidable arm (claims and literals never bind). Any
  * future arm defaults to `null`: a new bindable arm must be named here explicitly (fail closed).

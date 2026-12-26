@@ -17,10 +17,6 @@ import {
   verifyStateTransitionWitness,
 } from '../invariants/index.ts'
 import type { CompositeAuthzTerminal } from '../authz/composite-authz-adapter.ts'
-import type {
-  VictimSetupActorHelpers,
-  VictimSetupCandidate,
-} from '../invariants/victim-setup-idor.ts'
 import {
   normalizeTerminalVulnClass,
   resolveCompositeTerminalContract,
@@ -574,6 +570,4 @@ export interface ProvenanceOk {
   attackerTenants: StrSet
   /** The prober's effect on an owner-planted object (`authz/composite-authz-adapter.ts`). */
   owned: CompositeAuthzTerminal<Ex>
-  victimSetup: VictimSetupCandidate | null
-  victimSetupHelpers: VictimSetupActorHelpers
 }

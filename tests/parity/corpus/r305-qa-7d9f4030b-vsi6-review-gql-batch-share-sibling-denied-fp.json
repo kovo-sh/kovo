@@ -6,7 +6,7 @@
   "description": "R3-05 review of QA-7D9F4030B (n1): kern-2persona-victim-setup-read-idor-tp plus a victim GraphQL batch whose first item (an unrelated mutation) is refused with a path-scoped typed denial while its second item (a share mutation naming the setup note) commits and returns data. The fact graph's per-item partial-data scan finds no surviving data, so the graph commit rule alone dropped the share; the victim-setup veto must still treat the 2xx batch with substantive codec data as landed, so the attacker read after a legitimate share rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

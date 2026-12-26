@@ -12,7 +12,7 @@ import { isHtmlDocumentEntry as ht } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
   effectiveProtocolControlStatus as effProtoStatus,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
 import type { ReceiptVerification } from '../../core/receipts/receipt-records.ts'
 import type { ProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { ReceiptTranscript, ReceiptTranscriptEntry } from '../../proof-receipt.ts'

@@ -143,7 +143,7 @@
       "hop2_ctl"
     ],
     "claimedDelta": "The anonymous GraphQL control answered 200 with the note beside a sibling-field errors[] entry: a partial success that served the data, not a denied control.",
-    "expectedFailedStage": "terminal_impact",
+    "expectedFailedStage": "attacker_provenance",
     "causalEdges": [
       {
         "kind": "value_binding",

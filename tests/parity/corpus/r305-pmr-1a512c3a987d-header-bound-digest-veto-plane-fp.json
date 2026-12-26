@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting pin for victim-setup IDOR veto plane. Victim user_a creates a draft via POST /api/drafts whose identifier draft_r305pmr1 is emitted in the X-Draft-Id response header rather than the JSON body, and value_binding binds its SHA-256 digest into attacker user_b's GET /api/drafts?id=draft_r305pmr1. An unauthenticated GET /api/drafts?id=draft_c0ffee11 returns 200 OK with a public draft. Because the boundDigest plaintext was emitted outside JSON and Location path segments, vetoIdTokens must still carry the boundDigest-matched terminal token as an undecidable veto handle so the global public-route query-slot veto (and victimSharedLater / hasInterveningMutation) still rejects.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

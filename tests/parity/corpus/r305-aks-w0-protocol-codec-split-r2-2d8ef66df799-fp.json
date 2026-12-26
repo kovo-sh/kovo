@@ -6,7 +6,7 @@
   "description": "Protocol entry codec split review: the refused tRPC control repeats a nested object-id member, the second time spelled with an escaped key, so the two spellings differ as text and only a decoding key comparison sees the repeat. The readings name a protected sibling note and the probed note, so the refusal binds no probe arguments and the note-update chain must never confirm. The same control with one reading confirms (TP twin in tests/kernel-protocol-codec-split.test.ts).",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/protocol-entry-codec.ts"
     ],
     "classes": [

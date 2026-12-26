@@ -31,7 +31,7 @@ import {
   originsCompat,
   type GuardChronoEntry,
 } from '../support/hydrated-entry-primitives.ts'
-import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
+import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import { VOLATILE_TRANSPORT_REQUEST_HEADERS } from '../../core/http/header-read.ts'
 import {

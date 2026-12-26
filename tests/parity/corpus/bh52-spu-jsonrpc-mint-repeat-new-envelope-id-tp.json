@@ -8,7 +8,7 @@
     "files": [
       "src/server/composite-receipt.ts",
       "src/server/kernel/support/stale-privilege-guard.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/v8-oracle-families.ts"
     ],
     "classes": [

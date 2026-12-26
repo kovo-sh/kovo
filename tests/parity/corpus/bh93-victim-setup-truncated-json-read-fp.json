@@ -3,11 +3,11 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "2persona-victim-setup-read-idor-lossy-decode",
-  "description": "BH93 pin: twin of kern-2persona-victim-setup-read-idor-tp with ONLY the attacker terminal body cut short (JSON decode error). A body the host could not decode is missing evidence; the victim-setup read proof must not fall back to a raw substring match, so the invariant rejects with victim_setup_idor_victim_data_unproven.",
+  "description": "BH93 pin: twin of kern-2persona-victim-setup-read-idor-tp with ONLY the attacker terminal body cut short (JSON decode error). A body the host could not decode is missing evidence; the victim-setup read proof must not fall back to a raw substring match, so the invariant rejects with owner_planted_content_not_served.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

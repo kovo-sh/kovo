@@ -36,11 +36,21 @@ import {
   classifySessionBoundary,
   type SessionBoundaryExchange,
 } from '../src/server/kernel/support/session-boundary.ts'
-import { isDenialOrLoginHtmlResponse } from '../src/server/kernel/invariants/victim-setup-idor.ts'
+import { decodeEntryRequest } from '../src/server/kernel/support/protocol-entry-codec.ts'
+import { foldTranscriptEntryOutcome } from '../src/server/kernel/support/typed-outcome.ts'
 
 const ORIGIN = 'https://app.example.test'
 const KEY = 'c69-value-provenance-session-boundary-key'
 const MINTED = 'note_a9c4e7'
+
+/** Whether the entry's answer says the session was lost, as the composite AuthZ core reads it. */
+const isLostSession = (e: HostTranscriptEntry): boolean =>
+  classifySessionBoundary({
+    outcome: foldTranscriptEntryOutcome(e, decodeEntryRequest(e)),
+    presentedCredential: true,
+    responseHeaders: e.step.responseHeaders,
+    body: e.step.body ?? null,
+  }) === 'boundary'
 
 test('entity-id floors: one implementation re-exported by the k3 oracle; folded public-tenant name stays ineligible', () => {
   assert.equal(secondaryFk.isValidBaselineObjectId, floors.isValidBaselineObjectId)
@@ -213,6 +223,7 @@ function entry(id: string, o: EntryOpts): HostTranscriptEntry {
       sameSite: null,
     },
     ...(o.json !== undefined ? { json: o.json } : {}),
+    ...(o.json !== undefined && o.body === undefined ? { body: JSON.stringify(o.json) } : {}),
     ...(o.body !== undefined ? { body: o.body } : {}),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     requestHeaders: o.actor ? { authorization: `Bearer tok-${o.actor}` } : {},
@@ -223,6 +234,7 @@ function entry(id: string, o: EntryOpts): HostTranscriptEntry {
     origin: ORIGIN,
     step,
     timestampMs: o.ts,
+    seq: o.ts,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),
@@ -315,7 +327,7 @@ test('G3 composite: a read serving only an unauthored default word rejects; an a
     ])
   const fp = run({ id: MINTED, category: 'work' })
   assert.equal(fp.confirmed, false)
-  assert.match(fp.reason, /victim_setup_idor_victim_data_unproven/)
+  assert.match(fp.reason, /owner_planted_content_not_served/)
   const tp = run({ id: MINTED, title: 'Weekly planning notes', category: 'work' })
   assert.equal(tp.confirmed, true, tp.reason)
 })
@@ -412,12 +424,9 @@ test('M3: response denial no longer reads English page text; structural credenti
       contentType: 'text/html',
       body,
     })
+  assert.equal(isLostSession(html(PAGE('<h1>Unauthorized</h1><p>Q3 plan and roadmap</p>'))), false)
   assert.equal(
-    isDenialOrLoginHtmlResponse(html(PAGE('<h1>Unauthorized</h1><p>Q3 plan and roadmap</p>'))),
-    false,
-  )
-  assert.equal(
-    isDenialOrLoginHtmlResponse(html(PAGE('<form action="/login"><input type="password"></form>'))),
+    isLostSession(html(PAGE('<form action="/login"><input type="password"></form>'))),
     true,
   )
   const text = entry('ex_text', {
@@ -430,7 +439,7 @@ test('M3: response denial no longer reads English page text; structural credenti
     contentType: 'text/plain',
     body: 'Forbidden',
   })
-  assert.equal(isDenialOrLoginHtmlResponse(text), false)
+  assert.equal(isLostSession(text), false)
 })
 
 test('R3-05 review: ISO-8601 dates/timestamps are refused by entity-id floors, freshLeaves, and composite VSI read', () => {

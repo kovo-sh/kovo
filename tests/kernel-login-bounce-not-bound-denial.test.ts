@@ -3,7 +3,7 @@
  * c60-01c1ec334f (R3-05 FP pins): a login / IdP bounce is never an attested authorization denial of an authenticated
  * principal's object read.
  *
- *  - victim-setup-idor `isBoundProtocolSemanticDenial`: a Server Action `auth_redirect` (303 `x-action-redirect` to the
+ *  - composite `isBoundProtocolSemanticDenial`: a Server Action `auth_redirect` (303 `x-action-redirect` to the
  *    sign-in page) binds only an unauthenticated terminal (auth bypass), never an authenticated terminal (IDOR). The
  *    typed `rsc_auth_denial` twin keeps binding when it is a refusal (403), never when it names a dead session (401).
  *  - tenancy derived_copy `refused`: principal_a's direct O_b read answered `302 Location: /login` is no direct-read
@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
-import { isBoundProtocolSemanticDenial } from '../src/server/kernel/invariants/victim-setup-idor.ts'
+import { isBoundProtocolSemanticDenial } from '../src/server/kernel/support/protocol-entry-codec.ts'
 import { assessDerivedCopy } from '../src/server/kernel/oracles/tenancy-derived-copy.ts'
 import type {
   TenancyCanaryExchange,

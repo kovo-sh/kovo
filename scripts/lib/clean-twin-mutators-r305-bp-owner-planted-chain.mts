@@ -13,7 +13,7 @@
  *   - `useUpByReading` (any terminal, rebuilt as an idempotent `DELETE` that removed nothing): the owner's own reads before
  *     it use the record up, so their next read answers 410. `shown_once`: one read is enough. `view_limit`: the second is,
  *     and each answer counts the views left. `read_counter`: it counts the reads instead, under a volatile name. The record
- *     keeps its own collection: on a credential route the victim-setup oracle stands aside, and a hole in it stays unseen
+ *     keeps its own collection: a credential route and any other are judged alike, and a hole in either would show
  *     (P0 pmr-4635be29cc4a).
  *   - `queryScopedJsonRpc` (P0 kernel-r305-recall-e86cac805-ceed8285121f-p0-7f642e6b6e; a JSON-RPC write terminal the prober
  *     was refused first): both calls carry one URL query. `policy_write`: the owner opens the workspace between the two

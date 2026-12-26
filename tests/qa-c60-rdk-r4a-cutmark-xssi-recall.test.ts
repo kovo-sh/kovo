@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
-import { walkReading } from '../src/server/kernel/invariants/victim-setup-idor-response.ts'
+import { responseLeaves, type Entry } from '../src/server/kernel/authz/owner-planted-wire.ts'
 import { jsonText, readResponseJson } from '../src/server/kernel/support/response-json.ts'
 import type { HostSignedRecord } from '../src/server/kernel/oracles/family-1.ts'
 import { extractResponseScope } from '../src/server/kernel/oracles/family-1.ts'
@@ -128,7 +128,7 @@ describe('c60-3f241c4e0b: the JSONP lead grammar reads calls, never prose with a
 })
 
 describe('c60-2ad13e4832: the renamed parsers read through the sealed reading', () => {
-  test('victim-setup-idor-response jsonText / readResponseJson refuse a repeated key and a cut', () => {
+  test('response-json jsonText / readResponseJson refuse a repeated key and a cut', () => {
     assert.equal(jsonText(DUP), undefined)
     assert.deepEqual(jsonText(DOC), { id: '42', role: 'member' })
     assert.deepEqual(readResponseJson({ step: { body: DUP } }), { kind: 'unread' })
@@ -141,15 +141,14 @@ describe('c60-2ad13e4832: the renamed parsers read through the sealed reading', 
     assert.equal(readResponseJson({ step: { body: DOC } }).kind, 'parsed')
   })
 
-  test('walkReading reports an unread response as an unseen remainder (budget_exhausted)', () => {
-    const unseen: string[] = [],
-      seen: string[] = []
-    const dup = walkReading(readResponseJson({ step: { body: DUP } }), v => unseen.push(String(v)))
-    assert.equal(dup, 'budget_exhausted')
-    assert.equal(unseen.length, 0)
-    const doc = walkReading(readResponseJson({ step: { body: DOC } }), v => seen.push(String(v)))
-    assert.equal(doc, 'complete')
-    assert.deepEqual(seen.sort(), ['42', 'member'])
+  test('responseLeaves reports an unread response as unseen (null), never as an empty one', () => {
+    const wire = (body: string): Entry =>
+      ({
+        exchangeId: 'ex_read',
+        step: { id: 'ex_read', arm: 'probe', method: 'GET', route: '/a', status: 200, body },
+      }) as Entry
+    assert.equal(responseLeaves(wire(DUP)), null)
+    assert.deepEqual([...responseLeaves(wire(DOC))!].sort(), ['42', 'member'])
   })
 
   test('v8-family-evidence recordedJsonPayload and family-1 extractResponseScope never fold last-wins', () => {

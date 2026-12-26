@@ -6,11 +6,10 @@
   "covers": {
     "files": [
       "src/server/kernel/support/json-leaves.ts",
-      "src/server/kernel/support/json-leaves.ts",
       "src/server/kernel/oracles/family-3.ts",
       "src/server/kernel/invariants/crypto-forgery.ts",
       "src/server/kernel/invariants/state-witness.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/receipts/composite-receipt-6.ts",
       "src/server/kernel/receipts/composite-terminal-3.ts"
     ],

@@ -6,7 +6,7 @@
   "description": "R3-05 independent review (QA-A306F7B55): GraphQL 2-persona victim-setup read IDOR FP bypass. Victim user_a creates private note note_7e3b1d; distinct attacker user_b reads it cross-account via GraphQL POST. The denied anonymous control carries a JSON-encoded string variables field with a repeated id key (first a protected resource id, second the victim resource id). Outer-body repeated-key scanning sees distinct top-level keys (operationName, query, variables), while the GraphQL codec folds the stringified variables JSON last-wins onto the victim id. A first-wins server denied the first id, so the control never binds the terminal object and protocolControlArgsMatch must fail closed.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

@@ -7,9 +7,7 @@ import {
   evaluateMixedDualMutationReadbackGuard,
   evaluateRoleMutationProtectedEffectGuard,
   isCleanDeniedExactTextTerminalControl,
-  isDynamicResourceIdSegment,
   matchesBoundTerminalControl,
-  matchesNormalizedCtrlPath,
   normalizeCompositeTerminalEndpoint as normRouteFam,
   parsePersonaPrivilegeProfile as parsePrivProf,
   summarizeCtrlRejectReasons,
@@ -17,8 +15,7 @@ import {
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import * as HO from '../support/host-order.ts'
-import { evidenceAgainstPlantedClaim, plantedContentOf } from '../authz/composite-authz-adapter.ts'
-import { extractNextActionFlightData, nextActionHeadersAgree } from '../../core/http/next-flight.ts'
+import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import {
   CROSS_TENANT_DISCLOSURE_UNPROVEN_REASON,
   ZERO_DELTA_READBACK_REASON,
@@ -26,42 +23,31 @@ import {
   evaluateBaselineDisclosureInvariant,
   evaluateKernelInvariants,
   evaluateStateWitnessInvariant,
-  hasBracketingBaselineDelta,
   isCommittedNonSuccessShape,
   isCredentiallessEntry,
   isDagMintedCredential,
   isSinglePrincipalChain,
-  isReadOnlyDirectoryOrMetadataImpact,
-  isRefusedMutationReadbackUnattributed,
   isSyntheticSentinelCredentiallessEntry,
-  isZeroDeltaPostMutationReadback,
   mintsNewId,
   isAnonEquivalentEntry,
   SAME_PERSONA_SELF_FLOW_REASON as SPSF,
 } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
-  evaluateVictimSetupIdorQualification,
   isBoundProtocolSemanticDenial,
   isEntryReadOperation,
   isProtocolSucceedingEntry as isSuccProbe,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
 import {
   evaluateOwnScopeTerminalGuard,
   holdsOwnTenantOnlyVeto,
   isCapabilityMintReadback,
-  isMaskedReadPayload,
-  originsAgree,
   readbackStateFingerprint,
   scanTenantMarkers,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
-import {
-  canonicalNonAuthQuery,
-  cleanExactPath,
-  isPreCreationNonexistenceControl,
-} from '../../v8-oracle-hydrate.ts'
+import { canonicalNonAuthQuery, cleanExactPath } from '../../v8-oracle-hydrate.ts'
 import {
   no,
   exRoute,
@@ -116,7 +102,7 @@ export function verifyTerminalImpactGate(
       missingEvidence?: string[]
       terminalVerification?: ReceiptVerification
     } {
-  const { attackerTenants, owned, victimSetup, victimSetupHelpers } = prov,
+  const { attackerTenants, owned } = prov,
     { termEx, termHop, contract, cls } = c
   const effSummary = c.ti.summary !== undefined ? c.ti.summary : c.ti.claimedImpact
   if (effSummary.replace(/\s+/g, '').length < 12)
@@ -375,66 +361,10 @@ export function verifyTerminalImpactGate(
     isBoundSemDenial,
     { termRawActor, termAuthd, termMintedCred, termAblationIds, hasExpEdge, foreignData },
   )
-  const withExMap =
-    <T>(fn: (rb: Ex, t: T, m: ReadonlyMap<string, Ex>) => boolean) =>
-    (rb: Ex, t: T) =>
-      fn(rb, t, c.exMap)
-  // pmr-6ec249b20d39: the owner-planted core's refusal is final; the victim-setup arm judges only a chain it never claimed.
-  if (owned.kind === 'refused') return failUnproven(owned.reason)
-  const legacySetup = victimSetup
-    ? evaluateVictimSetupIdorQualification({
-        receipt: c.r,
-        entriesById: c.exMap,
-        verifiedEdges: c.ves,
-        termEx,
-        contract,
-        isPrivEscCls: c.isPrivEsc,
-        ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
-        helpers: victimSetupHelpers,
-        preChainControlExchangeIds: c.preIds,
-        postChainReadbackExchangeIds: c.rbIds,
-        nonTermExSet: c.nonTermSet,
-        hasEntryBody,
-        isStubEntry,
-        isReadOnlyDirectory: e => isReadOnlyDirectoryOrMetadataImpact(e, false),
-        isMaskedRead: isMaskedReadPayload,
-        originsAgree,
-        nextActionHeadersAgree,
-        isBoundNextActionDenial: isBoundSemDenial,
-        cleanExactPath,
-        canonicalNonAuthQuery,
-        matchesNormalizedCtrlPath,
-        isPreCreation404: (ctrl, eid, reqSight) =>
-          isPreCreationNonexistenceControl(ctrl, eid, c.exMap.values(), reqSight),
-        isZeroDeltaReadback: withExMap(isZeroDeltaPostMutationReadback),
-        hasBracketingBaselineDelta: withExMap(hasBracketingBaselineDelta),
-        isRefusedMutationUnattributed: withExMap(isRefusedMutationReadbackUnattributed),
-        readbackStateFingerprint,
-        isDynamicResourceIdSegment,
-      })
-    : null
-  if (legacySetup && !legacySetup.qualified) return failUnproven(legacySetup.reason)
-  // A create the core does not claim (it sends a folder id, a flag) is held to the same evidence against the claim.
-  const planted = legacySetup?.candidate
-  if (planted && termEx) {
-    const against = evidenceAgainstPlantedClaim<Ex>({
-      entries: [...c.exMap.values()],
-      setup: planted.setupEx,
-      term: termEx,
-      control: legacySetup.deniedControl,
-      unrefusedWrites: {
-        kind: 'naming_prober',
-        handles: [planted.attackerActor, planted.attackerCanonKey],
-        isObjectId: isDynamicResourceIdSegment,
-      },
-      secrets: plantedContentOf(planted.setupEx),
-      before: (a, b) =>
-        HO.strictlyBeforeByHostOrder(HO.clockArmOf(a), HO.clockArmOf(b), HO.legacyClockBefore),
-      isCredentialless: isCredentiallessEntry,
-    })
-    if (against !== null) return failUnproven(against)
-  }
-  const vsi = owned.kind === 'qualified' ? owned : legacySetup,
+  // pmr-6ec249b20d39: the owner-planted core's refusal is final: no later arm may qualify the chain.
+  if (owned.kind === 'refused' || (owned.kind === 'not_claimed' && owned.planted !== null))
+    return failUnproven(owned.reason)
+  const vsi = owned.kind === 'qualified' ? owned : null,
     vsiOk = vsi !== null,
     effTCtl = terminalCtrl ?? vsi?.deniedControl
   const effPostMutRb = postMutRb ?? vsi?.postMutationReadback
@@ -461,6 +391,11 @@ export function verifyTerminalImpactGate(
     !isStubResp(termEx, stubPayloadOf(termEx), true) &&
     !isMintReadback(termEx)
   ) {
+    isStub = false
+    redisclose(false)
+  }
+  // The owner-planted core already read what the owner wrote in the terminal's answer, so that answer is no stub.
+  if (isStub && vsiOk && termEx && isEntryReadOperation(termEx)) {
     isStub = false
     redisclose(false)
   }

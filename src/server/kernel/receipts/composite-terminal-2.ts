@@ -11,7 +11,7 @@ import {
   decodeEntryRequest,
   isStructuredEnvelopeTransport,
   protocolControlArgsMatch,
-} from '../invariants/victim-setup-idor.ts'
+} from '../support/protocol-entry-codec.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { clockSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'

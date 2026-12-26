@@ -65,6 +65,7 @@ function entry(
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     requestHeaders: o.requestHeaders ?? (o.actor ? { authorization: `Bearer tok-${o.actor}` } : {}),
     responseHeaders: { 'content-type': 'application/json' },
@@ -74,6 +75,7 @@ function entry(
     origin: ORIGIN,
     step,
     timestampMs: o.timestampMs,
+    seq: o.timestampMs,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),
@@ -205,7 +207,7 @@ test('@kernel clean-twin: an anonymous control presenting any floor or anti-forg
     const res = verifyWithControlHeaders({ [name]: 'junk-invalid-credential-999' })
     assert.equal(res.confirmed, false, `${name} on the anonymous control must reject`)
     assert.ok(
-      res.reason.startsWith('victim_setup_idor_missing_denied_control'),
+      res.reason.startsWith('owner_planted_missing_denied_control'),
       `${name}: ${res.reason}`,
     )
   }
