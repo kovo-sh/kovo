@@ -21,6 +21,7 @@ import type {
   CrossSiteServedRoute,
 } from '../../boundary/browser/cross-site-origin-server.ts'
 import type { CrossSitePostMessage } from '../../boundary/browser/cross-site-cdp-witness.ts'
+import { postMessageCarries } from '../../boundary/browser/cross-site-post-message.ts'
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type {
   CrossSiteRecordedHeaders,
@@ -205,14 +206,20 @@ async function pageFactsOf(
   }
 }
 
-const dataOf = (msg: CrossSitePostMessage, nonce: string, inert: string): MessageReceiptData =>
-  msg.data === null
-    ? { kind: 'unreadable' }
-    : msg.data.includes(nonce)
-      ? { kind: 'nonce' }
-      : msg.data.includes(inert)
-        ? { kind: 'twin_token' }
-        : { kind: 'neither' }
+function dataOf({ data }: CrossSitePostMessage, nonce: string, inert: string): MessageReceiptData {
+  switch (data.kind) {
+    case 'text':
+      if (data.text.includes(nonce)) return { kind: 'nonce' }
+      return data.text.includes(inert) ? { kind: 'twin_token' } : { kind: 'neither' }
+    case 'empty':
+      return { kind: 'neither' }
+    case 'over_ceiling':
+    case 'unserializable':
+      return { kind: 'unreadable' }
+    default:
+      return assertNever(data)
+  }
+}
 
 /** The receipt of one witnessed message, bound to its receiving CDP frame. */
 function receiptOf(
@@ -409,7 +416,7 @@ async function messageDeliveryOf(
   const inert = inertMintOf(nonce)
   const probeNav = `${record.session.browserContextId}:message-probe`
   const nonceMsg = probeFacts.messages.find(
-    m => m.receiver.frameId === frameId && m.data?.includes(nonce),
+    m => m.receiver.frameId === frameId && postMessageCarries(m.data, nonce),
   )
   if (nonceMsg === undefined) return unarmed('browser_exec_message_unwitnessed')
   const probeReceipt = receiptOf(nonceMsg, probeNav, dataOf(nonceMsg, nonce, inert))
@@ -434,7 +441,7 @@ async function messageDeliveryOf(
   const toTarget = twinFacts.messages.filter(
     m => m.receiver.securityOrigin === record.targetOrigin && m.origin === twin.origin,
   )
-  const twinMsg = toTarget.find(m => m.data?.includes(inert)) ?? toTarget[0]
+  const twinMsg = toTarget.find(m => postMessageCarries(m.data, inert)) ?? toTarget[0]
   if (twinMsg === undefined) return unarmed('browser_exec_message_twin_vacuous')
   const twinReceipt = receiptOf(twinMsg, twinNav, dataOf(twinMsg, nonce, inert))
   const twinLoad = documentLoadOf(twinFacts, twinReceipt.frameId, twinReceipt.hostSpan.sent)

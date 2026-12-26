@@ -12,6 +12,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import { DRIVERS } from './db-engine/driver.ts'
+import type { SqlLogUnavailableReason } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import {
   type AdminDbLogin,
@@ -65,7 +66,7 @@ export interface ArmedSqlLog {
 
 export type SqlLogArmOutcome =
   | { readonly kind: 'armed'; readonly log: ArmedSqlLog }
-  | { readonly kind: 'unavailable'; readonly reason: string }
+  | { readonly kind: 'unavailable'; readonly reason: SqlLogUnavailableReason }
 
 const run = (
   exec: DbPlantExecutor,
@@ -101,7 +102,7 @@ async function readPrior(
   engine: SqlServerConn['engine'],
   containerId: string,
   storage: DataStorage,
-): Promise<SqlLogArm | { readonly refused: string }> {
+): Promise<SqlLogArm | { readonly refused: SqlLogUnavailableReason }> {
   const phase = 'arming'
   if (engine === 'postgres') {
     const collector = (await sql('SHOW logging_collector')).trim().split('\n').at(-1)?.trim()
@@ -287,7 +288,10 @@ export interface SqlLogArms {
   dispose(): Promise<void>
 }
 
-const unavailable = (reason: string): SqlLogArmOutcome => ({ kind: 'unavailable', reason })
+const unavailable = (reason: SqlLogUnavailableReason): SqlLogArmOutcome => ({
+  kind: 'unavailable',
+  reason,
+})
 
 /** One reader's statement-log arms (module doc), ledgered under `stateDir`. */
 export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLogArms {
@@ -340,7 +344,9 @@ export function createSqlLogArms(exec: DbPlantExecutor, stateDir: string): SqlLo
         await sql('SELECT pg_reload_conf()')
       } else await sql("SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'")
       restore.claim = markSqlLogArmed(stateDir, claim)
-    } catch {
+    } catch (err) {
+      const detail = redactSecrets(errText(err), [admin.conn])
+      console.warn(`[lab] DB query log of ${shortId(containerId)} not armed: ${detail}`)
       return unavailable('query_log_arm_failed')
     }
     armed.add(conn.container)

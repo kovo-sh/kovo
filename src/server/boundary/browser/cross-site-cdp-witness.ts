@@ -34,30 +34,23 @@ import {
   type CdpWitnessConsumer,
   type WitnessDrain,
 } from './browser-witness-cdp.ts'
+import {
+  decodePostMessageData,
+  POST_MESSAGE_DATA_READER,
+  type PostMessageData,
+} from './cross-site-post-message.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { HostExecutionAttestor } from './scoped-browser-types.ts'
 
 export type { CdpWitnessTarget } from './browser-witness-wire-ledger.ts'
 
-// kovo-cap: physical:CROSS_SITE_POST_MESSAGE_BYTES — per-message payload retained from the isolated-world listener (over-ceiling = null).
-export const CROSS_SITE_POST_MESSAGE_MAX_BYTES = 64 * 1024
-
 const WITNESS_WORLD = 'kovo-cross-site-witness'
 const POST_MESSAGE_BINDING = '__kovoCrossSitePostMessage'
 const CLICK_BINDING = '__kovoCrossSiteClick'
 const WITNESS_LISTENER_SCRIPT = `(() => {
+  const readData = ${POST_MESSAGE_DATA_READER};
   const report = globalThis[${JSON.stringify(POST_MESSAGE_BINDING)}];
   if (typeof report === 'function') addEventListener('message', e => {
-    let data = null;
-    let dataTruncated = false;
-    try {
-      if (typeof e.data === 'string') data = e.data;
-      else if (e.data !== undefined && e.data !== null) data = JSON.stringify(e.data);
-    } catch { data = null; }
-    if (typeof data === 'string' && data.length > ${CROSS_SITE_POST_MESSAGE_MAX_BYTES}) {
-      data = null;
-      dataTruncated = true;
-    }
     report(JSON.stringify({
       isTrusted: e.isTrusted === true,
       origin: String(e.origin),
@@ -65,8 +58,7 @@ const WITNESS_LISTENER_SCRIPT = `(() => {
       selfOrigin: String(self.origin),
       windowName: String(window.name),
       dataType: typeof e.data,
-      data,
-      dataTruncated,
+      data: readData(e.data),
     }));
   }, true);
   const reportClick = globalThis[${JSON.stringify(CLICK_BINDING)}];
@@ -93,7 +85,7 @@ export interface CrossSitePostMessage {
   readonly origin: string
   readonly frameUrl: string
   readonly dataType: string
-  readonly data: string | null
+  readonly data: PostMessageData
   readonly receivedAt: number
   readonly target: CdpWitnessTarget
   readonly receiver: CrossSiteMessageReceiver
@@ -174,6 +166,12 @@ async function documentPointOf(send: CdpSend, point: ViewportPoint): Promise<Doc
   return { x: Math.round(point.x + left), y: Math.round(point.y + top) } as DocumentPoint
 }
 
+/** How the hit control renders in its own document, or why the host could not tell. */
+export type ControlRendering =
+  /** Effective opacity: ancestor opacities multiplied, across shadow roots (`visibility: hidden` = 0). */
+  | { readonly kind: 'computed'; readonly opacity: number }
+  | { readonly kind: 'unreadable'; readonly why: 'node_not_in_tree' | 'style_unreadable' }
+
 export type CrossSiteHitTest =
   | {
       readonly kind: 'hit'
@@ -191,8 +189,7 @@ export type CrossSiteHitTest =
         readonly hitNodeId: number
         readonly controlNodeId: number
       }
-      /** Effective rendered opacity of the hit control (ancestor opacities multiplied; `visibility: hidden` = 0). */
-      readonly controlOpacity: number
+      readonly controlRendering: ControlRendering
     }
   | { readonly kind: 'miss'; readonly stage: 'control' | 'iframe'; readonly detail: string }
 
@@ -284,42 +281,43 @@ function parseObservedClick(
   return { kind: 'ok', value: { frameId, isTrusted, userActivation, receivedAt } }
 }
 
-/** Element ancestor chain (root -> node) of `backendNodeId` in a `DOM.getDocument({ depth: -1 })` tree. */
+/** Element ancestor chain (root -> node) of `backendNodeId` in a pierced `DOM.getDocument` tree, shadow roots included. */
 function ancestorBackendIds(node: Json, backendNodeId: number): number[] | null {
   const id = num(node.backendNodeId)
   const isElement = num(node.nodeType) === 1
   if (id === backendNodeId) return isElement ? [backendNodeId] : []
-  for (const child of list(node.children)) {
+  for (const child of [...list(node.shadowRoots), ...list(node.children)]) {
     const found = ancestorBackendIds(obj(child), backendNodeId)
     if (found !== null) return isElement && id !== null ? [id, ...found] : found
   }
   return null
 }
 
-/** Effective rendered opacity of `backendNodeId` in `send`'s document via CDP `DOM` + `CSS` (`NaN`: unreadable). */
-async function effectiveControlOpacity(send: CdpSend, backendNodeId: number): Promise<number> {
+/** How `backendNodeId` renders in `send`'s document, via CDP `DOM` + `CSS`. */
+async function controlRenderingOf(send: CdpSend, backendNodeId: number): Promise<ControlRendering> {
   await send('DOM.enable')
   await send('CSS.enable')
-  const root = obj((await send('DOM.getDocument', { depth: -1 })).root)
+  const root = obj((await send('DOM.getDocument', { depth: -1, pierce: true })).root)
   const chain = ancestorBackendIds(root, backendNodeId)
-  if (chain === null || chain.length === 0) return Number.NaN
+  if (chain === null || chain.length === 0) return { kind: 'unreadable', why: 'node_not_in_tree' }
   const pushed = await send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds: chain })
   const nodeIds = list(pushed.nodeIds).map(num)
   if (nodeIds.length !== chain.length || nodeIds.some(id => id === null || id <= 0))
-    return Number.NaN
-  let effective = 1
+    return { kind: 'unreadable', why: 'node_not_in_tree' }
+  let opacity = 1
   for (const nodeId of nodeIds) {
     const props = list((await send('CSS.getComputedStyleForNode', { nodeId })).computedStyle).map(
       obj,
     )
     const prop = (name: string) => str(props.find(p => p.name === name)?.value)
     const visibility = prop('visibility')
-    if (visibility === 'hidden' || visibility === 'collapse') return 0
-    const opacity = Number.parseFloat(prop('opacity') ?? '')
-    if (!Number.isFinite(opacity)) return Number.NaN
-    effective *= opacity
+    if (visibility === 'hidden' || visibility === 'collapse')
+      return { kind: 'computed', opacity: 0 }
+    const own = Number.parseFloat(prop('opacity') ?? '')
+    if (!Number.isFinite(own)) return { kind: 'unreadable', why: 'style_unreadable' }
+    opacity *= own
   }
-  return effective
+  return { kind: 'computed', opacity }
 }
 
 function parsePostMessage(
@@ -340,20 +338,16 @@ function parsePostMessage(
   const frameUrl = str(r.frameUrl)
   const selfOrigin = str(r.selfOrigin)
   const windowName = str(r.windowName)
+  const data = decodePostMessageData(r.data)
   if (
     typeof r.isTrusted !== 'boolean' ||
     origin === null ||
     frameUrl === null ||
     selfOrigin === null ||
-    windowName === null
+    windowName === null ||
+    data === null
   )
     return MALFORMED_PAYLOAD
-  if (r.dataTruncated === true) {
-    process.emitWarning(
-      `cross-site witness postMessage payload exceeded ${CROSS_SITE_POST_MESSAGE_MAX_BYTES} bytes; omitted fail-closed`,
-      { code: 'KOVO_CROSS_SITE_POST_MESSAGE_TRUNCATED' },
-    )
-  }
   return {
     kind: 'ok',
     value: {
@@ -361,7 +355,7 @@ function parsePostMessage(
       origin,
       frameUrl,
       dataType: str(r.dataType) ?? 'unknown',
-      data: str(r.data),
+      data,
       receivedAt,
       target,
       receiver: { ...context, selfOrigin, windowName },
@@ -558,7 +552,9 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
           detail: `control_hit_${String(owner.nodeName ?? 'nothing').toLowerCase()}`,
         }
       const box = obj((await rootSend('DOM.getBoxModel', { backendNodeId: ownerId })).model)
-      const [left = 0, top = 0] = list(box.content).map(v => num(v) ?? 0)
+      const [left = null, top = null] = list(box.content).map(num)
+      if (left === null || top === null)
+        return { kind: 'miss', stage: 'control', detail: 'control_box_unreadable' }
       // A box model is measured in the viewport, so the difference is a point of the iframe's own viewport.
       const framed = viewportPoint(point.x - left, point.y - top)
       const inner = await nodeAt(child.send, await documentPointOf(child.send, framed))
@@ -574,7 +570,7 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
         iframeComputed: { nodeName, elementId: idAt >= 0 ? (attrs[idAt + 1] ?? null) : null },
         top: { hitNodeId: ownerId, iframeOwnerNodeId: ownerId, contentFrameId: frameId },
         child: { frameId, hitNodeId: innerId, controlNodeId: innerId },
-        controlOpacity: await effectiveControlOpacity(child.send, innerId),
+        controlRendering: await controlRenderingOf(child.send, innerId),
       }
     }
 

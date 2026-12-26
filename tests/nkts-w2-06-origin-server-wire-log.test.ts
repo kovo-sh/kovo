@@ -200,7 +200,8 @@ function deliveryOver(session: Partial<CrossSiteOriginPageSession>) {
 }
 
 const message = (origin: string, frameUrl: string, isTrusted = true) => ({
-  ...{ isTrusted, origin, frameUrl, dataType: 'string', data: TOKEN, receivedAt: 5 },
+  ...{ isTrusted, origin, frameUrl, dataType: 'string', receivedAt: 5 },
+  data: { kind: 'text', text: TOKEN },
   target: 'page',
   receiver: { frameId: 'P', securityOrigin: CANARY, selfOrigin: CANARY, windowName: '' },
 })
@@ -390,7 +391,7 @@ describe('clickjacking over a log with a hole', () => {
         kind: 'hit',
         top: { hitNodeId: 1, iframeOwnerNodeId: 1, contentFrameId: 'F' },
         child: { frameId: 'F', hitNodeId: 2, controlNodeId: 2 },
-        controlOpacity: 1,
+        controlRendering: { kind: 'computed', opacity: 1 },
       },
     }
     const survival = { preClickAttachedFrameId: 'F', postClickAttachedFrameId: 'F' }

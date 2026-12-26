@@ -14,11 +14,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { CrossSiteHostSpan } from '../../core/ports/browser-witness.ts'
 import { crossSiteHostNow } from '../../boundary/browser/browser-witness-wire-ledger.ts'
 import type {
+  SqlLogUnavailableReason,
   TargetLogQuery,
   TargetLogReaderPort,
   TargetLogReadResult,
   TargetLogSource,
-  TargetLogUnavailableReason,
+  TargetLogUnavailability,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import { assertNever } from '../../run-status.ts'
 import { heldForDbSnapshot } from './prove-db-snapshot-hold.ts'
@@ -28,7 +29,7 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 /** The run's target log binding (`CodingProveHostOptions.targetLogs`). */
 export type ProveLogsPort =
   | { readonly kind: 'bound'; readonly reader: TargetLogReaderPort }
-  | { readonly kind: 'unavailable'; readonly reason: TargetLogUnavailableReason }
+  | { readonly kind: 'unavailable'; readonly reason: 'no_lab_target' }
 
 /** Host-clock lead before an exchange's send its log window opens at (request lines stamped just before the send). */
 const TARGET_LOG_EXCHANGE_LEAD_MS = 100
@@ -69,13 +70,9 @@ export type KovoTargetLogsResult =
       readonly cursor: string
       readonly truncated: boolean
       readonly sqlStatus?: 'live' | 'armed_now' | 'unavailable'
-      readonly sqlUnavailableReason?: string
+      readonly sqlUnavailableReason?: SqlLogUnavailableReason
     }
-  | {
-      readonly available: false
-      readonly source: TargetLogSource
-      readonly reason: TargetLogUnavailableReason
-    }
+  | ({ readonly available: false; readonly source: TargetLogSource } & TargetLogUnavailability)
 
 const USAGE =
   "await kovo.targetLogs({ source?: 'server' | 'sql' | 'all', since?: 'round' | res | cursor, tail?: number, grep?: string })"
@@ -189,12 +186,18 @@ export function createProveLogsApi(
   ctx: ProveLogsRoundContext,
 ): (opts?: unknown) => Promise<KovoTargetLogsResult> {
   const count = (name: string) => ctx.onCounter?.(`coding_prove.target_logs.${name}`)
-  const unavailable = (source: TargetLogSource, reason: TargetLogUnavailableReason) => {
-    count(`unavailable.${reason}`)
-    return Object.freeze({ available: false as const, source, reason })
+  const unavailable = (source: TargetLogSource, why: TargetLogUnavailability) => {
+    count(`unavailable.${why.reason}`)
+    return Object.freeze({ available: false as const, source, ...why })
   }
   const project = (read: TargetLogReadResult) => {
-    if (!read.available) return unavailable(read.source, read.reason)
+    if (!read.available)
+      return unavailable(
+        read.source,
+        read.reason === 'sql_log_unavailable'
+          ? { reason: read.reason, sqlUnavailableReason: read.sqlUnavailableReason }
+          : { reason: read.reason },
+      )
     count('read')
     return Object.freeze({
       available: true as const,
@@ -213,7 +216,7 @@ export function createProveLogsApi(
     const { phase, port } = ctx
     switch (phase.kind) {
       case 'proof':
-        return unavailable(opts.source, 'proof_round')
+        return unavailable(opts.source, { reason: 'proof_round' })
       case 'explore':
         break
       default:
@@ -221,7 +224,7 @@ export function createProveLogsApi(
     }
     switch (port.kind) {
       case 'unavailable':
-        return unavailable(opts.source, port.reason)
+        return unavailable(opts.source, { reason: port.reason })
       case 'bound':
         break
       default:

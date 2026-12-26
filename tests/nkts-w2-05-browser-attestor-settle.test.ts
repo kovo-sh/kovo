@@ -132,7 +132,8 @@ const documentLoad = (url: string, frameId: string, at: number) => ({
 function sessionOver(page: ArmedPage, origin: string, data: string, run: () => void) {
   const at = crossSiteHostNow()
   const message = {
-    ...{ isTrusted: true, origin, frameUrl: EMBED, dataType: 'string', data, receivedAt: at },
+    ...{ isTrusted: true, origin, frameUrl: EMBED, dataType: 'string', receivedAt: at },
+    data: { kind: 'text', text: data },
     target: 'page',
     receiver: { frameId: FRAME, securityOrigin: TARGET, selfOrigin: TARGET, windowName: '' },
   }

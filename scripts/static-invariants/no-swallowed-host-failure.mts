@@ -1,7 +1,7 @@
 /**
  * Swallowed host custody failure guard (type-safety migration wave A). A browser, sign-in, lab-sensor or host-send
  * step that failed must reach its reader as a typed arm: an empty answer reads as "clean", and a silent twin on a page
- * the attestation binding never reached is a false confirmation. Zero baseline, five shapes:
+ * the attestation binding never reached is a false confirmation. Zero baseline, six shapes:
  *  1. `attachToPage(...)` / `attachToCdp(...)` whose receipt nobody reads, or a browser witness `drain(...)` whose
  *     `settled | deadline` outcome nobody reads (a cut wait would pass for a settled page);
  *  2. a hardcoded `bindingInstalled: true` in `verify/**` (it is a host observation: read the install receipt);
@@ -10,6 +10,8 @@
  *     once read as "static persona" and sent the shared session;
  *  4. an argument-less `socket.destroy()` outside the one `finish` that settles the typed outcome;
  *  5. a bare `if (!parsed.success) continue` in an export reader: a damaged persisted receipt vanishes unreported.
+ *
+ *  6. a `catch` without a binding that returns in a target-log module: the cause of an unreadable log is lost.
  *
  * Rule 3 skips functions serialized into the page (`page.evaluate(...)`): they hold no host custody and cannot report.
  */
@@ -43,6 +45,8 @@ const LAB_SENSORS = [
   'src/server/runtime/lab/lab-ebpf-',
   'src/server/runtime/lab/lab-runner-sensors',
 ]
+/** Target log custody: rule 6 only. */
+const TARGET_LOGS = ['src/server/runtime/lab/target-log-']
 /** Readers of persisted receipts: rule 5 only. */
 const RECEIPT_READERS = ['src/server/app/export/']
 const ATTACH: ReadonlySet<string> = new Set(['attachToPage', 'attachToCdp'])
@@ -157,6 +161,13 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
       else if (under(file, ISOLATED_MINT) && isSwallowingBlock(node.block))
         flag(node, '`catch` answers an empty value for a failed isolated login; return its `fault`')
     }
+    if (
+      ts.isCatchClause(node) &&
+      node.variableDeclaration === undefined &&
+      under(file, TARGET_LOGS) &&
+      node.block.statements.some(ts.isReturnStatement)
+    )
+      flag(node, '`catch` answers without its cause; bind the error and report it (redacted)')
     if (receiptReader && isSkippedDecode(node))
       flag(
         node,
@@ -228,6 +239,8 @@ const CLEAN: Readonly<Record<string, string>> = {
     '}',
     '',
   ].join('\n'),
+  'src/server/runtime/lab/target-log-arm.ts':
+    'export async function arm(sql, warn) {\n  try { await sql() } catch (err) { warn(err); return FAILED }\n}\n',
   'src/server/verify/coding-prove/prove-browser-nav.ts':
     "export const nav = rec => ({ bindingInstalled: rec.binding.kind === 'attached' })\n",
 }
@@ -242,7 +255,8 @@ export const invariant: RepoInvariant = {
       .files('src/server')
       .filter(f => f.startsWith(SERVER) && f.endsWith('.ts') && !f.startsWith(KERNEL))
       .filter(f => {
-        if (under(f, [...HOST_CUSTODY, ...LAB_SENSORS, ...RECEIPT_READERS])) return true
+        if (under(f, [...HOST_CUSTODY, ...LAB_SENSORS, ...TARGET_LOGS, ...RECEIPT_READERS]))
+          return true
         const text = ctx.read(f)
         return text.includes('attachTo') || text.includes('bindingInstalled')
       })
@@ -270,6 +284,8 @@ export const invariant: RepoInvariant = {
         'export function find(store, id) {\n  try { return store.run(id) } catch { return null }\n}\n',
       'src/server/app/export/planted.ts':
         'export function read(ps) { for (const p of ps) { if (!p.success) continue; use(p.data) } }\n',
+      'src/server/runtime/lab/target-log-planted.ts':
+        'export async function arm(sql) {\n  try { await sql() } catch { return FAILED }\n}\n',
       'src/server/boundary/custody/planted.ts':
         'export const drop = path => { try { unlinkSync(path) } catch { /* no sidecar */ } }\n',
       'src/server/verify/coding-prove/planted.ts':

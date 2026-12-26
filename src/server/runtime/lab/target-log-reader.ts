@@ -21,12 +21,13 @@ import ipaddr from 'ipaddr.js'
 import { isLoopbackLiteral, stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import type {
   LogSanitizerPort,
+  SqlLogUnavailableReason,
   TargetLogCursor,
   TargetLogQuery,
   TargetLogReaderPort,
   TargetLogReadResult,
   TargetLogSource,
-  TargetLogUnavailableReason,
+  TargetLogUnavailability,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import {
   TARGET_LOG_READ_MAX_BYTES,
@@ -123,14 +124,16 @@ export type SqlStatus =
       readonly lines: readonly TimedLine[]
       readonly truncated: boolean
     }
-  | { readonly status: 'unavailable'; readonly reason: string }
+  | { readonly status: 'unavailable'; readonly reason: SqlLogUnavailableReason }
 
 const NS_PER_MS = 1_000_000n
 
-class TargetLogUnavailable extends Error {
-  readonly reason: TargetLogUnavailableReason
+type ReadFailureReason = Exclude<TargetLogUnavailability['reason'], 'sql_log_unavailable'>
 
-  constructor(reason: TargetLogUnavailableReason) {
+class TargetLogUnavailable extends Error {
+  readonly reason: ReadFailureReason
+
+  constructor(reason: ReadFailureReason) {
     super(`target log unavailable: ${reason}`)
     this.reason = reason
   }
@@ -613,7 +616,12 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
       if (source !== 'server') {
         sql = await readSql(facts.dbConnections, sanitizer, tail, sig)
         if (sql.status === 'unavailable' && source === 'sql')
-          return { available: false, source, reason: 'sql_log_unavailable' }
+          return {
+            available: false,
+            source,
+            reason: 'sql_log_unavailable',
+            sqlUnavailableReason: sql.reason,
+          }
         if (sql.status !== 'unavailable') {
           lines.push(...sql.lines)
           truncated ||= sql.truncated

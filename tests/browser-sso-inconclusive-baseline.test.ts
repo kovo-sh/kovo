@@ -30,7 +30,7 @@ const rpMessage: CrossSitePostMessage = {
   origin: RP,
   frameUrl: `${RECEIVER}/`,
   dataType: 'string',
-  data: JSON.stringify({ access_token: TOKEN }),
+  data: { kind: 'text', text: JSON.stringify({ access_token: TOKEN }) },
   receivedAt: 1500,
   target: 'page',
   receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },

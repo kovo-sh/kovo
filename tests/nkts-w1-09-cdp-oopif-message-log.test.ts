@@ -55,7 +55,7 @@ const refusing = cdpSession({
 const messageFrom = (origin: string, data: string) =>
   JSON.stringify({
     ...{ isTrusted: true, origin, frameUrl: `${TARGET}/embed`, selfOrigin: TARGET },
-    ...{ windowName: '', dataType: 'string', data, dataTruncated: false },
+    ...{ windowName: '', dataType: 'string', data: { kind: 'text', text: data } },
   })
 const GOOD_CLICK = JSON.stringify({ isTrusted: true, userActivation: true })
 
@@ -84,7 +84,12 @@ test('an instrumented OOPIF with valid binding events has a complete log', async
   assert.equal(log.kind, 'complete')
   assert.deepEqual(
     log.messages.map(m => [m.data, m.receiver]),
-    [['hello', { frameId: 'F-1', securityOrigin: TARGET, selfOrigin: TARGET, windowName: '' }]],
+    [
+      [
+        { kind: 'text', text: 'hello' },
+        { frameId: 'F-1', securityOrigin: TARGET, selfOrigin: TARGET, windowName: '' },
+      ],
+    ],
   )
   assert.equal(witness.omitted(), 0)
 })
@@ -125,6 +130,12 @@ const dropped: readonly (readonly [
     CONTEXT,
     { binding: 'post_message', reason: 'malformed_payload' },
   ],
+  [
+    POST_MESSAGE,
+    messageFrom(ORIGIN, 'x').replace('"kind":"text"', '"kind":"other"'),
+    CONTEXT,
+    { binding: 'post_message', reason: 'malformed_payload' },
+  ],
   [CLICK, GOOD_CLICK, 99, { binding: 'click', reason: 'context_unbound' }],
   [CLICK, '{', CONTEXT, { binding: 'click', reason: 'malformed_payload' }],
   [CLICK, '{"isTrusted":true}', CONTEXT, { binding: 'click', reason: 'malformed_payload' }],
@@ -140,7 +151,7 @@ for (const [name, payload, context, gap] of dropped)
     assert.deepEqual([log.omitted, witness.omitted()], [1, 1])
     assert.deepEqual(
       log.messages.map(m => m.data),
-      ['kept'],
+      [{ kind: 'text', text: 'kept' }],
     )
   })
 

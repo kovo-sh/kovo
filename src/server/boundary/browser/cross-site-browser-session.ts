@@ -29,8 +29,8 @@ import { principalLineage } from '../transport/broker-jar-types.ts'
 import { normalizeRunKey } from '../transport/broker-types.ts'
 import type { Grant } from '../transport/broker.ts'
 import { attachCdpWitnessBus, requiredHostCdpSession } from './browser-witness-cdp.ts'
-import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
-import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import { attachCrossSiteCdpWitness, type CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import { postMessageCarries } from './cross-site-post-message.ts'
 import {
   attestedCrossSiteCookies,
   openCrossSiteOriginPage,
@@ -507,7 +507,7 @@ async function readFrom(
       // The frame the isolated-world listener saw receive this very job, from the canary page.
       const log = session.witness.messageLog()
       const receivers = log.messages
-        .filter(m => m.isTrusted && m.origin === canary && m.data?.includes(job) === true)
+        .filter(m => m.isTrusted && m.origin === canary && postMessageCarries(m.data, job))
         .map(m => m.receiver)
       const [receiver, ...others] = receivers
       // Only a complete log proves this frame the sole receiver.

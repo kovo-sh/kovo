@@ -202,12 +202,20 @@ for (const { name, applied, rows } of [
     const reader = h.reader(argv => {
       const arm = (argv.at(-1) ?? '').includes("general_log = 'ON'")
       const out = arm && !applied ? '' : dbServerAnswer(h.file, 'mysql', argv)
-      if (arm) throw new Error('access denied')
+      if (arm) throw new Error('access denied for pw-In-Custody')
       return out
     })
+    const warn = t.mock.method(console, 'warn', () => undefined)
     const read = await reader.read({ source: 'all' })
     assert.ok(read.available, JSON.stringify(read))
     assert.equal(read.sqlUnavailableReason, 'query_log_arm_failed')
+    assert.deepEqual(await reader.read({ source: 'sql' }), {
+      ...{ available: false, source: 'sql', reason: 'sql_log_unavailable' },
+      sqlUnavailableReason: 'query_log_arm_failed',
+    })
+    const warned = warn.mock.calls.map(c => String(c.arguments[0])).join('\n')
+    assert.match(warned, /not armed: .*access denied/)
+    assert.ok(!warned.includes('pw-In-Custody'), warned)
     await reader.dispose()
     assert.deepEqual(h.server(), { ...UNARMED, rows })
   })
