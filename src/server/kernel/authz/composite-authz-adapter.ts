@@ -6,7 +6,7 @@
  *    closed terminal, proven by wire provenance alone.
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
- * opaque id, is not told from content; a noisier chain, a `DELETE` and a `404` control are refused here.
+ * opaque id, is not told from content; a chain with other reads, a `DELETE` and a `404` control are not claimed here.
  */
 import {
   decodeRequestArgsMeta,
@@ -451,7 +451,11 @@ function isPublicSighting(e: Entry, term: Entry, secrets: readonly string[]): bo
   )
 }
 
-/** The effect a composite receipt's terminal proves on an owner-planted object, or why it does not. */
+/**
+ * The effect a composite receipt's terminal proves on an owner-planted object. `refused` names evidence against the
+ * claim and is final for the receipt: no other arm may qualify the chain. `not_claimed` is a chain this core does not
+ * read as planting an object, or whose effect it lacks the evidence to judge.
+ */
 export type CompositeAuthzTerminal<E extends Entry> =
   | { readonly kind: 'not_claimed' }
   | { readonly kind: 'refused'; readonly reason: string }
@@ -481,7 +485,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   if (!claimed || (chain.explicitOracleFamily ?? 'dual_tenant_abac') !== 'dual_tenant_abac')
     return { kind: 'not_claimed' }
   const sealed = sealChain(chain)
-  if (sealed === null) return refused('owner_planted_chain_unordered')
+  if (sealed === null) return { kind: 'not_claimed' }
   const planted = findOwnerPlantedObject(chain, sealed)
   if (planted === null || !term) return { kind: 'not_claimed' }
   const { setupEx: setup, atoms } = planted
@@ -504,7 +508,6 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     const isAction = decodeEntryRequest(term).transport === 'next-action'
     return h.sameAccount(c, term) && (isAction || effectiveProtocolControlStatus(c) !== 401)
   })
-  if (control === undefined) return refused('owner_planted_object_missing_denied_control')
 
   const planned = askedBy(setup)?.args ?? []
   const authored = contentOf(planned)
@@ -534,9 +537,22 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     h.isCredentialless(e)
       ? isMutationPossiblyLanded(e)
       : !isHttpAuthDenied(e.step.status) || isMutationPossiblyLanded(e)
-  if (strays.some(isStray)) return refused('owner_planted_chain_unlisted_hop')
-  if (strays.some(e => h.isCredentialless(e) && isPublicSighting(e, term, secrets)))
-    return refused('owner_planted_object_public')
+  // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover. A write served
+  // between the create and the terminal may be the grant, unless the prober was refused this very object after it.
+  const isDisproved = (e: E): boolean =>
+    control !== undefined &&
+    !h.isCredentialless(control) &&
+    before(e, control) &&
+    controlScope(control, term, atoms, chain.isObjectId) === 'same'
+  const mayGrant = (e: E): boolean =>
+    isMutationPossiblyLanded(e) && !before(e, setup) && !before(term, e) && !isDisproved(e)
+  if (strays.some(mayGrant)) return refused('owner_planted_chain_unlisted_hop')
+  const anonymous = strays.filter(e => h.isCredentialless(e))
+  const isShown = (e: E): boolean =>
+    isHttp2xx(e.step.status) && secrets.some(v => (e.step.body ?? '').includes(v))
+  if (anonymous.some(isShown)) return refused('owner_planted_object_public')
+  if (control === undefined || strays.some(isStray)) return { kind: 'not_claimed' }
+  if (anonymous.some(e => isPublicSighting(e, term, secrets))) return { kind: 'not_claimed' }
 
   const qualified: CompositeAuthzTerminal<E> = {
     kind: 'qualified',
@@ -549,9 +565,9 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   if (isEntryReadOperation(term)) {
     const shown = [...(responseLeaves(term) ?? [])]
     const leaks = shown.some(v => authored.has(v.trim().toLowerCase()) && !isSent(v))
-    return leaks ? qualified : refused('owner_planted_content_not_disclosed')
+    return leaks ? qualified : { kind: 'not_claimed' }
   }
-  if (readback === undefined) return refused('owner_planted_object_missing_readback')
+  if (readback === undefined) return { kind: 'not_claimed' }
   const wrote = (askedBy(term)?.args ?? []).filter(v => contentOf([v]).size > 0)
   const isAuthored = (v: unknown): boolean =>
     typeof v === 'string' && authored.has(v.trim().toLowerCase())
@@ -563,5 +579,5 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     ),
   )
   const moved = baseline !== undefined && chain.movedSinceBaseline(readback, term)
-  return rewritten || moved ? qualified : refused('owner_planted_object_unchanged')
+  return rewritten || moved ? qualified : { kind: 'not_claimed' }
 }

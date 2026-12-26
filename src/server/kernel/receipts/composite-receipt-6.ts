@@ -378,6 +378,8 @@ export function verifyTerminalImpactGate(
     <T>(fn: (rb: Ex, t: T, m: ReadonlyMap<string, Ex>) => boolean) =>
     (rb: Ex, t: T) =>
       fn(rb, t, c.exMap)
+  // pmr-6ec249b20d39: the owner-planted core's refusal is final; the victim-setup arm judges only a chain it never claimed.
+  if (owned.kind === 'refused') return failUnproven(owned.reason)
   const legacySetup = victimSetup
     ? evaluateVictimSetupIdorQualification({
         receipt: c.r,
