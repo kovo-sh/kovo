@@ -391,11 +391,13 @@ describe('replayOwnChange', () => {
       startBase: f.base,
       landedMain: main,
       ownBase: null,
+      env: f.env,
     }
     assert.deepEqual(replayOwnChange(git, at), {
       kind: 'conflict',
       base: main,
       files: ['docs/shared.md'],
+      unresolved: null,
     })
     f.put(f.repo, { 'docs/shared.md': 'one\ntwo\nthree\nfour\n' }, 'moved on')
     appendFileSync(join(wt, 'docs/shared.md'), 'uncommitted\n')

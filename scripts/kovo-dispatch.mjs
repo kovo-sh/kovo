@@ -2445,7 +2445,7 @@ function planForCwd(cwd, env, deps, external = false) {
     const git = deps.git ?? defaultGit
     const isDocsAuthor = isGeminiAgentDocsAuthor
     checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git, excludes: CHECKPOINT_EXCLUDES, claim, isDocsAuthor, say })
-    const early = { branchPrefix: BRANCH_PREFIX, git, claim, say, UsageError: KovoDispatchUsageError }
+    const early = { branchPrefix: BRANCH_PREFIX, env, git, claim, say, UsageError: KovoDispatchUsageError }
     resolveBeforeDispatch(o, ctx.repoRoot, early) // a branch started on unlanded upstream code: only its own change stays
     const mainCtx = o.nodeStart?.context(ctx) ?? ctx // an early-started DAG node branches from its upstreams' checked heads
     const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx)

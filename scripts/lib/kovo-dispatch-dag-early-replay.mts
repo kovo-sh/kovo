@@ -5,10 +5,18 @@
  *     base is the start base, so whatever the upstreams were when the job started never reads as the job's diff, also
  *     when a repair rewrote or dropped part of them, or when they never landed. A tip without the start base in its
  *     history (amended, rebased, squashed) is refused until an operator names the commit its own change starts after.
- *     A conflict, or a replay that would lose the own change, changes nothing.
+ *     A conflict in generated JSONs / `plans/*.md` ledgers alone resolves as pre-enqueue and the merge train resolve it
+ *     (merge-train-manifest-conflict.mts). Any other conflict, or a replay that would lose the own change, changes
+ *     nothing. That resolution blocks its process: the dispatcher replays in a child
+ *     (kovo-dispatch-dag-early-replay-child.mts).
  */
 import { existsSync } from 'node:fs'
 import { commitOf, withoutStartMessage } from './kovo-dispatch-dag-early-record.mts'
+import { identityEnv } from './merge-batch-landing.mts'
+import {
+  isGeneratedJsonOnlyConflict,
+  resolveManifestConflictDetached,
+} from './merge-train-manifest-conflict.mts'
 import { mergedCommit } from './pre-enqueue-merged-commit.mts'
 import { resolveCommand } from './unlanded-upstream-guard.mts'
 
@@ -47,7 +55,13 @@ export function composeStartBase(git: Git, repoRoot: string, tips: readonly stri
 export type Replay =
   /** The branch now sits on `base` (main) with only its own change; `tip` null = the branch does not exist. */
   | { readonly kind: 'replayed'; readonly base: string; readonly tip: string | null }
-  | { readonly kind: 'conflict'; readonly base: string; readonly files: readonly string[] }
+  /** `unresolved`: why the generated-JSON resolution refused these files; null = it does not apply to them. */
+  | {
+      readonly kind: 'conflict'
+      readonly base: string
+      readonly files: readonly string[]
+      readonly unresolved: string | null
+    }
   | { readonly kind: 'fault'; readonly detail: string }
 
 export interface ReplayInput {
@@ -63,6 +77,8 @@ export interface ReplayInput {
   readonly landedMain: string | null
   /** The operator's answer: the commit of the branch its own change starts after. null = nobody was asked. */
   readonly ownBase: string | null
+  /** The environment of the generated-JSON resolution (its tools, state dir and git identity). */
+  readonly env: Record<string, string | undefined>
 }
 
 export function replayOwnChange(git: Git, at: ReplayInput): Replay {
@@ -96,10 +112,12 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
   if (!inTip) return fault(`${base} is not in the history of ${branch}`)
   const left = upstreamLeftovers(git, repoRoot, { base, startBase, tip })
   if (left === null) return fault('diff-unreadable')
-  if (left.length) return { kind: 'conflict', base: main, files: left }
-  const merge = mergeOnto(git, repoRoot, { base, main, tip })
+  if (left.length) return { kind: 'conflict', base: main, files: left, unresolved: null }
+  const merge = mergeOnto(git, at, { base, main, tip })
   if (merge.kind === 'fault') return fault('merge-tree', merge.why)
-  if (merge.kind === 'conflict') return { kind: 'conflict', base: main, files: merge.files }
+  if (merge.kind === 'conflict') {
+    return { kind: 'conflict', base: main, files: merge.files, unresolved: merge.unresolved }
+  }
   const mainTree = git(repoRoot, ['rev-parse', '--verify', `${main}^{tree}`])
   if (mainTree.code !== 0) return fault('main-tree-unreadable', mainTree.stderr)
   let next: string | null = main
@@ -107,7 +125,8 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
     // Nothing would be left. The branch may only move when main holds all it did since the recorded start, or, for a
     // tip rebuilt without that start, since it left main: a wrong `base` hides own work from the merge above.
     const kept = [startBase, ...(holdsStart ? [] : [fork])].some(from => {
-      const all = mergeOnto(git, repoRoot, { base: from, main, tip })
+      if (from === base) return true // the merge above
+      const all = mergeOnto(git, at, { base: from, main, tip })
       return all.kind === 'merged' && all.tree === mainTree.stdout
     })
     if (!kept) {
@@ -116,7 +135,7 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
           `\`git diff ${startBase} ${branch}\`; delete the branch if none of it is needed`,
       )
     }
-  } else next = ownCommit(git, { repoRoot, branch, main, tip, tree: merge.tree, startBase, base })
+  } else next = ownCommit(git, at, { base, main, tip, tree: merge.tree, parent: main })
   if (next === null) return fault('commit-tree')
   const moved = moveBranch(git, at, tip, next)
   return moved === null ? { kind: 'replayed', base: main, tip: next } : fault('branch-move', moved)
@@ -124,21 +143,69 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
 
 type Merged =
   | { readonly kind: 'merged'; readonly tree: string }
-  | { readonly kind: 'conflict'; readonly files: readonly string[] }
+  | {
+      readonly kind: 'conflict'
+      readonly files: readonly string[]
+      readonly unresolved: string | null
+    }
   | { readonly kind: 'fault'; readonly why: string }
 
-/** The tree of main plus what `tip` changed since `base`. */
-function mergeOnto(
-  git: Git,
-  repoRoot: string,
-  at: { base: string; main: string; tip: string },
-): Merged {
+type MergeRefs = Record<'base' | 'main' | 'tip', string>
+
+/** The tree of main plus what `tip` changed since `base`, a generated-JSON-only conflict resolved. */
+function mergeOnto(git: Git, input: ReplayInput, at: MergeRefs): Merged {
+  const { repoRoot } = input
   const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages']
   const r = git(repoRoot, [...args, `--merge-base=${at.base}`, at.main, at.tip])
   if (r.code !== 0 && r.code !== 1) return { kind: 'fault', why: r.stderr }
   const [tree, ...files] = r.stdout.split('\n').filter(Boolean)
-  if (r.code === 1) return { kind: 'conflict', files: [...new Set(files)] }
+  if (r.code === 1) {
+    const conflicted = [...new Set(files)]
+    return isGeneratedJsonOnlyConflict(conflicted)
+      ? resolveGenerated(git, input, at, conflicted)
+      : { kind: 'conflict', files: conflicted, unresolved: null }
+  }
   return tree ? { kind: 'merged', tree } : { kind: 'fault', why: 'printed no tree' }
+}
+
+/**
+ * The shared generated-JSON resolution of the same merge. It runs `git merge`, which picks the merge base from history:
+ * `head` (main's tree on main and `base`) and `own` (the tip's tree on `base`) have exactly `base` in common, so upstream
+ * content never enters it. A resolution that named no verdict is a fault, never the branch's conflict.
+ */
+function resolveGenerated(
+  git: Git,
+  input: ReplayInput,
+  at: MergeRefs,
+  files: readonly string[],
+): Merged {
+  const { repoRoot, branch } = input
+  const { base, main, tip } = at
+  const env = { ...input.env, ...identityEnv(repoRoot, input.env) }
+  const own = ownCommit(git, input, { ...at, tree: `${tip}^{tree}`, parent: base })
+  const ident = ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
+  const parents = ['-p', main, '-p', base]
+  const message = `main for the early-start replay of ${branch}`
+  const head = git(repoRoot, [...ident, 'commit-tree', `${main}^{tree}`, ...parents, '-m', message])
+  if (own === null || head.code !== 0 || !head.stdout)
+    return { kind: 'fault', why: `commit-tree: ${head.stderr}` }
+  const r = resolveManifestConflictDetached({
+    repo: repoRoot,
+    head: head.stdout,
+    branch: { name: branch, sha: own },
+    message: `Merge ${branch} (early-start replay)`,
+    env,
+  })
+  if (!r.ok) {
+    const why = `generated-JSON resolution failed: ${r.reason}`
+    return r.outcome.kind === 'violation'
+      ? { kind: 'conflict', files, unresolved: why }
+      : { kind: 'fault', why }
+  }
+  const tree = git(repoRoot, ['rev-parse', '--verify', `${r.sha}^{tree}`])
+  return tree.code === 0 && tree.stdout
+    ? { kind: 'merged', tree: tree.stdout }
+    : { kind: 'fault', why: tree.stderr }
 }
 
 /**
@@ -161,12 +228,14 @@ function upstreamLeftovers(
   return changed.filter(f => !touched.has(f))
 }
 
-/** `tree` as one commit on `main` carrying the own commits' author, messages and trailers. */
+/** `tree` as one commit on `parent` carrying the own commits' author, messages and trailers. */
 function ownCommit(
   git: Git,
-  at: Record<'repoRoot' | 'branch' | 'main' | 'tip' | 'tree' | 'startBase' | 'base', string>,
+  input: ReplayInput,
+  at: MergeRefs & Record<'tree' | 'parent', string>,
 ): string | null {
-  const { repoRoot, branch, main, tip, tree, startBase, base } = at
+  const { repoRoot, branch, startBase } = input
+  const { base, main, tip, tree, parent } = at
   const range = [tip, `^${startBase}`, `^${base}`, `^${main}`]
   const field = (format: string, ...args: string[]) => {
     const r = git(repoRoot, ['log', '--reverse', '--no-merges', `--format=${format}%x1e`, ...args])
@@ -187,7 +256,7 @@ function ownCommit(
       ? (bodies[0] ?? `${branch}: own change`)
       : [...bodies, union].filter(Boolean).join('\n\n')
   const ident = ['-c', `user.name=${name}`, '-c', `user.email=${email}`]
-  const out = git(repoRoot, [...ident, 'commit-tree', tree, '-p', main, '-m', message])
+  const out = git(repoRoot, [...ident, 'commit-tree', tree, '-p', parent, '-m', message])
   return out.code === 0 && out.stdout ? out.stdout : null
 }
 

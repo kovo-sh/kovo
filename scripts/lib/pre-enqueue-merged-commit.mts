@@ -105,6 +105,21 @@ export interface PreEnqueueConflict {
   readonly firstError: string
 }
 
+/** The conflict of `files` with `main`; `unresolved`: why the generated-JSON resolution refused them (null = not tried). */
+export function conflictFailure(
+  main: string,
+  files: readonly string[],
+  unresolved: string | null,
+): PreEnqueueConflict {
+  const detail = `merge conflict with main ${main.slice(0, 12)}: ${files.join(' ')}`
+  return {
+    reason: 'conflict',
+    detail: unresolved === null ? detail : `${detail}\n${unresolved}`,
+    failedFiles: [...files],
+    firstError: unresolved ?? detail,
+  }
+}
+
 /**
  * `mergedCommit`, with a generated-JSON-only conflict resolved as merge-batch resolves it: `{ sha }` of the merged
  * (or resolved merge) commit, else the conflict failure, or `inconclusive` when git named no verdict.
@@ -126,16 +141,7 @@ export function preEnqueueMergedCommit(
   const merged = mergedCommit(git, repoRoot, main, tip)
   if ('sha' in merged || 'inconclusive' in merged) return merged
   const files = merged.conflict
-  const detail = `merge conflict with main ${main.slice(0, 12)}: ${files.join(' ')}`
-  const fail = (firstError: string): { conflict: PreEnqueueConflict } => ({
-    conflict: {
-      reason: 'conflict',
-      detail: firstError === detail ? detail : `${detail}\n${firstError}`,
-      failedFiles: files,
-      firstError,
-    },
-  })
-  if (!isGeneratedJsonOnlyConflict(files)) return fail(detail)
+  if (!isGeneratedJsonOnlyConflict(files)) return { conflict: conflictFailure(main, files, null) }
   const r = resolveManifestConflictDetached({
     repo: repoRoot,
     head: main,
@@ -143,7 +149,9 @@ export function preEnqueueMergedCommit(
     message: `Merge ${branch} (pre-enqueue)`,
     env: { ...env, ...identityEnv(repoRoot, env) },
   })
-  return r.ok ? { sha: r.sha } : fail(`generated-JSON resolution failed: ${r.reason}`)
+  if (r.ok) return { sha: r.sha }
+  const unresolved = `generated-JSON resolution failed: ${r.reason}`
+  return { conflict: conflictFailure(main, files, unresolved) }
 }
 
 /** The tree the pre-enqueue check attests (`normalized`), or why the train normalization left it unnormalized. */

@@ -28,13 +28,15 @@ import {
   markUpstreamsLanded,
   writeEarlyStart,
 } from './kovo-dispatch-dag-early-record.mts'
-import { composeStartBase, replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
+import { composeStartBase, type Git, type Replay } from './kovo-dispatch-dag-early-replay.mts'
+import { replayOwnChangeInChild } from './kovo-dispatch-dag-early-replay-child.mts'
 import { DAG_SKIPPED, type DagNodeStart, type UpstreamsSettled } from './kovo-dispatch-dag-run.mts'
 import { parseJobLog, readJobLog, resolveJobExit } from './kovo-dispatch-job-log.mts'
 import { MERGE_FAILED, preEnqueueMerge } from './kovo-dispatch-merge-failure.mts'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { conflictFailure } from './pre-enqueue-merged-commit.mts'
 import { resolveCommand } from './unlanded-upstream-guard.mts'
 
 const PRE = '[kovo-dispatch]'
@@ -206,6 +208,11 @@ function passedCheck(env: Env, branch: string, sha: string): boolean {
   return standing.kind === 'admitted' && standing.fact.kind === 'verified'
 }
 
+const blockedText = (r: Exclude<Replay, { kind: 'replayed' }>): string =>
+  r.kind === 'fault'
+    ? r.detail
+    : `conflict: ${r.files.join(' ')}${r.unresolved === null ? '' : ` (${r.unresolved})`}`
+
 export class NodeStart {
   readonly #id: string
   readonly #start: DagNodeStart
@@ -295,27 +302,23 @@ export class NodeStart {
     const job = plan.jobs.find(j => j.stream === bj.name)
     if (!job) throw new Error(`finishJob(${this.#id}): ${bj.name} is not in the plan`)
     if (outcome.kind === 'failed') {
-      const note = this.#keepOwnChange(rec, job.local.worktree)
+      const note = await this.#keepOwnChange(rec, job.local.worktree)
       return refuse({ exit: 1, detail: `${DAG_SKIPPED}: ${note}` })
     }
     if (outcome.kind !== 'landed') return refuse(unlandedOutcome(outcome))
-    const r = this.#replayBranch(rec, job.local.worktree)
+    const r = await this.#replayBranch(rec, job.local.worktree)
     if (r.kind === 'replayed') {
       plan.baseSha = r.base
       job.baseSha = r.base
       return null
     }
-    const why = r.kind === 'conflict' ? `conflict: ${r.files.join(' ')}` : r.detail
+    const why = blockedText(r)
     this.#deps.say(`${PRE} DAG_EARLY_REPLAY_BLOCKED id=${this.#id} ${why}`)
     if (exit !== 0) return 'worker-exit'
     if (r.kind === 'fault') return refuse({ exit: 1, detail: REPLAY_FAULT_DETAIL })
-    const detail = `merge conflict with main ${r.base.slice(0, 12)}: ${r.files.join(' ')}`
     const conflict = {
       ok: false as const,
-      reason: 'conflict' as const,
-      detail,
-      failedFiles: [...r.files],
-      firstError: detail,
+      ...conflictFailure(r.base, r.files, r.unresolved),
       elapsedMs: 0,
       selected: 0,
       deferredBuild: 0,
@@ -325,13 +328,13 @@ export class NodeStart {
   }
 
   /** An upstream failed for good: leave the job's branch holding only its own change on main, or say why it does not. */
-  #keepOwnChange(rec: EarlyRecord, worktree: string): string {
-    const r = this.#replayBranch(rec, worktree)
+  async #keepOwnChange(rec: EarlyRecord, worktree: string): Promise<string> {
+    const r = await this.#replayBranch(rec, worktree)
     if (r.kind === 'replayed') {
       this.#deps.say(`${PRE} DAG_EARLY_KEPT id=${this.#id} branch=${rec.branch} main=${r.base}`)
       return `own change kept on main ${r.base.slice(0, 12)}`
     }
-    const why = r.kind === 'conflict' ? `conflict: ${r.files.join(' ')}` : r.detail
+    const why = blockedText(r)
     const fix = resolveCommand(this.#deps.repoRoot, rec.branch)
     this.#deps.say(
       `${PRE} DAG_EARLY_UNRESOLVED id=${this.#id} branch=${rec.branch} start_base=${rec.startBase} ${why} fix: ${fix}`,
@@ -339,14 +342,14 @@ export class NodeStart {
     return `branch still holds upstream code; fix: ${fix} (${why})`
   }
 
-  #replayBranch(rec: EarlyRecord, worktree: string) {
-    const { git, repoRoot } = this.#deps
+  async #replayBranch(rec: EarlyRecord, worktree: string): Promise<Replay> {
+    const { git, repoRoot, env, say } = this.#deps
     const { branch, startBase, landedMain } = rec
     const at = { repoRoot, branch, worktree, startBase, landedMain, ownBase: null }
-    const r = replayOwnChange(git, at)
+    const r = await replayOwnChangeInChild(at, env, say)
     if (r.kind !== 'replayed') return r
     const stuck = clearEarlyStart(git, repoRoot, branch)
-    if (stuck !== null) return { kind: 'fault', detail: `record-kept: ${stuck}` } as const
+    if (stuck !== null) return { kind: 'fault', detail: `record-kept: ${stuck}` }
     rec.replayedOnto = r.base
     rec.changedUpstreams = rec.upstreams
       .filter(u => commitOf(git, repoRoot, `refs/heads/${u.branch}`) !== u.sha)
