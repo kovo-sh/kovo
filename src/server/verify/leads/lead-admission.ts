@@ -678,7 +678,10 @@ function selectFromSummaries(
   }[] = []
   const byClaim = new Map<ClaimIdentity, (typeof picks)[number]>()
   const objects = new Set<string>()
-  const vetoed = new Map<string, { readonly claim: ClaimIdentity; readonly veto: WireVetoedOperation }>()
+  const vetoed = new Map<
+    string,
+    { readonly claim: ClaimIdentity; readonly veto: WireVetoedOperation }
+  >()
   for (const r of servedFirst(rows)) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound

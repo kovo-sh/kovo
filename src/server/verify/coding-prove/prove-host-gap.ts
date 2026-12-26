@@ -26,6 +26,7 @@ import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { rejectingOracleOf } from './prove-rejection-diagnostics.ts'
 import { sealRoundEnvelope, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { adjudicatedProbeMutationOf, postProbeMutationError } from './prove-round-lifecycle.ts'
@@ -145,8 +146,8 @@ function documentLoadWireOf(core: ProveHostCore, state: RoundState): GapWire | n
  */
 function roundClaimOf(state: RoundState, input: ProofScriptInput, called: string): NonCodecClaim {
   const route = resolveOracleRoute(called)
-  if (route?.settlement !== 'protocol_state')
-    return { kind: 'route', sealedAs: route?.spec.sealedAs ?? called }
+  if (route === null) return { kind: 'route', sealedAs: called }
+  if (!settlesProtocolState(route)) return { kind: 'route', sealedAs: route.spec.sealedAs }
   const sub = protocolSubOracleOf({ ...input, oracle: called }, state)
   return sub === null ? { kind: 'protocol_state_unresolved' } : { kind: 'protocol_state', sub }
 }
