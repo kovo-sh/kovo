@@ -175,6 +175,14 @@ function isExchangeIdKey(k: string): boolean {
   const key = snakeKey(k)
   return key.endsWith('_id') && isVolatileStateKey(key) && !isVolatileStateKey(key.slice(0, -3))
 }
+/**
+ * Whether member `k` names a revision (`version`, `etag`, `nonce`): volatile only as the whole name, where a clock's stays
+ * volatile at the end of a longer one (`server_time`). It says the record moved, though it is spelled as an instant.
+ */
+function isRevisionKey(k: string): boolean {
+  const key = snakeKey(k)
+  return isVolatileStateKey(key) && !isVolatileStateKey(`of_${key}`)
+}
 /** Whether member `k` moved as one only a response carries: a clock that ran on, or one minted exchange id in another's place. */
 function isPerResponse(a: unknown, b: unknown, k: string): boolean {
   if (typeof a === 'number' && typeof b === 'number') return a >= EPOCH_FLOOR_SEC && a < b
@@ -187,6 +195,7 @@ type RecordTest = (o: Record<string, unknown>) => boolean
 /** `isOwn`: which object is the record itself; `null`: `a` and `b` are the record, or lie inside it. `key`: their member. */
 function alike(a: unknown, b: unknown, isOwn: RecordTest | null, key = ''): boolean {
   if (a === b) return true
+  if (isRevisionKey(key)) return JSON.stringify(a) === JSON.stringify(b)
   if (typeof a === 'string' && typeof b === 'string' && isIsoInstant(a) && isIsoInstant(b))
     return Date.parse(a) < Date.parse(b)
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
@@ -506,7 +515,10 @@ export function echoesOwnLink(e: Entry, ids: readonly string[], setup: Entry): b
   const beside = carriers
     .flatMap(v => [v, encodeURIComponent(v)])
     .reduce((text, link) => text.replaceAll(link.toLowerCase(), ' '), shownText(e).toLowerCase())
-  const words = new Set(wordsIn(beside))
+  // An amount may be grouped, or its cents set off: `48,200.00`, `48.200,00`, `482.00`.
+  const [noComma, noPoint] = [beside.replaceAll(',', ''), beside.replaceAll('.', '')]
+  const texted = [beside, noComma, noPoint, noComma.replaceAll('.', '')]
+  const words = new Set(texted.flatMap(wordsIn))
   const isFlag = (v: string): boolean =>
     v.trim() === '' || v === 'true' || v === 'false' || v === 'null'
   const isOwnId = (v: string): boolean => ids.some(id => v.includes(id.toLowerCase()))

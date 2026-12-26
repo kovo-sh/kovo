@@ -157,3 +157,17 @@ test('@kernel FP: a public link preview that serves a cut excerpt of the object 
   assert.equal(read(afterProbe(locked)), 'qualified')
   assert.equal(replayCase(afterProbe(locked)).confirmed, true)
 })
+
+test('@kernel FP: a public link preview that shows the amount in any grouping refuses', () => {
+  const setup = exOf(READ, 'hop1_ex')
+  const requestJson = { ...(setup.requestJson as object), amount: 48200 }
+  const base = patched(READ, 'hop1_ex', { requestJson })
+  const at = `/api/preview?url=${encodeURIComponent(own)}`
+  const verdictOf = (total: string): string => {
+    const e = page({ pathAndQuery: at, body: JSON.stringify({ url: own, total }) })
+    return read(inserted(base, 'hop2_prb', e, 'after'))
+  }
+  for (const total of ['48,200', '$48,200.00', '48.200,00', '482.00'])
+    assert.equal(verdictOf(total), 'refused:owner_planted_object_public', total)
+  assert.equal(verdictOf('Sign in, please.'), 'qualified')
+})
