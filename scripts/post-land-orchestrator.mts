@@ -749,7 +749,7 @@ export async function main(
     return kernelFailed || verifyFailed ? EXIT_FAIL : 0
   }
   if (triggers.kind === 'invalid') return fail(`invalid_triggers_file: ${triggers.detail}`)
-  let records: LandingRecord[]
+  let records: readonly LandingRecord[]
   try {
     records = readTrainLandingRecords(await trainQueueFile(io.env))
   } catch (err) {
