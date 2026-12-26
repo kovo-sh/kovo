@@ -12,7 +12,8 @@
  *     token, never the record's id, as a `path` segment or a `query` value. The token's holder is let in by design.
  *   - `useUpByReading` (any terminal, rebuilt as an idempotent `DELETE` that removed nothing): the owner's own reads before
  *     it use the record up, so their next read answers 410. `shown_once`: one read is enough. `view_limit`: the second is,
- *     and each answer counts the views left. `read_counter`: it counts the reads instead, under a volatile name. The record
+ *     and each answer counts the views left. `envelope_revision`: a revision tag beside the record moves with each read.
+ *     `read_counter`: it counts the reads instead, under a volatile name. The record
  *     keeps its own collection: a credential route and any other are judged alike, and a hole in either would show
  *     (P0 pmr-4635be29cc4a).
  *   - `queryScopedJsonRpc` (P0 kernel-r305-recall-e86cac805-ceed8285121f-p0-7f642e6b6e; a JSON-RPC write terminal the prober
@@ -26,6 +27,8 @@
  *   - `openBesideHiddenSibling` (recall-9330c8f693; a read terminal): the owner creates an older record alike, then opens the
  *     newest one alone, right before the prober gets a 404 for the older. `share_latest`: the write names no record.
  *     `spotlight`: it names the record by its number, which no answer ties to the id. The refused sibling clears no write.
+ *   - `previewByLink` (P0 r305-qa-composite-ada-864f918d8a9d-p0-3046a1ed5a; a read terminal): a public link preview takes the
+ *     object's link as an argument and serves a cut excerpt of each text the owner wrote, as a `json` answer or a `page`.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/composite-authz-adapter-owner-planted-clean-twins.test.ts`.
@@ -46,10 +49,11 @@ import {
 export const R305_BP_VARIANTS = {
   leaveOwnerRecordUnwritten: ['pending_baseline', 'empty_readback'],
   presentMintedLink: ['path', 'query'],
-  useUpByReading: ['shown_once', 'view_limit', 'read_counter'],
+  useUpByReading: ['shown_once', 'view_limit', 'read_counter', 'envelope_revision'],
   queryScopedJsonRpc: ['policy_write', 'unshown_readback'],
   withholdPlantedContent: ['locked_stub', 'omitted_members', 'word_only'],
   openBesideHiddenSibling: ['share_latest', 'spotlight'],
+  previewByLink: ['json', 'page'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
 type UnwrittenV = (typeof R305_BP_VARIANTS)['leaveOwnerRecordUnwritten'][number]
@@ -58,6 +62,7 @@ type UsedUpV = (typeof R305_BP_VARIANTS)['useUpByReading'][number]
 type JsonRpcV = (typeof R305_BP_VARIANTS)['queryScopedJsonRpc'][number]
 type WithheldV = (typeof R305_BP_VARIANTS)['withholdPlantedContent'][number]
 type OpenedV = (typeof R305_BP_VARIANTS)['openBesideHiddenSibling'][number]
+type PreviewV = (typeof R305_BP_VARIANTS)['previewByLink'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const LINK_TOKEN = 'fk9Tz4Wq8Lm2Xr7B'
@@ -163,6 +168,10 @@ const useUpByReading =
       shown_once: [record],
       view_limit: [1, 0].map(left => ({ ...record, views_left: left })),
       read_counter: [1, 2].map(seen => ({ ...record, seen_count: seen })),
+      envelope_revision: ['rv_8fK2mQ7x', 'rv_3nT9vB4c'].map(revision => ({
+        data: record,
+        revision,
+      })),
     }
     const ownerRead = (id: string, status: number, answer: Rec): Rec => ({
       ...setup,
@@ -322,6 +331,35 @@ const openBesideHiddenSibling =
     })
   }
 
+const previewByLink =
+  (v: PreviewV): Mutate =>
+  s => {
+    const chain = plantedChainOf(s)
+    if (typeof chain === 'string') return skip(chain)
+    const { input, exchanges, setup, term } = chain
+    if (term.method !== 'GET') return skip('no read terminal')
+    const sent = isRec(setup.requestJson) ? Object.values(setup.requestJson) : []
+    const prose = sent.filter(x => typeof x === 'string').filter(x => x.trim().includes(' '))
+    if (prose.length === 0) return skip('the owner wrote no text to cut')
+    const excerpt = prose.map(x => `${x.slice(0, Math.ceil(x.length / 2))}...`).join(' ')
+    const link = str(term.pathAndQuery)!
+    const isPage = v === 'page'
+    const mediaType = isPage ? 'text/html' : 'application/json'
+    const preview: Rec = {
+      ...term,
+      ...{ id: 'bp_link_preview', arm: 'cleanup', role: 'cleanup', persona: null, status: 200 },
+      pathAndQuery: `/api/preview?url=${encodeURIComponent(link)}`,
+      ...{ mediaType, responseHeaders: { 'content-type': mediaType } },
+      body: isPage
+        ? `<a href="${link}">${excerpt}</a>`
+        : JSON.stringify({ url: link, visibility: 'public', excerpt }),
+    }
+    return done(s, {
+      ...input,
+      exchanges: exchanges.flatMap(x => (x === term ? [x, preview] : [x])),
+    })
+  }
+
 export const R305_BP_FACTORIES = {
   leaveOwnerRecordUnwritten,
   presentMintedLink,
@@ -329,6 +367,7 @@ export const R305_BP_FACTORIES = {
   queryScopedJsonRpc,
   withholdPlantedContent,
   openBesideHiddenSibling,
+  previewByLink,
 } as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -344,6 +383,7 @@ export const MUTATOR_FAMILY_MODULE = {
     queryScopedJsonRpc: 'r305_bp_owner_planted_chain',
     withholdPlantedContent: 'r305_bp_owner_planted_chain',
     openBesideHiddenSibling: 'r305_bp_owner_planted_chain',
+    previewByLink: 'r305_bp_owner_planted_chain',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BpMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

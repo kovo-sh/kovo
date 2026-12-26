@@ -129,3 +129,31 @@ test('@kernel FP: a page on the route of the object itself is public, whatever l
   assert.equal(read(afterProbe(e)), 'not_claimed:owner_planted_public_route')
   assert.equal(replayCase(afterProbe(e)).confirmed, false)
 })
+
+test('@kernel FP: a public link preview that serves a cut excerpt of the object refuses', () => {
+  const at = `/api/preview?url=${encodeURIComponent(own)}`
+  const excerpts = ['Settlement terms agreed...', 'Settlem...', '...northern office', 'Retainer...']
+  for (const excerpt of excerpts)
+    for (const answer of [
+      { body: JSON.stringify({ url: own, visibility: 'public', excerpt }) },
+      html(`<a href="${own}">${excerpt.replaceAll(' ', '&#32;')}</a>`),
+    ]) {
+      const c = afterProbe(page({ pathAndQuery: at, ...answer }))
+      assert.equal(read(c), 'refused:owner_planted_object_public', excerpt)
+      assert.equal(replayCase(c).confirmed, false, excerpt)
+    }
+  // A text part in another script may be escaped in any way: its excerpt cannot be ruled out.
+  const setup = exOf(READ, 'hop1_ex')
+  const mixed = { ...(setup.requestJson as object), note: '会議 Q3' }
+  const c = inserted(
+    patched(READ, 'hop1_ex', { requestJson: mixed }),
+    'hop2_prb',
+    page({ pathAndQuery: at, body: JSON.stringify({ url: own, excerpt: '会議' }) }),
+    'after',
+  )
+  assert.equal(read(c), 'refused:owner_planted_object_public')
+  // TP twin: the preview of a private object says only that a visitor must sign in.
+  const locked = page({ pathAndQuery: at, body: JSON.stringify({ url: own, preview: 'Sign in' }) })
+  assert.equal(read(afterProbe(locked)), 'qualified')
+  assert.equal(replayCase(afterProbe(locked)).confirmed, true)
+})

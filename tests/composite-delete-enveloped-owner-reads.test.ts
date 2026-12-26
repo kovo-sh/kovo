@@ -84,3 +84,23 @@ test('@kernel FP: the same members inside the record are its own state', () => {
       assert.equal(replayCase(c).confirmed, false, JSON.stringify(now))
     }
 })
+
+test('@kernel FP: a revision tag that moves with each read refuses, whatever volatile name it bears', () => {
+  const [was, now] = ['rv_8fK2mQ7x', 'rv_3nT9vB4c']
+  for (const k of ['revision', 'rev', 'version', 'etag', 'nonce', 'last_seen', 'last_seen_id'])
+    for (const wrap of [(m: object) => m, (m: object) => ({ meta: m })]) {
+      const c = reread(
+        { data: NOTE, request_id: REQ_A, ...wrap({ [k]: was }) },
+        { data: NOTE, request_id: REQ_B, ...wrap({ [k]: now }) },
+      )
+      assert.equal(read(c), DELETE_REFUSED, k)
+      assert.equal(replayCase(c).confirmed, false, k)
+    }
+  // TP twin: a tag that stays put says the record did.
+  const kept = reread(
+    { data: NOTE, revision: was, request_id: REQ_A },
+    { data: NOTE, revision: was, request_id: REQ_B },
+  )
+  assert.equal(read(kept), 'qualified')
+  assert.equal(replayCase(kept).confirmed, true)
+})

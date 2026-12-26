@@ -7,7 +7,9 @@
  *  - P0 pmr-4635be29cc4a: the core left that chain to the victim-setup oracle, which confirmed it in any collection but a
  *    credential one. The owner's rereads are now asked for every arm.
  *  - P0 kernel-r305-aks-w2b-m3-compo-edca271da8cf-p0-d9ef566e01: a lifecycle word in a locked stub passed for content.
- *  - Clean-twin Family BP rebuilds all five from every confirming owner-planted corpus chain; each must reject.
+ *  - P0s kernel-r305-qa-composite-ada-864f918d8a9d-p0-3046a1ed5a and -p0-5c5997f1c5: a public link preview with a cut
+ *    excerpt passed for a login echo, and a revision tag that moved beside the record for a request id.
+ *  - Clean-twin Family BP rebuilds them all from every confirming owner-planted corpus chain; each must reject.
  *  - The adapter alone is then read on the nearby shapes, beside the noisy true positives that must still qualify.
  */
 import assert from 'node:assert/strict'
@@ -136,7 +138,7 @@ describe('clean-twin Family BP: an owner-planted chain with no violation', () =>
   const seeds = corpus.filter(
     c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
   )
-  assert.equal(points.length, 14)
+  assert.equal(points.length, 17)
   for (const p of points)
     it(`${p.name} (${p.variant}): every applicable owner-planted chain rejects`, () => {
       const mutants = seeds.flatMap(c => {
