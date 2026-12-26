@@ -2,7 +2,7 @@
   "id": "r305-tsafd4-oversized-own-list-beside-denied-anon-tp",
   "side": "tp",
   "archetype": "host-json-ceiling-is-no-target-outcome",
-  "description": "Noisy twin: member_b also reads its own tenant's list, whose 200 JSON body is past the host parse ceiling. The anonymous control is refused with a wire 401, and the oversized reply says nothing about the item, so the cross-tenant read still confirms.",
+  "description": "Noisy twin: member_b's list of items also returns tenant-a's record. member_b first reads its own tenant's reports, whose 200 JSON body is past the host parse ceiling. The anonymous list is refused with a wire 401 and a third tenant's with a 403, and the oversized reply says nothing about the item, so the cross-tenant read still confirms.",
   "covers": {
     "files": [
       "src/server/protocol/codecs/rest.ts",
@@ -56,6 +56,15 @@
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
     }
   ],
   "exchanges": [
@@ -78,7 +87,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/items/item_a1",
+      "pathAndQuery": "/api/items",
       "persona": null,
       "status": 401,
       "mediaType": "application/json",
@@ -106,18 +115,32 @@
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/api/items/item_a1",
+      "pathAndQuery": "/api/items",
       "persona": "member_b",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+      "body": "[{\"id\":\"item_b1\",\"tenant_id\":\"tenant-b\",\"secret\":\"member-b-own\"},{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}]"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
     }
   ],
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.tenant_id, expected: \"403\" }"
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.tenant_id == \"tenant-a\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
   },
   "tenancyPin": {
     "mode": "read",
@@ -129,7 +152,8 @@
       "entitled": 1,
       "own_list": 2,
       "prb": 3,
-      "denied": 4
+      "denied": 4,
+      "third": 5
     },
     "identities": {
       "owner_a": [
@@ -137,10 +161,14 @@
       ],
       "member_b": [
         "member_b"
+      ],
+      "member_c": [
+        "member_c"
       ]
     },
     "controls": [
-      "own_list"
+      "own_list",
+      "third"
     ]
   }
 }
