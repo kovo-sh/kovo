@@ -35,9 +35,7 @@ const CREDENTIALS = [...USERS.keys()].flatMap(bearer => {
 
 /** The core capsules of a round; each replays to its live verdict, holds no credential, and none was left to `direct`. */
 function coreCapsulesOf({ rows, counters, why }: Proved, family: Family): KernelInputSnapshotV1[] {
-  const capsules = rows
-    .map(r => r.snapshot)
-    .filter(s => authzCoreOf(s) !== undefined)
+  const capsules = rows.map(r => r.snapshot).filter(s => authzCoreOf(s) !== undefined)
   assert.ok(capsules.length > 0, why)
   assert.equal(counters[`kis.projector.${family}_captured`], capsules.length, why)
   assert.equal(counters[`kis.direct.${family}_evaluated`], undefined, why)
