@@ -268,6 +268,108 @@ test('a request another site made is refused', async t => {
     await assertRefused(socket, [host, ...lines], /other origins/)
 })
 
+const FORWARDED = `X-Forwarded-Host: ${HOST}:4180`
+
+test('behind tailscale serve the forwarded host name counts, and only there', async t => {
+  const { socket } = await openSocket(t)
+  for (const lines of [
+    ['Host: localhost', FORWARDED],
+    ['Host: LOCALHOST:80', `x-forwarded-HOST: ${HOST.toUpperCase()}`],
+    ['Host: localhost', FORWARDED, `Origin: https://${HOST}:4180`, 'Sec-Fetch-Site: same-origin'],
+    // A listed Host is enough by itself.
+    [`Host: ${HOST}`, 'X-Forwarded-Host: evil.example'],
+  ])
+    for (const target of ['/', '/api/runs'])
+      assert.equal((await ask(socket, target, lines)).status, 200, lines.join(' | '))
+
+  for (const lines of [
+    ['Host: localhost'],
+    ['Host: localhost', 'X-Forwarded-Host: evil.example'],
+    ['Host: localhost', 'X-Forwarded-Host: localhost'],
+    ...['evil.example', '127.0.0.1', 'localhost.evil.example'].map(h => [`Host: ${h}`, FORWARDED]),
+  ])
+    await assertRefused(socket, lines, /does not answer to this host name/)
+  for (const lines of [
+    [FORWARDED, FORWARDED],
+    [FORWARDED, 'x-forwarded-host: evil.example'],
+    [FORWARDED, 'X-Forwarded-Host:'],
+  ])
+    await assertRefused(socket, ['Host: localhost', ...lines], /Multiple host names/)
+  for (const value of ['', `${HOST},evil.example`, `${HOST}, ${HOST}`, `${HOST} x`, `${HOST},`])
+    await assertRefused(
+      socket,
+      ['Host: localhost', `X-Forwarded-Host: ${value}`],
+      /Malformed host name/,
+    )
+  for (const origin of [
+    'https://evil.example',
+    'http://localhost',
+    `https://${HOST}`,
+    `https://${HOST}:4181`,
+  ])
+    await assertRefused(
+      socket,
+      ['Host: localhost', FORWARDED, `Origin: ${origin}`],
+      /other origins/,
+    )
+})
+
+test('a link on any site opens a page, but no data, frame or script', async t => {
+  const { socket } = await openSocket(t)
+  const navigate = 'Sec-Fetch-Mode: navigate'
+  const inTab = 'Sec-Fetch-Dest: document'
+  for (const host of [[`Host: ${HOST}:4180`], ['Host: localhost', FORWARDED]])
+    for (const site of ['cross-site', 'same-site']) {
+      const from = [...host, `Sec-Fetch-Site: ${site}`]
+      for (const target of ['/', '/runs/abc/timeline', '/runs/abc?step=s1'])
+        for (const method of ['GET', 'HEAD'])
+          assert.equal((await ask(socket, target, [...from, navigate, inTab], method)).status, 200)
+
+      const refusedOn = async (target: string, lines: Lines) => {
+        const { status, head } = await ask(socket, target, [...from, ...lines])
+        assert.equal(status, 403, [target, site, ...lines].join(' | '))
+        assert.match(head, /^x-frame-options: DENY\r?$/im)
+        assert.match(head, /^content-security-policy: .*frame-ancestors 'none'/im)
+      }
+      for (const target of ['/api/runs', '/api/runs/abc/events', '/events'])
+        for (const lines of [
+          [navigate, inTab],
+          ['Sec-Fetch-Mode: cors', 'Sec-Fetch-Dest: empty'],
+          ['Sec-Fetch-Mode: no-cors', 'Sec-Fetch-Dest: empty'],
+        ])
+          await refusedOn(target, lines)
+      for (const dest of ['iframe', 'frame', 'object', 'embed', 'script', 'empty'])
+        await refusedOn('/', [navigate, `Sec-Fetch-Dest: ${dest}`])
+      for (const lines of [
+        ...[[navigate], [inTab], ['Sec-Fetch-Mode: no-cors', inTab]],
+        ...[
+          [navigate, navigate, inTab],
+          [navigate, inTab, 'Sec-Fetch-Dest: iframe'],
+        ],
+        [navigate, inTab, 'Origin: https://evil.example'],
+        [navigate, inTab, 'Origin: null'],
+      ])
+        await refusedOn('/', lines)
+      await refusedOn('/app.js', [navigate, inTab])
+    }
+})
+
+test('a wrong host name is answered with a link to the first listed one', async t => {
+  const allowedHosts = [`${HOST}:4180`, 'devbox']
+  const { socket } = await openSocket(t, { kind: 'none', allowedHosts })
+  const url = `https://${HOST}:4180/`
+  for (const lines of [['Host: old.example'], ['Host: localhost'], []]) {
+    const page = await ask(socket, '/', lines)
+    assert.equal(page.status, 403)
+    assert.match(page.head, /^content-type: text\/html; charset=utf-8/im)
+    assert.ok(page.text.includes(`Open <a href="${url}">${url}</a> instead.`), page.text)
+    const api = await ask(socket, '/api/runs', lines)
+    assert.equal(api.status, 403)
+    assert.match(api.head, /^content-type: application\/json/im)
+    assert.ok(api.text.includes(`Open ${url} instead.`), api.text)
+  }
+})
+
 test('nothing but GET and HEAD is answered', async t => {
   const { socket } = await openSocket(t)
   for (const [method, target] of [

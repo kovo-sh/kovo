@@ -1,7 +1,8 @@
 /**
  * The run viewer's web server: the runs list, one run's timeline, chats, steps and working files, and the built pages.
  * Everything but the sign-in form needs a signed-in request, by shared token or by Tailscale account, never both; or, with no
- * sign-in, one for a listed host name that no other site made. It only reads: no route changes a run or its folder.
+ * sign-in, one for a listed host name; other sites may link to a page, no more. It only reads: no route changes a run or its
+ * folder.
  */
 import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -26,6 +27,7 @@ import {
   TailscaleSignIn,
   TokenSignIn,
   type ViewerAuth,
+  wrongHostPage,
 } from './sign-in.ts'
 
 export interface ViewerOptions {
@@ -47,6 +49,7 @@ const SECURITY_HEADERS = {
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'referrer-policy': 'same-origin',
   'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
 }
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
@@ -251,7 +254,14 @@ export class RunViewer {
       if (!signIn.accepts(headers))
         return isApi ? problem(401, 'Sign in first.') : signInPage(`${pathname}${url.search}`)
     } else {
-      const access = signIn.check(request.rawHeaders)
+      const isPage = !isApi && pathname !== '/events' && ['', '.html'].includes(extname(pathname))
+      const access = signIn.check(request.rawHeaders, isPage)
+      if (access.kind === 'wrong_host') {
+        const { reason, address } = access
+        return isApi
+          ? problem(403, `${reason} Open ${address} instead.`)
+          : wrongHostPage(reason, address)
+      }
       if (access.kind === 'refused')
         return isApi ? problem(403, access.reason) : refusalPage(access.reason, signIn.hint)
       user = access.user

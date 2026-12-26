@@ -92,8 +92,8 @@ tools/run-viewer/deploy/install-devbox.sh --roots '~/runs/nightly' --auth none -
 Everyone the private network lets reach the machine can then read every copy, and openings are not logged. The Unix socket is
 the same, and `--auth none` refuses `--host`, `--port` and the settings of the other sign-ins. So that no other web site can
 read the viewer through a teammate's browser, it answers only to the names in `--allowed-hosts` (`host` for any port, or
-`host:port`) and refuses requests other sites make. That includes a link clicked on another site, such as a chat in the
-browser: paste the address instead.
+`host:port`) and refuses requests other sites make, except a clicked link that opens a page in a tab. A request for another
+host name is refused with a link to the first name in the list, so put the address people use first, with its port.
 
 ## Who can read the copies
 

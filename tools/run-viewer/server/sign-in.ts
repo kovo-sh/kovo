@@ -190,8 +190,13 @@ export class TailscaleSignIn {
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 const HOST = new RegExp(`^(${LABEL}(?:\\.${LABEL})*)(?::([1-9]\\d{0,4}))?$`)
 
+interface ParsedHost {
+  readonly name: string
+  readonly port: string | null
+}
+
 /** A lowercased `host` or `host:port`; null when it is neither. */
-function parseHost(text: string): { readonly name: string; readonly port: string | null } | null {
+function parseHost(text: string): ParsedHost | null {
   const [, name, port = null] = HOST.exec(text.toLowerCase()) ?? []
   return name === undefined || Number(port) > 65_535 ? null : { name, port }
 }
@@ -212,39 +217,87 @@ export function parseAllowedHosts(raw: string): readonly string[] {
   return checkHosts(raw.trim() === '' ? [] : raw.split(','))
 }
 
+/** Without a sign-in, a wrong host name also says where the viewer is. */
+type OpenAccessCheck =
+  | AccessCheck<null>
+  | { readonly kind: 'wrong_host'; readonly reason: string; readonly address: string }
+
+/** The host name the browser asked for, as it was sent. */
+type HostCheck =
+  | { readonly kind: 'host'; readonly sent: string }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+const NOT_THIS_HOST = 'The run viewer does not answer to this host name.'
+
 /**
  * No sign-in. A web site open in a teammate's browser could still point its own name at the viewer, or send requests to it, so
- * only requests for a listed host name that no other site made are answered.
+ * only requests for a listed host name are answered, and other sites may do no more than link to a page.
  */
 export class OpenAccessGuard {
   readonly kind = 'none'
-  readonly hint =
-    'Open the run viewer at its own address, typed or pasted into the address bar; links on other sites do not work.'
+  readonly hint = 'Open the run viewer in a browser tab of its own.'
   /** An entry without a port stands for every port. */
   private readonly hosts: ReadonlySet<string>
+  /** Where a request for another host name is sent: the first listed name. */
+  private readonly address: string
 
   constructor(allowedHosts: readonly string[]) {
-    this.hosts = new Set(checkHosts(allowedHosts))
+    const hosts = checkHosts(allowedHosts)
+    this.hosts = new Set(hosts)
+    this.address = `https://${hosts[0]}/`
   }
 
-  check(rawHeaders: readonly string[]): AccessCheck<null> {
-    const [sentHost, ...moreHosts] = valuesOf(rawHeaders, 'host')
-    if (sentHost === undefined) return refused('No host name was sent with this request.')
-    if (moreHosts.length > 0) return refused('Multiple host names were sent with this request.')
-    const host = parseHost(sentHost)
-    if (host === null) return refused('Malformed host name.')
-    if (!this.hosts.has(host.name) && !this.hosts.has(`${host.name}:${host.port}`))
-      return refused('The run viewer does not answer to this host name.')
+  /** `isPage`: the request is for a page a person opens, not for data. */
+  check(rawHeaders: readonly string[], isPage: boolean): OpenAccessCheck {
+    const host = this.hostOf(rawHeaders)
+    if (host.kind === 'refused')
+      return { kind: 'wrong_host', reason: host.reason, address: this.address }
 
     // Browsers send this one; other clients may leave it out.
     const sites = valuesOf(rawHeaders, 'sec-fetch-site')
-    if (sites.length > 1 || sites.some(site => site !== 'same-origin' && site !== 'none'))
+    const isOwn = sites.every(site => site === 'same-origin' || site === 'none')
+    if (sites.length > 1 || !(isOwn || (isPage && isLinkVisit(rawHeaders))))
       return refused('Requests from other sites are refused.')
     const origins = valuesOf(rawHeaders, 'origin')
-    if (origins.length > 1 || origins.some(origin => !isOriginOf(origin, sentHost)))
+    if (origins.length > 1 || origins.some(origin => !isOriginOf(origin, host.sent)))
       return refused('Requests from other origins are refused.')
     return { kind: 'allowed', user: null }
   }
+
+  private hostOf(rawHeaders: readonly string[]): HostCheck {
+    const [sent, ...more] = valuesOf(rawHeaders, 'host')
+    if (sent === undefined) return refused('No host name was sent with this request.')
+    if (more.length > 0) return refused('Multiple host names were sent with this request.')
+    const host = parseHost(sent)
+    if (host === null) return refused('Malformed host name.')
+    if (this.isListed(host)) return { kind: 'host', sent }
+    // For a Unix socket `tailscale serve` sends `Host: localhost`, and the name the browser asked for in this header.
+    if (host.name !== 'localhost') return refused(NOT_THIS_HOST)
+    const [forwarded, ...others] = valuesOf(rawHeaders, 'x-forwarded-host')
+    if (forwarded === undefined) return refused(NOT_THIS_HOST)
+    if (others.length > 0) return refused('Multiple host names were sent with this request.')
+    const outer = parseHost(forwarded)
+    if (outer === null) return refused('Malformed host name.')
+    return this.isListed(outer) ? { kind: 'host', sent: forwarded } : refused(NOT_THIS_HOST)
+  }
+
+  private isListed({ name, port }: ParsedHost): boolean {
+    return this.hosts.has(name) || this.hosts.has(`${name}:${port}`)
+  }
+}
+
+/** Whether another site did no more than link here: the browser shows the answer in a tab, and that site cannot read it. */
+function isLinkVisit(rawHeaders: readonly string[]): boolean {
+  const [site] = valuesOf(rawHeaders, 'sec-fetch-site')
+  const modes = valuesOf(rawHeaders, 'sec-fetch-mode')
+  const targets = valuesOf(rawHeaders, 'sec-fetch-dest')
+  return (
+    (site === 'cross-site' || site === 'same-site') &&
+    modes.length === 1 &&
+    modes[0] === 'navigate' &&
+    targets.length === 1 &&
+    targets[0] === 'document'
+  )
 }
 
 /** Whether an `Origin` header names the host the request was sent to, port included. */
@@ -257,7 +310,21 @@ function isOriginOf(origin: string, host: string): boolean {
   )
 }
 
-export function refusalPage(reason: string, hint: string): Response {
+const escapeHtml = (text: string): string =>
+  text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
+
+export const refusalPage = (reason: string, hint: string): Response =>
+  forbiddenPage(`<p role="alert">${escapeHtml(reason)}</p>\n<p>${escapeHtml(hint)}</p>`)
+
+/** The refusal for a wrong host name, with a link to the right one. */
+export function wrongHostPage(reason: string, address: string): Response {
+  const url = escapeHtml(address)
+  return forbiddenPage(
+    `<p role="alert">${escapeHtml(reason)} Open <a href="${url}">${url}</a> instead.</p>`,
+  )
+}
+
+function forbiddenPage(content: string): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -276,8 +343,7 @@ p { margin: 0 }
 <body>
 <main>
 <h1>Kovo runs</h1>
-<p role="alert">${reason}</p>
-<p>${hint}</p>
+${content}
 </main>
 </body>
 </html>
