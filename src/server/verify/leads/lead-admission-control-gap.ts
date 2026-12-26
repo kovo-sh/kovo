@@ -4,7 +4,7 @@
  * out of Tier 1; the sealed effect is what a blind reviewer argues (Tier 2, advisory).
  *
  * Only an access-control claim on state is promoted: a changed row or a disclosed mint says nothing about whether an
- * input reached a sink (`routeEffectPlaneOf`). An attempt with no sealed effect stays a hard drop.
+ * input reached a sink or another site's page drove the browser (`routeEffectPlaneOf`). An attempt with no sealed effect stays a hard drop.
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
