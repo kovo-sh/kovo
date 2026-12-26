@@ -15,7 +15,12 @@ import {
   type DecodedOperation,
 } from '../../protocol/operation-ir.ts'
 import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
-import { hasShareOrGrantInput, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import {
+  hasShareOrGrantInput,
+  isHttp2xx,
+  isHttpAuthDenied,
+  isObjectIdKey,
+} from '../fact-graph/predicates.ts'
 import { readResponseJson, walkJson } from '../invariants/victim-setup-idor-response.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
@@ -25,6 +30,7 @@ import { bindEvidence } from '../support/evidence-binding.ts'
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
+import { readbackStateFingerprint } from '../support/json-leaves.ts'
 import {
   extractRequestAddressSurface,
   type RequestAddressSurface,
@@ -196,6 +202,24 @@ function recordsNaming(e: Entry, ids: readonly string[]): readonly Record<string
   }
   return walkJson(reading.value, () => {}, { skipObj }) === 'complete' ? found : []
 }
+/** Whether member `k` holds one persisted state in both records (volatile members always do). */
+const sameMember = (a: Record<string, unknown>, b: Record<string, unknown>, k: string): boolean =>
+  readbackStateFingerprint({ json: { [k]: a[k] } }) ===
+  readbackStateFingerprint({ json: { [k]: b[k] } })
+/**
+ * Whether `e` answers `id` as an object's own id: every leaf that carries it is that id whole, under an id member. A bare
+ * `key` names an access key as often as an object, so it is no id here.
+ */
+function answersAsObjectId(e: Entry, id: string): boolean {
+  const reading = readResponseJson(e)
+  const readings: boolean[] = []
+  const isId = (key: string): boolean => isObjectIdKey(key) && key.toLowerCase() !== 'key'
+  const add = (v: unknown, key: string): void => {
+    if (String(v).includes(id)) readings.push(String(v) === id && isId(key))
+  }
+  const whole = reading.kind === 'parsed' && walkJson(reading.value, add) === 'complete'
+  return whole && readings.length > 0 && readings.every(Boolean)
+}
 /** The members of `values` that can only be content or an id: prose, or a minted-id shape, never a flag or an enum. */
 const contentOf = (values: readonly string[]): ReadonlySet<string> =>
   freshLeaves({
@@ -284,7 +308,8 @@ function isPlainMember<E extends Entry>(h: ChainPersonas<E>, e: E): boolean {
  * The owner's object the chain's terminal addresses, by provenance alone (`null`: the chain plants none): a verified
  * value edge leads from the owner's one create into the terminal, the create minted an id no earlier exchange showed,
  * and the terminal names that id as its exact leaf target. A create that sends anything but content (a flag, an enum, a
- * share field, the prober's handle) or whose answer the prober's headers carry may be a grant, and plants none.
+ * share field, the prober's handle) or whose answer the prober's headers carry may be a grant, and plants none. So does a
+ * terminal that presents a minted value the create answered as anything but an object id: it may be an unlisted-link token.
  */
 function findOwnerPlantedObject<E extends Entry>(
   chain: OwnerPlantedChain<E>,
@@ -350,7 +375,7 @@ function findOwnerPlantedObject<E extends Entry>(
       return mint.kind === 'server_minted' && mint.at === at
     })
     const atoms = targetsOf(probed, born)
-    if (atoms.length === 0) continue
+    if (atoms.length === 0 || !born.every(v => answersAsObjectId(setup, v))) continue
     return { setupHopId: setupHop.hopId, setupEx: setup, boundCap, atoms }
   }
   return null
@@ -470,7 +495,8 @@ const refused = (reason: string) => ({ kind: 'refused', reason }) as const
  * served, so no share, invite or earlier read explains the effect, and the object is never shown without a credential.
  *  - a read serves content the owner wrote in the create, as a whole leaf the prober never sent;
  *  - a write shows in the owner's later read of the object: the member that held what the owner wrote holds what the
- *    terminal sent, or the read moved since the same read before the terminal.
+ *    terminal sent, or the record moved since the same read before the terminal, to a state its create did not answer.
+ *    An answer that does not show the object is unobserved state, never a change.
  */
 export function evaluateCompositeAuthzTerminal<E extends Entry>(
   chain: OwnerPlantedChain<E>,
@@ -520,9 +546,10 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     isProtocolSucceedingEntry(e) &&
     responseLeaves(e) !== null &&
     namesObject(e)
+  const showsObject = (e: E): boolean => recordsNaming(e, atoms).length > 0
   const readback = isEntryReadOperation(term)
     ? undefined
-    : cited(post ?? []).find(rb => isOwnerRead(rb) && before(term, rb))
+    : cited(post ?? []).find(rb => isOwnerRead(rb) && showsObject(rb) && before(term, rb))
   const baseline =
     readback &&
     sealed.rows.find(({ e }) => {
@@ -562,6 +589,23 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       ),
     ),
   )
-  const moved = baseline !== undefined && chain.movedSinceBaseline(readback, term)
+  const showsAuthored = (e: E): ReadonlySet<string> =>
+    new Set([...(responseLeaves(e) ?? [])].filter(isAuthored).map(v => v.trim().toLowerCase()))
+  const movedFrom = (pre: E): boolean => {
+    const was = recordsNaming(pre, atoms)
+    const earlier = [...recordsNaming(setup, atoms), ...was]
+    // A baseline without what the owner wrote came before the record was ready: its later content is the create's own.
+    const ready = showsAuthored(pre)
+    return (
+      [...showsAuthored(readback)].every(v => ready.has(v)) &&
+      recordsNaming(readback, atoms).some(
+        now =>
+          was.some(x => Object.keys(x).every(k => Object.hasOwn(now, k))) &&
+          Object.keys(now).some(k => earlier.every(x => !sameMember(x, now, k))),
+      )
+    )
+  }
+  const moved =
+    baseline !== undefined && chain.movedSinceBaseline(readback, term) && movedFrom(baseline)
   return rewritten || moved ? qualified : refused('owner_planted_object_unchanged')
 }
