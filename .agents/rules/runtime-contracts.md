@@ -3,12 +3,12 @@ trigger: glob
 globs:
   - 'src/server/**'
   - 'tests/sim/**'
-description: 'Runtime contracts: every recall bug found in a pulse lands a typed contract and a deterministic sim scenario.'
+description: 'Runtime contracts: every recall bug found in a pulse lands a deterministic sim scenario, plus a typed contract when host state broke.'
 ---
 
 # Runtime Contracts
 
-1. **Two guards per post-pulse recall bug fix, in the same PR:** a typed runtime contract on the host state that broke, and a deterministic scenario in `tests/sim/scenarios/` that fails without the fix.
+1. **Every post-pulse recall bug fix lands its guards in the same PR:** a deterministic scenario in `tests/sim/scenarios/` that fails without the fix, plus a typed runtime contract on the host state that broke. When no host state broke (prompt wording, a missing primitive), land the scenario alone, never an empty contract.
 2. **Declare once, check at the seam:** call `defineContract('<layer>.<subject>.<rule>', severity)` at module scope with a literal id whose prefix is the file's layer in `scripts/layer-map.json`, then check it with `pre`, `post`, `invariant` or `unreachable` (all from `src/server/core/contracts/index.ts`).
 3. **Pick the severity by who can cause the breach:**
    - `soundness`: a breach could make a verdict wrong. Recorded, then thrown; a `catch` around the check must rethrow it.
