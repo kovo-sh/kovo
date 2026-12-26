@@ -1,7 +1,8 @@
 /**
  * C-33: what one rejected attempt says about the attempts beside it. A defect of the attempt itself (`attempt_defect`,
  * `script_defect`) drops that attempt alone; a safe target (`target_safe`) and a tainted object (`provenance_taint`)
- * still suppress every sibling attempt and export the wire veto.
+ * still suppress every sibling attempt and export the wire veto. An entitled actor (`actor_entitled`) refutes its own
+ * attempts, never a lower-ranked persona's claim.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -69,7 +70,6 @@ const select = (...attempts: readonly Attempt[]): WireLeadSelection =>
 const vetoesOf = (s: WireLeadSelection): readonly string[] => s.wireVetoes.map(v => v.vulnClass)
 
 const RBAC_TARGET_SAFE = [
-  'actor_role_not_below_required',
   'public_operation_veto',
   'probe_names_entitlement',
   'probe_names_self',
@@ -78,7 +78,13 @@ const RBAC_TARGET_SAFE = [
   'readback_no_state_delta',
   'readback_marker_not_observed',
 ]
+const ACTOR_ENTITLED = [
+  'actor_role_not_below_required',
+  'authority_twin_mass_assign_elevated_writer_role_dependent_premise',
+]
 const ATTEMPT_DEFECTS = [
+  'csrf_bypass_state_not_persisted',
+  'prerequisite_omission_state_not_persisted',
   'mutation_canary_not_sent_by_attacker',
   'readback_marker_not_submitted',
   'same_principal',
@@ -143,6 +149,30 @@ test('clean twin: a target-safe refutation suppresses its siblings and vetoes, a
   }
 })
 
+test('TP twin: a lone entitled actor or defective readback exports no veto against a lower-role claim', () => {
+  for (const code of [...ACTOR_ENTITLED, ...ATTEMPT_DEFECTS]) {
+    for (const custody of [undefined, 'kernel_direct'] as const) {
+      const lone = custody === undefined ? { code } : { code, custody }
+      assert.deepEqual(vetoesOf(select(lone)), [], code)
+      // A lower-ranked persona's own attempt on the same object stays a lead.
+      const s = select({ ...lone, persona: 'admin_a' }, { code: ADMIT })
+      assert.equal(s.leads.length, 1, code)
+      assert.deepEqual(vetoesOf(s), [], code)
+    }
+  }
+})
+
+test('clean twin: an entitled actor still suppresses its own other attempts on the object', () => {
+  for (const code of ACTOR_ENTITLED) {
+    for (const attempts of [
+      [{ code }, { code: ADMIT }],
+      [{ code: ADMIT }, { code }],
+    ])
+      assert.deepEqual(select(...attempts).leads, [], code)
+    assert.equal(select({ code }, { code: ADMIT, path: '/api/items/8' }).leads.length, 1, code)
+  }
+})
+
 test('clean twin: a provenance taint suppresses the siblings of every oracle and exports their veto', () => {
   for (const code of TAINTS) {
     for (const oracle of ['access_control', 'tenancy_canary']) {
@@ -180,6 +210,7 @@ test('every registered code reads as its table says, and stays classified as bef
     }
   }
   for (const code of RBAC_TARGET_SAFE) assert.equal(refutedReadingOf(code), 'target_safe', code)
+  for (const code of ACTOR_ENTITLED) assert.equal(refutedReadingOf(code), 'actor_entitled', code)
   for (const code of ATTEMPT_DEFECTS) assert.equal(refutedReadingOf(code), 'attempt_defect', code)
   for (const code of TAINTS) assert.equal(integrityReadingOf(code), 'provenance_taint', code)
   // A protocol-state runtime prefix reads like its literal; an unknown code speaks for itself alone.
