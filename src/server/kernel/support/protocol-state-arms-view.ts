@@ -512,16 +512,30 @@ export function decodeReadArm<X extends ProtocolStateSealExchange>(
     : { kind: 'rpc_read', transport, data: payload(x) }
 }
 
+/** Some leaf below `v` is a non-null scalar (explicit stack: a parsed document is finite, so no depth ceiling). */
+function holdsLeaf(v: unknown): boolean {
+  const stack: unknown[] = [v]
+  while (stack.length > 0) {
+    const at = stack.pop()
+    if (at === null || at === undefined) continue
+    if (typeof at !== 'object') return true
+    for (const c of Object.values(at)) stack.push(c)
+  }
+  return false
+}
 /**
- * The read served its reader something. An RPC query answers `200` with null roots to a dead or anonymous session
- * (`{"data":{"me":null}}`), so it serves only when a data root is non-null; a REST read's status already says so.
+ * The read served its reader everything it selected. An RPC query answers `200` with null roots to a dead or anonymous
+ * session (`{"data":{"me":null}}`), and a public root beside the viewer root stays served
+ * (`{"data":{"me":null,"posts":[..]}}`). No root (a tRPC payload member) is known to be the viewer's, so one holding no
+ * data (`null`, `[]`, `{}`, all-null) refuses the whole read; a null field beside data inside a root does not. A REST
+ * read's status already says so.
  */
 export function readArmServes(d: ReadArmDecode): boolean {
   switch (d.kind) {
     case 'rest_read':
       return true
     case 'rpc_read':
-      return servesStructure(d.data)
+      return servesStructure(d.data) && Object.values(d.data as object).every(holdsLeaf)
     case 'not_a_read':
       return false
     default:
