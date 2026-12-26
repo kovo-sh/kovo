@@ -3,7 +3,7 @@
  * holding `data/`, a folder of such folders, or the collect command's destination (`manifest.json` and `runs/<run ID>`).
  *
  * Listing reads the manifest, each run database's `runs` table and, for a copy listed without a result or version, its
- * confirmed findings and `summary.json`; never a transcript or an event. What a database said is kept until its files change.
+ * confirmed findings, recorded Kovo version and `summary.json`; never a transcript. What a database said is kept until its files change.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -106,7 +106,11 @@ const NO_FACTS: RecordedFacts = { result: null, kovoVersion: null }
 const summaryFacts = z.object({
   runId: z.string().optional().catch(undefined),
   tierCounts: z
-    .object({ tier1Proved: z.number(), tier2LiveVerified: z.number() })
+    .object({
+      tier1Proved: z.number(),
+      tier2LiveVerified: z.number(),
+      tier3SourceEvidenced: z.number().optional().catch(undefined),
+    })
     .optional()
     .catch(undefined),
   kovoVersion: z.string().optional().catch(undefined),
@@ -126,6 +130,23 @@ function readSummary(dir: string): z.output<typeof summaryFacts> | null {
 /** A benchmark that could not ask git writes `unknown`. */
 const versionOrNull = (value: unknown): string | null =>
   value === 'unknown' ? null : textOrNull(value)
+
+const effectiveConfig = z.object({ kovoVersion: z.string() })
+
+/** The version Kovo itself recorded when the run started; null for a run made before it did. */
+function recordedVersion(db: DatabaseSync, runId: string): string | null {
+  const columns = columnsOf(db, 'events')
+  if (!['run_id', 'kind', 'detail'].every(column => columns.has(column))) return null
+  const event = db
+    .prepare("SELECT detail FROM events WHERE run_id = ? AND kind = 'run.effective_config' LIMIT 1")
+    .get(runId)
+  if (typeof event?.detail !== 'string') return null
+  try {
+    return versionOrNull(effectiveConfig.parse(JSON.parse(event.detail)).kovoVersion)
+  } catch {
+    return null // recorded without a version, or damaged: the other records may name one
+  }
+}
 
 /** The commit in `benchmark_runs`, whose rows do not name their run: used only when there is one of each. */
 function benchmarkCommit(db: DatabaseSync, runCount: number): string | null {
@@ -147,6 +168,7 @@ export function recordedFacts(db: DatabaseSync, runId: string, resultDir: string
   const isOwn = found?.runId === undefined ? runCount === 1 : found.runId === runId
   const summary = isOwn ? found : null
   const kovoVersion =
+    recordedVersion(db, runId) ??
     versionOrNull(summary?.kovoVersion) ??
     versionOrNull(summary?.gitSha) ??
     benchmarkCommit(db, runCount)
@@ -160,11 +182,17 @@ export function recordedFacts(db: DatabaseSync, runId: string, resultDir: string
       .prepare("SELECT count(*) AS n FROM findings WHERE run_id = ? AND status = 'confirmed'")
       .get(runId)?.n,
   )
-  const { tier1Proved = 0, tier2LiveVerified = 0 } = summary?.tierCounts ?? {}
+  const {
+    tier1Proved = 0,
+    tier2LiveVerified = 0,
+    tier3SourceEvidenced = 0,
+  } = summary?.tierCounts ?? {}
   const parts = [status, `${confirmed} confirmed`]
   // Tier 1 is the confirmed findings, so it says something new only when the report counted differently.
   if (tier1Proved > 0 && tier1Proved !== confirmed) parts.push(`${tier1Proved} in Tier 1`)
-  if (tier2LiveVerified > 0) parts.push(`${tier2LiveVerified} in Tier 2`)
+  const flaws = (count: number) => (count === 1 ? '1 flaw' : `${count} flaws`)
+  if (tier2LiveVerified > 0) parts.push(`${flaws(tier2LiveVerified)} seen live (advisory)`)
+  if (tier3SourceEvidenced > 0) parts.push(`${flaws(tier3SourceEvidenced)}, source only (advisory)`)
   return { result: parts.join(' · '), kovoVersion }
 }
 

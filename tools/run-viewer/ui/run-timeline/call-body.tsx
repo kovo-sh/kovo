@@ -316,14 +316,14 @@ function Relayed({ rows }: { rows: readonly RelayedRow[] }) {
 }
 
 /**
- * Another step's page, with the timeline's own search kept so that Back still finds the chat. Relative, because Kovo and
- * the run viewer have the step page at different addresses.
+ * Another step's page, with the timeline's own search kept so that Back still finds the chat. Relative, and its params
+ * untyped, because the typed links know the addresses of Kovo's own web app only.
  */
 function StepLink({ stepId, children }: { stepId: string; children: ReactNode }) {
   return (
     <Link
       to="."
-      params={(previous: object) => ({ ...previous, stepId })}
+      params={(previous: object): object => ({ ...previous, stepId })}
       search={(previous: object) => previous}
       className="text-accent-text no-underline hover:underline"
     >

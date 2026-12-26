@@ -30,7 +30,6 @@ import {
 } from './helpers/close-scan.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 const UNKNOWN_CODE = 'code_from_a_newer_build'
@@ -59,7 +58,6 @@ const close = (s: Scan, session = s.open()) =>
   )
 
 async function get<T>(s: Scan, stepId?: string): Promise<T> {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { runId } = s
   const response = runTimelineResponse(
     () => s.storage,
@@ -133,15 +131,6 @@ test('one close records its four steps, and the API serves each page', async t =
     assert.ok(page.row.startedAt > 0)
   }
   assert.equal(s.storage.eventsOfKinds(s.runId, [STEP_EVENT!]).length, 4)
-
-  const { runId } = s
-  const stepId = pages[0]!.row.stepId
-  {
-    using _off = withEnv({ KOVO_DEV_RUN_TIMELINE: '' })
-    const closed = () => assert.fail('the store is never opened')
-    assert.equal(runTimelineResponse(closed, { kind: 'step', runId, stepId }).status, 404)
-    assert.equal(runTimelineResponse(closed, { kind: 'timeline', runId }).status, 404)
-  }
 
   await close(s)
   const again = await served(s)

@@ -36,7 +36,6 @@ import {
   runTimelineResponse,
   type RunTimelineQuery,
 } from '../src/server/api/routes/run-timeline.ts'
-import { hostApiResponse } from '../src/server/api/server.ts'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
@@ -71,7 +70,6 @@ import { bash, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -198,7 +196,6 @@ const loopOf = (timeline: RunTimeline) => {
 }
 
 test('each Root turn shows its updates, model call and overlapping tool calls, loaded on demand', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const run = await runRoot(t, [
     () =>
       reply('look around', shell('call_slow', 'echo wait-60'), shell('call_fast', 'echo wait-25')),
@@ -275,7 +272,6 @@ test('each Root turn shows its updates, model call and overlapping tool calls, l
 })
 
 test('a range of turns reads as the whole chat does, and a resumed run keeps counting', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, runId } = await runRoot(t, [
     () => reply('one', shell('call_1', 'echo 1')),
     () => {
@@ -315,7 +311,6 @@ test('a range of turns reads as the whole chat does, and a resumed run keeps cou
 })
 
 test('the records hold no reply or tool output, and a planted credential is saved and served nowhere', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const run = await runRoot(t, [
     ({ say }) => {
       say(`Board update: use ${SECRET} for user_a`)
@@ -659,7 +654,7 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
   assert.deepEqual(await shown(), { earlier: 34, later: 0, loaded: 20, problem: null })
 })
 
-test('every new endpoint keeps the dev-setting, run-ID and tenant checks', async t => {
+test('every new endpoint keeps the run-ID and tenant checks', async t => {
   const { store, runId } = await runRoot(t, [
     () => {
       throw new Error('stop here')
@@ -668,16 +663,6 @@ test('every new endpoint keeps the dev-setting, run-ID and tenant checks', async
   const chatOf = (agentId: string, start: string | null = null, end: string | null = null) =>
     ({ kind: 'agent', runId, agentId, start, end }) as const
   const queries: RunTimelineQuery[] = [chatOf('root'), chatOf('missing', '-20')]
-  {
-    using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: undefined })
-    const closed = () => assert.fail('the store was opened')
-    for (const query of queries) assert.equal(runTimelineResponse(closed, query).status, 404)
-    const url = `http://app-a.example/api/runs/${runId}/timeline`
-    for (const path of ['', '/agents/root', '/agents/root?start=x', '/x'])
-      assert.equal(hostApiResponse(new Request(url + path))?.status, 404, path)
-    assert.equal(hostApiResponse(new Request(`${url}/other/x`)), null)
-  }
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const foreign = Object.create(store, {
     getRunTenant: {
       value: () => {

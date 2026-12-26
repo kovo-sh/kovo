@@ -125,6 +125,6 @@ host name is refused with a link to the first name in the list, so put the addre
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
 node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
 node --test tests/run-viewer-devbox-no-signin.test.ts
-node --test tests/ui/run-viewer.test.ts
+node --test tests/ui/run-viewer.test.ts tests/ui/run-timeline.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

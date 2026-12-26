@@ -77,7 +77,11 @@ test('a plain spawn opens on the Explorer brief: leads are the deliverable, no p
   assert.match(EXPLORER, /`kovo-board lead <area> --at <file:line> --route 'METHOD \/path'/)
   assert.match(EXPLORER, /Black-box run: explore the live surface and anchor with --route alone/)
   assert.match(EXPLORER, /you owe no proof/)
-  assert.doesNotMatch(EXPLORER, /kovo-run|kovo\.prove|differential|acquit/)
+  // The one allowed mention: the host command that lists the valid `--oracle` ids. Every other proving word stays out.
+  assert.doesNotMatch(
+    EXPLORER.replace('`kovo-run --help`', ''),
+    /kovo-run|kovo\.prove|differential|acquit/,
+  )
 })
 
 test('a prover opens on the Verifier brief: source triage, then a live proof', () => {

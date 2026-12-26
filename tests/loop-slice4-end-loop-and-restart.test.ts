@@ -47,7 +47,6 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const SECRET = 'planted-session-token-9b77aa10'
 const WINDOW = 200_000
@@ -256,7 +255,6 @@ ${PROOF}
 EOF`
 
 test('a deadline with a proof in flight: four rows in order, each with its page', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const proofSent = Promise.withResolvers<void>()
   const tripped = Promise.withResolvers<void>()
   const proverUp = Promise.withResolvers<void>()
@@ -379,7 +377,6 @@ test('a deadline with a proof in flight: four rows in order, each with its page'
 })
 
 test('an agent dies and another is stopped by the Root while a third goes on, then the Root fails', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const died = Promise.withResolvers<void>()
   const wentOn = Promise.withResolvers<void>()
   const run = await runLoop(t, {
@@ -463,7 +460,6 @@ const RESTARTS: RunOptions['script'] = {
 }
 
 test('a fresh-context restart is a system line at its place in the chat', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const run = await runLoop(t, { script: RESTARTS })
   assert.equal(run.failure, null)
   const root = await run.chat('root')

@@ -100,7 +100,6 @@ export const close = (
 
 /** Every pass, through the API, and the raw records behind them. */
 export async function served(s: Scan) {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const response = runTimelineResponse(() => s.storage, { kind: 'timeline', runId: s.runId })
   assert.equal(response.status, 200)
   const timeline = (await response.json()) as RunTimeline

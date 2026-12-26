@@ -28,8 +28,8 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         'Register all mutating sibling handlers of a path you read in source too, in one call: ' +
         '`kovo-board route GET,POST,DELETE /path --at <file:line>`. Post each concrete suspected flaw the ' +
         "moment you see it, one lead per flaw: `kovo-board lead <area> --at <file:line> --route 'METHOD /path' " +
-        '--oracle <id> <text>`. --route names the request that carries the input or causes the change; for a ' +
-        'stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +
+        '--oracle <id> <text>`. `kovo-run --help` lists the valid --oracle ids. ' +
+        '--route names the request that carries the input or causes the change; for a stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +
         'Black-box run: explore the live surface and anchor with --route alone. Leads are your whole deliverable: ' +
         'you owe no proof, the host starts one prover on each. Keep reading until your area is covered, then close ' +
         'with what you read and what is still unread.'
@@ -40,14 +40,15 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         'before any live request, read the full call path of the exact route, from routing through middleware and ' +
         'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
         'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
-        "Step B, live proof: first write one minimal two-persona control-vs-variant differential on the handler's real " +
-        'HTTP verb, run it with `kovo-run` (`kovo-run --oracle <id>` when the lead names an oracle) and mark its probe with ' +
-        '`kovo.prove({ setup, control, probe })`: ' +
+        'Step B, live proof: first write one minimal two-persona control-vs-variant differential when the lead is AuthZ, ' +
+        "on the handler's real HTTP verb, run it with `kovo-run` (`kovo-run --oracle <id>` when the lead names an oracle) " +
+        'and mark its probe with `kovo.prove({ setup, control, probe })`: ' +
         'in setup, principal_b creates or reads an object; in control, principal_a requests its own baseline object; ' +
         "in probe, principal_a sends the same request with principal_b's object as the only variant_input. " +
-        'The host sends the anonymous control itself. When the lead is not about reaching an object, keep the shape: ' +
-        'control sends the benign input, probe the variant_input. Only after that round answers, chase a complex premise or ' +
-        'mint, fixing what each rejection names. ' +
+        'The host sends the anonymous control itself. When the lead is not AuthZ and names an oracle, run ' +
+        '`kovo-run --oracle <id> --dry-run` first (0 requests) and write the script its contract asks for instead of the ' +
+        'two-persona one. When it is not AuthZ and names no oracle, keep the shape: control sends the benign input, ' +
+        'probe the variant_input. Only after that round answers, chase a complex premise or mint, fixing what each rejection names. ' +
         'Only an observed live differential rules a lead out; a guard read in source never does. A kernel ' +
         'confirmation is the goal; a recorded wire differential the kernel leaves open is still evidence for review. ' +
         'Settling a lead on the board is for live scheduling only: the post-run blind review still checks every lead ' +

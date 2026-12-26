@@ -26,7 +26,18 @@ import {
 import { useJson } from './use-json.ts'
 
 const REFRESH_MS = 10_000
-const CELL = 'border-b border-line px-2.5 py-1.5 align-top [overflow-wrap:anywhere]'
+const CELL = 'border-b border-line px-2.5 py-1.5 align-top'
+/** A short value that stays on one line. */
+const SHORT_CELL = `${CELL} whitespace-nowrap shrink-0`
+const COLUMNS = [
+  ['Started', SHORT_CELL],
+  ['Benchmark', CELL],
+  ['App', CELL],
+  ['Version', SHORT_CELL],
+  ['Result', CELL],
+  ['Cost', `${SHORT_CELL} text-right`],
+  ['From', SHORT_CELL],
+] as const
 const FIELD = 'h-[26px] rounded-control border border-line-2 bg-raise px-2 text-[12.5px] text-fg'
 
 export function RunsPage({
@@ -174,30 +185,7 @@ function LoadedRuns({
         </dl>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full min-w-[880px] border-separate border-spacing-0 text-left text-[12.5px]">
-          <thead className="sticky top-0 bg-panel text-fg-subtle">
-            <tr>
-              {['Started', 'Benchmark', 'App', 'Version', 'Result', 'Cost', 'From'].map(name => (
-                <th
-                  key={name}
-                  scope="col"
-                  className={cn(
-                    CELL,
-                    'font-medium first:pl-[18px]',
-                    name === 'Cost' && 'text-right',
-                  )}
-                >
-                  {name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map(run => (
-              <Row key={run.key} run={run} />
-            ))}
-          </tbody>
-        </table>
+        <RunsTable runs={shown} />
         {shown.length === 0 && (
           <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">
             {isFiltered ? 'No run matches these filters.' : 'No runs in these folders yet.'}
@@ -205,6 +193,27 @@ function LoadedRuns({
         )}
       </div>
     </>
+  )
+}
+
+export function RunsTable({ runs }: { runs: readonly RunRow[] }) {
+  return (
+    <table className="w-full min-w-[880px] border-separate border-spacing-0 text-left text-[12.5px]">
+      <thead className="sticky top-0 bg-panel text-fg-subtle">
+        <tr>
+          {COLUMNS.map(([name, cell]) => (
+            <th key={name} scope="col" className={cn(cell, 'font-medium first:pl-[18px]')}>
+              {name}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {runs.map(run => (
+          <Row key={run.key} run={run} />
+        ))}
+      </tbody>
+    </table>
   )
 }
 
@@ -232,7 +241,7 @@ function Row({ run }: { run: RunRow }) {
   const started = startedAt === null ? NOT_RECORDED : <Time at={startedAt} />
   return (
     <tr className={cn(state.kind === 'open' ? 'hover:bg-hover' : 'text-fg-subtle')}>
-      <td className={cn(CELL, 'pl-[18px] tabular-nums')}>
+      <td className={cn(SHORT_CELL, 'pl-[18px] tabular-nums')}>
         {state.kind === 'open' && runId !== null ? (
           <Link
             to="/runs/$runId"
@@ -246,19 +255,23 @@ function Row({ run }: { run: RunRow }) {
           <span title={runId ?? folder}>{started}</span>
         )}
       </td>
-      <td className={CELL}>{run.benchmark ?? <Missing />}</td>
+      <td className={CELL}>
+        <div className="max-w-[220px] truncate" title={run.benchmark ?? undefined}>
+          {run.benchmark ?? <Missing />}
+        </div>
+      </td>
       <td className={CELL}>
         <AppName app={run.app} />
       </td>
-      <td className={cn(CELL, 'font-mono text-[12px]')}>{run.kovoVersion ?? <Missing />}</td>
-      <td className={CELL}>
+      <td className={cn(SHORT_CELL, 'font-mono text-[12px]')}>{run.kovoVersion ?? <Missing />}</td>
+      <td className={cn(CELL, '[overflow-wrap:anywhere]')}>
         <Result run={run} />
         <PlantedFlaw found={run.plantedFlawFound ?? null} />
       </td>
-      <td className={cn(CELL, 'text-right tabular-nums')}>
+      <td className={cn(SHORT_CELL, 'text-right tabular-nums')}>
         {run.costUsd === null ? <Missing /> : fmtUsd(run.costUsd)}
       </td>
-      <td className={CELL}>{run.from ?? <Missing />}</td>
+      <td className={SHORT_CELL}>{run.from ?? <Missing />}</td>
     </tr>
   )
 }
@@ -266,12 +279,18 @@ function Row({ run }: { run: RunRow }) {
 export function AppName({ app }: { app: string | null }) {
   const { name, variant } = splitCaseVariant(app)
   if (name === null) return <Missing />
-  if (variant === null) return name
   return (
-    <span title={app ?? undefined}>
-      {name}{' '}
-      <Badge variant={variant === 'vulnerable' ? 'accent' : 'neutral'}>{variant}</Badge>
-    </span>
+    <div className="flex max-w-[280px] items-center gap-1" title={app ?? undefined}>
+      <span className="min-w-0 truncate">
+        {name}
+        {variant !== null && ' '}
+      </span>
+      {variant !== null && (
+        <Badge variant={variant === 'vulnerable' ? 'accent' : 'neutral'} className="shrink-0">
+          {variant}
+        </Badge>
+      )}
+    </div>
   )
 }
 

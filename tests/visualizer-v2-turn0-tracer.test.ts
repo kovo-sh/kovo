@@ -9,7 +9,6 @@ import {
   runTimelineResponse,
   type RunTimelineQuery,
 } from '../src/server/api/routes/run-timeline.ts'
-import { hostApiResponse } from '../src/server/api/server.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
@@ -21,7 +20,6 @@ import {
   type RunTimelineEvent,
 } from '../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../src/server/store.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'https://app-a.example'
 const PASSWORD = 'planted-Passw0rd-7f3a91'
@@ -225,7 +223,6 @@ test('a sign-in recorded before purposes were reads back without one', () => {
 })
 
 test('a failed sign-in still rejects, marks its parents, and leaves no planted credential in events or API output', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, runId, signIn, events } = runWithPersonas(t)
   await assert.rejects(signIn('user_b'))
   const { phase, step } = turn0(events())
@@ -334,32 +331,14 @@ test('times come from the injected clock, and a lost trace write is counted with
   assert.equal(buildRunTimeline(damaged, false).unreadableRecords, 1)
 })
 
-test('without the exact dev setting the API answers 404 and never opens the store', async t => {
+test('the API refuses a missing run or step, and never opens the store for an invalid run ID', async t => {
   const { store, runId } = runWithPersonas(t)
-  for (const value of [undefined, '', '0', 'true']) {
-    using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: value })
-    const closed = () => assert.fail('the store was opened')
-    assert.equal(runTimelineResponse(closed, { kind: 'timeline', runId }).status, 404)
-    assert.equal(runTimelineResponse(closed, { kind: 'step', runId, stepId: 'x' }).status, 404)
-  }
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const status = (query: RunTimelineQuery) => runTimelineResponse(() => store, query).status
   assert.equal(status({ kind: 'timeline', runId }), 200)
   assert.equal(status({ kind: 'step', runId, stepId: 'missing' }), 404)
   assert.equal(status({ kind: 'timeline', runId: randomUUID() }), 404)
-  assert.equal(status({ kind: 'timeline', runId: 'not a run id' }), 400)
-})
-
-test('the server entry answers both timeline paths and leaves every other request to the web app', () => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: undefined })
-  const answer = (path: string, method = 'GET') =>
-    hostApiResponse(new Request(`http://localhost${path}`, { method }))?.status
-  const run = `/api/runs/${randomUUID()}`
-  assert.equal(answer(`${run}/timeline`), 404)
-  assert.equal(answer(`${run}/timeline/step-1?x=1`), 404)
-  assert.equal(answer(`${run}/events`), undefined)
-  assert.equal(answer(`${run}/timeline`, 'POST'), undefined)
-  assert.equal(answer('/'), undefined)
+  const closed = () => assert.fail('the store was opened')
+  assert.equal(runTimelineResponse(closed, { kind: 'timeline', runId: 'not a run id' }).status, 400)
 })
 
 /** The recorded detail of every step, as its page reads it back from the stored events. */

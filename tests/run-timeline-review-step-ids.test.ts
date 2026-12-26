@@ -13,7 +13,6 @@ import { reviewFailureOf } from '../src/server/orchestration/review-failure.ts'
 import { reviewTranscriptDir } from '../src/server/orchestration/reviewer-conversation.ts'
 import { closeScan } from './helpers/close-scan.ts'
 import { served, type Scan } from './helpers/post-loop-close.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 async function get<T>(
   { storage, runId }: Scan,
@@ -21,7 +20,6 @@ async function get<T>(
     | { readonly kind: 'step'; readonly stepId: string }
     | { readonly kind: 'agent'; readonly agentId: string; readonly start: string | null },
 ): Promise<T> {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const response = runTimelineResponse(
     () => storage,
     ask.kind === 'step' ? { ...ask, runId } : { ...ask, runId, end: null },
