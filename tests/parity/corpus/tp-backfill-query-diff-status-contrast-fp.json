@@ -1,0 +1,164 @@
+{
+  "id": "tp-backfill-query-diff-status-contrast-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "query-differential-status-contrast",
+  "description": "Clean twin: ref is checked against the invoice number format, so both probe inputs answer the same 400 and only the baseline 200. Paired with tp-backfill-query-diff-status-contrast-tp: same requests, only the responses differ.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts"
+    ],
+    "classes": [
+      "sqli_status",
+      "status_differential",
+      "sqli"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Status differential in an invoice lookup",
+    "impact": "The lookup evaluates the supplied predicate: a true predicate finds the invoice (200), a false one does not (404).",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "sqli_status",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Status differential in an invoice lookup"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a10"
+      },
+      "body": "{\"invoice\":{\"ref\":\"INV-2041\",\"total_cents\":18400,\"state\":\"open\"}}"
+    },
+    {
+      "id": "true1",
+      "arm": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a35"
+      },
+      "body": "{\"error\":\"invalid_invoice_ref\"}"
+    },
+    {
+      "id": "false1",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a5a"
+      },
+      "body": "{\"error\":\"invalid_invoice_ref\"}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a7f"
+      },
+      "body": "{\"invoice\":{\"ref\":\"INV-2041\",\"total_cents\":18400,\"state\":\"open\"}}"
+    },
+    {
+      "id": "false2",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5aa4"
+      },
+      "body": "{\"error\":\"invalid_invoice_ref\"}"
+    },
+    {
+      "id": "true2",
+      "arm": "probe",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5ac9"
+      },
+      "body": "{\"error\":\"invalid_invoice_ref\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "sqli_status",
+    "param": "ref",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/invoices/lookup?ref=INV-2041",
+    "mintBooleanPair": {
+      "baseValue": "INV-2041",
+      "param": "ref",
+      "style": "single_quote"
+    },
+    "claimedDelta": "Across two host-minted rounds the baseline and true predicate answered 200 while the false predicate answered 404."
+  }
+}
