@@ -501,6 +501,7 @@ export function createHttpTransport(config: TransportConfig, fallback: Transport
         ? { kind: 'capture', cap: bodyCapOf(options), wholeBodyMaxBytes: options.wholeBodyMaxBytes ?? null }
         : { kind: 'skip' },
       tlsOf: tlsSocket => extractTlsMetadata(tlsSocket, url.hostname),
+      pinned: config.proxy === undefined ? [address] : null, // a tunnel's peer is its proxy
       label: 'Proxied or mTLS HTTP/1.1 response',
     })
   }

@@ -414,6 +414,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       refreshedHeaders,
       extraSecrets,
       isolatedSessions: req.forkDial === undefined ? this.isolatedSessions : this.forkSessions,
+      forkLogins: this.forkLogins,
       ...(this.mintIsolatedSessionHandler !== undefined
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
         : {}),

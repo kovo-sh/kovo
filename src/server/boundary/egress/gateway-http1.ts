@@ -10,6 +10,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { assertPinnedPeer } from '../transport/broker-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
 import {
   createPinnedLookup,
@@ -296,6 +297,7 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
       if (settled) return void res.destroy()
       try {
         const status = res.statusCode ?? 0
+        assertPinnedPeer(res.socket, dial.addresses)
         dial.admitStatus(status)
         const headers = responseHeadersFromRawHeaders(res.rawHeaders)
         const head = { status, statusText: res.statusMessage ?? '', headers }
@@ -435,6 +437,8 @@ export interface Http1Exchange<TTls> {
     | { readonly kind: 'skip' }
     | { readonly kind: 'capture'; readonly cap: number; readonly wholeBodyMaxBytes: number | null }
   readonly tlsOf: ((socket: TLSSocket) => TTls) | null
+  /** The validated addresses `open` dials itself; `null`: a proxy, a unix socket or a fixture answers. */
+  readonly pinned: readonly { readonly address: string }[] | null
   /** Transport label used in the abort / premature-close errors. */
   readonly label: string
 }
@@ -466,6 +470,7 @@ export function exchangeHttp1<TTls>(
       if (done) return void res.destroy()
       try {
         phase = 'body'
+        if (exchange.pinned !== null) assertPinnedPeer(res.socket, exchange.pinned)
         const status = res.statusCode ?? 0
         const headers = parseRawHeadersNullProto(res.rawHeaders)
         const tls = tlsOf && res.socket instanceof TLSSocket ? tlsOf(res.socket) : undefined
@@ -553,6 +558,7 @@ export async function dialPinnedRawHttp1<TTls = unknown>(
       headers,
     }
     return exchangeHttp1<TTls>({
+      pinned: socketPath === undefined ? [address] : null,
       open: onResponse =>
         url.protocol === 'https:'
           ? host.httpsRequest(

@@ -29,6 +29,7 @@ import { defaultCustodyVault } from '../custody/spi.ts'
 import type { CustodyVault } from '../custody/spi.ts'
 import { createEgressBoundary, defaultEgressBoundary } from '../egress/spi.ts'
 import type { EgressBoundary } from '../egress/spi.ts'
+import { assertForkHopIsolated } from '../transport/broker-contracts.ts'
 import { defaultResolveHost } from '../egress/gateway.ts'
 import type { EgressPolicy } from '../egress/gateway.ts'
 import { createLoopbackTargetDial, type LoopbackBind } from '../../core/ports/universe-dial.ts'
@@ -590,6 +591,7 @@ export function forkLoginEgress(base: EgressBoundary, dial: RuntimeForkDial): Eg
   const fork = createLoopbackTargetDial(dial)
   if (fork === null)
     throw new PersonaAuthError('ORIGIN_REFUSED', 'The lab fork has no loopback forwarder to dial.')
+  assertForkHopIsolated(dial, null)
   const forwarder = new URL(fork.forwarderOrigin)
   return createEgressBoundary({
     fetch: async (urlInput, init = {}, policy = {}) => {

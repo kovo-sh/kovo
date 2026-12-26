@@ -6,6 +6,7 @@ import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
 import { assertNever } from '../shared/run-status.ts'
+import type { ForkLoginLatches, SessionIntent } from './boundary/auth/fork-session-contracts.ts'
 import type { RuntimeHopRound } from './core/ports/kovo-scan-runtime-http.ts'
 import type { BoundaryStore as Store } from './core/ports/boundary-storage.ts'
 import type { RuntimeForkDial } from './core/ports/kovo-scan-runtime-http.ts'
@@ -665,12 +666,11 @@ export type EffectiveBrokerPersonaHeaders =
     }
 
 export async function resolveEffectiveBrokerPersonaHeaders(params: {
-  req: {
+  req: SessionIntent & {
     sessionGroupRole?: string
     session?: string
     forkFromRound?: string
     assignmentId?: string
-    authMutation?: unknown
     forkDial?: RuntimeForkDial
   }
   runId: string
@@ -681,6 +681,8 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   extraSecrets: NamedSecret[]
   /** The logins of the exchange's own universe (a fork hop never reads or writes the live run's). */
   isolatedSessions: IsolatedSessionCache
+  /** What this run's forks taught about the sessions their clones lose. */
+  forkLogins: ForkLoginLatches
   mintIsolatedSession?: MintIsolatedSessionHandler
   raceBurst?: boolean
 }): Promise<EffectiveBrokerPersonaHeaders> {
@@ -720,10 +722,12 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   if (!isolatedKey || !personaHandle || !mintIsolatedSession) return shared
   const startedAt = Date.now()
   const mintKey = { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin }
-  // A fork hop of the shared session rides the clone's copy of it until its own expiry minted the fork a login. An auth
-  // mutation keeps the credential it mutated.
+  // A fork hop of the shared session rides the clone's copy of it until its own expiry minted the fork a login, or a
+  // sibling fork of its `S_0` proved that the clones hold no copy. An auth mutation keeps the credential it mutated.
   const held = ownKey === null ? isolatedSessions.cached(mintKey) : null
-  if (ownKey === null && (held === null || req.authMutation)) return shared
+  const latchKey = { runId, s0Epoch: req.forkDial?.s0Epoch ?? null, personaHandle }
+  const latched = ownKey === null && held === null && params.forkLogins.requiresLogin(latchKey, req)
+  if (ownKey === null && ((held === null && !latched) || req.authMutation)) return shared
   const outcome: IsolatedSessionMintOutcome =
     held === null
       ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe))
@@ -732,6 +736,10 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
     case 'unisolatable':
       return shared
     case 'mint_failed':
+      if (latched) {
+        params.forkLogins.releaseFailed(latchKey, outcome.error)
+        return shared
+      }
       return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error: outcome.error }
     case 'session': {
       const { lookup } = outcome

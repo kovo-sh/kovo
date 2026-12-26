@@ -190,7 +190,12 @@ async function openRun(t: TestContext, forkability: ForkabilityResolver) {
       forkability,
     })
   bind(RUN)
-  const dial = { forkId: 'f1', loopbackOrigin: fork.origin, canonicalOrigin: live.origin }
+  const dial = {
+    forkId: 'f1',
+    loopbackOrigin: fork.origin,
+    canonicalOrigin: live.origin,
+    s0Epoch: null,
+  }
   return { live, fork, alias, broker, bind, grant, http, ws, attest, dial }
 }
 

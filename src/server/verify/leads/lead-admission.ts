@@ -78,6 +78,7 @@ import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-ackn
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
 import { wireEffectOf } from '../policy-corroboration/thin-wire-effect.ts'
 import { factScopeOf, reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
+import { vetoDisjointSelection } from './lead-admission-contracts.ts'
 import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import { stageEReadingOf, type StageEReading } from './stage-e-reading.ts'
@@ -726,7 +727,7 @@ function selectFromSummaries(
   )
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
   const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
-  return { leads, drops, refutingCapsules: holding.length, wireVetoes }
+  return vetoDisjointSelection({ leads, drops, refutingCapsules: holding.length, wireVetoes })
 }
 
 /** The pure pre-close selector: one open lead per (operation, oracle) (every admitted lead, uncapped). */

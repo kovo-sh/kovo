@@ -18,6 +18,7 @@ import {
   sessionExpiryTrigger,
 } from './persona-custody-host.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
+import type { ForkLoginKey, ForkLoginLatches } from '../auth/fork-session-contracts.ts'
 import { callerCarrierRejected } from './persona-caller-carrier.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
 
@@ -61,6 +62,12 @@ export interface PersonaSessionSentinel {
   readonly callerSignal: AbortSignal | undefined
   /** The origin this exchange's persona headers were built for (a joiner of another origin's flight rebuilds its own). */
   readonly initialOrigin: string
+  /** The hop's fork (`null`: the live target); `rodeShared`: it presented the clone's copy of the shared session. */
+  readonly forkLogin: {
+    readonly latches: ForkLoginLatches
+    readonly s0Epoch: ForkLoginKey['s0Epoch']
+    readonly rodeShared: boolean
+  } | null
   /** Drop this exchange's jar copies of `rebuilt`'s cookies: a joiner's stale ones, or a dead rotation of the vault's. */
   readonly clearJar: (rebuilt: Record<string, string> | null) => void
 }
