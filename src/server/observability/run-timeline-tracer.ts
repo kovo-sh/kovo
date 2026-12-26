@@ -548,7 +548,7 @@ export function buildRunTimeline(
 ): RunTimeline {
   const { steps: stored, lostWrites, unreadableRecords } = readRecords(events)
   const loop = new LoopReader(events, runIsExecuting)
-  const postLoop = buildPostLoopPhase(events, clean)
+  const postLoop = buildPostLoopPhase(events, clean, runIsExecuting)
   const rows = atomicRows(stored, runIsExecuting)
   const rowsOf = (key: Turn0StepKey) => rows.filter(row => ATOMIC_STEPS[row.kind].step === key)
   const blocked = signInNeverPassed(rowsOf('persona_auth'))

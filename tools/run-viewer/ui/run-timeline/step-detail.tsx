@@ -115,6 +115,8 @@ function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['s
       return null
     case 'running':
       return <p className={NOTE}>This step is still running. Its details appear when it ends.</p>
+    case 'not_run':
+      return <p className={NOTE}>Not run: {state.why}.</p>
     case 'stopped':
       return <p className={NOTE}>{CUT_OFF[state.reason]} That is not a failure.</p>
     case 'did_not_finish':

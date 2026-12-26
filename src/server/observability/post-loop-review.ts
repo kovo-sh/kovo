@@ -8,17 +8,15 @@
  *
  * A reviewer's conversation is saved once, in its own durable transcript (`reviewer-conversation.ts`); a `review_turn`
  * record holds the transcript row's address and what Kovo said, never a copy of the reply.
+ * `post-loop-passes.ts` reads these records back.
  */
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import {
   describeError,
-  NOT_RECORDED,
   stepErrorSchema,
   TEXT_WITHHELD,
-  type NotRecorded,
-  type RunTimelineEvent,
   type RunTimelineSink,
 } from './step-record.ts'
 import { observed, recordFactCheck, type FactCheckTimeline } from './post-loop-fact-check.ts'
@@ -45,7 +43,7 @@ export const REVIEW_EVENT = 'timeline.post_loop_review'
 const count = z.number().int().nonnegative()
 
 /** In the order the close runs them. */
-const DISCONNECT_STEPS = [
+export const DISCONNECT_STEPS = [
   { key: 'release_world_state', name: "release the run's sessions" },
   { key: 'dispose_clones', name: 'close the persona copies' },
   { key: 'stop_refreshers', name: 'stop the login refreshers' },
@@ -82,7 +80,7 @@ const resultSchema = z.discriminatedUnion('kind', [
   /** The run was stopped or taken over during the review. */
   bare('interrupted'),
 ])
-type ReviewResult = z.infer<typeof resultSchema>
+export type ReviewResult = z.infer<typeof resultSchema>
 /** Why the host could not finish a review, read off the error it caught. */
 export type ReviewFailureKind =
   | 'failed_budget'
@@ -154,7 +152,7 @@ const reviewersSchema = z.strictObject({
     remainingUsd: z.number(),
   }),
 })
-type ReviewersReady = z.infer<typeof reviewersSchema>
+export type ReviewersReady = z.infer<typeof reviewersSchema>
 
 const graphSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('built'), fileCount: count, parseErrorFileCount: count }),
@@ -239,9 +237,9 @@ const bodySchema = z.discriminatedUnion('kind', [
   }),
 ])
 export type ReviewBody = z.infer<typeof bodySchema>
-type BodyOf<K extends ReviewBody['kind']> = Extract<ReviewBody, { kind: K }>
+export type BodyOf<K extends ReviewBody['kind']> = Extract<ReviewBody, { kind: K }>
 
-const recordSchema = z.strictObject({
+export const reviewRecordSchema = z.strictObject({
   v: z.literal(1),
   attemptId: z.string(),
   body: bodySchema,
@@ -595,218 +593,4 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
       return [`post-loop review: ${body.kind.replaceAll('_', ' ')}`, { body }]
     })
   }
-}
-
-// --- Reading -----------------------------------------------------------------------------------------------------
-
-type StepState =
-  | { readonly kind: 'succeeded' }
-  | { readonly kind: 'failed'; readonly why: string }
-  | { readonly kind: 'not_run'; readonly why: string }
-  /** No record: the close was stopped, taken over or cut off before it (or is not there yet). */
-  | { readonly kind: 'not_reached' }
-
-interface PassStep {
-  readonly name: string
-  readonly state: StepState
-  readonly startedAt: number | null
-  readonly durationMs: number | null
-}
-
-/** One lead of the plan. No lead is left out: a skipped or merged one is a row with its reason. */
-export interface LeadReviewRow extends Omit<PlannedLead, 'decision'> {
-  /** Names the page of this review (`buildPostLoopStepPage`); null when no reviewer was asked. */
-  readonly reviewId: string | null
-  readonly packetSha256: string | null
-  readonly result:
-    | ReviewResult
-    | { readonly kind: 'merged'; readonly into: string }
-    | { readonly kind: 'not_reached' | 'did_not_finish' }
-  /** What a reported flaw rests on. It is advice from a reviewer, never a finding the loop proved. Null: no flaw. */
-  readonly advisoryFlaw: 'source_and_live_traffic' | 'source_only' | null
-  readonly startedAt: number | null
-  readonly durationMs: number | null
-  readonly factCheck: FactCheck | null
-  /** Where each turn of the reviewer's conversation is saved, oldest first. */
-  readonly turns: readonly TranscriptRow[]
-  /** For the team only: the reviewer never saw it. */
-  readonly teamOnly: { readonly origin: Omit<LeadOrigin, 'leadId'> | NotRecorded }
-}
-
-const advisoryFlawOf = (kind: LeadReviewRow['result']['kind']): LeadReviewRow['advisoryFlaw'] =>
-  kind === 'flaw_seen_live'
-    ? 'source_and_live_traffic'
-    : kind === 'flaw_source_only'
-      ? 'source_only'
-      : null
-
-/** One close and its review. A resumed run closes again, and that pass has its own rows. */
-export interface PostLoopPass {
-  readonly attemptId: string
-  readonly disconnect: readonly PassStep[]
-  readonly prepare: readonly PassStep[]
-  /** Set when the whole review was skipped. */
-  readonly skipped: Pick<BodyOf<'review_skipped'>, 'reason' | 'facts'> | null
-  readonly reviewers: ReviewersReady | null
-  readonly review: StepState
-  readonly leads: readonly LeadReviewRow[]
-}
-
-const NOT_REACHED = { kind: 'not_reached' } as const
-const instant = (at: number) => ({ startedAt: at, durationMs: 0 })
-const timesOf = ({ startedAt, durationMs }: { startedAt: number; durationMs: number }) => ({
-  ...{ startedAt, durationMs },
-})
-const unreached = (name: string): PassStep => ({
-  ...{ name, state: NOT_REACHED, startedAt: null, durationMs: null },
-})
-
-type Bodies = readonly ReviewBody[]
-export const allOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K>[] =>
-  bodies.filter((body): body is BodyOf<K> => body.kind === kind)
-export const lastOf = <K extends ReviewBody['kind']>(
-  bodies: Bodies,
-  kind: K,
-): BodyOf<K> | undefined => allOf(bodies, kind).at(-1)
-
-function disconnectRow(bodies: Bodies, { key, name }: (typeof DISCONNECT_STEPS)[number]): PassStep {
-  const body = allOf(bodies, 'disconnect_step').findLast(candidate => candidate.step === key)
-  if (!body) return unreached(name)
-  const { outcome } = body
-  const state: StepState =
-    outcome.kind === 'failed'
-      ? { kind: 'failed', why: outcome.error.message }
-      : outcome.kind === 'succeeded'
-        ? { kind: 'succeeded' }
-        : { kind: 'not_run', why: 'another session owns the run' }
-  return { name, state, ...timesOf(body) }
-}
-
-function sourceRow(bodies: Bodies): PassStep {
-  const name = 'freeze the source code'
-  const body = lastOf(bodies, 'source_pinned')
-  if (!body) return unreached(name)
-  const { outcome } = body
-  const state: StepState =
-    outcome.kind === 'pinned'
-      ? { kind: 'succeeded' }
-      : { kind: 'failed', why: outcome.kind === 'failed' ? outcome.error.message : outcome.detail }
-  return { name, state, ...timesOf(body) }
-}
-
-export const GRAPH_STEP = "build the reviewers' code graph"
-function graphRow(bodies: Bodies): PassStep {
-  const name = GRAPH_STEP
-  const body = lastOf(bodies, 'code_graph')
-  if (!body) return unreached(name)
-  const { outcome } = body
-  const state: StepState =
-    outcome.kind === 'built'
-      ? { kind: 'succeeded' }
-      : { kind: 'failed', why: outcome.kind === 'failed' ? outcome.reason : 'not ready in time' }
-  return { name, state, ...timesOf(body) }
-}
-
-function prepareRows(bodies: Bodies): PassStep[] {
-  const done = (name: string, times: { startedAt: number; durationMs: number } | null): PassStep =>
-    times === null ? unreached(name) : { name, state: { kind: 'succeeded' }, ...times }
-  const ready = lastOf(bodies, 'reviewers_ready')
-  const planned = lastOf(bodies, 'leads_planned')
-  const written = lastOf(bodies, 'case_files_written')
-  return [
-    sourceRow(bodies),
-    done('set up the reviewers', ready ? instant(ready.at) : null),
-    graphRow(bodies),
-    done('decide what each lead gets', planned ? timesOf(planned) : null),
-    done('write the case files', written ? instant(written.at) : null),
-  ]
-}
-
-export function leadRows(attemptId: string, bodies: Bodies): LeadReviewRow[] {
-  const settled = new Map(allOf(bodies, 'review_settled').map(body => [body.packetSha256, body]))
-  const opened = new Map(allOf(bodies, 'review_opened').map(body => [body.packetSha256, body]))
-  const turns = Map.groupBy(allOf(bodies, 'review_turn'), turn => turn.packetSha256)
-  const origins = new Map(
-    lastOf(bodies, 'lead_origins')?.leads.map(({ leadId, ...origin }) => [leadId, origin]),
-  )
-  return (lastOf(bodies, 'leads_planned')?.leads ?? []).map(({ decision, ...lead }) => {
-    const known = { ...lead, teamOnly: { origin: origins.get(lead.leadId) ?? NOT_RECORDED } }
-    const unasked = { reviewId: null, packetSha256: null, advisoryFlaw: null }
-    const untimed = { startedAt: null, durationMs: null, factCheck: null, turns: [] }
-    if (decision.kind !== 'reviewed') return { ...known, ...unasked, result: decision, ...untimed }
-    const { packetSha256 } = decision
-    const end = settled.get(packetSha256)
-    const startedAt = opened.get(packetSha256)?.startedAt ?? null
-    const result: LeadReviewRow['result'] = end?.result ?? {
-      kind: startedAt === null ? 'not_reached' : 'did_not_finish',
-    }
-    return {
-      ...{ ...known, reviewId: `${attemptId}.${packetSha256}`, packetSha256, result },
-      advisoryFlaw: advisoryFlawOf(result.kind),
-      ...(end?.timing.kind === 'ran' ? timesOf(end.timing) : { startedAt, durationMs: null }),
-      factCheck: end?.factCheck ?? null,
-      turns: (turns.get(packetSha256) ?? []).map(turn => turn.transcript),
-    }
-  })
-}
-
-const isFailure = ({ result: { kind } }: LeadReviewRow): boolean =>
-  kind.startsWith('failed_') || kind === 'interrupted' || kind === 'did_not_finish'
-
-function reviewState(bodies: Bodies, leads: readonly LeadReviewRow[]): StepState {
-  const skipped = lastOf(bodies, 'review_skipped')
-  if (skipped) return { kind: 'not_run', why: skipped.reason }
-  const ended = lastOf(bodies, 'review_ended')
-  if (ended?.outcome.kind === 'failed') return { kind: 'failed', why: ended.outcome.error.message }
-  const failures = leads.filter(isFailure).length
-  if (failures > 0) return { kind: 'failed', why: `${failures} of ${leads.length} not reviewed` }
-  return ended ? { kind: 'succeeded' } : NOT_REACHED
-}
-
-/** The records of every close, oldest first. */
-export function readReviewBodies(events: readonly RunTimelineEvent[]) {
-  const attempts = new Map<string, ReviewBody[]>()
-  const lostByAttempt = new Map<string, number>()
-  let unreadableRecords = 0
-  for (const event of events) {
-    if (event.kind !== REVIEW_EVENT) continue
-    const parsed = recordSchema.safeParse(event.detail)
-    if (!parsed.success) {
-      unreadableRecords += 1
-      continue
-    }
-    const { attemptId, body, lostWrites } = parsed.data
-    const bodies = attempts.get(attemptId) ?? []
-    attempts.set(attemptId, bodies)
-    bodies.push(body)
-    lostByAttempt.set(attemptId, Math.max(lostByAttempt.get(attemptId) ?? 0, lostWrites))
-  }
-  return { attempts, lostByAttempt, unreadableRecords }
-}
-
-/** Every close that recorded one of these steps, oldest first. `clean` redacts once more before a record is served. */
-export function buildPostLoopPasses(
-  events: readonly RunTimelineEvent[],
-  clean: Clean,
-): {
-  readonly passes: readonly PostLoopPass[]
-  readonly lostByAttempt: ReadonlyMap<string, number>
-  readonly unreadableRecords: number
-} {
-  const { attempts, lostByAttempt, unreadableRecords } = readReviewBodies(events)
-  const passes = [...attempts].map(([attemptId, bodies]): PostLoopPass => {
-    const leads = leadRows(attemptId, bodies)
-    const skipped = lastOf(bodies, 'review_skipped')
-    const pass: PostLoopPass = {
-      attemptId,
-      disconnect: DISCONNECT_STEPS.map(step => disconnectRow(bodies, step)),
-      prepare: prepareRows(bodies),
-      skipped: skipped ? { reason: skipped.reason, facts: skipped.facts } : null,
-      reviewers: lastOf(bodies, 'reviewers_ready')?.reviewers ?? null,
-      review: reviewState(bodies, leads),
-      leads,
-    }
-    return cleanTexts(pass, clean)
-  })
-  return { passes, lostByAttempt, unreadableRecords }
 }

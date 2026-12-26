@@ -11,14 +11,14 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
+import { buildPassStepPage, type PostLoopPassStepPage } from './post-loop-pass-page.ts'
+import { buildPostLoopPasses, type PostLoopPass } from './post-loop-passes.ts'
 import {
-  buildPostLoopPasses,
   cleanTexts,
   CloseTrace,
   PostLoopReviewRecorder,
   REVIEW_EVENT,
   type Clean,
-  type PostLoopPass,
   type ReviewFailureKind,
 } from './post-loop-review.ts'
 import {
@@ -408,6 +408,15 @@ interface PostLoopAtomicRow {
   readonly state: Extract<AtomicState, { kind: 'succeeded' | 'failed' }>
 }
 
+/** What one close says of its first and last step. A resumed run closes again, and each close is shown apart. */
+interface PostLoopClose {
+  readonly attemptId: string
+  /** Still under way. */
+  readonly live: boolean
+  readonly chosen: PostLoopSpan | NotRecorded
+  readonly results: PostLoopSpan | NotRecorded
+}
+
 export interface PostLoopPhase {
   readonly kind: 'post_loop'
   readonly key: 'post_loop_review'
@@ -424,6 +433,8 @@ export interface PostLoopPhase {
   readonly passes: readonly PostLoopPass[]
   /** The last step. Its rows name their close. */
   readonly results: PostLoopResults
+  /** Every close that recorded anything, oldest first. */
+  readonly closes: readonly PostLoopClose[]
 }
 
 export interface PostLoopStepPage {
@@ -481,17 +492,30 @@ function spanOf(rows: readonly PostLoopAtomicRow[]): PostLoopSpan | NotRecorded 
   }
 }
 
+const closeRecordSchema = z.looseObject({ attemptId: z.string() })
+/**
+ * The close that is still under way: the run is executing, and its newest record is one of a close that has not settled
+ * the run yet.
+ */
+function liveCloseOf(events: readonly RunTimelineEvent[], runIsExecuting: boolean): string | null {
+  const last = events.at(-1)
+  if (!runIsExecuting || (last?.kind !== STEP_EVENT && last?.kind !== REVIEW_EVENT)) return null
+  return closeRecordSchema.safeParse(last.detail).data?.attemptId ?? null
+}
+
 /** The phase and its steps. `clean` redacts what a record holds once more before it is served. */
 export function buildPostLoopPhase(
   events: readonly RunTimelineEvent[],
   clean: Clean,
+  runIsExecuting = false,
 ): {
   readonly phase: PostLoopPhase
   readonly lostWrites: number
   readonly unreadableRecords: number
 } {
   const { records, lostByAttempt, unreadableRecords } = readRecords(events)
-  const later = buildPostLoopPasses(events, clean)
+  const liveAttempt = liveCloseOf(events, runIsExecuting)
+  const later = buildPostLoopPasses(events, clean, liveAttempt)
   const results = buildPostLoopResults(events, clean)
   // Every kind of record carries the one running count of its close.
   for (const [attemptId, lost] of [...later.lostByAttempt, ...results.lostByAttempt])
@@ -500,12 +524,33 @@ export function buildPostLoopPhase(
     .map(record => rowOf(record, clean))
     .sort((a, b) => a.startedAt - b.startedAt)
   const state = spanOf(steps)
+  const startOf = (attemptId: string): number =>
+    Math.min(
+      ...[...steps, ...results.step.steps]
+        .filter(row => row.attemptId === attemptId)
+        .map(row => row.startedAt),
+      ...later.passes
+        .filter(pass => pass.attemptId === attemptId)
+        .flatMap(({ disconnect, prepare }) => [...disconnect, ...prepare])
+        .flatMap(row => row.startedAt ?? []),
+    )
+  const attemptIds = new Set(
+    [...steps, ...later.passes, ...results.step.steps].map(({ attemptId }) => attemptId),
+  )
+  const closes = [...attemptIds]
+    .map(attemptId => ({ attemptId, from: startOf(attemptId) }))
+    .sort((a, b) => (a.from === b.from ? 0 : a.from - b.from))
+    .map(({ attemptId }) => ({
+      ...{ attemptId, live: attemptId === liveAttempt },
+      chosen: spanOf(steps.filter(row => row.attemptId === attemptId)),
+      results: results.stateIn(attemptId),
+    }))
   return {
     phase: {
       ...{ kind: 'post_loop', key: 'post_loop_review', name: 'Post-loop review' },
-      state: rollUpPhase({ state, steps }, later.passes, results),
+      state: rollUpPhase({ state, steps }, later.passes, results, liveAttempt !== null),
       steps: [{ ...CHOOSE_LEADS, state, steps }],
-      ...{ passes: later.passes, results: results.step },
+      ...{ passes: later.passes, results: results.step, closes },
     },
     lostWrites: [...lostByAttempt.values()].reduce((sum, lost) => sum + lost, 0),
     unreadableRecords: unreadableRecords + later.unreadableRecords + results.unreadableRecords,
@@ -520,10 +565,15 @@ export function buildPostLoopStepPage(
   events: readonly RunTimelineEvent[],
   stepId: string,
   clean: Clean,
-): PostLoopStepPage | PostLoopResultPage | PostLoopReviewPage | null {
+  runIsExecuting = false,
+): PostLoopStepPage | PostLoopResultPage | PostLoopPassStepPage | PostLoopReviewPage | null {
   const record = readRecords(events).records.find(candidate => candidate.stepId === stepId)
   if (!record)
-    return buildResultPage(events, stepId, clean) ?? buildReviewPage(events, stepId, clean)
+    return (
+      buildResultPage(events, stepId, clean) ??
+      buildPassStepPage(events, stepId, clean) ??
+      buildReviewPage(events, stepId, clean, liveCloseOf(events, runIsExecuting))
+    )
   return {
     phase: 'post_loop_review',
     row: rowOf(record, clean),

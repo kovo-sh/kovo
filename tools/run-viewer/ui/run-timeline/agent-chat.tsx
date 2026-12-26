@@ -1,9 +1,8 @@
 /** One agent's turns as a chat beside the timeline table: Kovo's messages, the agent's replies, and its tool calls as cards. */
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent, ReactNode } from 'react'
+import type { MouseEvent } from 'react'
 import type { ChatTurn, RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../../../src/components/ui/disclosure.tsx'
 import { fmtN, plural } from '../../../../src/components/run/format.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import { cn, runBtn, runIconBtn } from '../../../../src/components/run/tw.ts'
@@ -16,6 +15,7 @@ import {
 } from '../../../../src/components/run/views/workflow-inspector-parts.tsx'
 import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
 import { unloadedTurns } from './chat-feed.ts'
+import { Folded, Message, SUBTLE, TEXT } from './chat-message.tsx'
 import {
   argumentsPreview,
   atomStatus,
@@ -30,13 +30,12 @@ import {
   type StepResult,
   type ToolCallCard,
 } from './model.ts'
+import { ReviewClosing, ReviewOpening, SentBackCard } from './review-chat.tsx'
 import { StatusLabel } from './timeline-table.tsx'
 import { useAgentChat } from './use-live-json.ts'
 
 /** Distance from an end, in pixels, that counts as being there. */
 const NEAR = 24
-const TEXT = 'whitespace-pre-wrap [overflow-wrap:anywhere]'
-const SUBTLE = 'm-0 text-[11.5px] leading-[17px] text-fg-subtle'
 
 interface CardLinks extends AgentLinks {
   readonly stepHref: (stepId: string, turn: number) => string
@@ -243,6 +242,9 @@ export function AgentChat({
         )}
         <Unloaded which="earlier" count={unloaded.earlier} onLoad={() => ask('earlier')} />
         {chat && !unloaded.earlier && lifeLines(chat.opening, 1)}
+        {chat?.review && !unloaded.earlier && (
+          <ReviewOpening review={chat.review} turnCount={chat.turnCount} />
+        )}
         {chat?.turns.map(chatTurn => (
           <div
             key={chatTurn.position}
@@ -260,11 +262,20 @@ export function AgentChat({
               onOpenStep={onOpenStep}
               agentHref={agentHref}
               onOpenAgent={onOpenAgent}
-              speaker={agentId === 'root' ? 'Root' : agentId}
+              speaker={chat.review ? 'Reviewer' : agentId === 'root' ? 'Root' : agentId}
             />
           </div>
         ))}
         {chat && !unloaded.later && lifeLines(chat.closing, Math.max(1, chat.turnCount))}
+        {chat?.review && !unloaded.later && (
+          <ReviewClosing
+            review={chat.review}
+            stepHref={stepId => stepHref(stepId, Math.max(1, chat.turnCount))}
+            onOpenStep={stepId => onOpenStep(stepId, Math.max(1, chat.turnCount))}
+            agentHref={agentHref}
+            onOpenAgent={onOpenAgent}
+          />
+        )}
         <Unloaded which="later" count={unloaded.later} onLoad={() => ask('later')} />
       </div>
       {chat && !atNewest && (
@@ -348,29 +359,6 @@ const Turn = memo(function Turn({
   )
 })
 
-function Message({
-  from,
-  speaker,
-  children,
-}: {
-  from: 'kovo' | 'agent'
-  speaker: string
-  children: ReactNode
-}) {
-  return (
-    <div
-      data-from={from}
-      className={cn(
-        'flex w-fit min-w-0 max-w-[88%] flex-col gap-1.5 rounded-[8px] px-2.5 py-2 text-[12.5px] leading-[19px] text-fg',
-        from === 'kovo' ? 'self-start bg-sunk' : 'self-end border border-line-2 bg-panel',
-      )}
-    >
-      <span className="text-[11px] font-medium leading-none text-fg-subtle">{speaker}</span>
-      {children}
-    </div>
-  )
-}
-
 function Block({
   block,
   turn,
@@ -422,6 +410,8 @@ function Block({
         />
       )
     }
+    case 'sent_back':
+      return <SentBackCard detail={block.detail} />
     case 'tools': {
       const cards = block.calls.map(card => (
         <ToolCard key={card.call.row.stepId} card={card} turn={turn} now={now} {...links} />
@@ -498,16 +488,7 @@ function Reply({
             <p className="m-0 italic text-fg-subtle">(empty reply)</p>
           )}
           {reasoning.trim() && (
-            <Disclosure>
-              <DisclosureTrigger className="w-fit px-1.5 py-1 text-[12px] text-fg-muted">
-                Reasoning
-              </DisclosureTrigger>
-              <DisclosureContent>
-                <p data-raw-text="" className={cn('m-0 px-1.5', TEXT)}>
-                  {reasoning}
-                </p>
-              </DisclosureContent>
-            </Disclosure>
+            <Folded title="Reasoning" text={reasoning} />
           )}
         </Message>
       )

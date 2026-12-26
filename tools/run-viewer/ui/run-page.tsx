@@ -9,6 +9,7 @@ import type {
 } from '../../../src/actions/run-timeline.ts'
 import { AgentChat } from './run-timeline/agent-chat.tsx'
 import {
+  chatTitleOf,
   hasRunningRow,
   parseOpen,
   serializeOpen,
@@ -195,7 +196,6 @@ function LoadedTimeline({
     [onSearch],
   )
   const showTurn = useCallback((turn: number) => void onSearch({ turn }), [onSearch])
-  const agents = timeline.phases.flatMap(phase => (phase.kind === 'loop' ? phase.agents : []))
   const missing = timeline.lostWrites + timeline.unreadableRecords
   return (
     <>
@@ -222,7 +222,7 @@ function LoadedTimeline({
             key={agent}
             runId={runId}
             agentId={agent}
-            title={agents.find(({ id }) => id === agent)?.name ?? agent}
+            title={chatTitleOf(timeline.phases, agent)}
             timeline={timeline}
             now={now}
             turn={search.turn ?? null}
