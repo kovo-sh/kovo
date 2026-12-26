@@ -64,8 +64,8 @@ export interface V11KisSink {
   readonly store: KisStoreLike
   readonly runId: string
   readonly opId?: string | null
-  /** Structured persist outcome; when absent, failures surface as a secret-free `process.emitWarning`. */
-  readonly onResult?: (result: V11KisPersistResult) => void
+  /** Structured persist outcome, saved or not; a callback that throws surfaces as a secret-free `process.emitWarning`. */
+  readonly onResult: (result: V11KisPersistResult) => void
 }
 
 /**
@@ -91,8 +91,7 @@ export function persistV11Kis(
     result = { saved: false, oracle, reason: 'persist_failed', errorName: err instanceof Error ? err.name : typeof err }
   }
   try {
-    if (sink.onResult) sink.onResult(result)
-    else if (!result.saved) process.emitWarning(`KIS ${oracle} snapshot not persisted: ${result.reason}`, { code: 'KOVO_KIS_PERSIST' })
+    sink.onResult(result)
   } catch (err) {
     process.emitWarning(`KIS onResult callback threw (${err instanceof Error ? err.name : typeof err})`, { code: 'KOVO_KIS_PERSIST' })
   }

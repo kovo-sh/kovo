@@ -16,7 +16,6 @@
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onError",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onEvent",
     "src/server/engine/index.ts:V9Option7ExecutionSeam.onTurn",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.signal",
-    "src/server/verify/adjudicator/v11-claim-adjudicator.ts:V11KisSink.onResult"
+    "src/server/engine/index.ts:V9Option7ExecutionSeam.signal"
   ]
 }
