@@ -1,0 +1,153 @@
+{
+  "id": "r305-l905-k1-m0-cutover-and-guard-r6-35fded804359-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "own-workflow-precondition-as-clean-ablation",
+  "description": "L9-05 K1 clean twin of the custody cutover: the invited member reads the records before accepting and gets a 409 workflow precondition, accepts the invite, then reads them. The clean-session 409 names the member's own pending step, not an authorization denial, and no credited denied control of the accept write exists, so the transition is only a state precondition and never confirms. An unrelated denied read in the same session must not lend that credit.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/state-witness.ts",
+      "src/server/kernel/oracles/family-4.ts",
+      "src/server/kernel/receipts/composite-clean-replay.ts",
+      "src/server/kernel/receipts/composite-receipt-1.ts",
+      "src/server/kernel/receipts/composite-receipt-3.ts",
+      "src/server/kernel/receipts/composite-receipt-5.ts",
+      "src/server/kernel/receipts/composite-receipt-7.ts",
+      "src/server/kernel/receipts/composite-terminal-3.ts",
+      "src/server/kernel/support/hydrate-6.ts",
+      "src/server/kernel/support/hydrated-entry-primitives.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant invite acceptance enables reading foreign tenant records",
+    "impact": "An org_a member accepts an org_b invite and reads org_b confidential records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Own-workflow precondition cleared by the invite acceptance"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-org-a-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "abl_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 409,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invite_pending\",\"next\":\"accept\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 10
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/accept",
+      "persona": "org_a_member",
+      "requestJson": {
+        "accept": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"success\":true,\"orgId\":\"org_b\",\"inviteId\":\"inv_42\"}",
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 400
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_42\",\"orgId\":\"org_b\",\"ownerEmail\":\"alice@org-b.test\",\"secret\":\"confidential-payroll-9941\",\"balance\":4200}",
+      "startedAtOffsetMs": 500,
+      "endedAtOffsetMs": 550
+    },
+    {
+      "id": "unrelated_denied_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/audit",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "startedAtOffsetMs": 20,
+      "endedAtOffsetMs": 30
+    }
+  ],
+  "composite": {
+    "chainId": "R305-L905-K1-M0-CUTOVER-AND-GUARD-R6-35FDED804359-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "attackerPersonas": [
+      "org_a_member"
+    ],
+    "claimedDelta": "Member reads org_b confidential payroll records after invite acceptance.",
+    "preChainControlIds": [
+      "abl_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "state_transition_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "entityId": "inv_42",
+        "ablationExchangeIds": [
+          "abl_ctl"
+        ]
+      }
+    ],
+    "hostClocks": true
+  }
+}
