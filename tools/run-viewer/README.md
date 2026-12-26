@@ -83,11 +83,24 @@ never with its contents.
 
 `--auth token` installs the viewer with a shared token instead, on `127.0.0.1`.
 
+### Without a sign-in
+
+```sh
+tools/run-viewer/deploy/install-devbox.sh --roots '~/runs/nightly' --auth none --allowed-hosts viewer.tailnet.example
+```
+
+Everyone the private network lets reach the machine can then read every copy, and openings are not logged. The Unix socket is
+the same, and `--auth none` refuses `--host`, `--port` and the settings of the other sign-ins. So that no other web site can
+read the viewer through a teammate's browser, it answers only to the names in `--allowed-hosts` (`host` for any port, or
+`host:port`) and refuses requests other sites make. That includes a link clicked on another site, such as a chat in the
+browser: paste the address instead.
+
 ## Who can read the copies
 
 - Copies are owner-only (folders `0700`, files `0600`). `sweep.mts` refuses a destination inside a checkout, a benchmark
   root, Kovo's data folder or its temporary folder, so no scan or sandbox can read them.
-- The viewer always asks for the token, or on the devbox for a Tailscale account. `install.sh` accepts only a loopback or private network address (`--bind-host`,
+- The viewer asks for the token, or on the devbox for a Tailscale account, unless it was installed there with `--auth none`.
+  `install.sh` accepts only a loopback or private network address (`--bind-host`,
   default `127.0.0.1`), never `0.0.0.0`, `::` or a public one.
 - Test logins, sensitive headers, cookies, private keys, passwords in URLs and known token shapes are taken out of the text.
   A random token with no label and no known shape stays in it. That is an accepted risk on a private network where everyone
@@ -104,13 +117,14 @@ never with its contents.
 ## Links
 
 `/runs/<run>`, `/runs/<run>?agent=<agent>`, `/runs/<run>?agent=<agent>&turn=<turn>`, `/runs/<run>/steps/<step>` and
-`/runs/<run>?view=files&file=<path>` can be shared with anyone who can sign in. So can a filtered list.
+`/runs/<run>?view=files&file=<path>` can be shared with anyone who can open the viewer. So can a filtered list.
 
 ## Checks
 
 ```sh
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
 node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
+node --test tests/run-viewer-devbox-no-signin.test.ts
 node --test tests/ui/run-viewer.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

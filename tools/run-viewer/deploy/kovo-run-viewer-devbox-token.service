@@ -1,6 +1,6 @@
 # Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
 #
-# Installed as kovo-run-viewer-devbox.service, in place of the Tailscale one, when --auth token is asked for.
+# Installed as kovo-run-viewer-devbox.service, in place of the one without a sign-in, when --auth token is asked for.
 #
 # A SYSTEM unit, for a machine that also holds logins the viewer must never read: the address filter below needs the
 # system manager. It serves this machine only; `tailscale serve` puts it on the private network.

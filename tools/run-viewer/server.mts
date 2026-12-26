@@ -7,16 +7,18 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveKovoTmpDir } from '../../scripts/lib/kovo-tmpdir.mjs'
 import { RunViewer } from './server/app.ts'
-import { parseAllowlist, type ViewerAuth } from './server/sign-in.ts'
+import { parseAllowedHosts, parseAllowlist, type ViewerAuth } from './server/sign-in.ts'
 
 const USAGE = `Usage: node tools/run-viewer/server.mts --roots <dir1,dir2,...> [--port <n>] [--host <address>]
        node tools/run-viewer/server.mts --roots <dir1,dir2,...> --auth tailscale --socket <path>
          [--allowed-domains <d1,d2,...>] [--allowed-accounts <a1,a2,...>]
+       node tools/run-viewer/server.mts --roots <dir1,dir2,...> --auth none --socket <path> --allowed-hosts <h1,h2,...>
   --auth token (default)  one shared access token, on a network address
   --auth tailscale        the account \`tailscale serve\` names, on a Unix socket only; at least one domain or account
+  --auth none             no sign-in, on a Unix socket only; answers only to these host names (host or host:port)
   [--pages <dir>]  the built pages (default: tools/run-viewer/dist)
   Environment: KOVO_RUN_VIEWER_PORT, KOVO_RUN_VIEWER_TOKEN (32 characters or more; made up and printed when unset),
-  KOVO_RUN_VIEWER_ALLOWED_DOMAINS, KOVO_RUN_VIEWER_ALLOWED_ACCOUNTS`
+  KOVO_RUN_VIEWER_ALLOWED_DOMAINS, KOVO_RUN_VIEWER_ALLOWED_ACCOUNTS, KOVO_RUN_VIEWER_ALLOWED_HOSTS`
 const DEFAULT_PORT = '4180'
 const DEFAULT_HOST = '127.0.0.1'
 
@@ -32,6 +34,7 @@ function readArgs() {
       options: {
         ...{ roots: string, port: string, host: string, pages: string, auth: string },
         ...{ socket: string, 'allowed-domains': string, 'allowed-accounts': string },
+        'allowed-hosts': string,
       },
     }).values
   } catch (error) {
@@ -40,7 +43,12 @@ function readArgs() {
 }
 
 type Plan =
-  | { readonly kind: 'network'; readonly auth: ViewerAuth; readonly port: number; readonly host: string }
+  | {
+      readonly kind: 'network'
+      readonly auth: ViewerAuth
+      readonly port: number
+      readonly host: string
+    }
   | { readonly kind: 'socket'; readonly auth: ViewerAuth; readonly path: string }
 
 const args = readArgs()
@@ -49,15 +57,18 @@ const {
   KOVO_RUN_VIEWER_TOKEN: givenToken,
   KOVO_RUN_VIEWER_ALLOWED_DOMAINS,
   KOVO_RUN_VIEWER_ALLOWED_ACCOUNTS,
+  KOVO_RUN_VIEWER_ALLOWED_HOSTS,
 } = process.env
 const portGiven = args.port ?? KOVO_RUN_VIEWER_PORT
 const domains = args['allowed-domains'] ?? KOVO_RUN_VIEWER_ALLOWED_DOMAINS
 const accounts = args['allowed-accounts'] ?? KOVO_RUN_VIEWER_ALLOWED_ACCOUNTS
+const hosts = args['allowed-hosts'] ?? KOVO_RUN_VIEWER_ALLOWED_HOSTS
 
 function tokenPlan(): Plan {
-  if (args.socket !== undefined) usageError('--socket needs --auth tailscale.')
+  if (args.socket !== undefined) usageError('--socket needs --auth tailscale or none.')
   if (domains !== undefined || accounts !== undefined)
     usageError('Allowed domains and accounts need --auth tailscale.')
+  if (hosts !== undefined) usageError('Allowed hosts need --auth none.')
   const portText = portGiven ?? DEFAULT_PORT
   const port = /^\d+$/.test(portText) ? Number(portText) : Number.NaN
   if (!(port <= 65_535)) usageError('The port must be a number from 0 to 65535.')
@@ -67,25 +78,42 @@ function tokenPlan(): Plan {
   return { kind: 'network', auth: { kind: 'token', token }, port, host: args.host ?? DEFAULT_HOST }
 }
 
-function tailscalePlan(): Plan {
+function socketPlan(kind: 'tailscale' | 'none', readAuth: () => ViewerAuth): Plan {
   if (args.host !== undefined || portGiven !== undefined)
-    usageError('--auth tailscale listens on --socket only; leave out the host and the port.')
+    usageError(`--auth ${kind} listens on --socket only; leave out the host and the port.`)
   if (givenToken !== undefined)
-    usageError('--auth tailscale takes no token; unset KOVO_RUN_VIEWER_TOKEN.')
-  if (!args.socket) return usageError('--auth tailscale needs --socket.')
+    usageError(`--auth ${kind} takes no token; unset KOVO_RUN_VIEWER_TOKEN.`)
+  if (!args.socket) return usageError(`--auth ${kind} needs --socket.`)
   try {
-    const allowlist = parseAllowlist(domains ?? '', accounts ?? '')
-    return { kind: 'socket', auth: { kind: 'tailscale', ...allowlist }, path: args.socket }
+    return { kind: 'socket', auth: readAuth(), path: args.socket }
   } catch (error) {
     return usageError(error instanceof Error ? error.message : String(error))
   }
 }
 
+function tailscalePlan(): Plan {
+  if (hosts !== undefined) usageError('Allowed hosts need --auth none.')
+  return socketPlan('tailscale', () => ({
+    ...{ kind: 'tailscale', ...parseAllowlist(domains ?? '', accounts ?? '') },
+  }))
+}
+
+function openPlan(): Plan {
+  if (domains !== undefined || accounts !== undefined)
+    usageError('Allowed domains and accounts need --auth tailscale.')
+  return socketPlan('none', () => ({ kind: 'none', allowedHosts: parseAllowedHosts(hosts ?? '') }))
+}
+
+const PLANS = new Map([
+  ['token', tokenPlan],
+  ['tailscale', tailscalePlan],
+  ['none', openPlan],
+])
+
 const roots = (args.roots ?? '').split(',').filter(root => root.trim() !== '')
 if (roots.length === 0) usageError('--roots is required.')
 const auth = args.auth ?? 'token'
-if (auth !== 'token' && auth !== 'tailscale') usageError('--auth must be token or tailscale.')
-const plan = auth === 'token' ? tokenPlan() : tailscalePlan()
+const plan = (PLANS.get(auth) ?? (() => usageError('--auth must be token, tailscale or none.')))()
 const pagesDir = args.pages ?? join(import.meta.dirname, 'dist')
 if (!existsSync(join(pagesDir, 'index.html')))
   usageError('Build the pages first: npx vite build tools/run-viewer')

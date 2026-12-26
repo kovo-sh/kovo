@@ -7,15 +7,18 @@
 #          [--staging <dir>] [--min-free-gb <n>] [--remote-repo <path>] [--dry-run]
 #          [--auth tailscale] [--allowed-domains <d1,d2,...>] [--allowed-accounts <a1,a2,...>]
 #          [--auth token [--bind-host 127.0.0.1]]
+#          [--auth none --allowed-hosts <h1,h2,...>]
 #   --roots        benchmark folders on the workers; quote it, so that ~ is the worker's home folder
 #   --workers      machines to fetch from (default: kovo-worker-0 to kovo-worker-4)
 #   --dest         folder here for the cleaned copies (default: ~/.local/share/kovo-run-viewer/runs)
 #   --staging      folder on each worker for copies on their way (default: ~/.local/share/kovo-run-viewer/staging)
 #   --min-free-gb  stop fetching at this much free disk space, in GiB (default: 50)
 #   --remote-repo  the checkout on each worker (default: ~/guardian)
-#   --auth         tailscale (default): people sign in with their Tailscale account; token: one shared access token
+#   --auth         tailscale (default): people sign in with their Tailscale account; token: one shared access token;
+#                  none: no sign-in, for everyone the private network lets reach this machine
 #   --allowed-domains   whole domains whose accounts may open the viewer; not one where anyone can get an account
 #   --allowed-accounts  single accounts that may; --auth tailscale needs at least one domain or account
+#   --allowed-hosts     with --auth none, which needs it: the names people open the viewer under, as host or host:port
 #   --bind-host    with --auth token; only 127.0.0.1 is accepted
 #   --dry-run      print the units and write nothing
 set -euo pipefail
@@ -37,14 +40,15 @@ MIN_FREE_GB=50
 AUTH=tailscale
 ALLOWED_DOMAINS=
 ALLOWED_ACCOUNTS=
+ALLOWED_HOSTS=
 BIND_HOST=
 DRY_RUN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift; continue ;;
-    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,23p' "$0"; exit 0 ;;
     --roots | --workers | --dest | --staging | --min-free-gb | --remote-repo | --bind-host) ;;
-    --auth | --allowed-domains | --allowed-accounts) ;;
+    --auth | --allowed-domains | --allowed-accounts | --allowed-hosts) ;;
     *) fail "unknown option: $1" ;;
   esac
   [[ -n "${2:-}" ]] || fail "$1 needs a value"
@@ -59,10 +63,12 @@ while [[ $# -gt 0 ]]; do
     --auth) AUTH=$2 ;;
     --allowed-domains) ALLOWED_DOMAINS=$2 ;;
     --allowed-accounts) ALLOWED_ACCOUNTS=$2 ;;
+    --allowed-hosts) ALLOWED_HOSTS=$2 ;;
   esac
   shift 2
 done
 [[ -n "$ROOTS" ]] || fail '--roots is required'
+[[ "$AUTH" == none || -z "$ALLOWED_HOSTS" ]] || fail '--allowed-hosts needs --auth none'
 case "$AUTH" in
   tailscale)
     [[ -z "$BIND_HOST" ]] || fail '--auth tailscale listens on a Unix socket only; leave out --bind-host'
@@ -75,7 +81,13 @@ case "$AUTH" in
     [[ -z "$ALLOWED_DOMAINS$ALLOWED_ACCOUNTS" ]] ||
       fail '--allowed-domains and --allowed-accounts need --auth tailscale'
     ;;
-  *) fail '--auth must be tailscale or token' ;;
+  none)
+    [[ -z "$BIND_HOST" ]] || fail '--auth none listens on a Unix socket only; leave out --bind-host'
+    [[ -z "$ALLOWED_DOMAINS$ALLOWED_ACCOUNTS" ]] ||
+      fail '--allowed-domains and --allowed-accounts need --auth tailscale'
+    [[ -n "$ALLOWED_HOSTS" ]] || fail '--auth none needs --allowed-hosts'
+    ;;
+  *) fail '--auth must be tailscale, token or none' ;;
 esac
 [[ "$MIN_FREE_GB" =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail '--min-free-gb must be a number, zero or more'
 [[ "$WORKERS" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(,[A-Za-z0-9_][A-Za-z0-9_.-]*)*$ ]] || fail '--workers must be machine names'
@@ -104,6 +116,18 @@ if [[ "$AUTH" == tailscale ]]; then
   [[ "$LISTS" != *$'\n'* ]] || ALLOWED_ACCOUNTS="${LISTS#*$'\n'}"
   [[ "$ALLOWED_DOMAINS$ALLOWED_ACCOUNTS" =~ ^[a-z0-9_.,@+-]+$ ]] ||
     fail 'an allowed account holds a character systemd would read differently'
+elif [[ "$AUTH" == none ]]; then
+  # The server's own check again. What it lets through holds nothing systemd would read differently.
+  ALLOWED_HOSTS="$("$NODE" --input-type=module -e '
+    const [signIn, hosts] = process.argv.slice(1)
+    const { parseAllowedHosts } = await import(signIn)
+    try {
+      console.log(parseAllowedHosts(hosts).join())
+    } catch (error) {
+      console.error(error.message)
+      process.exit(2)
+    }' "$REPO/tools/run-viewer/server/sign-in.ts" "$ALLOWED_HOSTS")" ||
+    fail 'the allowed hosts are not right'
 fi
 [[ "$DEST" == '~' || "$DEST" == '~/'* ]] && DEST="$HOME${DEST:1}"
 DEST="$(realpath -m -- "$DEST")"
@@ -129,20 +153,22 @@ render() {
   local text name
   text="$(<"$HERE/$1")"
   for name in REPO NODE DEST TOKEN_FILE USER GROUP WORKERS ROOTS STAGING MIN_FREE_GB REMOTE_REPO \
-    ALLOWED_DOMAINS ALLOWED_ACCOUNTS; do
+    ALLOWED_DOMAINS ALLOWED_ACCOUNTS ALLOWED_HOSTS; do
     text="${text//"@$name@"/"${!name}"}"
   done
   printf '%s\n' "$text"
 }
-# One name for both kinds, so that installing one always replaces the other.
+# One name for every kind, so that installing one always replaces the other.
 VIEWER_UNIT=kovo-run-viewer-devbox.service
-if [[ "$AUTH" == tailscale ]]; then
-  VIEWER_TEMPLATE=$VIEWER_UNIT
-  SERVE_TARGET=unix:/run/kovo-run-viewer/viewer.sock
-else
-  VIEWER_TEMPLATE=kovo-run-viewer-devbox-token.service
-  SERVE_TARGET=http://127.0.0.1:4180
-fi
+SERVE_TARGET=unix:/run/kovo-run-viewer/viewer.sock
+case "$AUTH" in
+  none) VIEWER_TEMPLATE=$VIEWER_UNIT ;;
+  tailscale) VIEWER_TEMPLATE=kovo-run-viewer-devbox-tailscale.service ;;
+  token)
+    VIEWER_TEMPLATE=kovo-run-viewer-devbox-token.service
+    SERVE_TARGET=http://127.0.0.1:4180
+    ;;
+esac
 PULL_UNITS=(kovo-run-viewer-pull.service kovo-run-viewer-pull.timer)
 
 if [[ "$DRY_RUN" == 1 ]]; then
@@ -177,8 +203,8 @@ echo "  sudo systemctl enable --now $VIEWER_UNIT"
 echo "  sudo systemctl restart $VIEWER_UNIT"
 echo "  tailscale serve --bg --https=4180 $SERVE_TARGET"
 # An access token from an earlier --auth token install opens nothing any more, but it should not lie around.
-if [[ "$AUTH" == tailscale && -e "$TOKEN_FILE" ]]; then
-  echo 'Once signing in with a Tailscale account works, remove the old access token:'
+if [[ "$AUTH" != token && -e "$TOKEN_FILE" ]]; then
+  echo 'Once the viewer opens without the old access token, remove it:'
   echo "  rm \"$TOKEN_FILE\""
 fi
 echo 'To fetch runs every 30 minutes, also while logged out:'

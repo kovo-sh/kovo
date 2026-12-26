@@ -323,7 +323,7 @@ test('the server does not start with settings of the other sign-in, or without i
     [['--auth', 'token', '--socket', socket], /--socket needs --auth tailscale/],
     [['--socket', socket], /--socket needs --auth tailscale/],
     [team, /need --auth tailscale/],
-    [['--auth', 'both'], /must be token or tailscale/],
+    [['--auth', 'both'], /must be token, tailscale or none/],
   ]
   const start = async ([args, message, extra]: (typeof cases)[number]) => {
     const { child } = spawnDisposable(t, process.execPath, [CLI, ...base, ...args], {

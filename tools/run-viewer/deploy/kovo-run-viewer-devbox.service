@@ -1,7 +1,8 @@
 # Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
 #
 # A SYSTEM unit, for a machine that also holds logins the viewer must never read: the address filter below needs the
-# system manager. It listens on a Unix socket only; `tailscale serve` puts it on the private network and names the account.
+# system manager. It listens on a Unix socket only; `tailscale serve` puts it on the private network. There is no sign-in:
+# whoever that network lets reach it may read, under the host names given here only.
 [Unit]
 Description=Kovo run viewer (sandboxed)
 
@@ -10,14 +11,14 @@ User=@USER@
 Group=@GROUP@
 WorkingDirectory=@REPO@
 # Made on start and removed on stop. The folder and the socket are this user's alone, so nobody else on the machine can
-# connect and claim an account; tailscaled runs as root, so it still can.
+# connect; tailscaled runs as root, so it still can.
 RuntimeDirectory=kovo-run-viewer
 RuntimeDirectoryMode=0700
 # Private work copies; the usual folder for them is in the home folder, which is hidden here.
 CacheDirectory=kovo-run-viewer
 CacheDirectoryMode=0700
 Environment=KOVO_TMPDIR=%C/kovo-run-viewer
-ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --socket "%t/kovo-run-viewer/viewer.sock" --auth tailscale --allowed-domains "@ALLOWED_DOMAINS@" --allowed-accounts "@ALLOWED_ACCOUNTS@"
+ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --socket "%t/kovo-run-viewer/viewer.sock" --auth none --allowed-hosts "@ALLOWED_HOSTS@"
 UMask=0077
 
 # Every home folder is empty but for these: the viewer's code, Node and the collected runs.
