@@ -63,6 +63,7 @@ import {
   type PersistedPlan,
   type PersistedReport,
 } from './clean-twin-persisted-lane.mts'
+import { evaluateConservationSubject } from './clean-twin-corpus-conservation-seeds.mts'
 import {
   type CleanTwinPool,
   type FuzzShardReport,
@@ -111,6 +112,10 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
     case 'browser_clickjacking': {
       const v = evaluateBrowserClickjacking(subject.input as BrowserClickjackingInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
+    }
+    case 'economic_conservation': {
+      const v = evaluateConservationSubject(subject.input)
+      return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
     case 'browser_cswsh': {
       const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
@@ -308,6 +313,7 @@ export function fuzzScopedSeeds(
     | 'roleOrder'
     | 'wireRbac'
     | 'clickjacking'
+    | 'conservation'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -414,6 +420,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.clickjacking,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_bk_root_path_bounce',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'conservation',
+      fixtures: corpus.conservation,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bl_transient_400_refusal',
       ),
       evaluate: evaluateFuzzSubject,
     },
