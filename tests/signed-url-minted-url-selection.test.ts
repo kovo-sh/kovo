@@ -22,7 +22,7 @@ function presigned(key: string, signedHeaders = 'host;content-type'): string {
   const scope = `${date.slice(0, 8)}/us-east-1/s3/aws4_request`
   const query = new URLSearchParams({
     'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
-    'X-Amz-Credential': `AKIAREALUPLOADKEY999/${scope}`,
+    'X-Amz-Credential': `TESTCREDENTIAL000001/${scope}`,
     'X-Amz-Date': date,
     'X-Amz-Expires': '900',
     'X-Amz-Signature': '9f2c8b4e1a7d6035c8e2f4a9b1d7e3c5a6f8b2d4e9c1a3f5b7d9e2c4a6f8b0d1',
