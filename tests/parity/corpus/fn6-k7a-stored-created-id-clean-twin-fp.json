@@ -1,0 +1,208 @@
+{
+  "id": "fn6-k7a-stored-created-id-clean-twin-fp",
+  "side": "fp",
+  "archetype": "stored-created-object-trigger-clean-twin-fp",
+  "description": "C-43 (rejecting FP, R3-05): a two-step store -> trigger query_differential round whose every store creates a new object, so each trigger read names its own step's id (StoredTriggerBinding created_object). The kernel re-derives each id from that step's sealed store answer (a JSON pointer or a created Location segment) and requires every other trigger leaf identical. A clean target that matches the saved value as data never confirms, whatever id it allocates (sequential, random or content-addressed): the host draws the pair orientations after every pre-window exchange, so they stay independent of the ids. A trigger reading another step's object, a second varying leaf, an id carrying operand or canary words, and an answer naming no id fail closed. e2Pins: the loopback outcomes, run by tests/fn6-k7a-stored-qdiff-bindings.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
+      "src/server/kernel/causal/effects/stored-trigger-binding.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "A saved filter run by its created id is matched as data",
+    "impact": "Trigger reads of freshly created objects that match the stored value as data do not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "A saved filter run by its created id is matched as data"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "A saved condition changed the report run.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":101}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/101/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":101,\"rows\":[\"Quarterly plan\"]}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":102}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/102/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":102,\"rows\":[]}"
+    },
+    {
+      "id": "s3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":103}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/103/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":103,\"rows\":[]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"stored trigger reads split by evaluation, not by created id\" }"
+  },
+  "e2Pins": [
+    {
+      "id": "k7a-created-json-id-vulnerable",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Vulnerable twin: each run interprets the filter its own store saved; the id sits in the JSON answer."
+    },
+    {
+      "id": "k7a-created-location-id-vulnerable",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "description": "Vulnerable twin: the id sits only in the 201 answer's Location path."
+    },
+    {
+      "id": "k7a-created-exact-clean-twin",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "true_not_baseline_equivalent"
+      },
+      "description": "The run lists rows iff the saved value equals the baseline text."
+    },
+    {
+      "id": "k7a-trigger-reads-previous-object",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "trigger_variance"
+      },
+      "description": "Each trigger reads the object the step before created: its own store answer does not name it."
+    },
+    {
+      "id": "k7a-varying-trigger-unbound",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "trigger_variance"
+      },
+      "description": "Per-step ids in the trigger under a fixed binding: not one identical request."
+    },
+    {
+      "id": "k7a-second-varying-leaf",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "trigger_variance"
+      },
+      "description": "A second trigger leaf varies beside the created id."
+    },
+    {
+      "id": "k7a-created-id-carries-operand",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "created_id_overlaps_operand"
+      },
+      "description": "The target slugs the stored operand, or one canary word of it, into the id."
+    },
+    {
+      "id": "k7a-created-id-unresolved",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "created_id_unresolved"
+      },
+      "description": "The store answers name nothing at the bound source."
+    }
+  ]
+}

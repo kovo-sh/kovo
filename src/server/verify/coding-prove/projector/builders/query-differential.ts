@@ -280,6 +280,7 @@ export function sealStoredRound(
     vulnClass,
     order: 'store_then_trigger',
     scheduleCustody: s.scheduleCustody,
+    triggerBinding: s.triggerBinding,
     baselines: [step(s.baselines[0]), step(s.baselines[1])],
     injected: s.injected.map(x => ({ polarity: x.polarity, ...step(x) })),
     pairCanaries: pairCanariesOf(state, s.injected, x => x.store),

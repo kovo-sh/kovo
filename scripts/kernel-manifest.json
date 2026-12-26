@@ -120,6 +120,7 @@
     "src/server/kernel/causal/effects/private-read-custody.ts",
     "src/server/kernel/causal/effects/read-disclosure-effect.ts",
     "src/server/kernel/causal/effects/sql-containment.ts",
+    "src/server/kernel/causal/effects/stored-trigger-binding.ts",
     "src/server/kernel/causal/entity-binding.ts",
     "src/server/kernel/causal/entity-request-custody.ts",
     "src/server/kernel/causal/entity-slot-codec.ts",
@@ -2443,6 +2444,16 @@
     },
     {
       "file": "src/server/kernel/causal/effects/sql-containment.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/effects/stored-trigger-binding.ts",
       "reasons": [
         "call_graph_reachable"
       ],

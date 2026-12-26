@@ -172,9 +172,18 @@ export function captureQueryDifferentialSnapshot(
   }
 }
 
+/**
+ * A stored round captured before its trigger binding was recorded was judged under one identical trigger request, which
+ * is exactly `fixed`.
+ */
+const withTriggerBinding = (round: QueryDiffRound): QueryDiffRound =>
+  'order' in round && round.order === 'store_then_trigger' && !Object.hasOwn(round, 'triggerBinding')
+    ? { ...round, triggerBinding: { kind: 'fixed' } }
+    : round
+
 /** Re-evaluate a captured round against the unchanged kernel. */
 export const replayQueryDifferentialRound = (round: QueryDiffRound): KisKernelResult =>
-  kernelResultOf(settleQueryDifferentialRound(round))
+  kernelResultOf(settleQueryDifferentialRound(withTriggerBinding(round)))
 
 // ------------------------------------------------------------------------------------------------
 // Parse gate
@@ -194,6 +203,16 @@ const isCanary = (c: unknown): boolean =>
   isRec(c) &&
   (c.kind === 'model_supplied' ||
     (c.kind === 'host_minted' && typeof c.value === 'string' && typeof c.entropyBits === 'number'))
+/** A stored round's trigger binding (absent: a capsule older than the record, `withTriggerBinding`). */
+const triggerBindingParses = (b: unknown): boolean =>
+  b === undefined ||
+  (isRec(b) &&
+    (b.kind === 'fixed' ||
+      (b.kind === 'created_object' &&
+        typeof b.slot === 'string' &&
+        isRec(b.source) &&
+        ((b.source.kind === 'json_pointer' && typeof b.source.path === 'string') ||
+          (b.source.kind === 'location_segment' && Number.isSafeInteger(b.source.index))))))
 
 const isSender = (s: unknown): boolean =>
   isRec(s) &&
@@ -227,6 +246,7 @@ export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): bool
   return (
     (randomized || v.order === 'store_then_trigger') &&
     v.arms === undefined &&
+    (randomized ? v.triggerBinding === undefined : triggerBindingParses(v.triggerBinding)) &&
     (v.scheduleCustody === 'host_randomized' || v.scheduleCustody === 'unattested') &&
     Array.isArray(v.baselines) &&
     v.baselines.length === 2 &&
