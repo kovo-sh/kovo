@@ -3,7 +3,7 @@
  * scripts/opus-diff-review.mjs (the 8-Rule Opus seam gate).
  *
  * - Shard cache: P0-free shard verdicts live in `<cacheDir>/shards/<sha256>.json`, keyed by the canonical sorted
- *   (file, diff SHA-256) list + review-contract version + reviewer identity.
+ *   (file, diff SHA-256) list + changed tests/** digest + review-contract version + reviewer identity.
  * - Delta state: a complete review that leaves un-overridden P0s records `<cacheDir>/delta/<base>/<head>.json`;
  *   the next round over the same base whose head descends from it re-reviews only the delta + prior P0 list.
  * Cache I/O never breaks the gate: unreadable entries are a miss and write failures are reported on stderr.
@@ -21,7 +21,7 @@ export const RUNAWAY_CEILING_SEC = 1800
 /** Subsystem shard ceiling (~250-300 KB of diff): normal PRs review as ONE holistic session. */
 export const SHARD_DIFF_BYTES = 280 * 1024
 /** On-disk cache format; bump to invalidate every entry. */
-export const CACHE_FORMAT_VERSION = 1
+export const CACHE_FORMAT_VERSION = 2
 /** Cache entries older than this are pruned on write. */
 export const CACHE_TTL_MS = 14 * 24 * 3600 * 1000
 /** Newest entries kept per cache directory (bounded disk use). */
@@ -52,13 +52,18 @@ export function reviewerIdentity(env, model) {
     : `model:${model}`
 }
 
-/** Content address of one shard: canonical sorted (file, diff sha256) pairs + contract version + reviewer. */
-export function shardCacheKey({ fileDiffs, contractVersion, reviewer }) {
+/**
+ * Content address of one shard: canonical sorted (file, diff sha256) pairs + contract version + reviewer, plus the
+ * range's changed tests/** digest (`testsDigest`): every shard's verdict also covers R6 test-assertion dilution.
+ */
+export function shardCacheKey({ fileDiffs, testsDigest, contractVersion, reviewer }) {
+  if (!testsDigest) throw new Error('shardCacheKey: testsDigest is required')
   const parts = fileDiffs.map(({ file, diff }) => `${file}\0${sha256(diff)}`).sort()
   const header = [
     `format:${CACHE_FORMAT_VERSION}`,
     `contract:${contractVersion}`,
     `reviewer:${reviewer}`,
+    `tests:${testsDigest}`,
   ]
   return sha256([...header, ...parts].join('\n'))
 }
@@ -217,7 +222,8 @@ export function unshardedFindingFiles(delta, shardedFiles) {
 
 /**
  * Delta re-review plan for one shard: the prior P0s on its files (plus the `carriedFiles` it inherits, see
- * unshardedFindingFiles) and its delta diff (prior head..head). A shard
+ * unshardedFindingFiles) and its delta diff (prior head..head). `deltaFileDiffs` also carries the tests/** files changed
+ * since the prior head, so a tests-only edit is never an empty delta. A shard
  * with an empty delta AND no prior un-overridden P0 was fully reviewed last round, so it reuses that round's raw
  * findings on its files (overrides are re-applied from the current trailers by the caller).
  */

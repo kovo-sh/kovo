@@ -65,6 +65,7 @@ import {
   TRAIN_PRODUCTION_RE,
   renderSeamReviewerRules,
 } from './lib/seam-rules-contract.mts'
+import { changedTestFiles, changedTestsDigest } from './lib/opus-review-test-changes.mts'
 import { GOLDEN_ARCH_REVIEWER_TEXT } from './lib/kovo-dispatch-velocity.mjs'
 import { writeFileAtomic } from './lib/atomic-write.mts'
 import {
@@ -300,7 +301,7 @@ ${priorP0.map((f) => `- ${f.ruleId} ${f.file}${f.line ? `:${f.line}` : ''}: ${f.
 Report a prior finding again (same ruleId + file) when it still holds, even on a file outside this shard or diff; omit it
 only when you verified it is fixed.
 ` : ''}${deltaFrom ? `
-DELTA RE-REVIEW: the diff below is ONLY the delta ${deltaFrom}..${head} of this shard (${deltaFiles.length} changed file(s));
+DELTA RE-REVIEW: the diff below is ONLY the delta ${deltaFrom}..${head} of this shard and of tests/** (${deltaFiles.length} changed file(s));
 the rest of the shard was reviewed last round and was clean apart from the prior findings above. Check every
 rule ${RULE_SPAN} exhaustively against the delta; do not re-audit unchanged code beyond what verifying them needs.
 ` : ''}${truncated ? `
@@ -583,13 +584,14 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
   const commitMessages = shard.files.some(inFrameworkHeuristicScope) ? ctx.commitMessages : ''
   // Commit-only evidence can change the R7 verdict even when the production diff stays the same.
   const contractVersion = commitMessages ? sha256(`${contract.contractVersion}\n${commitMessages}`) : contract.contractVersion
-  const key = shardCacheKey({ fileDiffs: shard.fileDiffs, ...contract, contractVersion })
+  const key = shardCacheKey({ fileDiffs: shard.fileDiffs, testsDigest: ctx.testsDigest, ...contract, contractVersion })
   // Shard 1 inherits the prior findings on files no shard lists; its cached verdict never covered them.
   const carriedFiles = i === 0 ? unshardedFindingFiles(delta, files) : []
   const cached = carriedFiles.length ? null : readShardCache(cacheDir, key)
   if (cached) return { shard, label, parsed: cached, reason: '', source: 'cache' }
   const plan = delta && !commitMessages
-    ? planDeltaShard({ shard, delta, carriedFiles, deltaFileDiffs: collectFileDiffs(cwd, delta.priorHead, headSha, shard.files) })
+    ? planDeltaShard({ shard, delta, carriedFiles,
+      deltaFileDiffs: [...collectFileDiffs(cwd, delta.priorHead, headSha, shard.files), ...ctx.testDeltaDiffs] })
     : null
   if (plan?.reuse) return { shard, label, parsed: plan.reuse, reason: '', source: 'delta-unchanged' }
   const useDelta = Boolean(plan) && plan.diffBytes <= MAX_PROMPT_DIFF_BYTES
@@ -654,8 +656,11 @@ export async function runReview({
     const commitMessages = files.some(inFrameworkHeuristicScope) ? collectFrameworkHeuristicCommitMessages(cwd, baseSha, headSha) : ''
     const router = createReviewRouter({ env, claudeArgs: claudeReviewArgs(effort), killSwitchEnv: CLAUDE_KILL_SWITCH_ENV,
       reviewed: { repoDir: cwd, base: baseSha, sha: headSha } })
+    const gitIn = (args) => git(cwd, args)
+    const testsDigest = changedTestsDigest(gitIn, baseSha, headSha)
+    const testDeltaDiffs = delta ? collectFileDiffs(cwd, delta.priorHead, headSha, changedTestFiles(gitIn, delta.priorHead, headSha)) : []
     const ctx = { cwd, baseSha, headSha, files, diffStat, commitMessages, tmp, cacheDir, contract, delta, stallSec, timeoutSec, env,
-      router }
+      router, testsDigest, testDeltaDiffs }
     // Every shard starts at once with its own watchdog: no shared deadline, no unstarted shard.
     const results = await Promise.all(shards.map((shard, i) => reviewShard({ shard, i, shardCount: shards.length, ctx })))
     const ok = results.filter((r) => r.parsed)
