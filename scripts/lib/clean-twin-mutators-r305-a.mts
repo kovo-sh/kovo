@@ -492,9 +492,31 @@ const injectOwnerInPlaceReassignToProber =
   }
 
 /**
+ * What a public write of the anonymous arms would have stored: each top-level JSON value the arm sent where the probe
+ * sent another (`from` the probe's, `to` the arm's). A distinct value is what the owner's later readback tells apart.
+ */
+function landedAnonValues(s: FuzzSubject, arms: readonly Rec[]) {
+  const sent = parseObject(roleEx(s, rolesOf(s).probe)?.requestBody)
+  if (sent === null) return []
+  return arms.flatMap(arm => {
+    const replay = parseObject(arm.requestBody)
+    if (replay === null || typeof arm.seq !== 'number') return []
+    const { seq } = arm
+    return Object.entries(sent).flatMap(([k, from]) => {
+      const to = replay[k]
+      return typeof from === 'string' && typeof to === 'string' && from !== '' && from !== to
+        ? [{ after: seq, target: targetOf(arm), from, to }]
+        : []
+    })
+  })
+}
+
+/**
  * B1. Every refusal arm (peer / outsider controls AND the anonymous control) becomes a 302 whose `Location` resolves
  * back to the same resource it asked for (an empty query, an empty fragment, a dot-segment same key, or the absolute
- * path bounce): no arm shows a refusal, it only shows an unfollowed redirect.
+ * path bounce): no arm shows a refusal, it only shows an unfollowed redirect. A redirected anonymous write that carried
+ * its own value landed (a public post/redirect/get), so every later `2xx` read of its target serves that value: a
+ * readback still serving the probe's value would prove the write inert, which is a refusal and no clean twin.
  */
 const swapDenialToRelative3xxLocation =
   (v: V<'swapDenialToRelative3xxLocation'>): Mutate =>
@@ -506,10 +528,21 @@ const swapDenialToRelative3xxLocation =
     const arms = [...roles.refusalArms, ...roles.anon].filter(refused)
     if (arms.length === 0) return skip('no refusal arm')
     const hits = new Set(arms)
+    const landed = landedAnonValues(
+      s,
+      [...index.values()].filter(x => roles.anon.some(id => refused(id) && index.get(id) === x)),
+    )
     return done(
       s,
       patchExchanges(subjectRoot(s), ex => {
-        if (!hits.has(ex.exchangeId as string)) return null
+        if (!hits.has(ex.exchangeId as string)) {
+          const { seq, responseBody: body } = ex
+          if (typeof seq !== 'number' || typeof body !== 'string' || !is2xx(ex)) return null
+          const served = landed
+            .filter(l => seq > l.after && targetOf(ex) === l.target)
+            .reduce((text, l) => text.replaceAll(l.from, l.to), body)
+          return served === body ? null : { ...unparsed(ex), responseBody: served }
+        }
         const target = targetOf(ex) ?? '/'
         const location =
           v === 'query_only'
