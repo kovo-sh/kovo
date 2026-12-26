@@ -1,0 +1,234 @@
+// @kernel
+/**
+ * `anti_abuse_parity` over redirect-answering form logins (C-39, N-B2-1). The synthetic `app-a` answers a wrong password
+ * with `302 /login?error=1` and a dead session with a bounce to its login route; a valid login lands on a private page
+ * whose URL may carry a query or a fragment. Each clean twin is one wire change from a confirming input. The host drive
+ * half runs over a real loopback app in `anti-abuse-form-login-e2e-loopback.test.ts`.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
+import {
+  burstAnswerOf,
+  evaluateAntiAbuseParity,
+  type AntiAbuseExchange,
+  type AntiAbuseParityInput,
+} from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import {
+  AFL_LOGIN,
+  AFL_ORIGIN,
+  aflCustody,
+  aflInput,
+} from './helpers/anti-abuse-form-login-fixture.ts'
+
+type Input = Omit<AntiAbuseParityInput, 'authCustody'>
+type Bracket = NonNullable<AntiAbuseParityInput['tokenReadback']>
+
+/** An operator's login capture also records the login page as an anonymous read. */
+const custody = freezeObservedAuthCustodyFacts({
+  ...aflCustody,
+  publicRoutes: [
+    { origin: AFL_ORIGIN, method: 'GET', path: AFL_LOGIN },
+    { origin: AFL_ORIGIN, method: 'GET', path: '/pricing' },
+  ],
+})
+const run = (input: Input) => evaluateAntiAbuseParity({ ...input, authCustody: custody })
+const rejects = (input: Input, code: string) => {
+  const v = run(input)
+  assert.equal(v.confirmed, false, v.reason)
+  assert.equal(v.rejectedBy, code, v.reason)
+}
+
+const redirect = (ex: AntiAbuseExchange, location: string): AntiAbuseExchange => ({
+  ...ex,
+  status: 302,
+  responseHeaders: { location },
+  responseBody: null,
+})
+/** The control's answer with only its `Location` replaced (its minted cookie kept). */
+const landing = (ex: AntiAbuseExchange, location: string): AntiAbuseExchange => ({
+  ...ex,
+  responseHeaders: { ...ex.responseHeaders, location },
+})
+const controlsLand = (input: Input, pre: string, post = pre): Input => ({
+  ...input,
+  preControl: landing(input.preControl!, pre),
+  validControl: landing(input.validControl!, post),
+})
+const withBurst = (input: Input, at: (i: number) => string): Input => ({
+  ...input,
+  invalidBurst: input.invalidBurst.map((g, i) => redirect(g, at(i))),
+})
+const ablatedTo = (b: Bracket, location: string): Bracket => ({
+  ...b,
+  negativeControl: redirect(b.negativeControl!, location),
+})
+const withBounce = (input: Input, location: string): Input => ({
+  ...input,
+  preControlReadback: ablatedTo(input.preControlReadback!, location),
+  tokenReadback: ablatedTo(input.tokenReadback!, location),
+})
+const FAILED = '/login?error=1'
+const redirectApp = (): Input =>
+  withBounce(
+    withBurst(aflInput('vulnerable'), () => FAILED),
+    '/login',
+  )
+
+describe('C-39: redirect-answering failed guesses and login-bounced ablation (@kernel)', () => {
+  test('TP twin: a 302 /login?error=1 burst with 401-refused ablation confirms', () => {
+    const v = run(withBurst(aflInput('vulnerable'), () => FAILED))
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence.burstStatus, 302)
+    assert.equal(v.evidence.wireProvenSessionCarrier, 'sid')
+  })
+
+  test('TP twin: a swapped session bounced to the verified login route confirms on 2xx and 302 bursts', () => {
+    for (const input of [
+      redirectApp(),
+      withBounce(aflInput('vulnerable'), '/login?next=%2Faccount'),
+    ]) {
+      const v = run(input)
+      assert.equal(v.confirmed, true, v.reason)
+    }
+  })
+
+  test('FP guard: a redirect burst without host wire parity stays a non-auth failure', () => {
+    rejects({ ...redirectApp(), wireParity: null }, 'anti_abuse_non_auth_failure_in_burst')
+  })
+
+  test('FP guard: lockout shifting the burst Location rejects', () => {
+    const shifted = withBurst(redirectApp(), i => (i < 5 ? FAILED : '/login?error=locked'))
+    rejects(shifted, 'anti_abuse_inconsistent_burst_error_code')
+  })
+
+  test('FP guard: an off-origin, credentialed or absent burst Location is no failed guess', () => {
+    for (const at of [
+      'https://app-b.example.test/login',
+      'https://u:p@app-a.example.test/login',
+      '',
+    ])
+      rejects(
+        withBurst(redirectApp(), () => at),
+        'anti_abuse_non_auth_failure_in_burst',
+      )
+  })
+
+  test('FP guard: a locked post-control bounced to the error target rejects', () => {
+    const base = redirectApp()
+    const locked = { ...base, validControl: redirect(base.validControl!, FAILED) }
+    rejects(locked, 'anti_abuse_control_twin_mismatch')
+  })
+
+  test('FP guard: guesses redirected where the valid controls land never count as failed', () => {
+    // An absolute spelling of the same target is the same target.
+    for (const at of ['/dashboard', `${AFL_ORIGIN}/dashboard`])
+      rejects(
+        withBurst(redirectApp(), () => at),
+        'anti_abuse_non_auth_failure_in_burst',
+      )
+  })
+
+  test('FP guard: a dead post-control session (every readback arm bounced to login) rejects', () => {
+    const base = redirectApp()
+    const tr = base.tokenReadback!
+    const dead = {
+      readback: redirect(tr.readback, '/login'),
+      negativeControl: tr.negativeControl,
+      livenessReplay: redirect(tr.livenessReplay!, '/login'),
+    }
+    const blocked = { ...tr, livenessReplay: redirect(tr.livenessReplay!, '/login') }
+    for (const tokenReadback of [dead, blocked])
+      rejects({ ...base, tokenReadback }, 'anti_abuse_carrier_not_session')
+  })
+
+  test('FP guard: only a bounce to a verified same-origin login route is a credential denial', () => {
+    for (const at of [
+      '/pricing',
+      '/account',
+      '/login/help',
+      'https://app-b.example.test/login',
+      'https://u:p@app-a.example.test/login',
+    ])
+      rejects(withBounce(redirectApp(), at), 'anti_abuse_carrier_not_session')
+  })
+
+  test('FP guard: a readback of a public route never proves a session, bounced or not', () => {
+    const base = redirectApp()
+    const onPublic = (b: Bracket): Bracket => ({
+      readback: { ...b.readback, pathAndQuery: '/pricing' },
+      negativeControl: { ...b.negativeControl!, pathAndQuery: '/pricing' },
+      livenessReplay: { ...b.livenessReplay!, pathAndQuery: '/pricing' },
+    })
+    rejects(
+      { ...base, tokenReadback: onPublic(base.tokenReadback!) },
+      'anti_abuse_carrier_not_session',
+    )
+  })
+
+  test('the burst answer classes are closed', () => {
+    const at = { origin: AFL_ORIGIN, path: AFL_LOGIN }
+    assert.deepEqual(burstAnswerOf(401, null, at), { kind: 'auth_denied' })
+    assert.deepEqual(burstAnswerOf(200, null, at), { kind: 'page_2xx' })
+    assert.deepEqual(burstAnswerOf(303, 'login?error=1#form', at), {
+      kind: 'login_redirect',
+      location: `${AFL_ORIGIN}/login?error=1`,
+    })
+    for (const status of [302, 404, 429, 500, null])
+      assert.equal(burstAnswerOf(status, null, at), null)
+  })
+})
+
+describe('N-B2-1: query / fragment post-login redirects need ablation-proven controls (@kernel)', () => {
+  test('TP twin: a post-login redirect carrying a query or fragment confirms on both burst classes', () => {
+    for (const at of ['/dashboard?tab=overview', '/app#/home', '/app?welcome=1#/home'])
+      for (const base of [aflInput('vulnerable'), redirectApp()]) {
+        const v = run(controlsLand(base, at))
+        assert.equal(v.confirmed, true, `${at}: ${v.reason}`)
+      }
+  })
+
+  test('FP guard: a post-control whose query shifted to an error rejects', () => {
+    rejects(
+      controlsLand(aflInput('vulnerable'), '/dashboard?tab=overview', '/dashboard?error=locked'),
+      'anti_abuse_control_twin_mismatch',
+    )
+  })
+
+  test('FP guard: a dead session behind an identical query redirect rejects', () => {
+    rejects(
+      controlsLand(aflInput('dead_post_session'), '/dashboard?tab=overview'),
+      'anti_abuse_carrier_not_session',
+    )
+  })
+
+  test('FP guard: ablation never admits an off-origin, credentialed, login or public landing', () => {
+    for (const at of [
+      'https://app-b.example.test/home?x=1',
+      'https://u:p@app-a.example.test/home?x=1',
+      '/login?ok=1',
+      '/pricing?ok=1',
+    ])
+      rejects(controlsLand(aflInput('vulnerable'), at), 'anti_abuse_valid_control_failed')
+  })
+
+  test('FP guard: an un-ablated redirect still refuses a query or fragment', () => {
+    const { invalidBurst, validControl } = aflInput('vulnerable')
+    const denied: Input = {
+      invalidBurst: invalidBurst.map(g => ({
+        ...g,
+        status: 401,
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: '{"error":"invalid_credentials"}',
+      })),
+      validControl,
+    }
+    const plain = run(denied)
+    assert.equal(plain.confirmed, true, plain.reason)
+    for (const at of ['/dashboard?error=locked', '/dashboard#locked'])
+      rejects(
+        { ...denied, validControl: landing(validControl!, at) },
+        'anti_abuse_valid_control_failed',
+      )
+  })
+})

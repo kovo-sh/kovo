@@ -7,8 +7,8 @@
  * slot swapped for an unissued shape-alike one (a token-bound route must refuse it), then replayed verbatim (it must
  * still answer the same principal).
  *
- * DJ-AFL S3b: when the kernel rejects the script's own arms only because its burst answered `2xx` (a form login
- * re-rendering its page: `non_auth_failure_in_burst`, or a short template burst: `insufficient_invalid_burst`), the host
+ * DJ-AFL S3b: when the kernel rejects the script's own arms only because its burst answered `2xx` or a redirect (a form
+ * login re-rendering its page or bouncing back to it: `non_auth_failure_in_burst`, or a short template burst: `insufficient_invalid_burst`), the host
  * drives the form login itself (`prove-anti-abuse-form-login-drive.ts`: pre-control, session readback + cookie-ablation
  * bracket, then the burst and post-control on isolated jars) and the kernel judges THAT round with its broker wire
  * custody (`projectAntiAbuseWireParityFacts`), its post-burst session readback bracket as the kernel's `tokenReadback`.
@@ -22,6 +22,7 @@
  * sandbox view of an exchange are never read. The host adds one structural guard the kernel cannot see: the burst ->
  * control window holds no foreign exchange to the target origin (a counter reset slipped between the arms fails closed).
  */
+import { headerCI } from '../../../core/http/header-read.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import {
   computeHostExchangeContentDigest,
@@ -30,6 +31,7 @@ import {
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../../../kernel/index.ts'
+import { burstAnswerOf } from '../../../kernel/oracles/anti-abuse-parity.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../../kernel/support/host-order.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
@@ -79,7 +81,7 @@ export async function prepareAntiAbuseParityVariant(
 export type FormLoginDrive = (
   input: Omit<FormLoginDriveInput, 'core' | 'state'>,
 ) => Promise<FormLoginDriveResult>
-/** Kernel rejections of the script's `2xx` burst that the host form-login drive resolves (module doc). */
+/** Kernel rejections of the script's `2xx` / redirect burst that the host form-login drive resolves (module doc). */
 const formLoginDriveResolves = (rejectedBy: string | null): boolean =>
   rejectedBy === 'anti_abuse_non_auth_failure_in_burst' ||
   rejectedBy === 'anti_abuse_insufficient_invalid_burst'
@@ -281,7 +283,12 @@ export async function prepareAntiAbuseParity(
   }
   // Plans the drive only (a pure kernel call): the builder's own evaluation is the round's verdict.
   const verdict = evaluateAntiAbuseParity(scripted)
-  const formBurst = burst.every(b => b.status !== null && b.status >= 200 && b.status < 300)
+  // A form login answers a guess with its page or a redirect; an auth-denial status needs no drive.
+  const formBurst = burst.every(b => {
+    const request = { origin: b.origin, path: b.pathAndQuery }
+    const answer = burstAnswerOf(b.status, headerCI(b.responseHeaders, 'location'), request)
+    return answer !== null && answer.kind !== 'auth_denied'
+  })
   if (
     !verdict.confirmed &&
     formLoginDriveResolves(verdict.rejectedBy) &&
