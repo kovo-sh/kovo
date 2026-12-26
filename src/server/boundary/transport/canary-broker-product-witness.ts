@@ -10,17 +10,19 @@
  * contains the product never attests it). Compressed callback bodies are scanned as raw wire only (no witness).
  */
 import type { IncomingHttpHeaders } from 'node:http'
-import { redact } from '../../redact.ts'
 import { extractArtifact } from './canary-broker-callback.ts'
 import {
   captureCallbackEvidence,
+  captureDnsQueryEvidence,
   type CallbackBodyCapture,
 } from './canary-broker-egress-capture.ts'
+import type { RawDnsQname } from './canary-broker-dns.ts'
 import { sha256Hex, type CanaryResponsePlan } from './canary-broker-internal-sentinel.ts'
 import type {
+  CanaryCallbackPlane,
   CanaryEvaluatedProduct,
   CanaryHit,
-  CanaryProductPlane,
+  CanaryPeerAttestation,
 } from './canary-broker-types.ts'
 
 // kovo-cap: physical:BLIND_EXEC_OPERAND_WINDOW — products of two operands in `[2^96, 2^97)` lie in `[2^192, 2^194)`.
@@ -68,7 +70,7 @@ function carriesProduct(text: string, product: string): boolean {
 /** Same-run registered products found in the callback planes (deduplicated per product + plane). */
 function evaluatedProductsOf(
   runId: string | null,
-  planes: readonly (readonly [CanaryProductPlane, string])[],
+  planes: readonly (readonly [CanaryCallbackPlane, string])[],
 ): CanaryEvaluatedProduct[] {
   if (runId === null) return []
   const found = new Map<string, CanaryEvaluatedProduct>()
@@ -88,9 +90,12 @@ export type ProductHitSource =
   | {
       readonly kind: 'dns'
       readonly token: string
-      readonly qname: string
+      readonly rawQname: RawDnsQname
       readonly queryType: string
       readonly remoteIp: string
+      /** The listener's peer verdict: attested only by the lab DNS sinkhole. */
+      readonly peer: CanaryPeerAttestation
+      readonly plans: Iterable<readonly [string, CanaryResponsePlan]>
       readonly receivedAtMs: number
     }
   | {
@@ -114,18 +119,22 @@ export type ProductHitSource =
 export function captureEvaluatedProductHit(src: ProductHitSource, runId: string | null): CanaryHit {
   const receivedAt = new Date(src.receivedAtMs).toISOString()
   if (src.kind === 'dns') {
-    const products = evaluatedProductsOf(runId, [['dns_qname', src.qname]])
+    const products = evaluatedProductsOf(runId, [['dns_qname', src.rawQname]])
+    const { rawQname, peer, plans } = src
+    const { displayQname, ...evidence } = captureDnsQueryEvidence({ rawQname, plans, runId })
     return {
       protocol: 'dns',
       token: src.token,
       method: 'DNS',
-      path: redact(src.qname).slice(0, DNS_PATH_CHARS),
+      path: displayQname.slice(0, DNS_PATH_CHARS),
       query: src.queryType,
       queryType: src.queryType,
-      dnsHost: redact(src.qname).slice(0, DNS_HOST_CHARS),
+      dnsHost: displayQname.slice(0, DNS_HOST_CHARS),
       remoteIp: src.remoteIp.slice(0, REMOTE_IP_CHARS),
       userAgent: '',
       headers: {},
+      ...evidence,
+      peerAttestation: peer,
       ...(products.length > 0 ? { evaluatedProducts: products } : {}),
       receivedAt,
       timestamp: src.receivedAtMs,

@@ -444,6 +444,8 @@ export function exchangeHttp1<TTls>(
     let done = false
     let phase: WirePhase = 'headers'
     let decoder: Duplex | undefined
+    /** The response whose body reader owns the outcome of every later wire failure. */
+    let reading: IncomingMessage | null = null
     const finish = () => {
       done = true
       signal.removeEventListener('abort', onAbort)
@@ -502,13 +504,18 @@ export function exchangeHttp1<TTls>(
           },
           fail,
         })
+        reading = res
       } catch (err) {
         fail(err)
       }
     }
     const req = exchange.open(onResponse)
-    // Stays attached: `fail` is idempotent, so no late 'error' can escape.
-    req.on('error', fail)
+    // Stays attached: `fail` is idempotent, so no late 'error' can escape. Node reports a mid-body socket reset on the
+    // request alone; the body reader sees it first, so a cut event stream keeps the units it already dispatched.
+    req.on('error', err => {
+      if (!done) reading?.emit('error', err)
+      fail(err)
+    })
     signal.addEventListener('abort', onAbort, { once: true })
     if (exchange.body !== undefined) req.write(exchange.body)
     req.end()

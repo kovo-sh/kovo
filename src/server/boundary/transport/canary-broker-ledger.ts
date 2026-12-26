@@ -9,7 +9,10 @@ import type { StageResult } from '../../core/result/stage-result.ts'
 import { assertValidRunId } from '../../run-context.ts'
 import { CanaryBrokerListenerBase } from './canary-broker-listeners.ts'
 import { reportCanaryStageFailure } from './canary-broker-second-order.ts'
+import { dnsCallbackTokenOf, dnsTypeNameOf } from './canary-broker-dns.ts'
 import { callbackCaptureNotices } from './canary-broker-egress-capture.ts'
+import type { AttestedLabDnsQuery, LabDnsSink } from './canary-broker-lab-dns.ts'
+import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
 import type {
   CanaryHit,
   CanaryImdsTarget,
@@ -63,7 +66,10 @@ export const mintCanaryTokenValue = (): string => `kovo-canary-${mintFullWidthCa
 const maxHitsPerToken = 50
 export const maxTrackedTokens = 5_000
 
-export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
+export abstract class CanaryBrokerLedgerBase
+  extends CanaryBrokerListenerBase
+  implements LabDnsSink
+{
   protected abstract readonly defaultStorage: CanaryStore | SecondOrderStore | undefined
   protected readonly minted = new Map<string, MintedMeta>()
   protected readonly mintedSecondOrder = new Map<string, MintedSecondOrderMeta>()
@@ -307,6 +313,25 @@ export abstract class CanaryBrokerLedgerBase extends CanaryBrokerListenerBase {
     const promoted = this.promoteOobPayload(payload, storage)
     if (promoted.status === 'fault') reportCanaryStageFailure(storage, runId, promoted)
     this.reportCaptureNotices(hit, storage, runId)
+  }
+
+  /**
+   * Record one container-attested lab DNS query naming a token this broker minted for the peer's own run. An `inert` control is skipped: its
+   * `https://<token>.invalid/` URL exists to be looked up and go nowhere, so the lookup alone is not a callback.
+   */
+  recordLabDnsQuery(query: AttestedLabDnsQuery): void {
+    const token = dnsCallbackTokenOf(query.canonicalQname)
+    if (token === null || this.callbackRunId(token) !== query.peer.runId) return
+    if (this.minted.get(token)?.carrierRole === 'inert') return
+    const hit = captureEvaluatedProductHit(
+      {
+        ...{ kind: 'dns', token, rawQname: query.rawQname, queryType: dnsTypeNameOf(query.qtype) },
+        ...{ peer: { kind: 'attested', ...query.peer }, plans: this.responsePlans },
+        ...{ remoteIp: query.peerIp, receivedAtMs: this.now() },
+      },
+      query.peer.runId,
+    )
+    this.appendHit(hit)
   }
 
   mintSecondOrderCanary(input: {

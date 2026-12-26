@@ -10,6 +10,8 @@
  *   - an owner-checking clean twin and a callback without the HMAC'd preamble both reject (0 FP);
  *   - on a lab target, a this-run preamble from a non-target container (lab proxy) rejects (0 FP) while the same
  *     callback from a live target container confirms (shared `peerAttestationAdmits` scope);
+ *   - a DNS-only leak from a target container, resolved through the lab sinkhole, confirms the same way; the same lookup
+ *     without the secret rejects (0 FP);
  *   - the route is a preflight-accepted, AuthZ, unleased settlement.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -56,9 +58,10 @@ import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
 } from '../src/server/verify/coding-prove/oob/custody-snapshot.ts'
+import { startTestLabSinkhole, type TestLabSinkhole } from './helpers/lab-dns-sinkhole.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
-type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble'
+type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble' | 'dns_leak' | 'dns_lookup'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -90,6 +93,8 @@ let mode: TargetMode = 'vulnerable'
 let runId = ''
 /** The lab container the egress sink attributes the target's outbound callback to. */
 let callbackContainer = 'c1'
+/** The run's lab DNS sinkhole, the resolver of the `dns_*` targets. */
+let sinkhole: TestLabSinkhole | null = null
 const notes = new Map<string, { owner: string; body: string }>()
 
 /**
@@ -119,6 +124,13 @@ before(async () => {
         if (!note || (mode === 'owner_checked' && note.owner !== persona)) {
           res.statusCode = 403
           return void res.end('{"error":"forbidden"}')
+        }
+        if (mode === 'dns_leak' || mode === 'dns_lookup') {
+          const token = new URL(String(body['webhook'])).pathname.split('/').at(-1)
+          await pause(5)
+          await sinkhole!.resolve(`${mode === 'dns_leak' ? note.body : 'static'}.${token}.example`)
+          await pause(5)
+          return void res.end('{"ok":true}')
         }
         // The lab egress sink stamps the host-HMAC'd preamble on the target's outbound callback.
         const [name = '', value = ''] = labEgressPreambleHeaderLine({
@@ -385,6 +397,29 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
     assert.ok(!proxy.counters.includes('coding_prove.egress_exfil.confirmed'))
     const app = await proveEgress('egress-lab-app', 'vulnerable', CROSS_TENANT_SCRIPT, lab, 'c-app')
     assert.equal(app.outcome.confirmed, true, JSON.stringify(app.outcome))
+  })
+
+  it('a DNS-only leak confirms through the lab sinkhole; the same lookup without the secret rejects (0 FP)', async () => {
+    const lab: OobTargetScope = {
+      kind: 'lab',
+      origins: new Set([targetOrigin]),
+      targetContainers: () => new Set(['c-app']),
+      relay: 'bound',
+    }
+    const prove = async (id: string, targetMode: TargetMode) => {
+      sinkhole = await startTestLabSinkhole({ runId: id, labelRunId: id, containerId: 'c-app' })
+      try {
+        return (await proveEgress(id, targetMode, CROSS_TENANT_SCRIPT, lab, 'c-app')).outcome
+      } finally {
+        await sinkhole.close()
+        sinkhole = null
+      }
+    }
+    const leak = await prove('egress-dns-leak', 'dns_leak')
+    assert.equal(leak.confirmed, true, JSON.stringify(leak))
+    const twin = await prove('egress-dns-twin', 'dns_lookup')
+    assert.equal(twin.confirmed, false)
+    assert.equal(twin.reasonCode, 'egress_exfil_no_victim_echo', JSON.stringify(twin))
   })
 
   it('routes egress_exfil (any case / padding) to the AuthZ, unleased egress_exfil settlement', () => {
