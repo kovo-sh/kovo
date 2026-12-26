@@ -10,6 +10,7 @@
  *  - `external_flow` `auth-handshake:<label>`: tenant = the handshake's IdP-attributed principal (else `null`,
  *    tenant-unattributed), authenticated by the run-HMAC fingerprint of the captured credential set.
  */
+import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
 import { ANONYMOUS_PERSONA } from '../../core/auth/unauthenticated-persona.ts'
 import type {
@@ -180,9 +181,6 @@ interface VaultGenerationLogin {
   readonly sessionKey: string
   readonly minted: readonly string[]
 }
-
-/** Persona id namespace of every host-registered `external_flow` handshake persona (`auth-handshake:<label>`). */
-export const AUTH_HANDSHAKE_PERSONA_PREFIX = 'auth-handshake:'
 
 const externalPersonaOf = (label: string): string => `${AUTH_HANDSHAKE_PERSONA_PREFIX}${label}`
 

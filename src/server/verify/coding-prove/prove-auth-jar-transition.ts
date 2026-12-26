@@ -51,16 +51,6 @@ import {
 
 const JAR_USAGE = 'const jar = kovo.jar(); await jar.fetch(url, init?)'
 
-/** Ambient `kovo.d.ts` declaration for `kovo.jar()`, rendered by `kovo-sdk-dts.ts` (single-paragraph JSDoc). */
-export const KOVO_AUTH_JAR_DECLARATIONS = [
-  '/** Isolated host-custodied anonymous cookie jar for login / step-up transitions (no manual cookies or auth headers; user.secret(slot) placeholders resolve in headers / body on the wire only). */',
-  'interface KovoAuthJar {',
-  '  readonly id: string',
-  "  fetch(url: string | URL, init?: Omit<KovoFetchInit, 'cookies' | 'redirect'> & { redirect?: 'manual' | 'error' }): Promise<KovoResponse>",
-  '}',
-  '',
-].join('\n')
-
 /**
  * Host-attested session transition on one isolated `kovo.jar()` instance.
  * Every field rests on host fact-log wire custody (run-scoped broker HMACs, never script claims).

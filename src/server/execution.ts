@@ -1,3 +1,5 @@
+// Every live scan parses proof scripts: load the compiler (`verify/coding-prove/ts-compiler.ts`) before the first round.
+import 'typescript-v6'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { getAppRuntime, type AppRuntime, type KillSwitchState } from './app-runtime.ts'
