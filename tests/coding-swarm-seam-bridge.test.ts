@@ -53,6 +53,7 @@ import { testCredentialFingerprint } from './helpers/prove-host-test-ports.ts'
 import type { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -1212,10 +1213,10 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
+    requestHeaders: recordedWsHeaders({ ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) }),
     connected: true,
     upgradeStatus: 101,
-    upgradeHeaders: {},
+    upgradeHeaders: recordedWsHeaders(),
     subprotocol: null,
     sentFrames: 1,
     receivedFrames: 1,

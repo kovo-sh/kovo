@@ -189,14 +189,14 @@ export function validateCallerHeaders(
   | { ok: false; reasonCode: 'forbidden_header' | 'invalid_header'; reason: string } {
   const allowSelfMinted = options.allowSelfMintedBearer ?? true,
     allowSynthProbe = options.allowSyntheticInvalidProbe ?? true
-  const normalized: Record<string, string> = {}
+  const normalized = new Map<string, string>()
   let ephemeralObservedAuth = false
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (!isHttpToken(k) || hasFieldValueCtl(v)) {
       return { ok: false, reasonCode: 'invalid_header', reason: 'Invalid request header.' }
     }
     const canonicalName = k.toLowerCase()
-    if (Object.prototype.hasOwnProperty.call(normalized, canonicalName)) {
+    if (normalized.has(canonicalName)) {
       return {
         ok: false,
         reasonCode: 'invalid_header',
@@ -235,9 +235,10 @@ export function validateCallerHeaders(
           return assertNever(admission)
       }
     }
-    normalized[canonicalName] = v
+    normalized.set(canonicalName, v)
   }
+  const admitted = Object.fromEntries(normalized) // own keys only: `__proto__` stays a field
   return ephemeralObservedAuth
-    ? { ok: true, headers: normalized, ephemeralObservedAuth: true }
-    : { ok: true, headers: normalized }
+    ? { ok: true, headers: admitted, ephemeralObservedAuth: true }
+    : { ok: true, headers: admitted }
 }

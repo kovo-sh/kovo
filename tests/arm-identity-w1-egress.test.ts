@@ -306,7 +306,7 @@ async function brokerRig(
   t: TestContext,
   handler: (req: IncomingMessage, res: ServerResponse, origin: string) => void,
   opts: {
-    transportConfig?: { headerProfile: { headers: Record<string, string> } }
+    transportConfig?: { headerProfile: { headers: ReadonlyMap<string, string> } }
     extraOrigins?: (origin: string) => string[]
   } = {},
 ): Promise<{ origin: string; send: Send }> {
@@ -499,7 +499,7 @@ test('the negotiation plane is minted from the post-profile wire headers', async
       seen.push(req.headers.accept)
       ok(res)
     },
-    { transportConfig: { headerProfile: { headers: { Accept: 'text/html' } } } },
+    { transportConfig: { headerProfile: { headers: new Map([['Accept', 'text/html']]) } } },
   )
   const plane = async (headers: Record<string, string> = {}) =>
     attested((await send('/api/public', { headers })).armIdentity).negotiation
@@ -1148,7 +1148,7 @@ test('c60-37d01e6e7f: the negotiation plane reads the transport-built header sec
         rawResponseHeaders: {},
         nowMs: 1_700_000_000_000,
         tenant: null,
-        headerProfile: profile === undefined ? undefined : ({ headers: profile } as never),
+        headerProfile: profile === undefined ? undefined : { headers: new Map(Object.entries(profile)) },
       },
       [],
     ).armIdentity

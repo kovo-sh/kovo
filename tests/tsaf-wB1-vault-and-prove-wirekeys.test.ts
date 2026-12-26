@@ -3,8 +3,7 @@
  * data through the vault login-header codecs and every prove-host header fold (script call, dispatch, handle
  * resolution, vault-secret substitution, host persona ride, RBAC witness replay). The prove hops ride the real broker
  * to a 127.0.0.1 target; each is judged by the request the prove host handed the broker and by the raw header lines the
- * target received. The broker's own caller-header admission (`validateCallerHeaders`, still pinned in the plain-object
- * ledger) drops `__proto__`, so that one name is asserted at the broker hand-off only. `$0`, <5s.
+ * target received. `$0`, <5s.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -65,8 +64,6 @@ const protoFieldsOf = (pairs: readonly (readonly [string, string])[]) =>
     .filter(([k]) => PROTO_PAIRS.some(([name]) => name.toLowerCase() === k))
     .sort(([a], [b]) => (a < b ? -1 : 1))
 const EXPECTED = protoFieldsOf(PROTO_PAIRS)
-const withoutProto = (fields: readonly (readonly [string, string])[]) =>
-  fields.filter(([k]) => k !== '__proto__')
 
 const MEMBER: LoopbackPersona = {
   handle: 'member',
@@ -117,7 +114,7 @@ async function loopbackRound(t: TestContext) {
     const hits = received.filter(r => r.path === path)
     assert.deepEqual([out.length, hits.length], [1, 1], `one request reached ${path}`)
     assert.deepEqual(ownProtoFields(out[0]!.headers), EXPECTED)
-    assert.deepEqual(withoutProto(protoFieldsOf(hits[0]!.fields)), withoutProto(EXPECTED))
+    assert.deepEqual(protoFieldsOf(hits[0]!.fields), EXPECTED)
     return hits[0]!.fields
   }
   return { origin, core, state, send, assertCarried }

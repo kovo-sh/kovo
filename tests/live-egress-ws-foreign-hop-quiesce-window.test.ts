@@ -42,6 +42,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4823'
 const SECRET = 'tok-sibling-secret-3e8a1f'
@@ -57,10 +58,10 @@ function result(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
+    requestHeaders: recordedWsHeaders({ ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) }),
     connected: true,
     upgradeStatus: 101,
-    upgradeHeaders: {},
+    upgradeHeaders: recordedWsHeaders(),
     subprotocol: null,
     sentFrames: 1,
     receivedFrames: 0,
@@ -245,7 +246,7 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
         req.onQuiesceAdmitted?.()
         const res = result(req)
         return req.persona
-          ? { ...res, requestHeaders: { ...res.requestHeaders, cookie: '[REDACTED]' } }
+          ? { ...res, requestHeaders: recordedWsHeaders({ ...res.requestHeaders, cookie: '[REDACTED]' }) }
           : res
       },
       { persona: 'alice', headers: { cookie: 'sid=planned-by-script', 'x-ref': 'r-wire' } },

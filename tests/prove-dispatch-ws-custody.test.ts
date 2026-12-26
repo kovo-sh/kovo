@@ -19,6 +19,7 @@ import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 
@@ -49,10 +50,10 @@ function wsResult(
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
+    requestHeaders: recordedWsHeaders({ ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) }),
     connected,
     upgradeStatus: connected ? 101 : 401,
-    upgradeHeaders: { 'x-kovo-exchange-id': 'target-authored' },
+    upgradeHeaders: recordedWsHeaders({ 'x-kovo-exchange-id': 'target-authored' }),
     subprotocol: null,
     sentFrames: sent.length,
     receivedFrames: received.length,
