@@ -196,6 +196,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     hop.scriptRequest.roundMints ?? [],
   )
   const provenance = personaHopWireProvenance(Boolean(req.persona), res.wireCredentialProvenance)
+  if (Date.now() - hop.startedAt - res.durationMs > 5) console.log("SKEW", req.pathAndQuery, Date.now() - hop.startedAt, res.durationMs)
   const fact = hop.factLog.recordExchange({
     exchangeId: hop.exchangeId,
     op: 'http',
