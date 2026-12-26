@@ -61,11 +61,28 @@ export function p0AttemptSlice(owner: FoldedOwner | undefined, file: string): P0
   return { kind: 'attempt', file: owner.log, offset: owner.logOffset }
 }
 
-/** The `agents/<stream>` tickets in the merge-train queue `queuePath(env)`; an unreadable queue throws. */
-async function streamTickets(stream: string, env: NodeJS.ProcessEnv) {
+/** The merge-train queue's tickets (`queuePath(env)`); an unreadable queue throws. */
+async function trainTickets(env: NodeJS.ProcessEnv) {
   // Lazy: the queue module's import graph reaches the post-merge backstop, which lazily loads this dispatcher.
   const { queuePath, readQueue } = await import('./merge-train-queue.mjs')
-  return readQueue(queuePath(env)).entries.filter(e => streamKeyOf(e.branch) === stream)
+  return readQueue(queuePath(env)).entries
+}
+/** The `agents/<stream>` tickets of the merge-train queue. */
+const streamTickets = async (stream: string, env: NodeJS.ProcessEnv) =>
+  (await trainTickets(env)).filter(e => streamKeyOf(e.branch) === stream)
+
+/**
+ * The fix for P0 `id` the train already holds, whatever its branch is called (a hand repair uses its own name): a ticket
+ * names the P0s its commits close (`claimedP0s`). A second worker would only race it. An unreadable queue throws.
+ */
+export async function p0ClaimingTicket(
+  id: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ readonly stream: string; readonly train: P0TrainPresence } | null> {
+  for (const { state, branch, sha, claimedP0s } of await trainTickets(env))
+    if ((state === 'queued' || state === 'in_flight') && claimedP0s?.includes(id))
+      return { stream: streamKeyOf(branch), train: { kind: 'ticket', state, sha } }
+  return null
 }
 
 /** The repair the orphan sweep dispatched for a failed ticket (deleted once a sweep saw it exit). */

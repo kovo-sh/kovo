@@ -66,6 +66,8 @@ export interface MergeTrainTicket {
   readonly reason?: string | null
   readonly failure?: { readonly status: string; readonly summary?: string | null } | null
   readonly requeues?: readonly RequeueRow[]
+  /** The post-merge P0 ids the head's commits close (merge-train-claimed-p0s.mts); absent on older tickets. */
+  readonly claimedP0s?: readonly string[]
 }
 export declare function queuePath(env?: Record<string, string | undefined>): string
 /** Exclusive `flock` on `lockPath` (released on `release()` / process death); null while another holder has it. */
