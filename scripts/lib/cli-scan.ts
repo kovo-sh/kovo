@@ -3,7 +3,7 @@
  * `scripts/cli.ts` once the process is hardened.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -109,6 +109,7 @@ import {
   sarifReportableFindings,
 } from './cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './cli-repo-mount.ts'
+import { openCliExportFiles } from './cli-export-files.ts'
 import { assertCliObjectPrototypeIntegrity } from './cli-process-hardening.ts'
 import { installCliSignalReport, type CliDiagnosticState } from './cli-signal-report.ts'
 
@@ -669,15 +670,23 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
 
     const detail = storage.runDetail(runId)
     const latestReport = detail.reports[0]
-    if (latestReport) {
-      const md = exportReportMarkdown(storage, runId, latestReport.id)
-      writeFileSync(join(opts.outputDir, md.filename), md.content, { mode: 0o600 })
-    }
+    const files = openCliExportFiles(storage, finalRun, {
+      outputDir: opts.outputDir,
+      sarifPath: opts.sarifPath,
+    })
+    if (latestReport)
+      files.write('markdown', () => {
+        const md = exportReportMarkdown(storage, runId, latestReport.id)
+        return { path: join(opts.outputDir, md.filename), content: md.content }
+      })
+    else files.noReport()
 
-    const sarif = exportReportSarif(storage, runId, latestReport?.id)
-    const sarifOut = opts.sarifPath ?? join(opts.outputDir, sarif.filename)
-    mkdirSync(resolve(sarifOut, '..'), { recursive: true })
-    writeFileSync(sarifOut, sarif.content, { mode: 0o600 })
+    const sarif = files.write('sarif', () => {
+      const { filename, content, log } = exportReportSarif(storage, runId, latestReport?.id)
+      const path = opts.sarifPath ?? join(opts.outputDir, filename)
+      mkdirSync(resolve(path, '..'), { recursive: true })
+      return { path, content, log }
+    })
 
     // Same scope SARIF uses; an empty approval set (never expected) falls back to unscoped so CI fails closed.
     const scopedOrigins = finalRun.candidates
@@ -690,19 +699,21 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     const sarifReportable = sarifReportableFindings(sarif.log)
     // The reviewed advisory tiers, scoped like SARIF, feed `leads.json` and the `summary.json` tier counts.
     const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
-    const leadsDoc = buildReviewedLeadsDocument(
-      runId,
-      loadRunReviewedLeads(storage, runId, inScope),
-    )
     // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
-    const leadsPath = join(opts.outputDir, 'leads.json')
-    // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
-    const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, {
-      zdr: undefined,
-      extraSecrets: [],
-      context: 'leads.json export',
+    const { path: leadsPath, leadsDoc } = files.write('leads', () => {
+      const leadsDoc = buildReviewedLeadsDocument(
+        runId,
+        loadRunReviewedLeads(storage, runId, inScope),
+      )
+      // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
+      const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, {
+        zdr: undefined,
+        extraSecrets: [],
+        context: 'leads.json export',
+      })
+      const content = formatReviewedLeadsJson(leadsDoc, leadsPolicy)
+      return { path: join(opts.outputDir, 'leads.json'), content, leadsDoc }
     })
-    writeFileSync(leadsPath, formatReviewedLeadsJson(leadsDoc, leadsPolicy), { mode: 0o600 })
     const tierSummary = buildCliTierSummary({
       sarifReportable,
       reviewedTierCounts: leadsDoc.tierCounts,
@@ -723,15 +734,16 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       leadsPath,
       spentUsd: cliSummarySpentUsd(finalRun),
       agentWireExchanges: cliAgentWireExchanges(storage, runId),
-      sarifPath: sarifOut,
+      sarifPath: sarif.path,
       diffScopes,
       fixtureSnapshot,
       modelProfiles,
       ...(advisory ? { advisory } : {}),
     }
-    writeFileSync(join(opts.outputDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', {
-      mode: 0o600,
-    })
+    files.write('summary', () => ({
+      path: join(opts.outputDir, 'summary.json'),
+      content: JSON.stringify(summary, null, 2) + '\n',
+    }))
     console.log(JSON.stringify(summary))
     return verdict.exitCode
   } catch (err) {

@@ -126,7 +126,7 @@ test('one close records its four steps, and the API serves each page', async t =
   assert.ok(step.state.kind === 'recorded' && step.state.outcome === 'succeeded')
   assert.ok(
     phase.state.kind === 'recorded' && phase.state.outcome === 'partially_recorded',
-    'the page does not show the review yet, so the phase claims no success',
+    'this close recorded no review, so the phase claims no success',
   )
   for (const page of pages) {
     assert.deepEqual([page.runId, page.parent.name], [s.runId, 'Choose the leads to review'])
