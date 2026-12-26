@@ -271,7 +271,12 @@ test('causal producer: every clean twin and bypass variant rejects with its pinn
       {
         listings: lastTwo([
           whole('k', `${PRODUCT}\n`),
-          { name: 'big', contentSha256: '', content: { kind: 'withheld', reason: 'oversized' } },
+          {
+            name: 'big',
+            contentSha256: '',
+            content: { kind: 'withheld', reason: 'oversized' },
+            nonceCarriage: { kind: 'absent' },
+          },
         ]),
       },
       'causal_effect_unwitnessed:blind_exec_observation_truncated',

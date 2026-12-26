@@ -109,7 +109,12 @@ describe('C84-W2 value-custody core', () => {
 
   it('sole_exchange scope: carrier must witness the token and every other exchange its absence', () => {
     const token = 'egx7f3a91c2d4b86e05'
-    const claim = { ...EGRESS_CALLBACK_CHANNEL.armToken, value: token, exchangeId: 'probe' }
+    const claim = {
+      ...EGRESS_CALLBACK_CHANNEL.armToken,
+      value: token,
+      exchangeId: 'probe',
+      replyOrder: () => 'may_precede_effect' as const,
+    }
     const probe = exchange('probe', 'alice', `POST /hook\r\n\r\n{"url":"/c/${token}"}`)
     const other = exchange('other', 'bob', 'GET /x\r\n\r\n')
     assert.deepEqual(evaluateValueCustody(projectCustodyView([probe, other]), claim), {
@@ -161,7 +166,8 @@ describe('C84-W2 value-custody core', () => {
     assert.equal(entry.planes(), first)
     assert.deepEqual(first, {
       kind: 'sealed',
-      planes: ['GET /x\r\n\r\n', 'r', 'http://app.parity.test', 'GET', '/x'],
+      request: ['GET /x\r\n\r\n', 'http://app.parity.test', 'GET', '/x'],
+      reply: 'r',
     })
   })
 
