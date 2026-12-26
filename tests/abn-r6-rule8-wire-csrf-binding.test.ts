@@ -55,7 +55,13 @@ function jarWith(
   }
   for (const c of cookies)
     jar.cookies.set(`app-a.example.invalid\0/\0${c.name}`, {
-      ...{ key: c.name, origin: HOST, setAt: Date.now(), rotatedFromResponse: false, liveSeeded: false },
+      ...{
+        key: c.name,
+        origin: HOST,
+        setAt: Date.now(),
+        rotatedFromResponse: false,
+        liveSeeded: false,
+      },
       writeCount: 1,
       cookie: custodyCookieOfRecord({
         ...{ name: c.name, value: c.value, domain: 'app-a.example.invalid', path: '/' },

@@ -13,7 +13,10 @@ import { describe, it, type TestContext } from 'node:test'
 import type { HttpMethod } from '../src/domain.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
-import type { ForkHopSession, RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
+import type {
+  ForkHopSession,
+  RuntimeForkDial,
+} from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
@@ -88,7 +91,9 @@ const personaOf = (handle: Handle, origin: string): ResolvedPersona =>
 /** A run over the live copy and a broker whose persona logins are real HTTP logins on the universe they name. */
 async function openRun(t: Pick<TestContext, 'after'>) {
   const [live, fork] = [await serveCopy(t, 'live'), await serveCopy(t, 'fork')]
-  const personas = new Map<string, ResolvedPersona>(HANDLES.map(h => [h, personaOf(h, live.origin)]))
+  const personas = new Map<string, ResolvedPersona>(
+    HANDLES.map(h => [h, personaOf(h, live.origin)]),
+  )
   const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
     mintIsolatedSession: async ({ personaHandle, universe }) => {
@@ -149,19 +154,19 @@ describe('the pre-run vault', () => {
     // An anonymous hop opens the run: the vault holds both personas from here on.
     await r.send(null, '/notes/alice', null)
     const before = await r.send('alice', '/notes/alice', r.dialOf('fork-1'))
-    assert.deepEqual([before.status, before.forkSession], [
-      200,
-      { kind: 's0_immutable_vault', forkId: 'fork-1', personaHandle: 'alice' },
-    ])
+    assert.deepEqual(
+      [before.status, before.forkSession],
+      [200, { kind: 's0_immutable_vault', forkId: 'fork-1', personaHandle: 'alice' }],
+    )
     assert.equal(r.fork.seen.at(-1)?.token, S0_TOKEN.alice)
 
     const relogged = r.relogin('alice')
     for (const forkId of ['fork-2', 'fork-2', 'fork-3']) {
       const res = await r.send('alice', '/notes/alice', r.dialOf(forkId))
-      assert.deepEqual([res.status, res.forkSession], [
-        200,
-        { kind: 'fork_local_login', forkId, personaHandle: 'alice' },
-      ])
+      assert.deepEqual(
+        [res.status, res.forkSession],
+        [200, { kind: 'fork_local_login', forkId, personaHandle: 'alice' }],
+      )
     }
     assert.equal(r.logins(), 2, 'one login per fork')
     assert.ok(!r.fork.seen.some(s => s.token === relogged), 'the live credential reached no fork')
@@ -182,7 +187,10 @@ describe('the pre-run vault', () => {
     const first = await r.send('alice', '/notes/alice', dial, { disableAutoReauth: false })
     assert.deepEqual(first.forkSession, { kind: 'unattested', reason: 'live_credential' })
     const asked = r.logins()
-    r.fork.sessions.set(r.live.sessions.size > 2 ? [...r.live.sessions.keys()].at(-1)! : '', 'alice')
+    r.fork.sessions.set(
+      r.live.sessions.size > 2 ? [...r.live.sessions.keys()].at(-1)! : '',
+      'alice',
+    )
     const second = await r.send('alice', '/notes/alice', dial)
     assert.deepEqual(second.forkSession, { kind: 'unattested', reason: 'live_credential' })
     assert.equal(r.logins(), asked, 'the vault never asks a fork twice')
@@ -296,7 +304,10 @@ describe('sealForkIsolationAttestation', () => {
 
   it('refuses every session the broker could not attest', () => {
     for (const reason of ['live_credential', 'live_jar_cookie', 'caller_credential'] as const)
-      assert.deepEqual(refusalOf(roundOf([vault(), { kind: 'unattested', reason }])), [reason, 'x1'])
+      assert.deepEqual(refusalOf(roundOf([vault(), { kind: 'unattested', reason }])), [
+        reason,
+        'x1',
+      ])
     assert.deepEqual(refusalOf(roundOf([UNREAD_FORK_SESSION])), ['channel_unread', 'x0'])
     assert.deepEqual(refusalOf(roundOf([anonymous])), ['no_persona_session', null])
     assert.deepEqual(refusalOf(roundOf([])), ['no_persona_session', null])

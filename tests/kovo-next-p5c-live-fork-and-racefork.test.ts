@@ -71,7 +71,10 @@ import {
   MEMBER,
   RACE_TWINS,
 } from './helpers/coupon-fork-lab.ts'
-import { activeDialOf, UNREAD_FORK_SESSION } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import {
+  activeDialOf,
+  UNREAD_FORK_SESSION,
+} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 describe('P5C canonical-origin fork dial on the broker', () => {
   const logical = 'http://127.0.0.1:4100'
