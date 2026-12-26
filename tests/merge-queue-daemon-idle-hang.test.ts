@@ -184,6 +184,7 @@ process.stderr.write('x\\n'.repeat(${lines}) + 'verdict\\n')
   const child = spawn(process.execPath, [f.cycleChild, f.pids], {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  t.after(() => child.kill())
   child.stdout.resume()
   let err = ''
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => void (err += chunk))
