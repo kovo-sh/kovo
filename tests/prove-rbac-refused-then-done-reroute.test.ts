@@ -279,6 +279,22 @@ describe('intra_tenant_rbac: a refused DELETE that removed the object anyway (re
       assert.deepEqual(out.receipt?.evidence, ['tc', 'p2', 'd', 'r', 'after', 'sa'])
       assert.ok(counters.includes('coding_prove.rbac.refused_then_done.removal_confirmed'))
     })
+  /** `round(404)` with every read of the two objects made by `kai`, bar the ids in `byOwner`. */
+  const readByKai = (byOwner: readonly string[]): RecordedProveExchange[] =>
+    round(404).map(e =>
+      e.method !== 'GET' || byOwner.includes(e.exchangeId)
+        ? e
+        : rec(e.exchangeId, e.seq, 'kai', 'GET', e.path, e.status, e.responseBody),
+    )
+  test('a peer other than the creator reads both objects: confirms', async () => {
+    const { out } = await settle(readByKai([]), [TARGET, SIBLING])
+    assert.equal(out.confirmed, true, String(out.hint))
+  })
+  test("clean twin: the creator's sibling reads never cover the reader's own open limit (0 FP)", async () => {
+    const { out } = await settle(readByKai(['s1', 's2']), [TARGET, SIBLING])
+    assert.equal(out.confirmed, false, String(out.hint))
+    assert.match(String(out.hint), / refused_then_done=removal_sibling_underread/)
+  })
   test('clean twin: the object is still served after the refusal (0 FP)', async () => {
     const { out } = await settle(round(200), [TARGET, SIBLING])
     assert.equal(out.confirmed, false, String(out.hint))

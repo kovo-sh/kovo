@@ -74,9 +74,9 @@
  *     removes the target removes the older sibling too;
  *  b. one tenant peer read `d`'s own origin + path twice before `d` and saw the target's canary both times (`firstPreRead`,
  *     `secondPreRead`), and its identical read after the refused replay (`readbackId`) is a `404` / `410` without it;
- *  c. the same reader then still reads the sibling, at a path differing from the target's in exactly one segment. The
- *     sibling was served at least as often as the target was asked for, so an object that expires after N views would have
- *     lost the sibling as well;
+ *  c. the same reader then still reads the sibling, at a path differing from the target's in exactly one segment. That
+ *     identical read by that reader was served at least as often as anyone asked for the target, so an object that expires
+ *     after N views, in total or per reader, would have lost the sibling as well;
  *  d. nothing else can have removed the target: between `secondPreRead` and `readbackId` no uncited exchange by anyone
  *     exists (a pending earlier send counts), and since the target's creation nobody sent any other state-changing
  *     request (one could have scheduled the removal);
@@ -1020,11 +1020,14 @@ function removalReadbackError(
   if (!siblingRead) return 'twin_baseline_mismatch'
   const siblingShown = objectShown(v, siblingAfter, e.siblingCanary, sent)
   if (siblingShown) return siblingShown
-  const asked = (at: Fx) => (x: Fx) =>
-    x.isReadOperation && originGap(at, x) === null && pathOf(x) === pathOf(at)
-  const targetViews = g.exchanges.filter(x => asked(second)(x) && !v.before(after, x)).length
+  // Asymmetric on purpose: anyone's read may have used up the target, only this reader's identical ones clear the sibling.
+  const asksTarget = (x: Fx): boolean =>
+    x.isReadOperation && originGap(second, x) === null && pathOf(x) === pathOf(second)
+  const servesSibling = (x: Fx): boolean =>
+    isSubstantiveSuccess(x) && identicalRequest(v, siblingAfter, x)
+  const targetViews = g.exchanges.filter(x => asksTarget(x) && !v.before(after, x)).length
   const siblingViews = g.exchanges.filter(
-    x => asked(siblingAfter)(x) && isSubstantiveSuccess(x) && !v.before(siblingAfter, x),
+    x => servesSibling(x) && !v.before(siblingAfter, x),
   ).length
   if (siblingViews < targetViews) return UNDERREAD
   return removalWindowError(g, v, [d, target, second, after], arms)
