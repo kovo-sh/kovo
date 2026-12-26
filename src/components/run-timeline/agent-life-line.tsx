@@ -1,10 +1,10 @@
 /** A system line of a sub-agent's chat: how it was started, its workspace, and why it stopped. */
 import type { MouseEvent, ReactNode } from 'react'
-import type { AgentLifeStep } from '../../actions/run-timeline.ts'
+import type { AgentLifeStep, ChatStep } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { cn } from '../run/tw.ts'
 import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
-import { deathOf, leadsText, posterText, receiptsText, startText } from './agent-life.ts'
+import { deathOf, leadsText, posterText, receiptsText, RESTARTS, startText } from './agent-life.ts'
 import { atomStatus, stepTimeTexts } from './model.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
@@ -58,15 +58,56 @@ export function AgentLifeLine({
   href: string
   onOpen: () => void
 } & AgentLinks) {
-  const status = atomStatus(row)
   const own = (children: ReactNode) => (
     <PageLink href={href} onOpen={onOpen}>
       {children}
     </PageLink>
   )
   return (
+    <SystemLine kind={detail.kind} {...{ row, now, href, onOpen }}>
+      <Facts detail={detail} death={deathOf(row)} ownPage={own} {...links} />
+    </SystemLine>
+  )
+}
+
+type Restarted = Extract<ChatStep['detail'], { kind: 'context_restarted' }>
+
+/** Where the agent went on in a fresh conversation. */
+export function RestartLine({
+  row,
+  detail: { kind, reason, carriedOver },
+  ...step
+}: { detail: Restarted } & StepLink) {
+  const failure = deathOf(row)
+  return (
+    <SystemLine kind={kind} row={row} {...step}>
+      <p className={TEXT}>{RESTARTS[reason]}</p>
+      {failure !== null && <p className={TEXT}>{failure}</p>}
+      {carriedOver !== null && <Folded title="Carried over" text={carriedOver} />}
+    </SystemLine>
+  )
+}
+
+interface StepLink {
+  readonly row: ChatStep['row']
+  readonly now: number
+  /** The step's own page. */
+  readonly href: string
+  readonly onOpen: () => void
+}
+
+function SystemLine({
+  kind,
+  row,
+  now,
+  href,
+  onOpen,
+  children,
+}: { kind: string; children: ReactNode } & StepLink) {
+  const status = atomStatus(row)
+  return (
     <div
-      data-system={detail.kind}
+      data-system={kind}
       data-failed={status.tone === 'failed' || undefined}
       className={cn(
         'my-2 flex min-w-0 flex-col gap-1 border-l-2 py-0.5 pl-2.5 text-[12px] leading-[18px]',
@@ -80,7 +121,7 @@ export function AgentLifeLine({
         <StatusLabel status={status} />
         <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
       </span>
-      <Facts detail={detail} death={deathOf(row)} ownPage={own} {...links} />
+      {children}
     </div>
   )
 }

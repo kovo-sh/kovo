@@ -240,6 +240,7 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
       ['w2', 'w2 finder: src/users', 'stopped', 'stopped by the Root'],
       ['w3', 'w3 finder: src/teams', 'stopped', 'run stopped'],
       ['w4', 'w4 prover: lead #4 GET /items/:id', 'has failure', '—'],
+      ['end_the_loop', 'End the loop', 'ok', 'run stopped'],
     ],
   )
   const agentKeys = ['confirmed', 'finished', 'id', 'name', 'state', 'stop']

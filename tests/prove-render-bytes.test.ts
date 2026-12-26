@@ -196,6 +196,7 @@ function session() {
     counter: count,
     swarmCounter: count,
     stats: () => ({ turns: 1, toolCalls: 1, spills: 0 }),
+    observeRestart: (_reason, restart) => restart(),
   })
 }
 
@@ -204,7 +205,7 @@ describe('(3) recipe cards reset with the conversation', () => {
     const s = session()
     await s.open()
     const before = s.recipeCards
-    await s.checkpointAndReset()
+    await s.checkpointAndReset('context_overflow')
     const restored = s.recipeCards
     assert.notEqual(restored, before, 'a reset starts a fresh render-card set')
     assert.equal(restored.repeats, before.repeats, 'the run-wide repeat counter survives the reset')

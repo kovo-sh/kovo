@@ -26,6 +26,7 @@ import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
+import type { RestartReason } from '../../observability/loop-timeline.ts'
 import { PLAIN_STEP } from '../../observability/turn0-timeline.ts'
 import { redact } from '../../redact.ts'
 import * as role from './root-session.ts'
@@ -151,6 +152,11 @@ export interface WorkerSessionDeps {
   readonly counter: (name: string, delta?: number) => void
   readonly swarmCounter: role.SwarmCounter
   readonly stats: () => WorkerCheckpointStats
+  /** Runs a restart at once and returns its own promise; the run timeline records it from here. */
+  readonly observeRestart: (
+    reason: RestartReason,
+    restart: () => Promise<string>,
+  ) => Promise<string>
 }
 
 /** One worker's conversation: `messages` is append-only; a checkpoint reset swaps in a NEW array. */
@@ -229,18 +235,24 @@ export class WorkerSession {
     const window = this.d.o.contextWindow
     const estimate = this.lastUsageTokens + Math.ceil(this.pendingBytes / LLM_CHARS_PER_TOKEN)
     if (estimate < window * SWARM_SESSION_BUDGET_BOUNDS.checkpointRatio) return
-    await this.checkpointAndReset()
+    await this.checkpointAndReset('context_overflow')
   }
 
   /**
    * Roll over: archive the closing conversation write-once, write the write-once ledger `checkpoints/r<N>.md`, and open
-   * a fresh session (`<worker>.r<N>`) whose opening header only points at them.
+   * a fresh session (`<worker>.r<N>`) whose opening header only points at them; returns that header.
    */
-  async checkpointAndReset(): Promise<void> {
+  checkpointAndReset(reason: RestartReason): Promise<string> {
+    return this.d.observeRestart(reason, () => this.rollOver())
+  }
+
+  private async rollOver(): Promise<string> {
     const closing = { id: this.conversationId(), messages: this.messages }
     this.resets += 1
     this.d.counter('checkpoint_reset')
-    await this.start(await this.writeLedger(closing))
+    const header = await this.writeLedger(closing)
+    await this.start(header)
+    return header
   }
 
   /** Write-once rollover archives (`wx`: an existing archive fails loudly, never overwritten); returns the header. */

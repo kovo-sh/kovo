@@ -72,6 +72,7 @@ import {
 } from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { deadShellAtRunEnd } from './shell-health.ts'
+import { loopStopReasonOf } from './loop-end-facts.ts'
 import {
   engineHorizonKind,
   RunStopGate,
@@ -155,6 +156,8 @@ interface AgenticContext {
   readonly refusedWrites: RefusedWriteFrontier
   /** Settlement facts the agentic phase measures before its scratch is released (read by the host summary). */
   readonly settlement: { wireIndexFrames: number }
+  /** Tells the run timeline that the loop is over (observes only); the gate's first trip may already have. */
+  readonly loopOver: () => void
   /** The board's durable `shared-facts.jsonl` mirror, bound to the run plane once the Root's scratch exists. */
   readonly factMirror: SharedFactMirror
   /** The board's scrubbed `receipts/<id>.json` + `confirmed-findings.jsonl` writer, bound with the fact mirror. */
@@ -446,8 +449,10 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     try {
       rootExit = await runRootWave(ROOT_ID, brief, workspace, scratchDir)
       rootLive = false
+      ctx.loopOver()
     } catch (err) {
       rootLive = false
+      ctx.loopOver()
       // A Root throw (non-provider, hard / unabsorbable outage) fails the run closed. A soft provider outage first drains
       // the children still proving on healthy profiles while the gate stays open (horizon-bounded: the deadline trips it).
       ctx.failures.push(err)
@@ -561,6 +566,13 @@ async function runCodingSwarmCoordinator(
   const collapse = bindTargetCollapseWatchdog(cfg.target, board, HOST_ID, counter)
   const gate = new RunStopGate(hostRt, cfg)
   const srt: MinimalSwarmRuntime = gate.observe(collapse.observe({ ...observed, llm }))
+  const { end: loopEnd } = srt.loopTimeline
+  const loopOver = () =>
+    loopEnd.began({
+      scrub: text => redact(text, vaultSecrets()),
+      openProofs: () => gate.proofs.now(),
+    })
+  gate.onFirstTrip(loopOver)
   facts.observeBoard(board)
   const authNotes = bindPersonaAuthNotes(srt, board, counter)
   const ledger = createSwarmRunLedger()
@@ -595,6 +607,7 @@ async function runCodingSwarmCoordinator(
   let bodyCompleted = false
   let summaryError: unknown = null
   let agentic: AgenticOutcome | null = null
+  let failure: { readonly error: unknown } | null = null
   try {
     if (llm === null) {
       counter('no_llm_retired')
@@ -612,7 +625,7 @@ async function runCodingSwarmCoordinator(
         receiptCapsules,
         refusedWrites,
       }
-      agentic = await runAgentic({ ...shared, ...live, provesRun, settlement })
+      agentic = await runAgentic({ ...shared, ...live, provesRun, settlement, loopOver })
     }
     counter('contracts.checked')
     try {
@@ -633,6 +646,9 @@ async function runCodingSwarmCoordinator(
       counter(`run_failure.${settlement.kind}`)
       throw new SwarmRunFailedError(failures, settlement, CODING_SWARM_COORDINATOR_ID)
     }
+  } catch (error) {
+    failure = { error }
+    throw error
   } finally {
     cfg.signal?.removeEventListener('abort', upstreamAbort)
     // ONE stop reason on every exit path: the gate's first trip, else how the body ended.
@@ -641,6 +657,13 @@ async function runCodingSwarmCoordinator(
     hostRt.telemetry.recordCounter(`${STOP_REASON_COUNTER_PREFIX}${stopReason}`)
     const disposition = terminalDisposition(agentic?.accepted ?? null, gate.first)
     hostRt.telemetry.recordCounter(`${TERMINAL_DISPOSITION_COUNTER_PREFIX}${disposition}`, 1)
+    loopOver()
+    loopEnd.stopReason({
+      reason: loopStopReasonOf(stopReason),
+      failure,
+      unsettled: () =>
+        board.leads.unsettledRows().map(({ lead: { seq, route } }) => ({ seq, route })),
+    })
     gate.dispose() // teardown, never a trip (no `stop_gate.run_end`)
     // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).
     try {

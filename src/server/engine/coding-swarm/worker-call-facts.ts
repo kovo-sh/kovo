@@ -98,7 +98,7 @@ interface EndedProof {
 }
 
 /** A verdict the host or the kernel reached is a result; a script that never got one failed. */
-function proofEndOf({ stage, boarded }: EndedProof): CallEnd {
+export function proofEndOf({ stage, boarded }: EndedProof): CallEnd {
   const record = proveRunRecordOf('', stage)
   const { disposition, reasonCode, failedStage, errorClass, receiptId } = record
   const code = reasonCode ?? failedStage ?? errorClass ?? 'no_reason_code'

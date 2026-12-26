@@ -1,5 +1,5 @@
-/** How a sub-agent's start and stop read, in its chat and on their own pages. */
-import type { AgentLifeStep, LoopStepPage } from '../../actions/run-timeline.ts'
+/** How an agent's start, stop and restart read, in its chat and on their own pages. */
+import type { AgentLifeStep, ChatStep, LoopStepPage } from '../../actions/run-timeline.ts'
 
 type DetailOf<K extends AgentLifeStep['detail']['kind']> = Extract<
   AgentLifeStep['detail'],
@@ -26,3 +26,11 @@ export const receiptsText = (confirmed: Stopped['confirmed']): string =>
 /** Null unless the agent died: what of. */
 export const deathOf = ({ state }: Pick<LoopStepPage['row'], 'state'>): string | null =>
   state.kind === 'failed' ? state.error.message : null
+
+export const RESTARTS: Record<
+  Extract<ChatStep['detail'], { kind: 'context_restarted' }>['reason'],
+  string
+> = {
+  context_overflow: 'The conversation got too long for the model.',
+  empty_response_retries: 'The model kept replying with nothing.',
+}

@@ -25,6 +25,7 @@ export const UNRECORDED_LOOP: LoopTimeline = {
   startAgent: () => ({ workspace: open => open(), stopped: () => {} }),
   openAgent: () => UNRECORDED_AGENT,
   hostMessage: () => {},
+  end: { began: () => {}, stopReason: () => {}, results: save => void save() },
 }
 
 export function inertScanRuntimePorts(): Pick<

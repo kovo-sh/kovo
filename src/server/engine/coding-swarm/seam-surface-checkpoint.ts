@@ -18,6 +18,7 @@ import {
   type SurfaceOperationRecord,
   type ProofSettlementState,
 } from '../../core/coverage/surface-ledger-types.ts'
+import { wasSent } from './method-sibling-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
@@ -251,6 +252,12 @@ export function writeSurfaceCheckpoint(
     }),
   )
 }
+
+/** The operations nothing was ever sent to, nor proved on. */
+export const untestedIn = ({
+  operations,
+}: Pick<RunSurfaceSnapshot, 'operations'>): readonly SurfaceOperationRecord[] =>
+  operations.filter(operation => !wasSent(operation))
 
 export function readSurfaceCheckpoint(options: FrontierStoreOptions): SurfaceCheckpointRead {
   const row = withStore(options, store => store.get(CHECKPOINT_ITEM_KEY))
