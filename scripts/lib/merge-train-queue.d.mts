@@ -101,7 +101,12 @@ export declare const QUEUE_LOCK_BUSY: string
 /** Upsert one ticket under the queue flock (throws `QUEUE_LOCK_BUSY` when the flock stays busy). */
 export declare function enqueueBranch(
   ticket: { readonly branch: string; readonly sha: string } & Readonly<Record<string, unknown>>,
-  opts?: { readonly file?: string; readonly env?: Record<string, string | undefined> },
+  opts?: {
+    readonly file?: string
+    readonly env?: Record<string, string | undefined>
+    /** The checkout holding the branch and its early-start record (default: the process cwd). */
+    readonly repo?: string
+  },
 ): MergeTrainTicket & {
   /** Did this call admit (or re-arm) the ticket? */
   readonly enqueued: boolean
