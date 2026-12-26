@@ -21,7 +21,8 @@
  *        - an unreadable verdict row (an I/O fault, no verdict) leaves it `unverified`, never ejected;
  *        - a FAIL that stands against the current main refuses it as enqueue does
  *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
- *          on the `--status` dispatch-rejection ledger.
+ *          on the `--status` dispatch-rejection ledger. No dispatcher waits on such a ticket, so it settles under a
+ *          status the orphan repair sweep owns (`refusedStatus`).
  * No timer and no cap: the re-check's own outcome decides; the next landing (or a new unverified head) re-runs it.
  * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
  */
@@ -129,6 +130,12 @@ function runCheck(check: RecheckCheck, head: RecheckHead): PreEnqueueResult {
   }
 }
 
+/** The repairable status of a refused head, as the queued-ticket re-check settles it (merge-train-queued-recheck.mts). */
+const refusedStatus = (failed: PreEnqueueResult) =>
+  !failed.ok && failed.reason === 'conflict'
+    ? MERGE_STATUS.CONFLICT_DEFERRED
+    : MERGE_STATUS.STATIC_COLLISION
+
 /** A failed re-check's flake retry; a retry that threw leaves the FAIL standing, with one line naming why. */
 function retryFlake(
   flake: RecheckFlake,
@@ -171,7 +178,7 @@ export function recheckUnverifiedTickets(o: {
       case 'refused': {
         const settled = markFailed(head.branch, head.sha, {
           file: o.file,
-          status: MERGE_STATUS.FAIL,
+          status: refusedStatus(result),
           reason: outcome.line,
           mainSha: o.mainSha,
           queuedOnly: true,
