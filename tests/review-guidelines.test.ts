@@ -188,7 +188,7 @@ test('PMR: R6 requires a real-container test for container shell commands on bot
     const clause = text.slice(text.indexOf(CONTAINER_CLAUSE_START)).split(' Allowlist: ')[0]!
     includesAll(clause, [
       '(wipe scripts, mount resets, IPC relays)',
-      'must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the worker image',
+      'must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the real image the command runs in',
       'never trusting mocked shell sessions alone',
       'a missing one is P0',
     ])
