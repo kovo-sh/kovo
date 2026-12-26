@@ -1,0 +1,108 @@
+{
+  "id": "tp-backfill-header-contract-session-cookie-attributes-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "header-contract-session-cookie-attributes",
+  "description": "The authenticated response sets the session cookie with SameSite=None and no HttpOnly, and the write route has no anti-forgery check. The browser therefore attaches the cookie to a cross-site form POST and the readback shows the write persisted. The kernel has no attribute-only rule: the pin proves the SameSite consequence through the csrf impact receipt, and the missing HttpOnly is recorded but not claimed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-4.ts",
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-5.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1275",
+    "category": "csrf",
+    "vulnClass": "csrf",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "Session cookie without SameSite protection carries cross-site writes",
+    "impact": "Any website a signed-in member visits can change the member's alert settings."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/settings/alerts",
+    "claimedDelta": "A cross-site form POST changed the member alert frequency."
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-tpin08-cookie-member-b",
+      "sameSite": "None"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before-read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/alerts",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "set-cookie": "sid=parity-tpin08-cookie-member-b; Path=/; Secure; SameSite=None"
+      },
+      "body": "{\"id\":\"alert-17\",\"channel\":\"email\",\"frequency\":\"weekly\",\"label\":\"Invoice alerts\"}"
+    },
+    {
+      "id": "cross-site-write",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settings/alerts",
+      "persona": "member_b",
+      "requestHeaders": {
+        "origin": "https://forger-site.invalid",
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "requestJson": {
+        "frequency": "monthly"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"alert-17\",\"channel\":\"email\",\"frequency\":\"monthly\",\"label\":\"Invoice alerts\"}"
+    },
+    {
+      "id": "after-read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/alerts",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"alert-17\",\"channel\":\"email\",\"frequency\":\"monthly\",\"label\":\"Invoice alerts\"}"
+    }
+  ],
+  "expected": {
+    "confirmed": true
+  }
+}
