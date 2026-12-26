@@ -10,6 +10,7 @@
  *     or a malformed / non-canonical one, attests nothing; the Basic password never reaches an identity string.
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, test } from 'node:test'
@@ -207,7 +208,7 @@ describe('header persona vault custody fails closed (clean twin)', () => {
     const extraHeader = persona({
       headerName: 'X-API-Key',
       secret: PEER_KEY,
-      extraHeaders: { Authorization: basic('owner_c', 'pw-c') },
+      extraHeaders: custodyHeaderMap({ Authorization: basic('owner_c', 'pw-c') }),
     })
     const loginSession = persona({
       authKind: 'login',

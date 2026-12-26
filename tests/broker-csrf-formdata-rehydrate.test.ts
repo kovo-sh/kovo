@@ -17,7 +17,10 @@ import {
 } from '../src/server/boundary/transport/broker-jar-csrf.ts'
 import { brokerCsrfSecretLabel } from '../src/server/boundary/transport/broker-csrf-attestation.ts'
 import { encodeMultipartParts } from '../src/server/boundary/transport/broker-helpers.ts'
-import type { BrokerMultipartPart } from '../src/server/boundary/transport/broker-types.ts'
+import {
+  type BrokerMultipartPart,
+  stageOutboundHeaders,
+} from '../src/server/boundary/transport/broker-types.ts'
 import { decodeMultipartEnvelope } from '../src/server/protocol/operation-ir.ts'
 
 const ORIGIN = 'https://app-a.test'
@@ -64,7 +67,7 @@ function hopOf(init: HopInit): CsrfCarrierHop {
   return {
     ...{ jar: init.jar, url: new URL(`${ORIGIN}/notes`), method: init.method ?? 'POST' },
     ...{ bind: init.bind, crossOrigin: init.crossOrigin ?? false, callerHeaders: { ...headers } },
-    outboundHeaders: { 'content-type': init.contentType, ...headers },
+    outboundHeaders: stageOutboundHeaders({ 'content-type': init.contentType, ...headers }),
     ...{ vaultHeaderNames: [], vaultCookies: new Map(), outgoingCookies: new Map() },
     ...{ body: init.body, multipartParts: init.parts },
   }

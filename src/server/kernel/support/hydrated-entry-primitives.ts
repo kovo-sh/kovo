@@ -7,6 +7,7 @@
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import type { SessionCustodyCarrier } from '../../core/ports/session-custody-port.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -17,6 +18,12 @@ import {
   strictlyBeforeByHostOrder,
   type ClockArm,
 } from './host-order.ts'
+import {
+  ablationCustodyOf,
+  creditsClean,
+  type CustodyArm,
+  type CustodyOf,
+} from './session-custody.ts'
 import { evaluateOriginParity } from './v8-family-evidence.ts'
 
 type HEntry = HydratableEntry
@@ -101,10 +108,31 @@ export const refIn = (v: EvidenceView | null, id: string): AttestedExchangeRef |
 }
 export const DYNAMIC_SEG_RE =
   /^(?:\d+|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,}|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,}|[a-z]+[_-][\w-]*\d[\w-]*|:id|<scrubbed>)$/i
-export type GuardChronoEntry = HEntry & {
-  origin?: string
-  cleanSession?: boolean
-  replayAttempt?: string
+export type GuardChronoEntry = HEntry &
+  SessionCustodyCarrier & {
+    origin?: string
+    replayAttempt?: string
+  }
+/**
+ * L9-05 K1: clean credit of ablation `ab` for terminal `t`: its own single-arm credit AND the pair's custody, so a stamp
+ * only ever removes credit (an `attested_clean` pair whose ablation lacks the legacy flag earns nothing).
+ */
+export function creditsCleanAblation(ab: CustodyArm, t: CustodyArm, custodyOf: CustodyOf): boolean {
+  if (!creditsClean(ab, custodyOf)) return false
+  const paired = ablationCustodyOf(ab, t, custodyOf)
+  switch (paired) {
+    case 'attested_clean':
+    case 'legacy_clean':
+      return true
+    case 'poisoned':
+    case 'unattested':
+      return false
+    default:
+      return assertNeverCustody(paired)
+  }
+}
+function assertNeverCustody(value: never): never {
+  throw new TypeError(`unknown ablation custody ${String(value)}`)
 }
 export const finiteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const ORDER_STEP = Object.freeze({

@@ -12,6 +12,7 @@ import {
 } from '../src/server/kernel/receipts/composite-clean-replay.ts'
 import type { CleanReplayScope } from '../src/server/kernel/receipts/composite-clean-replay.ts'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ROUTE = '/api/v1/projects/7/members'
 
@@ -49,6 +50,7 @@ const scope = (arms: Arm[], over: Partial<CleanReplayScope> = {}): CleanReplaySc
     isCross: true,
     isPrivEsc: false,
     opt: {},
+    custodyOf: LEGACY_UNSTAMPED,
     execItems: items,
     exOf: id => items.find(i => i.id === id)?.e,
     ...over,

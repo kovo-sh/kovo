@@ -19,6 +19,8 @@ import {
   summarizeCtrlRejectReasons,
 } from '../../composite-terminal.ts'
 import { addressesClaimObject } from './composite-terminal-2.ts'
+import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
+import { creditsClean } from '../support/session-custody.ts'
 import { foldStatus, outcomeIsAblationDenial, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
@@ -231,7 +233,9 @@ export function verifyReplayMode(c: ReceiptCtx): ReplayGate {
     modeBAnchor =
       termProbes[0] ?? c.exOf(c.ti.terminalExchangeId ?? c.termHop.exchangeIds[0] ?? ''),
     modeBAfter = hostSpanFollows(c)
-  if (!isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred, modeBAfter))
+  if (
+    !isBoundModeAReplay(failEx, [modeBAnchor, ...termProbes], c.sameCred, modeBAfter, c.custodyOf)
+  )
     return no('modeAFailureExchangeId: not a bound clean Mode-A replay.')
   if (st !== 409 && st !== 410)
     return no(`Mode B rejected: Mode-A returned HTTP ${st ?? 'null'} (requires RFC 9110 409/410).`)
@@ -605,7 +609,12 @@ export function selectTerminalControl(
       (c.termEx && !ablSet.has(ctrl.exchangeId) && !follows(c.termEx, ctrl)) ||
       c.nonTermSet.has(ctrl.exchangeId) ||
       (!isCtrlArm(ctrl) &&
-        !(st.termAblationIds.has(ctrl.exchangeId) && ctrl.cleanSession === true)) ||
+        !(
+          st.termAblationIds.has(ctrl.exchangeId) &&
+          (c.termEx
+            ? creditsCleanAblation(ctrl, c.termEx, c.custodyOf)
+            : creditsClean(ctrl, c.custodyOf))
+        )) ||
       Boolean(
         ctrl.origin?.trim() &&
         (!normOrigin(ctrl.origin) ||
@@ -707,6 +716,7 @@ export function selectTerminalControl(
           sameCredIdentity,
           probeTenantOf,
           isLoginCap,
+          custodyOf: c.custodyOf,
         },
       )
   const straddled = terminalCtrl ? [] : straddleRejectReasons(ctrlCandidates.map(c.exOf), straddles)

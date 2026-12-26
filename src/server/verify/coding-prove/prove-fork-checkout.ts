@@ -17,7 +17,12 @@ import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { FreshForkUniverse, ProveForkRefusal, ProveForkUniverse } from './prove-host-ports.ts'
+import type {
+  ForkCheckoutPurpose,
+  FreshForkUniverse,
+  ProveForkRefusal,
+  ProveForkUniverse,
+} from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 
@@ -283,6 +288,7 @@ async function refuseLiveDial(fork: FreshForkUniverse): Promise<never> {
 async function attemptCheckout(
   core: ForkCheckoutCore,
   signal: AbortSignal,
+  purpose: ForkCheckoutPurpose,
 ): Promise<CheckoutAttempt> {
   const universe = core.forkUniverse
   try {
@@ -290,7 +296,7 @@ async function attemptCheckout(
       const failure = { kind: 'no_universe', universe: universe.reason } as const
       return settledAs(await refusedCheckout(universe, failure, signal))
     }
-    const outcome = await universe.port.fork(signal)
+    const outcome = await universe.port.fork(signal, purpose)
     if (outcome.kind !== 'forked') {
       const { reason: refusal } = outcome
       if (refusal === 'attach_databaseless_settled')
@@ -322,13 +328,14 @@ async function attemptCheckout(
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,
-  state: Pick<RoundState, 'signal' | 'clock'>,
+  state: Pick<RoundState, 'signal' | 'clock' | 'explore'>,
 ): Promise<ForkCheckout> {
   const signal = effectiveRoundSignal(state.signal)
+  const purpose = state.explore ? 'explore' : 'prove'
   return heldForForkWait(core, state, async () => {
-    const first = await attemptCheckout(core, signal)
+    const first = await attemptCheckout(core, signal, purpose)
     if (first.kind === 'settled') return first.checkout
     core.onCounter?.(`${FORK_COUNTER}.checkout_retried`)
-    return (await attemptCheckout(core, signal)).checkout
+    return (await attemptCheckout(core, signal, purpose)).checkout
   })
 }

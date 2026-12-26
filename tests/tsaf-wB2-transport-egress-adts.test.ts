@@ -100,7 +100,7 @@ describe('WireHeaderValue minter', () => {
 })
 
 test('a profile gap fill never doubles a header the caller sent in another case', () => {
-  const profile = { headers: { Accept: 'text/html', 'X-Gap': '1' } }
+  const profile = { headers: new Map(Object.entries({ Accept: 'text/html', 'X-Gap': '1' })) }
   const head = canonicalizeUniqueHeaders({ ACCEPT: 'application/json' }, 'test headers')
   fillHeaderProfileGaps(head, profile)
   assert.deepEqual({ ...head }, { accept: 'application/json', 'x-gap': '1' })

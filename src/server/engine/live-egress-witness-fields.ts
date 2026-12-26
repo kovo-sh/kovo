@@ -9,7 +9,8 @@ import { hostWireAuthCustodyOf } from '../boundary/transport/wire-auth-atoms.ts'
 import { detectSessionExpiry } from '../boundary/auth/session-liveness.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { HostExchangeFact, HostExchangeFactInput } from '../host-fact-log.ts'
-import { personaHopWireProvenance } from '../core/ports/kernel-host-ports.ts'
+import { hopJarLineageOf } from '../boundary/transport/broker-response-custody.ts'
+import { NO_CSRF_BOUND, personaHopWireProvenance } from '../core/ports/kernel-host-ports.ts'
 import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
@@ -43,15 +44,23 @@ export function factActorWitnessOf(
   | 'wireAuthCustody'
   | 'csrfWireBinding'
   | 'armIdentity'
+  | 'jarLineage'
+  | 'wireFraming'
 > {
   const provenance = usePersona ? (res.wireCredentialProvenance ?? null) : null
   const stamped = personaHopWireProvenance(usePersona, res.wireCredentialProvenance)
+  const jarLineage = hopJarLineageOf(res)
   return {
     ...(res.wireAuth ? { wireAuthCustody: hostWireAuthCustodyOf(res.wireAuth, provenance) } : {}),
     // COUNCIL-ARM-IDENTITY W1 (E1): the broker's egress arm identity rides every hop it projected.
     ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
-    // ABN R6: the binder's pre-redaction CSRF wire binding rides every hop it bound (persona or anonymous jar).
-    ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
+    // ABN R6: the binder's pre-redaction CSRF wire binding rides every projected hop (`null`: it bound nothing).
+    ...(res.csrfWireBinding === undefined
+      ? {}
+      : { csrfWireBinding: res.csrfWireBinding ?? NO_CSRF_BOUND }),
+    // L9-05 K1: the hop's session-jar lineage (a cut `Set-Cookie` reads `header_truncated`) and framing lines.
+    ...(jarLineage ? { jarLineage } : {}),
+    ...(res.wireFraming ? { wireFraming: res.wireFraming } : {}),
     actor: actorPersona,
     actorTenant: pRec?.tenantRef ?? null,
     actorPrivilege: pRec?.privilege ?? null,

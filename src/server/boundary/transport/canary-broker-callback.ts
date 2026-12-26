@@ -27,12 +27,12 @@ export type InboundCallbackHeaders = NonNullable<HeaderBag> & {
 }
 
 export function normalizeIncomingHeaders(headers: IncomingHttpHeaders): InboundCallbackHeaders {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers)) {
     if (v === undefined) continue
-    out[k.toLowerCase()] = joinedHeaderValue(v)
+    out.set(k.toLowerCase(), joinedHeaderValue(v))
   }
-  return redactHeaders(out) as InboundCallbackHeaders
+  return redactHeaders(Object.fromEntries(out)) as InboundCallbackHeaders
 }
 
 export function extractTokenFromRequest(url: URL, hostHeader: string | undefined): string | null {

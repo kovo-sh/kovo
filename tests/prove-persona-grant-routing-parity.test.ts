@@ -9,6 +9,7 @@
  * - pmr-3071e4896d40: a header-auth persona's primary credential under a non-keyword name must never ride the
  *   anonymous control, whichever projection bound the persona.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -38,7 +39,7 @@ const admin: ResolvedPersona = {
   // Short and non-keyword-named: neither a redaction needle nor a credential-name match.
   secret: 'c7',
   canaryMarkers: [],
-  extraHeaders: { [ROUTING]: 'default' },
+  extraHeaders: custodyHeaderMap({ [ROUTING]: 'default' }),
 }
 const grantPersonas = new Map([['admin', admin]])
 

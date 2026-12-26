@@ -335,7 +335,7 @@ async function checkout(...answers: Answer[]) {
       targetOrigin: 'http://127.0.0.1:4201',
       onCounter: name => void counters.push(name),
     },
-    { signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
+    { explore: false, signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
   )
   const out = await checkedOut.catch((err: unknown) => {
     if (err instanceof ContractViolationError) return { kind: 'breached', id: err.violation.id }

@@ -10,6 +10,7 @@
  *   downgrades to `unattested` (`peer_placeholder_unfilled`), the recorded peer denial is never cited, and the
  *   literal carrier never attests issuance (0 FP).
  */
+import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { SessionJar, StoredCsrfToken } from '../src/server/boundary/transport/broker-jar.ts'
@@ -66,7 +67,7 @@ function hopOf(
   return {
     ...{ jar, url: new URL(`${ORIGIN}/notes`), method: 'POST', bind: true, crossOrigin: false },
     callerHeaders: { ...headers },
-    outboundHeaders: { 'content-type': contentType, ...headers },
+    outboundHeaders: stageOutboundHeaders({ 'content-type': contentType, ...headers }),
     ...{ vaultHeaderNames: [], vaultCookies: new Map(), outgoingCookies: new Map() },
     ...{ body, multipartParts: undefined },
   }

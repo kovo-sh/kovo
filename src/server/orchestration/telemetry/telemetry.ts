@@ -168,17 +168,18 @@ export type TelemetryEventName = 'kovo_telemetry_opted_in' | 'kovo_onboarding_mi
 export function sanitizeTelemetryProperties(event: string, props: Record<string, unknown>): Record<string, unknown> | null {
   const schema = Object.hasOwn(EVENT_SCHEMAS, event) ? EVENT_SCHEMAS[event]! : null
   if (!schema) return null
-  const out: Record<string, unknown> = {}
+  const out = new Map<string, unknown>()
   for (const [key, guard] of Object.entries(schema)) {
     const value = guard(Object.hasOwn(props, key) ? props[key] : undefined)
-    if (value !== undefined) out[key] = value
+    if (value !== undefined) out.set(key, value)
   }
-  if ('model_id' in out || 'model_provider_class' in out) out.model_id = normalizeModelId(out.model_provider_class, out.model_id)
-  if (event === 'kovo_onboarding_milestone' && !out.milestone) return null
-  for (const [key, value] of Object.entries(out)) {
-    if (typeof value === 'string' && key !== 'model_id' && looksSensitive(value)) delete out[key]
+  if (out.has('model_id') || out.has('model_provider_class'))
+    out.set('model_id', normalizeModelId(out.get('model_provider_class'), out.get('model_id')))
+  if (event === 'kovo_onboarding_milestone' && !out.get('milestone')) return null
+  for (const [key, value] of out) {
+    if (typeof value === 'string' && key !== 'model_id' && looksSensitive(value)) out.delete(key)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 function normalizeModelId(providerClass: unknown, modelId: unknown): string {

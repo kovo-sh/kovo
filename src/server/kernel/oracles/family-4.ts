@@ -10,6 +10,8 @@ import {
 import { isHttpAuthDenied as isDenied, isHttpDeniedOrNotFound } from '../fact-graph/index.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sameEntryOperation } from '../support/observed-operation.ts'
+import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
+import type { CustodyOf } from '../support/session-custody.ts'
 import {
   dischargeCreationExchange,
   entityRefs,
@@ -331,10 +333,12 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
 
 const isCleanDeniedControl = <T extends GuardChronoEntry>(
   c: T,
+  toEx: T,
   all: Iterable<T>,
+  custodyOf: CustodyOf,
   eid?: string,
 ): boolean =>
-  c.cleanSession === true &&
+  creditsCleanAblation(c, toEx, custodyOf) &&
   (c.step.arm === 'control' || c.replayAttempt === 'ablation_control') &&
   isHttpDeniedOrNotFound(c.step.status) &&
   !isPreCreationNonexistenceControl(
@@ -370,6 +374,8 @@ export interface AblationSelectionHelpers<T> {
   sameCredIdentity: (a: T, b: T) => boolean
   isLoginCap: (cap: string) => boolean
   canonicalNonAuthQuery: (p: string | null | undefined) => string
+  /** L9-05 K1: verified session custody of an exchange. */
+  custodyOf: CustodyOf
 }
 function selectAblationControls<T extends GuardChronoEntry>(
   all: readonly T[],
@@ -388,7 +394,7 @@ function selectAblationControls<T extends GuardChronoEntry>(
     before = hostBefore([...all, mutEx])
   return all
     .filter(c => {
-      if (!pred(c) || !isCleanDeniedControl(c, all, eid)) return false
+      if (!pred(c) || !isCleanDeniedControl(c, toEx, all, h.custodyOf, eid)) return false
       if (
         !(
           c.step.method.toUpperCase() === toEx.step.method.toUpperCase() &&

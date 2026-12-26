@@ -141,7 +141,7 @@ function persistSurfaceDelta(
   input: SurfacePersistInput, delta: SurfaceDelta, provenance: SurfaceDeltaProvenance,
 ): Phase0SurfacePersisted['spi'] {
   const endpointIds = new Map<string, string>()
-  const endpointsByOrigin: Record<string, number> = {}
+  const endpointsByOrigin = new Map<string, number>()
   for (const ep of delta.endpoints) {
     const template = surfaceRouteTemplate(ep.routeTemplate, 'template')
     const id = provenance === 'repo_declared_spec'
@@ -150,7 +150,7 @@ function persistSurfaceDelta(
     const key = `${ep.origin} ${ep.method.toUpperCase()} ${template}`
     if (!id || endpointIds.has(key)) continue
     endpointIds.set(key, id)
-    endpointsByOrigin[ep.origin] = (endpointsByOrigin[ep.origin] ?? 0) + 1
+    endpointsByOrigin.set(ep.origin, (endpointsByOrigin.get(ep.origin) ?? 0) + 1)
   }
   let params = 0
   for (const p of delta.params) {
@@ -158,7 +158,7 @@ function persistSurfaceDelta(
     const param = endpointId ? { runId: input.runId, endpointId, name: p.name, location: p.location, source: p.source } : null
     if (param && upsertSurfaceParam(input.storage, param)) params += 1
   }
-  return { endpoints: endpointIds.size, params, endpointsByOrigin }
+  return { endpoints: endpointIds.size, params, endpointsByOrigin: Object.fromEntries(endpointsByOrigin) }
 }
 
 /** Persist the declared-spec delta of a runtime-served OpenAPI / Swagger document (`runtime-spec-discovery.ts`). */

@@ -3,6 +3,7 @@
  * carries a host wall-clock window, so sealing the log never leaves it unplaced (an unplaced fact rejects every later
  * verdict of the run as `host_clock_unplaced`) and the hop-start `timestampMs` stamp rate-limit custody reads.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
@@ -19,9 +20,9 @@ const visit = (pathAndQuery: string, durationMs: number): BrokerExchangeResult =
     pathAndQuery,
     personaHandle: null,
     status: 200,
-    reqHeaders: { accept: 'text/html' },
+    reqHeaders: brokerHeaderFields({ accept: 'text/html' }),
     reqBody: null,
-    respHeaders: { 'content-type': 'text/html' },
+    respHeaders: brokerHeaderFields({ 'content-type': 'text/html' }),
     body: '<html></html>',
     durationMs,
   }

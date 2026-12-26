@@ -23,6 +23,7 @@ import {
 import type { PersonaLoginConfig, PersonaPlantedRow, PersonaPrivilege } from '../../../domain.ts'
 import { normalizePersonaExtraHeaders } from '../../boundary/custody/persona-extra-headers.ts'
 import { parsePersonaPlantedRows } from '../../boundary/custody/persona-planted-rows.ts'
+import type { CustodyHeaderMap } from '../../boundary/custody/vault-bundle.ts'
 import { captureRefNames } from '../../boundary/custody/vault-login-headers.ts'
 
 export type PersonaBundleErrorCode =
@@ -68,7 +69,7 @@ interface PersonaBundleEntryBase {
    */
   plantedRows: PersonaPlantedRow[]
   /** Extra request headers; `login` personas may carry `$ref(capture:<name>)` slots resolved post-login. */
-  extraHeaders: Record<string, string>
+  extraHeaders: CustodyHeaderMap
 }
 
 export interface StaticPersonaBundleEntry extends PersonaBundleEntryBase {
@@ -217,7 +218,7 @@ function parseEntry(filePath: string, index: number, raw: unknown): PersonaBundl
     )
   }
   const headerName = entry.authKind === 'login' ? null : (entry.headerName ?? null)
-  let extraHeaders: Record<string, string>
+  let extraHeaders: CustodyHeaderMap
   try {
     extraHeaders = normalizePersonaExtraHeaders(entry.extraHeaders, {
       authKind: entry.authKind,

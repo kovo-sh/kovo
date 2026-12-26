@@ -23,6 +23,7 @@ import {
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
+import { projectWireFraming } from './broker-wire-framing.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
@@ -33,6 +34,7 @@ import { parseSetCookieHeaderEntries } from './broker-jar.ts'
 import {
   type BrokerExchangeResult,
   type BrokerHttpRequest,
+  brokerHeaderFields,
   collectExchangeSecretMatches,
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
@@ -220,12 +222,13 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       rawResponseHeaders: response.headers,
       rawBody,
     })
+    const hopInput = this.hopWireAuthInput(s, req, grant, effectiveSecrets)
     // COUNCIL-ARM-IDENTITY W1 (E1): the pre-redaction wire-auth atoms + the arm identity minted from them.
     const { wireAuth, armIdentity } = projectHopWireAuth(
       this.wireAuthCustody,
       store,
       runKey,
-      this.hopWireAuthInput(s, req, grant, effectiveSecrets),
+      hopInput,
       hops.redirectHopArmIdentities,
     )
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
@@ -265,8 +268,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: personaHandle ?? null,
       status: response.status,
       mediaType: obs.mediaType,
-      reqHeaders: { ...reqPlane.headers },
-      respHeaders: redactHeaders(rawResponseHeaders, effectiveSecrets),
+      reqHeaders: brokerHeaderFields(reqPlane.headers),
+      respHeaders: brokerHeaderFields(redactHeaders(rawResponseHeaders, effectiveSecrets)),
       ...brokerTrailerProjection(response.trailers, effectiveSecrets),
       setCookies: parseSetCookies(response.headers),
       bodyPreview: safeBody.slice(0, bodyPreviewLimit),
@@ -299,6 +302,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
       jarLineage: this.mintExchangeJarLineage(s, runKey),
+      wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),
       ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
       ...(response.setCookieLineTruncated === true
         ? { responseSetCookieHeaderTruncated: true }

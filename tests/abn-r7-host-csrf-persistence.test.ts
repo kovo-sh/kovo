@@ -82,21 +82,25 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
     assert.deepEqual(factLog.getExchange('hop-1')?.csrfWireBinding, CSRF)
   })
 
-  test('a hop the binder never bound records no binding (absent, never fabricated)', async () => {
-    const factLog = new HostFactLog()
-    await sendBrokerProveHop({
-      factLog,
-      exchangeIdOf: () => 'hop-2',
-      scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
-      brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
-      execute: async () =>
-        ({ ...EXCHANGE, csrfWireBinding: null }) as unknown as BrokerExchangeResult,
-      grant: { personas: [], secrets: [] },
-      actorTenant: null,
-      onRecordedUnadmitted: () => undefined,
-      onWireBodyRecorded: () => undefined,
-    } as unknown as Parameters<typeof sendBrokerProveHop>[0])
-    assert.equal(factLog.getExchange('hop-2')?.csrfWireBinding, undefined)
+  test('an unbound hop records the explicit empty binding; an unprojected hop records none', async () => {
+    for (const [reported, recorded] of [
+      [{ csrfWireBinding: null }, { headerName: null, mirroredCookie: null, bodyFields: [] }],
+      [{}, undefined],
+    ] as const) {
+      const factLog = new HostFactLog()
+      await sendBrokerProveHop({
+        factLog,
+        exchangeIdOf: () => 'hop-2',
+        scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
+        brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
+        execute: async () => ({ ...EXCHANGE, ...reported }) as unknown as BrokerExchangeResult,
+        grant: { personas: [], secrets: [] },
+        actorTenant: null,
+        onRecordedUnadmitted: () => undefined,
+        onWireBodyRecorded: () => undefined,
+      } as unknown as Parameters<typeof sendBrokerProveHop>[0])
+      assert.deepEqual(factLog.getExchange('hop-2')?.csrfWireBinding, recorded)
+    }
   })
 })
 

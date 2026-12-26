@@ -341,7 +341,7 @@ export async function exploreOnFork<T>(
   body: (forkOrigin: string) => Promise<T>,
 ): Promise<T> {
   const checkout = source
-    .fork(new AbortController().signal)
+    .fork(new AbortController().signal, 'explore')
     .then((out): ForkCheckout =>
       out.kind === 'forked'
         ? { ...out, s0Epoch: null }

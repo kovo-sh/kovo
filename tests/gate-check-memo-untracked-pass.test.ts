@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -130,9 +131,19 @@ test('25 fresh trees (> 600 entries) inside the window are all retained', () => 
   const env = { KOVO_GATE_MEMO_DIR: join(root, 'fresh') }
   const now = Date.now()
   const trees = Array.from({ length: 25 }, (_, i) => sha1(`tree-${i}`))
-  for (const tree of trees)
+  // Every install prunes over the whole directory (quadratic here), so each tree is installed into its own directory,
+  // moved into the shared one, and the last install there prunes over all 650 entries at once.
+  mkdirSync(env.KOVO_GATE_MEMO_DIR)
+  const [last, ...rest] = trees
+  for (const tree of rest) {
+    const own = { KOVO_GATE_MEMO_DIR: join(root, `fresh-${tree}`) }
     for (let c = 0; c < CHECKS_PER_TREE; c++)
-      assert.equal(installMemoEntry(entryLine(tree, c, now), env, now), null)
+      assert.equal(installMemoEntry(entryLine(tree, c, now), own, now), null)
+    for (const f of memoFiles(own.KOVO_GATE_MEMO_DIR))
+      renameSync(join(own.KOVO_GATE_MEMO_DIR, f), join(env.KOVO_GATE_MEMO_DIR, f))
+  }
+  for (let c = 0; c < CHECKS_PER_TREE; c++)
+    assert.equal(installMemoEntry(entryLine(last!, c, now), env, now), null)
   assert.equal(memoFiles(env.KOVO_GATE_MEMO_DIR).length, trees.length * CHECKS_PER_TREE)
   for (const tree of trees) assert.equal(memoEntriesForTree(tree, env, now).length, CHECKS_PER_TREE)
 })

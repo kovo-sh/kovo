@@ -10,6 +10,7 @@ import {
   verifyStateTransitionWitness,
   type StateTransitionWitnessParams,
 } from '../src/server/kernel/invariants/state-witness.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 type E = HostTranscriptEntry
 const ORIGIN = 'https://api.example.test'
@@ -63,6 +64,7 @@ const params = (entries: E[]): StateTransitionWitnessParams => ({
   fromHop: { hopId: 'h1', exchangeIds: ['mut'] },
   toHop: { hopId: 'h2', exchangeIds: ['use'] },
   termHopId: 'h2',
+  custodyOf: LEGACY_UNSTAMPED,
   entriesById: new Map(entries.map(e => [e.exchangeId, e])),
   dagDerivedCaps: new Set(),
   actorOf: e => e.actorPersona ?? e.step.actor.handle ?? null,

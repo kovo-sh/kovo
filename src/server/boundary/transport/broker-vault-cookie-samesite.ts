@@ -52,9 +52,9 @@ export function attestVaultCookieSameSite(params: {
         : null
     byKey.set(key, byKey.has(key) && byKey.get(key) !== attested ? null : attested)
   }
-  const out: Record<string, IssuedSameSite> = {}
-  for (const [key, attested] of byKey) if (attested !== null) out[key] = attested
-  return Object.keys(out).length > 0 ? Object.freeze(out) : null
+  const out = new Map<string, IssuedSameSite>()
+  for (const [key, attested] of byKey) if (attested !== null) out.set(key, attested)
+  return out.size > 0 ? Object.freeze(Object.fromEntries(out)) : null
 }
 
 /**

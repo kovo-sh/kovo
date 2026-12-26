@@ -19,6 +19,7 @@ import {
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
   maxRedirects,
+  stageOutboundHeaders,
 } from './broker-types.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import {
@@ -272,7 +273,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.checkH1Hop(s, req, grant)
       },
       'credential-injection': () => {
-        const outboundHeaders = (s.outboundHeaders = { ...s.activeHeaders })
+        const outboundHeaders = (s.outboundHeaders = stageOutboundHeaders(s.activeHeaders))
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
           personaHeaders: s.personaHeaders,

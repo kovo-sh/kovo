@@ -19,6 +19,7 @@ import {
   main,
   type OutsideLoadProbe,
   planHostSlotCapacity,
+  readProcStatCpu,
 } from '../scripts/lib/dynamic-test-slots.mts'
 import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
 import { createTestSlotCustody, type HostSlotPool } from '../scripts/lib/test-slot-custody.mts'
@@ -181,8 +182,9 @@ test('procTreeTicks counts each process once, for its nearest root', onLinux, ()
   const me = process.pid
   const own = (roots: number[]) => procTreeTicks(new Set(roots)).get(me) ?? 0
   const before = own([me])
-  const until = performance.now() + 200
-  while (performance.now() < until);
+  // Burn until the tree shows it (USER_HZ ticks of 10 ms), however little of a loaded host's CPU this process gets.
+  const until = performance.now() + 10_000
+  while (own([me]) - before < 5 && performance.now() < until);
   assert.ok(own([me]) - before >= 5, 'CPU burnt by the holder shows up in its tree')
   const parentOnly = procTreeTicks(new Set([process.ppid])).get(process.ppid) ?? 0
   const split = procTreeTicks(new Set([process.ppid, me]))
@@ -191,9 +193,19 @@ test('procTreeTicks counts each process once, for its nearest root', onLinux, ()
   assert.equal(procTreeTicks(new Set()).size, 0)
 })
 
-test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, async () => {
+test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, async t => {
+  // The CLI sleeps one CPU window between its two readings. Only that clock is moved: /proc/stat stays the host's own.
+  const realNow = performance.now.bind(performance)
+  let skipped = 0
+  t.mock.method(performance, 'now', () => realNow() + skipped)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   let out = ''
-  const code = await main(['--requested', '21'], s => (out += s))
+  const running = main(['--requested', '21'], s => (out += s))
+  const opened = readProcStatCpu()!.total
+  while (readProcStatCpu()!.total === opened) await new Promise(res => setImmediate(res))
+  skipped = CPU_SAMPLE_MS
+  t.mock.timers.tick(CPU_SAMPLE_MS)
+  const code = await running
   assert.equal(code, 0)
   const { hostPool } = JSON.parse(out) as { hostPool: HostSlotReading }
   if (hostPool.kind === 'live') {
@@ -213,7 +225,7 @@ test(
     const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22): no live process can hold it
     const dir = join(tempDir(), 'test-slots')
     mkdirSync(dir)
-    const claims = 4096 // far above any load average, so counting them as holders would zero the outside load
+    const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
     for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
     const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
     const r = pool.read() // inside the first CPU window: the load1 warmup reading

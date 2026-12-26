@@ -13,6 +13,7 @@
  *     credential rotation drops the declaration.
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -224,7 +225,10 @@ describe('cookie persona vault custody fails closed (clean twin)', () => {
     // An extra `Cookie` header is shadowed by the primary credential frame: only the primary jar is on the wire.
     assert.deepEqual(
       personaCustodyIdentifiers(
-        persona({ secret: PEER_COOKIE, extraHeaders: { Cookie: subCookie('u2') } }),
+        persona({
+          secret: PEER_COOKIE,
+          extraHeaders: custodyHeaderMap({ Cookie: subCookie('u2') }),
+        }),
       ),
       [],
     )
@@ -291,7 +295,7 @@ describe('vault-declared principal of an opaque cookie persona (S3b)', () => {
         authKind: 'header',
         headerName: 'X-Api-Key',
         secret: '',
-        extraHeaders: { Cookie: MEMBER_COOKIE },
+        extraHeaders: custodyHeaderMap({ Cookie: MEMBER_COOKIE }),
         ...declared,
       }),
     ])

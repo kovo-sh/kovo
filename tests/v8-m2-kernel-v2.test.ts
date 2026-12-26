@@ -44,6 +44,7 @@ import {
   normalizeV8OracleInputKeys,
   type HydratableTranscriptIndex,
 } from '../src/server/v8-oracle-hydrate.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ORIGIN = 'https://api.example.test'
 const SIGNING_KEY = 'v8-m2-kernel-v2-test-signing-key-0123456789abcdef'
@@ -809,6 +810,7 @@ test('R3-05 Guard #1 & #2: no entity-less logical state_transition inference; in
     sameCredIdentity: (a: HostTranscriptEntry, b: HostTranscriptEntry) => (a.actorPersona ?? a.step.actor.handle) === (b.actorPersona ?? b.step.actor.handle),
     probeActorOf: (e: HostTranscriptEntry) => e.actorPersona ?? e.step.actor.handle ?? null,
     isLoginCap: () => false,
+    custodyOf: LEGACY_UNSTAMPED,
   }
 
   // #1a: inferSupplementalHostCausalEdges MUST NOT fabricate state_transition_binding from worker-only hop.entityId or synthetic state:<actor>
@@ -1082,6 +1084,7 @@ test('R3-05 Guard #3 & #4: Location tokens must be opaque (>=16 chars, >=3.0 ent
     sameCredIdentity: () => true,
     probeActorOf: (e: HostTranscriptEntry) => e.actorPersona ?? e.step.actor.handle ?? null,
     isLoginCap: () => false,
+    custodyOf: LEGACY_UNSTAMPED,
   }
   const tieH1 = signedEntry('g4-h1', makeStep({
     id: 'g4-h1', arm: 'probe', method: 'POST', status: 200, pathAndQuery: '/api/v1/tokens/mint',

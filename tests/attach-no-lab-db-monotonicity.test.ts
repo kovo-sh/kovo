@@ -41,7 +41,11 @@ function roundsOn(t: TestContext, topology: ShimTopology) {
     targetOrigin: ORIGIN,
     onCounter: (name: string, by = 1) => void counters.set(name, (counters.get(name) ?? 0) + by),
   }
-  const round = () => ({ signal: t.signal, clock: new ProveRoundClock(liveHostRuntime) })
+  const round = () => ({
+    signal: t.signal,
+    clock: new ProveRoundClock(liveHostRuntime),
+    explore: false,
+  })
   return {
     stack,
     core,

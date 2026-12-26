@@ -13,6 +13,10 @@ import {
   type CapturedResponseBody,
   readCompleteBrokerBody,
 } from '../src/server/boundary/transport/broker-response-custody.ts'
+import type {
+  BrokerBodyCaptureState,
+  RawHttpResponse,
+} from '../src/server/boundary/transport/broker-types.ts'
 
 test('(1) a truncated capture never compiles as complete; text needs narrowing', () => {
   const cut: CapturedResponseBody = readCompleteBrokerBody({ body: '{"da', bodyTruncated: true })
@@ -31,4 +35,26 @@ test('(1) a truncated capture never compiles as complete; text needs narrowing',
     prefix: '',
   })
   if (whole.kind === 'complete') assert.equal(whole.text, '{}')
+})
+
+test('cut-only fields require a cut capture at both response boundaries', () => {
+  const wholeBytes = Buffer.from('complete page')
+  const raw = {
+    status: 200,
+    headers: {},
+    bodyTruncated: true,
+    wholeBytes,
+  } satisfies RawHttpResponse
+  const exchange = {
+    bodyTruncated: true,
+    secretScrubbedBody: { ceilingCut: false },
+  } satisfies BrokerBodyCaptureState
+
+  // @ts-expect-error Browser fulfillment bytes exist only behind a cut capture.
+  void ({ ...raw, bodyTruncated: false } satisfies RawHttpResponse)
+  // @ts-expect-error A secret-scrubbed capture is lossy even when the ceiling did not cut it.
+  void ({ ...exchange, bodyTruncated: false } satisfies BrokerBodyCaptureState)
+
+  assert.equal(raw.wholeBytes, wholeBytes)
+  assert.equal(exchange.secretScrubbedBody.ceilingCut, false)
 })

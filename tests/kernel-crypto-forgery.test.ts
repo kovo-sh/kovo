@@ -17,6 +17,7 @@ import {
   verifyStateTransitionWitness,
 } from '../src/server/kernel/invariants/state-witness.ts'
 import { isControlDeniedAction } from '../src/server/v8-oracle-hydrate.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ORIGIN = 'https://api.example.test'
 
@@ -174,6 +175,7 @@ test('@kernel state_transition_binding: anonymous toHop requires an anonymous ab
       isLoginCap: () => false,
       sameCredIdentity: (a, b) => actorOf(a) === actorOf(b),
       sameAccount: (a, b) => actorOf(a) === actorOf(b),
+      custodyOf: LEGACY_UNSTAMPED,
       normRouteFam: p => (p ?? '').split('?', 1)[0]!.replace(/\/doc_\w+/g, '/:id'),
     })
 

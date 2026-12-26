@@ -24,7 +24,10 @@ import type {
   WireBindingHmac,
   WireCsrfBinding,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
+import {
+  buildWireCredentialProvenance,
+  stageOutboundHeaders,
+} from '../src/server/boundary/transport/broker-types.ts'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
 import { verifyReceipt, type ScriptProofExchange } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
@@ -72,7 +75,7 @@ function hop(jar: SessionJar, over: Partial<CsrfCarrierHop> = {}): CsrfCarrierHo
       crossOrigin: false,
     },
     callerHeaders: {},
-    outboundHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+    outboundHeaders: stageOutboundHeaders({ 'content-type': 'application/x-www-form-urlencoded' }),
     ...{ vaultHeaderNames: [], vaultCookies: new Map(), outgoingCookies: new Map() },
     ...{ body: 'title=Ada', multipartParts: undefined },
     ...over,
@@ -106,10 +109,10 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
     const h = hop(jar, {
       outgoingCookies: new Map([['csrftoken', ANON_TOK]]),
       callerHeaders: { 'X-CSRFToken': ANON_TOK },
-      outboundHeaders: {
+      outboundHeaders: stageOutboundHeaders({
         'content-type': 'application/x-www-form-urlencoded',
         'X-CSRFToken': ANON_TOK,
-      },
+      }),
     })
     const b = bindCsrfCarrier(h, ports).wireBinding
     assert.equal(b?.headerName ?? null, null)

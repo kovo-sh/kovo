@@ -12,7 +12,9 @@ import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import type { WireFraming } from '../../core/ports/session-custody-port.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { WireBodyCaptureFlag } from '../../core/http/wire-contracts.ts'
 import type {
   RuntimeForkDial,
   RuntimeHostCookieSlotSwap,
@@ -138,14 +140,16 @@ export interface BrokerHttpRequest {
   origin: string
   method: HttpMethod
   pathAndQuery: string
-  headers?: Record<string, string>
+  /** Caller-owned HTTP fields. The broker admits these before staging any outbound headers. */
+  readonly headers?: NonNullable<HeaderBag>
   body?: string
   multipartParts?: BrokerMultipartPart[]
   /** Raw binary body as canonical base64 (exclusive with `body` / `multipartParts`); sent verbatim as `Buffer` bytes. */
   bodyBase64?: string
   persona?: string
   personaHandle?: string
-  personaHeaders?: Record<string, string>
+  /** Host-supplied persona fields. The broker stages these separately from caller fields. */
+  readonly personaHeaders?: NonNullable<HeaderBag>
   session?: string
   sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
   /** Host-only `kovo.diff` page jar fork of this round session label (`JarKeyScope.forkFromRound`; no isolated login). */
@@ -266,11 +270,48 @@ export {
   normalizeHeaders,
 } from './broker-wire-credential-provenance.ts'
 
+/** The broker's serialized capture state. Only an incomplete capture can carry a lossy redaction marker. */
+export type BrokerBodyCaptureState =
+  | { readonly bodyTruncated: false; readonly secretScrubbedBody?: never }
+  | {
+      readonly bodyTruncated: true
+      /** Whether the response-body ceiling also cut a secret-scrubbed, lossy capture. */
+      readonly secretScrubbedBody?: { readonly ceilingCut: boolean }
+    }
+
+export type BrokerExchangeResult = BrokerExchangeMetadata & BrokerBodyCaptureState
+
+declare const brokerHeaderFieldsBrand: unique symbol
+
+/** An own-property header section that can be projected directly to transport or JSON. */
+export type BrokerHeaderFields = Readonly<Record<string, string>> & {
+  readonly [brokerHeaderFieldsBrand]: true
+}
+
+export function brokerHeaderFields(fields: Readonly<Record<string, string>>): BrokerHeaderFields {
+  const copy: Record<string, string> =
+    Object.getPrototypeOf(fields) === null
+      ? Object.assign(Object.create(null), fields)
+      : { ...fields }
+  return copy as BrokerHeaderFields
+}
+
+declare const stagedOutboundHeadersBrand: unique symbol
+
+/** The mutable header section privately owned by one outbound broker stage. */
+export type StagedOutboundHeaders = Record<string, string> & {
+  readonly [stagedOutboundHeadersBrand]: true
+}
+
+export function stageOutboundHeaders(fields: HeaderBag): StagedOutboundHeaders {
+  return { ...fields } as StagedOutboundHeaders
+}
+
 /**
  * `BrokerWireCustody` (M2, `broker-wire-custody.ts`): request JWS attestation, non-credential header digest and served
  * JWS digests; absent on exchanges no H1/H2 dispatch projected (WebSocket, replayed / synthesized exchanges).
  */
-export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
+interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   /** C92 M1 pre-redaction credential atoms + Set-Cookie transitions under the run's broker HMAC (`wire-auth-atoms.ts`). */
   wireAuth?: WireAuthCustody
   /**
@@ -290,25 +331,16 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   personaHandle: string | null
   status: number
   mediaType: string
-  reqHeaders: Record<string, string>
-  respHeaders: Record<string, string>
+  reqHeaders: BrokerHeaderFields
+  respHeaders: BrokerHeaderFields
   respTrailers?: Record<string, string> // redacted trailer fields (`brokerTrailerProjection`); absent = none
   setCookies: SetCookieSummary[]
   bodyPreview: string
-  body: string
+  /** Captured text. Whole-body consumers narrow using `readCompleteBrokerBody`. */
+  readonly body: string
   /** SHA-256 over the redacted bytes: the exact bytes of clean non-UTF-8 bodies, else the redacted UTF-8 text. */
   bodySha256: string
   bodyBytes: number
-  /**
-   * The capture of `body` is incomplete (a ceiling-cut prefix or a `secretScrubbedBody` lossy decode): whole-body
-   * consumers narrow via `readCompleteBrokerBody` (`broker-response-custody.ts`).
-   */
-  bodyTruncated: boolean
-  /**
-   * Present only for a secret-scrubbed non-UTF-8 body (`responseBodyCaptureProjection`): its `bodyTruncated` marks a
-   * lossy capture, and `ceilingCut` whether the response-body ceiling ALSO cut it (`responseBodyCeilingCut`).
-   */
-  readonly secretScrubbedBody?: { readonly ceilingCut: boolean }
   /** M1: canonical base64 of clean non-UTF-8 response bytes only (`projectResponseBodyCustody`); else absent. */
   rawResponseBodyBase64?: string
   /** M3: raw `Location` lines on the final hop's wire (before parser dedupe); absent when no reader attested them. */
@@ -360,6 +392,8 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   sseCapture?: SseCaptureSummary
   /** DJ-RCP S2: the broker's session-jar lineage of this exchange (`mintJarLineage`); absent on WS / replayed results. */
   readonly jarLineage?: JarLineage
+  /** L9-05 K1: the final hop's pre-redaction framing lines (`projectWireFraming`); absent = no H1/H2 projection. */
+  readonly wireFraming?: Readonly<WireFraming>
   /** The jar entries this persona read presented, behind an opaque handle; absent = not a snapshotted hop. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
   /** DJ-RCP S2 (CE-21): some hop's raw response `Set-Cookie` line exceeded the per-line header ceiling (`true` only). */
@@ -486,11 +520,8 @@ export type RawHttpResponse = {
   headers: IncomingHttpHeaders
   body?: string
   bodyBytes?: number
-  bodyTruncated?: boolean
   /** Exact capped post-decompression body bytes (`body` is their UTF-8 decoding), when the reader settled them. */
   rawBytes?: Buffer
-  /** The whole decoded body behind a cut capture, when asked for (`wholeBodyMaxBytes`); never evidence. */
-  wholeBytes?: Buffer
   trailers?: IncomingHttpHeaders // reader-attested H1 chunked / H2 trailing-HEADERS fields of a wholly read body
   /** Reader-attested raw `Location` header lines on the wire (before parser dedupe). */
   locationCount?: number
@@ -502,7 +533,7 @@ export type RawHttpResponse = {
   sseCapture?: SseCaptureSummary
   tls?: TlsMetadata | undefined
   egressIp?: string | null
-}
+} & (WireBodyCaptureFlag | { readonly bodyTruncated?: undefined; readonly wholeBytes?: never })
 
 export type PublicAddress = { address: string; family: number }
 export type Resolver = (host: string) => Promise<PublicAddress[]>

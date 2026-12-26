@@ -109,9 +109,11 @@ export function enumerateWorkspaceFiles(rootReal: string, options: EnumerateWork
   const entries: WorkspaceFileEntry[] = []
   type Frame = { dir: string; depth: number; lane: string; scopes: readonly IgnoreScope[] }
   const stack: Frame[] = [{ dir: rootReal, depth: 0, lane: '', scopes: [] }]
-  const unreadable: Record<string, number> = {}
-  const noteUnreadable = (cause: string): void => { unreadable[cause] = (unreadable[cause] ?? 0) + 1 }
-  const done = (enumerationCapped: boolean): EnumeratedWorkspaceFiles => ({ entries, enumerationCapped, unreadable })
+  const unreadable = new Map<string, number>()
+  const noteUnreadable = (cause: string): void => { unreadable.set(cause, (unreadable.get(cause) ?? 0) + 1) }
+  const done = (enumerationCapped: boolean): EnumeratedWorkspaceFiles => ({
+    entries, enumerationCapped, unreadable: Object.fromEntries(unreadable),
+  })
   let dirsListed = 0
   while (stack.length > 0) {
     options.checkAbort?.()

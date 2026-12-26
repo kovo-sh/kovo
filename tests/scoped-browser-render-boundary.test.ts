@@ -9,6 +9,7 @@
  * $0, no Chromium: the canonical CDP port fake runs the real shim per frame realm; its frame tree reports each frame's
  * security origin as Chromium would (`"://"` when opaque). Real-Chromium coverage: `tests/ui/browser-runtime-origin-*`.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -341,11 +342,15 @@ describe('scoped-browser grant projection', () => {
       // A page fetch to a chain URL (no navigation fact) never stands in for the document hop.
       exchange({ pathAndQuery: '/home', status: 200 }),
       documentNav({ pathAndQuery: '/home', status: 200 }),
-      documentNav({ pathAndQuery: '/start?x=1', status: 302, respHeaders: { Location: '/login' } }),
+      documentNav({
+        pathAndQuery: '/start?x=1',
+        status: 302,
+        respHeaders: brokerHeaderFields({ Location: '/login' }),
+      }),
       documentNav({
         pathAndQuery: '/login',
         status: 301,
-        respHeaders: { location: `${APP}/home` },
+        respHeaders: brokerHeaderFields({ location: `${APP}/home` }),
       }),
     ]
     const declared = { method: 'GET', url: new URL(`${APP}/start?x=1#frag`) } as const
@@ -366,8 +371,16 @@ describe('scoped-browser grant projection', () => {
 
   test('a redirect loop terminates (each hop consumes one exchange); no brokered request = no documentLoad', () => {
     const loop = [
-      documentNav({ pathAndQuery: '/a', status: 302, respHeaders: { location: '/b' } }),
-      documentNav({ pathAndQuery: '/b', status: 302, respHeaders: { location: '/a' } }),
+      documentNav({
+        pathAndQuery: '/a',
+        status: 302,
+        respHeaders: brokerHeaderFields({ location: '/b' }),
+      }),
+      documentNav({
+        pathAndQuery: '/b',
+        status: 302,
+        respHeaders: brokerHeaderFields({ location: '/a' }),
+      }),
     ]
     const declared = { method: 'GET', url: new URL(`${APP}/a`) } as const
     const r = documentLoadOf(loop, declared, s => s)
@@ -383,8 +396,16 @@ describe('scoped-browser grant projection', () => {
   })
 
   test('each hop cites its sealed recorded exchange id; an unrecorded hop carries none (never fabricated)', () => {
-    const start = documentNav({ pathAndQuery: '/s', status: 302, respHeaders: { location: '/m' } })
-    const mid = documentNav({ pathAndQuery: '/m', status: 302, respHeaders: { location: '/e' } })
+    const start = documentNav({
+      pathAndQuery: '/s',
+      status: 302,
+      respHeaders: brokerHeaderFields({ location: '/m' }),
+    })
+    const mid = documentNav({
+      pathAndQuery: '/m',
+      status: 302,
+      respHeaders: brokerHeaderFields({ location: '/e' }),
+    })
     const end = documentNav({ pathAndQuery: '/e', status: 200 })
     // A same-URL page fetch the recorder sealed never lends its id to the document hop.
     const fetchSameUrl = exchange({ pathAndQuery: '/e', status: 200 })

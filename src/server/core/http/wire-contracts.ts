@@ -28,6 +28,15 @@ export interface WireExchangeHead {
 /** Why a response has no body by definition (RFC 9110 §9.3.2, §15.2, §15.3.5-6, §15.4.5). */
 export type BodilessReason = 'head' | '1xx' | '204' | '205' | '304'
 
+/** Serialized capture marker for the raw HTTP response projection. */
+export type WireBodyCaptureFlag =
+  | { readonly bodyTruncated: false; readonly wholeBytes?: never }
+  | {
+      readonly bodyTruncated: true
+      /** The whole decoded body behind a cut capture, when requested for browser delivery. Never evidence. */
+      readonly wholeBytes?: Buffer
+    }
+
 /** One blank-line-dispatched event (a complete unit) stamped with the host tick of its dispatch. */
 export interface HostTickedSseEvent extends SseEvent {
   readonly tick: HostTick
