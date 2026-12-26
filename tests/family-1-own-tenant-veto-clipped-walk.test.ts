@@ -96,3 +96,18 @@ test('terminal disclosure: a clipped terminal with no foreign marker reads as ow
   assert.equal(analyze(FOREIGN_FIRST).ownTenantOnly, false)
   assert.equal(analyze(FOREIGN_FIRST).crossTenantSatisfied, true)
 })
+
+test('a text scan past its line or body ceiling is clipped only when a known tenant line went unread', () => {
+  const known = new Set(['org_a'])
+  const holds = (body: string): boolean =>
+    holdsOwnTenantOnlyVeto(scanTenantMarkers(undefined, body, false, known), t => t === 'org_a')
+  const pad = Array.from({ length: 300 }, (_, i) => `row${i}=0`).join('\n')
+  assert.equal(holds(`name=Q\ntenant_id=org_a`), true)
+  assert.equal(holds(`name=Q\n${pad}\ntenant_id=org_a`), true)
+  assert.equal(holds(`name=${'q'.repeat(66000)}\ntenant_id=org_a`), true)
+  const rows = Array.from({ length: 200 }, (_, i) => `r${i},`).join('\n')
+  assert.equal(holds(`name,tenant_id\n${rows}\nQ,org_a`), true)
+  assert.equal(holds(`name=Q\n${pad}\nvisibility=public`), false, 'a long text naming no tenant')
+  const late = scanTenantMarkers(undefined, `name=Q\n${pad}\ntenant_id=org_a`, false, known)
+  assert.equal(late.markers.size, 0, 'an unread marker is never credited')
+})

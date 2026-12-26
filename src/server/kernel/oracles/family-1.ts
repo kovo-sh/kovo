@@ -373,7 +373,10 @@ export function findNonErrorBatchRecord(
   // Positive witness: a record past a walk ceiling is never bound.
   return found.kind === 'ok' ? found.value : null
 }
-/** `walk` tells an own-tenant-only veto whether the markers are all of them (`budget_exhausted`: some may be unseen). */
+/**
+ * `walk` tells an own-tenant-only veto whether the markers are all of them (`budget_exhausted`: some may be unseen, a
+ * text marker past the body / line ceilings included).
+ */
 export interface TenantMarkerScan {
   readonly markers: Set<string>
   readonly walk: BoundedJsonWalk
@@ -402,7 +405,7 @@ export function scanTenantMarkers(
   const out = new Set<string>(),
     reading = readBodyJson({ json, body }),
     val = reading.kind === 'parsed' ? reading.value : undefined
-  const walk = walkJsonBounded(
+  let walk = walkJsonBounded(
     val,
     leafVisitor(() => undefined, {
       skipObject: obj => skipDenied && isErrorOrDeniedBatchObj(obj),
@@ -427,12 +430,12 @@ export function scanTenantMarkers(
     const add = (v: string): void => {
       if (/^[\w.@-]{2,64}$/.test(v) && !TEXT_TENANT_NOISE_RE.test(v)) cand.add(v)
     }
-    const ls = body
-      .slice(0, 65536)
-      .split(/\r?\n/)
-      .map(l => l.trim())
-      .filter(Boolean)
-      .slice(0, 256)
+    const linesOf = (s: string): string[] =>
+      s
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean)
+    const ls = linesOf(body.slice(0, 65536)).slice(0, 256)
     for (const l of ls)
       for (const seg of l.split(/[=:]/.test(l) ? /[;&,]/ : /[;&]/)) {
         const m = TEXT_TENANT_PAIR_RE.exec(seg)
@@ -449,6 +452,21 @@ export function scanTenantMarkers(
         for (const i of cols) add(cs[i] ?? '')
       }
     if ([...cand].some(v => kn.has(v))) for (const v of cand) out.add(v)
+    // Past a text ceiling, a host-known tenant on a tenant-keyed line (or under a tenant column) that was not read as a
+    // marker is unseen: report the scan clipped, never complete. It credits no marker (rejection direction only).
+    const all = linesOf(body)
+    if (body.length > 65536 || all.length > 128) {
+      const unseen = all.some(l => {
+        // @syntactic-regex: lexer `TEXT_TENANT_PAIR_RE` — splits on every char outside its value class
+        const toks = l.toLowerCase().split(/[^\w.@-]+/)
+        return (
+          (cols.length > 0 || toks.some(isTKey)) &&
+          toks.some(t => kn.has(t) && !cand.has(t) && !isTKey(t))
+        )
+      })
+      if (unseen)
+        walk = { kind: 'budget_exhausted', nodesVisited: walk.nodesVisited, ceiling: 'nodes' }
+    }
   }
   return { markers: out, walk }
 }

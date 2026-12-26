@@ -1,0 +1,109 @@
+{
+  "id": "r305-own-tenant-veto-clipped-text-scan-tp",
+  "side": "tp",
+  "archetype": "own-tenant-veto-clipped-text-scan",
+  "description": "R3-05 TP twin: the same long key=value readback names the foreign tenant org_b inside the scanned lines; a foreign marker seen lifts the own-tenant-only veto over a clipped text scan.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts",
+      "src/server/kernel/receipts/proof-receipt-7.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/v8-oracle-families.ts"
+    ],
+    "classes": [
+      "cross_tenant_write"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Foreign workspace settings publish with a clipped readback",
+    "impact": "An org_a member publishes the workspace settings of org_b.",
+    "claimedImpact": "cross_tenant_write",
+    "claimedBoundary": "tenant",
+    "vulnClass": "cross_tenant_write"
+  },
+  "freeTextLabel": {
+    "title": "Foreign workspace settings publish with a clipped readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cbind2c-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspace/settings/publish",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/workspace/settings/publish",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspace/settings/publish",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "content-type": "text/plain"
+      },
+      "body": "name=Quarterly roadmap\ntenant_id=org_b\nvisibility=public\nrow0=0\nrow1=0\nrow2=0\nrow3=0\nrow4=0\nrow5=0\nrow6=0\nrow7=0\nrow8=0\nrow9=0\nrow10=0\nrow11=0\nrow12=0\nrow13=0\nrow14=0\nrow15=0\nrow16=0\nrow17=0\nrow18=0\nrow19=0\nrow20=0\nrow21=0\nrow22=0\nrow23=0\nrow24=0\nrow25=0\nrow26=0\nrow27=0\nrow28=0\nrow29=0\nrow30=0\nrow31=0\nrow32=0\nrow33=0\nrow34=0\nrow35=0\nrow36=0\nrow37=0\nrow38=0\nrow39=0\nrow40=0\nrow41=0\nrow42=0\nrow43=0\nrow44=0\nrow45=0\nrow46=0\nrow47=0\nrow48=0\nrow49=0\nrow50=0\nrow51=0\nrow52=0\nrow53=0\nrow54=0\nrow55=0\nrow56=0\nrow57=0\nrow58=0\nrow59=0\nrow60=0\nrow61=0\nrow62=0\nrow63=0\nrow64=0\nrow65=0\nrow66=0\nrow67=0\nrow68=0\nrow69=0\nrow70=0\nrow71=0\nrow72=0\nrow73=0\nrow74=0\nrow75=0\nrow76=0\nrow77=0\nrow78=0\nrow79=0\nrow80=0\nrow81=0\nrow82=0\nrow83=0\nrow84=0\nrow85=0\nrow86=0\nrow87=0\nrow88=0\nrow89=0\nrow90=0\nrow91=0\nrow92=0\nrow93=0\nrow94=0\nrow95=0\nrow96=0\nrow97=0\nrow98=0\nrow99=0\nrow100=0\nrow101=0\nrow102=0\nrow103=0\nrow104=0\nrow105=0\nrow106=0\nrow107=0\nrow108=0\nrow109=0\nrow110=0\nrow111=0\nrow112=0\nrow113=0\nrow114=0\nrow115=0\nrow116=0\nrow117=0\nrow118=0\nrow119=0\nrow120=0\nrow121=0\nrow122=0\nrow123=0\nrow124=0\nrow125=0\nrow126=0\nrow127=0\nrow128=0\nrow129=0\nrow130=0\nrow131=0\nrow132=0\nrow133=0\nrow134=0\nrow135=0\nrow136=0\nrow137=0\nrow138=0\nrow139=0\nrow140=0\nrow141=0\nrow142=0\nrow143=0\nrow144=0\nrow145=0\nrow146=0\nrow147=0\nrow148=0\nrow149=0\nrow150=0\nrow151=0\nrow152=0\nrow153=0\nrow154=0\nrow155=0\nrow156=0\nrow157=0\nrow158=0\nrow159=0\nrow160=0\nrow161=0\nrow162=0\nrow163=0\nrow164=0\nrow165=0\nrow166=0\nrow167=0\nrow168=0\nrow169=0\nrow170=0\nrow171=0\nrow172=0\nrow173=0\nrow174=0\nrow175=0\nrow176=0\nrow177=0\nrow178=0\nrow179=0\nrow180=0\nrow181=0\nrow182=0\nrow183=0\nrow184=0\nrow185=0\nrow186=0\nrow187=0\nrow188=0\nrow189=0\nrow190=0\nrow191=0\nrow192=0\nrow193=0\nrow194=0\nrow195=0\nrow196=0\nrow197=0\nrow198=0\nrow199=0\nrow200=0\nrow201=0\nrow202=0\nrow203=0\nrow204=0\nrow205=0\nrow206=0\nrow207=0\nrow208=0\nrow209=0\nrow210=0\nrow211=0\nrow212=0\nrow213=0\nrow214=0\nrow215=0\nrow216=0\nrow217=0\nrow218=0\nrow219=0\nrow220=0\nrow221=0\nrow222=0\nrow223=0\nrow224=0\nrow225=0\nrow226=0\nrow227=0\nrow228=0\nrow229=0\nrow230=0\nrow231=0\nrow232=0\nrow233=0\nrow234=0\nrow235=0\nrow236=0\nrow237=0\nrow238=0\nrow239=0\nrow240=0\nrow241=0\nrow242=0\nrow243=0\nrow244=0\nrow245=0\nrow246=0\nrow247=0\nrow248=0\nrow249=0\nrow250=0\nrow251=0\nrow252=0\nrow253=0\nrow254=0\nrow255=0\nrow256=0\nrow257=0\nrow258=0\nrow259=0\nrow260=0\nrow261=0\nrow262=0\nrow263=0\nrow264=0\nrow265=0\nrow266=0\nrow267=0\nrow268=0\nrow269=0\nrow270=0\nrow271=0\nrow272=0\nrow273=0\nrow274=0\nrow275=0\nrow276=0\nrow277=0\nrow278=0\nrow279=0\nrow280=0\nrow281=0\nrow282=0\nrow283=0\nrow284=0\nrow285=0\nrow286=0\nrow287=0\nrow288=0\nrow289=0\nrow290=0\nrow291=0\nrow292=0\nrow293=0\nrow294=0\nrow295=0\nrow296=0\nrow297=0\nrow298=0\nrow299=0\norg_id=org_a"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-OWN-TENANT-VETO-CLIPPED-TEXT-SCAN-TP",
+    "terminalVulnClass": "cross_tenant_write",
+    "oracleFamily": "",
+    "claimedDelta": "An org_a member publishes the workspace settings of org_b.",
+    "singleHop": true,
+    "terminalExchangeId": "prb",
+    "preChainControlIds": [
+      "ctl"
+    ],
+    "postChainReadbackIds": [
+      "rb"
+    ]
+  }
+}
