@@ -348,6 +348,9 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
   readonly evaluateIdentityBindingOracle: typeof evaluateIdentityBindingOracle
   readonly evaluateUniversalImpact: typeof evaluateUniversalImpact
   readonly evaluateCausalProof: CausalProofFacade
+  // The primary AuthZ judges of an attested round; the legacy tenancy / RBAC bindings above judge every other round.
+  readonly settleAuthzEffect: typeof settleAuthzEffect
+  readonly settleWireRbac: typeof settleWireRbac
 }
 // PPIR W0-B1b: every non-authz confirmation binding above is its witnessed free export (`witnessKernelVerdict`), so a facade
 // confirmation leaves the kernel only as its minted `KernelConfirmedVerdict` witness.
@@ -551,6 +554,8 @@ export function createKernel(opts: CreateKernelOptions = {}): BoundKernel {
     evaluateIdentityBindingOracle,
     evaluateUniversalImpact,
     evaluateCausalProof,
+    settleAuthzEffect,
+    settleWireRbac,
     resolveTerminalOracle: (id: string): TerminalOracleDescriptor | null =>
       catalog.descriptors.get(id) ?? null,
     listTerminalOracleClasses: (): readonly string[] => catalog.classes,
