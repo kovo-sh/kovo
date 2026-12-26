@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-batch-6-econ-conservation-straddle-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/economic_conservation:burst_mutation_outside_read_window+serial_mutation_outside_read_window"
 }

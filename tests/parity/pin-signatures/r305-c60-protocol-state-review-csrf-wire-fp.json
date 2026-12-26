@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-protocol-state-review-csrf-wire-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/csrf_bypass_control_inside_window+csrf_bypass_probe_canary_unobserved+csrf_bypass_readback_failed"
 }

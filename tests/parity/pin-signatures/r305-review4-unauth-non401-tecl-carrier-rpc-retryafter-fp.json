@@ -1,4 +1,4 @@
 {
   "id": "r305-review4-unauth-non401-tecl-carrier-rpc-retryafter-fp",
-  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+  "signature": "protocol_state/csrf_bypass_target_mismatch+csrf_bypass_unauth_control_not_denied+step_up_bypass_unauth_control_not_denied"
 }

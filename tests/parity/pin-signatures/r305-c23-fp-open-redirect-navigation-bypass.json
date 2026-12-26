@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-fp-open-redirect-navigation-bypass",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_control_object_mismatch+redirect_navigation_body_undeliverable+redirect_stored_trigger_not_navigation+redirect_unsafe_method_not_form_deliverable"
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-s5-conservation-straddle-and-mass-dup-key-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/economic_conservation:burst_mutation_outside_read_window+serial_mutation_outside_read_window+serial_mutations_not_sequential"
 }

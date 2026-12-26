@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-fp-bh71-review3-jar-self-attested-encoded-cookie",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_canary_in_self_referential_header+redirect_control_object_mismatch"
 }

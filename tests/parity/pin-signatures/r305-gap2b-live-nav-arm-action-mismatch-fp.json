@@ -1,4 +1,4 @@
 {
   "id": "r305-gap2b-live-nav-arm-action-mismatch-fp",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_arm_action_mismatch+redirect_browser_control_navigates_to_canary+redirect_browser_nav_not_canary_origin+redirect_browser_nav_userinfo_ambiguous+redirect_browser_nav_witness_ref_mismatch+redirect_browser_variant_no_navigation"
 }

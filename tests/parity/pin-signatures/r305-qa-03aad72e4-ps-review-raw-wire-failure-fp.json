@@ -1,4 +1,4 @@
 {
   "id": "r305-qa-03aad72e4-ps-review-raw-wire-failure-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/csrf_bypass_probe_rejected+csrf_bypass_readback_failed+step_up_bypass_before_not_active+step_up_bypass_probe_rejected+step_up_bypass_state_not_persisted+step_up_bypass_wrong_factor_accepted"
 }

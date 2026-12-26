@@ -1,4 +1,4 @@
 {
   "id": "r305-c60-protocol-state-ev-straddle-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement:terminal_impact_unproven"
+  "signature": "protocol_state/authority_twin_mass_assign_ordering+csrf_bypass_control_inside_window+step_up_bypass_ordering+step_up_bypass_readback_session_custody+step_up_bypass_rotation_not_fresh"
 }
