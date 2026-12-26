@@ -102,7 +102,10 @@ test('a selector error, an unclassified test and an empty selection for a reacha
   c.put('scripts/lib/leaf.mts', 'export const hub = 2\n')
   const base = { reason: 'stub', deferredTests: [], budgetMs: 1000, jobs: 1, classByTest: {} }
   const cases: [object, RegExp][] = [
-    [{ ...base, mode: 'error', reason: 'graph broke', selectedTests: [] }, /selection error: graph broke/],
+    [
+      { ...base, mode: 'error', reason: 'graph broke', selectedTests: [] },
+      /selection error: graph broke/,
+    ],
     [{ ...base, mode: 'scoped', selectedTests: [only] }, /tests\/only-0\.test\.ts has no class/],
     [
       { ...base, mode: 'skip', selectedTests: [] },

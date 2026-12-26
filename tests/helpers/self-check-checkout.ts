@@ -47,10 +47,7 @@ export function selfCheckCheckout(
   }
   const git = (...args: string[]) => execFileSync('git', args, { cwd: wt, env, encoding: 'utf8' })
   put('scripts/worker-self-check.sh', '')
-  copyFileSync(
-    join(ROOT, 'scripts/worker-self-check.sh'),
-    join(wt, 'scripts/worker-self-check.sh'),
-  )
+  copyFileSync(join(ROOT, 'scripts/worker-self-check.sh'), join(wt, 'scripts/worker-self-check.sh'))
   put(SELF_CHECK_SELECT, forwardToRepo(SELF_CHECK_SELECT))
   put(SELF_CHECK_RUN, forwardToRepo(SELF_CHECK_RUN))
   put('scripts/lib/prefer-mise-node.sh', 'prefer_mise_node() { :; }\n')
