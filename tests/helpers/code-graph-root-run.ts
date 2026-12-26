@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
+import type { KovoConcurrencyTopology } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RouteCoverageFacts } from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import { createSeamSurface } from '../../src/server/engine/coding-swarm/seam-surface.ts'
 import { createSeamSandbox } from '../../src/server/engine/coding-swarm/seam-workspace.ts'
@@ -24,8 +25,15 @@ export const ORIGIN = 'http://127.0.0.1:9'
 export type RootCall = readonly [name: string, args: object]
 export const bash = (command: string): RootCall => ['bash', { command }]
 
-/** Run the production engine over the checkout at `rootDir`; the Root plays `turns`, one call each. */
-export async function runRootOverCorpus(rootDir: string, turns: readonly RootCall[]) {
+/**
+ * Run the production engine over the checkout at `rootDir`; the Root plays `turns`, one call each. No other session is
+ * scripted, so a Root that posts a lead runs solo (`explicitOverride: 1`): the host starts a prover on any open lead.
+ */
+export async function runRootOverCorpus(
+  rootDir: string,
+  turns: readonly RootCall[],
+  concurrencyTopology: KovoConcurrencyTopology = {},
+) {
   const surface = createSeamSurface({
     runtime: liveHostRuntime,
     repoRoot: rootDir,
@@ -105,6 +113,7 @@ export async function runRootOverCorpus(rootDir: string, turns: readonly RootCal
     const result = await codingSwarmEngine.run(rt, {
       target: `${ORIGIN}/`,
       budgetUsd: 1,
+      concurrencyTopology,
       deadlineMs: undefined,
       signal: undefined,
     })
