@@ -440,8 +440,10 @@ test('the runs page shows the free space, the reserve, and that nothing was dele
   assert.match(page, /list\.diskReserve\?\.diskReserveReached && <DiskReserveNotice/)
 })
 
-test('the viewer unit serves this machine only and sees no home folder but what it is given', () => {
-  const lines = readFileSync(join(DEPLOY, 'kovo-run-viewer-devbox.service'), 'utf8').split('\n')
+test('the token viewer unit serves this machine only and sees no home folder but what it is given', () => {
+  const lines = readFileSync(join(DEPLOY, 'kovo-run-viewer-devbox-token.service'), 'utf8').split(
+    '\n',
+  )
   for (const line of [
     ...['ProtectSystem=strict', 'ProtectHome=tmpfs', 'ReadOnlyPaths=@DEST@', 'PrivateTmp=yes'],
     ...['NoNewPrivileges=yes', 'IPAddressDeny=any', 'IPAddressAllow=localhost'],
@@ -463,10 +465,12 @@ test('the viewer unit serves this machine only and sees no home folder but what 
     assert.doesNotMatch(readFileSync(join(DEPLOY, name), 'utf8'), /\/home\/\w/, name)
 })
 
+/** With the shared token; Tailscale sign-in is in run-viewer-tailscale-signin.test.ts. */
 function installDevbox(home: string, args: readonly string[]) {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home }
   delete env.XDG_CONFIG_HOME
-  const command = [join(DEPLOY, 'install-devbox.sh'), '--roots', '~/runs/nightly', ...args]
+  const script = join(DEPLOY, 'install-devbox.sh')
+  const command = [script, '--auth', 'token', '--roots', '~/runs/nightly', ...args]
   return spawnSync('bash', command, { encoding: 'utf8', env })
 }
 

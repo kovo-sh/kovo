@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # Install the run viewer on a machine that also holds private logins: a sandboxed SYSTEM unit for the viewer, and a USER
 # timer that fetches runs from the workers. It needs no root itself; it prints the commands that do. Running it again
-# rewrites the units and keeps the access token.
+# rewrites the units and keeps the access token, when there is one.
 #
 # Usage: tools/run-viewer/deploy/install-devbox.sh --roots <dir1,dir2,...> [--workers <w1,w2,...>] [--dest <dir>]
-#          [--staging <dir>] [--min-free-gb <n>] [--remote-repo <path>] [--bind-host 127.0.0.1] [--dry-run]
+#          [--staging <dir>] [--min-free-gb <n>] [--remote-repo <path>] [--dry-run]
+#          [--auth tailscale] [--allowed-domains <d1,d2,...>] [--allowed-accounts <a1,a2,...>]
+#          [--auth token [--bind-host 127.0.0.1]]
 #   --roots        benchmark folders on the workers; quote it, so that ~ is the worker's home folder
 #   --workers      machines to fetch from (default: kovo-worker-0 to kovo-worker-4)
 #   --dest         folder here for the cleaned copies (default: ~/.local/share/kovo-run-viewer/runs)
 #   --staging      folder on each worker for copies on their way (default: ~/.local/share/kovo-run-viewer/staging)
 #   --min-free-gb  stop fetching at this much free disk space, in GiB (default: 50)
 #   --remote-repo  the checkout on each worker (default: ~/guardian)
-#   --bind-host    only 127.0.0.1 is accepted
+#   --auth         tailscale (default): people sign in with their Tailscale account; token: one shared access token
+#   --allowed-domains   whole domains whose accounts may open the viewer; not one where anyone can get an account
+#   --allowed-accounts  single accounts that may; --auth tailscale needs at least one domain or account
+#   --bind-host    with --auth token; only 127.0.0.1 is accepted
 #   --dry-run      print the units and write nothing
 set -euo pipefail
 
@@ -29,13 +34,17 @@ WORKERS=kovo-worker-0,kovo-worker-1,kovo-worker-2,kovo-worker-3,kovo-worker-4
 ROOTS=
 DEST="$HOME/.local/share/kovo-run-viewer/runs"
 MIN_FREE_GB=50
-BIND_HOST=127.0.0.1
+AUTH=tailscale
+ALLOWED_DOMAINS=
+ALLOWED_ACCOUNTS=
+BIND_HOST=
 DRY_RUN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1; shift; continue ;;
-    -h | --help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,20p' "$0"; exit 0 ;;
     --roots | --workers | --dest | --staging | --min-free-gb | --remote-repo | --bind-host) ;;
+    --auth | --allowed-domains | --allowed-accounts) ;;
     *) fail "unknown option: $1" ;;
   esac
   [[ -n "${2:-}" ]] || fail "$1 needs a value"
@@ -47,11 +56,27 @@ while [[ $# -gt 0 ]]; do
     --min-free-gb) MIN_FREE_GB=$2 ;;
     --remote-repo) REMOTE_REPO=$2 ;;
     --bind-host) BIND_HOST=$2 ;;
+    --auth) AUTH=$2 ;;
+    --allowed-domains) ALLOWED_DOMAINS=$2 ;;
+    --allowed-accounts) ALLOWED_ACCOUNTS=$2 ;;
   esac
   shift 2
 done
 [[ -n "$ROOTS" ]] || fail '--roots is required'
-[[ "$BIND_HOST" == 127.0.0.1 ]] || fail "--bind-host must be 127.0.0.1, not $BIND_HOST; tailscale serve does the rest"
+case "$AUTH" in
+  tailscale)
+    [[ -z "$BIND_HOST" ]] || fail '--auth tailscale listens on a Unix socket only; leave out --bind-host'
+    [[ -n "$ALLOWED_DOMAINS$ALLOWED_ACCOUNTS" ]] ||
+      fail '--auth tailscale needs --allowed-domains or --allowed-accounts'
+    ;;
+  token)
+    [[ "${BIND_HOST:=127.0.0.1}" == 127.0.0.1 ]] ||
+      fail "--bind-host must be 127.0.0.1, not $BIND_HOST; tailscale serve does the rest"
+    [[ -z "$ALLOWED_DOMAINS$ALLOWED_ACCOUNTS" ]] ||
+      fail '--allowed-domains and --allowed-accounts need --auth tailscale'
+    ;;
+  *) fail '--auth must be tailscale or token' ;;
+esac
 [[ "$MIN_FREE_GB" =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail '--min-free-gb must be a number, zero or more'
 [[ "$WORKERS" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(,[A-Za-z0-9_][A-Za-z0-9_.-]*)*$ ]] || fail '--workers must be machine names'
 
@@ -61,6 +86,25 @@ REPO="$(cd "$HERE/../../.." && pwd)"
 NODE="$(node -p 'fs.realpathSync(process.execPath)')" || fail 'node is not on PATH'
 USER="$(id -un)"
 GROUP="$(id -gn)"
+if [[ "$AUTH" == tailscale ]]; then
+  # The server's own check, so that the two cannot disagree; it prints the lists as the server will compare them.
+  LISTS="$("$NODE" --input-type=module -e '
+    const [signIn, domains, accounts] = process.argv.slice(1)
+    const { parseAllowlist } = await import(signIn)
+    try {
+      const { allowedDomains, allowedAccounts } = parseAllowlist(domains, accounts)
+      console.log(`${allowedDomains}\n${allowedAccounts}`)
+    } catch (error) {
+      console.error(error.message)
+      process.exit(2)
+    }' "$REPO/tools/run-viewer/server/sign-in.ts" "$ALLOWED_DOMAINS" "$ALLOWED_ACCOUNTS")" ||
+    fail 'the allowed domains or accounts are not right'
+  ALLOWED_DOMAINS="${LISTS%%$'\n'*}"
+  ALLOWED_ACCOUNTS=
+  [[ "$LISTS" != *$'\n'* ]] || ALLOWED_ACCOUNTS="${LISTS#*$'\n'}"
+  [[ "$ALLOWED_DOMAINS$ALLOWED_ACCOUNTS" =~ ^[a-z0-9_.,@+-]+$ ]] ||
+    fail 'an allowed account holds a character systemd would read differently'
+fi
 [[ "$DEST" == '~' || "$DEST" == '~/'* ]] && DEST="$HOME${DEST:1}"
 DEST="$(realpath -m -- "$DEST")"
 
@@ -84,18 +128,27 @@ esac
 render() {
   local text name
   text="$(<"$HERE/$1")"
-  for name in REPO NODE DEST TOKEN_FILE USER GROUP WORKERS ROOTS STAGING MIN_FREE_GB REMOTE_REPO; do
+  for name in REPO NODE DEST TOKEN_FILE USER GROUP WORKERS ROOTS STAGING MIN_FREE_GB REMOTE_REPO \
+    ALLOWED_DOMAINS ALLOWED_ACCOUNTS; do
     text="${text//"@$name@"/"${!name}"}"
   done
   printf '%s\n' "$text"
 }
+# One name for both kinds, so that installing one always replaces the other.
 VIEWER_UNIT=kovo-run-viewer-devbox.service
+if [[ "$AUTH" == tailscale ]]; then
+  VIEWER_TEMPLATE=$VIEWER_UNIT
+  SERVE_TARGET=unix:/run/kovo-run-viewer/viewer.sock
+else
+  VIEWER_TEMPLATE=kovo-run-viewer-devbox-token.service
+  SERVE_TARGET=http://127.0.0.1:4180
+fi
 PULL_UNITS=(kovo-run-viewer-pull.service kovo-run-viewer-pull.timer)
 
 if [[ "$DRY_RUN" == 1 ]]; then
   echo 'dry run: nothing is written'
   echo "--- /etc/systemd/system/$VIEWER_UNIT"
-  render "$VIEWER_UNIT"
+  render "$VIEWER_TEMPLATE"
   for unit in "${PULL_UNITS[@]}"; do
     echo "--- $USER_UNIT_DIR/$unit"
     render "$unit"
@@ -104,13 +157,16 @@ else
   umask 077
   mkdir -p "$USER_UNIT_DIR" "$VIEWER_DIR" "$DEST"
   chmod 700 "$VIEWER_DIR" "$DEST"
-  if [[ ! -s "$TOKEN_FILE" ]]; then
-    "$NODE" -p '"KOVO_RUN_VIEWER_TOKEN=" + crypto.randomBytes(32).toString("base64url")' >"$TOKEN_FILE"
+  if [[ "$AUTH" == token ]]; then
+    if [[ ! -s "$TOKEN_FILE" ]]; then
+      "$NODE" -p '"KOVO_RUN_VIEWER_TOKEN=" + crypto.randomBytes(32).toString("base64url")' >"$TOKEN_FILE"
+    fi
+    chmod 600 "$TOKEN_FILE"
   fi
-  chmod 600 "$TOKEN_FILE"
-  render "$VIEWER_UNIT" >"$VIEWER_DIR/$VIEWER_UNIT"
+  render "$VIEWER_TEMPLATE" >"$VIEWER_DIR/$VIEWER_UNIT"
   for unit in "${PULL_UNITS[@]}"; do render "$unit" >"$USER_UNIT_DIR/$unit"; done
-  echo "written to $VIEWER_DIR and $USER_UNIT_DIR; the access token is in $TOKEN_FILE"
+  echo "written to $VIEWER_DIR and $USER_UNIT_DIR"
+  [[ "$AUTH" != token ]] || echo "the access token is in $TOKEN_FILE"
 fi
 
 echo 'To start the viewer:'
@@ -118,7 +174,13 @@ echo 'To start the viewer:'
 echo "  sudo install -m 0644 \"$VIEWER_DIR/$VIEWER_UNIT\" /etc/systemd/system/$VIEWER_UNIT"
 echo '  sudo systemctl daemon-reload'
 echo "  sudo systemctl enable --now $VIEWER_UNIT"
-echo '  tailscale serve --bg --https=4180 http://127.0.0.1:4180'
+echo "  sudo systemctl restart $VIEWER_UNIT"
+echo "  tailscale serve --bg --https=4180 $SERVE_TARGET"
+# An access token from an earlier --auth token install opens nothing any more, but it should not lie around.
+if [[ "$AUTH" == tailscale && -e "$TOKEN_FILE" ]]; then
+  echo 'Once signing in with a Tailscale account works, remove the old access token:'
+  echo "  rm \"$TOKEN_FILE\""
+fi
 echo 'To fetch runs every 30 minutes, also while logged out:'
 echo '  systemctl --user daemon-reload'
 echo '  systemctl --user enable --now kovo-run-viewer-pull.timer'

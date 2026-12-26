@@ -75,7 +75,12 @@ test('the viewer shows a run at its own addresses, with nothing on the console',
   execFileSync(process.execPath, [vite, ...build], { cwd: REPO_ROOT, stdio: 'pipe' })
   const dataDir = tempDir(t)
   const runId = await recordRun(dataDir)
-  const viewer = new RunViewer({ roots: [dataDir], token: TOKEN, pagesDir, workRoot: tempDir(t) })
+  const viewer = new RunViewer({
+    roots: [dataDir],
+    auth: { kind: 'token', token: TOKEN },
+    pagesDir,
+    workRoot: tempDir(t),
+  })
   const server = await viewer.listen(0, '127.0.0.1')
   t.after(() => {
     server.closeAllConnections()
