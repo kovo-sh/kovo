@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * Same-tenant live role-denial ledger (`layer: engine`, run-scoped). Indexes principal exchanges by (origin, METHOD,
  * pathAndQuery, canonical body) and pairs an owner control (2xx, decoded `ok`, substantive) with a member denial (403,

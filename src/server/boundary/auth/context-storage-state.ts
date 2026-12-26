@@ -1,3 +1,4 @@
+// @closed-union
 import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'

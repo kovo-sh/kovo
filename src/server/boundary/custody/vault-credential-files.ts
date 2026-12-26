@@ -1,3 +1,4 @@
+// @closed-union
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'

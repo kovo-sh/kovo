@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * Pure classification for `LiveRoleDenialLedger` (`layer: engine`, zero I/O): canonical request-body keys, the
  * non-credential request-header parity hash, anti-forgery carriage, non-self redirect detection, witness snapshots and

@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * Why a sub-worker stopped, as the board's `stopped` lifecycle event carries it. The lead lifecycle reads the cause: a
  * Prover lost to its infrastructure (`infra_outage`) never judged its lead, so that lead waits for one more Prover; a

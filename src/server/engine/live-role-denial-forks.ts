@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * Role-denial ledgers of the run's lab forks (`layer: engine`, run-scoped). A fork hop records the canonical origin, yet
  * its grants and refusals never happened on the live target, so it never enters the canonical ledger. A proof round that

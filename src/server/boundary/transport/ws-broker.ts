@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * GraphQL-over-WebSocket subscription conversation (`graphql-ws` and `subscriptions-transport-ws`) for the
  * `RequestBroker` WebSocket pipeline.
