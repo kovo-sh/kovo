@@ -5,6 +5,7 @@
  *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
  *   (d) the review pass argues an independent source case while a dependent one waits for its sealed review.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -175,6 +176,7 @@ describe('(d) review lane order', () => {
     const independentArgued = Promise.withResolvers<void>()
     const wall = AbortSignal.timeout(4_000)
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: await stageAppRepo(own.app, scratch),
       leads,

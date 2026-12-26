@@ -1,7 +1,8 @@
 /**
  * Stalled post-merge P0 fix-forward (TRAIN-P0-PROGRESSED-STALL). A dead claimant whose `agents/fix-p0-<id>` branch
  * has commits owns its P0 ONLY while that branch is live in the merge train: a `queued` / `in_flight` (gating,
- * landing) ticket, or a `landed` ticket at the branch tip. Otherwise the dispatcher died after committing without
+ * landing) ticket, a `landed` ticket at the branch tip, or a `failed` one its live orphan repair is fixing (a second
+ * worker would start over on a fresh branch, 2026-12-26). Otherwise the dispatcher died after committing without
  * enqueueing (e.g. `DONE exit=1` on a pre-enqueue guard) and nothing will ever land the branch: the P0 is stalled.
  * post-merge-p0-dispatch.mts ledgers `p0_stalled`, logs `POST_MERGE_P0_STALLED` and re-dispatches the same stream
  * as a continuation on the existing branch (kovo-dispatch resumes `agents/<stream>`), quoting the failure tail.
@@ -9,9 +10,12 @@
  * The train state is read through the queue API (merge-train-queue.mjs `readQueue`); no new state file.
  */
 import { readFileSync } from 'node:fs'
+import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MergeInfraFault } from './merge-train-thrown-fail.mts'
+import type { DispatchObservation } from './merge-train-orphan-dispatch.mts'
+import type { MergeTrainTicket } from './merge-train-queue.mjs'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import type { FoldedOwner } from './post-merge-review-ledger.mts'
 import { isKernelLaneInfraStall } from './post-merge-p0-retry-schedule.mts'
@@ -20,6 +24,8 @@ import { isKernelLaneInfraStall } from './post-merge-p0-retry-schedule.mts'
 export type P0TrainPresence =
   | { kind: 'ticket'; state: 'queued' | 'in_flight'; sha: string }
   | { kind: 'landed'; sha: string }
+  /** Its failed ticket has a live orphan repair, which resumes this very branch (merge-train-orphan-sweep.mts). */
+  | { kind: 'repairing'; sha: string; pid: number }
   | { kind: 'absent'; tip: string; ticketState: string | null }
 
 /** The dead claimant's dispatcher outcome, quoted into the continuation brief. */
@@ -62,9 +68,14 @@ async function streamTickets(stream: string, env: NodeJS.ProcessEnv) {
   return readQueue(queuePath(env)).entries.filter(e => streamKeyOf(e.branch) === stream)
 }
 
+/** The repair the orphan sweep dispatched for a failed ticket (deleted once a sweep saw it exit). */
+type RepairableTicket = Pick<MergeTrainTicket, 'state' | 'sha'> & {
+  readonly orphanRepairDispatch?: DispatchObservation
+}
+
 /**
  * Ticket of `agents/<stream>` in the merge-train queue `queuePath(env)`. Live = queued / in_flight (any sha: the
- * train gates it) or landed at the current branch tip. A missing branch ref or unreadable queue throws (the caller
+ * train gates it), landed at the current branch tip, or failed with its orphan repair still running. A missing branch ref or unreadable queue throws (the caller
  * surfaces it as an unowned P0).
  */
 export async function p0TrainPresence(
@@ -82,6 +93,10 @@ export async function p0TrainPresence(
   const live = mine.find(e => e.state === 'queued' || e.state === 'in_flight')
   if (live?.state === 'queued' || live?.state === 'in_flight')
     return { kind: 'ticket', state: live.state, sha: live.sha }
+  for (const e of mine as readonly RepairableTicket[]) {
+    const pid = e.state === 'failed' ? e.orphanRepairDispatch?.pid : undefined
+    if (pid !== undefined && legacyPidOnlyAlive(pid)) return { kind: 'repairing', sha: e.sha, pid }
+  }
   if (mine.some(e => e.state === 'landed' && e.sha === tip)) return { kind: 'landed', sha: tip }
   return { kind: 'absent', tip, ticketState: mine.at(-1)?.state ?? null }
 }
@@ -170,6 +185,8 @@ export const presenceText = (p: P0TrainPresence): string => {
       return `train=${p.state}@${p.sha.slice(0, 12)}`
     case 'landed':
       return `train=landed@${p.sha.slice(0, 12)}`
+    case 'repairing':
+      return `train=repairing@${p.sha.slice(0, 12)} pid=${p.pid}`
     case 'absent':
       return `train=absent tip=${p.tip.slice(0, 12)} last_ticket=${p.ticketState ?? 'none'}`
     default:

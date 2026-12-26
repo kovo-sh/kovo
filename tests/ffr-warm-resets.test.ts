@@ -1,31 +1,56 @@
 /**
  * Fast fork recovery, M3 + M4 (`<5s`, `$0`, no Docker): what an explore fork may be reused on, and how its database goes
  * back to `S_0` in place.
- *   1. Any writable mount a reset may leave dirty (the fork's clone of a primary mount included) ends reuse, whatever
- *      method the round sent; a proof takes a clean heap only.
+ *   1. Any writable mount a reset may leave dirty ends reuse, whatever method the round sent; the fork's own clone of a
+ *      primary mount goes back to its snapshot after every round, or ends reuse too; a proof takes a clean heap only.
  *   2. The digest sees a burnt sequence value and a DDL change, so neither passes for `S_0` after a reset.
  *   3. SQLite goes back through its online backup (host-side, and by the container's own clients) under open handles; a
  *      busy file refuses.
  *   4. A Postgres replay stages nothing into `S_0` but files, and its journal is never taken for an app's.
  *   5. A reset ends the snapshot client alone.
- * The container engine is the only fake: a `docker` shim on `PATH` running the argv's client on the host. The live
+ * The container engine is the only fake: a `docker` shim on `PATH` running the argv's client on the host, and for the
+ * mount snapshots a runner that runs the helper's own program over host directories. The live
  * servers are `ffr-warm-resets-pg-docker.test.ts` and `vel-b-warm-reset-mysql-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { subscribe, unsubscribe } from 'node:diagnostics_channel'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { execFile } from 'node:child_process'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { promisify } from 'node:util'
 import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { readCatalogState } from '../src/server/runtime/lab/db-catalog-state-read.ts'
 import { createLabDbExecutor } from '../src/server/runtime/lab/db-plant-read-session.ts'
 import { sqliteBackupArgv } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
+import {
+  openForkMountSnapshot,
+  withClonedMounts,
+} from '../src/server/runtime/lab/lab-fork-mount-snapshot.ts'
+import type { ClonedForkMount } from '../src/server/runtime/lab/lab-fork-mount-snapshot.ts'
 import {
   clonePgServerArgs,
   pgStatementJournalArgs,
@@ -45,6 +70,7 @@ import type {
 } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { parseWriteSurface } from '../src/server/runtime/lab/lab-fork-write-surface.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type {
   FreshForkUniverse,
@@ -52,13 +78,14 @@ import type {
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { FORK_IDLE } from './helpers/fork-db-ports.ts'
+import { flagValues } from './helpers/pg-fork-server-engine.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-ffr-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 const live = (): AbortSignal => AbortSignal.timeout(10_000)
-const NO_MOUNTS: ForkWriteSurface = { rootfs: 'read_only', writableMounts: [] }
+const NO_MOUNTS: ForkWriteSurface = { rootfs: 'read_only', writableMounts: [], clonedMounts: [] }
 
 /** A `docker` whose `exec` runs the container's client on the host. */
 const bin = join(dir, 'bin')
@@ -116,6 +143,71 @@ const hostStaged = (file: string, s0File: string): SqliteForkStore => ({
   journals: 'beside_file',
 })
 
+const execFileAsync = promisify(execFile)
+
+/** The snapshot store of one fork's clone volumes, each a host directory: only the container around its helper is fake. */
+function snapshotOver(
+  t: TestContext,
+  volumes: Readonly<Record<string, string>>,
+  mounts: readonly ClonedForkMount[],
+) {
+  const dirs = new Map(Object.entries(volumes))
+  const calls: string[][] = []
+  const docker = async (argv: string[], signal?: AbortSignal): Promise<string> => {
+    assertSandboxRuleArgv(argv, 'lab')
+    calls.push(argv)
+    if (argv[0] === 'volume') {
+      dirs.set(argv.at(-1) ?? '', mkdtempSync(join(dir, 'snapshot-')))
+      return ''
+    }
+    const at = flagValues(argv, '--mount').map(value => {
+      const [, source = '', target = ''] =
+        /^type=volume,source=([^,]+),target=([^,]+)/.exec(value) ?? []
+      return { target, dir: dirs.get(source) ?? assert.fail(`no volume ${source}`) }
+    })
+    const onHost = (path: string): string => {
+      const mount = at.find(m => path === m.target || path.startsWith(`${m.target}/`))
+      return mount === undefined ? assert.fail(path) : mount.dir + path.slice(mount.target.length)
+    }
+    const [program = '', mode = '', text = ''] = argv.slice(-3)
+    const spec = JSON.parse(text) as { store: string; mounts: { live: string; except: string[] }[] }
+    const mapped = {
+      store: onHost(spec.store),
+      mounts: spec.mounts.map(m => ({ ...m, live: onHost(m.live) })),
+    }
+    const args = ['-e', program, mode, JSON.stringify(mapped)]
+    return (await execFileAsync(process.execPath, args, { signal })).stdout
+  }
+  const supervisor = {
+    claimArtifact: () => {},
+    releaseArtifact: () => {},
+    ownerExtraLabels: () => ({}),
+  }
+  const lifetime = openForkLifetime('fork-1', async () => ({ kind: 'gone', faults: [] }))
+  t.after(() => lifetime.close())
+  const store = openForkMountSnapshot(
+    { docker, supervisor },
+    { runId: 'ffr', imageName: 'relay:1', user: '1000:1000', mounts, clones: [], lifetime },
+  )
+  return { store, calls, lifetime }
+}
+
+/** A fork's clone volume of `/app/data` holding `seed`, and its snapshot store. */
+function clonedData(t: TestContext) {
+  const volume = mkdtempSync(join(dir, 'clone-'))
+  const data = join(volume, 'kovo-clone')
+  mkdirSync(join(data, 'sub'), { recursive: true })
+  writeFileSync(join(data, 'seed'), 'seed')
+  writeFileSync(join(data, 'sub', 'kept'), 'kept')
+  symlinkSync('seed', join(data, 'link'))
+  const mount = {
+    target: '/app/data',
+    volumeName: 'kovo-clone-1',
+    content: { kind: 'subpath' },
+  } as const
+  return { data, ...snapshotOver(t, { 'kovo-clone-1': volume }, [mount]) }
+}
+
 // ------------------------------------------------------------------------------------------------ M3
 
 /** What each path of the forked app does to its own database. */
@@ -125,7 +217,13 @@ const ROUTES: Readonly<Record<string, string>> = {
 }
 
 /** The real prove host over forks with their own SQLite file, reset through the production port. */
-function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged) {
+function lab(
+  t: TestContext,
+  writeSurface: ForkWriteSurface,
+  store = hostStaged,
+  mountOf: ((t: TestContext) => ReturnType<typeof clonedData>) | null = null,
+) {
+  const mounted: ReturnType<typeof clonedData>[] = []
   const forks: { checkedOut: number; disposed: number } = { checkedOut: 0, disposed: 0 }
   const counters: string[] = []
   const forkUniverse: ProveForkUniversePort = {
@@ -135,11 +233,17 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
       fork: async () => {
         forks.checkedOut += 1
         const { file, s0File } = forkFile()
+        const clone = mountOf?.(t)
+        if (clone !== undefined) mounted.push(clone)
         const server = createServer((req, res) => {
           const sql = ROUTES[req.url ?? '']
           if (sql !== undefined) execSql(file, sql)
+          if (clone !== undefined && req.url === '/upload') {
+            appendFileSync(join(clone.data, 'seed'), '+round')
+            writeFileSync(join(clone.data, 'upload'), 'round')
+          }
           res.setHeader('content-type', 'application/json')
-          res.end('{}')
+          res.end(JSON.stringify(clone === undefined ? {} : readdirSync(clone.data)))
         })
         await new Promise<void>(up => server.listen(0, '127.0.0.1', up))
         t.after(() => {
@@ -147,6 +251,7 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
           server.close()
         })
         const { exec, port } = portOver(t, file)
+        const dbReset = openForkWarmReset(exec, { kind: 'sqlite', store: store(file, s0File) })
         return {
           kind: 'forked',
           fork: {
@@ -154,7 +259,7 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
             origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
             fsSentinel: { kind: 'not_armed' },
             dbSnapshots: port,
-            warmReset: openForkWarmReset(exec, { kind: 'sqlite', store: store(file, s0File) }),
+            warmReset: clone === undefined ? dbReset : withClonedMounts(dbReset, clone.store),
             ...{ writeSurface, heap: CLEAN_S0_HEAP, ...FORK_IDLE },
             dispose: async () => void (forks.disposed += 1),
           },
@@ -181,13 +286,14 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
     ...{ kind: 'swarm_worker', workerId: 'w1', refusedWrites: { refusedWrite: () => {} } },
     ...{ signal: live(), sessionEnd: live() },
   }
-  const explore = async (url: string, method: string): Promise<void> => {
-    const script = `return (await kovo.http('alice', { method: '${method}', url: '${url}' })).status`
+  const explore = async (url: string, method: string): Promise<unknown> => {
+    const script = `return await (await kovo.http('alice', { method: '${method}', url: '${url}' })).text()`
     const out = await host.runExploreScript({ script, timeoutMs: 8_000, caller }, caller.signal)
     assert.equal(out.ok, true, JSON.stringify(out.error))
+    return out.returnValue
   }
   const count = (name: string) => counters.filter(c => c === `coding_prove.fork.${name}`).length
-  return { host, forks, counters, explore, count }
+  return { host, forks, counters, explore, count, mounted }
 }
 
 /** A fork launched with a staged DB, a sentinel dir and its own clone of the primary's data volume. */
@@ -196,7 +302,7 @@ const LAUNCHED = {
   owners: [
     { kind: 'host_staged_db', target: '/srv/db' },
     { kind: 'host_sentinel', target: '/kovo-sentinel/write' },
-    { kind: 'app_volume_clone', target: '/app/data' },
+    { kind: 'app_volume_clone', target: '/app/data', volumeName: 'kovo-clone-1' },
   ],
 } as const
 const CLONE_MOUNT = { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/data', RW: true }
@@ -209,7 +315,7 @@ const FORK_MOUNTS = [
 
 describe('M3: real mounts, never the HTTP method, decide whether a fork is kept', () => {
   it('a GET on a fork with a writable mount goes cold, though its DB reads back unchanged', async t => {
-    const l = lab(t, { rootfs: 'read_only', writableMounts: ['/app/uploads'] })
+    const l = lab(t, { rootfs: 'read_only', writableMounts: ['/app/uploads'], clonedMounts: [] })
     await l.explore('/health', 'GET')
     assert.equal(l.count('explore_spent.writable_mounts'), 1, String(l.counters))
     assert.equal(l.count('explore_mounts_clean'), 0)
@@ -249,20 +355,65 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     await l.host.closeExploreForks()
   })
 
-  it('a cloned app data volume goes cold: a DB reset never restores the files beside the database', async t => {
-    const mounts = [...FORK_MOUNTS, CLONE_MOUNT]
-    const surface = parseWriteSurface(JSON.stringify([false, mounts]), LAUNCHED)
-    assert.deepEqual(surface.writableMounts, ['/app/data'])
-    const l = lab(t, surface)
+  const CLONED = parseWriteSurface(JSON.stringify([false, [...FORK_MOUNTS, CLONE_MOUNT]]), LAUNCHED)
+
+  it('a cloned mount beside them: every round starts on its snapshot, though a GET wrote files and no row', async t => {
+    assert.deepEqual([CLONED.writableMounts, CLONED.clonedMounts], [[], ['/app/data']])
+    const l = lab(t, CLONED, hostStaged, clonedData)
+    const seeded = JSON.stringify(['link', 'seed', 'sub'])
+    const sorted = (text: unknown) => JSON.stringify((JSON.parse(String(text)) as string[]).sort())
+    assert.equal(sorted(await l.explore('/upload', 'GET')).includes('upload'), true)
+    assert.equal(
+      sorted(await l.explore('/health', 'GET')),
+      seeded,
+      'the upload never reached this round',
+    )
     await l.explore('/touch', 'POST')
+    assert.equal(l.count('explore_reused'), 2, String(l.counters))
+    assert.equal(l.count('explore_pod_reset.cloned_mounts'), 3)
+    assert.equal(
+      l.count('explore_pod_reset.sqlite'),
+      1,
+      'only the round that moved the DB resets it',
+    )
+    assert.equal(l.count('explore_spent.writable_mounts'), 0)
+    assert.deepEqual(l.forks, { checkedOut: 1, disposed: 0 })
+    assert.equal(readFileSync(join(l.mounted[0]?.data ?? '', 'seed'), 'utf8'), 'seed')
+    await l.host.closeExploreForks()
+  })
+
+  it('a cloned mount no reset covers, or one that cannot be put back, goes cold', async t => {
+    const bare = lab(t, CLONED)
+    await bare.explore('/health', 'GET')
+    assert.equal(bare.count('explore_spent.writable_mounts'), 1, String(bare.counters))
+    assert.deepEqual(bare.forks, { checkedOut: 1, disposed: 1 })
+
+    const broken = (t2: TestContext) => {
+      const clone = clonedData(t2)
+      const takeSnapshot = () => Promise.reject(new Error('no space'))
+      return { ...clone, store: { ...clone.store, takeSnapshot } }
+    }
+    const l = lab(t, CLONED, hostStaged, broken)
     await l.explore('/health', 'GET')
-    assert.equal(l.count('explore_reused'), 0, String(l.counters))
-    assert.equal(l.count('explore_pod_reset'), 0)
-    assert.equal(l.count('explore_spent.writable_mounts'), 2)
-    assert.deepEqual(l.forks, { checkedOut: 2, disposed: 2 })
-    // The clone of a mount the primary holds read-only carries nothing over.
-    const readOnly = JSON.stringify([false, [...FORK_MOUNTS, { ...CLONE_MOUNT, RW: false }]])
-    assert.deepEqual(parseWriteSurface(readOnly, LAUNCHED).writableMounts, [])
+    assert.equal(l.count('explore_mount_snapshot_failed'), 1, String(l.counters))
+    assert.equal(l.count('explore_reset_refused'), 1)
+    assert.equal(l.count('explore_spent.cloned_mounts_changed'), 1)
+    assert.deepEqual(l.forks, { checkedOut: 1, disposed: 1 })
+  })
+
+  it('only the very volume the launcher cloned is a clone; one the fork reads only carries nothing over', () => {
+    const surfaceOf = (mount: object) =>
+      parseWriteSurface(JSON.stringify([false, [...FORK_MOUNTS, mount]]), LAUNCHED)
+    for (const other of [
+      { ...CLONE_MOUNT, Name: 'live-data' },
+      { ...CLONE_MOUNT, Type: 'bind' },
+      { ...CLONE_MOUNT, Name: undefined },
+    ]) {
+      const { writableMounts, clonedMounts } = surfaceOf(other)
+      assert.deepEqual([writableMounts, clonedMounts], [['/app/data'], []])
+    }
+    const { writableMounts, clonedMounts } = surfaceOf({ ...CLONE_MOUNT, RW: false })
+    assert.deepEqual([writableMounts, clonedMounts], [[], []])
   })
 
   it('one unowned writable host bind beside them still sends every round cold', async t => {
@@ -334,6 +485,7 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     assert.deepEqual(parseWriteSurface(JSON.stringify([false, mounts]), launched), {
       rootfs: 'writable',
       writableMounts: ['/var/cache/app', '/var/unnamed'],
+      clonedMounts: [],
     })
     assert.deepEqual(parseWriteSurface('[true,null]', launched), NO_MOUNTS)
     for (const answer of ['{}', '[true]', '[null,[]]', '[true,[{"Destination":"/x"}]]'])
@@ -486,6 +638,85 @@ describe('M4: SQLite goes back in place, or the fork goes cold', { concurrency: 
       { kind: 'helper_container', user: '1000:1000' },
     ] as const)
       assert.equal(sqliteBackupArgv(conn('/d'), client, '/s').kind, 'unsupported')
+  })
+})
+
+// ------------------------------------------------------------------------------------------------ M4: mounts
+
+describe('M4: a cloned mount goes back to its snapshot in place, or refuses', () => {
+  it('puts back edits, deletions, additions, modes, links and mtimes; an open handle keeps its inode', async t => {
+    const { data, store, calls } = clonedData(t)
+    const at = (name: string) => join(data, name)
+    await store.takeSnapshot(live())
+    const was = { seed: statSync(at('seed')), root: statSync(data) }
+    writeFileSync(at('seed'), 'SEED')
+    chmodSync(at('seed'), 0o400)
+    unlinkSync(at('sub/kept'))
+    unlinkSync(at('link'))
+    symlinkSync('/etc/passwd', at('link'))
+    mkdirSync(at('new/deep'), { recursive: true })
+    writeFileSync(at('new/deep/file'), 'x')
+    await store.resetToSnapshot(live())
+    assert.equal(readFileSync(at('seed'), 'utf8'), 'seed')
+    const now = statSync(at('seed'))
+    assert.deepEqual([now.ino, now.mode], [was.seed.ino, was.seed.mode])
+    assert.equal(Math.floor(now.mtimeMs), Math.floor(was.seed.mtimeMs))
+    assert.equal(Math.floor(statSync(data).mtimeMs), Math.floor(was.root.mtimeMs))
+    assert.equal(readFileSync(at('sub/kept'), 'utf8'), 'kept')
+    assert.equal(readlinkSync(at('link')), 'seed')
+    assert.equal(existsSync(at('new')), false)
+    // A directory where a file was, and a file where a directory was.
+    renameSync(at('sub'), at('seed2'))
+    writeFileSync(at('sub'), 'x')
+    unlinkSync(at('seed'))
+    mkdirSync(at('seed'))
+    await store.resetToSnapshot(live())
+    assert.deepEqual(readdirSync(data).sort(), ['link', 'seed', 'sub'])
+    assert.equal(readFileSync(at('sub/kept'), 'utf8'), 'kept')
+
+    const [create, snapshot = [], reset = []] = calls
+    assert.equal(create?.[0], 'volume')
+    const readonly = (argv: string[]) =>
+      flagValues(argv, '--mount').map(m => m.endsWith(',readonly'))
+    assert.deepEqual(
+      [readonly(snapshot), readonly(reset)],
+      [
+        [false, true],
+        [true, false],
+      ],
+    )
+  })
+
+  it('refuses without a snapshot, on a changed SQLite file, and once the fork is torn down', async t => {
+    const { data, store, lifetime } = clonedData(t)
+    execSql(join(data, 'queue.db'), SCHEMA)
+    await assert.rejects(store.resetToSnapshot(live()), /no volume/)
+    await store.takeSnapshot(live())
+    await store.resetToSnapshot(live())
+    writeFileSync(join(data, 'queue.db-wal'), 'x')
+    await assert.rejects(store.resetToSnapshot(live()), /a SQLite file changed/)
+    unlinkSync(join(data, 'queue.db-wal'))
+    execSql(join(data, 'queue.db'), "INSERT INTO notes (body) VALUES ('x')")
+    await assert.rejects(store.resetToSnapshot(live()), /a SQLite file changed/)
+    await lifetime.close()
+    await assert.rejects(store.resetToSnapshot(live()), /torn down/)
+  })
+
+  it("on a whole data volume the fork's own database is left to its own reset, and the files beside it go back", async t => {
+    const volume = mkdtempSync(join(dir, 'data-'))
+    const file = join(volume, 'app.db')
+    execSql(file, SCHEMA)
+    const content = { kind: 'sqlite_volume', liveFile: '/data/app.db' } as const
+    const mount = { target: '/data', volumeName: 'kovo-data-1', content }
+    const { store } = snapshotOver(t, { 'kovo-data-1': volume }, [mount])
+    await store.takeSnapshot(live())
+    execSql(file, "INSERT INTO notes (body) VALUES ('x')")
+    const moved = readFileSync(file)
+    writeFileSync(`${file}-journal`, 'j')
+    writeFileSync(join(volume, 'session'), 'x')
+    await store.resetToSnapshot(live())
+    assert.deepEqual(readdirSync(volume).sort(), ['app.db', 'app.db-journal'])
+    assert.deepEqual(readFileSync(file), moved)
   })
 })
 

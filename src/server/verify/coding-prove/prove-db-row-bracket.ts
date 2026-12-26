@@ -706,6 +706,7 @@ export async function armDbRowDiffRequest(
     anon: anon.exchangeId,
     tenancy: tenancy.tenancy,
   })
+  state.dbRowSnapshots.armed = { bracket, victimTenancy: tenancy.tenancy }
   core.onCounter?.('coding_prove.db_row_bracket.armed')
   return { kind: 'armed', request, bracket, exchangeIds: [...bracket.controlIds, probe.exchangeId] }
 }

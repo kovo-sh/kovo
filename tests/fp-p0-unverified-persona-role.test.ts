@@ -11,6 +11,7 @@
  * The reviewer is scripted at the external model edge: it reads ONLY the brief text and applies the stated rule. The
  * model's own obedience to the prompt is a live property this file does not measure.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -184,6 +185,7 @@ async function judge(snapshot: KernelInputSnapshotV1, denials: readonly Observed
   assert.equal(leads.length, 1, 'the served delete is admitted')
   const briefs: AttorneyBrief[] = []
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,

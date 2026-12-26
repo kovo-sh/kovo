@@ -63,6 +63,7 @@ function roundOf(deleteIntent = false) {
   const core = {
     runId: 'run-diff-attribution',
     targetOrigin: APP,
+    forkUniverse: { kind: 'unavailable', reason: 'test_no_fork_universe' },
     allowedOrigins: new Set([APP]),
     evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
     personaMap: new Map([

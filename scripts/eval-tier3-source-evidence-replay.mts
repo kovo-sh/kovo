@@ -30,6 +30,7 @@
  *   node scripts/eval-tier3-source-evidence-replay.mts [--shards N] [--json]
  * Exit: 0 pass, 1 gate violation, 2 usage / fixture error.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -401,6 +402,7 @@ async function runScenario(
     }
     const settledOf = new Map<string, string>()
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo,
       leads,

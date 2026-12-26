@@ -1,5 +1,6 @@
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import { sha256Hex } from '../invariants/crypto-forgery.ts'
+import { wireHeaderValues } from '../wire-leaves.ts'
 import { rbPair, refundOn } from './econ-binding.ts'
 import { reqJsonOf, reqPlane } from './transcript-host-view.ts'
 import { baselineSettlement } from './observed-baseline.ts'
@@ -589,11 +590,13 @@ function hydrateEconomicOperands(
     // c60-208b7a823d: a refused serial write bounds the quantity only as a state limit: a `409` (a `403`, `412` or `429`
     // refuses the caller, its precondition or its pace) that followed every accepted write, so it was hit at `qf`. It
     // bounds only a probe starting between `qb` and `qf`, where exceeding the control delta passes the refused quantity.
+    // c60-b26309e105: a refusal carrying `Retry-After` is a passing lock or throttle, as in `conservation.ts` `settlement`.
     const refused = inWinMut.filter(e => !is2xx(e.step.status))
     if (refused.length > 0) {
       const qp = evaluateJsonPathNumber(baseJson, sel)
       const hitAtFinal = (r: HEntry): boolean => {
         const o = foldStatus(r.step.status)
+        if (wireHeaderValues(r.step.responseHeaders).values.has('retry-after')) return false
         const notBefore = (e: HEntry): boolean =>
           is2xx(e.step.status) &&
           !strictlyBeforeByHostOrder(clockArmOf(e), clockArmOf(r), clockStrictlyBefore)

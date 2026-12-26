@@ -2,6 +2,7 @@
  * A finance-report app on real 127.0.0.1 listeners, one copy per lab fork, proved over the production in-process seam (no
  * internal mocks). The reports of a workspace are its owner's. `raw_path` guards the path as sent and routes it decoded,
  * so `/api/%72eports/..` walks past it; `decoded_path` guards what it routes; `none` serves every member by design.
+ * A report can be edited (`PATCH`) and commented on (`POST ../comments`) behind the same guard.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -12,7 +13,7 @@ import type { SealedKisRow } from '../../src/server/verify/leads/lead-admission.
 import { readKernelInputSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { LabForkPort } from '../../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { boundForkUniverse, pooledFork } from './fork-db-ports.ts'
-import { forkableAtS0 } from './forkable-at-s0.ts'
+import { forkableAtS0, remoteForkUniverse } from './forkable-at-s0.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -40,6 +41,7 @@ const USERS = new Map((['olga', 'mia'] as const).map(who => [`Bearer ${tokenOf(w
  */
 async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
   const reports = new Map<string, Report>()
+  const comments = new Map<string, string[]>()
   const roles = new Map<Who, string>([
     ['olga', 'owner'],
     ['mia', 'member'],
@@ -56,9 +58,10 @@ async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
       const decoded = decodeURIComponent(req.url ?? '/')
       const [, , id] =
         decoded.split('/').filter(Boolean)[0] === 'api' ? decoded.split('/').filter(Boolean) : []
+      const leaf = decoded.split('/')[4]
       if (listing === 'unavailable' && req.method === 'GET' && decoded === '/api/reports')
         return send(503, { error: 'unavailable' })
-      if (req.method === 'POST') {
+      if (req.method === 'POST' && leaf === undefined) {
         const made = { id: `rep_${randomUUID().slice(0, 13)}`, owner: who, note: '' }
         const note = String((JSON.parse(raw) as { note?: unknown }).note)
         reports.set(made.id, { ...made, note })
@@ -80,7 +83,20 @@ async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
       const allowed = perOwner ? report?.owner === who : who === 'olga'
       if (guard !== 'none' && seen.startsWith('/api/reports/') && !allowed)
         return send(403, { error: 'forbidden' })
-      return report ? send(200, report) : send(404, { error: 'not_found' })
+      if (!report) return send(404, { error: 'not_found' })
+      const notes = comments.get(report.id) ?? []
+      if (leaf === 'comments') {
+        if (req.method === 'GET') return send(200, { notes })
+        const { note } = JSON.parse(raw) as { note: string }
+        comments.set(report.id, [...notes, note])
+        return send(201, { ok: true })
+      }
+      if (req.method === 'PATCH') {
+        const { note } = JSON.parse(raw) as { note: string }
+        reports.set(report.id, { ...report, note })
+        return send(200, { ok: true })
+      }
+      return send(200, report)
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -106,12 +122,15 @@ export interface AuthzLoopbackRound {
   readonly guard: Guard
   readonly tenants: Readonly<Record<Who, string>>
   readonly mode?: string
+  /** `live`: a target attested as never forkable, so the round runs on the one live copy (`forks` unless given). */
+  readonly universe?: 'forks' | 'live'
   /** `absent` unless given. */
   readonly listing?: Listing
 }
 /** One proof through the production seam, with its counters and the capsules it sealed. */
 export async function proveOnForks(round: AuthzLoopbackRound) {
-  const { oracle, script, guard, tenants, mode, listing = 'absent' } = round
+  const { oracle, script, guard, tenants, mode } = round
+  const { universe = 'forks', listing = 'absent' } = round
   const perOwner = tenants.olga !== tenants.mia
   const live = await serveCopy(guard, perOwner, listing)
   let forks = 0
@@ -140,7 +159,7 @@ export async function proveOnForks(round: AuthzLoopbackRound) {
     {
       target: live.origin,
       personas: { olga: persona('olga', 'owner'), mia: persona('mia', 'member') },
-      forkUniverse: boundForkUniverse(port),
+      forkUniverse: universe === 'live' ? remoteForkUniverse() : boundForkUniverse(port),
     },
   )
   try {

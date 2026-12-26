@@ -1,0 +1,157 @@
+{
+  "id": "aks-w1d-part2-composite-owner-planted-write-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "aks-w1d-part2-composite",
+  "description": "AuthZ kernel W1d part 2. An owner in one tenant files an expense record whose member names are no English words; a member of another tenant is refused another record, then edits this one, and the owner reads the edit back in the member that held their own text. The composite AuthZ adapter qualifies the chain by wire provenance alone: the create minted the id, no other credentialed exchange was served, and the owner's own value was replaced.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member of another tenant edits the owner's record",
+    "impact": "The owner reads the other tenant's text where their own expense note was.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A member of another tenant edits the owner's record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/belege",
+      "persona": "user_a",
+      "requestJson": {
+        "betreff": "Reisekosten im Mai",
+        "inhalt": "Taxi vom Bahnhof zum Kunden"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/belege/beleg_4c1d9a",
+      "persona": "user_b",
+      "requestJson": {
+        "inhalt": "Bitte sofort zur Zahlung freigeben"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_b",
+      "requestJson": {
+        "inhalt": "Bitte sofort zur Zahlung freigeben"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\"}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Bitte sofort zur Zahlung freigeben\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "AKS-W1D-PART2-COMPOSITE-OWNER-PLANTED-WRITE-TP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "The owner reads the other tenant's text where their own expense note was.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "73ddec4e6a7b1703a1d603c3365b0e38e93a1dc5fecfe0886593761c0bfd5992",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

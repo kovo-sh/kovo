@@ -2,6 +2,7 @@
  * A host error of a review (a thrown sandbox, provider or budget fault) settles `faulted.lead_fault`, never an abstain the
  * model gave; and the span-claim check reads a probe exactly when the review rests on recorded exchanges.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -96,6 +97,7 @@ async function passOf(
   const abstained: string[] = []
   const { leads, snapshotOf, source } = caseOf(evidence)
   const summary = await runTier2JudgedPass({
+    timeline: UNRECORDED_REVIEW,
     ...{ repo, leads, snapshotOf, signal, secrets: [], lanes: 1 },
     source: { ...source, record: () => void persisted.push('source_evidenced') },
     observedDenialsOf: () => [],

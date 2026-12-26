@@ -4,10 +4,9 @@
  * the `FindingSink` commits with the finding is the authority; a capsule only lends it the protocol opId it lacks.
  * Pure, synchronous, zero I/O.
  */
-import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import type { ReplayProofReceiptRow } from '../../storage/schema.ts'
-import { leadOrigin } from './explore-lead-admission.ts'
+import { provedOperationOf } from './explore-lead-admission.ts'
 import type { ConfirmedProbe, LedgerOperation } from './lead-admission.ts'
 
 /** The receipt of one committed finding. */
@@ -21,21 +20,16 @@ export function committedOperationsOf(
   receipt: CommittedReceipt,
   probes: readonly ConfirmedProbe[],
 ): readonly LedgerOperation[] {
-  const { method, pathAndQuery } = receipt.target
+  const { origin, method, pathAndQuery } = receipt.target
   if (method === undefined || pathAndQuery === undefined) return []
-  const origin = leadOrigin(receipt.target.origin)
-  const target = canonicalLeadOperationKey(method, pathAndQuery)
-  const transport = splitOperationSuffix(target).path
-  const cited = probes.filter(
-    p =>
-      receipt.exchangeIds.includes(p.exchangeId) &&
-      p.origin === origin &&
-      splitOperationSuffix(p.operationKey).path === transport,
-  )
-  const keys = cited.length === 0 ? [target] : new Set(cited.map(p => p.operationKey))
-  return [...keys].map(operationKey => ({
-    origin,
-    operationKey,
-    vulnClass: receipt.vulnClass,
-  }))
+  const provedAs = (opId: string): LedgerOperation =>
+    provedOperationOf({ origin, method, pathAndQuery }, opId, receipt.vulnClass)
+  const cited = probes.flatMap(p => {
+    if (!receipt.exchangeIds.includes(p.exchangeId)) return []
+    const o = provedAs(splitOperationSuffix(p.operationKey).opId)
+    return p.origin === o.origin && p.operationKey === o.operationKey ? [o] : []
+  })
+  return cited.length === 0
+    ? [provedAs('')]
+    : [...new Map(cited.map(o => [o.operationKey, o])).values()]
 }

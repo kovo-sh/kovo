@@ -13,7 +13,12 @@ import {
   type ExploreWitnessRef,
   type UnprovedExploreLead,
 } from '../../../lead.ts'
-import { leadOperationKeyCovers, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  canonicalLeadOperationKey,
+  confirmedOperationKeyCovers,
+  leadOperationKeyCovers,
+  splitLeadOperationKey,
+} from '../../core/url/lead-operation-key.ts'
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { kisLosslessPathOf } from '../replay/kis-capsule-arms.ts'
 import type { AttemptedLeadOperation, LeadOperation, LedgerOperation } from './lead-admission.ts'
@@ -42,12 +47,33 @@ export const sameLeadOperation = (a: LeadOperation, b: LeadOperation): boolean =
   (leadOperationKeyCovers(a.operationKey, b.operationKey) ||
     leadOperationKeyCovers(b.operationKey, a.operationKey))
 
+/** The request target of a committed receipt: `method` is the recorded wire verb (`WS` for a conversation). */
+export interface ProvedTarget {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+}
+
+/** THE ledger entry of a receipt target, for the live ledger and for a resumed run's read-back alike. */
+export const provedOperationOf = (
+  { origin, method, pathAndQuery }: ProvedTarget,
+  opId: string | undefined,
+  vulnClass: string,
+): LedgerOperation => ({
+  origin: leadOrigin(origin),
+  operationKey: canonicalLeadOperationKey(method, pathAndQuery, opId),
+  vulnClass,
+})
+
 /** The finding leaves nothing to argue for `oracle` on the operation: same operation, and its class settles the question. */
 export const confirmationCovers = (
   c: LedgerOperation,
   operation: LeadOperation,
   oracle: string,
-): boolean => sameLeadOperation(c, operation) && settlesReviewOf(c.vulnClass, oracle)
+): boolean =>
+  c.origin === operation.origin &&
+  confirmedOperationKeyCovers(c.operationKey, operation.operationKey) &&
+  settlesReviewOf(c.vulnClass, oracle)
 
 /**
  * One recorded `broker_exchanges` row with its wire planes. `personaHandle` is the host-injected

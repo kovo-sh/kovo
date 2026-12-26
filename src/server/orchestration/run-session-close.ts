@@ -44,6 +44,8 @@ import {
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
 import { RunAbortError } from '../run-context.ts'
 import { PostLoopStepAttempt } from '../observability/post-loop-timeline.ts'
+import { isDisconnectStep, type PostLoopReviewRecorder } from '../observability/post-loop-review.ts'
+import { reviewFailureOf } from './review-failure.ts'
 import { redact } from '../redact.ts'
 import { TIER2_JUDGED_DRAIN_HOLD_MS } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
@@ -179,12 +181,17 @@ function closeStepGuard(
   storage: LiveRunGraph['storage'],
   runId: string,
   assignmentId: string,
+  timeline: Pick<PostLoopReviewRecorder, 'disconnecting'>,
 ): { readonly guard: CloseStepGuard; readonly failed: readonly CloseStep[] } {
   const failed: CloseStep[] = []
   const guard: CloseStepGuard = (step, fn) => {
+    const end = isDisconnectStep(step) ? timeline.disconnecting(step) : null
     try {
-      return fn()
+      const value = fn()
+      end?.({ kind: value === 'left_to_run_owner' ? 'left_to_run_owner' : 'succeeded' })
+      return value
     } catch (err) {
+      end?.({ kind: 'threw', error: err })
       failed.push(step)
       reportCloseStepFailure(storage, runId, assignmentId, step, err)
       return undefined
@@ -218,7 +225,9 @@ export function startPostLoopReview(
   const { repoDir } = session
   if (repoDir === null || plan === null) return null
   return (async () => {
-    const intake = await pinRepoIntake(repoDir, session.intakeSnapshotParent, parent)
+    const intake = await reviewed.timeline.pinning(() =>
+      pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
+    )
     const wall = openReviewWall({ signal: parent, runtime: session.graph.runtime }, plan.maxWallMs)
     try {
       await pass(session, plan, intake, wall)
@@ -405,10 +414,11 @@ export function closeRunSession(
 ): Promise<void> | null {
   const { graph, run, assignment, secrets } = session
   const { storage } = graph
-  const { guard, failed } = closeStepGuard(storage, run.id, assignment.id)
   const timeline = new PostLoopStepAttempt(storage, run.id, graph.runtime, text =>
     redact(text, secrets),
   )
+  const reviewTimeline = timeline.review(reviewFailureOf)
+  const { guard, failed } = closeStepGuard(storage, run.id, assignment.id, reviewTimeline)
   guard('record_origin_coverage', () =>
     timeline.coverage(
       () => recordV9OriginCoverage(graph, run, assignment, graph.originBudgetBreaker, secrets),
@@ -486,10 +496,17 @@ export function closeRunSession(
     // wake reconcile / actor disposal stop a paused or stopped run's refreshers with consistent bookkeeping. A read
     // fault fails closed (refreshers retained, step reported).
     guard('stop_refreshers', () => {
-      if (sessionOwnsRun(run, storage.run(run.id)))
-        graph.personaAuth.stopRunRefreshers(run.id, 'run')
+      if (!sessionOwnsRun(run, storage.run(run.id))) return 'left_to_run_owner'
+      graph.personaAuth.stopRunRefreshers(run.id, 'run')
+      return undefined
     })
-    return session.releaseForks()
+    const forksEnded = reviewTimeline.disconnecting('release_forks')
+    const faults: unknown[] = []
+    const released = session.releaseForks(error => void faults.push(error))
+    const recordForks = (): void =>
+      forksEnded(faults.length > 0 ? { kind: 'threw', error: faults[0] } : { kind: 'succeeded' })
+    void released.then(recordForks, error => forksEnded({ kind: 'threw', error }))
+    return released
   }
   const targetsReleased = releaseLiveTargets()
   // Phase 2 review: a session that still owns the run it settles, or one Phase 1 stopped on its deadline; advisory, CI exit 0.
@@ -499,7 +516,12 @@ export function closeRunSession(
     mandate === null || leadSet === null
       ? null
       : (guard('start_post_loop_review', () =>
-          startReview(session, { leadSet, evidence }, mandate.signal, targetsReleased),
+          startReview(
+            session,
+            { leadSet, evidence, timeline: reviewTimeline },
+            mandate.signal,
+            targetsReleased,
+          ),
         ) ?? null)
   const releaseReview = (): void => {
     evidence.release()

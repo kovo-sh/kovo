@@ -1,6 +1,7 @@
 /**
- * The AuthZ cores' lane of a settled round (`layer: verify`, sync, zero sends). A round on one attested fork whose own
- * settlement did not confirm is read once more by the core of its family (`{authz-effect,wire-rbac}-input.ts`):
+ * The AuthZ cores' lane of a settled round (`layer: verify`, sync, zero sends). A round of an attested universe (one fork,
+ * or a live target that can never fork) whose own settlement did not confirm is read once more by the core of its family
+ * (`{authz-effect,wire-rbac}-input.ts`):
  *  - the core confirms: that witnessed verdict settles the round;
  *  - the effect is real but the wire proves no policy: the rejection says so (`effect_policy_open`), and names what is
  *    missing. It is never a confirmation; the round's lead stays open for the Tier 2 review;

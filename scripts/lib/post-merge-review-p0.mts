@@ -24,8 +24,8 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, realpathSync, writeFileSync } from 'node:fs'
-import { basename, dirname, resolve, sep } from 'node:path'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 
 export type P0LeasePlan = { kind: 'leased'; lease: string[] } | { kind: 'refused'; reason: string }
@@ -98,11 +98,14 @@ function siblingTestGlob(path: string): string {
 
 /**
  * The finding-scoped lease for one P0 dispatch (lead first, then grouped members). `isKernel` answers kernel-manifest
- * membership (it may throw: an unreadable manifest fails the dispatch closed upstream).
+ * membership (it may throw: an unreadable manifest fails the dispatch closed upstream). `p0Dir`: the lead's earlier
+ * manifests. Files its one widened retry was granted stay granted: that retry is single for good, so a later attempt
+ * without them could only stop on the same files (2026-12-26, twice).
  */
 export function p0FindingLease(
   findings: ReadonlyArray<{ id: string; file: string }>,
   isKernel: (file: string) => boolean,
+  p0Dir: string,
 ): P0LeasePlan {
   if (!findings.length) return { kind: 'refused', reason: 'no findings to scope a lease' }
   const lease = new Set<string>()
@@ -115,7 +118,18 @@ export function p0FindingLease(
     kernel ||= isKernel(p.path)
   }
   if (kernel) for (const g of p0KernelLane(findings[0]!.id)) lease.add(g)
+  // A kernel file needs the kernel lane, which only a kernel finding's dispatch opens.
+  for (const g of widenedLeaseOf(p0Dir, findings[0]!.id)) if (kernel || !isKernel(g)) lease.add(g)
   return { kind: 'leased', lease: [...lease] }
+}
+
+/** The lease of the lead's widened retry (its `<id>-w.dag.json`, post-merge-p0-widen.mts); [] when it never ran. */
+function widenedLeaseOf(p0Dir: string, id: string): readonly string[] {
+  const file = join(p0Dir, `${id}-w.dag.json`)
+  if (!existsSync(file)) return []
+  const [node] = JSON.parse(readFileSync(file, 'utf8')) as { lease?: unknown }[]
+  if (!Array.isArray(node?.lease)) throw new Error(`${file} has no leased node`)
+  return node.lease.map(String)
 }
 
 /** Refuse a dispatch whose base (`HEAD` of `repo`) is not exactly the local `main` tip. */

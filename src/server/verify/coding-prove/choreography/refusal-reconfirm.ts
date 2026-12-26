@@ -7,7 +7,7 @@
  * own refused bytes, so it can grant nothing.
  */
 import { isAuthRefusal } from '../../../kernel/support/object-binding-credential-plane.ts'
-import { sameAddress, sameWire } from '../projector/attested-round.ts'
+import { sameAddress, sameWire } from '../projector/round-hops.ts'
 import { replayExchange } from '../prove-control-replay.ts'
 import { roundDbUniverseOf } from '../prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'

@@ -10,16 +10,8 @@
 import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
-import {
-  around,
-  isAnon,
-  sameActor,
-  sameAddress,
-  sameWire,
-  served,
-  type AttestedRound,
-  type AuthzCoreBuild,
-} from './attested-round.ts'
+import { around, isAnon, sameActor, sameAddress, sameWire, served } from './round-hops.ts'
+import type { AttestedRound, AuthzCoreBuild } from './attested-round.ts'
 
 type Build = AuthzCoreBuild<WireRbacInput>
 const none = (reason: string): Build => ({ kind: 'not_applicable', reason })

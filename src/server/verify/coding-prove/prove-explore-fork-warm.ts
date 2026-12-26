@@ -9,7 +9,8 @@
  *   - Alive: a fork that idled is asked whether its containers still run before a round gets it. One that died, or whose
  *     engine gives no answer, is disposed and the round asks the next idle one, else checks out a fresh one.
  *   - Fail closed: a fork whose container has a writable mount a reset may leave dirty serves one round (`ForkWriteSurface`): no
- *     sensor attests what such a mount holds, and a `GET` writes a file as well as a `POST`, so no method is ever asked.
+ *     sensor attests what such a mount holds, and a `GET` writes a file as well as a `POST`, so no method is ever asked. The
+ *     fork's own clones of its primary's mounts are snapshotted before its first round and put back after every one.
  *   - A round's fork is kept only when the round is proven read-only: it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
  *     challenge can leave a side effect behind) and the fork's OWN database reads back byte-identical: the host reads
  *     the fork's whole DB scope (rows, key counters, declared catalog) through the fork's snapshot port when the round leases it and again when it drains
@@ -29,6 +30,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { DbScopeDigest, DbScopeDigestRefusal } from '../../runtime/lab/db-row-digest-stream.ts'
 import {
+  clonedMountResets,
   mountsAttestable,
   resetOrReuseWarmPod,
   resetWarmPod,
@@ -98,6 +100,7 @@ type SpentReason =
   | 'host_mint'
   | 'unanswered_hop'
   | 'writable_mounts'
+  | 'cloned_mounts_changed'
   | { readonly kind: 'db_unattested'; readonly reason: DbUnattestedReason; readonly detail: string }
   | 'db_rows_changed'
 
@@ -167,6 +170,8 @@ export class WarmExploreForks {
   readonly #warned = new Set<DbUnattestedReason>()
   /** Whether this run already logged a refused reset (the counter counts every one). */
   #resetWarned = false
+  /** Whether this run already logged a failed mount snapshot (the counter counts every one). */
+  #snapshotWarned = false
   /** Aborts at run close: ends every read and reset a draining round still runs. */
   readonly #closing = new AbortController()
 
@@ -235,7 +240,7 @@ export class WarmExploreForks {
   ): Promise<ProveForkUniverse> {
     const taken = this.#taken.get(fork.forkId)
     this.#taken.delete(fork.forkId)
-    const dbBefore = taken ?? (await this.#dbAtLease(state.caller, fork, signal))
+    const dbBefore = taken ?? (await this.#atFirstLease(state.caller, fork, signal))
     const use: ExploreForkUse = { prepared: 0, settledClean: false, dbBefore }
     this.#leased.set(fork.forkId, use)
     const settle = async (): Promise<void> => {
@@ -248,15 +253,31 @@ export class WarmExploreForks {
     return { ...fork, dispose: () => (settled ??= this.#tracked(settle())) }
   }
 
-  /** A fresh fork's DB before its first hop; nothing is read for a fork no later round can get. */
-  async #dbAtLease(
+  /** A fresh fork's DB before its first hop, its cloned mounts snapshotted; neither for a fork no later round can get. */
+  async #atFirstLease(
     caller: RuntimeRoundCaller,
     fork: ProveForkUniverse,
     signal: AbortSignal,
   ): Promise<DbStateDigest> {
     if (warmForkOwnerOf(caller) === null)
       return { kind: 'unattested', reason: 'caller_keeps_no_fork', detail: caller.kind }
-    return this.#readDb(fork, signal)
+    const [db] = await Promise.all([this.#readDb(fork, signal), this.#snapshotMounts(fork, signal)])
+    return db
+  }
+
+  /** Snapshot the mounts `fork` cloned (never throws: a fork without its snapshot is refused by its reset, so goes cold). */
+  async #snapshotMounts(fork: ProveForkUniverse, signal: AbortSignal): Promise<void> {
+    if (!mountsAttestable({ reset: fork.warmReset, writeSurface: fork.writeSurface })) return
+    try {
+      for (const mounts of clonedMountResets(fork.warmReset)) await mounts.takeSnapshot(signal)
+    } catch (error) {
+      this.#onCounter?.('coding_prove.fork.explore_mount_snapshot_failed')
+      if (this.#snapshotWarned || signal.aborted) return
+      this.#snapshotWarned = true
+      console.warn(
+        `[coding-prove] warm explore fork mounts not snapshotted: ${forkErrorText(error)}`,
+      )
+    }
   }
 
   /** {@link dbStateDigestOf}, counting a digest that proved the kept catalog instead of introspecting it again. */
@@ -317,11 +338,11 @@ export class WarmExploreForks {
       return false
     }
     // The DB's own answer stands whatever the mounts are; a writable one ends reuse below all the same.
-    if (mountsAttestable(fork.writeSurface)) {
+    const pod = { heap: fork.heap, reset: fork.warmReset, writeSurface: fork.writeSurface }
+    if (mountsAttestable(pod)) {
       this.#onCounter?.('coding_prove.fork.explore_mounts_clean')
       this.#onCounter?.(`coding_prove.fork.explore_mounts_clean.rootfs_${fork.writeSurface.rootfs}`)
     } else this.#noteSpent('writable_mounts')
-    const pod = { heap: fork.heap, reset: fork.warmReset, writeSurface: fork.writeSurface }
     const settled = resetOrReuseWarmPod(
       pod,
       spent === null ? { kind: 'read_only' } : { kind: 'dirty', reason: spent },
@@ -333,7 +354,7 @@ export class WarmExploreForks {
       case 'reset': {
         const restored = await this.#restoredDb(fork, settled.port, use.dbBefore, ended)
         if (restored !== null) return this.#keep(owner, fork, settled.heap, restored)
-        this.#noteSpent('db_rows_changed')
+        this.#noteSpent(spent ?? 'cloned_mounts_changed')
         return false
       }
       case 'cold_fork':
@@ -344,7 +365,7 @@ export class WarmExploreForks {
   }
 
   /**
-   * Put a drifted fork's DB back through `port`, then read it again: that read when it is exactly `before` (counted
+   * Put a spent fork's stores back through `port`, then read its DB again: that read when it is exactly `before` (counted
    * `explore_pod_reset`), else `null`. A reset is never taken at its word (`explore_reset_refused`: it failed;
    * `explore_reset_unverified`: the DB read after it is not the pre-round one).
    */
@@ -371,7 +392,9 @@ export class WarmExploreForks {
     this.#onCounter?.('coding_prove.fork.explore_pod_reset')
     for (const store of port.sidecars)
       if (store.kind !== 'unresettable')
-        this.#onCounter?.(`coding_prove.fork.explore_pod_reset.${store.engine}`)
+        this.#onCounter?.(
+          `coding_prove.fork.explore_pod_reset.${store.kind === 'cloned_mounts' ? store.kind : store.engine}`,
+        )
     return after
   }
 

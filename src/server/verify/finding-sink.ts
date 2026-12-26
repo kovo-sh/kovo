@@ -500,7 +500,8 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
     })
     observers.onConfirmedOperation(
       outcome.origin,
-      outcome.method,
+      // The receipt's own verb (`WS` for a conversation), which a resumed run reads this operation back from.
+      outcome.receipt.receipt.target.method ?? outcome.method,
       outcome.path,
       opId || undefined,
       outcome.vulnClass,

@@ -37,9 +37,11 @@ import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import {
+  GRAPH_CODE_ROOTS,
   dataFileRoute,
   gateRunnerFiles,
   gateSelectorFiles,
+  isShippedTreeFile,
   KERNEL_MANIFEST,
   NESTED_BUILD_INPUT_RE,
   SELECTOR_ROOT,
@@ -199,7 +201,7 @@ const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
 ]
 /** Non-code files whose readers are found via path literals (docs pinned by suites). */
 const NON_CODE_SCOPED_RE = /^(?:(?:docs|plans|\.agents|\.opencode)\/.+|[^/]+\.md)$/
-const TRACED_TOPS = new Set(['src', 'worker', 'tests', 'scripts'])
+const TRACED_TOPS: ReadonlySet<string> = new Set(GRAPH_CODE_ROOTS)
 
 /** Kernel closure roots: every manifest file plus every code file under KERNEL_DIRS (existing files only). */
 function kernelRoots(root: string, kernel: ReadonlySet<string>): string[] {
@@ -301,6 +303,7 @@ function classifyChanged(
     if (!isCode) return 'data'
     if (!exists && !precise)
       return { full: `deleted/missing code file requires full inventory: ${f}` }
+    if (isShippedTreeFile(f)) return precise ? 'data' : { full: `shipped tree file: ${f}` }
     return 'traced'
   }
   if (!isCode && NON_CODE_SCOPED_RE.test(f)) return 'traced'
@@ -311,7 +314,7 @@ function classifyChanged(
 const shellRunnable = (root: string, f: string, precise: boolean): boolean =>
   f.startsWith('scripts/')
     ? existsSync(resolve(root, f)) || precise
-    : precise && TRACED_TOPS.has(f.split('/')[0]) && !isCodeFile(f)
+    : precise && TRACED_TOPS.has(f.split('/')[0]) && (!isCodeFile(f) || isShippedTreeFile(f))
 
 /**
  * Compute the fast tests impacted by `changedFiles` (repo-relative POSIX paths). Never throws:
@@ -529,7 +532,7 @@ export function computeImpactedTests(
       ]
       if (observers.length === 0)
         return full(
-          `non-code file under ${f.split('/')[0]}/ has no path referrer or ancestor directory reference: ${f}`,
+          `${isCodeFile(f) ? 'shipped' : 'non-code'} file under ${f.split('/')[0]}/ has no path referrer or ancestor directory reference: ${f}`,
         )
       for (const o of observers) seeds.add(o)
     }

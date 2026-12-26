@@ -197,7 +197,7 @@ describe('kovo.ws dials the universe its round is on', () => {
 
   it('a round pinned live: the same conversation stays on the live target and its lane', async t => {
     const h = await harness(t)
-    h.state.fork.explore = { kind: 'shared_recon_readonly' }
+    h.state.fork.explore = { kind: 'shared_recon_readonly', unforkable: null }
     await h.ws()
     await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!)
     assert.deepEqual([h.live.upgrades.length, h.fork.upgrades.length], [2, 0])

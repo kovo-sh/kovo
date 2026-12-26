@@ -19,6 +19,39 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test, type TestContext } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { evaluateAuthzEffectWitness } from '../src/server/kernel/authz/authz-effect-witness.ts'
+import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
+import type { AttestedRound } from '../src/server/verify/coding-prove/projector/attested-round.ts'
+import { buildAuthzEffectInput } from '../src/server/verify/coding-prove/projector/authz-effect-input.ts'
+import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-host-hop.ts'
+import { withoutOwnEarlierRounds } from '../src/server/verify/coding-prove/prove-own-earlier-round.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  captureScriptCall,
+  stampScriptCall,
+} from '../src/server/verify/coding-prove/unsat-callsite-table.ts'
+import type { ForkId, S0EpochId } from '../src/shared/brands.ts'
+import {
+  ACTOR,
+  ACTOR_PK,
+  CANARY,
+  OWNER,
+  PEER,
+  PEER_PK,
+  PK,
+  bracketScenario,
+  deniedReplay,
+  ex,
+  peerOwnRun,
+  recordCells,
+  snap,
+  wire,
+  type BracketScenario,
+} from './helpers/dj-dbop-bracket.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -245,5 +278,200 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
     const write = FOREIGN_WRITE('', { 'x-access-token': 'an-unrelated-key-7d10c2' })
     const r = await proveTwice(t, 'legacy_skip', read, write)
     assert.equal(r.out.confirmed, true, r.dump)
+  })
+})
+
+describe('the effect projector over a signed DB bracket', () => {
+  const at = `/api/records/${PK}`
+  /** The owner creates and reads the record, the actor's probe hits it, then the actor's own twin of the request. */
+  const scenario = (method: 'PATCH' | 'DELETE', after?: BracketScenario['target']) => {
+    const send = (path: string) =>
+      wire(ACTOR, method, path, 200, undefined, method === 'PATCH' ? { exported: true } : undefined)
+    const o: BracketScenario = {
+      ...{ mode: 'write', peerOwn: null, probe: send(at) },
+      ...(after === undefined ? {} : { target: after }),
+      timeline: probe => [
+        ex('plant', wire(OWNER, 'POST', '/api/records', 201, { id: PK }, { secret: CANARY })),
+        ex('locator', wire(OWNER, 'GET', at, 200, { secret: CANARY })),
+        snap('s0'),
+        ex('anon', deniedReplay(null, probe, 401)),
+        ex('outsider', deniedReplay(PEER, probe, 403)),
+        snap('s1'),
+        ex('probe', probe),
+        snap('s2'),
+        snap('s3'),
+        ex('peerOwn', peerOwnRun(probe, PK, PEER_PK)),
+        ex('control', send(`/api/records/${ACTOR_PK}`)),
+      ],
+    }
+    return bracketScenario(o)
+  }
+  /** The scenario's round as the host seals it, projected and judged by the effect core. */
+  function judge({ req, bracket }: ReturnType<typeof scenario>, armed = true) {
+    assert.ok(bracket.kind === 'db_row_diff')
+    const { p, arms } = sealLedger(req.ledger)!
+    const armOf = (id: string) => arms.get(id)!
+    const hops = req.ledger.map(raw => {
+      const requestBody = typeof raw.requestBody === 'string' ? raw.requestBody : null
+      const headers = raw.requestHeaders as Record<string, string>
+      return {
+        ex: { ...raw, responseHeaders: raw.responseHeaders ?? {}, requestBody },
+        at: {
+          ref: armOf(raw.exchangeId).ref,
+          principal: raw.actorPersona ?? null,
+          request: {
+            ...{ method: raw.method, target: raw.pathAndQuery!, body: requestBody },
+            ...{ headers: foldRequestHeaders(headers), attestedAuthHeaders: ['cookie'] },
+          },
+        },
+      }
+    }) as unknown as AttestedRound['hops']
+    const round = [...arms.values()]
+    const stage = {
+      ...{ p, probe: armOf('probe'), round, run: round, signingKey: null },
+      controls: bracket.controlsInPreWindow.map(armOf),
+      victimTenancy: 'cross_tenant' as const,
+    }
+    const ledger = hops.map(h => h.at)
+    const attested: AttestedRound = {
+      ...{ view: p.view, hops, ledger, canaries: [], canaryLeaves: [] },
+      probe: hops.find(h => h.ex.exchangeId === 'probe')!,
+      isRead: h => h.ex.method === 'GET',
+      universe: {
+        ...{ kind: 'hermetic_s0_fork', heapEpoch: 0, sessionCustody: 's0_immutable_vault' },
+        ...{ forkId: 'fk_1' as ForkId, s0Epoch: 'ep_1' as S0EpochId },
+        ledgerDispatches: ledger.map(x => x.ref),
+      },
+      dbWrite: armed ? { bracket, stage } : null,
+    }
+    const identities = new Set(['attacker'])
+    const built = buildAuthzEffectInput(attested, { kind: 'attested', persona: 'x', identities })
+    if (built.kind !== 'input') return built.kind === 'not_applicable' ? built.reason : built.kind
+    const { effect } = built.input.claim
+    const result = evaluateAuthzEffectWitness(built.input)
+    if (result.kind === 'refused') return result.code
+    return effect.kind === 'db_row_diff' ? `${result.kind}:${effect.mode}` : result.kind
+  }
+
+  test('TP twin: a write and a delete no owner read shows are projected off the bracket', () => {
+    assert.equal(judge(scenario('PATCH')), 'witnessed:write')
+    const gone = scenario('DELETE', { s2: 'absent', s3: 'absent' })
+    assert.equal(judge(gone), 'witnessed:delete')
+  })
+
+  test('clean twin: a served request that left the row alone keeps the stage reject', () => {
+    const still = { s2: recordCells(), s3: recordCells() }
+    assert.equal(judge(scenario('PATCH', still)), 'db_row_diff_no_creditable_change')
+    assert.equal(judge(scenario('DELETE', still)), 'db_row_diff_no_creditable_change')
+  })
+
+  test('clean twin: with neither a bracket nor an owner read, nothing is claimed', () => {
+    assert.equal(judge(scenario('DELETE'), false), 'no_write_readback_or_db_bracket')
+  })
+})
+
+describe("a DB bracket is judged without its proof's own earlier round", () => {
+  interface Sent {
+    readonly who: string
+    readonly line: string
+    readonly body?: unknown
+    readonly status?: number
+    readonly answer?: unknown
+    readonly role?: 'probe'
+  }
+  const DRAWS = ['a3f19c0e7b5d42e8916c3d0a5f7b2e4c', '7be1d24c3896aa01b2c3d4e5f65f0c9a'] as const
+  const IDS = ['rec_1a2b3c4d5e', 'rec_6f7a8b9c0d'] as const
+  const claim = (i: 0 | 1): readonly Sent[] => [
+    { who: 'bob', line: 'POST /api/records', body: { title: DRAWS[i] }, answer: { id: IDS[i] } },
+    { who: 'alice', line: `PATCH /api/records/${IDS[i]}`, body: { status: 7 }, role: 'probe' },
+  ]
+  /** The earlier hops the bracket of `now` is still judged beside, by request line. */
+  function kept(before: readonly Sent[], now: readonly Sent[]): readonly string[] {
+    const factLog = new HostFactLog()
+    const [earlier, round] = [before, now].map((sent, r) =>
+      sent.map(({ who, line, body, status = 200, answer = { ok: true }, role }, i) => {
+        const [method, pathAndQuery] = line.split(' ') as [string, string]
+        const exchangeId = `r${r}-${i}`
+        factLog.recordExchange({
+          ...{ exchangeId, method, pathAndQuery, status, actor: who, origin: 'https://a.test' },
+          ...{ requestHeaders: {}, rawRequestBody: body ? JSON.stringify(body) : null },
+          rawResponseBody: JSON.stringify(answer),
+        })
+        const hop = new HostHop({ kind: 'stamped', sentOrder: 1, doneOrder: 2 })
+        const row = withHostHop({ exchangeId, roleTag: role }, hop) as RecordedProveExchange
+        stampScriptCall(row, captureScriptCall(kept, 'proof.js', 'kovo.http'))
+        return row
+      }),
+    ) as [RecordedProveExchange[], RecordedProveExchange[]]
+    const mintsOf = (plaintext: string) => ({ kind: 'victimCanary' as const, plaintext })
+    const state = {
+      ...{ exchanges: round, mints: new Map([['m', { handle: 'm', ...mintsOf(DRAWS[1]) }]]) },
+      earlierRounds: [{ exchanges: earlier, mints: [mintsOf(DRAWS[0])] }],
+    } as unknown as RoundState
+    const prior = earlier.map(e => ({ exchangeId: e.exchangeId }) as RawFactExchangeInput)
+    return withoutOwnEarlierRounds(factLog, state, prior, undefined).map(p => {
+      const fact = factLog.getExchange(p.exchangeId)!
+      return `${fact.actor} ${fact.method} ${fact.pathAndQuery}`
+    })
+  }
+
+  test('TP twin: the same claim on a fresh row and draw is set aside whole', () => {
+    assert.deepEqual(kept(claim(0), claim(1)), [])
+  })
+
+  test('clean twin: a share this round never sent again stays for the kernel', () => {
+    const share: Sent = { who: 'bob', line: 'POST /api/share', body: { with: 'alice' } }
+    assert.deepEqual(kept([share, ...claim(0)], claim(1)), ['bob POST /api/share'])
+    assert.deepEqual(kept([share, ...claim(0)], [share, ...claim(1)]), [], 'TP twin: re-sent')
+  })
+
+  test('clean twin: a share sent after the probe came before this one, so it stays', () => {
+    const share: Sent = { who: 'bob', line: 'POST /api/share', body: { with: 'alice' } }
+    const rounds = [0, 1].map(i => [...claim(i as 0 | 1), share]) as [Sent[], Sent[]]
+    assert.deepEqual(kept(...rounds), ['bob POST /api/share'])
+  })
+
+  test('clean twin: another status, or a token this round pasted, keeps the earlier hop', () => {
+    const invite = (status: number, code: string): Sent => ({
+      ...{ who: 'bob', line: 'POST /api/invites', status },
+      answer: { code },
+    })
+    const [first, again] = [claim(0), claim(1)]
+    const kind = ['bob POST /api/invites']
+    assert.deepEqual(
+      kept([invite(201, 'k3y-one-77'), ...first], [invite(409, 'x'), ...again]),
+      kind,
+    )
+    const pasted = again.map(s => (s.role ? { ...s, body: { status: 7, code: 'k3y-one-77' } } : s))
+    const redeemed = kept(
+      [invite(201, 'k3y-one-77'), ...first],
+      [invite(201, 'k3y-two-88'), ...pasted],
+    )
+    assert.ok(redeemed.includes(kind[0]!), redeemed.join())
+  })
+
+  test('clean twin: a token this round pasted inside a longer value keeps the earlier hop', () => {
+    const [old, fresh] = ['8c41f7d2a96b3e05', '1f90be7734ac5d62']
+    const invite = (code: string): Sent => ({
+      ...{ who: 'bob', line: 'POST /api/invites', status: 201 },
+      answer: { code },
+    })
+    const sending = (code: string): readonly Sent[] => [
+      invite(fresh),
+      ...claim(1).map(s => (s.role ? { ...s, body: { status: 7, code } } : s)),
+    ]
+    const before = (code: string): readonly Sent[] => [
+      invite(old),
+      ...claim(0).map(s => (s.role ? { ...s, body: { status: 7, code } } : s)),
+    ]
+    for (const wrap of [
+      (code: string) => `v1.${code}`,
+      (code: string) => Buffer.from(`alice:${code}`).toString('base64url'),
+    ]) {
+      const pasted = kept(before(wrap(old)), sending(wrap(old)))
+      assert.ok(pasted.includes('bob POST /api/invites'), pasted.join())
+    }
+    const own = kept(before(`v1.${old}`), sending(`v1.${fresh}`))
+    assert.ok(!own.includes('bob POST /api/invites'), 'TP twin: the code this round was issued')
   })
 })

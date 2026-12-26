@@ -521,7 +521,7 @@ async function dispatchOne(
       return fail(`brief lint: ${templateLint.findings.map(x => `${x.id}@${x.line}`).join(',')}`)
     if (chain.chain)
       announceChain(f, chain.chain, { stateDir, say: deps.say, record: !chain.recorded })
-    const lease = p0FindingLease([f, ...all], x => isKernelFile(repo, x))
+    const lease = p0FindingLease([f, ...all], x => isKernelFile(repo, x), p0Dir(stateDir))
     if (lease.kind === 'refused') return fail(`lease: ${lease.reason}`)
     const base = p0BaseAlignment(repo)
     if (base.kind === 'refused') return fail(`base: ${base.reason}`)

@@ -18,6 +18,7 @@
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
+import type { ReviewCodeGraph, ReviewTimeline } from '../observability/post-loop-review.ts'
 import { UNRECORDED_TURN0 } from '../observability/turn0-timeline.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
@@ -28,6 +29,7 @@ import {
   attorneyBashPiToolOf,
   relayedTo,
 } from '../engine/coding-swarm/tool-surface.ts'
+import { codeGraphStatus } from '../engine/coding-swarm/code-graph-plane.ts'
 import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
@@ -42,6 +44,7 @@ import {
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import { resolveProfilePoolForRole } from '../runtime/llm/model-settings.ts'
 import { exportPinnedTree, type PinnedRepo } from '../verify/policy-corroboration/intake-pin.ts'
+import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
 import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
@@ -51,6 +54,8 @@ import {
   runSandboxCommand,
 } from './judged-attorney-shell.ts'
 import type { RunSession } from './run-session.ts'
+import { ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
+import { openReviewerConversations } from './reviewer-conversation.ts'
 import { liveSpanClaimCheckOf, type SpanClaimMessages } from './run-session-span-claims.ts'
 
 /** The run session facts a review pass binds its reviewer from (a strict subset of `RunSession`). */
@@ -96,7 +101,7 @@ export function openReviewWall(
   const deadlineMs = parent.runtime.wallNow() + maxWallMs
   const timer = parent.runtime.schedule(
     maxWallMs,
-    () => wall.abort(new Error('Post-loop review wall budget exhausted')),
+    () => wall.abort(new ReviewWallExhaustedError()),
     'ref',
   )
   return {
@@ -133,6 +138,8 @@ export interface ReviewPassWindow {
   readonly signal: Phase2AbortSignal
   readonly deadlineMs: number
   readonly maxWallMs: number
+  /** Records the pass; it adds nothing to a brief or a message. */
+  readonly timeline: ReviewTimeline
 }
 
 export interface PinnedRepoReviewerInput extends ReviewPassWindow {
@@ -244,6 +251,26 @@ const verdictToolDefOf = (t: PinnedReviewBrief['verdictTool']): SwarmLlmToolDef 
   function: { name: t.name, description: t.description, parameters: t.parameters },
 })
 
+/** The graph on the reviewers' plane once its stage ended, with the counts of its build. */
+function builtGraphOf(planeDir: string, counts: ReadonlyMap<string, number>): ReviewCodeGraph {
+  const status = codeGraphStatus(planeDir)
+  switch (status.kind) {
+    case 'ready':
+      return {
+        kind: 'built',
+        fileCount: counts.get('surface.code_graph.files') ?? 0,
+        parseErrorFileCount: counts.get('surface.code_graph.parse_error_files') ?? 0,
+      }
+    case 'failed':
+      return { kind: 'failed', reason: status.reason }
+    case 'pending':
+    case 'absent':
+      return { kind: 'not_ready' }
+    default:
+      return assertNever(status, 'code graph status')
+  }
+}
+
 /** Bind one pass's reviewer over the pinned intake commit. */
 export function bindPinnedRepoReviewer(
   input: PinnedRepoReviewerInput,
@@ -295,7 +322,11 @@ export function bindPinnedRepoReviewer(
     leaseMode: 'sticky_workspace',
     runSignal: signal,
     bump: () => undefined,
-    seedSharedPlane: codeGraph.seed,
+    seedSharedPlane: (planeDir, seedSignal) =>
+      input.timeline.codeGraph(
+        () => codeGraph.seed(planeDir, seedSignal),
+        () => builtGraphOf(planeDir, graphCounts),
+      ),
     runScratchDir: null,
     timeline: UNRECORDED_TURN0,
   })
@@ -324,8 +355,8 @@ export function bindPinnedRepoReviewer(
   const llmOf = (
     tools: Parameters<typeof createV9TurnDriver>[0]['tools'],
     callSignal: AbortSignal,
-  ): ReturnType<typeof createSeamLlmPort> =>
-    createSeamLlmPort(
+  ): ReturnType<typeof createSeamLlmPort> => {
+    const port = createSeamLlmPort(
       {
         turnDriver: createV9TurnDriver({
           storage,
@@ -345,6 +376,22 @@ export function bindPinnedRepoReviewer(
       },
       () => undefined,
     )
+    return {
+      ...port,
+      complete: req =>
+        port.complete(req).catch((err: unknown) => {
+          throw withRefusalCause(err, metrics.terminationReason)
+        }),
+    }
+  }
+  const conversations = openReviewerConversations({
+    dataDir: storage.directory,
+    runId: run.id,
+    reviewerId,
+    secrets: session.secrets,
+    runtime: hostRuntime,
+    timeline: input.timeline,
+  })
   const review = async <End>(
     brief: PinnedReviewBrief,
     submissions: ReviewSubmissions<End>,
@@ -358,11 +405,16 @@ export function bindPinnedRepoReviewer(
     const unbind = workspace.bindBuiltinRelayDispatcher(
       relayedTo(attorneyBuiltinsOf(workspace.shared, bumpGraph)),
     )
+    const conversation = conversations.open(packetOf(brief))
+    const tell = (content: string): void => {
+      messages.push({ role: 'user', content })
+      conversation.hostMessage(content)
+    }
+    const messages: SwarmLlmMessage[] = [
+      { role: 'system', content: brief.system },
+      { role: 'user', content: brief.caseFile },
+    ]
     try {
-      const messages: SwarmLlmMessage[] = [
-        { role: 'system', content: brief.system },
-        { role: 'user', content: brief.caseFile },
-      ]
       const conversationId = `${reviewerId}.${brief.leadId}`
       let wrapUpNoticed = false
       let textOnlyNoticed = false
@@ -376,15 +428,17 @@ export function bindPinnedRepoReviewer(
               verdictTool: verdictTool.name,
             })
         if (turn > 0 && notice !== null) {
-          messages.push({ role: 'user', content: notice })
+          tell(notice)
           wrapUpNoticed = true
         }
-        const res = await llm.complete({
-          messages: [...messages],
-          tools: [bashTool, verdictToolDefOf(verdictTool)],
-          conversation: { id: conversationId, turn },
-          signal: callSignal,
-        })
+        const res = await conversation.ask(() =>
+          llm.complete({
+            messages: [...messages],
+            tools: [bashTool, verdictToolDefOf(verdictTool)],
+            conversation: { id: conversationId, turn },
+            signal: callSignal,
+          }),
+        )
         messages.push({
           role: 'assistant',
           content: res.text,
@@ -394,14 +448,11 @@ export function bindPinnedRepoReviewer(
         if (res.toolCalls.length === 0) {
           // Cut at the provider's output ceiling: nothing was concluded, so the reply continues (never a text-only turn).
           if (res.finishReason === 'length') {
-            messages.push({ role: 'user', content: LENGTH_CONTINUATION_NOTICE })
+            tell(LENGTH_CONTINUATION_NOTICE)
             continue
           }
           if (textOnlyNoticed) return submissions.unfinished()
-          messages.push({
-            role: 'user',
-            content: reviewTextOnlyNoticeOf(bashTool.function.name, verdictTool.name),
-          })
+          tell(reviewTextOnlyNoticeOf(bashTool.function.name, verdictTool.name))
           textOnlyNoticed = true
           continue
         }
@@ -411,7 +462,10 @@ export function bindPinnedRepoReviewer(
           if (name === verdictTool.name) {
             // A rejected verdict is the tool result (the model resubmits); only a valid one ends the conversation.
             const checked = submissions.submit(res.toolCalls.length, raw)
-            if (checked.kind === 'accepted') return checked.end
+            if (checked.kind === 'accepted') {
+              conversation.accepted(call)
+              return checked.end
+            }
             content = checked.toolResult
           } else if (name === bashTool.function.name) {
             const parsed = attorneyCommandOf(raw)
@@ -421,9 +475,11 @@ export function bindPinnedRepoReviewer(
                 : await runSandboxCommand(workspace.sandbox, parsed.command, hostRuntime.wallNow())
           } else content = `unknown tool ${name}: use bash or ${verdictTool.name}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
+          conversation.toolResult(call, content)
         }
       }
     } finally {
+      conversation.end()
       unbind()
       await workspace.release()
     }
@@ -435,6 +491,7 @@ export function bindPinnedRepoReviewer(
     spanClaimsOf: messagesOf => liveSpanClaimCheckOf((tool, s) => llmOf([tool], s), messagesOf),
     spendUsd: () => metrics.costUsd,
     close: async () => {
+      const conversationsSaved = conversations.close() // beside the teardown, which takes longer
       try {
         await codeGraph.drain() // before the plane it writes to and the tree it reads are removed
         if (graphCounts.size > 0)
@@ -445,6 +502,7 @@ export function bindPinnedRepoReviewer(
         await shells.close()
       } finally {
         mounted.release()
+        await conversationsSaved
       }
     },
   }

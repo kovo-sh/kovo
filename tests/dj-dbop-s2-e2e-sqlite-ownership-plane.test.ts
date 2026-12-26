@@ -525,6 +525,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // G1: bob's one fresh canary-carrying create is no grant. G3a: round 2 re-runs the create (a new note); round 1's
     // disclosed canary is bob's own value (never an id issued to the actor) and round 1's create is the same create
     // with its canary rotated, so both rounds confirm on the DB read stage.
+    assert.ok(
+      (r.counters.get('coding_prove.db_bracket.own_earlier_round_set_aside') ?? 0) > 0,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
     for (const v of ['db_row_diff_victim_wire_write', 'db_row_diff_row_owner_unattested'])
@@ -584,6 +588,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // G4: round 2's first read shows round 1's own fresh doc on the owner's frontier; the live `custodyOf` walk now
     // attests it `owned` by bob (`classifyFrontierSiblings`), so the `priorCreateKeys` seal sets it aside and round 2
     // confirms too.
+    assert.ok(
+      (r.counters.get('coding_prove.db_bracket.own_earlier_round_set_aside') ?? 0) > 0,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(
@@ -601,6 +609,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // run are the same claim with that one draw rotated (`sameProbeReplay`), so both rounds confirm.
     for (const c of ['opened', 'armed', 'peer_own_sent'])
       assert.equal(r.counters.get(`coding_prove.db_row_bracket.${c}`), 2, `${c}: ${dump(r)}`)
+    assert.ok(
+      (r.counters.get('coding_prove.db_bracket.own_earlier_round_set_aside') ?? 0) > 0,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2, dump(r))
     assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(

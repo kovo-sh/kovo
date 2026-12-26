@@ -12,6 +12,8 @@ import type { IncomingMessage } from 'node:http'
 import type { Socket } from 'node:net'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import { priorConfirmedOperationsOf } from '../src/server/orchestration/run-session-leads.ts'
+import { confirmationCovers } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { hydrateFindingsForSarif } from '../src/server/app/export/sarif-export-store.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
@@ -157,6 +159,12 @@ describe('a confirmed proof whose decisive probe is a kovo.ws conversation', () 
 
     const [row] = hydrateFindingsForSarif(storage, run.id, [finding], specs)
     assert.equal(row?.method, 'WS')
+    // A resumed run reads the operation back from the real capsule and receipt, and it answers for the handshake too.
+    const [proved, ...more] = priorConfirmedOperationsOf(storage, run.id)
+    assert.equal(proved?.operationKey, 'WS /ws/rooms/:id#msg:handshake')
+    assert.equal(more.length, 0)
+    const handshake = { origin: proved.origin, operationKey: 'GET /ws/rooms/:id' }
+    assert.ok(confirmationCovers(proved, handshake, 'bola'))
     const curl = formatExchangeAsCurl({
       ...{ method: target.method ?? '', origin: target.origin },
       pathAndQuery: target.pathAndQuery ?? '/',

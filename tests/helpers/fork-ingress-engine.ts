@@ -107,7 +107,9 @@ function writeSurfaceAnswer(run: readonly string[]): string {
     const fields = value.split(',')
     const field = (key: string): string =>
       fields.find(f => f.startsWith(`${key}=`))?.slice(key.length + 1) ?? ''
-    return { Type: field('type'), Destination: field('target'), RW: !fields.includes('readonly') }
+    const at = { Destination: field('target'), RW: !fields.includes('readonly') }
+    const type = field('type')
+    return { Type: type, ...(type === 'volume' ? { Name: field('source') } : {}), ...at }
   })
   return JSON.stringify([run.includes('--read-only'), mounts])
 }

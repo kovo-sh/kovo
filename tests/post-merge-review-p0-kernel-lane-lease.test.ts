@@ -6,7 +6,8 @@
  * bypassed the merge train.
  */
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -24,6 +25,8 @@ const { fileInLease } = (await import(greening)) as {
 }
 const KERNEL_FILE = 'src/server/kernel/invariants/impact-step-binding.ts'
 const LEAD = 'kernel-r305-example-p0-0123456789'
+/** No earlier manifest of this P0. */
+const NO_DIR = '/nonexistent'
 
 test('every literal R3-05 kernel lane lease path exists on the tree (no stale retired registry)', () => {
   for (const path of P0_KERNEL_LANE_LEASE) {
@@ -33,7 +36,7 @@ test('every literal R3-05 kernel lane lease path exists on the tree (no stale re
 })
 
 test('a kernel P0 lease admits its own corpus case and same-named FP signature pin, and no other pin', () => {
-  const plan = p0FindingLease([{ id: LEAD, file: KERNEL_FILE }], f => f === KERNEL_FILE)
+  const plan = p0FindingLease([{ id: LEAD, file: KERNEL_FILE }], f => f === KERNEL_FILE, NO_DIR)
   assert.equal(plan.kind, 'leased')
   if (plan.kind !== 'leased') return
   const token = p0CorpusPinPattern(LEAD).match(/-([0-9a-f]{12})-fp\.json$/)?.[1]
@@ -47,8 +50,27 @@ test('a kernel P0 lease admits its own corpus case and same-named FP signature p
 })
 
 test('a non-kernel P0 lease stays free of parity pin patterns', () => {
-  const plan = p0FindingLease([{ id: LEAD, file: 'scripts/lib/example.mts' }], () => false)
+  const plan = p0FindingLease([{ id: LEAD, file: 'scripts/lib/example.mts' }], () => false, NO_DIR)
   assert.equal(plan.kind, 'leased')
   if (plan.kind !== 'leased') return
   assert.ok(!plan.lease.some(g => g.startsWith('tests/parity/')))
+})
+
+test('files the widened retry was granted stay leased on a later attempt', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'p0-granted-lease-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const granted = ['src/server/kernel/receipts/example.ts', 'tests/example-granted.test.ts']
+  const node = { stream: 'x-w', promptFile: '/x.md', lease: [KERNEL_FILE, ...granted] }
+  writeFileSync(join(dir, `${LEAD}-w.dag.json`), JSON.stringify([node]))
+  const leaseOf = (file: string) => {
+    const plan = p0FindingLease([{ id: LEAD, file }], f => f.startsWith('src/server/kernel/'), dir)
+    return plan.kind === 'leased' ? plan.lease : []
+  }
+  for (const file of granted) assert.ok(leaseOf(KERNEL_FILE).includes(file), file)
+  // A non-kernel finding's dispatch has no kernel lane: only its other granted files carry over.
+  const plain = leaseOf('scripts/lib/example.mts')
+  assert.deepEqual(
+    granted.map(g => plain.includes(g)),
+    [false, true],
+  )
 })

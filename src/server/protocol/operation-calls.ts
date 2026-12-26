@@ -4,10 +4,13 @@
  * outside `src/server/protocol/` never import `./codecs/*` (`scripts/static-invariants/no-direct-codec-imports.mts`).
  */
 import { assertNever } from '../../shared/run-status.ts'
-import { rpcCallOpId } from './codecs/jsonrpc.ts'
+import { rpcCallOpId, wireOpId } from './codecs/jsonrpc.ts'
 import type { DecodedOperation } from './operation-types.ts'
 
 export { correlateJsonRpcBatch } from './codecs/jsonrpc.ts'
+
+/** The opId of a WebSocket conversation that sent no message: its upgrade request alone. */
+export const WS_HANDSHAKE_OP_ID: string = wireOpId.handshake
 
 /** Whether the request carries a batch envelope, so it is never one operation's witness. */
 export function operationIsBatch(op: DecodedOperation): boolean {

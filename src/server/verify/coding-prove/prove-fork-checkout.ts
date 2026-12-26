@@ -99,7 +99,7 @@ export type ForkCheckout<F extends ProveForkUniverse = FreshForkUniverse> =
 type ForkCheckoutCore = Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>
 
 /** The attestation that the run's target can never fork, or null: an unattested universe or an unsettled reading is none. */
-async function unforkableWitnessOf(
+export async function unforkableWitnessOf(
   universe: ProveHostCore['forkUniverse'],
   signal: AbortSignal,
 ): Promise<PermanentlyUnforkableWitness | null> {

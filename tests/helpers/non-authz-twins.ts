@@ -3,6 +3,7 @@
  * pass (`runTier2JudgedPass`) over a real pinned git intake. Only the two model edges are scripted: that reviewer, and the
  * span-claim model, which contradicts exactly when the cited bytes show the clean twin's protective line.
  */
+import { UNRECORDED_REVIEW } from '../../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -186,6 +187,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
     const judged: string[] = []
     const sourceEvidenced: string[] = []
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       repo,
       leads: [leadOf(pair)],
       snapshotOf: () => capsule(pair.oracle, answer, pair.method),

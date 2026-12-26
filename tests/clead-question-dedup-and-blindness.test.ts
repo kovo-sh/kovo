@@ -9,6 +9,7 @@
  * The last test drives the real run session (board post -> store -> `startPostLoopReview`); only the model behind
  * `AttorneyPort` is scripted.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -350,6 +351,7 @@ test('the live run stores every actor scope of one operation when the untagged c
   const review = startPostLoopReview(
     session,
     {
+      timeline: UNRECORDED_REVIEW,
       leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
       evidence: evidenceOf(session.graph, runId),
     },

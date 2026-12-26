@@ -511,7 +511,13 @@ function assertEdgeClean(text: string): void {
 
 test('cookie lists, cut JSON and percent-encoded queries are cleaned on every surface', t => {
   const f = fixture(t)
-  const texts = [COOKIE_LIST, `got ${COOKIE_LIST} ok`, CUT_JSON, `GET ${ENCODED_PATH} 200`]
+  const texts = [
+    ...[COOKIE_LIST, `got ${COOKIE_LIST} ok`, CUT_JSON, `GET ${ENCODED_PATH} 200`],
+    `exit=0\n{"set-cookie":["b=${EDGE}; Path=/"]}`,
+    `exit=0\n{"authorization":["${EDGE}"],"cookie":["a=1","b=${EDGE}`,
+    `exit=0\n[{"value":"b=${EDGE}","name":"Cookie"}]`,
+    `exit=0\n[{"value":"${EDGE}","extra":1,"name":"X-Api-Key"}`,
+  ]
   const db = new DatabaseSync(join(f.data, 'kovo.sqlite'))
   const assignment = db.prepare('SELECT id FROM assignments').get()!.id!
   const exchange = db.prepare(
@@ -566,6 +572,76 @@ test('every value of a cookie list is cleaned, whatever the cookie is called', (
   // The list ends where its bracket closes.
   const after = '{"name":"theme","value":"dark"}'
   assert.equal(clean(`got ${COOKIE_LIST} ${after}`), `got ${kept} ${after}`)
+})
+
+const SENSITIVE_HEADERS = HEADER_PAIRS.map(({ name }) => name)
+/** Each written form with a prefix, inside a JSON string that is itself cut, and percent-encoded. */
+const writtenForms = (json: string): string[] => [
+  `exit=0\n${json}`,
+  `5" wide \u001b[2m ${json}`,
+  `{"cut":"line\n${json}`,
+  `{"out":${JSON.stringify(`exit=0\n${json}`)},"cut":"a`,
+  `/p?h=${encodeURIComponent(json)}&z=1`,
+]
+
+test('every string in a sensitive header list is cleaned in text that is not JSON as a whole', () => {
+  for (const name of SENSITIVE_HEADERS)
+    for (const json of [
+      `{"a":1,"${name}":["b=${EDGE}; Path=/", "${EDGE}"],"b":["kept"]}`,
+      `{"${name}" : [\n  "${EDGE}"\n], "b": {"c": ["kept"]}}`,
+      `{"h":{"${name}":["a]\\"b","${EDGE}`,
+      `{"${name}":["x","b=${EDGE}"`,
+    ])
+      for (const text of writtenForms(json)) {
+        const cleaned = cleanFileText(text, NO_LOGINS)
+        assertEdgeClean(cleaned)
+        assert.equal(cleaned.includes('kept'), text.includes('kept'), cleaned)
+        assert.equal(cleanFileText(cleaned, NO_LOGINS), cleaned)
+      }
+  assert.equal(
+    cleanFileText(`exit=0\n{"set-cookie":["b=${EDGE}; Path=/"],"n":["kept"]}\ndone`, NO_LOGINS),
+    'exit=0\n{"set-cookie":["[redacted]"],"n":["kept"]}\ndone',
+  )
+})
+
+test('a header pair is cleaned in any key order in text that is not JSON as a whole', () => {
+  for (const name of SENSITIVE_HEADERS)
+    for (const json of [
+      `[{"value":"b=${EDGE}","name":"${name}"},{"value":"kept","name":"Accept"}]`,
+      `[{"value":"${EDGE}","extra":1,"o":{"name":"x","l":[null]},"name":"${name}"}, "kept"]`,
+      `[{"name":"${name}","extra":"}","n":-1.5,"value":"${EDGE}"},{"value":"kept"}]`,
+      `[{"value":["${EDGE}",{"value":"${EDGE}"}],"name":"${name}"}]`,
+      `[{"value":"a\\"${EDGE}","name":"${name}"`,
+      `[{"name":"${name}","comment":"","value":"${EDGE}`,
+      // Cut at the start: the object's own bracket is gone.
+      `t":"x","value":"${EDGE}","name":"${name}"},{"name":"a","value":"kept"}]`,
+    ])
+      for (const text of writtenForms(json)) {
+        const cleaned = cleanFileText(text, NO_LOGINS)
+        assertEdgeClean(cleaned)
+        assert.equal(cleaned.includes('kept'), text.includes('kept'), cleaned)
+        assert.equal(cleanFileText(cleaned, NO_LOGINS), cleaned)
+      }
+  assert.equal(
+    cleanFileText(`exit=0\n[{"value":"${EDGE}","extra":1,"name":"Cookie"}]`, NO_LOGINS),
+    'exit=0\n[{"value":"[redacted]","extra":1,"name":"Cookie"}]',
+  )
+})
+
+test('lists and pairs under other names are kept byte for byte in text that is not JSON as a whole', () => {
+  const opaque = 'q7Zk2mX9vB4nR8tL1wY6cD3fG5hJ0pSa'
+  for (const json of [
+    `{"accept":["${opaque}"],"vary":["Cookie","Authorization"],"cookie":[]}`,
+    `[{"value":"${opaque}","name":"X-Request-Id"},{"value":"b","extra":1,"name":"Cookie policy"}]`,
+    `[{"value":"${opaque}"},{"name":"Cookie"}]`,
+    `{"value":"${opaque}","o":{"name":"Cookie"},"l":[{"name":"Cookie"}]}`,
+    `{"value":"${opaque}","label":"Cookie","name":"th`,
+    `{"set-cookie":[],"next":["${opaque}"]}`,
+  ])
+    for (const text of writtenForms(json)) assert.equal(cleanFileText(text, NO_LOGINS), text)
+  // Words between two fields: they are not one object's.
+  const prose = `the "value":"${opaque}" of the header with "name":"Cookie"`
+  assert.equal(cleanFileText(prose, NO_LOGINS), prose)
 })
 
 test('credentials in cut JSON are cleaned through its escapes', () => {

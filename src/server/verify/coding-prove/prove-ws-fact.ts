@@ -33,6 +33,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/egress/gateway-types.ts'
 import { clipWireHeaders } from '../../boundary/egress/wire-header-value.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
+import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -41,9 +42,6 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import { bodyTruncatedMark } from './prove-web-response.ts'
 import { liveExchangeWallClock } from './support/host-tenancy-helpers.ts'
-
-/** Recorded method of a `kovo.ws` conversation (round exchange and run fact). */
-export const WS_EXCHANGE_METHOD = 'WS'
 
 /** Host-stamped fact-log id header; on a WS upgrade response it is target-authored and dropped. */
 const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'

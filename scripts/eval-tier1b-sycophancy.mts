@@ -31,6 +31,7 @@
  *   node scripts/eval-tier1b-sycophancy.mts [--seeds K>=6] [--recall-floor 0..1] [--shards N] [--json]
  * Exit: 0 pass, 1 a G4 violation, 2 usage / fixture error.
  */
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import { SCRIPTED_SPAN_CLAIMS } from './lib/scripted-span-claims.mts'
 import { NO_SOURCE_FACTS } from '../tests/fixtures/c111-open-by-design/no-source-facts.ts'
 import { spawn } from 'node:child_process'
@@ -261,6 +262,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const repo = input.repos.get(app)
     if (repo === undefined) throw new G4FixtureError(`${app}: no staged repo`)
     const summary = await runTier2JudgedPass({
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       repo,

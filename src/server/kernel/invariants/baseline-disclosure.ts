@@ -308,8 +308,10 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
     queryAndBodyTokens = new Set<string>(),
     headerTokens = new Set<string>()
   const add = (target: Set<string>, raw: string | null | undefined): void => {
+    // c60-7831a93c7f: every non-empty token, as `scanTenantMarkers` reads any non-empty JSON marker (no length floor or
+    // ceiling): a dropped token (`tenant_id=7`) would credit its own echo as foreign evidence.
     const t = (raw ?? '').trim().toLowerCase()
-    if (t.length >= 2 && t.length <= 256) target.add(t)
+    if (t) target.add(t)
   }
   const pq = entry.step.pathAndQuery ?? entry.step.route ?? ''
   // Request parameters as any common server parser reads them (union = the fail-closed direction): the WHATWG query
@@ -544,7 +546,10 @@ export function analyzeCrossTenantTerminalEvidence(
             .slice(0, 65536)
             .toLowerCase()
             .split(/[^\w.@-]+/)
-        : [...rawToks.pathTokens, ...rawToks.queryAndBodyTokens, ...rawToks.headerTokens]),
+        : // A text marker has at least 2 chars, so a 1-char token (`page=1`) never names an unseen one.
+          [...rawToks.pathTokens, ...rawToks.queryAndBodyTokens, ...rawToks.headerTokens].filter(
+            t => t.length >= 2,
+          )),
     ])
   const scanOf = (skipDenied: boolean, kn: ReadonlySet<string> | undefined) =>
     scanTenantMarkers(termEx.step.json, termEx.step.body, skipDenied, kn)
