@@ -182,15 +182,18 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
 }
 
 describe('M3: real mounts, never the HTTP method, decide whether a fork is kept', () => {
-  it('a GET on a fork with a writable mount goes cold, its DB never even read', async t => {
+  it('a GET on a fork with a writable mount goes cold, though its DB reads back unchanged', async t => {
     const l = lab(t, { rootfs: 'read_only', writableMounts: ['/app/uploads'] })
     await l.explore('/health', 'GET')
     assert.equal(l.count('explore_spent.writable_mounts'), 1, String(l.counters))
     assert.equal(l.count('explore_mounts_clean'), 0)
-    assert.equal(l.count('explore_db_attested_unchanged'), 0)
+    assert.equal(l.count('explore_db_attested_unchanged'), 1)
     assert.deepEqual(l.forks, { checkedOut: 1, disposed: 1 })
-    await l.explore('/health', 'GET')
+    await l.explore('/touch', 'POST')
     assert.equal(l.forks.checkedOut, 2)
+    assert.equal(l.count('explore_spent.db_rows_changed'), 1)
+    assert.equal(l.count('explore_pod_reset'), 0, 'nothing is reset for a fork that goes cold')
+    assert.equal(l.forks.disposed, 2)
   })
 
   it('POST and GET rounds that write are both reset on one fork without a writable mount', async t => {

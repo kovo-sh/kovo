@@ -44,11 +44,7 @@ import type { RoundState } from './prove-round-state.ts'
 type Counter = ((name: string, delta?: number) => void) | undefined
 
 /** Why a fork's DB attests no read: the digest's own typed refusal, or a fork / caller that has no read to make. */
-type DbUnattestedReason =
-  | DbScopeDigestRefusal
-  | 'fork_db_port_unbound'
-  | 'caller_keeps_no_fork'
-  | 'writable_mounts'
+type DbUnattestedReason = DbScopeDigestRefusal | 'fork_db_port_unbound' | 'caller_keeps_no_fork'
 
 /**
  * The fork's own databases as the host read them whole (`attested`: the host-only digest of every row of every
@@ -108,13 +104,11 @@ type SpentReason =
 function preReadSpentOf(
   use: ExploreForkUse,
   { fork, mints }: Pick<RoundState, 'fork' | 'mints'>,
-  { writeSurface }: Pick<ProveForkUniverse, 'writeSurface'>,
 ): SpentReason | null {
   if (!use.settledClean) return 'round_failed'
   if (mints.size > 0) return 'host_mint'
   const answered = fork.scopes.filter(s => s.role === 'explore').length
-  if (answered !== use.prepared) return 'unanswered_hop'
-  return mountsAttestable(writeSurface) ? null : 'writable_mounts'
+  return answered === use.prepared ? null : 'unanswered_hop'
 }
 
 /** The fork's DB read back unchanged across the round (`null`), or why it attests no read-only round. */
@@ -249,10 +243,7 @@ export class WarmExploreForks {
   ): Promise<DbStateDigest> {
     if (warmForkOwnerOf(caller) === null)
       return { kind: 'unattested', reason: 'caller_keeps_no_fork', detail: caller.kind }
-    const { writeSurface } = fork
-    if (mountsAttestable(writeSurface)) return this.#readDb(fork, signal)
-    const detail = writeSurface.writableMounts.join(', ')
-    return { kind: 'unattested', reason: 'writable_mounts', detail }
+    return this.#readDb(fork, signal)
   }
 
   /** {@link dbStateDigestOf}, counting a digest that proved the kept catalog instead of introspecting it again. */
@@ -302,7 +293,7 @@ export class WarmExploreForks {
     state: Pick<RoundState, 'fork' | 'mints'>,
   ): Promise<boolean> {
     const ended = AbortSignal.any([...owner.ends, this.#closing.signal])
-    const pre = preReadSpentOf(use, state, fork)
+    const pre = preReadSpentOf(use, state)
     // The fork's DB is read back only for a round that could still be read-only (a spent one goes cold anyway).
     const dbAfter = pre === null ? await this.#readDb(fork, ended) : null
     const spent = dbAfter === null ? pre : dbSpentOf(use.dbBefore, dbAfter)
@@ -312,8 +303,11 @@ export class WarmExploreForks {
       this.#noteSpent(spent)
       return false
     }
-    this.#onCounter?.(`coding_prove.fork.explore_mounts_clean`)
-    this.#onCounter?.(`coding_prove.fork.explore_mounts_clean.rootfs_${fork.writeSurface.rootfs}`)
+    // The DB's own answer stands whatever the mounts are; a writable one ends reuse below all the same.
+    if (mountsAttestable(fork.writeSurface)) {
+      this.#onCounter?.('coding_prove.fork.explore_mounts_clean')
+      this.#onCounter?.(`coding_prove.fork.explore_mounts_clean.rootfs_${fork.writeSurface.rootfs}`)
+    } else this.#noteSpent('writable_mounts')
     const pod = { heap: fork.heap, reset: fork.warmReset, writeSurface: fork.writeSurface }
     const settled = resetOrReuseWarmPod(
       pod,
