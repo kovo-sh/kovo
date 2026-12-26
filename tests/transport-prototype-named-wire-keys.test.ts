@@ -59,6 +59,9 @@ test('a prototype-named vault cookie keeps its SameSite attestation', () => {
       reissued: new Set(),
     })
   assert.deepEqual(Object.entries(attest([]) ?? {}), [['__proto__', 'None']])
-  const diverging = { name: '__proto__', sameSite: { kind: 'wire_attested', issued: 'Lax' } } as const
+  const diverging = {
+    name: '__proto__',
+    sameSite: { kind: 'wire_attested', issued: 'Lax' },
+  } as const
   assert.equal(attest([diverging]), null)
 })
