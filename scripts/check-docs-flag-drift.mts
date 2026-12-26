@@ -2,7 +2,7 @@
 /**
  * check-docs-flag-drift.mts — static guard (FLEET-OPS-AUTOMATIONS: d): every `--flag` that
  * `.agents/room-skills/**\/*.md` documents for the `kovo-dispatch` dispatcher must exist in its
- * `--help` text (the module's exported `USAGE`) or in the dispatcher's own argv parser aliases.
+ * `--help` text (the module's exported `USAGE`) or be accepted by its argv parser (`parseDispatchArgs`).
  * The dispatcher module is only imported (never spawned), so it carries no landing decision.
  *
  * Attribution (a flag counts only when it belongs to a dispatch invocation):
@@ -19,13 +19,13 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseDispatchArgs } from './lib/kovo-dispatch-args.mts'
+import { KovoDispatchUsageError } from './lib/kovo-dispatch-results.mjs'
 
 const SELF = fileURLToPath(import.meta.url)
 const DEFAULT_REPO = resolve(SELF, '..', '..')
 const DISPATCH_STEM = 'kovo-dispatch'
 export const DISPATCH_SCRIPT = `scripts/${DISPATCH_STEM}.mjs`
-/** The checker validates the dispatcher of its own checkout (a sibling module), never one named at runtime. */
-const DISPATCH_URL = new URL('./kovo-dispatch.mjs', import.meta.url)
 export const DOCS_ROOT = '.agents/room-skills'
 
 const FLAG_RE = /(?<![\w-])--[a-z][a-z0-9]*(?:-[a-z0-9]+)*/g
@@ -71,13 +71,15 @@ export function extractHelpFlags(helpText: string): Set<string> {
   return flags
 }
 
-/** Flags `parseDispatchArgs` compares directly (`flag === '--x'`): aliases help may omit. */
-export function extractParsedAliasFlags(sourceText: string): Set<string> {
-  const start = sourceText.indexOf('export function parseDispatchArgs(')
-  if (start < 0) throw new Error(`${DISPATCH_SCRIPT}: parseDispatchArgs not found`)
-  const end = sourceText.indexOf('\n}\n', start)
-  const body = sourceText.slice(start, end < 0 ? undefined : end)
-  return new Set([...body.matchAll(/\bflag === '(--[a-z][a-z0-9-]*)'/g)].map(m => m[1]))
+/** Whether the real parser rejects `flag` as unknown; any other usage error (missing value, no job) means it knows it. */
+function parserRejectsFlag(flag: string): boolean {
+  try {
+    parseDispatchArgs([flag])
+    return false
+  } catch (err) {
+    if (!(err instanceof KovoDispatchUsageError)) throw err
+    return err.message === `unknown option ${flag}`
+  }
 }
 
 /** Last clause boundary before `index`, so negative markers only scope their own clause. */
@@ -181,7 +183,7 @@ function listMarkdown(dir: string): string[] {
   return out.sort()
 }
 
-/** Compare the dispatch flags `repoDir`'s docs name against this checkout's dispatcher `--help` + parser aliases. */
+/** Compare the dispatch flags `repoDir`'s docs name against this checkout's dispatcher `--help` + argv parser. */
 export async function checkDocsFlagDrift({
   repoDir = DEFAULT_REPO,
 }: { repoDir?: string } = {}): Promise<DocsFlagDriftResult> {
@@ -192,13 +194,17 @@ export async function checkDocsFlagDrift({
   if (typeof USAGE !== 'string')
     throw new Error(`${DISPATCH_SCRIPT} does not export a USAGE string`)
   const known = extractHelpFlags(USAGE)
-  for (const f of extractParsedAliasFlags(readFileSync(DISPATCH_URL, 'utf8'))) known.add(f)
+  // Negative control: if the parser's unknown-flag error changes, fail instead of accepting every phantom.
+  if (!parserRejectsFlag('--docs-flag-drift-control'))
+    throw new Error(
+      'parseDispatchArgs no longer reports an unknown flag as "unknown option <flag>"',
+    )
   const files = listMarkdown(join(repoDir, DOCS_ROOT)).map(p => ({
     file: relative(repoDir, p).split(sep).join('/'),
     text: readFileSync(p, 'utf8'),
   }))
   const documented = extractDocumentedDispatchFlags(files)
-  const phantoms = documented.filter(d => !known.has(d.flag))
+  const phantoms = documented.filter(d => !known.has(d.flag) && parserRejectsFlag(d.flag))
   return { ok: phantoms.length === 0, phantoms, checked: documented.length, files: files.length }
 }
 
@@ -220,7 +226,7 @@ async function main(argv: string[]): Promise<number> {
   }
   for (const p of r.phantoms) {
     process.stdout.write(
-      `${p.file}:${p.line}: phantom kovo-dispatch flag ${p.flag} (not in --help)\n`,
+      `${p.file}:${p.line}: phantom kovo-dispatch flag ${p.flag} (not in --help or the parser)\n`,
     )
   }
   process.stdout.write(`FAIL docs-flag-drift: ${r.phantoms.length} phantom flag ref(s)\n`)
