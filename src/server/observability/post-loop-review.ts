@@ -627,10 +627,7 @@ const allOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K>
 const lastOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K> | undefined =>
   allOf(bodies, kind).at(-1)
 
-function disconnectRow(
-  bodies: Bodies,
-  { key, name }: (typeof DISCONNECT_STEPS)[number],
-): PassStep {
+function disconnectRow(bodies: Bodies, { key, name }: (typeof DISCONNECT_STEPS)[number]): PassStep {
   const body = allOf(bodies, 'disconnect_step').findLast(candidate => candidate.step === key)
   if (!body) return unreached(name)
   const { outcome } = body
