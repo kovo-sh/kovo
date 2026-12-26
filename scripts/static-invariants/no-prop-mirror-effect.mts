@@ -94,7 +94,16 @@ export const invariant: RepoInvariant = {
     return out
   },
   fixtures: {
-    clean: { ...LEGACY_TREE, 'src/components/Reset.tsx': RESET },
-    violating: { ...LEGACY_TREE, 'src/routes/new.tsx': MIRROR, 'src/components/Reset.tsx': RESET },
+    clean: {
+      ...LEGACY_TREE,
+      'src/components/Reset.tsx': RESET,
+      'tools/run-viewer/ui/Reset.tsx': RESET,
+    },
+    violating: {
+      ...LEGACY_TREE,
+      'src/routes/new.tsx': MIRROR,
+      'src/components/Reset.tsx': RESET,
+      'tools/run-viewer/ui/new.tsx': MIRROR,
+    },
   },
 }
