@@ -145,9 +145,12 @@ test('a name faked through the link is refused: repeated or malformed', async t 
     assert.deepEqual(signIn.check([LOGIN, value]), { kind: 'refused', reason: malformed })
   // Only names count: a value that reads like the header's name is not one.
   assert.equal(signIn.check(['X-Other', LOGIN, 'X-More', 'alice@team.example']).kind, 'refused')
-  assert.deepEqual(signIn.check(['TAILSCALE-USER-LOGIN', 'a@team.example', 'tailscale-user-login', '']), {
-    ...{ kind: 'refused', reason: twice },
-  })
+  assert.deepEqual(
+    signIn.check(['TAILSCALE-USER-LOGIN', 'a@team.example', 'tailscale-user-login', '']),
+    {
+      ...{ kind: 'refused', reason: twice },
+    },
+  )
 })
 
 test('a tagged machine is refused, even by a list that names it', async t => {
@@ -155,7 +158,12 @@ test('a tagged machine is refused, even by a list that names it', async t => {
     ...{ kind: 'tailscale', allowedDomains: ['tailnet.example'] },
     allowedAccounts: ['tagged-devices@tailnet.example'],
   })
-  for (const value of ['tagged-devices', 'TAGGED-DEVICES', 'tagged-devices@tailnet', 'tagged-devices@tailnet.example'])
+  for (const value of [
+    'tagged-devices',
+    'TAGGED-DEVICES',
+    'tagged-devices@tailnet',
+    'tagged-devices@tailnet.example',
+  ])
     await assertRefused(socket, value, 'Tagged machines cannot open the run viewer.')
 })
 
@@ -285,7 +293,14 @@ test('a list that is empty, too wide or unclear is refused', () => {
     assert.throws(() => make([domain], ['a@team.example']), /is not a domain/, domain)
   for (const domain of ['team.example/x', '.example', 'team.', '@@team.example'])
     assert.throws(() => make([domain]), /is not a domain/, domain)
-  for (const account of ['', '*@team.example', 'team.example', '@team.example', 'a@team', 'a@b@c.d'])
+  for (const account of [
+    '',
+    '*@team.example',
+    'team.example',
+    '@team.example',
+    'a@team',
+    'a@b@c.d',
+  ])
     assert.throws(() => make(['team.example'], [account]), /is not an account/, account)
   for (const account of ['a b@team.example', 'a/b@team.example'])
     assert.throws(() => make([], [account]), /is not an account/, account)
@@ -349,8 +364,9 @@ test('the devbox unit has a socket, no network and no token', t => {
   ])
     assert.ok(lines.includes(line), line)
   const start = lines.find(line => line.startsWith('ExecStart=') && line.includes('server.mts'))
+  assert.ok(start)
   assert.ok(
-    start?.endsWith(
+    start.endsWith(
       ' --socket "%t/kovo-run-viewer/viewer.sock" --auth tailscale' +
         ' --allowed-domains "team.example,other.example" --allowed-accounts "alice@gmail.com"',
     ),

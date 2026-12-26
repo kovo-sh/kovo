@@ -441,7 +441,9 @@ test('the runs page shows the free space, the reserve, and that nothing was dele
 })
 
 test('the token viewer unit serves this machine only and sees no home folder but what it is given', () => {
-  const lines = readFileSync(join(DEPLOY, 'kovo-run-viewer-devbox-token.service'), 'utf8').split('\n')
+  const lines = readFileSync(join(DEPLOY, 'kovo-run-viewer-devbox-token.service'), 'utf8').split(
+    '\n',
+  )
   for (const line of [
     ...['ProtectSystem=strict', 'ProtectHome=tmpfs', 'ReadOnlyPaths=@DEST@', 'PrivateTmp=yes'],
     ...['NoNewPrivileges=yes', 'IPAddressDeny=any', 'IPAddressAllow=localhost'],
