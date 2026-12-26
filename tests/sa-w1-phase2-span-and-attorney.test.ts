@@ -118,7 +118,7 @@ describe('span-claim prompt', () => {
   })
 
   test('F-01: the source-only rules ask a sink class for the sink path, not for a guard', () => {
-    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf(scope))
+    const of = (scope: FactScope) => flat(sourceReviewerSystemPromptOf(scope, 'source_claim'))
     const guard = 'A handler without a guard is not a violation by itself'
     assert.ok(of('access_control').includes(guard))
     assert.ok(!of('not_access_control').includes(guard))
