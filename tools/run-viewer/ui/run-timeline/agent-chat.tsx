@@ -1,5 +1,5 @@
 /** One agent's turns as a chat beside the timeline table: Kovo's messages, the agent's replies, and its tool calls as cards. */
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import type { ChatTurn, RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
@@ -32,6 +32,7 @@ import {
   type ToolCallCard,
 } from './model.ts'
 import { ReviewClosing, ReviewOpening, SentBackCard } from './review-chat.tsx'
+import { isKeyboardInTable } from './side-panel.tsx'
 import { StatusLabel } from './timeline-table.tsx'
 import { useAgentChat } from './use-live-json.ts'
 
@@ -50,9 +51,9 @@ export function AgentChat({
   timeline,
   now,
   turn,
-  focusStepId,
+  coveredBy,
   stepHref,
-  onOpenStep,
+  onOpenStep: openStep,
   agentHref,
   onOpenAgent,
   onTurnChange,
@@ -65,14 +66,16 @@ export function AgentChat({
   now: number
   /** The turn to open at; null opens at the newest. Read once: from then on the chat reports the turn in view. */
   turn: number | null
-  /** The step the reader came back from, if any: its card gets the keyboard again. */
-  focusStepId: string | null
+  /** The step shown over the chat, if any. The chat stays as it is under it, for the way back. */
+  coveredBy: string | null
   onTurnChange: (turn: number) => void
   onClose: () => void
 } & CardLinks) {
   const scroller = useRef<HTMLDivElement>(null)
   const turnNodes = useRef(new Map<number, HTMLElement>())
-  const [opening] = useState({ turn, focusStepId })
+  const [openingTurn] = useState(turn)
+  /** While a step covers the chat, the card it was opened from: it gets the keyboard back. */
+  const returnTo = useRef(coveredBy)
   const opened = useRef(false)
   /** Whether the next change keeps the newest turn in view. */
   const following = useRef(false)
@@ -91,7 +94,9 @@ export function AgentChat({
   const { state, ask } = useAgentChat({
     ...{ runId, agentId, timeline, firstTurn: turn },
     onBeforeChange: () => {
-      following.current = jumping.current || (opened.current && allLoaded.current && atBottom())
+      following.current =
+        returnTo.current === null &&
+        (jumping.current || (opened.current && allLoaded.current && atBottom()))
     },
   })
   const chat = state.kind === 'ready' ? state.chat : null
@@ -132,12 +137,8 @@ export function AgentChat({
     const toBottom = () => void (el.scrollTop = el.scrollHeight)
     if (!opened.current) {
       opened.current = true
-      const card = opening.focusStepId && el.querySelector(`[data-step="${opening.focusStepId}"]`)
-      const node = opening.turn === null ? undefined : turnNodes.current.get(opening.turn)
-      if (card instanceof HTMLElement) {
-        card.scrollIntoView({ block: 'center' })
-        card.focus({ preventScroll: true })
-      } else if (node && opening.turn !== chat.turnCount) el.scrollTop = node.offsetTop
+      const node = openingTurn === null ? undefined : turnNodes.current.get(openingTurn)
+      if (node && openingTurn !== chat.turnCount) el.scrollTop = node.offsetTop
       else {
         toBottom()
         report()
@@ -159,16 +160,28 @@ export function AgentChat({
     setAtNewest(unloaded.later === 0 && atBottom())
   }, [state])
 
-  useEffect(() => () => clearTimeout(reportTimer.current), [])
+  const onOpenStep = useCallback(
+    (stepId: string, at: number) => {
+      returnTo.current = stepId
+      clearTimeout(reportTimer.current) // the URL keeps the card's turn
+      reported.current = at
+      openStep(stepId, at)
+    },
+    [openStep],
+  )
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      onClose()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+    const el = scroller.current
+    if (coveredBy !== null || returnTo.current === null || !el || !chat) return
+    const card = el.querySelector(`[data-step="${CSS.escape(returnTo.current)}"]`)
+    returnTo.current = null
+    if (isKeyboardInTable()) return
+    if (!(card instanceof HTMLElement)) return el.focus({ preventScroll: true })
+    card.focus({ preventScroll: true })
+    const [box, view] = [card.getBoundingClientRect(), el.getBoundingClientRect()]
+    if (box.bottom <= view.top || box.top >= view.bottom) card.scrollIntoView({ block: 'center' })
+  }, [coveredBy, chat])
+
+  useEffect(() => () => clearTimeout(reportTimer.current), [])
 
   const onScroll = () => {
     const el = scroller.current
@@ -190,10 +203,13 @@ export function AgentChat({
   }
 
   return (
-    <aside
+    <section
       aria-label={`${title} chat`}
       data-testid="agent-chat"
-      className="relative flex w-[40%] min-w-[420px] max-w-[780px] flex-none flex-col border-l border-line-2 bg-panel"
+      className={cn(
+        'relative flex min-h-0 min-w-0 flex-1 flex-col',
+        coveredBy !== null && 'invisible', // and not `hidden`, which would lose its scroll position
+      )}
     >
       <header className="flex h-9 flex-none items-center gap-2 border-b border-line-2 bg-sunk pl-3.5 pr-1.5 text-[12.5px]">
         <Icon name="chat" size={13} className="flex-none text-fg-subtle" />
@@ -293,7 +309,7 @@ export function AgentChat({
           Jump to latest
         </button>
       )}
-    </aside>
+    </section>
   )
 }
 

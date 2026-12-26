@@ -747,6 +747,15 @@ test('run timeline page', async t => {
   await page.getByLabel('Access token').fill(TOKEN)
   await page.getByRole('button', { name: 'Sign in' }).click()
 
+  const step = page.getByTestId('timeline-step')
+  const closeStep = async () => {
+    await page.keyboard.press('Escape')
+    await step.waitFor({ state: 'detached' })
+  }
+  const backToChat = async () => {
+    await page.getByRole('button', { name: 'Back to chat' }).click()
+    await step.waitFor({ state: 'detached' })
+  }
   const row = (name: string) => page.locator('[data-row]').filter({ hasText: name })
   const focused = () => page.evaluate(() => document.activeElement?.textContent ?? '')
   const colorOf = (el: Locator) => el.evaluate(node => getComputedStyle(node).color)
@@ -798,7 +807,7 @@ test('run timeline page', async t => {
     await checkLayout('first-view')
   })
 
-  await t.test('the keyboard opens rows into the URL, and Back returns to them', async () => {
+  await t.test('the keyboard opens rows into the URL, and Escape returns to them', async () => {
     assert.match(await focused(), /^Turn-0/)
     await page.keyboard.press('ArrowRight')
     await row('Run persona auth preflight').waitFor()
@@ -814,8 +823,7 @@ test('run timeline page', async t => {
     await page.getByRole('heading', { name: 'user_b login' }).waitFor()
     await page.getByRole('alert').filter({ hasText: 'LOGIN_REJECTED' }).waitFor()
     await checkLayout('failed-login')
-    await page.goBack()
-    await row('user_b login').waitFor()
+    await closeStep()
     assert.match(await focused(), /^user_b login/, 'the keyboard is where it was')
     await page.reload()
     await row('user_b login').waitFor()
@@ -834,11 +842,11 @@ test('run timeline page', async t => {
     const text = await page.locator('[data-testid=timeline-step] pre').textContent()
     assert.equal(text, BRIEF)
     await checkLayout('brief')
-    await page.getByRole('link', { name: 'Timeline' }).click()
+    await closeStep()
     await row('user_a login (attempt 2)').click()
     await page.getByRole('heading', { name: 'user_a login' }).waitFor()
     await checkLayout('successful-login')
-    await page.goBack()
+    await closeStep()
     await row('Provision workspaces and shared plane').click()
     await row('write the SDK docs').click()
     await page.getByRole('button', { name: 'shared/sdk.md' }).click()
@@ -979,25 +987,28 @@ test('run timeline page', async t => {
     await checkLayout('chat-failures')
   })
 
-  await t.test('a card opens its step page, and Back returns to the same card', async () => {
-    const card = turn(2).locator('[data-step]').filter({ hasText: 'start a finder' })
-    const returned = async () => {
-      await card.waitFor()
-      assert.deepEqual(inUrl(), ['root', '2'])
-      const [box, panel] = [(await card.boundingBox())!, (await turns.boundingBox())!]
-      assert.ok(box.y >= panel.y && box.y + box.height <= panel.y + panel.height, 'in view')
-      assert.equal(await card.evaluate(el => el === document.activeElement), true)
-    }
-    await card.click()
-    await page.getByText('output of call_2_fast').waitFor()
-    await checkLayout('loop-tool-call')
-    await page.goBack()
-    await returned()
-    await page.keyboard.press('Enter')
-    await page.getByText('output of call_2_fast').waitFor()
-    await page.getByRole('link', { name: 'Timeline' }).click()
-    await returned()
-  })
+  await t.test(
+    'a card opens its step over the chat, and Back to chat returns to the same card',
+    async () => {
+      const card = turn(2).locator('[data-step]').filter({ hasText: 'start a finder' })
+      const returned = async () => {
+        await card.waitFor()
+        assert.deepEqual(inUrl(), ['root', '2'])
+        const [box, panel] = [(await card.boundingBox())!, (await turns.boundingBox())!]
+        assert.ok(box.y >= panel.y && box.y + box.height <= panel.y + panel.height, 'in view')
+        assert.equal(await card.evaluate(el => el === document.activeElement), true)
+      }
+      await card.click()
+      await page.getByText('output of call_2_fast').waitFor()
+      await checkLayout('loop-tool-call')
+      await backToChat()
+      await returned()
+      await page.keyboard.press('Enter')
+      await page.getByText('output of call_2_fast').waitFor()
+      await backToChat()
+      await returned()
+    },
+  )
 
   await t.test('a live run adds turns below, followed only from the bottom', async () => {
     const live = loopRecorder(eventsTable(dataDir), dataDir, liveRunId)
@@ -1057,9 +1068,9 @@ test('run timeline page', async t => {
       await checkLayout('older-run-chat')
       await card.click()
       await page.getByText('old output 3 a').waitFor()
-      await page.getByText('duration not recorded').waitFor()
+      await step.getByText('duration not recorded').waitFor()
       await checkLayout('older-run-tool-call')
-      await page.goBack()
+      await backToChat()
       await card.waitFor()
       assert.equal(await card.evaluate(el => el === document.activeElement), true)
       await row('w1 (1 turn)').getByText('times not recorded').waitFor()
@@ -1109,7 +1120,7 @@ test('run timeline page', async t => {
     await page.getByRole('heading', { name: 'start the agent' }).waitFor()
     await page.getByText('You are a sub-agent.').waitFor()
     await checkLayout('agent-start')
-    await page.goBack()
+    await backToChat()
     await started.getByRole('link', { name: 'w1 finder: src/items' }).click()
     await turn(1).getByText('w1 speaking').waitFor()
   })
@@ -1166,7 +1177,6 @@ test('run timeline page', async t => {
 
     const opened = async (link: ReturnType<typeof card>, name: string) => {
       await link.click()
-      const step = page.getByTestId('timeline-step')
       await step.waitFor()
       await settleUi(page)
       await checkLayout(`results-${name}`)
@@ -1176,14 +1186,14 @@ test('run timeline page', async t => {
     assert.match(proof, /Result\s+rejected: missing_host_victim_canary/)
     assert.match(proof, /Round 1, 2 requests[^]*user_b[^]*403[^]*Round 2, 1 request/)
     await page.getByText("fetch('/api/items/7')").waitFor()
-    await page.goBack()
+    await backToChat()
     const confirmed = await opened(card('confirmed').last(), 'confirmed-proof')
     assert.match(confirmed, /Finding\s+bola \(receipt receipt-1\)/)
-    await page.goBack()
+    await backToChat()
     await opened(crashed, 'crashed-proof')
-    await page.goBack()
+    await backToChat()
     assert.match(await opened(card('probe the target'), 'probe'), /Requests, 1 request[^]*user_a/)
-    await page.goBack()
+    await backToChat()
     assert.match(await opened(card('exit 1'), 'shell'), /output of call_shell/)
     await page.getByRole('link', { name: 'use the leads board' }).click()
     await page.getByRole('heading', { name: 'use the leads board' }).waitFor()
@@ -1191,7 +1201,7 @@ test('run timeline page', async t => {
     await checkLayout('results-relayed-call')
     await page.getByRole('link', { name: 'run a shell command' }).click()
     await page.getByRole('heading', { name: 'run a shell command' }).waitFor()
-    await page.getByRole('link', { name: 'Timeline' }).click()
+    await backToChat()
     await turn(1).waitFor()
     assert.equal(inUrl()[0], 'root')
   })
@@ -1225,8 +1235,7 @@ test('run timeline page', async t => {
       await page.getByRole('heading', { name }).waitFor()
       await checkLayout(`end-${name.replaceAll(' ', '-')}`)
       const text = await page.getByTestId('timeline-step').innerText()
-      await page.goBack()
-      await row(name).waitFor()
+      await closeStep()
       return text
     }
     assert.match(await opened('record why it stopped'), /The run’s deadline passed\./)
@@ -1347,11 +1356,11 @@ test('run timeline page', async t => {
       await page.getByRole('link', { name: 'open', exact: true }).first().getAttribute('href'),
       `/runs/${reviewedRunId}?view=exchanges&sel=exchange%3Ax1`,
     )
-    await page.goBack()
+    await closeStep()
     assert.match(await opened('record what the run covered'), /Coverage saved\s+yes[^]*1,204/)
-    await page.goBack()
+    await closeStep()
     assert.match(await opened('save the leads'), /Added, 1[^]*snapshot-new[^]*snapshot-old/)
-    await page.goBack()
+    await closeStep()
     const board = await opened('collect the leads agents posted')
     assert.match(board, /w1 \(prover\)[^]*The handler never checks the role\./)
   })
@@ -1393,7 +1402,7 @@ test('run timeline page', async t => {
     await chat.locator('a[data-step]').first().click()
     await page.getByRole('heading', { name: 'bash' }).waitFor()
     assert.match(await page.getByTestId('timeline-step').innerText(), /the source/)
-    await page.goBack()
+    await backToChat()
     await chat.getByRole('button', { name: 'Close chat' }).click()
 
     await row('POST /cleared').click()

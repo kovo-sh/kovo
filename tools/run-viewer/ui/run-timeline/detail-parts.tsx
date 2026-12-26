@@ -30,6 +30,9 @@ export function Facts({ rows }: { rows: readonly FactRow[] }) {
   )
 }
 
+/** What a table column keeps on average, in pixels, before the table scrolls sideways. */
+const COLUMN_MIN = 90
+
 export function Table({
   head,
   rows,
@@ -40,7 +43,11 @@ export function Table({
   const cell = 'border-0 border-b border-line px-2.5 py-1.5 text-left align-top'
   return (
     <div className="max-w-[900px] overflow-x-auto rounded-control border border-line">
-      <table className="w-full border-collapse text-[12.5px]">
+      <table
+        className="w-full border-collapse text-[12.5px]"
+        // Its cells break anywhere, so without this a narrow panel would squeeze them instead of scrolling.
+        style={{ minWidth: head.length * COLUMN_MIN }}
+      >
         <thead className="bg-sunk text-fg-muted">
           <tr>
             {head.map(name => (

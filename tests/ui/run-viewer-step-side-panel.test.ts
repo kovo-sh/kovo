@@ -1,0 +1,399 @@
+/** Step details in the built viewer's side panel, in a real browser: beside the table, over a chat, by keyboard, and dragged. */
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test, { type TestContext } from 'node:test'
+import type { Page } from '@playwright/test'
+import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
+import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
+import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
+import { Store } from '../../src/server/store.ts'
+import { RunViewer } from '../../tools/run-viewer/server/app.ts'
+import { recordSyntheticLoop } from '../helpers/synthetic-loop-run.ts'
+import { assertLayoutGates, settleUi } from './_gates.ts'
+import { resolveSharedChromium } from './shared-browser-fixture.ts'
+
+const REPO_ROOT = resolve(import.meta.dirname, '../..')
+const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
+const HOST = '127.0.0.1'
+const TOKEN = 'test-token-0123456789-0123456789-abcdef'
+const ORIGIN = 'https://app-a.example'
+const TURNS = 40
+const LONG_BRIEF = `The brief\n${'unbroken'.repeat(500)}\nEND OF BRIEF`
+
+function tempDir(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-ui-run-viewer-panel-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+
+function createRun(store: Store, projectId: string): string {
+  return store.createRun({
+    ...{ requestId: randomUUID(), projectId, goal: 'Check app-a', sourceMode: 'public' },
+    ...{ capabilityTier: 2, approvedPersonaIds: [], budgetUsd: 1, budgetRequests: 0 },
+    ...{ maxRpsPerOrigin: 5, workerConcurrency: 1, workerMaxTurns: 5 },
+  }).id
+}
+
+/** Two sign-ins and a brief that holds one very long word. */
+function recordTurnZero(store: Store, runId: string) {
+  const nothing = { failed: () => null, scrub: String }
+  const auth = new StepAttempt(store, runId, 'persona_auth', liveHostRuntime)
+  for (const handle of ['user_a', 'user_b'])
+    auth.trace({
+      atom: { kind: 'persona_login', handle },
+      run: () => {},
+      succeeded: () => ({
+        ...{ kind: 'persona_login', handle, adapter: 'json', signInOrigin: ORIGIN },
+        ...{ refreshIntervalSec: 900, requests: { kind: 'recorded', requests: [] } },
+      }),
+      ...nothing,
+    })
+  new StepAttempt(store, runId, 'root_brief', liveHostRuntime).trace({
+    atom: { kind: 'brief_rendered' },
+    run: () => {},
+    succeeded: () => ({ kind: 'brief_rendered', text: LONG_BRIEF }),
+    ...nothing,
+  })
+}
+
+/** The Root sends one request, and the close reads many rejected attempts, each made with that request. */
+async function recordAttempts(store: Store, runId: string) {
+  const loop = openLoopTimeline(store, runId, randomUUID(), liveHostRuntime)
+  const { signal } = new AbortController()
+  const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
+  const call = { id: 'call_probe', function: { name: 'bash' } }
+  const probeExchangeId = randomUUID()
+  root.beginTurn(1)
+  await root.ask(1, async () => ({
+    ...{ model: 'mock-model', finishReason: 'tool_calls', toolCalls: [call] },
+    usage: { inputTokens: 900, cachedInputTokens: 0, outputTokens: 80, costUsd: 0.001 },
+  }))
+  const sent = { exchangeId: probeExchangeId, persona: 'user_a', method: 'GET', path: '/api/items' }
+  await root.tool(call, async facts => {
+    facts.describe(() => ({
+      ...{ kind: 'probe', roundId: 'r1', script: null, consoleLines: 0 },
+      requests: [{ ...sent, status: 200 }],
+    }))
+    return { exitCode: 0, text: '' }
+  })
+  const operationKey = `POST /api/organizations/{id}/${'very-long-segment-'.repeat(8)}rotate`
+  const decisions = Array.from({ length: 30 }, (_, index) => ({
+    ...{ oracle: 'access_control', origin: ORIGIN, operationKey, reasonCode: 'no_control' },
+    ...{ kisSnapshotId: `snapshot-${index}`, probeExchangeId, disposition: 'kept' as const },
+  }))
+  new PostLoopStepAttempt(store, runId, liveHostRuntime, String).attempts(() => ({
+    ...{ evaluated: decisions.length, unreadable: 0, selection: { decisions } },
+  }))
+}
+
+const paramsOf = (page: Page) => new URL(page.url()).searchParams
+const row = (page: Page, name: string) => page.locator('[data-row]').filter({ hasText: name })
+const heading = (page: Page, name: string) =>
+  page.getByTestId('timeline-step').getByRole('heading', { name, exact: true })
+const isFocused = (page: Page, name: string) =>
+  row(page, name).evaluate(element => element === document.activeElement)
+const panelWidth = async (page: Page) =>
+  Math.round((await page.getByTestId('side-panel').boundingBox())!.width)
+const back = (page: Page) => page.getByRole('button', { name: 'Back to chat' })
+
+test('step details open in the side panel beside the timeline', async t => {
+  const chromium = await resolveSharedChromium()
+  if (!chromium) return t.skip('Chromium is not available')
+  const pagesDir = tempDir(t)
+  const vite = join(REPO_ROOT, 'node_modules/vite/bin/vite.js')
+  const build = ['build', 'tools/run-viewer', '--outDir', pagesDir, '--emptyOutDir']
+  execFileSync(process.execPath, [vite, ...build], { cwd: REPO_ROOT, stdio: 'pipe' })
+  const dataDir = tempDir(t)
+  const store = new Store(dataDir)
+  const { id: projectId } = store.createProject({
+    ...{ requestId: randomUUID(), name: 'app-a', seeds: [ORIGIN], environment: 'public' },
+  })
+  const runId = createRun(store, projectId)
+  recordTurnZero(store, runId)
+  await recordSyntheticLoop(store, runId, TURNS)
+  const attemptsRunId = createRun(store, projectId)
+  await recordAttempts(store, attemptsRunId)
+  store.close()
+  const viewer = new RunViewer({
+    roots: [dataDir],
+    auth: { kind: 'token', token: TOKEN },
+    pagesDir,
+    workRoot: tempDir(t),
+  })
+  const server = await viewer.listen(0, HOST)
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const base = `http://${HOST}:${(server.address() as AddressInfo).port}`
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+
+  const signIn = await browser.newPage()
+  await signIn.goto(base)
+  await signIn.getByLabel('Access token').fill(TOKEN)
+  await signIn.getByRole('button', { name: 'Sign in' }).click()
+  await signIn.locator('tbody tr').first().waitFor()
+  const storageState = await signIn.context().storageState()
+  await signIn.close()
+
+  const problems: string[] = []
+  const openPage = async (path: string) => {
+    const context = await browser.newContext({
+      storageState,
+      viewport: { width: 1440, height: 900 },
+    })
+    const page = await context.newPage()
+    page.on('pageerror', error => problems.push(String(error)))
+    await page.goto(`${base}${path}`)
+    return page
+  }
+  const runPath = `/runs/${runId}`
+  const withLogins = `${runPath}?open=persona_auth.turn0.continuous_loop`
+  const chatTurns = (page: Page) => page.getByTestId('agent-chat-turns')
+  const scrollTop = (page: Page) => chatTurns(page).evaluate(element => element.scrollTop)
+  /** Opens the Root's chat in its middle, with a tool card of that turn in view. */
+  const openChatAt = async (page: Page, turn: number) => {
+    await chatTurns(page).locator(`[data-turn="${turn}"]`).waitFor()
+    const card = chatTurns(page).locator(`[data-turn="${turn}"] a[data-step]`).first()
+    await card.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    await page.waitForURL(url => url.searchParams.has('turn'))
+    await settleUi(page)
+    return card
+  }
+
+  await t.test('a step row opens beside the table, and a chat takes its place', async () => {
+    const page = await openPage(withLogins)
+    await row(page, 'user_a login').click()
+    await heading(page, 'user_a login').waitFor()
+    assert.equal(new URL(page.url()).pathname, runPath)
+    assert.equal(await page.getByRole('treegrid').isVisible(), true)
+    assert.equal(await row(page, 'user_a login').getAttribute('aria-selected'), 'true')
+    const [table, panel] = [
+      (await page.getByRole('treegrid').boundingBox())!,
+      (await page.getByTestId('side-panel').boundingBox())!,
+    ]
+    assert.ok(table.x + table.width <= panel.x + 1, 'side by side')
+    assert.equal(await back(page).count(), 0)
+
+    // A row that expands still only expands.
+    await row(page, 'Run persona auth preflight').click()
+    await row(page, 'user_a login').waitFor({ state: 'detached' })
+    await heading(page, 'user_a login').waitFor()
+
+    await row(page, `Root (${TURNS} turns)`).click()
+    await page.getByTestId('agent-chat').waitFor()
+    assert.equal(await page.getByTestId('step-panel').count(), 0)
+    assert.equal(paramsOf(page).get('step'), null)
+    await row(page, 'Run persona auth preflight').click()
+    await row(page, 'user_b login').click()
+    await heading(page, 'user_b login').waitFor()
+    assert.equal(await page.getByTestId('agent-chat').count(), 0)
+    assert.equal(paramsOf(page).get('agent'), null)
+    await page.getByRole('button', { name: 'Close step' }).click()
+    await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+    assert.equal(await isFocused(page, 'user_b login'), true)
+    await page.context().close()
+  })
+
+  await t.test('a tool card opens over its chat, and Back to chat finds it as it was', async () => {
+    const page = await openPage(`${withLogins}&agent=root&turn=20`)
+    const card = await openChatAt(page, 20)
+    const before = await scrollTop(page)
+    assert.ok(before > 0)
+    await card.click()
+    await heading(page, 'run a shell command').waitFor()
+    assert.equal(await page.getByTestId('agent-chat').isVisible(), false)
+    await back(page).click()
+    await page.getByTestId('step-panel').waitFor({ state: 'detached' })
+    assert.equal(await scrollTop(page), before)
+    assert.equal(paramsOf(page).get('turn'), '20')
+    assert.equal(await card.evaluate(element => element === document.activeElement), true)
+
+    // The address alone is enough for the way back.
+    await page.keyboard.press('Enter')
+    await heading(page, 'run a shell command').waitFor()
+    await page.reload()
+    await heading(page, 'run a shell command').waitFor()
+    await back(page).click()
+    await card.waitFor()
+    const [box, view] = [(await card.boundingBox())!, (await chatTurns(page).boundingBox())!]
+    assert.ok(box.y >= view.y && box.y + box.height <= view.y + view.height, 'the card is in view')
+
+    await card.click()
+    await heading(page, 'run a shell command').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+    assert.equal(await isFocused(page, `Root (${TURNS} turns)`), true)
+    assert.deepEqual([...paramsOf(page).keys()], ['open'])
+    await page.context().close()
+  })
+
+  await t.test('an address of the old step page opens the step beside the table', async () => {
+    const page = await openPage(withLogins)
+    await row(page, 'user_b login').click()
+    await heading(page, 'user_b login').waitFor()
+    const stepId = paramsOf(page).get('step')
+    await page.goto('about:blank')
+    await page.goto(`${base}${runPath}/steps/${stepId}?open=persona_auth.turn0`)
+    await heading(page, 'user_b login').waitFor()
+    assert.equal(new URL(page.url()).pathname, runPath)
+    assert.equal(paramsOf(page).get('step'), stepId)
+    assert.equal(await row(page, 'user_b login').getAttribute('aria-selected'), 'true')
+    await page.goBack()
+    assert.equal(page.url(), 'about:blank', 'the old address left no entry')
+    await page.context().close()
+  })
+
+  await t.test('the arrow keys move the open step along, and Escape closes it', async () => {
+    const page = await openPage(withLogins)
+    await row(page, 'user_a login').click()
+    await heading(page, 'user_a login').waitFor()
+    const first = paramsOf(page).get('step')
+    await page.keyboard.press('ArrowDown')
+    await heading(page, 'user_b login').waitFor()
+    assert.equal(await isFocused(page, 'user_b login'), true)
+    // Pressed faster than any step loads, each still counts.
+    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowUp']) await page.keyboard.press(key)
+    await heading(page, 'user_a login').waitFor()
+    assert.equal(paramsOf(page).get('step'), first)
+    // A row without details leaves the open step alone.
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await isFocused(page, 'Run persona auth preflight'), true)
+    assert.equal(paramsOf(page).get('step'), first)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+    assert.equal(await isFocused(page, 'user_a login'), true)
+    // With no step open, the keys only move.
+    await page.keyboard.press('ArrowDown')
+    assert.equal(await isFocused(page, 'user_b login'), true)
+    assert.equal(await page.getByTestId('side-panel').count(), 0)
+    await page.context().close()
+  })
+
+  await t.test('Back leaves the run in one step, whatever was opened', async () => {
+    const page = await openPage('/')
+    await page.locator(`a[href="${runPath}"]`).click()
+    await row(page, 'Turn-0').click()
+    await row(page, 'Run persona auth preflight').click()
+    await row(page, 'user_a login').click()
+    await heading(page, 'user_a login').waitFor()
+    await row(page, 'user_b login').click()
+    await heading(page, 'user_b login').waitFor()
+    await row(page, 'Continuous loop').click()
+    await row(page, `Root (${TURNS} turns)`).click()
+    await chatTurns(page).locator('a[data-step]').last().click()
+    await back(page).click()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+    await page.goBack()
+    await page.locator('tbody tr').first().waitFor()
+    assert.equal(page.url(), `${base}/`)
+    await page.context().close()
+  })
+
+  await t.test('the panel is dragged to a width that a chat and a reload keep', async () => {
+    const page = await openPage(withLogins)
+    await row(page, 'user_a login').click()
+    const handle = page.getByRole('separator', { name: 'Resize panel' })
+    const dragTo = async (x: number) => {
+      const box = (await handle.boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, 400)
+      await page.mouse.down()
+      await page.mouse.move(x, 420, { steps: 4 })
+      await page.mouse.up()
+    }
+    assert.equal(await panelWidth(page), 576, '40% at first')
+    await dragTo(740)
+    assert.equal(await panelWidth(page), 700)
+    assert.equal(await page.evaluate(() => String(getSelection())), '')
+    await row(page, `Root (${TURNS} turns)`).click()
+    await page.getByTestId('agent-chat').waitFor()
+    assert.equal(await panelWidth(page), 700)
+    await page.reload()
+    await page.getByTestId('agent-chat').waitFor()
+    assert.equal(await panelWidth(page), 700)
+
+    await dragTo(5)
+    assert.equal(await panelWidth(page), 1440 - 360, 'the table stays usable')
+    await page.setViewportSize({ width: 1100, height: 720 })
+    assert.equal(await panelWidth(page), 1100 - 360, 'in a smaller window too')
+    await dragTo(1095)
+    assert.equal(await panelWidth(page), 320)
+    await handle.focus()
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await panelWidth(page), 344)
+    await page.context().close()
+  })
+
+  await t.test('a browser that refuses storage still resizes the panel', async () => {
+    const page = await openPage('/')
+    await page.addInitScript(() =>
+      Object.defineProperty(window, 'localStorage', {
+        get: () => {
+          throw new DOMException('denied', 'SecurityError')
+        },
+      }),
+    )
+    await page.goto(`${base}${withLogins}`)
+    await row(page, 'user_a login').click()
+    await page.getByRole('separator', { name: 'Resize panel' }).focus()
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Escape')
+    await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+    await row(page, 'user_b login').click()
+    assert.equal(await panelWidth(page), 600)
+    await page.context().close()
+  })
+
+  await t.test('wide content scrolls in the panel and never widens the page', async () => {
+    const page = await openPage(
+      `/runs/${attemptsRunId}?open=post_loop_review.choose_leads.continuous_loop`,
+    )
+    const checkWidths = async (name: string) => {
+      for (const width of [1100, 1440])
+        for (const colorScheme of ['light', 'dark'] as const) {
+          const label = `${name} ${width} ${colorScheme}`
+          await page.setViewportSize({ width, height: width === 1440 ? 900 : 720 })
+          await page.emulateMedia({ colorScheme })
+          await settleUi(page)
+          await assertLayoutGates(page, { label })
+          const { x, width: own } = (await page.getByTestId('side-panel').boundingBox())!
+          assert.ok(x + own <= width + 1, `${label}: the panel leaves the page`)
+          const step = page.getByTestId('timeline-step')
+          const fits = await step.evaluate(
+            element => element.parentElement!.scrollWidth <= element.parentElement!.clientWidth,
+          )
+          assert.ok(fits, `${label}: the details are wider than the panel`)
+          if (!SHOTS_DIR) continue
+          mkdirSync(SHOTS_DIR, { recursive: true })
+          await page.screenshot({ path: join(SHOTS_DIR, `${name}-${width}-${colorScheme}.png`) })
+        }
+    }
+    await row(page, 'check every rejected proof attempt').click()
+    await heading(page, 'check every rejected proof attempt').waitFor()
+    await page.getByText('snapshot-29').waitFor()
+    await checkWidths('panel-attempts')
+    const attempts = page.locator('[data-testid=timeline-step] div:has(> table)')
+    assert.ok(await attempts.evaluate(el => el.scrollWidth > el.clientWidth), 'it scrolls sideways')
+
+    // The agent in the table opens in the same panel.
+    await attempts.getByRole('link', { name: /^Root/ }).first().click()
+    await page.getByTestId('agent-chat').waitFor()
+    assert.equal(paramsOf(page).get('agent'), 'root')
+    assert.equal(paramsOf(page).get('step'), null)
+
+    await page.goto(`${base}${runPath}?open=root_brief.turn0`)
+    await row(page, 'render the brief').click()
+    await page.getByText('END OF BRIEF').waitFor()
+    await checkWidths('panel-brief')
+    await page.context().close()
+  })
+  assert.deepEqual(problems, [])
+})

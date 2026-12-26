@@ -138,16 +138,18 @@ test('the viewer shows a run at its own addresses, with nothing on the console',
 
   await page.locator('a[data-step]').first().click()
   await page.getByRole('heading', { name: 'run a shell command' }).waitFor()
-  assert.match(new URL(page.url()).pathname, new RegExp(`^/runs/${runId}/steps/`))
+  assert.equal(new URL(page.url()).pathname, `/runs/${runId}`)
+  assert.notEqual(new URL(page.url()).searchParams.get('step'), null)
   await checkLayout('viewer-step')
   const shell = page.url()
-  // From one step's page to another's and back, still inside the viewer and still knowing the chat.
+  // From one step's details to another's and back, still inside the viewer and still knowing the chat.
   await page.getByRole('link', { name: 'use the leads board' }).click()
   await page.getByRole('heading', { name: 'use the leads board' }).waitFor()
-  assert.match(new URL(page.url()).pathname, new RegExp(`^/runs/${runId}/steps/`))
+  assert.equal(new URL(page.url()).pathname, `/runs/${runId}`)
+  assert.notEqual(new URL(page.url()).searchParams.get('step'), null)
   assert.equal(new URL(page.url()).searchParams.get('agent'), 'root')
   await page.getByRole('link', { name: 'run a shell command' }).click()
   await page.getByRole('heading', { name: 'run a shell command' }).waitFor()
   assert.equal(page.url(), shell)
-  assert.deepEqual(problems, [], 'the step pages')
+  assert.deepEqual(problems, [], 'the step details')
 })
