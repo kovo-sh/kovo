@@ -66,7 +66,10 @@ describe('coverage: every reason class and premise reading settles on its own ar
       ...(fact === undefined ? {} : { rejectionFacts: { witness } }),
     }
   }
-  const counted = (denialWitnessCount: unknown) => ({ kind: 'role_premise_gap', denialWitnessCount })
+  const counted = (denialWitnessCount: unknown) => ({
+    kind: 'role_premise_gap',
+    denialWitnessCount,
+  })
 
   test('a checked restriction retires the obligation; an unchecked or unreadable one keeps it open', () => {
     for (const settled of [miss(), miss({ kind: 'other_fact' }), miss(counted(2))])

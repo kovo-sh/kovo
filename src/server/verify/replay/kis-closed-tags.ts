@@ -17,7 +17,10 @@ import type { AddressCarrier } from '../../kernel/support/object-address-planes.
 type ClosedTags<T extends string> = Readonly<Record<T, true>>
 
 /** The union arm `v` names, or `unrecognized` (absent, not a string, or no arm of the union). */
-export const closedTagOf = <T extends string>(tags: ClosedTags<T>, v: unknown): T | 'unrecognized' =>
+export const closedTagOf = <T extends string>(
+  tags: ClosedTags<T>,
+  v: unknown,
+): T | 'unrecognized' =>
   typeof v === 'string' && Object.hasOwn(tags, v) ? (v as T) : 'unrecognized'
 
 type Family<F extends CausalProofRequest['family']> = Extract<
@@ -79,7 +82,10 @@ export const DISCLOSURES: ClosedTags<Family<'sensitive_disclosure'>['disclosure'
 }
 
 export const AUTHZ_EFFECTS: ClosedTags<
-  Extract<CausalProofRequest, { readonly boundary: unknown; readonly effect: unknown }>['effect']['kind']
+  Extract<
+    CausalProofRequest,
+    { readonly boundary: unknown; readonly effect: unknown }
+  >['effect']['kind']
 > = {
   typed_state_delta: true,
   count_dose: true,
