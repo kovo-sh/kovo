@@ -78,18 +78,21 @@ export interface ControlChain<E extends Entry> {
 /**
  * One origin and one plane of headers that may select an object or a tenant. A client's content negotiation (`accept`, a
  * user agent) selects neither, so it may differ between a control and the terminal; `host` and a sent body's type may not.
+ * An unrecorded plane stays unrecorded, so it binds to nothing: it may have carried the very selector that was refused.
  */
 const onSameControlPlane = (a: Entry, b: Entry): boolean => {
   const planeOf = (e: Entry): ReturnType<typeof headerPlaneOf> => {
+    const plane = headerPlaneOf(e)
+    if (plane === null) return null
     const isBodyless = entryRequestBody(e).kind === 'none'
     const selects = ([k]: readonly [string, unknown]): boolean => {
       const name = k.trim().toLowerCase()
       return name === 'content-type' ? !isBodyless : name === 'host' || !isTransportHeaderKey(k)
     }
     const requestHeaders = Object.fromEntries(
-      Object.entries(e.step.requestHeaders ?? {}).filter(selects),
+      Object.entries(plane.requestHeaders ?? {}).filter(selects),
     )
-    return headerPlaneOf({ ...e, step: { ...e.step, requestHeaders } })
+    return { ...plane, requestHeaders }
   }
   return (
     onSameOrigin(a, b) &&
@@ -228,8 +231,11 @@ const credentialsOf = (e: Entry): string | null => {
   const plane = headerPlaneOf(e)
   return plane === null ? null : JSON.stringify(credentialHeaderEntries(plane))
 }
-/** Whether no header of `e` can carry a credential: a refused junk token says nothing about an anonymous caller. */
-export const presentsNoCredential = (e: Entry): boolean => [null, '[]'].includes(credentialsOf(e))
+/**
+ * Whether `e`'s recorded headers carry no credential: a refused junk token says nothing about an anonymous caller, and
+ * unrecorded headers may have carried one.
+ */
+export const presentsNoCredential = (e: Entry): boolean => credentialsOf(e) === '[]'
 
 /**
  * Whether the owner's session outlived `rb`, a not-found: an expired session hides every object too. A chain with no lost
