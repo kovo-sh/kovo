@@ -47,6 +47,8 @@ declare const policyCorroboratedVerdictTag: unique symbol
 declare const sourceEvidencedVerdictTag: unique symbol
 declare const statePlaneIdTag: unique symbol
 declare const identityLaneIdTag: unique symbol
+declare const forkIdTag: unique symbol
+declare const s0EpochIdTag: unique symbol
 
 /** Custody identifiers that become filesystem segments: pairwise non-assignable string brands. */
 export type RunId = string & { readonly [runIdTag]: true }
@@ -62,6 +64,10 @@ export type BlobRef = string & { readonly [blobRefTag]: true }
 export type StatePlaneId = string & { readonly [statePlaneIdTag]: true }
 /** Host-isolation M2: id of one worker identity lane (the personas one worker drives). Owner as `StatePlaneId`. */
 export type IdentityLaneId = string & { readonly [identityLaneIdTag]: true }
+/** AuthZ kernel: id of the one disposable lab fork a proof round ran on. Reserved tag, owner as `StatePlaneId`. */
+export type ForkId = string & { readonly [forkIdTag]: true }
+/** AuthZ kernel: id of the frozen pre-run `S_0` snapshot a fork was cloned from. Reserved tag, owner as `StatePlaneId`. */
+export type S0EpochId = string & { readonly [s0EpochIdTag]: true }
 
 /** Host exchange id: the single custody key of `HostFactLog` exchanges / signed entries (never a route tuple). */
 export type ExchangeId = string & { readonly [exchangeIdTag]: true }
