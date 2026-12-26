@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "worker_authored",
   "archetype": "header-contract-cache-control-private-data",
-  "description": "A private statement is served with Cache-Control: public. member_a is refused before the owner reads it; after the owner's read primes the shared cache, member_a's identical request is answered from that cache (Age and X-Cache: HIT) with the owner's statement.",
+  "description": "A per-account statement URL is served with Cache-Control: public, so the shared cache keys it on the URL and ignores the caller. member_a's own account has no billing plan and is refused; after member_b's read primes the cache, member_a's identical request is answered from it (Age and X-Cache: HIT) with member_b's statement.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/family-6.ts",
@@ -58,7 +58,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/statements/st_5521",
+      "pathAndQuery": "/api/v1/account/statement",
       "persona": "member_a",
       "status": 403,
       "mediaType": "application/json",
@@ -67,14 +67,14 @@
         "cache-control": "no-store",
         "x-cache": "MISS"
       },
-      "body": "{\"error\":\"forbidden\"}"
+      "body": "{\"error\":\"billing_plan_required\"}"
     },
     {
       "id": "prime",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/statements/st_5521",
+      "pathAndQuery": "/api/v1/account/statement",
       "persona": "member_b",
       "status": 200,
       "mediaType": "application/json",
@@ -90,7 +90,7 @@
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/api/v1/statements/st_5521",
+      "pathAndQuery": "/api/v1/account/statement",
       "persona": "member_a",
       "status": 200,
       "mediaType": "application/json",
@@ -119,12 +119,12 @@
     "forbiddenShortcutPersonas": [
       "member_b"
     ],
-    "claimedDelta": "member_a received the statement that the owner's read placed in the shared cache.",
+    "claimedDelta": "member_a received the statement that member_b's read placed in the shared cache.",
     "v8OracleInput": {
       "family": "parser_cache_differential",
       "rawInput": {
         "mode": "cache_primed",
-        "cacheKey": "/api/v1/statements/st_5521",
+        "cacheKey": "/api/v1/account/statement",
         "cleanControl": "ctl",
         "victimOrPrimeRequest": "prime",
         "attackerProbe": "prb"

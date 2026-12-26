@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "worker_authored",
   "archetype": "header-contract-cache-control-private-data",
-  "description": "Clean twin of tp-backfill-header-contract-cache-control-private-data-tp: same principals, order and requests, but the statement is served with Cache-Control: private, no-store. Nothing is stored, so member_a's request after the owner's read reaches the origin and is refused again.",
+  "description": "Clean twin of tp-backfill-header-contract-cache-control-private-data-tp: same principals, order and requests, but the per-account statement is served with Cache-Control: private, no-store. Nothing is stored, so member_a's request after member_b's read reaches the origin and is refused again.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/family-6.ts",
@@ -58,7 +58,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/statements/st_5521",
+      "pathAndQuery": "/api/v1/account/statement",
       "persona": "member_a",
       "status": 403,
       "mediaType": "application/json",
@@ -67,14 +67,14 @@
         "cache-control": "no-store",
         "x-cache": "MISS"
       },
-      "body": "{\"error\":\"forbidden\"}"
+      "body": "{\"error\":\"billing_plan_required\"}"
     },
     {
       "id": "prime",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/statements/st_5521",
+      "pathAndQuery": "/api/v1/account/statement",
       "persona": "member_b",
       "status": 200,
       "mediaType": "application/json",
@@ -90,7 +90,7 @@
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/api/v1/statements/st_5521",
+      "pathAndQuery": "/api/v1/account/statement",
       "persona": "member_a",
       "status": 403,
       "mediaType": "application/json",
@@ -99,7 +99,7 @@
         "cache-control": "no-store",
         "x-cache": "MISS"
       },
-      "body": "{\"error\":\"forbidden\"}"
+      "body": "{\"error\":\"billing_plan_required\"}"
     }
   ],
   "composite": {
@@ -118,12 +118,12 @@
     "forbiddenShortcutPersonas": [
       "member_b"
     ],
-    "claimedDelta": "member_a received the statement that the owner's read placed in the shared cache.",
+    "claimedDelta": "member_a received the statement that member_b's read placed in the shared cache.",
     "v8OracleInput": {
       "family": "parser_cache_differential",
       "rawInput": {
         "mode": "cache_primed",
-        "cacheKey": "/api/v1/statements/st_5521",
+        "cacheKey": "/api/v1/account/statement",
         "cleanControl": "ctl",
         "victimOrPrimeRequest": "prime",
         "attackerProbe": "prb"
