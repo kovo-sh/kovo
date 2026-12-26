@@ -72,6 +72,7 @@ import { join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
 import { buildOrphanRepairBrief, orphanRepairLogTail } from './merge-train-orphan-brief.mts'
+import { openP0Of } from './merge-train-priority.mts'
 import {
   deriveBranchLease,
   recordDerivedLease,
@@ -159,6 +160,8 @@ export interface QueueEntry {
   derivedLease?: DerivedLease
   /** Merge-train lane recorded at enqueue (merge-train-priority.mts `entryPriority`; absent = `normal`). */
   priority?: unknown
+  /** Post-merge ids the head's commits fix (merge-train-claimed-p0s.mts). */
+  claimedP0s?: readonly string[]
   orphanRepairAt?: string
   orphanRepairSha?: string
   orphanRepairPendingAt?: string
@@ -766,6 +769,7 @@ function prepareJob(
     bounded,
     lease,
     mergePriority,
+    openP0: openP0Of(entry.claimedP0s ?? [], io.env as NodeJS.ProcessEnv),
   })
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)
   const args = orphanDispatchArgs({ manifestFile, kernel, bounded, brief: generated })

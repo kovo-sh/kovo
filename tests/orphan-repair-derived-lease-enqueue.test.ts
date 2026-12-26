@@ -93,6 +93,7 @@ test('a repair plan job enqueues its derived lease as derived, never as the owne
     bounded: false,
     lease: orphan.lease,
     mergePriority: orphan.mergePriority,
+    openP0: null,
   })
   writeFileSync(manifestFile, `${JSON.stringify(manifest)}\n`)
   const planned = await runKovoDispatchCli(['--dag', manifestFile, '--dry-run', '--json'], {
