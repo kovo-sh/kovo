@@ -37,10 +37,16 @@ describe('refused, then deleted: sibling views count only for their own reader (
   test('the case keeps both sides of the boundary', () => {
     assert.deepEqual([...new Set(PINS.map(p => p.side))].sort(), ['fp', 'tp'])
   })
-  for (const p of PINS)
-    test(`${p.side === 'tp' ? 'TP twin' : 'clean twin'}: ${p.id}`, () => {
+  for (const p of PINS.filter(x => x.side === 'tp'))
+    test(`TP twin: ${p.id} confirms`, () => {
       const v = evaluateSameTenantRefusedThenDone(p.input)
-      assert.equal(v.confirmed, p.side === 'tp', v.reason)
+      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, null)
+    })
+  for (const p of PINS.filter(x => x.side === 'fp'))
+    test(`clean twin: ${p.id} rejects`, () => {
+      const v = evaluateSameTenantRefusedThenDone(p.input)
+      assert.equal(v.confirmed, false, v.reason)
       assert.equal(v.rejectedBy, p.expectedRejectedBy)
     })
   for (const variant of R305_BK_VARIANTS.lendSiblingViews)
