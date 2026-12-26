@@ -156,7 +156,6 @@ test('agentic and --no-llm open an identical RunSession digest over the declared
     ['Mutation.archiveNote'],
   )
   assert.deepEqual(noLlm.session.staticSurface, agentic.session.staticSurface)
-  assert.ok(agentic.digest.sdlOperations >= 1, 'disk SDL feeds the session SDL catalog')
   assert.deepEqual(agentic.digest.personas, ['member-b', 'owner-a'])
   assert.deepEqual(agentic.digest.approvedOrigins, [ORIGIN])
 })

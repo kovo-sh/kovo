@@ -429,6 +429,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     timeline,
     runtime: seam.hostRuntime,
     repoRoot,
+    origins: [allowedOrigins[0]!, ...allowedOrigins.slice(1)],
     listTemplates: vault.listTemplates,
     rolePairs: () => seam.swarmRuntime?.liveRoleDenialLedger?.pairs() ?? [],
     bump: st.bump,

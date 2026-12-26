@@ -36,6 +36,8 @@ export const CODE_GRAPH_SUMMARY_FILE = 'code-graph.md'
 export const CODE_GRAPH_HEADS_FILE = 'code-graph-heads.tsv'
 /** Declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
 export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
+/** Declared GraphQL root fields: one JSON row per field and schema document (written only when the repo has one). */
+export const GRAPHQL_OPERATIONS_DOC = 'graphql-operations.jsonl'
 /** The write-once shared head every sub-worker conversation opens with (`worker-prelude.ts`). */
 export const APP_PRELUDE_FILE = 'app-prelude.md'
 
@@ -131,6 +133,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
   },
   {
+    path: S(GRAPHQL_OPERATIONS_DOC),
+    writer:
+      'plane preparation, white-box repos with GraphQL schema documents only: the root fields each document declares. A ' +
+      'schema names no URL; the path serving it is whatever the wire shows',
+    schema: "{opType: 'query'|'mutation'|'subscription', field, declaringFile, line}",
+    oneLiner: `jq -r '[.opType, .field, "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
+  },
+  {
     path: S('personas.json'),
     writer:
       'plane preparation: the roster kovo.personas returns (never credentials or canary values)',
@@ -157,13 +167,18 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, reasonCode, ' +
-      'receiptId, attempts}], liveExemplar}], mounts: [{kind, origin, path}], ' +
+      'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, settlement: ' +
+      "{kind: 'kernel_judged', outcome} | {kind: 'unjudged', gap}, reasonCode, receiptId, attempts}], liveExemplar}], " +
+      'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], anchoredDirs, declared_spec_ops, ' +
+      'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
       '(unproved: no prove of this run reached the kernel on it; ' +
-      'unvisited: indexed by the code graph, named by no verified file:line; null: no code graph)',
+      'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +
+      'request has shown yet; ' +
+      'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
+      'graph)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
   {

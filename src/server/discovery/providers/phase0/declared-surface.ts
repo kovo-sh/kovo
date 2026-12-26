@@ -8,7 +8,6 @@ import type { ParamLocation } from '../../../../domain.ts'
 import type { Grant } from '../../../boundary/transport/broker.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
-import { splitOperationSuffix } from '../../../protocol/operation-key.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
 import {
@@ -82,7 +81,10 @@ function persistDeclaredDocument(
   return { endpoints, params }
 }
 
-/** Repo GraphQL SDL operation routes on every readable target origin: shared transport row + one canonical row per operation. */
+/**
+ * Repo GraphQL SDL operations on every readable target origin, as path-less `#gql:<kind>:<field>` rows: no transport row is
+ * stored, because no request has shown which path serves the schema.
+ */
 function persistRepoSdlRoutes(input: DeclaredSurfaceInput): number {
   const { storage, runId, scopeRevision, reposDir, staticSnapshot } = input
   const { routes } = withRepoRelativeCodeLocations(
@@ -92,28 +94,21 @@ function persistRepoSdlRoutes(input: DeclaredSurfaceInput): number {
   const origins = input.origins.filter(origin => input.grant.canRead(origin))
   for (const origin of origins) {
     for (const route of routes) {
-      const base = {
+      const { method, pathTemplate, framework, sinkKinds, codeLocation } = route
+      const { authRequirement, ownershipGuard } = route
+      storage.upsertEndpoint({
         runId,
         scopeRevision,
         origin,
-        method: route.method,
-        source: 'repo_ast' as const,
-        framework: route.framework,
-        sinkKinds: route.sinkKinds,
-        codeLocation: route.codeLocation,
-      }
-      const { path: transportPath, opId: operation } = splitOperationSuffix(route.pathTemplate)
-      // per-operation guards never relabel the shared transport row (black-box probes target the transport)
-      storage.upsertEndpoint({
-        ...base,
-        pathTemplate: operation ? transportPath : route.pathTemplate,
-        authRequirement: operation ? null : route.authRequirement,
-        ownershipGuard: operation ? null : route.ownershipGuard,
+        method,
+        pathTemplate,
+        source: 'repo_ast',
+        framework,
+        sinkKinds,
+        codeLocation,
+        authRequirement,
+        ownershipGuard,
       })
-      if (operation) {
-        const { pathTemplate, authRequirement, ownershipGuard } = route
-        storage.upsertEndpoint({ ...base, pathTemplate, authRequirement, ownershipGuard })
-      }
     }
   }
   return routes.length * origins.length
