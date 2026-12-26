@@ -85,6 +85,7 @@ export type AuthStateMachineRejectCode =
   | 'denied_commit_credential_rotated'
   | 'denied_commit_intervening_mutation'
   | 'denied_commit_prestate_unwitnessed'
+  | 'flawed_parameter_may_be_factor'
   | 'flawed_parameter_missing'
   | 'foreign_activity_in_window'
   | 'graph_integrity'
@@ -290,6 +291,19 @@ const credHdrsOff = (q: SealedReq, gone: (v: unknown) => boolean = () => false):
 /** principal_a-held provenance: `issued` = a strong credential atom or a value an earlier response issued (token plane);
  * `field` = only an exact decoded field of a minting exchange (own login email / password). */
 type HeldKind = 'issued' | 'field'
+/** Shortest value a compliant step-up takes: a 6-digit one-time code (RFC 4226 R4), a 6-character password, a 4-digit PIN. */
+const MIN_FACTOR_LEN = 6,
+  MIN_PIN_LEN = 4
+/**
+ * A submitted value that may be the principal's own password, one-time code or PIN. A persona-vault session is minted
+ * before the run and a one-time code is never on the sign-in, so no recorded exchange can tell: only a value too short
+ * to be a factor (`true`, `3`, a short role name) is excluded by itself. Read by value, never by field name.
+ */
+const mayBeFactor = (v: string): boolean => {
+  const { length } = v.trim(),
+    digit = [...v].some(c => c >= '0' && c <= '9')
+  return length >= MIN_FACTOR_LEN || (length >= MIN_PIN_LEN && digit)
+}
 /** T's view off the credential plane: credential / volatile headers and every request field whose value is `held` (an
  * principal_a-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
  * nested container holding an issued value or a held key (a token envelope) or left empty is dropped with its key. A
@@ -398,6 +412,8 @@ function paramStripsHeld(
     k.toLowerCase() !== d && !(typeof v === 'string' && v.toLowerCase() === d)
   const pairHeld = ([k, v]: readonly [string, string]): boolean =>
     held(k, true) !== null ||
+    // A bare form / query segment (an undeclared raw body included) submits its key as the value.
+    (v === '' && held(k, false) !== null) ||
     (k.includes('+') && held(k.replaceAll('+', ' '), true) !== null) ||
     held(v, false) !== null ||
     (v.includes('+') && held(v.replaceAll('+', ' '), false) !== null)
@@ -742,6 +758,16 @@ export function evaluateAuthStateMachineOracle(
     paramStripsHeld(tq, param, heldKind)
   )
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
+  // A step-up that asks for the principal's own factor is denied without it and elevates with it, exactly like a flaw.
+  if (
+    sealed &&
+    paramStripsHeld(tq, param, (x, asKey) => (!asKey && mayBeFactor(x) ? 'field' : null))
+  )
+    return reject(
+      'flawed_parameter_may_be_factor',
+      'the flawed parameter value may be the own password or one-time code of the principal',
+      ctx,
+    )
   if (!sameOp(n, t)) return reject('control_not_paired', 'control is not the same transition', ctx)
   if (!nOp.bound) {
     const contradicted = evidenceBindingRejectSuffix(nOp) === 'operation_unbound'
