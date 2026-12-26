@@ -41,7 +41,10 @@ function doc(names: { header: string; query: string; path: string; body: string 
 describe('declared spec long parameter-name fidelity', () => {
   test('names > 40 chars bind verbatim (header, query, path slot, body key)', () => {
     for (const n of [LONG_HEADER, LONG_QUERY, LONG_PATH, LONG_BODY_KEY]) assert.ok(n.length > 40, n)
-    const [op] = readDeclaredSpecDocument(doc({ header: LONG_HEADER, query: LONG_QUERY, path: LONG_PATH, body: LONG_BODY_KEY }), { kind: 'single_document' }).operations
+    const [op] = readDeclaredSpecDocument(
+      doc({ header: LONG_HEADER, query: LONG_QUERY, path: LONG_PATH, body: LONG_BODY_KEY }),
+      { kind: 'single_document' },
+    ).operations
     assert.ok(op)
     const names = op.params.map(p => p.name)
     assert.ok(names.includes(LONG_HEADER), `header truncated: ${JSON.stringify(names)}`)
@@ -52,18 +55,27 @@ describe('declared spec long parameter-name fidelity', () => {
       op.rawPath.includes(`{${pathParam?.name}}`),
       'path param no longer matches its template slot',
     )
-    assert.deepEqual(declaredBodySlots(op.bodies).map(b => b.name), [LONG_BODY_KEY])
+    assert.deepEqual(
+      declaredBodySlots(op.bodies).map(b => b.name),
+      [LONG_BODY_KEY],
+    )
     for (const name of [...names, ...declaredBodySlots(op.bodies).map(b => b.name)])
       assert.ok(!name.includes('…'), `non-wire ellipsis in ${name}`)
   })
 
   test('clean twin: short names are preserved unchanged', () => {
-    const [op] = readDeclaredSpecDocument(doc({ header: 'X-Tenant-Id', query: 'filter[name]', path: 'inviteId', body: 'expires_at' }), { kind: 'single_document' }).operations
+    const [op] = readDeclaredSpecDocument(
+      doc({ header: 'X-Tenant-Id', query: 'filter[name]', path: 'inviteId', body: 'expires_at' }),
+      { kind: 'single_document' },
+    ).operations
     assert.ok(op)
     assert.deepEqual(
       op.params.map(p => p.name).sort(),
       ['X-Tenant-Id', 'filter[name]', 'inviteId'].sort(),
     )
-    assert.deepEqual(declaredBodySlots(op.bodies).map(b => b.name), ['expires_at'])
+    assert.deepEqual(
+      declaredBodySlots(op.bodies).map(b => b.name),
+      ['expires_at'],
+    )
   })
 })

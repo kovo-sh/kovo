@@ -21,7 +21,10 @@ import {
   ingestDeclaredSurface,
 } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import type { DeclaredSurfaceSummary } from '../src/server/discovery/providers/phase0/types.ts'
-import { servedSpecOpsOf, servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
+import {
+  servedSpecOpsOf,
+  servedSpecRoutesOf,
+} from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { closeSharedUntrustedComputePool } from '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
 import { Store } from '../src/server/store.ts'
@@ -35,7 +38,11 @@ const objectOf = (...keys: string[]) => ({
 })
 const single = { kind: 'single_document' } as const
 const readBody = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
-  const doc = { openapi: '3.1.0', paths: { '/x': { post: { requestBody: { content } } } }, ...extra }
+  const doc = {
+    openapi: '3.1.0',
+    paths: { '/x': { post: { requestBody: { content } } } },
+    ...extra,
+  }
   const read = readDeclaredSpecDocument(doc, single)
   return { read, bodies: read.operations[0]?.bodies ?? [] }
 }

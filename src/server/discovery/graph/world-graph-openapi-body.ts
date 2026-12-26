@@ -7,7 +7,12 @@ import {
   bodyParamLocationOfMediaType,
 } from '../../core/http/body-media-location.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { asRecord, type RefResolver, type SpecDocument, wireName } from './world-graph-openapi-refs.ts'
+import {
+  asRecord,
+  type RefResolver,
+  type SpecDocument,
+  wireName,
+} from './world-graph-openapi-refs.ts'
 
 type Keys = readonly [string, ...string[]]
 

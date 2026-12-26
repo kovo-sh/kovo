@@ -82,7 +82,9 @@ function readServerMount(value: unknown): ServerMountReading {
  * `null` when one may carry path text: it sits in the path, or ends the authority right after a name (`example.com{base}`).
  */
 function unknownHostPrefix(url: string): string | null {
+  // @syntactic-regex: rfc RFC 3986 §3 — scheme, authority and rest of an OpenAPI server URL template
   const parts = /^(?:https?:)?\/\/([^/?#]+)([^{}]*)$/i.exec(url)
+  // @syntactic-regex: rfc RFC 3986 §3.2.2 — a host ending in a template variable glued to a name
   if (!parts || /[^.:-]\{[^{}]*\}$/.test(parts[1] ?? '')) return null
   return trimBasePrefix(new URL(`${ORIGINLESS_SERVER_BASE.slice(0, -1)}${parts[2] ?? ''}`).pathname)
 }

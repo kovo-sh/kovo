@@ -33,8 +33,8 @@ import { Store } from '../src/server/store.ts'
 after(closeSharedUntrustedComputePool)
 
 const ops = (doc: Record<string, unknown>): string[] =>
-  readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
-    .map(op => `${op.method} ${op.routePath}`)
+  readDeclaredSpecDocument(doc, { kind: 'single_document' })
+    .operations.map(op => `${op.method} ${op.routePath}`)
     .sort()
 
 describe('dropped-operations: openapi-document version shape', () => {
@@ -94,9 +94,14 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
       },
     }
     assert.deepEqual(ops(doc), ['DELETE /v1/orders/{id}', 'GET /v1/orders/{id}'])
-    const del = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.find(op => op.method === 'DELETE')
+    const del = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.find(
+      op => op.method === 'DELETE',
+    )
     assert.deepEqual(del?.params, [{ name: 'id', location: 'path' }])
-    assert.deepEqual(declaredBodySlots(del?.bodies ?? []).map(b => b.name), ['reason'])
+    assert.deepEqual(
+      declaredBodySlots(del?.bodies ?? []).map(b => b.name),
+      ['reason'],
+    )
   })
 
   it('an unresolvable `$ref` Path Item and non-method keys yield no invented operation', () => {

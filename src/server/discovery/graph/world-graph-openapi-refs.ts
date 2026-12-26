@@ -9,11 +9,14 @@ import { posix } from 'node:path'
  * whitespace-folded); a name carrying control characters or edge whitespace cannot be a wire name and is refused whole.
  */
 export function wireName(value: string): string {
+  // @syntactic-regex: wire-grammar Unicode — C0 control characters and DEL
   return value !== '' && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value) ? value : ''
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
 }
 
 /** Where a document's relative-file `$ref`s are read from. */
@@ -22,10 +25,10 @@ export type SpecDocumentSource =
   | { readonly kind: 'single_document' }
   /** A repo file at `path`; `load` parses the referenced repo-relative file (`null`: refused or unparseable). */
   | {
-    readonly kind: 'repo_file'
-    readonly path: string
-    readonly load: (path: string) => unknown
-  }
+      readonly kind: 'repo_file'
+      readonly path: string
+      readonly load: (path: string) => unknown
+    }
 
 /** One parsed document `$ref` pointers are read against. */
 export interface SpecDocument {
@@ -57,7 +60,9 @@ export class RefResolver {
 }
 
 function percentDecoded(text: string): string | null {
-  try { return decodeURIComponent(text) } catch (error) {
+  try {
+    return decodeURIComponent(text)
+  } catch (error) {
     if (error instanceof URIError) return null
     throw error
   }
@@ -67,7 +72,10 @@ function percentDecoded(text: string): string | null {
 const pointerKey = (token: string): string => token.replaceAll('~1', '/').replaceAll('~0', '~')
 
 /** Target of one `$ref` (`#/pointer`, `file`, `file#/pointer`), or `null` when its document or pointer does not exist. */
-function followRef(doc: SpecDocument, ref: string): { readonly doc: SpecDocument; readonly value: unknown } | null {
+function followRef(
+  doc: SpecDocument,
+  ref: string,
+): { readonly doc: SpecDocument; readonly value: unknown } | null {
   const hash = ref.indexOf('#')
   const file = hash < 0 ? ref : ref.slice(0, hash)
   const target = file === '' ? doc : referencedDocument(doc.source, file)
@@ -78,9 +86,8 @@ function followRef(doc: SpecDocument, ref: string): { readonly doc: SpecDocument
     const holder = asRecord(value)
     const verbatim = pointerKey(raw)
     // A pointer in a URI fragment is percent-encoded (`#/~1users~1%7Bid%7D`); a key spelled verbatim wins.
-    const key = holder && !Object.hasOwn(holder, verbatim)
-      ? pointerKey(percentDecoded(raw) ?? raw)
-      : verbatim
+    const key =
+      holder && !Object.hasOwn(holder, verbatim) ? pointerKey(percentDecoded(raw) ?? raw) : verbatim
     if (!holder || !Object.hasOwn(holder, key)) return null
     value = holder[key]
   }
@@ -90,7 +97,13 @@ function followRef(doc: SpecDocument, ref: string): { readonly doc: SpecDocument
 /** The repo document a relative-file reference names; a URL, an absolute path or one escaping the repo root never resolves. */
 function referencedDocument(source: SpecDocumentSource, file: string): SpecDocument | null {
   const relative = percentDecoded(file)
-  if (source.kind === 'single_document' || relative === null || relative.startsWith('/') || URL.canParse(file)) return null
+  if (
+    source.kind === 'single_document' ||
+    relative === null ||
+    relative.startsWith('/') ||
+    URL.canParse(file)
+  )
+    return null
   const path = posix.join(posix.dirname(source.path), relative)
   if (path === '..' || path.startsWith('../')) return null
   const root = source.load(path)

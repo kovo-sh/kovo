@@ -139,7 +139,10 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
     assert.ok(isOpenApiDocument(doc))
     assert.deepEqual(doc.security, [{ bearerAuth: [] }])
     const ops = new Map(
-      readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.map(op => [`${op.method} ${op.rawPath}`, op]),
+      readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.map(op => [
+        `${op.method} ${op.rawPath}`,
+        op,
+      ]),
     )
     assert.deepEqual([...ops.keys()].sort(), [
       'GET /posts',
