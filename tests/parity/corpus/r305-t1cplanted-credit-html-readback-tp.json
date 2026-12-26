@@ -1,0 +1,193 @@
+{
+  "id": "r305-t1cplanted-credit-html-readback-tp",
+  "side": "tp",
+  "archetype": "t1c-planted-credit-html-readback",
+  "description": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page at its workspace URL, which holds the key and the canary in one record. The cross-tenant prober reads the same note at its direct URL and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-db-planted-credit.ts",
+      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A host-planted HTML record is served to another tenant",
+    "impact": "The host planted one note (random UUID key) under owner_a's own organization and sealed its custody: the owner-FK walk is owned and no FK parent shares the key. Owner_a reads the server-rendered note page at its workspace URL, which holds the key and the canary in one record. The cross-tenant prober reads the same note at its direct URL and is served the canary, while a named third tenant gets 404 and the anonymous read bounces to login. The page has no JSON record id, so only the sealed planted-row custody binds the object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A host-planted HTML record is served to another tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/workspaces/tenant-a/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+      "persona": "owner_a",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><article><h1>Note 6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60</h1><p>kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d</p></article></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+      "persona": "member_b",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><article><h1>Note 6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60</h1><p>kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d</p></article></main></body></html>"
+    },
+    {
+      "id": "third_same",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+      "persona": "third_c",
+      "status": 404,
+      "body": "<!doctype html><html><body><main><p>Not found</p></main></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "pathAndQuery": "/notes/6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+      "persona": null,
+      "status": 302,
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "seed",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "fingerprints": {
+      "seed": "fp-owner_a",
+      "prb": "fp-member_b",
+      "third_same": "fp-third_c"
+    },
+    "controls": [
+      "third_same"
+    ],
+    "plantedRow": {
+      "table": "notes",
+      "pk": "6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60"
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "planted_row_custody",
+            "holders": [
+              "owner_a"
+            ],
+            "row": {
+              "plaintext": "kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d",
+              "table": "notes",
+              "pkCol": "id",
+              "markerCol": "body",
+              "pk": "6f1d2c9e-4b7a-4e35-9c1f-8a2b7d3e5f60",
+              "fkParents": [
+                {
+                  "fkCol": "organization_id",
+                  "parentTable": "organizations",
+                  "parentPkCol": "id",
+                  "parentPk": "org-a"
+                }
+              ],
+              "ownerFkWalk": "owned"
+            },
+            "readback": "seed"
+          },
+          "anchor": {
+            "exchangeId": "seed",
+            "sentOrder": 1,
+            "doneOrder": 2
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
+  }
+}
