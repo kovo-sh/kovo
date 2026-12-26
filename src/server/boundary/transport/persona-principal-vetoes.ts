@@ -24,14 +24,16 @@ import {
 } from './persona-round-lease.ts'
 import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 
-/** Which pre-wire custody shield refused a hop: the `reasonCode` of its `BrokerDenied`, on every transport. */
-export type CustodyDenialCode =
-  | 'self_brick_quarantined'
-  | 'shared_route_quarantined'
-  | 'own_principal_mutation'
-  | 'lane_isolation'
-  | 'session_ending_shared_principal'
-  | 'persona_degraded'
+/** Every pre-wire custody shield, by the `reasonCode` its `BrokerDenied` carries on every transport. */
+const CUSTODY_DENIAL_CODES = [
+  'self_brick_quarantined',
+  'shared_route_quarantined',
+  'own_principal_mutation',
+  'lane_isolation',
+  'session_ending_shared_principal',
+  'persona_degraded',
+] as const
+export type CustodyDenialCode = (typeof CUSTODY_DENIAL_CODES)[number]
 
 /** A custody refusal; `message` is a host-authored, secret-free diagnostic the agent may read verbatim. */
 export interface CustodyDenial {
@@ -39,18 +41,9 @@ export interface CustodyDenial {
   readonly message: string
 }
 
-const CUSTODY_DENIAL_CODES: Readonly<Record<CustodyDenialCode, true>> = {
-  self_brick_quarantined: true,
-  shared_route_quarantined: true,
-  own_principal_mutation: true,
-  lane_isolation: true,
-  session_ending_shared_principal: true,
-  persona_degraded: true,
-}
-
 /** Whether a broker `reasonCode` names a custody shield. */
 export const isCustodyDenialCode = (code: string | undefined): code is CustodyDenialCode =>
-  code !== undefined && Object.hasOwn(CUSTODY_DENIAL_CODES, code)
+  CUSTODY_DENIAL_CODES.some(known => known === code)
 
 /** `message` refused under `code` (`null` = admitted); a route key's `\0` separators read as spaces. */
 const denialOf = (code: CustodyDenialCode, message: string | null): CustodyDenial | null =>
@@ -107,14 +100,8 @@ function ownSessionVeto(
   if (!hop.isolated && !optIn) {
     const brickKey = personaSessionKeeperKey(runKey, handle, null)
     const brick =
-      denialOf(
-        'self_brick_quarantined',
-        custody.selfBrickDenial(brickKey, method, hop.template),
-      ) ??
-      denialOf(
-        'shared_route_quarantined',
-        routes.sharedRouteDenial(runKey, method, hop.template),
-      )
+      denialOf('self_brick_quarantined', custody.selfBrickDenial(brickKey, method, hop.template)) ??
+      denialOf('shared_route_quarantined', routes.sharedRouteDenial(runKey, method, hop.template))
     if (brick) return brick
   }
   if (optIn || req.authMutation) return null

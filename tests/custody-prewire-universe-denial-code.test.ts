@@ -68,7 +68,9 @@ function judge(held: Held, hop: Hop) {
 
 const SHIELDS: Readonly<Record<CustodyDenialCode, { held: Held; hop?: Partial<Hop> }>> = {
   self_brick_quarantined: { held: { brick: `Quarantined: PATCH ${ORIGIN}\0/api/users/* bricked` } },
-  shared_route_quarantined: { held: { route: `Quarantined: PATCH ${ORIGIN}\0/api/users/* killed` } },
+  shared_route_quarantined: {
+    held: { route: `Quarantined: PATCH ${ORIGIN}\0/api/users/* killed` },
+  },
   own_principal_mutation: { held: { own: 'mutates its OWN principal' } },
   lane_isolation: { held: { proving: true }, hop: { lane: 'admin_mutation' } },
   session_ending_shared_principal: { held: { sessionEnding: true }, hop: { handle: null } },
