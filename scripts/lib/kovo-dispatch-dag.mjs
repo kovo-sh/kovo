@@ -494,7 +494,7 @@ function nodeTargetRefusal(opts, node) {
 /**
  * `--dag` CLI body. Host callbacks: `planFor(opts)` -> dispatch plan at the CURRENT HEAD (so downstream
  * jobs start from the merged upstream), `executePlan(plan, opts, { signalTarget, overrun })`, `poolOk()`.
- * `onPlan(plan)` optionally reports the validated plan before dispatch.
+ * `onPlan(plan)` optionally reports the validated plan before dispatch; `onUnlanded(ids)` the settled run's unlanded jobs.
  */
 export async function runDagDispatch(opts, host) {
   const { planFor, executePlan, poolOk, env, stdout, stderr, cmdSpawn, remerge } = host
@@ -778,6 +778,7 @@ export async function runDagDispatch(opts, host) {
   stdout.write(formatDagSummary(opts.dag, results, exitCode))
   // Only a DAG whose every job landed re-enqueues its targets: an unlanded node is missing from the target head.
   const unlanded = opts.dag.filter((_, i) => outcomes[i].kind !== 'ok').map(n => n.id)
+  host.onUnlanded?.(unlanded)
   if (exitCode === 0 && unlanded.length)
     say(`[kovo-dispatch] DAG_TARGET_REQUEUE_WITHHELD unlanded=${unlanded.join(',')}`)
   if (exitCode === 0 && !unlanded.length && !external)
