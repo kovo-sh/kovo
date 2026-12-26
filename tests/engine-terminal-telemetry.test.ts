@@ -304,6 +304,7 @@ describe('coordinator host summary survives every exit', () => {
     assert.equal(counters['coding_swarm.stop_gate.run_end'], undefined)
     assert.equal(counters['coding_swarm.stop.usd_budget'], 1)
     assert.equal(counters['host_summary.stop_reason.usd_budget'], 1)
+    assert.equal(counters['coding_swarm.contracts.checked'], 1, 'the board and ledger reconciled')
   })
 })
 
