@@ -9,7 +9,7 @@
  *   11 a final reply served after the stop reaches the report, the transcript and the durable leads;
  *   12 a message to a finishing child is read, else listed undelivered in its report;
  *   13 `wait_for_workers` never wakes on what the Root already read.
- * R4C-02: a child whose opening prompt overflows retires alone; a real provider fault still fails the run.
+ * R4C-02: a child whose opening prompt is too large retires alone; a real provider fault still fails the run.
  */
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -56,6 +56,7 @@ import {
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { WorkerSettlementGrace } from '../src/server/engine/coding-swarm/worker-settlement-grace.ts'
+import { exhaustedTurnError } from '../src/server/engine/live-turn-exhaustion.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { chaosRuntime, type ChaosRuntimeOptions } from './helpers/engine-chaos-harness.ts'
 
@@ -534,9 +535,16 @@ describe('A10-13: wait_for_workers wakes only on what the Root has not read', ()
   })
 })
 
-describe("R4C-02: a context overflow is the failing child's own, never the shared provider's", () => {
+describe("R4C-02: a prompt that is too large is the failing child's own, never the shared provider's", () => {
   const overflow = () =>
     new ProviderFailureError('prompt too long', { kind: 'context_overflow', status: 400 })
+  /** The turn driver's throw for a request over Kovo's size limit (never sent). */
+  const oversized = () =>
+    exhaustedTurnError(
+      'request too large',
+      new ProviderFailureError('request too large', { kind: 'request_size_limit' }),
+      { kind: 'no_cooling_profile' },
+    )
   const unauthorized = () => new ProviderFailureError('bad key', { kind: 'auth', status: 401 })
 
   /** `w1` throws `failure` on its first turn while `w2`'s first turn is in flight; `w2` answers after `w1` settled. */
@@ -567,18 +575,23 @@ describe("R4C-02: a context overflow is the failing child's own, never the share
     return { failed, w1: reports.get('w1'), w2: reports.get('w2'), c: f.c }
   }
 
-  it('retires the overflowing child alone; its sibling finishes', async () => {
-    const r = await failFirstTurn(overflow())
-    assert.deepEqual(r.failed, [])
-    assert.equal(r.w1?.status, 'failed_isolated')
-    assert.match(r.w1?.summary ?? '', /prompt too long/)
-    assert.equal(r.c('worker.failed_isolated.unexpected'), 1)
-    assert.equal(r.w2?.status, 'finished')
-    assert.equal(r.w2?.summary, 'w2 finished its check')
-  })
+  for (const [name, failure, summary] of [
+    ['overflowing', overflow(), /prompt too long/],
+    ['oversized', oversized(), /request too large/],
+  ] as const)
+    it(`retires the ${name} child alone; its sibling finishes`, async () => {
+      const r = await failFirstTurn(failure)
+      assert.deepEqual(r.failed, [])
+      assert.equal(r.w1?.status, 'failed_isolated')
+      assert.match(r.w1?.summary ?? '', summary)
+      assert.equal(r.c('worker.failed_isolated.unexpected'), 1)
+      assert.equal(r.w2?.status, 'finished')
+      assert.equal(r.w2?.summary, 'w2 finished its check')
+    })
 
   for (const [name, failure] of [
     ['an overflow bundled with a 401', new AggregateError([overflow(), unauthorized()])],
+    ['an oversized request bundled with a 401', new AggregateError([oversized(), unauthorized()])],
     ['a 401 alone', unauthorized()],
   ] as const)
     it(`still fails the run on ${name}`, async () => {

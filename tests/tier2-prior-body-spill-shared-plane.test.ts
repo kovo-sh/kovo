@@ -10,6 +10,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:f
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createStallCreditedRunTimeHorizon } from '../src/server/engine/coding-swarm/seam-contracts.ts'
+import { childFailureDisposition } from '../src/server/engine/coding-swarm/worker-failure.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
 import { PoolExhaustedProviderError } from '../src/server/engine/live-turn-exhaustion.ts'
 import { reviewFailureOf } from '../src/server/orchestration/review-failure.ts'
@@ -260,4 +261,5 @@ test('a request over the size limit fails once, under its own name, on no other 
   assert.doesNotMatch(error.message, /connection/i)
   assert.deepEqual([sent, failovers], [0, 0])
   assert.equal(reviewFailureOf(error), 'failed_request_size')
+  assert.deepEqual(childFailureDisposition(error), { kind: 'unexpected' }, 'never the whole run')
 })

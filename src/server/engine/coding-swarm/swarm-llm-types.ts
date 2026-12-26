@@ -6,9 +6,15 @@ import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
 import type { TurnToolChoice } from '../../runtime/llm/provider-wire-capabilities.ts'
 import type { AssistantReasoning } from '../engine-contracts.ts'
 
-/** `true` for a typed provider context-length rejection (`context_overflow`, HTTP 400); never message matching. */
-export function isContextLengthRejection(err: unknown): boolean {
-  return err instanceof ProviderFailureError && err.kind === 'context_overflow'
+/**
+ * `true` when this conversation's own prompt is too large: the provider rejected its length (`context_overflow`) or Kovo
+ * refused to send it (`request_size_limit`). Typed kinds only, never message matching.
+ */
+export function isPromptTooLarge(err: unknown): boolean {
+  return (
+    err instanceof ProviderFailureError &&
+    (err.kind === 'context_overflow' || err.kind === 'request_size_limit')
+  )
 }
 
 export interface SwarmLlmToolCall {
