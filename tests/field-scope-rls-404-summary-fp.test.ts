@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { buildEvidenceFactGraph, evaluateFieldScopeRls } from '../src/server/kernel/index.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/index.ts'
+import { evaluateFieldScopeRls } from '../src/server/kernel/oracles/field-scope-rls.ts'
 import type {
   FieldScopeRlsClaim,
   MintedCanaryInput,
