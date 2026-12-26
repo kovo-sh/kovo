@@ -21,7 +21,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import type { BrokerRequestBodyProjection } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
-import { joinedHeaderValue } from './broker-response-custody.ts'
+import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 
 /** Secret-free attestation of the compact JWS one request presented as its credential. */
 export interface WireJwtAttestation {

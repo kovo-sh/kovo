@@ -9,6 +9,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { PROFILE_FORBIDDEN } from '../../core/http/hop-by-hop.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import { isMetadataOrLinkLocalAddress } from '../egress/gateway.ts'
+import type { LowerCaseHeaders } from '../egress/wire-header-value.ts'
 import { TransportConfigError } from '../egress/wire-stream.ts'
 import type { EgressProxy, MtlsMaterial } from '../egress/wire-stream.ts'
 
@@ -36,11 +37,8 @@ export type TransportConfig = {
 /** Legacy name for the core field-value CR/LF/NUL grammar (`transport.ts` facade); new callers use `hasFieldValueCtl`. */
 export { FIELD_VALUE_CTL_RE as crlf }
 
-export function canonicalizeUniqueHeaders(
-  headers: HeaderBag,
-  source: string,
-): Record<string, string> {
-  const out = Object.create(null) as Record<string, string>
+export function canonicalizeUniqueHeaders(headers: HeaderBag, source: string): LowerCaseHeaders {
+  const out = Object.create(null) as LowerCaseHeaders
   for (const [name, value] of Object.entries(headers ?? {})) {
     if (!isHttpToken(name) || hasFieldValueCtl(value)) {
       throw new TransportConfigError(`${source} contains an invalid header name or value`)
@@ -264,10 +262,7 @@ export const defaultUserAgent = 'Kovo/2 defensive evidence review'
  * Merge the authorized header profile into caller headers: the profile User-Agent always wins,
  * other profile headers only fill gaps the caller left open.
  */
-export function applyHeaderProfile(
-  config: TransportConfig,
-  headers: HeaderBag,
-): Record<string, string> {
+export function applyHeaderProfile(config: TransportConfig, headers: HeaderBag): LowerCaseHeaders {
   const merged = canonicalizeUniqueHeaders(headers, 'HTTP headers')
   if (config.headerProfile?.userAgent) merged['user-agent'] = config.headerProfile.userAgent
   fillHeaderProfileGaps(merged, config.headerProfile)
@@ -280,7 +275,7 @@ export function applyHeaderProfile(
  * otherwise `Accept` + a later default `accept` collide as duplicate case-insensitive headers.
  */
 export function fillHeaderProfileGaps(
-  headers: Record<string, string>,
+  headers: LowerCaseHeaders,
   profile: HeaderProfile | undefined,
 ): void {
   for (const [name, value] of Object.entries(profile?.headers ?? {})) {
@@ -298,7 +293,7 @@ declare const profiledRequestHeadersBrand: unique symbol
  * {@link finalizeRequestHead}, so a raw caller bag cannot reach a routed dial as a finished section. The route may still
  * set fields it computes itself (`host`, `content-length`, `proxy-authorization`).
  */
-export type ProfiledRequestHeaders = Record<string, string> & {
+export type ProfiledRequestHeaders = LowerCaseHeaders & {
   readonly [profiledRequestHeadersBrand]: true
 }
 

@@ -84,7 +84,7 @@ export interface PinnedAddress {
 // Transport Result Types
 // ---------------------------------------------------------------------------
 
-/** Response-header value ceiling (chars): the broker's `normalizeHeaders` keeps at most this much of one joined value. */
+/** Response-header value ceiling (chars): `mintWireHeaderValue` keeps at most this much of one joined value. */
 export const HEADER_VALUE_CEILING_CHARS = 2048
 
 /** Raw response-header custody, observed before any parser dedupe or downstream slicing. */
