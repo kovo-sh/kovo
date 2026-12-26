@@ -8,17 +8,17 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pipedChildExit, spawnExitSettled } from '../scripts/lib/exit-settled-spawn.mts'
+import { spawnExitSettled } from '../scripts/lib/exit-settled-spawn.mts'
 import {
   type CycleOpts,
   runQueuedDaemon,
   spawnGroup,
 } from '../scripts/lib/merge-queue-consumer.mts'
 import { enqueueBranch, queuePath } from '../scripts/lib/merge-train-queue.mjs'
+import { overlapSpawn } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
 
 /** A consume-cycle child that leaves a detached stdout holder behind (pid appended to argv[2]), prints, exits. */
 const CYCLE_CHILD = `
@@ -163,33 +163,20 @@ test('spawnExitSettled settles a never-started child as spawn_error', async t =>
   assert.equal(r.output, '')
 })
 
-test('a piped child ends on its own exit with all its output read, though a detached descendant holds its stderr', async t => {
+test('a relayed check child ends on its own exit with every line read, though a detached descendant holds its stdout', async t => {
   const f = fixture(t)
-  const lines = 20_000 // far past one pipe buffer: the drain must not cut the tail
-  writeFileSync(
-    f.cycleChild,
-    `
-import { spawn } from 'node:child_process'
-import { appendFileSync, writeSync } from 'node:fs'
-const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], {
-  detached: true,
-  stdio: ['ignore', 'ignore', 'inherit'],
-})
-appendFileSync(process.argv[2], holder.pid + '\\n')
-holder.unref()
-process.exitCode = 3
-process.stderr.write('x\\n'.repeat(${lines}) + 'verdict\\n')
-`,
+  const count = 20_000 // far past one pipe buffer: the drain must not cut the tail
+  const body = CYCLE_CHILD.replace(
+    `'{"cycle":"done"}\\n'`,
+    `'x\\n'.repeat(${count}) + 'verdict\\n'`,
   )
-  const child = spawn(process.execPath, [f.cycleChild, f.pids], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  writeFileSync(f.cycleChild, `${body}process.exitCode = 3\n`)
+  const lines: string[] = []
+  const child = overlapSpawn(f.dir, process.env)([f.cycleChild, f.pids], l => void lines.push(l))
   t.after(() => child.kill())
-  child.stdout.resume()
-  let err = ''
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => void (err += chunk))
-  assert.deepEqual(await pipedChildExit(child), { kind: 'exited', code: 3 })
-  assert.equal(err, `${'x\n'.repeat(lines)}verdict\n`)
+  assert.deepEqual(await child.done, { kind: 'exited', code: 3 })
+  assert.equal(lines.length, count + 1)
+  assert.equal(lines.at(-1), 'verdict')
   const [holder = 0] = pidsIn(f.pids)
   assert.ok(alive(holder), 'the descendant still holds the pipe')
 })
