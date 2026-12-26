@@ -109,7 +109,7 @@ export function tenancyBindingLedgerOf(
     // OB R6: the owner create's list creation bracket (the graph's `list_bracket_created` origin).
     claims.push(...bracketSpanClaims(round.exchanges, victimSetup, victimCanary))
     // DB-BINDING S2: the host's DB span sealed for the bound probe (after its `owner_create`, which it cites).
-    claims.push(...dbCreateSpanClaims(core, state, probe))
+    claims.push(...dbCreateSpanClaims(core, state, { create, probe: probe.exchangeId }))
   }
   const plantedReadback = victimSetup ?? beforeRead
   const planted = personas.some(p => (p.seedRows ?? []).some(r => r.plaintext === victimCanary))

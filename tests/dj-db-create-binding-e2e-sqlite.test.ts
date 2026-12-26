@@ -303,7 +303,9 @@ describe('DB-BINDING S2 same-tenant peer write (TP-3) and its clean twin', () =>
 describe('DB-BINDING S2 clean twins: the span never credits a row the owner did not freshly create (0 FP)', () => {
   it('CE-1a: a shared board table with no owner FK is no owner row', async t => {
     const script = silentCreate('write', { base: 'board' })
-    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
+    // Its own key range: a standing note under the created post's key would be refused as ambiguous first.
+    const seedSql = `INSERT INTO board_posts (id, title) VALUES (900, 'pinned');`
+    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, seedSql })
     assertSpanRefused(r, 'db_row_diff_row_owner_unattested')
   })
 
@@ -329,7 +331,8 @@ describe('DB-BINDING S2 clean twins: the span never credits a row the owner did 
 
   it('CE-3: a memo the app files under another owner is not the create sender row', async t => {
     const script = silentCreate('write', { base: 'memos' })
-    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
+    const seedSql = `INSERT INTO memos (id, owner_id, author, title) VALUES (900, 102, 'bob', 'pinned');`
+    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script, seedSql })
     assertSpanRefused(r, 'db_row_diff_row_owner_unattested')
   })
 

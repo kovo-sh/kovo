@@ -317,9 +317,26 @@ async function startApp(
             )
           return send(302, undefined, { location: `/${page[1]}` })
         }
+        // The vulnerable delete: any signed-in user drops any row by id (the clean twin only its owner's).
+        const drop = /^\/notes\/(\d+)\/delete$/.exec(url.pathname)
+        if (drop !== null && req.method === 'POST') {
+          const id = Number(drop[1])
+          const n = db.prepare('SELECT owner_id FROM notes WHERE id = ?').get(id) as
+            | { owner_id: number }
+            | undefined
+          if (n === undefined) return send(404, { error: 'not_found' })
+          if (twin !== 'owner_only_write' || n.owner_id === me)
+            db.prepare('DELETE FROM notes WHERE id = ?').run(id)
+          return send(302, undefined, { location: '/notes' })
+        }
         // The caller's own notes as a whole JSON row array (ids + titles of the rows it owns only).
         if (url.pathname === '/api/notes' && req.method === 'GET')
           return send(200, db.prepare('SELECT id, title FROM notes WHERE owner_id = ?').all(me))
+        // The save endpoint's own form page: the note id is typed, so no page URL (nor `Referer`) names it.
+        if (url.pathname === '/save' && req.method === 'GET')
+          return html(
+            '<form method="post" action="/api/notes/save"><label>Note <input name="id"></label><label>Title <input name="title"></label><button>Save</button></form>',
+          )
         // A JSON save endpoint addressing the note by a form-body id: `200 {"success":true}` whether or not it wrote.
         if (url.pathname === '/api/notes/save' && req.method === 'POST') {
           const id = Number(form.get('id'))
@@ -411,7 +428,7 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
 
 export interface Scenario {
   /** The declared tenancy mode, or `flagless`: the universal proof (no oracle, no mode). */
-  readonly mode: 'read' | 'write' | 'flagless'
+  readonly mode: 'read' | 'write' | 'delete' | 'flagless'
   readonly twin: Twin
   readonly script: string
   /** `false`: the run has no lab DB at all (the non-vacuity control). */
