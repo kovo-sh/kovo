@@ -1,0 +1,96 @@
+{
+  "id": "r305-sys-aab8558b1b-redirect-unrelated-location-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-unissued-credential",
+  "description": "Confirming twin: the login redirect carries an unrelated Location parameter whose value only starts with the forged value the probe sends. The target never issued the probe value, so the bypass still confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Report served without authentication",
+    "impact": "An unauthenticated caller reads the report.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Report endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/login",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "username": "alice"
+      },
+      "status": 302,
+      "responseHeaders": {
+        "location": "/auth/done?state=forged-0b6d4e1f9a27-c385&lang=en"
+      },
+      "body": ""
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "pathAndQuery": "/api/files/report?token=forged-0b6d4e1f9a27",
+      "requestHeaders": {}
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/report?token=forged-0b6d4e1f9a27",
+    "claimedDelta": "Report served without authentication."
+  },
+  "source": "independent_review"
+}
