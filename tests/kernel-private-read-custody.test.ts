@@ -121,6 +121,18 @@ describe('private-read custody R2: non-owner-only taint', () => {
     assert.deepEqual(staffCase(), CONFIRMED)
   })
 
+  const hop = (to: string): Raw => ({
+    ...get('viewer', '/api/own/band', 302, {}),
+    responseHeaders: { ...JSON_HDR, location: to },
+  })
+  test('TP twin: a viewer redirect naming another number holds nothing', () => {
+    assert.deepEqual(staffCase([hop('/bands/9100017')]), CONFIRMED)
+  })
+  test('FP: a viewer redirect naming the value, plain or in minor units, taints', () => {
+    for (const to of ['/bands/91000', '/bands/9100000'])
+      rejects(staffCase([hop(to)]), 'value_held_by_non_owner')
+  })
+
   test('TP: the custodian re-reading its own values (any order) never taints', () => {
     const roster = get('admin', '/api/payroll', 200, { rows: [{ pay: 91000 }, { pay: 'band-7' }] })
     assert.deepEqual(staffCase([roster], [roster]), CONFIRMED)
