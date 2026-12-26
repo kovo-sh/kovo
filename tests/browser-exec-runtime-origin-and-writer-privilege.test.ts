@@ -139,6 +139,7 @@ describe('kovo.browser records every callback tuple and the document load', () =
           attestedAtMs: 1,
           callbacks,
           shortAlias: { status: 'unattached' },
+          binding: { kind: 'attached' },
           priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         },
       },
@@ -243,6 +244,7 @@ function app(
               },
               ...{ shortAlias: { status: 'unattached' }, frameOrigin: ok > 0 ? ORIGIN : null },
               ...{ attestedAtMs: ok > 0 ? now : null, callbacks: tuples },
+              binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
             },
       ...(silentTwin

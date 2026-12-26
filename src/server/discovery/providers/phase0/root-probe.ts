@@ -5,14 +5,13 @@
  * `classifyOriginReachability`. Navigation, harvesting and parameter synthesis belong to the agent, not this probe.
  */
 import { randomUUID } from 'node:crypto'
-import {
-  BrokerCircuitOpen,
-  BrokerDenied,
-  type BrokerExchangeResult,
-} from '../../../boundary/transport/broker.ts'
+import type { BrokerExchangeResult } from '../../../boundary/transport/broker.ts'
+import { classifyBrokerFailure } from '../../../boundary/transport/broker-denial.ts'
+import { liveHostRuntime } from '../../../core/fx/host-runtime.ts'
 import { headerCI } from '../../../core/http/header-read.ts'
 import { serviceDescTargets } from '../../../core/http/link-relations.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../../../run-safety-budgets.ts'
+import { assertNever } from '../../../run-status.ts'
 import {
   classifyOriginReachability,
   isSelfServedSuccess,
@@ -31,9 +30,19 @@ export interface Phase0ProbeLedger {
 
 export type Phase0ProbeStopReason = 'aborted' | 'circuit_open' | 'broker_denied' | 'request_ceiling'
 
+/** Value-free timing of one probe request; `status` is null when the exchange ended without a final response. */
+interface Phase0ProbeRequest {
+  readonly method: string
+  readonly path: string
+  readonly status: number | null
+  readonly durationMs: number
+}
+
 /** `stopped` = the sample set was cut short: never a liveness verdict, and the root evidence already seen is kept. */
 export type Phase0OriginProbeOutcome = {
   readonly requestsUsed: number
+  /** Requests sent to the origin, in order; one the broker refused before sending is not listed. */
+  readonly requests: readonly Phase0ProbeRequest[]
   /** Same-origin redirect / landing paths of the root `GET /` (empty: none, or the root was never answered). */
   readonly rootRedirectPaths: readonly string[]
   /** Same-origin RFC 8288 `Link: rel="service-desc"` targets of a self-served 2xx root `GET /` (empty: none named). */
@@ -78,11 +87,13 @@ export async function probeOriginLiveness(
   const samples: Phase0LivenessSample[] = []
   const rootRedirectPaths: string[] = []
   const rootServiceDescPaths: string[] = []
+  const requests: Phase0ProbeRequest[] = []
   let requestsUsed = 0
   const stopped = (reason: Phase0ProbeStopReason): Phase0OriginProbeOutcome => ({
     kind: 'stopped',
     reason,
     requestsUsed,
+    requests,
     rootRedirectPaths,
     rootServiceDescPaths,
   })
@@ -101,6 +112,12 @@ export async function probeOriginLiveness(
     }
     ledger.requestsUsed += 1
     requestsUsed += 1
+    const sentAt = liveHostRuntime.monotonicNow()
+    let status: number | null = null
+    const noteRequest = (): void => {
+      const durationMs = Math.max(0, liveHostRuntime.monotonicNow() - sentAt)
+      requests.push({ method: 'GET', path, status, durationMs })
+    }
     try {
       const ex = await params.broker.executeHttp(
         {
@@ -119,6 +136,8 @@ export async function probeOriginLiveness(
         params.grant,
         params.signal,
       )
+      status = ex.status
+      noteRequest()
       params.onExchange(ex)
       if (path === '/') rootRedirectPaths.push(...sameOriginRedirectPaths(origin, ex))
       if (ex.bodyTruncated) {
@@ -144,20 +163,36 @@ export async function probeOriginLiveness(
         rootServiceDescPaths.push(...serviceDescTargets(headerCI(ex.respHeaders, 'link'), base))
       }
     } catch (err) {
+      const failure = classifyBrokerFailure(err)
+      // A refusal or an open circuit sent nothing, unless the origin had already answered a redirect hop.
+      if (
+        status === null &&
+        (failure.kind === 'other' || (failure.kind === 'denied' && failure.denial.answered))
+      )
+        noteRequest()
       if (params.signal.aborted) return stopped('aborted')
-      if (err instanceof BrokerCircuitOpen) return stopped('circuit_open')
-      if (err instanceof BrokerDenied) return stopped('broker_denied')
-      samples.push({
-        kind: 'transport_error',
-        path,
-        errorName: err instanceof Error ? err.name : typeof err,
-      })
+      switch (failure.kind) {
+        case 'circuit_open':
+          return stopped('circuit_open')
+        case 'denied':
+          return stopped('broker_denied')
+        case 'other':
+          samples.push({
+            kind: 'transport_error',
+            path,
+            errorName: err instanceof Error ? err.name : typeof err,
+          })
+          break
+        default:
+          assertNever(failure, 'BrokerFailure')
+      }
     }
   }
   return {
     kind: 'probed',
     reachability: classifyOriginReachability(samples, samplePaths),
     requestsUsed,
+    requests,
     rootRedirectPaths,
     rootServiceDescPaths,
   }

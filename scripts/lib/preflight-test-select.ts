@@ -27,10 +27,11 @@
  *
  * It ranks the closure by (hops, estimated duration, path). It always selects hop-0, direct path observers and
  * mandatory tests and recorded gate failures (a test the merge train already saw fail for a change overlapping this
- * diff, `gate-failure-history.mts`; never deferred, counted as `promoted` in the reason). A test that failed another
- * stream's merge gate in the last 24 hours is promoted the same way when this change can affect it: it is in the
- * closure, observes a changed file through a directory walk or non-code path, or is a repo-wide guard the merge gate
- * always runs. The rest fills a wall-clock budget (`KOVO_PREFLIGHT_TEST_BUDGET_MS`, default 45 s) estimated from
+ * diff, `gate-failure-history.mts`; never deferred, counted as `promoted` in the reason). A test that failed the
+ * merge gates of two or more other streams in the last 24 hours is promoted the same way when this change can affect it:
+ * it is in the closure, observes a changed file through a directory walk or non-code path, or is a repo-wide guard the
+ * merge gate always runs. One that failed a single other stream is budgeted, ahead of the other suites at its hop
+ * distance (a repo-wide guard outside the graph walks the changed file itself: hop 1). The rest fills a wall-clock budget (`KOVO_PREFLIGHT_TEST_BUDGET_MS`, default 45 s) estimated from
  * `scripts/fast-test-timings.json` / jobs. Closure tests that do not fit are reported as `deferredTests` (truncation telemetry), never silently
  * dropped. Opaque-only reachability (tests reaching an unresolvable loader) is also left to the merge gate.
  * Preflight is advisory: the merge gate stays the authority.
@@ -354,19 +355,31 @@ export function selectPreflightTests(
     // Recorded gate failures of an overlapping change: must-run like a mandatory pin (outside the budget).
     const recorded = promotableGateFailures(opts.gateFailures, changed)
     const promoted = recorded.overlap.filter(t => inUniverse.has(t) && !pins.includes(t))
-    const recent = recorded.recent.filter(
-      t => inUniverse.has(t) && !pins.includes(t) && !promoted.includes(t),
-    )
+    const isCandidate = (t: string) =>
+      inUniverse.has(t) && !pins.includes(t) && !promoted.includes(t)
+    const recent = recorded.recent.filter(isCandidate)
+    const once = recorded.recentOnce.filter(isCandidate)
     // The repo-guard scan runs only for a recent failure the import graph does not already reach.
-    const unreached = recent.filter(t => !hops.has(t) && !observed.has(t))
-    const guards = new Set(unreached.length > 0 ? importGraphSession().guards(root).tests : [])
-    const promotedRecent = recent.filter(t => !unreached.includes(t) || guards.has(t))
+    const isReached = (t: string) => hops.has(t) || observed.has(t)
+    const guards = new Set(
+      [...recent, ...once].every(isReached) ? [] : importGraphSession().guards(root).tests,
+    )
+    const promotedRecent = recent.filter(t => isReached(t) || guards.has(t))
+    const budgetedRecent = new Set(once.filter(t => isReached(t) || guards.has(t)))
     const mandatory = [...pins, ...promoted, ...promotedRecent]
     const pinned = new Set(mandatory)
+    const rankHops = (t: string): number => hops.get(t) ?? observed.get(t) ?? 1
     const closure = universe
-      .filter(t => hops.has(t) && !pinned.has(t))
-      .sort((a, b) => hops.get(a)! - hops.get(b)! || estMs(a) - estMs(b) || a.localeCompare(b))
-    const indirect = universe.filter(t => observed.has(t) && !hops.has(t) && !pinned.has(t)).length
+      .filter(t => (hops.has(t) || budgetedRecent.has(t)) && !pinned.has(t))
+      .sort(
+        (a, b) =>
+          rankHops(a) - rankHops(b) ||
+          Number(budgetedRecent.has(b)) - Number(budgetedRecent.has(a)) ||
+          estMs(a) - estMs(b) ||
+          a.localeCompare(b),
+      )
+    const ranked = new Set([...mandatory, ...closure])
+    const indirect = universe.filter(t => observed.has(t) && !hops.has(t) && !ranked.has(t)).length
     const indirectNote = `${indirect} indirect (directory-walk / non-code path) observer(s) left to the merge gate`
     // Direct path observers of a changed file (a spawned `.sh`, a source reader) run outside the budget, like hop 0.
     const changedSet = new Set(changed)
@@ -398,14 +411,17 @@ export function selectPreflightTests(
       } else deferredTests.push(t)
     }
     const hopsByTest: Record<string, number> = {}
-    for (const t of [...mandatory, ...closure]) hopsByTest[t] = hops.get(t) ?? 0
+    for (const t of mandatory) hopsByTest[t] = hops.get(t) ?? 0
+    for (const t of closure) hopsByTest[t] = rankHops(t)
     const maxHop = Math.max(...selectedTests.map(t => hopsByTest[t]!))
     const estimatedWallMs = Math.round(totalMs / jobs)
     const pinNote = pins.length ? `, mandatory: ${pins.join(', ')}` : ''
     const { unreadable } = recorded
     const promotedNote =
       `; ${promoted.length} promoted from recorded gate failures, ` +
-      `${promotedRecent.length} from recent failures of other branches` +
+      `${promotedRecent.length} must-run from recent failures of 2+ other branches, ` +
+      `${selectedTests.filter(t => budgetedRecent.has(t)).length}/${budgetedRecent.size} budgeted from recent ` +
+      `failures of 1 other branch selected` +
       (unreadable ? ` (${unreadable} unreadable record(s))` : '')
     return result(
       'scoped',
@@ -546,5 +562,8 @@ function main(argv: readonly string[]): number {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  process.exitCode = main(process.argv.slice(2))
+  // After this module finishes evaluating: the repo-guard scan `require`s a module that imports this one.
+  setImmediate(() => {
+    process.exitCode = main(process.argv.slice(2))
+  })
 }

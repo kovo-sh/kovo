@@ -11,7 +11,8 @@
  * `scriptCallsKovoProve` reads the TypeScript AST (`typescript-v6`, the parser every script preflight shares), so a
  * `kovo.prove` inside a comment, a string or a template literal never routes a script into a proof round.
  */
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 
 export type UnifiedKovoRunKind = 'explore' | 'prove_inline' | 'prove_oracle' | 'premise'
@@ -32,6 +33,7 @@ const PROVE_MEMBER = 'prove'
 
 /** `kovo.prove` / `kovo?.prove` / `kovo['prove']`: the callee names the `kovo` probe-marking member. */
 function isKovoProveCallee(callee: ts.Expression): boolean {
+  const ts = compiler()
   const target = ts.isParenthesizedExpression(callee) ? callee.expression : callee
   if (ts.isPropertyAccessExpression(target))
     return (
@@ -51,6 +53,7 @@ function isKovoProveCallee(callee: ts.Expression): boolean {
 
 /** True when the script's syntax tree holds a `kovo.prove(...)` call (never in comments / strings). */
 export function scriptCallsKovoProve(scriptSource: string): boolean {
+  const ts = compiler()
   if (scriptSource.length === 0) return false
   // A script is the BODY of an async function (the round realm's compile shape): parse it as one, so a top-level
   // `await (kovo.prove)(...)` or `return` reads exactly as the host runs it (never `await` as an identifier).

@@ -29,6 +29,7 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TENANT = 'tenant-a'
@@ -127,7 +128,7 @@ function ledgerWith(): {
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'prj-owner-77', name: 'roadmap' }),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
+      ...custodyStamps({ sessionGeneration: `gen-${who}` }),
       ...o,
     })
   const forbidden = { status: 403, responseBody: JSON.stringify({ error: 'forbidden' }) }

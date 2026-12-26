@@ -274,11 +274,9 @@ export class BoardLeadLifecycle {
   /** Fold one appended board event: a lead opens, a confirmation settles, a stopped worker's claims reopen. */
   observe(e: SwarmBoardEvent): void {
     if (e.kind === 'note' && e.audience === 'lead') {
-      this.leads.set(e.seq, {
-        lead: e,
-        origin: { kind: 'board_lead' },
-        state: this.birthStateOf(e),
-      })
+      const state = this.birthStateOf(e)
+      this.leads.set(e.seq, { lead: e, origin: { kind: 'board_lead' }, state })
+      if (state.kind === 'open') this.count('board.lead_opened')
       for (const c of this.confirmations) this.settle(c)
     } else if (e.kind === 'confirmed') {
       this.confirmations.push(e)
@@ -586,6 +584,9 @@ export class BoardLeadLifecycle {
   private move(row: BoardLeadRow, state: BoardLeadState): BoardLeadRow {
     const next = { ...row, state }
     this.leads.set(row.lead.seq, next)
+    // `lead_opened - lead_left_open` is the number of open leads (the live `[cell-tick]` reads it).
+    if (row.state.kind !== 'open' && state.kind === 'open') this.count('board.lead_opened')
+    if (row.state.kind === 'open' && state.kind !== 'open') this.count('board.lead_left_open')
     return next
   }
 

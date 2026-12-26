@@ -284,14 +284,14 @@ function carriedHeaders(
   onOrigin: boolean,
 ): Record<string, string> {
   const isolated = session.rides.kind === 'carrier_isolated'
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [name, value] of Object.entries(req.headers ?? {})) {
     const lower = name.toLowerCase()
     if ((onOrigin && session.headers.has(lower)) || (isolated && lower === 'cookie')) continue
-    out[name] = value
+    out.set(name, value)
   }
-  if (onOrigin) for (const [name, value] of session.headers) out[name] = value
-  return out
+  if (onOrigin) for (const [name, value] of session.headers) out.set(name, value)
+  return Object.fromEntries(out)
 }
 
 /** The run fact-log custody the router stamps each host-persona hop's attribution into (RSR-W0 P1 #6). */

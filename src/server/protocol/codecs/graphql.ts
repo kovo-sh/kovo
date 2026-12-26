@@ -16,6 +16,7 @@ import type {
   OutcomeFacts,
   ProtocolRequestView,
   ProtocolResponseView,
+  TargetResponseDecode,
 } from '../operation-types.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import {
@@ -24,9 +25,10 @@ import {
   classifyErrorObject,
   codeFacts,
   hitFacts,
+  hostCeilingDecode,
   isRecord,
-  statusFailureFacts,
   statusFacts,
+  statusFailureFacts,
   worstFacts,
 } from '../wire-error.ts'
 import {
@@ -660,8 +662,13 @@ function decodeOne(result: unknown, status: number): OneDecode {
 
 /** Classify a GraphQL response (single or batched), fail-closed: unparseable 2xx bodies are `error`, never `ok`. */
 export function decodeGraphqlResponse(res: ProtocolResponseView): CodecResponseDecode {
-  const redirect = authRedirectDecode(res)
-  if (redirect) return redirect
+  return authRedirectDecode(res) ?? hostCeilingDecode(res) ?? decodeGraphqlResults(res)
+}
+
+/** The execution results of a reply the host read (an HTTP body, or one GraphQL-over-WS frame payload). */
+export function decodeGraphqlResults(
+  res: Pick<ProtocolResponseView, 'status' | 'json'>,
+): TargetResponseDecode {
   const results = Array.isArray(res.json) ? res.json.slice(0, maxBatchItems) : [res.json]
   const decoded = results.map(r => decodeOne(r, res.status))
   const payload = Array.isArray(res.json) ? decoded.map(d => d.data ?? null) : decoded[0]?.data

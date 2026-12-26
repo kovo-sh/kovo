@@ -17,6 +17,7 @@ import type {
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
 } from './browser-session-auth-types.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 interface CaptureEscrowRecord {
   readonly projectId: string
@@ -289,6 +290,6 @@ export class BrowserCaptureManager {
     this.disposeEpoch += 1
     const active = [...this.sessions.values()]
     this.sessions.clear()
-    await Promise.all(active.map(s => s.dispose().catch(() => undefined)))
+    await Promise.all(active.map(s => s.dispose().catch(reportCustodyFailure('session_dispose'))))
   }
 }

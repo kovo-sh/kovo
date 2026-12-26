@@ -39,6 +39,7 @@ function roundWith(counted: number, kept: number): RoundState {
     snapshot: () => ({
       callbackCount: counted,
       rejectedAttempts: 0,
+      binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0 },
     }),
   }

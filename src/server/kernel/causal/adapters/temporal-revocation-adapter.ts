@@ -39,6 +39,7 @@
  *    request kind, when the anonymous control is redirected too; `revocation_effect_redirect_unlike_anon`).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
+import type { CodesOf } from '../../primitives/obligation-types.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -405,7 +406,40 @@ const servedWrite = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   return servedOk(p, arm) && op.ok && !op.value.isReadOperation
 }
 
-const revocationMiss = (reason: string): CausalAdapterFail =>
+type TemporalRevocationMiss =
+  | 'anon_control_inconclusive'
+  | 'anon_control_straddles_revocation'
+  | 'fresh_login_denied'
+  | 'fresh_login_granted_not_minting'
+  | 'fresh_login_still_granted'
+  | 'grant_event_not_bound'
+  | 'grant_resource_unbound'
+  | 'host_order_partially_stamped'
+  | 'pre_grant_control_not_refused'
+  | 'revocation_deleted_revoked_target'
+  | 'revocation_effect_authz_only'
+  | 'revocation_effect_not_account_scoped'
+  | 'revocation_effect_on_replayed_surface'
+  | 'revocation_effect_redirect_not_login_challenge'
+  | 'revocation_effect_redirect_unlike_anon'
+  | 'revocation_effect_unwitnessed'
+  | 'sibling_grant_unserved'
+/**
+ * Every code this adapter itself rejects with; `leads/reject-codes/temporal-revocation.ts` classifies each (a gap fails
+ * `tsc`). `SELF_ISSUED` only selects the self-service tree and never rejects.
+ */
+export type TemporalRevocationCausalReject =
+  | TemporalRevocationMiss
+  | 'revocation_event_not_bound_to_credential'
+  | CodesOf<typeof OWN_READ_BEFORE_REVOKE>
+  | CodesOf<typeof REVOCATION>
+  | CodesOf<typeof LOGIN_REPEAT>
+  | CodesOf<typeof FRESH_LOGIN>
+  | CodesOf<typeof FRESH_LOGIN_BEFORE_OWN>
+  | CodesOf<typeof ACCOUNT_SCOPED>
+  | CodesOf<typeof GRANT_WITNESS>
+
+const revocationMiss = (reason: TemporalRevocationMiss): CausalAdapterFail =>
   adapterMiss(
     'causal_boundary_uncontrolled',
     'temporal_revocation',

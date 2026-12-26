@@ -387,8 +387,8 @@ export type PlantedRowCustody = z.infer<z.ZodObject<typeof plantedRowCustodyShap
 /**
  * A host-attested DB-plant row handle (lab `DbPlant`) of one planted marker plaintext: the full `PlantedRowCustody`
  * (lab-startup plants), or the legacy `{ table, pk }` handle older persona files / sidecars carry (no column custody;
- * read-mode compat only). Read-mode tenancy settlement hands the pk to the kernel as the planted object's last-resort
- * id (`HostCanaryMintRecord.plantedRow`). Both variants are strict, so a custody row is never mistaken for legacy.
+ * read-mode compat only). The binding ledger seals a custody row for the kernel as the planted object's
+ * last-resort id (`planted_row_custody`). Both variants are strict, so a custody row is never mistaken for legacy.
  */
 export const personaPlantedRow = z.union([
   z.object({ plaintext: shortText, ...plantedRowCustodyShape }).strict(),

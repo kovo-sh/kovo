@@ -116,7 +116,7 @@ export interface CodingProvePersonaInfo {
   /**
    * The host-attested DB-plant row handles (`{ plaintext, table, pk }`) of `seedMarkers` (grant attestation of the
    * vault's `.planted-rows` sidecar); absent => none planted (a legacy marker-only bundle's markers are
-   * `unattested_read_seed`: never bound). A bound grant seed hands its row to the kernel (`HostCanaryMintRecord.plantedRow`).
+   * `unattested_read_seed`: never bound). The kernel reads a custody row only as the binding ledger's sealed `planted_row_custody`.
    */
   readonly seedRows?: readonly PersonaPlantedRow[]
   /**

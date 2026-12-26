@@ -23,6 +23,7 @@ import type {
   JsonRpcDecodedCall,
   ProtocolRequestView,
   ProtocolResponseView,
+  TargetResponseDecode,
 } from '../operation-types.ts'
 import { classifyTypedDenialEnvelope, isRecord } from '../wire-error.ts'
 import {
@@ -290,11 +291,11 @@ export function rpcReplyIdsMatch(
  * id-less, non-batch-shaped refusal keeps its decode; an id-less `ok` fails closed. R3-05: the failure keeps
  * `hasSubstantiveData` so an id-mismatched anon reply still feeds the public-route veto.
  */
-export function reconcileRpcReplyIds(
+export function reconcileRpcReplyIds<D extends CodecResponseDecode>(
   calls: readonly JsonRpcDecodedCall[],
   reply: RpcReplyItems,
-  body: CodecResponseDecode,
-): CodecResponseDecode {
+  body: D,
+): D | TargetResponseDecode {
   if (calls.length === 0) return body
   if (!reply.idShaped && body.outcome !== 'ok') return body
   return rpcReplyIdsMatch(calls, reply.items)

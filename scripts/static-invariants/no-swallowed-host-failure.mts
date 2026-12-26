@@ -1,0 +1,209 @@
+/**
+ * Swallowed host custody failure guard (type-safety migration wave A). A browser, sign-in, lab-sensor or host-send
+ * step that failed must reach its reader as a typed arm: an empty answer reads as "clean", and a silent twin on a page
+ * the attestation binding never reached is a false confirmation. Zero baseline, four shapes:
+ *  1. `attachToPage(...)` / `attachToCdp(...)` whose receipt nobody reads;
+ *  2. a hardcoded `bindingInstalled: true` in `verify/**` (it is a host observation: read the install receipt);
+ *  3. an empty `catch {}`, or a rejection handler that only answers `undefined`, `null`, `''`, `[]` or `{}`;
+ *  4. an argument-less `socket.destroy()` outside the one `finish` that settles the typed outcome.
+ *
+ * Rule 3 skips functions serialized into the page (`page.evaluate(...)`): they hold no host custody and cannot report.
+ */
+import ts from 'typescript-v6'
+import type { RepoInvariant } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
+
+const SERVER = 'src/server/'
+const KERNEL = 'src/server/kernel/'
+const VERIFY = 'src/server/verify/'
+/** Browser, sign-in and host-send custody, by path prefix (a new sibling file is covered on arrival). */
+const HOST_CUSTODY = [
+  'src/server/boundary/auth/',
+  'src/server/boundary/browser/',
+  'src/server/boundary/identity/',
+  'src/server/verify/coding-prove/oob/',
+  'src/server/verify/coding-prove/prove-anti-abuse-',
+  'src/server/verify/coding-prove/prove-browser',
+  'src/server/verify/coding-prove/prove-causal-',
+]
+/** Lab sensors: rule 3 only (their streams already settle a typed outcome in the function that destroys). */
+const LAB_SENSORS = [
+  'src/server/runtime/lab/lab-db-tap',
+  'src/server/runtime/lab/lab-ebpf-',
+  'src/server/runtime/lab/lab-runner-sensors',
+]
+const ATTACH: ReadonlySet<string> = new Set(['attachToPage', 'attachToCdp'])
+const IN_PAGE: ReadonlySet<string> = new Set(['evaluate', 'evaluateHandle', 'addInitScript'])
+
+const under = (file: string, prefixes: readonly string[]): boolean =>
+  prefixes.some(p => file.startsWith(p))
+
+const memberCall = (node: ts.Node): { name: string; receiver: ts.Expression } | null =>
+  ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+    ? { name: node.expression.name.text, receiver: node.expression.expression }
+    : null
+
+/** Nothing reads the call's settled value: only `await` / `void` / wrappers / a `.catch` chain up to a statement. */
+function isDiscarded(call: ts.Node): boolean {
+  const { parent } = call
+  if (ts.isExpressionStatement(parent)) return true
+  if (ts.isAwaitExpression(parent) || ts.isVoidExpression(parent)) return isDiscarded(parent)
+  if (
+    ts.isExpression(parent) &&
+    unwrapExpression(parent) === unwrapExpression(call as ts.Expression)
+  )
+    return isDiscarded(parent)
+  if (ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent))
+    return ['catch', 'finally'].includes(parent.name.text) && isDiscarded(parent.parent)
+  return false
+}
+
+function isEmptyAnswer(expr: ts.Expression): boolean {
+  const e = unwrapExpression(expr)
+  return (
+    (ts.isIdentifier(e) && e.text === 'undefined') ||
+    e.kind === ts.SyntaxKind.NullKeyword ||
+    ts.isVoidExpression(e) ||
+    (ts.isStringLiteralLike(e) && e.text === '') ||
+    (ts.isArrayLiteralExpression(e) && e.elements.length === 0) ||
+    (ts.isObjectLiteralExpression(e) && e.properties.length === 0)
+  )
+}
+
+/** A handler that drops the rejection: an empty body, or one that only answers an empty value. */
+function isSwallowingHandler(handler: ts.Expression | undefined): boolean {
+  if (handler === undefined) return false
+  const fn = unwrapExpression(handler)
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return false
+  if (!ts.isBlock(fn.body)) return isEmptyAnswer(fn.body)
+  const [only, ...rest] = fn.body.statements
+  if (only === undefined) return true
+  if (rest.length > 0 || !ts.isReturnStatement(only)) return false
+  return only.expression === undefined || isEmptyAnswer(only.expression)
+}
+
+/** Name of the nearest named function around `node` (an anonymous callback belongs to its owner). */
+function owningFunction(node: ts.Node): string | null {
+  for (let cur = node.parent; cur && !ts.isSourceFile(cur); cur = cur.parent) {
+    if (!ts.isFunctionLike(cur)) continue
+    if (cur.name !== undefined) return cur.name.getText()
+    if (ts.isVariableDeclaration(cur.parent) || ts.isPropertyAssignment(cur.parent))
+      return cur.parent.name.getText()
+  }
+  return null
+}
+
+function isSocketDestroy(node: ts.CallExpression): boolean {
+  const call = memberCall(node)
+  if (call?.name !== 'destroy' || node.arguments.length > 0) return false
+  const receiver = unwrapExpression(call.receiver)
+  const name = ts.isPropertyAccessExpression(receiver) ? receiver.name.text : receiver.getText()
+  return name.toLowerCase().endsWith('socket')
+}
+
+function violationsOf(file: string, sf: ts.SourceFile): string[] {
+  const out: string[] = []
+  const custody = under(file, HOST_CUSTODY)
+  const swallowScoped = custody || under(file, LAB_SENSORS)
+  const flag = (node: ts.Node, message: string): void => {
+    const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
+    out.push(`${file}:${line + 1}: ${message}`)
+  }
+  const visit = (node: ts.Node, inPage: boolean): void => {
+    if (ts.isCatchClause(node) && node.block.statements.length === 0 && swallowScoped && !inPage)
+      flag(node, 'empty `catch {}` swallows a host custody failure; report or return its typed arm')
+    if (
+      ts.isPropertyAssignment(node) &&
+      file.startsWith(VERIFY) &&
+      (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) &&
+      node.name.text === 'bindingInstalled' &&
+      unwrapExpression(node.initializer).kind === ts.SyntaxKind.TrueKeyword
+    )
+      flag(
+        node,
+        'hardcoded `bindingInstalled: true`; carry the host install receipt (`binding.kind`)',
+      )
+    if (!ts.isCallExpression(node)) return ts.forEachChild(node, c => visit(c, inPage))
+    const call = memberCall(node)
+    if (call !== null && ATTACH.has(call.name) && isDiscarded(node))
+      flag(node, `discarded \`${call.name}(...)\` receipt; switch on its \`attached | failed\` arm`)
+    const handler =
+      call?.name === 'catch'
+        ? node.arguments[0]
+        : call?.name === 'then'
+          ? node.arguments[1]
+          : undefined
+    if (swallowScoped && !inPage && isSwallowingHandler(handler))
+      flag(
+        node,
+        'rejection handler answers an empty value; report the failure or return its typed arm',
+      )
+    if (custody && isSocketDestroy(node) && owningFunction(node) !== 'finish')
+      flag(node, 'bare `socket.destroy()` outside `finish`; settle the typed outcome there')
+    const serialized = inPage || (call !== null && IN_PAGE.has(call.name))
+    visit(node.expression, inPage)
+    for (const arg of node.arguments) visit(arg, serialized)
+  }
+  visit(sf, false)
+  return out
+}
+
+const CLEAN: Readonly<Record<string, string>> = {
+  'src/server/boundary/browser/visit.ts': [
+    'export async function open(attestor, page, report) {',
+    '  const receipt = await attestor.attachToPage(page)',
+    "  if (receipt.kind === 'failed') report(receipt)",
+    "  await page.close().catch(report('handle_close'))",
+    '  await page.evaluate(() => {',
+    '    try { return document.cookie } catch {}',
+    '  })',
+    '  return attestor.attachToCdp(page).then(r => r.kind)',
+    '}',
+    'export function relay(socket, resolve) {',
+    '  const finish = outcome => { socket.destroy(); resolve(outcome) }',
+    "  socket.on('error', err => finish({ kind: 'failed', detail: String(err) }))",
+    '}',
+    '',
+  ].join('\n'),
+  'src/server/verify/coding-prove/prove-browser-nav.ts':
+    "export const nav = rec => ({ bindingInstalled: rec.binding.kind === 'attached' })\n",
+}
+
+export const invariant: RepoInvariant = {
+  id: 'no-swallowed-host-failure',
+  description:
+    'browser, sign-in, lab-sensor and host-send custody failures surface as typed arms (no dropped attach receipt, ' +
+    'assumed binding, empty catch or bare socket teardown)',
+  check(ctx) {
+    return ctx
+      .files('src/server')
+      .filter(f => f.startsWith(SERVER) && f.endsWith('.ts') && !f.startsWith(KERNEL))
+      .filter(f => {
+        if (under(f, HOST_CUSTODY) || under(f, LAB_SENSORS)) return true
+        const text = ctx.read(f)
+        return text.includes('attachTo') || text.includes('bindingInstalled')
+      })
+      .flatMap(f => violationsOf(f, ctx.sourceFile(f)))
+  },
+  fixtures: {
+    clean: CLEAN,
+    violating: {
+      ...CLEAN,
+      'src/server/boundary/browser/planted.ts': [
+        'export async function open(attestor, page, socket) {',
+        '  await attestor.attachToPage(page)',
+        '  void attestor.attachToCdp(page).catch(err => console.warn(err))',
+        '  try { page.url() } catch { /* ignore */ }',
+        '  await page.close().catch(() => undefined)',
+        '  const rows = await page.rows().catch(() => [])',
+        '  const jar = await page.jar().then(j => j, () => ({}))',
+        '  socket.destroy()',
+        '  return { rows, jar }',
+        '}',
+        '',
+      ].join('\n'),
+      'src/server/verify/coding-prove/planted.ts':
+        'export const nav = { bindingInstalled: true as const }\n',
+    },
+  },
+}

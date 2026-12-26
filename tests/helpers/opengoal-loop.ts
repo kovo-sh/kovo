@@ -2,8 +2,8 @@
  * One declared candidate through the production `OpenGoal` loop, for tests that own the judge: the first pass settles
  * `initial`, every later pass settles `rejudge()` (the shape `settleRound` gives a declared oracle).
  */
+import type { AutoArmerPlan } from '../../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  type AutoArmerPlan,
   type DischargerTable,
   type DischargerTactic,
   runOpenGoalTactics,

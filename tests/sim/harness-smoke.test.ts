@@ -1,11 +1,11 @@
 /**
- * Stream S0 smoke suite: fast static AST boundary gate + zero-LLM mock-provider foundation.
+ * Stream S0 smoke suite: fast static AST boundary gate + prompt-aware Synth-LLM policy.
  *
  *   1. `scripts/check-boundaries-fast.ts` PASSES on the real repo and FAILS (exit 1, exact `file:line`)
  *      on a synthetic non-literal RegExp construction; its allowlists stay in parity with
  *      `tests/boundaries.test.ts` §11.
- *   2. The prompt-aware `createMockResponsesServer()` adapter serves Responses API JSON + SSE through the
- *      Synth-LLM wire serializer (reasoning, tool calls, pings, per-session steps). Wire faults, chaos, and
+ *   2. `promptAwarePolicy()` scripts the Synth-LLM server from host prompt text over Responses API JSON + SSE
+ *      (reasoning, tool calls, pings, per-session steps). Wire faults, chaos, and
  *      property coverage live in the Synth-LLM suites (`tests/sim/synth-llm-*.test.ts`).
  *
  * Zero LLM cost, zero external network (127.0.0.1 only), zero Docker.
@@ -26,8 +26,8 @@ import {
   PER_FILE_MAX_NON_LITERAL_REGEXP,
   runFastBoundaryChecks,
 } from '../../scripts/check-boundaries-fast.ts'
-import { createMockResponsesServer } from './mock-provider.ts'
-import type { MockRequestContext } from './mock-provider.ts'
+import { promptAwarePolicy } from '../../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../../scripts/lib/synth-llm/server.ts'
 
 const execFileAsync = promisify(execFile)
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..')
@@ -126,22 +126,24 @@ test('check-boundaries-fast allowlists stay in parity with tests/boundaries.test
 })
 
 // ---------------------------------------------------------------------------------------------
-// 2. Prompt-aware mock adapter over the Synth-LLM wire serializer
+// 2. Prompt-aware policy over the Synth-LLM server
 // ---------------------------------------------------------------------------------------------
 
 function sseTypes(text: string): string[] {
   return text.split('\n\n').flatMap(block => block.split('\n').filter(l => l.startsWith('event: ')).map(l => l.slice(7)))
 }
 
-test('prompt-aware mock adapter frames JSON + SSE through the Synth-LLM serializer (reasoning, pings, session steps)', async t => {
-  const mock = await createMockResponsesServer({
-    strategy: (ctx: MockRequestContext) => ctx.systemPrompt.includes('owner')
-      ? { kind: 'tool_calls', reasoning: 'baseline first', calls: [{ name: 'http_send', arguments: { path: `/s${ctx.sessionStep}` } }] }
-      : undefined,
+test('promptAwarePolicy scripts JSON + SSE replies from prompt text (reasoning, pings, session steps)', async t => {
+  const policy = promptAwarePolicy(ctx => {
+    if (!ctx.systemPrompt.includes('owner')) return undefined
+    const calls = [{ name: 'http_send', arguments: { path: `/s${ctx.sessionStep}` } }]
+    return { kind: 'tool_calls', reasoning: 'baseline first', calls }
   })
-  t.after(() => mock.close())
-  const post = (body: unknown): Promise<Response> =>
-    fetch(`${mock.baseUrl}/responses`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const server = await createSynthLlmServer({ policy, seed: 'smoke' })
+  t.after(() => server.close())
+  const url = `${server.baseUrlFor(DEFAULT_SYNTH_SESSION)}/responses`
+  const headers = { 'content-type': 'application/json' }
+  const post = (body: unknown): Promise<Response> => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
   const tools = [{ type: 'function', name: 'http_send', parameters: { type: 'object' } }]
   type Out = { output: Array<Record<string, unknown>> }
   const json = await (await post({ instructions: 'asset owner', input: 'go', tools, prompt_cache_key: 'k1' })).json() as Out
@@ -158,5 +160,5 @@ test('prompt-aware mock adapter frames JSON + SSE through the Synth-LLM serializ
   assert.equal(ping.output[0]!.name, 'kovo_connection')
   const fallback = await (await post({ instructions: 'other', input: 'go' })).json() as Out
   assert.equal(fallback.output[0]!.type, 'message')
-  assert.deepEqual(mock.telemetry.requests.map(r => r.callIndex), [0, 1, -1, 2])
+  assert.deepEqual(policy.requests.map(r => r.sessionStep), [0, 1, 0], 'a ping never reaches the script')
 })

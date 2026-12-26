@@ -38,6 +38,7 @@ import type {
 } from '../custody/vault.ts'
 import { BrowserRefreshAbortedError, isPersonaRefreshCancellation } from './refresh-abort.ts'
 import { cookieCodec, promoteFlatSessionBundle } from './auth-credential-codec.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 interface ResolvedSessionPoolPolicy {
   minRefreshIntervalMs: number
@@ -583,8 +584,8 @@ export class PersonaSessionPool {
       if (!stale) PersonaSessionPool.recordRefreshFailure(entry, policy.now(), err)
       try {
         entry.onRefreshError?.(err)
-      } catch {
-        /* ignore listener errors */
+      } catch (listenerErr) {
+        reportCustodyFailure('refresh_listener')(listenerErr)
       }
       return stale ?? 'failed'
     }

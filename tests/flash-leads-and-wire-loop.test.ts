@@ -108,7 +108,7 @@ describe('D1–D7 lead pipeline', () => {
     assert.equal(first.event.targetArea, 'src/billing')
     assert.deepEqual(
       counters.filter(c => c.startsWith('board.lead')),
-      ['board.lead_area_fallback'],
+      ['board.lead_area_fallback', 'board.lead_opened'],
     )
     const again = board.postLead('w9', './src//billing', '  refund lacks   tenant scope ')
     assert.equal(again.kind, 'duplicate')

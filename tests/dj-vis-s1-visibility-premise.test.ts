@@ -33,6 +33,7 @@ import { resolveLiveVisibilityItemCollectionPremise } from '../src/server/verify
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { controlExchangesFor } from '../src/server/verify/coding-prove/choreography/families/rbac.choreography.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -473,7 +474,7 @@ function visLedgerWitnesses(input: IntraTenantRbacInput): LiveDynamicDenialWitne
       requestHeaders: e.requestHeaders,
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: e.responseBody ?? null,
-      factLogSeq: (n += 1),
+      ...custodyStamps({ factLogSeq: (n += 1) }),
     })
   }
   return [...ledger.witnesses()]

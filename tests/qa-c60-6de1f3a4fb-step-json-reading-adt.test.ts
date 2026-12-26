@@ -1288,7 +1288,7 @@ describe('no-kernel-bare-json-parse: every JSON.parse spelling and body-field re
   }
   const ORACLE = 'src/server/kernel/oracles/veto.ts'
   /** General debt 1, body-field debt 0: a one-reference body-field re-parse trips only the body ban here. */
-  const DEBT1 = 'src/server/kernel/receipts/proof-receipt-3.ts'
+  const DEBT1 = 'src/server/kernel/receipts/proof-receipt-4.ts'
 
   test('the shipped fixtures: clean passes, the isolated body-field set fails on the body ban alone', () => {
     assert.deepEqual(check(bareJsonParse.fixtures.clean), [])
@@ -1829,7 +1829,7 @@ describe('R3 part B invariants: every newly caught pattern trips in isolation be
     assert.equal(bad.length, 1, bad.join('\n'))
     assert.match(
       bad[0]!,
-      /proof-receipt-3\.ts:7,12,13,14,15,16 JSON\.parse of a step \/ exchange body field/,
+      /proof-receipt-4\.ts:7,12,13,14,15,16 JSON\.parse of a step \/ exchange body field/,
     )
     for (const [label, body] of [
       ['body alias', 'export const f = (step) => { const raw = step.body; return asJson(raw) }'],

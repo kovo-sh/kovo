@@ -27,7 +27,7 @@ import {
 } from '../verify/inline/live-dynamic-role-premises.ts'
 import { CSRF_HEADER_NAMES, scrubAttestedAuthHeaders } from './captured-wire-vault.ts'
 import type { MemberClass } from './live-role-denial-alive.ts'
-import type { LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
+import type { LiveRoleDenialExchange, VetoTranscriptExchange } from './live-role-denial-ledger.ts'
 
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
 
@@ -46,6 +46,21 @@ export const routeFacts = (
   ...(sharedScopeIds?.length ? { sharedScopeIds } : {}),
 })
 
+/** The side of a differential an exchange stands on: the owner control, or a member variant of one class. */
+export type ExchangeSide =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'member'; readonly memberClass: MemberClass }
+/** {@link ExchangeSide}, or `none`: no differential side at all (never indexed). */
+type ClassifiedSide = ExchangeSide | { readonly kind: 'none' }
+const OWNER_SIDE: ExchangeSide = { kind: 'owner' }
+const memberSide = (memberClass: MemberClass): ExchangeSide => ({ kind: 'member', memberClass })
+export const isMemberOfClass = (side: ExchangeSide, memberClass: MemberClass): boolean =>
+  side.kind === 'member' && side.memberClass === memberClass
+/** An untyped 2xx: the owner control's success, or a member's `soft_2xx`. */
+export const isServedSide = (side: ExchangeSide): boolean =>
+  side.kind === 'owner' || side.memberClass === 'soft_2xx'
+const sideTag = (side: ExchangeSide): string => (side.kind === 'owner' ? 'owner' : side.memberClass)
+
 export interface Classified {
   readonly seq: number
   readonly sentAfter: number
@@ -58,7 +73,7 @@ export interface Classified {
   readonly method: string
   readonly credKey: string
   readonly tenant: string
-  readonly member: MemberClass | null
+  readonly side: ExchangeSide
   readonly snapshot: RecordedRequestExchange
   readonly generation: string | null
   readonly attested: readonly string[]
@@ -77,10 +92,10 @@ export interface SoftCandidate {
 
 /** Every field any refutation / pairing rule reads (a refresh within one identity never changes a verdict input). */
 export const entryIdentity = (c: Classified): string =>
-  `${c.key}|${c.credKey}|${c.member ?? 'owner'}|${c.parity}|${c.carriage}|${c.template ?? ''}`
+  `${c.key}|${c.credKey}|${sideTag(c.side)}|${c.parity}|${c.carriage}|${c.template ?? ''}`
 export const softShape = (s: SoftCandidate): string =>
   [s.a, s.b]
-    .map(c => `${c.credKey}|${c.member ?? 'owner'}|${c.template ?? ''}`)
+    .map(c => `${c.credKey}|${sideTag(c.side)}|${c.template ?? ''}`)
     .sort()
     .join('#')
 export const softWindow = (s: SoftCandidate): number => Math.min(s.a.seq, s.b.seq)
@@ -182,7 +197,7 @@ const SNAPSHOT_STRIPPED_HEADERS = headerNameTable(BROKER_OWNED_HEADERS, CSRF_HEA
   'x-antiforgery-token' satisfies ExtraAntiForgeryHeader,
 ])
 export function toWitnessSnapshot(
-  ex: LiveRoleDenialExchange,
+  ex: VetoTranscriptExchange,
   origin: string,
   method: string,
   credKey: string,
@@ -230,43 +245,39 @@ export interface ClassifyInput {
 }
 
 /**
- * Owner (`null`) / member class of a tenant-bound exchange; `undefined` = no differential side (never indexed). `wire`
+ * Owner / member side of a tenant-bound exchange, or `none` (no differential side: never indexed). `wire`
  * reads the status alone; `outcome` adds the protocol envelope, where a refusal member beside a served record is no
  * denial (it folds to `error`), so the exchange stays `soft_2xx`.
  */
-function memberClassOf(
-  ex: LiveRoleDenialExchange,
-  method: string,
-  dReq: DecodedRequest,
-): MemberClass | null | undefined {
+function sideOf(ex: LiveRoleDenialExchange, method: string, dReq: DecodedRequest): ClassifiedSide {
   const body = ex.responseBody ?? ''
   const wire = foldStatus(ex.status)
   const outcome = foldOutcome({ ...ex, responseBody: body }, { decodedRequest: dReq })
   const ok = outcomeIsOk(wire)
   const safe = isStrictSafeMethod(method)
-  if ((ok || outcomeIsRedirect(wire)) && isNonSelfRedirect(ex)) return 'redirect_away'
+  if ((ok || outcomeIsRedirect(wire)) && isNonSelfRedirect(ex)) return memberSide('redirect_away')
   if (
     outcome.kind === 'ok' &&
     // C10V13-P1-4: a body-less 204 to a state-changing request is a real write success, never `soft_2xx`.
     ((outcome.substantive && body.trim().length > 0) ||
       (ex.status === 204 && !safe && body.trim() === ''))
   )
-    return null
-  if (ok && outcomeIsAuthDenial(outcome)) return 'typed_denied'
+    return OWNER_SIDE
+  if (ok && outcomeIsAuthDenial(outcome)) return memberSide('typed_denied')
   // C10V13-P1-4: the kernel read-premise denial leg (wire 403 or a structured REST 400 / 422 authz code).
-  if (wire.kind === 'forbidden' || isWireAuthzDenial(ex, dReq)) return 'forbidden'
-  if (wire.kind === 'unauthenticated') return 'unauth'
-  if (ok) return 'soft_2xx'
-  if (!safe) return 'other_status'
-  return outcomeIsDeniedOrNotFound(wire) ? 'not_found' : undefined
+  if (wire.kind === 'forbidden' || isWireAuthzDenial(ex, dReq)) return memberSide('forbidden')
+  if (wire.kind === 'unauthenticated') return memberSide('unauth')
+  if (ok) return memberSide('soft_2xx')
+  if (!safe) return memberSide('other_status')
+  return outcomeIsDeniedOrNotFound(wire) ? memberSide('not_found') : { kind: 'none' }
 }
 
 /** Pure entry of one decoded principal exchange; `null` = never indexable (no differential side or session expiry). */
 export function classifyExchange(input: ClassifyInput): Classified | null {
   const { ex, dReq, seq, sentAfter, origin, method, credKey, tenant, snapshot, generation } = input
-  const member = memberClassOf(ex, method, dReq)
+  const side = sideOf(ex, method, dReq)
   // Audit #1 P0-2: an expiry-classified exchange (401 teardown, login redirect / shell) is session loss, never a pair.
-  if (member === undefined || ex.sessionExpired) return null
+  if (side.kind === 'none' || ex.session.kind === 'expired') return null
   const { exchangeId, pathAndQuery, status } = ex,
     attested = input.attested,
     parsedBody = parseJsonSafe(ex.responseBody || undefined)
@@ -282,7 +293,7 @@ export function classifyExchange(input: ClassifyInput): Classified | null {
     method,
     credKey,
     tenant,
-    member,
+    side,
     snapshot,
     generation,
     attested,
@@ -290,7 +301,7 @@ export function classifyExchange(input: ClassifyInput): Classified | null {
     jsonResponse:
       parsedBody.ok && (isPlainObj(parsedBody.value) || Array.isArray(parsedBody.value)),
     template:
-      outcomeIsOk(foldStatus(status)) && (member === null || member === 'soft_2xx')
+      outcomeIsOk(foldStatus(status)) && isServedSide(side)
         ? recordedResponseTemplate(snapshot)
         : null,
     route: routeFacts(ex.routeModuleId, ex.routeExclusiveVerified, ex.sharedScopeIds),

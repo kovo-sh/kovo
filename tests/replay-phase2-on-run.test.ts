@@ -39,10 +39,11 @@ import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 import { ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { withEnv } from './helpers/with-env.ts'
 import {
-  createMockResponsesServer,
-  type MockReply,
-  type MockRequestContext,
-} from './sim/mock-provider.ts'
+  promptAwarePolicy,
+  type PromptReply,
+  type PromptRequest,
+} from '../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
@@ -212,14 +213,14 @@ function startCli(t: TestContext, run: Recorded, args: readonly string[]) {
 const cli = (t: TestContext, run: Recorded, ...args: readonly string[]) =>
   startCli(t, run, args).ended
 
-const call = (name: string, args: Record<string, unknown>): MockReply => ({
+const call = (name: string, args: Record<string, unknown>): PromptReply => ({
   kind: 'tool_calls',
   calls: [{ name, arguments: args }],
 })
 const lines = (path: string, startLine: number, endLine: number, role: string) => ({
   ...{ path, startLine, endLine, role },
 })
-const verdict = (label: string, unguarded: ReturnType<typeof lines>): MockReply =>
+const verdict = (label: string, unguarded: ReturnType<typeof lines>): PromptReply =>
   call('submit_verdict', {
     violationCase: 'The handler changes tenant state with no check.',
     steelmanDefense: 'The router could verify the caller before this handler.',
@@ -233,7 +234,7 @@ const verdict = (label: string, unguarded: ReturnType<typeof lines>): MockReply 
   })
 
 /** Convicts everything but the guarded listing; its case against the audit webhook cites only a comment. */
-function reviewer(ctx: MockRequestContext): MockReply | undefined {
+function reviewer(ctx: PromptRequest): PromptReply | undefined {
   if (ctx.toolNames.includes('report_span_check'))
     return call('report_span_check', { contradictions: [], verdict: 'consistent' })
   if (!ctx.toolNames.includes('submit_verdict')) return undefined
@@ -273,9 +274,10 @@ const replay = async (
 }
 
 async function mockModel(t: TestContext, strategy = reviewer) {
-  const model = await createMockResponsesServer({ model: FLASH, strategy })
-  t.after(() => model.close())
-  return model
+  const policy = promptAwarePolicy(strategy)
+  const server = await createSynthLlmServer({ policy, seed: 'phase2' })
+  t.after(() => server.close())
+  return { baseUrl: server.baseUrlFor(DEFAULT_SYNTH_SESSION), requests: policy.requests }
 }
 
 test('the production Phase 2 replays offline, convicts no decoy, and replays its own output', async t => {
@@ -306,7 +308,7 @@ test('the production Phase 2 replays offline, convicts no decoy, and replays its
     failure: null,
   } as const
   assert.deepEqual(card, expected)
-  assert.ok(model.telemetry.requests.some(r => r.systemPrompt.includes('There is no network.')))
+  assert.ok(model.requests.some(r => r.systemPrompt.includes('There is no network.')))
   run.assertUntouched()
 
   // The kept clone holds the verdicts of that Phase 2 (and no credential): they never exclude their own operations.
@@ -357,7 +359,7 @@ describe('the CLI process', { concurrency: true }, () => {
       outcomes: {},
       failure: null,
     })
-    assert.equal(model.telemetry.requests.length, 0)
+    assert.equal(model.requests.length, 0)
     assert.deepEqual(run.clones(), [])
     run.assertUntouched()
   })

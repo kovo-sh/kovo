@@ -17,6 +17,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { isRearmedAfterGateFailure } from '../scripts/lib/merge-train-batch-size.mts'
+import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -333,13 +334,14 @@ async function pipeline(t: TestContext) {
           process.stderr.write = write
         }
       },
-      claimableCount: () => q.claimableCount(f.file),
+      claimableTickets: () => q.claimableTickets(f.file),
       criticalClaimable: (_f, scope) => q.criticalClaimable(f.file, scope),
       passRate: lane => ({ lane, p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file: f.file }),
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file: f.file }),
     },
+    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(f.dir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

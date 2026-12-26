@@ -111,6 +111,7 @@ function factsOf(href: string, html: string, armed: string, atMs: number): Armed
     documentLoad: sealedLoad(href, `doc-${++loadSeq}`),
     rejectedAttempts: calls.length - callbackCount,
     shortAlias: { status: 'unattached' },
+    binding: { kind: 'attached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
   }
 }

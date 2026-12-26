@@ -30,6 +30,7 @@ import {
   type ForkOwnMount,
   type StagedForkMount,
 } from './lab-attach-fork-launch.ts'
+import { ATTACH_SQLITE_FORK_MOUNT } from './lab-attach-sqlite-stage.ts'
 import { cloneForkAppMounts, reapForkClones } from './lab-fork-app-mounts.ts'
 import { relayImageOf, startForkIsolation, stopForkIsolation } from './lab-fork-cloned-server.ts'
 import type {
@@ -75,8 +76,12 @@ import {
 } from './lab-fork-shared-mounts.ts'
 import type { ForkFsSentinel, ForkSentinelWriteDir } from './lab-fork-shared-mounts.ts'
 import { forkDbPairs } from './lab-fork-universe-discovery.ts'
-import type { WarmPodResetPort } from './lab-fork-warm-pod.ts'
+import type { SqliteForkStore } from './lab-fork-sqlite-reset.ts'
+import { CLEAN_S0_HEAP } from './lab-fork-warm-pod.ts'
+import type { CleanS0Heap, ForkWriteSurface, WarmPodResetPort } from './lab-fork-warm-pod.ts'
 import { openForkWarmReset } from './lab-fork-warm-reset.ts'
+import type { ForkResetStores } from './lab-fork-warm-reset.ts'
+import { readForkWriteSurface } from './lab-fork-write-surface.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type {
@@ -112,6 +117,10 @@ export interface LaunchedForkUniverse {
   readonly fsSentinel: ForkFsSentinel
   /** Puts the fork's own DB back under its running app (`lab-fork-warm-reset.ts`). */
   readonly warmReset: WarmPodResetPort
+  /** Where its app container can persist a write (`lab-fork-write-surface.ts`). */
+  readonly writeSurface: ForkWriteSurface
+  /** No round has dialed a launched fork yet: the pool never takes one back. */
+  readonly heap: CleanS0Heap
 }
 
 /** One live fork universe as its caller holds it: its own primary container, DB fork and host loopback origin. */
@@ -131,13 +140,19 @@ export interface LabForkPort {
 export interface StagedForkDb {
   readonly mount: Exclude<StagedForkMount, { readonly kind: 'none' }>
   readonly connection: DbConnection
+  /** The staged file and the `S_0` copy a warm reset puts it back to. */
+  readonly store: SqliteForkStore
 }
 
-/** Where a pool fork's DB file is when the fork launches. */
+type RewriteOf<K extends LabForkDbEnvLaunch['kind']> = Extract<LabForkDbEnvLaunch, { kind: K }>
+
+/** Where a pool fork's DB file is when the fork launches, and the env that names it. */
 export type ForkDbStaging =
-  | { readonly kind: 'in_place' }
+  /** In the fork's own clone of the primary's data volume. */
+  | { readonly kind: 'in_place'; readonly rewrite: RewriteOf<'exact_volume_clone'> }
   | {
       readonly kind: 'host_staged'
+      readonly rewrite: RewriteOf<'rewritten' | 'exact_file_mount'>
       stage(container: string, signal: AbortSignal): Promise<StagedForkDb>
       /** Removes the staged copy (idempotent). */
       remove(): void
@@ -146,11 +161,7 @@ export type ForkDbStaging =
 /** How a pool fork's DB replaces the live one, or why its env cannot be pointed at it. */
 export type ForkDbPlan =
   | { readonly kind: 'refused'; readonly reason: LabForkDbEnvRefusal }
-  | {
-      readonly kind: 'launch'
-      readonly rewrite: Exclude<LabForkDbEnvLaunch, { readonly kind: 'cloned_server' }>
-      readonly staging: ForkDbStaging
-    }
+  | { readonly kind: 'launch'; readonly staging: ForkDbStaging }
 
 /** What a fork's `docker run` names of its own: nothing in it is the live primary's. */
 export interface ForkRunInput {
@@ -213,7 +224,7 @@ export interface ForkTargetAdapter<Facts, K extends ForkTemplateKey> {
   /** The target on `key`'s template, or why nothing can be launched on it now. */
   targetOf(runId: string, facts: Facts, key: K): ForkTarget | UnsettledFinding
   /** The fork primary's own memory limit. */
-  memoryLimitOf(key: K): string
+  memoryLimitOf(facts: Facts, key: K): string
   /** The proxy that serves the run's `fork.sock`. */
   ingress(runId: string, key: K, signal: AbortSignal): Promise<ForkIngressBinding>
   /** Drop what the run holds here (idempotent; a failed drop is retried by the next). */
@@ -297,6 +308,20 @@ const rejectionsOf = (settled: readonly PromiseSettledResult<unknown>[]): unknow
 const clonedVolumeOf = (rewrite: LabForkDbEnvLaunch): LabPrimaryVolume | null =>
   rewrite.kind === 'exact_volume_clone' ? rewrite.volume : null
 
+/** In-container target of a staged SQLite mount. */
+function stagedTargetOf(staged: StagedForkMount): readonly string[] {
+  switch (staged.kind) {
+    case 'none':
+      return []
+    case 'dir':
+      return [ATTACH_SQLITE_FORK_MOUNT]
+    case 'file':
+      return [staged.targetFile]
+    default:
+      return assertNever(staged)
+  }
+}
+
 /** What an isolation ledger still holds, by name. */
 const heldNames = (ledger: ForkLedger): string[] =>
   ledger.created.map(resource => {
@@ -343,8 +368,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       keyOf: runId => adapter.keyOf(runId),
       start: (runId, signal, meter) => this.#start(runId, signal, meter),
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
-      standbyDepth: (runId, { pg }, key, demand) =>
-        this.#rss.standbyDepth(runId, adapter.memoryLimitOf(key), pg, {
+      standbyDepth: (runId, { pg, facts }, key, demand) =>
+        this.#rss.standbyDepth(runId, adapter.memoryLimitOf(facts, key), pg, {
           ...demand,
           hostAvailableBytes: readHostAvailMemBytes(),
         }),
@@ -485,7 +510,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       const refusal = { proof: 'primary', reason: plan.reason } as const
       return standingOnPrimary(exec, { runId, primary, refusal, signal })
     }
-    const cloned = clonedVolumeOf(plan.rewrite)
+    const cloned = clonedVolumeOf(plan.staging.rewrite)
     return findForkIsolation({ exec }, this.#admission(runId, target, [], cloned, signal))
   }
 
@@ -570,7 +595,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const { docker, exec, supervisor } = this.#deps
     const { primary, originBase, internalPort: port, healthPath, healthTimeoutMs } = target
     const servers = db.kind === 'cloned_server' ? db.servers : []
-    const cloned = db.kind === 'pool' ? clonedVolumeOf(db.plan.rewrite) : null
+    const cloned = db.kind === 'pool' ? clonedVolumeOf(db.plan.staging.rewrite) : null
     const admitted = this.#admission(runId, target, servers, cloned, signal)
     const admission = await admitIsolatedFork(this.#deps, admitted)
     if (admission.kind === 'unavailable')
@@ -590,7 +615,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       },
       ledger,
     )
-    const { rewrite, connections, staged } = await this.#bindDb(input, isolation)
+    const { rewrite, connections, staged, stores } = await this.#bindDb(input, isolation)
     const app = {
       runId,
       primary,
@@ -624,6 +649,12 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     )
     const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
     await waitForForkHealthOrExit(docker, health, signal)
+    const hostOwned = [
+      ...(volume.kind === 'clone' ? [volume.live.dataDir] : []),
+      ...stagedTargetOf(staged),
+      ...(sentinelDir === null ? [] : [sentinelDir.writeDir]),
+    ]
+    const writeSurface = await readForkWriteSurface(docker, containerName, hostOwned, signal)
     const own = [containerName, ...isolation.clones.map(c => c.container)]
     this.#rss.sampleWithin(runId, lifetime, s => measureForkSetRss(docker, own, s))
     lifetime.onBeforeTeardown(await this.#deps.watchForkSensors(runId, containerName, signal))
@@ -632,7 +663,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const universe: LaunchedForkUniverse = {
       ...{ forkId, backend, origin, containerName, connections },
       fsSentinel: forkFsSentinelOf(sentinelDir),
-      warmReset: openForkWarmReset(forkBoundExecutor(exec, lifetime), { servers, isolation }),
+      warmReset: openForkWarmReset(forkBoundExecutor(exec, lifetime), stores),
+      ...{ writeSurface, heap: CLEAN_S0_HEAP },
     }
     // Without its proxy a fork answers nobody, so its proxy counts as part of it.
     const vitality = (s: AbortSignal) =>
@@ -646,9 +678,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     target: ForkTarget,
     signal: AbortSignal,
   ): Promise<AttachForkVolumeMount> {
-    if (db.kind !== 'pool' || db.plan.rewrite.kind !== 'exact_volume_clone')
-      return { kind: 'live_mounts' }
-    const { volume: live, liveFile, forkFile } = db.plan.rewrite
+    if (db.kind !== 'pool' || db.plan.staging.kind !== 'in_place') return { kind: 'live_mounts' }
+    const { volume: live, liveFile, forkFile } = db.plan.staging.rewrite
     const nonce = randomBytes(4).toString('hex')
     const into = { ...live, volumeName: labDataVolumeName(runId, 'fork', nonce) }
     const content = { kind: 'sqlite_fork', liveFile, forkFile } as const
@@ -665,21 +696,31 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     readonly rewrite: LabForkDbEnvLaunch
     readonly connections: LabUniverseMembers
     readonly staged: StagedForkMount
+    readonly stores: ForkResetStores
   }> {
     const { db, containerName } = build
     if (db.kind === 'cloned_server') {
       const { env, extraEnv, primary: primaryContainer } = target
       const { live } = started
       const bound = pgClonedServerLaunch({ env, extraEnv, primaryContainer, live, isolation })
-      return { ...bound, staged: { kind: 'none' } }
+      const stores = { kind: 'cloned_servers', servers: db.servers, isolation } as const
+      return { ...bound, staged: { kind: 'none' }, stores }
     }
-    const { rewrite, staging } = db.plan
+    const { staging } = db.plan
     switch (staging.kind) {
-      case 'in_place':
-        return { rewrite, connections: db.handle.connections, staged: { kind: 'none' } }
+      case 'in_place': {
+        // The app reads its own clone volume, at the live path: never the pool's file beside the live one.
+        const { rewrite } = staging
+        const { liveFile: file, forkFile: s0File } = rewrite
+        const conn = { engine: 'sqlite', container: containerName, file } as const
+        const stores = { kind: 'sqlite', store: { kind: 'in_container', conn, s0File } } as const
+        return { rewrite, connections: [conn], staged: { kind: 'none' }, stores }
+      }
       case 'host_staged': {
-        const { mount, connection } = await staging.stage(containerName, signal)
-        return { rewrite, connections: [connection], staged: mount }
+        const { rewrite } = staging
+        const { mount, connection, store } = await staging.stage(containerName, signal)
+        const stores = { kind: 'sqlite', store } as const
+        return { rewrite, connections: [connection], staged: mount, stores }
       }
       default:
         return assertNever(staging)

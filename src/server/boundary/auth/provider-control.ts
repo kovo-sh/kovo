@@ -15,6 +15,7 @@ import { LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { firstReached, SSO_HANDOFF_LINK } from './sign-in-fields.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** A followed control has done all it does once the page asked for nothing more for this long. */
 const CONTROL_QUIET_MS = 1_000
@@ -126,7 +127,9 @@ async function followProviderControl(
       selectors.map(selector => ({ selector, state: 'visible' })),
       timeoutMs,
     )
-    await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
+    await page
+      .waitForLoadState?.('networkidle', { timeout: 5_000 })
+      .catch(reportCustodyFailure('page_settle'))
   }
   await settled()
   const signInPage = pathOf(page.url())

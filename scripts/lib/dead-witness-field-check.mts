@@ -13,7 +13,7 @@
  *    literal or `new Map([[k, v], ..])`) maps every entry, through local `const`s and `?:` arms, to a static refusal
  *    record (`{ kind: 'declined' | 'unsupported' | 'unavailable' | 'noop', ..literal fields }`): a dispatch table
  *    that can never dispatch. Any opaque entry (call, spread, parameter, callback) counts as live (no false positive).
- *  (OPTIONAL_CONTROL_FIELD lives in the plugin itself.)
+ *  (OPTIONAL_CONTROL_FIELD and BARE_BRANDED_ID live in the plugin itself.)
  */
 import ts from 'typescript-v6'
 import { unwrapExpression as strip } from './ts-unwrap-expression.mts'
@@ -23,6 +23,7 @@ export type DeadWitnessKind =
   | 'UNREACHABLE_LITERAL_BRANCH'
   | 'OPTIONAL_CONTROL_FIELD'
   | 'HOLLOW_BRANCH_WRAPPER'
+  | 'BARE_BRANDED_ID'
 
 export interface DeadWitnessFinding {
   readonly kind: DeadWitnessKind

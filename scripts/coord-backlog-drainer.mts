@@ -27,6 +27,7 @@ import {
   unstartedWaveJobs,
 } from './lib/coord-backlog-drainer.mts'
 import type { StartingWave, WaveFeed } from './lib/coord-backlog-drainer.mts'
+import { planSkipReporter } from './lib/coord-backlog-drainer-brief.mts'
 import { autoFeedProofGt } from './lib/coord-backlog-drainer-autofeed.mts'
 import { clusterHeadroomRatio, spareCapacityGate } from './lib/coord-backlog-drainer-backfill.mts'
 import { finishedStreams } from './lib/coord-backlog-drainer-live-dag.mts'
@@ -507,6 +508,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
   let lastHeld = '[]'
   let lastSkipped = '[]'
   let lastDrum = ''
+  const reportSkips = planSkipReporter(emit)
   const policyPath = drainerPolicyPath(env)
   // drainer.coding_wip_uninflated_ticks: ticks whose live non-coding leases stayed out of coding WIP (C89 E4).
   let codingWipUninflatedTicks = 0
@@ -628,6 +630,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         passFleet,
         { ...config, waveFeed: { ...waveFeed, ready: waveFeed.ready.filter(r => keep(r.stream)) } },
       )
+      reportSkips(lane, plan)
       if (plan.status === 'blocked') {
         const { status: _, reason, ...detail } = plan
         // A priority lane with nothing admissible falls through; a fleet-wide block (red, stall, WIP) ends the tick.
@@ -663,12 +666,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       }
 
       const { wave } = plan
-      const { skippedBriefLint } = wave
-      if (skippedBriefLint.length)
-        emit(
-          { status: 'skipped-brief-lint', skippedBriefLint },
-          `skipped-brief-lint ${skippedBriefLint.map(s => `${s.id} (${s.file}: ${s.reason})`).join('; ')}`,
-        )
+      const { skippedBriefLint, repeatPatchSkipped } = wave
       checkWave(wave, env, REPO_DIR)
       const ids = wave.items.map(item => item.id)
       const { command, manifestPath, manifest, briefs, launches } = wave
@@ -695,6 +693,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
         lane,
         waveLaunches,
         saturation,
+        repeatPatchSkipped,
       }
       if (lock === null) {
         emit(

@@ -6,7 +6,7 @@
  *     plane's `kovo-sdk/kovo.d.ts` and the preflight program, never into a prompt (the KV-cached head stays per-run free);
  *   - `unbound`: no run to read (generated docs, evals): any string.
  */
-import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './prove-auth-handshake-round.ts'
+import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { unionOf } from './sdk-surface-types.ts'
 

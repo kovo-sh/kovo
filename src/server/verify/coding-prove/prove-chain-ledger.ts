@@ -419,6 +419,8 @@ function cleanTwinOf(
     t =>
       t.navigationId !== nav.navigationId &&
       navigationSilent(t) &&
+      // A page the binding never reached could not have reported an execution: no clean twin.
+      t.binding.kind === 'attached' &&
       !silentUnsettled(t) &&
       !carriesNonceOf(t, mint) &&
       executingPageOf(t) !== null &&

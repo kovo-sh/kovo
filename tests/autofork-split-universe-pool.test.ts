@@ -35,7 +35,7 @@ import {
   testStandbyDepth,
   FORK_ALIVE,
   NO_FORK_DB,
-  NO_WARM_RESET,
+  FRESH_FORK_POD,
   pooledLaunch,
 } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -68,7 +68,7 @@ function exploreLab(forkable: boolean) {
             forkId: 'fork-1',
             origin: 'http://127.0.0.1:41001',
             fsSentinel: { kind: 'not_mounted' },
-            warmReset: NO_WARM_RESET,
+            ...FRESH_FORK_POD,
             isAlive: FORK_ALIVE,
             dbSnapshots: NO_FORK_DB,
             dispose: async () => {},

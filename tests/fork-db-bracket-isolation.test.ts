@@ -31,7 +31,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -151,7 +151,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
           forkId,
           origin,
           fsSentinel: { kind: 'not_mounted' },
-          warmReset: NO_WARM_RESET,
+          ...FRESH_FORK_POD,
           isAlive: FORK_ALIVE,
           dbSnapshots: NO_FORK_DB,
         } as const
@@ -306,7 +306,7 @@ async function checkout(...answers: Answer[]) {
           fork: {
             ...fork,
             fsSentinel: { kind: 'not_mounted' },
-            warmReset: NO_WARM_RESET,
+            ...FRESH_FORK_POD,
             isAlive: FORK_ALIVE,
             dbSnapshots: NO_FORK_DB,
             dispose,

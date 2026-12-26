@@ -22,7 +22,8 @@ import { workerProcessSessionId } from '../src/server/runtime/sandbox/worker-bac
 // Mirror the composition root (compose-app -> lab-runner): loading the pool module registers the
 // ComputePoolPort that Phase-0 sandboxed discovery tasks (e.g. extract_html) submit to.
 import '../src/server/runtime/sandbox/untrusted-compute-pool.ts'
-import { createMockResponsesServer } from './sim/mock-provider.ts'
+import { promptAwarePolicy } from '../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 
 export const execFileAsync = promisify(execFile)
 export const repoRoot = resolve(new URL('..', import.meta.url).pathname)
@@ -461,7 +462,7 @@ export async function startHttpFixture(
 
 export interface MockLlmCall {
   body: Record<string, unknown>
-  headers: Record<string, string | string[] | undefined>
+  headers: Readonly<Record<string, unknown>>
 }
 
 export async function startMockLlmServer(
@@ -474,19 +475,19 @@ export async function startMockLlmServer(
     | { type: 'tool_call'; callId: string; name: string; argumentsJson: string },
 ) {
   const calls: MockLlmCall[] = []
-  // Wire framing goes through the shared prompt-aware adapter (Synth-LLM `/v1/responses` serializer; no inline SSE).
-  const mock = await createMockResponsesServer({
-    strategy: ctx => {
+  const mock = await createSynthLlmServer({
+    seed: 'v4-tier',
+    policy: promptAwarePolicy(ctx => {
       const call: MockLlmCall = { body: { ...ctx.body }, headers: ctx.headers }
       calls.push(call)
       const reply = responder(call, ctx.callIndex)
       return reply.type === 'text'
         ? { kind: 'text', text: reply.text }
         : { kind: 'tool_calls', calls: [{ name: reply.name, arguments: reply.argumentsJson, callId: reply.callId }] }
-    },
+    }),
   })
   t.after(() => mock.close())
-  return { endpoint: mock.baseUrl, origin: mock.url, calls }
+  return { endpoint: mock.baseUrlFor(DEFAULT_SYNTH_SESSION), origin: mock.url, calls }
 }
 
 // ============================================================================

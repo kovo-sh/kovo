@@ -326,7 +326,9 @@ function createTargetsOf(
   const sameKey = [...post.keys()].filter(t => t !== row.table && post.get(t)?.has(row.pk))
   const rest = [
     ...fresh(row.table).map(pk => ({ table: row.table, pk, owner: null })),
-    ...sameKey.map(table => ({ table, pk: row.pk, owner: null })),
+    // Claimed for the created row's owner, which the live custody walk proves or refuses: the kernel admits a companion
+    // only when the create's sender owns it.
+    ...sameKey.map(table => ({ table, pk: row.pk, owner: row.owner })),
   ]
   // The first entry of a key wins: the canary's own row keeps its claimed owner.
   const byKey = new Map<string, DbRowTarget>([[keyOf(row), row]])
@@ -508,18 +510,20 @@ function runAxisQuiesceOf(
 }
 
 /**
- * Whether the span cites its probe's `sPostProbe`. A whole `delete` read showing the created row gone is not cited: an
- * absent row names no owner, so the kernel's owner pin refuses every such span (`judgeDbRowBoundary`), and it judges the
- * deletion itself on the owner's sealed readback. The read is counted instead; any other read, a failed one included,
- * is cited and judged.
+ * Whether the span cites its probe's `sPostProbe`. The kernel reads the created row's deletion only to admit a same-key
+ * companion in another table (`effectInBoundRow`), so a whole `delete` read showing the row gone is cited whenever the
+ * span has one. With none it settles nothing, and citing it would refuse a delete that cascades to the row's children
+ * (`db_row_diff_grant_frontier_moved`): it is counted, and the owner's sealed readback judges the deletion. Any other
+ * read, a failed one included, is cited and judged.
  */
 function citesPostProbe(
   mode: 'write' | 'delete',
   tail: RoundDbRead,
-  row: DbRowTarget,
+  [row, ...others]: CreateLanded['targets'],
 ): 'cited' | 'row_deleted' {
   const { capture } = tail.fact
   if (mode === 'write' || capture.kind !== 'complete') return 'cited'
+  if (others.some(t => t.table !== row.table)) return 'cited'
   const after = capture.rows.find(r => keyOf(r) === keyOf(row))
   return after?.presence === 'absent' ? 'row_deleted' : 'cited'
 }
@@ -550,11 +554,15 @@ async function sealOnProbe(
   let tail: RoundDbRead | null = null
   if (mode !== 'read') {
     const slot = { kind: 'phase', phase: 'sPostProbe' } as const
+    const before = leg.sPreProbe.fact.capture
+    // A row the probe deleted keeps its surviving frontier in `links`, so the kernel compares the same frame.
+    const lastPresent =
+      before.kind === 'complete' ? before.rows.filter(r => r.presence === 'present') : []
     tail = await signRoundDbRead(core, state, slot, 'run_axis', () =>
-      port.capturePlant(b.plantIndex, b.targets, b.ownership, bound.signal),
+      port.capturePlant(b.plantIndex, b.targets, { ...b.ownership, lastPresent }, bound.signal),
     )
     if (tail === null) return drop('run_log_unbound')
-    const cite = citesPostProbe(mode, tail, b.targets[0])
+    const cite = citesPostProbe(mode, tail, b.targets)
     core.onCounter?.(`${COUNTER}.post_probe.${mode}.${cite}`)
     if (cite === 'row_deleted') tail = null
   }

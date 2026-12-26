@@ -9,7 +9,7 @@
  *     closed.
  *   - Isolation: two forks staged from one `S_0` write through their own WAL / SHM files; neither sees the other's
  *     writes nor live's post-snapshot writes, and live never sees a fork's.
- *   - Journal swap: `copyIntoLabVolumeClone` (drop the live `-wal` / `-shm` / `-journal`, then move `S_0` over the
+ *   - Journal swap: `copyIntoLabVolumeClone` (drop the live `-wal` / `-shm` / `-journal`, then copy `S_0` over the
  *     live path) opens exactly `S_0`; keeping the stale live WAL instead replays live's post-snapshot rows into the
  *     fork, which is why the drop step exists.
  *   - Write / rollback parity: a rolled-back fork transaction leaves `S_0` content intact, and the same committed write
@@ -303,7 +303,7 @@ test('journal swap: copyIntoLabVolumeClone opens exactly S_0; a kept stale live 
     AbortSignal.timeout(5_000),
   )
   assert.equal(engine.calls.length, 1, 'one helper copies, drops the journals and installs S_0')
-  assert.deepEqual(readdirSync(forkHost).sort(), ['app.db'])
+  assert.deepEqual(readdirSync(forkHost).sort(), ['app.db', 's0.db'], 'S_0 stays for a warm reset')
   const fork = open(t, join(forkHost, 'app.db'))
   assert.equal(digest(fork), s0Digest, 'the fork opens exactly S_0')
   assert.equal(integrity(fork), 'ok')

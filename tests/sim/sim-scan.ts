@@ -25,10 +25,14 @@ import { openPrimedStore } from '../helpers/store-template.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 import { createStubWorkerBackend } from './flight-sim.ts'
 import { createSimForkPort, type SimForkBehavior, type SimForkEvent } from './sim-fork-port.ts'
+import type { SynthClock } from '../../scripts/lib/synth-llm/server.ts'
 import {
   type ChoicePick,
   createSimProvider,
   createSimTapes,
+  inProcessModel,
+  modelClockOf,
+  type SimModel,
   type SimProfile,
   type SimProviderRequest,
   type SimTapes,
@@ -77,6 +81,8 @@ export interface SimScanOptions {
    * so an oracle that orders two exchanges by their wall-clock windows can only settle with this on.
    */
   readonly virtualDateNow?: true
+  /** Open the scripted model on the scan's clock (default: {@link inProcessModel}); the caller closes what it opens. */
+  readonly openModel?: (clock: SynthClock) => SimModel | Promise<SimModel>
   /** What a worker says on its `turn`-th turn (default: {@link proveThenReport}). */
   readonly worker?: (turn: number, collection: string) => PlannedSynthReply
   /** Attach the scan to a loopback lab whose forks behave like this (default: a remote target nothing forks). */
@@ -418,6 +424,7 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     }
     const { latency } = tapes
     const provider = createSimProvider({
+      model: await (options.openModel ?? inProcessModel)(modelClockOf(runtime)),
       seed,
       latency,
       runtime,

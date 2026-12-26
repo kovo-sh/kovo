@@ -15,6 +15,7 @@
  *     none, so no password method admits it). The clone's `initdb` runs as the live bootstrap role (its grants restore
  *     as live), local `trust` only offline.
  *   - Each clone serves `postgres <live settings> -D <data_directory> -p <port> -c listen_addresses=*`, ready once `pg_isready` says so.
+ *   - `warmReset`: each database's rows, staged beside the restore, replayed for explore rounds (`lab-fork-pg-warm-reset.ts`).
  *   - A fork whose primary shares a socket dir or mount source with a live server is refused by the caller
  *     (`lab-fork-pg-mounts.ts`).
  */
@@ -36,6 +37,7 @@ import {
 } from './lab-fork-pg-flags.ts'
 import { assertNetworkIndependentHba } from './lab-fork-pg-hba.ts'
 import { PACKAGED_PG_SOCKET_DIRS } from './lab-fork-pg-mounts.ts'
+import { PG_STAGE_RESET_SCRIPT, PG_STAGE_RESET_STEP, replayPgS0 } from './lab-fork-pg-warm-reset.ts'
 import { assertPlainPath } from './lab-fork-cloned-server.ts'
 import type {
   ClonedServerAdapter,
@@ -91,6 +93,7 @@ const S0_RESTORE_SCRIPT = [
     '--options="$KOVO_PGOPTIONS -c listen_addresses=\'\' -c unix_socket_directories=/tmp -p $KOVO_PGPORT" start',
   'psql --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --host=/tmp --port="$KOVO_PGPORT" ' +
     `--username="$KOVO_PGSU" --dbname=postgres --file=${S0_DUMP_TARGET} >/dev/null`,
+  PG_STAGE_RESET_STEP,
   `cp ${S0_HBA_TARGET} "$KOVO_PGDATA/pg_hba.conf"`,
   'pg_ctl --pgdata="$KOVO_PGDATA" --wait --silent --mode=fast stop',
 ].join('\n')
@@ -239,6 +242,7 @@ async function stagePgS0(
       `KOVO_PGPORT=${spec.port}`,
       `KOVO_PGSU=${spec.bootstrapRole}`,
       `KOVO_PGOPTIONS=${pgCtlOptions(spec.restoreArgs)}`,
+      `KOVO_PGRESET=${PG_STAGE_RESET_SCRIPT}`,
     ],
     files: [
       { source: dumpFile, target: S0_DUMP_TARGET },
@@ -275,6 +279,6 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],
   ],
-  // A replay needs a superuser session, and any superuser record leaves the clone's `csvlog` journal unattested.
-  warmReset: { kind: 'unsupported', reason: 'csvlog_superuser_session' },
+  // The replay's own superuser session leaves the clone's `csvlog` journal unattested: only the digest judges it.
+  warmReset: { replay: replayPgS0, journalOf: () => ({ kind: 'explore_digest_only' }) },
 }

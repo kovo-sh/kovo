@@ -12,7 +12,8 @@
  * sanitizer rewrites the line (a redaction or a clip), the caret's column no longer maps onto it, so the frame
  * carries the sanitized line WITHOUT a caret (fail closed: never a caret under the wrong token).
  */
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 import type {
   ProofScriptOutcome,
   ProofScriptTypeError,
@@ -29,6 +30,7 @@ export interface ScriptPoint {
 
 /** Width of the token starting at 0-based `offset` of `line` (the TypeScript scanner's token; at least one column). */
 function tokenWidthAt(line: string, offset: number): number {
+  const ts = compiler()
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, line)
   scanner.resetTokenState(offset)
   const kind = scanner.scan()

@@ -13,7 +13,7 @@ import type {
   ProtocolRequestView,
   OutcomeFacts,
   ProtocolResponseView,
-  SemanticOutcome,
+  TargetOutcome,
 } from '../operation-types.ts'
 import {
   authRedirectDecode,
@@ -21,10 +21,11 @@ import {
   codeFacts,
   type EnvelopeOutcomeBasis,
   hitFacts,
+  hostCeilingDecode,
   isRecord,
+  statusFacts,
   statusFailureDecode,
   statusFailureFacts,
-  statusFacts,
   worstFacts,
 } from '../wire-error.ts'
 import { bodyJsonOf, jsonValueOf, PROTOCOL_DECODE_BUDGETS, queryValueOf } from '../wire-payload.ts'
@@ -34,7 +35,7 @@ const PROC_RE = /^[A-Za-z_$][\w$-]*(?:\.[A-Za-z_$][\w$-]*)*$/
 const { maxBatchItems } = PROTOCOL_DECODE_BUDGETS
 /** tRPC's JSON-RPC-style numeric error codes -> outcome + tRPC code name (the denial reason: `-32001` is
  *  `UNAUTHORIZED`, so it folds unauthenticated / 401, never an authenticated 403 refusal). */
-const NUMERIC_CODES: ReadonlyMap<number, readonly [SemanticOutcome, string]> = new Map([
+const NUMERIC_CODES: ReadonlyMap<number, readonly [TargetOutcome, string]> = new Map([
   [-32001, ['denied', 'UNAUTHORIZED']],
   [-32003, ['denied', 'FORBIDDEN']],
   [-32004, ['not_found', 'NOT_FOUND']],
@@ -187,7 +188,7 @@ interface OneDecode {
 }
 
 /** Outcome a JSON-RPC-style server code states on the tRPC wire (`null`: no such code). */
-export const numericCodeOutcome = (code: unknown): SemanticOutcome | null =>
+export const numericCodeOutcome = (code: unknown): TargetOutcome | null =>
   (typeof code === 'number' ? NUMERIC_CODES.get(code)?.[0] : undefined) ?? null
 
 /** THE reading of one tRPC `error` member and what it rests on; `null` when nothing in it is recognized. */
@@ -224,6 +225,8 @@ export function decodeTrpcResponse(
 ): CodecResponseDecode {
   const redirect = authRedirectDecode(res)
   if (redirect) return redirect
+  const ceiling = hostCeilingDecode(res)
+  if (ceiling) return ceiling
   if (res.json === undefined) return statusFailureDecode(res.status)
   // tRPC batches answer 207 Multi-Status; per-item envelopes carry the real outcome.
   const status = isBatch && res.status === 207 ? 200 : res.status

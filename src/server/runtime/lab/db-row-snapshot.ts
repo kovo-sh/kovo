@@ -28,6 +28,7 @@ import type {
 } from '../../host-db-snapshot-log.ts'
 import { createHash } from 'node:crypto'
 import type { DbPlant, DbSchemaGraph } from './db-plant.ts'
+import type { DrainScope } from './db-plant-read-session.ts'
 import { unreadableTablesOf, walkableFksOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
 import { classifyLocated, type Located } from './lab-db-row-frontier-batch.ts'
@@ -174,8 +175,8 @@ export type DbSnapshotPort =
       readonly captureScope: (signal: AbortSignal) => Promise<DbScopeRead>
       /** P40: every row of EVERY verified lab database as one host-only digest (`db-row-digest-stream.ts`). */
       readonly digestScope: (signal: AbortSignal) => Promise<DbScopeDigest>
-      /** Ends the port's read sessions, settling once their clients are gone: before a reset or removal of its DBs. */
-      readonly drainSessions: () => Promise<void>
+      /** Ends the port's read sessions in scope, settling once their clients are gone: before its DBs are reset or removed. */
+      readonly drainSessions: (scope: DrainScope) => Promise<void>
       /** D3: the ONE row keyed by any of `pks`, over every table of every lab database (key-scoped, no row ceiling). */
       readonly locateAddressedRows: (
         pks: readonly string[],

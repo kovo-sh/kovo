@@ -126,6 +126,7 @@ test(
     } as unknown as MinimalSwarmRuntime
     const board = new SwarmBoard(() => {})
     const deadline = Date.now() + 180
+    const counters = new Map<string, number>()
     const pool = new SwarmWorkerPool({
       rt,
       llm,
@@ -141,7 +142,7 @@ test(
       contextWindow: 200_000,
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
-      counter: () => {},
+      counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
       wakeDispatch: () => undefined,
       failRun: err => {
         throw err
@@ -161,6 +162,8 @@ test(
       assert.deepEqual(result.wokeOn, ['heartbeat'])
       assert.equal(result.workers[0]?.status, 'running')
       assert.equal(result.workers[0]?.turns, 0)
+      assert.equal(counters.get('worker.prover_started'), 1)
+      assert.equal(counters.get('worker.prover_settled'), undefined)
       const early = await pool.wait(controller.signal, 0.01)
       assert.deepEqual(early.wokeOn, ['heartbeat'])
       const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
@@ -182,6 +185,7 @@ test(
         usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
       })
       await pool.drain()
+      assert.equal(counters.get('worker.prover_settled'), 1)
       pool.dispose()
       board.dispose()
       rmSync(dir, { recursive: true, force: true })

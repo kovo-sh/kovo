@@ -11,11 +11,16 @@ import {
   decodeProtocolResponse,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
-import type { DenialEvidence, OutcomeFacts } from '../src/server/protocol/operation-types.ts'
+import type {
+  DenialEvidence,
+  HostCeilingFacts,
+  OutcomeFacts,
+} from '../src/server/protocol/operation-types.ts'
 import { mergeDenials } from '../src/server/protocol/wire-error.ts'
 import { foldOutcome } from '../src/server/protocol/wire-outcome.ts'
 
-const denialKindOfDecoded = (d: OutcomeFacts) => (d.outcome === 'denied' ? d.denial.kind : null)
+const denialKindOfDecoded = (d: OutcomeFacts | HostCeilingFacts) =>
+  d.outcome === 'denied' ? d.denial.kind : null
 const ORIGIN = 'https://app-a.test'
 const ACTION = 'a'.repeat(40)
 const FLIGHT = { 'content-type': 'text/x-component' }

@@ -25,6 +25,7 @@ import {
   type SharedPrincipalAddress,
   UNADDRESSED_SHARED_PRINCIPAL,
 } from './broker-session-generations.ts'
+import { isBrokerDenied } from './broker-denial.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
@@ -254,7 +255,7 @@ const OWN_PRINCIPAL_REFUSAL_TAG = 'OWN_PRINCIPAL_MUTATION_REFUSED'
 
 /** Whether a broker refusal is this ledger's own-principal mutation veto (a host-authored, secret-free diagnostic). */
 export function isOwnPrincipalMutationRefusal(cause: unknown): cause is BrokerDenied {
-  return cause instanceof BrokerDenied && cause.message.startsWith(`${OWN_PRINCIPAL_REFUSAL_TAG}: `)
+  return isBrokerDenied(cause) && cause.message.startsWith(`${OWN_PRINCIPAL_REFUSAL_TAG}: `)
 }
 
 export class PersonaSelfPrincipalLedger {

@@ -26,6 +26,7 @@ import {
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const TENANT = 'tenant-a'
 const COLLECTION = '/api/items'
@@ -71,7 +72,13 @@ async function startRun(t: Pick<TestContext, 'after'>, app: App) {
         timestampMs: n,
       }
       hops.push(`${req.credKey} ${req.pathAndQuery} ${ex.status}`)
-      ledger.recordExchange({ ...ex, credKey: req.credKey, tenant: TENANT, dispatchedAfter: n - 1 })
+      ledger.recordExchange({
+        ...ex,
+        ...custodyStamps({}),
+        credKey: req.credKey,
+        tenant: TENANT,
+        dispatchedAfter: n - 1,
+      })
       return ex
     },
   })

@@ -19,6 +19,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
+import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -158,13 +159,14 @@ async function pipeline(t: TestContext, headOk: boolean) {
           process.stderr.write = write
         }
       },
-      claimableCount: () => q.claimableCount(file),
+      claimableTickets: () => q.claimableTickets(file),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       passRate: lane => ({ lane, p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file }),
     },
+    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(dir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

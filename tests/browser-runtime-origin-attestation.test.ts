@@ -60,7 +60,7 @@ async function attach(opts: {
     expectedOrigin: opts.expectedOrigin ?? APP,
     priorNonces: NO_PRIOR_NONCES,
   })
-  const installed = await attestor.attachToPage(fake.page())
+  const installed = (await attestor.attachToPage(fake.page())).kind === 'attached'
   const call = async (frameId: string, nonce: string = attestor.nonce): Promise<boolean> => {
     const before = attestor.snapshot().callbackCount
     fake.run(

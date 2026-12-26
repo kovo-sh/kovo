@@ -171,7 +171,6 @@ function verdict(o: Round = {}): string {
         ownerTenant: OWNER.tenant,
         purpose: 'victim_seed',
         mintedInExchangeId: anchor.exchangeId,
-        ...(planted ? { plantedRow: { table: 'leads', pk: '4821' } } : {}),
       },
     ],
     victimSetupExchange: anchor,

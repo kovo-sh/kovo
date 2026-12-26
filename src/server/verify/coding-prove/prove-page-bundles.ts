@@ -23,7 +23,8 @@
  */
 import { createContext, Script } from 'node:vm'
 import { isRegExp } from 'node:util/types'
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 
 import {
   type CapturedResponseBody,
@@ -169,6 +170,7 @@ function isScriptAssetRef(value: string): boolean {
 
 /** A `/` at this token position starts a regex literal (no expression precedes it). */
 function slashStartsRegex(previous: ts.SyntaxKind): boolean {
+  const ts = compiler()
   switch (previous) {
     case ts.SyntaxKind.Identifier:
     case ts.SyntaxKind.NumericLiteral:
@@ -199,6 +201,7 @@ function slashStartsRegex(previous: ts.SyntaxKind): boolean {
  * Each re-scan reads a strictly shorter decoded value, so the recursion terminates.
  */
 function scriptStringAssets(text: string, out: string[]): void {
+  const ts = compiler()
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text)
   const braces: ('block' | 'template')[] = []
   let previous: ts.SyntaxKind = ts.SyntaxKind.Unknown

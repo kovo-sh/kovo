@@ -3,7 +3,7 @@
  *   1. A round that only drifted its fork's DB (a session-touching `GET`) is put back through the fork's reset port, and
  *      the fork serves the next round once its DB reads back as exactly the pre-round digest.
  *   2. Anything else still discards the fork as `db_rows_changed`: no port, a refused or hung reset, a reset that left a
- *      row or a table behind, a non-`GET` round.
+ *      row or a table behind.
  *   3. Delivering a ready standby boots its replacement at once, beside the round, within the memory ceiling; until the
  *      delivery the taken standby still holds its slot, and an aborted caller gives it back.
  *   4. Closing with a fork checked out and a refill (or a checkpoint save) in flight leaves nothing behind.
@@ -25,7 +25,6 @@ import type {
   ClonedServerS0,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkReadmission } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
-import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { MARIADB_ADAPTER } from '../src/server/runtime/lab/lab-fork-mysql-server.ts'
 import type {
   LabForkOutcome,
@@ -49,6 +48,7 @@ import type {
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import {
   FORK_ALIVE,
+  FRESH_FORK_POD,
   NO_WARM_RESET,
   pooledLaunch,
   testStandbyDepth,
@@ -111,8 +111,12 @@ const resetPort = (reset: (signal: AbortSignal) => Promise<void>): WarmPodResetP
   sidecars: [
     {
       kind: 'cloned_db',
+      engine: 'mariadb',
       resetToTemplate: reset,
-      journal: { engine: 'mariadb', container: 'fork-db', client: ['mariadb'] },
+      journal: {
+        kind: 'journal_attested',
+        journal: { engine: 'mariadb', container: 'fork-db', client: ['mariadb'] },
+      },
     },
   ],
 })
@@ -159,7 +163,7 @@ function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive
           fork: {
             ...{ forkId, origin, fsSentinel: { kind: 'not_mounted' } },
             dbSnapshots: bindLabDbSnapshotPort({ exec, connections }),
-            warmReset: portOf(file),
+            ...{ ...FRESH_FORK_POD, warmReset: portOf(file) },
             isAlive,
             dispose: async () => void forks.disposed.push(forkId),
           },
@@ -299,13 +303,12 @@ describe('a drift that is not provably undone discards the fork as db_rows_chang
       assert.equal(l.count('explore_reused'), 0)
     })
 
-  it('a non-GET round is never reset: nothing attests the app mounts', async t => {
-    let resets = 0
-    const l = lab(t, () => resetPort(async () => void resets++))
+  it('a POST round is reset like a GET one: the method says nothing about the mounts', async t => {
+    const l = lab(t, replaying)
     await l.explore('/me', 'POST')
-    assert.equal(resets, 0)
-    assert.equal(l.count('explore_spent.db_rows_changed'), 1)
-    assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
+    assert.equal(l.count('explore_pod_reset'), 1, String(l.counters))
+    assert.equal(l.count('explore_pod_reset.mariadb'), 1)
+    assert.deepEqual(l.forks.disposed, [])
   })
 
   it('run close ends a hung reset and awaits the discard of its fork', async t => {
@@ -505,7 +508,9 @@ describe('openForkWarmReset: the production port of a cloned server', () => {
 
   it('dumps nothing: a reset replays the S_0 file staged in the clone, never the live server', async () => {
     const c = clone(async () => '')
-    const port = openForkWarmReset(c.exec, { servers: [MARIADB_S0], isolation })
+    const port = openForkWarmReset(c.exec, {
+      ...{ kind: 'cloned_servers', servers: [MARIADB_S0], isolation },
+    })
     assert.ok(port.kind === 'bound')
     assert.equal(c.calls.length, 0, 'a fork that is never reset runs nothing')
     assert.deepEqual(await resetWarmPod(port, AbortSignal.timeout(4_000)), { kind: 'reset' })
@@ -520,7 +525,9 @@ describe('openForkWarmReset: the production port of a cloned server', () => {
 
   it('a failed or aborted replay refuses the reset with its cause', async () => {
     const reset = (replay: (signal: AbortSignal) => Promise<string>, signal: AbortSignal) => {
-      const port = openForkWarmReset(clone(replay).exec, { servers: [MARIADB_S0], isolation })
+      const port = openForkWarmReset(clone(replay).exec, {
+        ...{ kind: 'cloned_servers', servers: [MARIADB_S0], isolation },
+      })
       return port.kind === 'bound' ? resetWarmPod(port, signal) : assert.fail(port.reason)
     }
     assert.deepEqual(
@@ -539,13 +546,10 @@ describe('openForkWarmReset: the production port of a cloned server', () => {
     assert.deepEqual(await hung, { kind: 'cold_fork', reason: 'reset_failed: round over' })
   })
 
-  it('an engine without a replay, or a fork without a cloned server, always goes cold', async () => {
+  it('a clone without its frozen server always goes cold', () => {
     const { exec, calls } = clone(async () => '')
-    const pg = { ...MARIADB_S0, adapter: PG_ADAPTER } as unknown as ClonedServerS0
-    const port = openForkWarmReset(exec, { servers: [pg], isolation })
+    const port = openForkWarmReset(exec, { kind: 'cloned_servers', servers: [], isolation })
     assert.ok(port.kind === 'bound' && port.sidecars[0]?.kind === 'unresettable')
-    const none = { servers: [], isolation: { clones: [] } }
-    assert.equal(openForkWarmReset(exec, none).kind, 'unbound')
     assert.deepEqual(calls, [])
   })
 })

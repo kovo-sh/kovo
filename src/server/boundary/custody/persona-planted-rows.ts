@@ -2,8 +2,8 @@
  * Host-attested DB-plant row handles of a persona (`plantedRows`, SWEEP2-PLANT-ROW-PK-CUSTODY): each names one of the
  * persona's registered `canaryMarkers` plus the lossless `PlantedRowCustody` (`{ table, pkCol, markerCol, pk, fkParents }`)
  * of the one row the lab `DbPlant` inserted it into (`kovo-db-plant --auto` -> persona bundle -> vault; a legacy
- * `{ table, pk }` handle stays readable). Read-mode tenancy settlement hands the pk to the kernel as the
- * planted object's last-resort id (`HostCanaryMintRecord.plantedRow`). Not a secret (the markers are non-secret
+ * `{ table, pk }` handle stays readable). The binding ledger seals a custody row for the kernel as the
+ * planted object's last-resort id (`planted_row_custody`). Not a secret (the markers are non-secret
  * custody needles), but persisted owner-only beside the credential like every persona sidecar.
  *
  * Persisted in a 0600 `<credential>.planted-rows` sidecar (`v: 2`; a `v: 1` sidecar holds legacy handles only). The reader fails closed on unsafe permissions or a malformed

@@ -49,6 +49,7 @@ import {
   encodeJwtJson,
 } from './broker-jwt-mutation.ts'
 import type { WireRequestBody } from '../../core/http/wire-contracts.ts'
+import { isBrokerDenied } from './broker-denial.ts'
 import {
   type BrokerAuditMeta,
   BrokerDenied,
@@ -270,7 +271,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       }
       const detail = personaHandle ? { ...audit, persona: personaHandle } : audit
       this.auditDenied(grant, origin, detail, req.secrets)
-      const untyped = err instanceof BrokerDenied && err.reasonCode === undefined
+      const untyped = isBrokerDenied(err) && err.reasonCode === undefined
       throw untyped
         ? new BrokerDenied(reason, 'request_body_refused' satisfies BrokerLocalDenialCode)
         : err

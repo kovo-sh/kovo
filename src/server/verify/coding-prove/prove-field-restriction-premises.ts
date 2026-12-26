@@ -15,7 +15,8 @@
  */
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import {
   templateMatches,
@@ -333,6 +334,7 @@ function readSchemaDocument(
   schema: SchemaDocumentSource,
   source: ProveSourceRepoPort,
 ): { file: string; sf: ts.JsonSourceFile } | Failure {
+  const ts = compiler()
   const read =
     schema.kind === 'repo_file'
       ? readRepoFile(schema.file, source)
@@ -350,7 +352,8 @@ function readSchemaDocument(
 type JsonObj = ts.ObjectLiteralExpression
 
 const keyOf = (p: ts.ObjectLiteralElementLike): string | null =>
-  ts.isPropertyAssignment(p) && (ts.isStringLiteral(p.name) || ts.isIdentifier(p.name))
+  compiler().isPropertyAssignment(p) &&
+  (compiler().isStringLiteral(p.name) || compiler().isIdentifier(p.name))
     ? p.name.text
     : null
 
@@ -359,10 +362,12 @@ function member(obj: JsonObj, key: string): ts.PropertyAssignment | undefined {
   return undefined
 }
 const objAt = (obj: JsonObj, key: string): JsonObj | undefined => {
+  const ts = compiler()
   const v = member(obj, key)?.initializer
   return v && ts.isObjectLiteralExpression(v) ? v : undefined
 }
 const strAt = (obj: JsonObj, key: string): string | undefined => {
+  const ts = compiler()
   const v = member(obj, key)?.initializer
   return v && ts.isStringLiteral(v) ? v.text : undefined
 }
@@ -372,6 +377,7 @@ const pointerSeg = (s: string): string => s.split('~').join('~0').split('/').joi
 
 /** The document's declared base path (`basePath`, or the path of the sole `servers[].url`). */
 function basePathOf(root: JsonObj): string {
+  const ts = compiler()
   const swagger = strAt(root, 'basePath')
   if (swagger !== undefined) return swagger === '/' ? '' : swagger.replace(/\/+$/, '')
   const servers = member(root, 'servers')?.initializer
@@ -396,6 +402,7 @@ function schemaRestriction(
   sf: ts.JsonSourceFile,
   target: FieldRestrictionTarget,
 ): SchemaHit | Failure {
+  const ts = compiler()
   const root = sf.statements[0]!.expression as JsonObj
   const paths = objAt(root, 'paths')
   if (!paths) return { reason: 'schema_operation_unbound', detail: 'document declares no paths' }
@@ -443,6 +450,7 @@ function requestSchemas(
   pathItem: JsonObj,
   opRef: string,
 ): { node: ts.Expression; ref: string }[] {
+  const ts = compiler()
   const out: { node: ts.Expression; ref: string }[] = []
   const content = objAt(op, 'requestBody') && objAt(objAt(op, 'requestBody')!, 'content')
   if (content)
@@ -481,6 +489,7 @@ function deref(
   node: ts.Expression,
   ref: string,
 ): { obj: JsonObj; ref: string } | Failure {
+  const ts = compiler()
   const seen = new Set<string>()
   let cur: ts.Expression = node
   let curRef = ref
@@ -508,8 +517,10 @@ function deref(
   }
 }
 
-const isTrue = (n: ts.Expression | undefined): boolean => n?.kind === ts.SyntaxKind.TrueKeyword
-const isFalse = (n: ts.Expression | undefined): boolean => n?.kind === ts.SyntaxKind.FalseKeyword
+const isTrue = (n: ts.Expression | undefined): boolean =>
+  n?.kind === compiler().SyntaxKind.TrueKeyword
+const isFalse = (n: ts.Expression | undefined): boolean =>
+  n?.kind === compiler().SyntaxKind.FalseKeyword
 
 /**
  * Walk `fieldPath` down a request schema. `readOnly: true` on the field or any ancestor proves the restriction; a
@@ -523,6 +534,7 @@ function walkField(
   fieldPath: JsonPath,
   pathTemplate: string,
 ): SchemaHit | Failure {
+  const ts = compiler()
   let node = schemaNode
   let ref = schemaRef
   for (let i = 0; i <= fieldPath.length; i++) {

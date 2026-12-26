@@ -224,7 +224,6 @@ export function corpusTenancyInput(c: PinnedCorpusCase): WithRunGrantCustody<Ten
       purpose: pin.purpose ?? 'victim_seed',
       mintedInExchangeId: pin.mintedIn ?? anchor.exchangeId,
       ...(pin.strayMintFormat ? { format: pin.strayMintFormat } : {}),
-      ...(pin.plantedRow ? { plantedRow: pin.plantedRow } : {}),
       ...(pin.victimDraw
         ? { draw: { kind: 'formatted_mint' as const, format: pin.victimDraw } }
         : {}),

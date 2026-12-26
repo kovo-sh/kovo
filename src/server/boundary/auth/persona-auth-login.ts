@@ -41,7 +41,7 @@ import {
   storageByOriginInScope,
 } from './persona-auth-cookies.ts'
 import { selectLoginWireTruthBearers, storageStateTokenCandidates } from './session-liveness.ts'
-import { readContextStorageState } from './context-storage-state.ts'
+import { readContextStorageState, unreadPlanesNote } from './context-storage-state.ts'
 import {
   installFormContextEgressGuards,
   installFormLoginRouteGuard,
@@ -93,6 +93,7 @@ import {
   signInThrough,
 } from './lab-idp-sign-in.ts'
 import { reachSignInProvider } from './provider-control.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
  * Universal browser credential login through the persona's origin allowlist plus the lab sign-in identity providers
@@ -405,7 +406,7 @@ export async function browserLoginStrategy(
       if (labIdp) {
         // That page renders none of the inputs waited for: once it has loaded, its button is enough to go on.
         const loaded = page.waitForLoadState?.('networkidle', { timeout: deps.timeoutMs })
-        await Promise.race([started, loaded?.catch(() => undefined) ?? started])
+        await Promise.race([started, loaded?.catch(reportCustodyFailure('page_settle')) ?? started])
       }
       if ((await continueButton()) === null) await started
       // A page with no credential inputs that links into an authorization endpoint is an SSO hand-off; a page that
@@ -513,7 +514,9 @@ export async function browserLoginStrategy(
       }
     }
 
-    await page.waitForLoadState?.('networkidle', { timeout: 5_000 }).catch(() => undefined)
+    await page
+      .waitForLoadState?.('networkidle', { timeout: 5_000 })
+      .catch(reportCustodyFailure('page_settle'))
     // The code field may show a moment after the password page went away.
     await firstReached(page, [renders(OTP_INPUT)], 500)
     // One-time-code challenge (only when the IdP actually presents a code field): the persona's TOTP seed, else the
@@ -543,7 +546,8 @@ export async function browserLoginStrategy(
         const gone = codeInput.waitFor({ state: 'hidden', timeout: deps.timeoutMs })
         gone.then(
           () => left.abort(),
-          () => undefined, // It stayed: the page falling silent, or the step's end, says when to go on.
+          // It stayed: the page falling silent, or the step's end, says when to go on.
+          reportCustodyFailure('page_settle'),
         )
         await activity.quiet(AbortSignal.any([submitting.over, left.signal]), deps.timeoutMs)
         if (activity.submitted() || !(await isRenderedInput(codeInput))) return
@@ -610,9 +614,8 @@ export async function browserLoginStrategy(
     })
     const { provenOrigins } = settled
     // Every in-scope origin's own storage: its tokens are candidates for that origin only, below what the wire showed.
-    const storageState = normalizePlaywrightStorageState(
-      await readContextStorageState(context, page),
-    )
+    const storageRead = await readContextStorageState(context, page)
+    const storageState = normalizePlaywrightStorageState(storageRead.state)
     const storage = storageStateTokenCandidates(
       storageState,
       whenCanonicalOrigin(origin => isOriginInScope(origin, persona.originAllowlist)),
@@ -635,11 +638,13 @@ export async function browserLoginStrategy(
       candidates.size === 0
         ? bearerToken !== null || cookieRecords.length > 0
         : provenOrigins.size > 0 ||
-          settled.cookieStands ||
+          settled.cookies === 'stand' ||
           selectLoginWireTruthBearers(targetOrigin, wireBearers, []).primary !== null
-    const first = { byOrigin: candidateHeaders(candidates), usedTotpStep }
+    const { cookies } = settled
+    const first = { byOrigin: candidateHeaders(candidates), usedTotpStep, cookies }
     if (!stands) {
-      if (settled.needsSecondSignIn) return { kind: 'needs_second_sign_in', first, standing: null }
+      if (settled.needsSecondSignIn || cookies === 'undecided')
+        return { kind: 'needs_second_sign_in', first, standing: null }
       await assertNoDroppedSecureCookie()
       if (candidates.size > 0)
         throw new UnprovenSessionHeadersError(
@@ -647,7 +652,8 @@ export async function browserLoginStrategy(
         )
       throw new PersonaAuthError(
         refusedCode,
-        `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.`,
+        `Browser login on ${validatedLoginUrl} produced no session cookies, token headers or Bearer JWT for allowlisted origins.` +
+          (storageRead.unread.length > 0 ? ` ${unreadPlanesNote(storageRead.unread)}` : ''),
       )
     }
 

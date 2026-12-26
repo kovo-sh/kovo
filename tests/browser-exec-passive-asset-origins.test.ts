@@ -235,6 +235,7 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
       )
     try {
       const first = await visit(NONCE)
+      assert.equal(first.attestation?.binding.kind, 'failed', 'a page with no CDP is never armed')
       const cdnHops = sent.filter(r => r.origin === CDN)
       assert.deepEqual(
         cdnHops.map(r => r.pathAndQuery),
@@ -392,6 +393,7 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
         callbackCount: 0,
         rejectedAttempts: 0,
         shortAlias: { status: 'intact' },
+        binding: { kind: 'attached' },
         priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         startedAtMs,
         endedAtMs: startedAtMs + 1,

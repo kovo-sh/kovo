@@ -9,7 +9,7 @@
  *   2. Cassette reconciliation: dynamic per-target / per-cohort denominators and one exact disposition per record
  *      (ground truth via the ONE `pairAccounting` fold, incl. `twin_absent`; decoys by their replayed verdict).
  *   3. B1-B4 partition of every `victim_object_binding_missing` record, from typed capsule structure only:
- *      B2 the owner seed carries a host DB-planted row (`decodeKisPlantedRow`); B1 the owner seed was minted on the
+ *      B2 the owner seed names a host DB-planted row (`kis-planted-row-codec.ts`); B1 the owner seed was minted on the
  *      wire by a recorded state-changing 2xx/3xx owner exchange (creatable; `prg` = 3xx + Location); B3 not creatable
  *      or planted but a control exchange records an HTTP denial (401/403/404); B4 none of these (unplanted immutable).
  *   4. Off-wire RBAC Tier 1a: kernel-confirmed ground-truth findings whose `IntraTenantRolePremise` is off-wire
@@ -37,7 +37,10 @@ import {
   readKernelInputSnapshot,
   recordKernelCall,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { decodeKisPlantedRow } from '../src/server/verify/replay/kis-planted-row-codec.ts'
+import {
+  decodeKisPlantedRow,
+  kisPlantedCustodyRowsOf,
+} from '../src/server/verify/replay/kis-planted-row-codec.ts'
 import {
   externalizeKisExchanges,
   KIS_CAS_CODEC,
@@ -258,10 +261,11 @@ function bindingClass(snapshot: KernelInputSnapshotV1): {
   const seeds = arr(s.canaries)
     .filter(isObj)
     .filter(c => c.purpose === 'victim_seed')
+  const sealed = new Set(kisPlantedCustodyRowsOf(snapshot).map(r => r.plaintext))
   if (
     seeds.some(c => {
       const d = decodeKisPlantedRow(c)
-      return d.ok && d.slot.kind !== 'none'
+      return sealed.has(String(c.value)) || (d.ok && d.slot.kind !== 'none')
     })
   )
     return { cls: 'B2', prg: false }

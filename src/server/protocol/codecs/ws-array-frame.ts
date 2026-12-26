@@ -14,7 +14,7 @@
  * fold, {@link foldWsMemberOutcomes}).
  * Pure, synchronous, zero I/O.
  */
-import type { ArgSlot, OutcomeFacts, SemanticOutcome } from '../operation-types.ts'
+import type { ArgSlot, OutcomeFacts, TargetOutcome } from '../operation-types.ts'
 import { isRecord, worstFacts } from '../wire-error.ts'
 import { envelopeFailureOf } from './rest-envelope.ts'
 import { decodeErrorEnvelope, isSubstantive, setArg, valueTypeOf } from './rest.ts'
@@ -36,7 +36,7 @@ export interface WsTupleMemberClassifiers {
    * Failure a string member spells (`null` when none): the same reading as a record frame's type slot. The tuple
    * codec reads only identifier-shaped members and weighs any failure as `error` (no position is an attested slot).
    */
-  readonly token: (member: string) => SemanticOutcome | null
+  readonly token: (member: string) => TargetOutcome | null
 }
 
 /** Canonical positional slot of tuple member `i`. */

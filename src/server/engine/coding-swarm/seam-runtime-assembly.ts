@@ -10,11 +10,8 @@
  *
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
  */
-import {
-  BrokerCircuitOpen,
-  BrokerDenied,
-  BrokerThrottled,
-} from '../../boundary/transport/broker-types.ts'
+import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
+import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
 import type {
   HopCustody,
   KovoScanRuntime,
@@ -196,7 +193,7 @@ function classifyRefusal(err: unknown, origin: string): SeamBrokerRefusal | null
     return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
   if (err instanceof HostQuarantinedError)
     return new SeamBrokerRefusal('BROKER_CIRCUIT_OPEN', origin, err.reason, err)
-  if (err instanceof BrokerDenied)
+  if (isBrokerDenied(err))
     return new SeamBrokerRefusal('BROKER_DENIED', origin, err.reasonCode ?? null, err)
   // Pre-broker admission (zero wire bytes): a persona outside its origin scope is a principal-scope refusal; a
   // caller-set broker-owned header is a broker denial. Enforcement is unchanged — only the throw is structured.

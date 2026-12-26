@@ -15,7 +15,8 @@
  * attestation source, independent of any carrier's name: a control carrier is a candidate when a same-origin,
  * same-credential hop otherwise identical to the succeeding control but omitting exactly that carrier was denied.
  */
-import ts from 'typescript-v6'
+import type ts from 'typescript-v6'
+import { compiler } from './ts-compiler.ts'
 
 import {
   attestedCsrfDigestOf,
@@ -280,6 +281,7 @@ function scriptLiterals(
   text: string,
   visit: (key: string, raw: string, value: string) => void,
 ): void {
+  const ts = compiler()
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text)
   let pending: { key: string; raw: string; value: string } | null = null
   let keyCandidate = ''

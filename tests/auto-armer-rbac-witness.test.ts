@@ -21,6 +21,7 @@ import { ensurePreProbeRoleWitness } from '../src/server/verify/coding-prove/cho
 import { backfillRoleDenialLedgerFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
 import type { RbacMemberAlivePort } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
 import type { AliveProbeRequest } from '../src/server/verify/coding-prove/prove-rbac-replay-peers.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://app.local'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -175,6 +176,7 @@ describe('Phase-0 role-denial backfill', () => {
       credKey: 'member',
       tenant: 'acme',
       dispatchedAfter: 0,
+      ...custodyStamps({}),
     })
     const frames = [frame('admin'), frame('member')]
     const { outcome, events } = runBackfill(
@@ -344,6 +346,7 @@ describe('RBAC pre-probe witness armer', () => {
         credKey,
         tenant: 'acme',
         dispatchedAfter: 0,
+        ...custodyStamps({}),
         requestHeaders: { accept: 'application/json' },
         responseHeaders: JSON_HDR,
         responseBody: credKey === 'admin' ? '{"id":5}' : '{"error":"forbidden"}',

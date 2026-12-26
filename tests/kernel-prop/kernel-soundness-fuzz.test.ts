@@ -115,7 +115,7 @@ type Family = 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7'
 const CASES: Record<Family, number> = { F1: 0, F2: 0, F3: 0, F4: 0, F5: 0, F6: 0, F7: 0 }
 const count = (f: Family, n = 1): void => { CASES[f] += n }
 /** TODO(R3-05) known-gap subtype hits (documented recall gaps; never false confirmations). */
-const KNOWN_GAP_HITS = { deepSubstanceStub: 0, nonCommaTextExport: 0 }
+const KNOWN_GAP_HITS = { nonCommaTextExport: 0 }
 const totalCases = (): number => Object.values(CASES).reduce((a, b) => a + b, 0)
 const familyRng = (salt: number): Rng => createRng(SEED).fork(salt)
 
@@ -233,17 +233,6 @@ describe('Property Family 2: substantive payload & mutation completeness', () =>
   const base = familyRng(2)
   const ACCESS_ONLY = ['broken_access_control', 'access_control'] as const
 
-  /**
-   * TODO(R3-05) known kernel recall gap (fails CLOSED, never a false confirmation): `scanStub` in
-   * `src/server/v8-oracle-families.ts` stops at container depth > 4 (`STUB_SCAN_DEPTH_LIMIT` below), so a GET payload
-   * whose ONLY substantive scalar leaves sit deeper than that window (and whose shallower leaves are short metadata
-   * tokens) is classified by `isJobOrHandleStub` as a job/handle acknowledgement and rejected at terminal_impact.
-   * Minimized counterexample: `{"files":[{"data":{"rows":[{"amountCents":395360}]}}]}` (stub) vs
-   * `{"data":{"rows":[{"amountCents":395360}]}}` (substantive). Cases in this exact subtype may either confirm (once the
-   * gap is fixed) or reject with the job/handle-stub reason; any other outcome still fails the property.
-   */
-  const STUB_SCAN_DEPTH_LIMIT = 4
-
   it('substantive/sensitive field injection anywhere in a metadata envelope is never read-only and confirms end-to-end', () => {
     for (let i = 0; i < 700; i++) {
       const r = base.fork(i), env = metadataEnvelope(r), inj = injectSubstantive(env.json, r)
@@ -253,26 +242,19 @@ describe('Property Family 2: substantive payload & mutation completeness', () =>
       assert.equal(isReadOnlyDirectoryOrMetadataImpact(terminalOf(c)), false, `${label}: ${JSON.stringify(json)}`)
       const head = buildEntry({ id: 'head', method: 'HEAD', status: 200, path: '/api/v1/docs/x', json, ts: 1 })
       assert.equal(isReadOnlyDirectoryOrMetadataImpact(head), false, `${label} (HEAD)`)
-      if (inj.leafDepth > STUB_SCAN_DEPTH_LIMIT) {
-        // TODO(R3-05): known deep-substance stub-scan gap subtype (see above); never a false confirmation.
-        const v = verifyCase(c)
-        if (!v.confirmed) {
-          assert.ok(v.failedStage === 'terminal_impact' && v.reason.includes('job/export handle'), `${label}: deep-substance case rejected for an unexpected reason: ${v.reason}`)
-          KNOWN_GAP_HITS.deepSubstanceStub += 1
-        }
-      } else {
-        expectVerdict(c, true, label)
-      }
+      expectVerdict(c, true, label)
       count('F2')
     }
   })
 
-  it('TODO(R3-05) known gap pin: isJobOrHandleStub misreads substance nested beyond its depth-4 scan window as a stub', () => {
+  it('L7-02 pin: isJobOrHandleStub reads substance at any depth; past the registered walk ceiling the stub veto holds', () => {
     const shallow = { data: { rows: [{ amountCents: 395_360 }] } }
     const deep = { files: [{ data: { rows: [{ amountCents: 395_360 }] } }] }
-    assert.equal(isJobOrHandleStub(shallow, JSON.stringify(shallow), 200, 'GET', '/api/v1/files/fil_q8k2m4'), false, 'substance inside the scan window is not a stub')
-    // TODO(R3-05): current observed (fail-closed) behavior; flip to `false` when the stub scanner covers nested payloads.
-    assert.equal(isJobOrHandleStub(deep, JSON.stringify(deep), 200, 'GET', '/api/v1/files/fil_q8k2m4'), true, 'known gap: deep substance is currently misclassified as a stub')
+    assert.equal(isJobOrHandleStub(shallow, JSON.stringify(shallow), 200, 'GET', '/api/v1/files/fil_q8k2m4'), false, 'shallow substance is not a stub')
+    assert.equal(isJobOrHandleStub(deep, JSON.stringify(deep), 200, 'GET', '/api/v1/files/fil_q8k2m4'), false, 'deep substance is not a stub')
+    let past: unknown = { amountCents: 395_360 }
+    for (let i = 0; i < 20; i++) past = { data: past }
+    assert.equal(isJobOrHandleStub(past, JSON.stringify(past), 200, 'GET', '/api/v1/files/fil_q8k2m4'), true, 'clipped walk proves no substance')
   })
 
   it('a singular wrapper whose value is a scalar/array is the payload itself, never a metadata envelope', () => {

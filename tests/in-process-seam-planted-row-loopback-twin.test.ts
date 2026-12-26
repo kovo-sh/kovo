@@ -294,9 +294,6 @@ describe('the vault-read planted row never binds in a fresh createKernel()', () 
       purpose: 'victim_seed',
       mintedInExchangeId: setup.exchangeId,
     }
-    const bound = judge({ ...mint, plantedRow: { table: handle.table, pk: handle.pk } })
-    assert.equal(bound.confirmed, false, JSON.stringify(bound))
-    assert.equal(bound.rejectedBy, 'victim_object_binding_missing')
     const unbound = judge(mint)
     assert.equal(unbound.confirmed, false)
     assert.equal(unbound.rejectedBy, 'victim_object_binding_missing')

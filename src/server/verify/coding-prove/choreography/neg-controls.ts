@@ -19,7 +19,7 @@
  * `coding_prove.neg_control.<family>.<arm kind>` per planned arm, or `coding_prove.neg_control.<family>.empty`.
  */
 import { assertNever } from '../../../run-status.ts'
-import { hostAnonControlGateOf, type AnonControlCall } from './spine.ts'
+import { hostAnonControlGateOf, type AnonControlCall } from './arm-plan.ts'
 import type { OracleModeSpec } from '../oracle-spec-registry.ts'
 import { alignProbeNegotiation } from '../prove-anon-replay-headers.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './control-arm-builders.ts'

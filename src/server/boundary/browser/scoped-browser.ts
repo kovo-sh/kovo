@@ -51,6 +51,7 @@ import type {
   ScopedBrowserVisitHelpers,
   VisitLoopbackProxyParams,
 } from './scoped-browser-isolated-visit.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 export type {
   BrowserSameSiteFetchRequest,
@@ -223,7 +224,7 @@ export class ScopedBrowser {
     const { grant, getBlockedOrigins } = params
     const denied = (origin: string) => {
       if (origin) getBlockedOrigins().add(origin)
-      try { grant.audit('denied', origin) } catch { /* ignore */ }
+      try { grant.audit('denied', origin) } catch (err) { reportCustodyFailure('audit_sink')(err) }
     }
     // Every connection to a faked vendor host of the lab (redirect hops routing never sees) goes to the lab vendor
     // relay, never DNS; the relay closes with the proxy.
@@ -288,7 +289,7 @@ export class ScopedBrowser {
       ...(this.options.proxyResolveHost ? { resolveHost: this.options.proxyResolveHost } : {}),
       onDenied: event => {
         if (event.origin) getBlockedOrigins().add(event.origin)
-        try { grant.audit('denied', event.origin || event.url) } catch { /* ignore */ }
+        try { grant.audit('denied', event.origin || event.url) } catch (err) { reportCustodyFailure('audit_sink')(err) }
       },
     })
   }

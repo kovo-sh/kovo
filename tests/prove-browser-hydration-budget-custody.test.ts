@@ -72,6 +72,7 @@ function armedVisit(req: BrowserVisitRequest, quiescence: BrowserHydrationQuiesc
       attestedAt: null,
       callbacks: [],
       shortAlias: { status: 'unattached' },
+      binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
     },
     kind: quiescence.kind,

@@ -37,7 +37,6 @@ import {
   jsonValueOf,
   lastQueryCopies,
   MAX_JSON_PARSE_CHARS,
-  parseBoundedWireJson,
   PROTOCOL_DECODE_BUDGETS,
   type QueryPlane,
 } from '../wire-payload.ts'
@@ -50,6 +49,7 @@ import {
   codeFacts,
   type EnvelopeHit,
   flightDenialDecode,
+  hostCeilingDecode,
   isRecord,
   outcomeFromHttpStatus,
   statusFacts,
@@ -403,8 +403,8 @@ export function decodeRestResponse(
     return { ...(code === null ? base : codeFacts('denied', code)), hasSubstantiveData: false }
   }
   if (isFlightMediaType(res.headers) && json === undefined) return decodeFlightOverRest(res) // JSON keeps REST envelope rules
-  if (json === undefined && parseBoundedWireJson(res.bodyText ?? '').kind === 'json_oversized')
-    return { outcome: 'error', errorCause: 'oversized', hasSubstantiveData: false }
+  const ceiling = hostCeilingDecode(res)
+  if (ceiling) return ceiling
   const envelope = decodeErrorEnvelope(json, 'envelope')
   if (envelope.kind === 'prose_only' && req.isReadOperation)
     return { outcome: 'error', hasSubstantiveData: false }

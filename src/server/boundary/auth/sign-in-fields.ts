@@ -43,7 +43,11 @@ export async function firstReached(
       await page.locator(w.selector).first().waitFor({ state: w.state, timeout: timeoutMs })
       return w
     }),
-  ).catch(() => null)
+  ).catch((err: unknown) => {
+    // `Promise.any` rejects with an `AggregateError` only when every wait failed: none was reached.
+    if (err instanceof AggregateError) return null
+    throw err
+  })
 }
 
 /**

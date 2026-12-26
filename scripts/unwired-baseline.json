@@ -49,19 +49,8 @@
   ],
   "baselinedExports": [
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/contracts/contract.ts::ContractViolationError",
-    "src/server/core/contracts/contract.ts::defineContract",
-    "src/server/core/contracts/contract.ts::describeViolation",
-    "src/server/core/contracts/contract.ts::parseViolation",
-    "src/server/core/contracts/contract.ts::violationOf",
-    "src/server/core/contracts/ledger.ts::ContractLedger",
-    "src/server/core/contracts/redact.ts::maskedFact",
-    "src/server/core/contracts/redact.ts::renderFacts",
-    "src/server/core/contracts/redact.ts::sanitizeFacts",
-    "src/server/core/contracts/redact.ts::tokenFact",
     "src/server/core/contracts/scope.ts::bindContractSnapshot",
     "src/server/core/contracts/scope.ts::createContractScope",
-    "src/server/core/contracts/scope.ts::currentContractScope",
     "src/server/core/contracts/scope.ts::invariant",
     "src/server/core/contracts/scope.ts::post",
     "src/server/core/contracts/scope.ts::pre",
@@ -69,7 +58,6 @@
     "src/server/core/contracts/scope.ts::unreachable",
     "src/server/core/contracts/scope.ts::withContractScope",
     "src/server/core/contracts/scope.ts::withoutContractScope",
-    "src/server/core/contracts/trip-line.ts::formatTripLine",
     "src/server/core/contracts/trip-line.ts::parseRunTag",
     "src/server/core/contracts/trip-line.ts::parseTripNonce",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
@@ -80,6 +68,11 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
+    "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts::adaptParserCacheDiff",
+    "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/kernel/support/session-custody.ts::ablationCustodyOf",
@@ -104,66 +97,6 @@
       "expires": "2027-01-08"
     },
     {
-      "key": "src/server/core/contracts/contract.ts::ContractViolationError",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/contract.ts::defineContract",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/contract.ts::describeViolation",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/contract.ts::parseViolation",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/contract.ts::violationOf",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/ledger.ts::ContractLedger",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/redact.ts::maskedFact",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/redact.ts::renderFacts",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/redact.ts::sanitizeFacts",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/redact.ts::tokenFact",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/core/contracts/scope.ts::bindContractSnapshot",
       "owner": "runtime-contracts-w1a",
       "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
@@ -171,12 +104,6 @@
     },
     {
       "key": "src/server/core/contracts/scope.ts::createContractScope",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/scope.ts::currentContractScope",
       "owner": "runtime-contracts-w1a",
       "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
       "expires": "2027-01-31"
@@ -219,12 +146,6 @@
     },
     {
       "key": "src/server/core/contracts/scope.ts::withoutContractScope",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/trip-line.ts::formatTripLine",
       "owner": "runtime-contracts-w1a",
       "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
       "expires": "2027-01-31"
@@ -288,6 +209,36 @@
       "owner": "djbl-s4-delete-audit-syntax",
       "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts::adaptParserCacheDiff",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",

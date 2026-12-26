@@ -19,12 +19,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import {
-  attachForkResourceLimits,
-  attachPrimaryData,
-  buildAttachForkRunArgs,
-  liveDirOf,
-} from './lab-attach-fork-launch.ts'
+import { attachPrimaryData, buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
@@ -32,6 +27,7 @@ import {
   ATTACH_SQLITE_FORK_MOUNT,
   attachDbPlacement,
   attachSqliteForkFile,
+  attachSqliteS0File,
   removeAttachSqliteFork,
   stageAttachSqliteFork,
 } from './lab-attach-sqlite-stage.ts'
@@ -51,6 +47,7 @@ import { AttachRunIngress } from './lab-fork-ingress-proxy.ts'
 import { discoverLabForkLiveDbs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
+import { mirrorContainerQuotas } from './lab-runner-boot.ts'
 import {
   ambiguousDbFinding,
   canonicalOrigin,
@@ -159,7 +156,6 @@ export class AttachLabForks {
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
-    const { memoryLimit } = attachForkResourceLimits(deps.env)
     this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
       {
         label: 'lab attach fork',
@@ -172,7 +168,8 @@ export class AttachLabForks {
           return origin === undefined ? undefined : { id: origin }
         },
         targetOf: (runId, facts) => this.#target(runId, facts),
-        memoryLimitOf: () => memoryLimit,
+        memoryLimitOf: ({ template }) =>
+          mirrorContainerQuotas(template.quotas, deps.env).memoryLimit,
         ingress: (runId, _key, signal) => ingress.open(runId, signal),
         drop: runId => ingress.drop(runId),
       },
@@ -349,11 +346,12 @@ export class AttachLabForks {
         },
       })
       if (rewrite.kind === 'refused') return rewrite
-      if (rewrite.kind === 'cloned_server') return UNREWRITABLE
+      if (rewrite.kind === 'cloned_server' || rewrite.kind === 'exact_volume_clone')
+        return UNREWRITABLE
       // The staged file at the exact live path, or its dir at `/kovo-sqlite-fork` with the env rewritten to it.
       const exact = rewrite.kind === 'exact_file_mount' ? rewrite.targetFile : null
       const staging: ForkDbStaging = {
-        kind: 'host_staged',
+        ...{ kind: 'host_staged', rewrite },
         stage: async (container, signal) => {
           const { exec } = this.#deps
           const primaryId = primaryContainer.id
@@ -365,11 +363,15 @@ export class AttachLabForks {
                 ? { kind: 'dir', hostDir }
                 : { kind: 'file', hostFile, targetFile: exact },
             connection: { engine: 'sqlite', container, file: exact ?? stagedFile },
+            store: {
+              ...{ kind: 'host_staged', hostFile, s0File: attachSqliteS0File(hostDir) },
+              journals: exact === null ? 'beside_file' : 'container_rootfs',
+            },
           }
         },
         remove: () => removeAttachSqliteFork(hostDir),
       }
-      return { kind: 'launch', rewrite, staging }
+      return { kind: 'launch', staging }
     }
     const data =
       primaryData.kind === 'volume'
@@ -377,12 +379,12 @@ export class AttachLabForks {
         : primaryData
     const rewrite = rewriteForkDbEnv({ ...base, pairs, primaryData: data })
     switch (rewrite.kind) {
-      case 'rewritten':
       case 'exact_volume_clone':
-        return { kind: 'launch', rewrite, staging: { kind: 'in_place' } }
+        return { kind: 'launch', staging: { kind: 'in_place', rewrite } }
       case 'refused':
         return rewrite
-      // The pool never forks a server, and an unstaged file has nothing to mount: refuse both all the same.
+      // The pool never forks a server, and an unstaged file has nothing to mount: refuse them all the same.
+      case 'rewritten':
       case 'cloned_server':
       case 'exact_file_mount':
         return UNREWRITABLE

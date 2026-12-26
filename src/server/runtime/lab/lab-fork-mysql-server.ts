@@ -59,7 +59,7 @@ import type {
   MysqlLiveConnection,
   Run,
 } from './lab-fork-mysql-auth.ts'
-import type { ForkStatementSource } from './lab-fork-statement-journal.ts'
+import type { WarmPodJournalPolicy } from './lab-fork-warm-pod.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type { MysqlLiveConnection } from './lab-fork-mysql-auth.ts'
@@ -504,14 +504,11 @@ async function replayMysqlS0(input: {
 function mysqlJournalOf(
   { login, clientBin }: Pick<MysqlEngineFacts, 'login' | 'clientBin'>,
   container: string,
-): ForkStatementSource {
+): WarmPodJournalPolicy {
   // `ForkStatementSource.client` runs after the container name, so the password rides the in-container environment.
   const env = passwordEnv(login.auth, 'MYSQL_PWD').filter(arg => arg !== '--env')
-  return {
-    engine: login.engine,
-    container,
-    client: [...(env.length > 0 ? ['env', ...env] : []), clientBin, `--user=${login.user}`],
-  }
+  const client = [...(env.length > 0 ? ['env', ...env] : []), clientBin, `--user=${login.user}`]
+  return { kind: 'journal_attested', journal: { engine: login.engine, container, client } }
 }
 
 /**
@@ -618,7 +615,7 @@ function mysqlFamilyAdapter(
       ...['exec', container, spec.adminBin, 'ping', '--protocol=TCP'],
       ...['-h127.0.0.1', `-P${spec.port}`],
     ],
-    warmReset: { kind: 's0_replay', replay: replayMysqlS0, journalOf: mysqlJournalOf },
+    warmReset: { replay: replayMysqlS0, journalOf: mysqlJournalOf },
   }
 }
 

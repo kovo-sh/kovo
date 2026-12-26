@@ -124,7 +124,7 @@ describe('normalizeRequestCarrier: Object.prototype-named query keys round-trip'
     const c = carrier('/files?__proto__=a.txt')
     assert.deepEqual(Object.keys(c.wireParams), ['__proto__'])
     assert.equal(Object.hasOwn(c.params, '__proto__'), true)
-    assert.equal(c.wireParams['__proto__'], 'a.txt')
+    assert.deepEqual(c.wireParams['__proto__'], ['a.txt'])
   })
   test('a __proto__ traversal differential is seen (clean twin: same value is none)', () => {
     const ctl = carrier('/files?__proto__=a.txt')

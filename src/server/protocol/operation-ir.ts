@@ -330,7 +330,10 @@ function mergeReadings(
   const besideError = dataState === 'none' ? 'none' : 'partial_beside_error'
   if (wireDecides || wire.outcome === 'denied')
     return { ...wire, hasSubstantiveData, dataState: besideError }
-  const facts = worstFacts(readings)
+  // A repeated-key body was parsed, so no reading is past a host ceiling; one that is would leave the reply unread.
+  const unread = readings.find(r => r.outcome === 'host_ceiling')
+  if (unread) return { ...unread, hasSubstantiveData, dataState: besideError }
+  const facts = worstFacts(readings.filter(r => r.outcome !== 'host_ceiling'))
   const agree = readings.every(r => r.outcome === facts.outcome)
   if (!agree && readings.at(-1)?.outcome === 'ok')
     return { transport, outcome: 'ok', hasSubstantiveData, dataState: besideError }

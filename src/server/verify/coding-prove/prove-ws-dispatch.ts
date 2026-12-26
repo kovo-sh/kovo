@@ -161,7 +161,7 @@ async function wsHopDialOf(
   origin: string,
   source: HopDialSource,
 ): Promise<HopDial> {
-  const dial = await hopDialOf(core, state, origin, source, WS_METHOD)
+  const dial = await hopDialOf(core, state, origin, source)
   if (dial.kind === 'fork') core.onCounter?.('coding_prove.fork.ws_hop_dialed')
   return dial
 }
