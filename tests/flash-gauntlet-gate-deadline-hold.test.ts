@@ -59,6 +59,7 @@ function reportOf(over: Partial<CellScore>): GauntletReport {
     cells: [twin],
     cases: [gc],
     wallMs: 1,
+    counters: {},
   })
 }
 const kindsOf = (r: GauntletReport) =>

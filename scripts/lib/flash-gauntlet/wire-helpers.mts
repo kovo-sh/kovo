@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
+import type { Duplex } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { assertNever } from './gate.mts'
 import type { DecoyResource } from './repo-noise.mts'
@@ -62,7 +63,18 @@ export async function serveRepoApp(
   const entrySha256 = createHash('sha256').update(readFileSync(entry)).digest('hex')
   const mod: unknown = await import(`${pathToFileURL(entry).href}?sha256=${entrySha256}`)
   if (!isAppModule(mod)) throw new Error(`flash-gauntlet: ${entry} does not export createApp()`)
-  const server: Server = createServer(mod.createApp({ principals }))
+  const app = mod.createApp({ principals })
+  const server: Server = createServer(app)
+  // `closeAllConnections` forgets a socket once it upgraded, so upgraded sockets are ended here.
+  const upgraded = new Set<Duplex>()
+  if (app.onUpgrade !== undefined) {
+    const { onUpgrade } = app
+    server.on('upgrade', (req, socket, head) => {
+      upgraded.add(socket)
+      socket.once('close', () => upgraded.delete(socket))
+      onUpgrade(req, socket, head)
+    })
+  }
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   return {
@@ -71,6 +83,7 @@ export async function serveRepoApp(
     entrySha256,
     close: () =>
       new Promise<void>(done => {
+        for (const socket of upgraded) socket.destroy()
         server.closeAllConnections()
         server.close(() => done())
       }),

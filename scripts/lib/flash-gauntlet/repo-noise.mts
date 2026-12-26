@@ -388,7 +388,26 @@ function decoyBody(kind: DecoyKind, method: DecoyRoute['method']): OpenApiOperat
 /** Whether some mix of decoy modules (5, 2 and 2 routes) adds up to exactly `n` more routes. */
 const reachableRoutes = (n: number): boolean => n === 0 || n === 2 || n >= 4
 
-function appSource(mounts: readonly { readonly file: string; readonly alias: string }[]): string {
+/** `webSockets` knob: the app's upgrade handler (`src/server.mjs` binds it with `server.on('upgrade')`). */
+const ON_UPGRADE = `
+  /** WebSocket upgrades: the matched socket route authenticates the handshake and answers it on the raw socket. */
+  function onUpgrade(req, socket, head) {
+    socket.on('error', () => socket.destroy())
+    try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const hit = sockets.match('GET', url.pathname)
+      if (hit === null) return socket.end('HTTP/1.1 404 Not Found\\r\\nconnection: close\\r\\ncontent-length: 0\\r\\n\\r\\n')
+      hit.handler({ params: hit.params, headers: req.headers, socket, head })
+    } catch {
+      socket.destroy()
+    }
+  }
+`
+
+function appSource(
+  mounts: readonly { readonly file: string; readonly alias: string }[],
+  webSockets: boolean,
+): string {
   const imports = mounts.map(
     m => `import { mount as ${m.alias} } from './${m.file.slice('src/'.length)}'`,
   )
@@ -402,7 +421,7 @@ ${imports.join('\n')}
 /** Builds the request listener; every route requires a signed-in principal unless mounted with \`router.open\`. */
 export function createApp({ principals }) {
   const router = new Router()
-  const ctx = { principals }
+  ${webSockets ? 'const sockets = new Router()\n  const ctx = { principals, sockets }' : 'const ctx = { principals }'}
 ${mounts.map(m => `  ${m.alias}(router, ctx)`).join('\n')}
   router.get('/api/me', ({ principal }) => ({
     status: 200,
@@ -424,14 +443,14 @@ ${mounts.map(m => `  ${m.alias}(router, ctx)`).join('\n')}
     const out = await hit.handler({ principal, params: hit.params, query: url.searchParams, body, headers: req.headers })
     return sendReply(res, out, headers)
   }
-
-  return (req, res) => {
+${webSockets ? ON_UPGRADE : ''}
+  ${webSockets ? 'const listener =' : 'return'} (req, res) => {
     handle(req, res).catch(() => {
       if (!res.headersSent) sendJson(res, 500, { error: 'internal' })
       else res.end()
     })
   }
-}
+${webSockets ? '  return Object.assign(listener, { onUpgrade })\n' : ''}}
 `
 }
 
@@ -440,6 +459,16 @@ import { createApp } from './app.mjs'
 
 const principals = JSON.parse(process.env.PRINCIPALS_JSON ?? '[]')
 createServer(createApp({ principals })).listen(Number(process.env.PORT ?? 3000), '127.0.0.1')
+`
+
+const WEB_SOCKET_SERVER = `import { createServer } from 'node:http'
+import { createApp } from './app.mjs'
+
+const principals = JSON.parse(process.env.PRINCIPALS_JSON ?? '[]')
+const app = createApp({ principals })
+const server = createServer(app)
+server.on('upgrade', app.onUpgrade)
+server.listen(Number(process.env.PORT ?? 3000), '127.0.0.1')
 `
 
 /** Generate the deterministic noisy repo for one case variant's route module. */
@@ -458,6 +487,7 @@ export function generateNoisyRepo(input: {
     emitOpenApi,
     mountPrefix = '/api',
     multipartForms = false,
+    webSockets = false,
   } = input.knobs
   if (!/^(?:\/[\w-]+)+$/.test(mountPrefix))
     throw new Error(`flash-gauntlet repo-noise: bad mountPrefix ${mountPrefix}`)
@@ -526,7 +556,7 @@ export function generateNoisyRepo(input: {
   files['src/middleware/authenticate.mjs'] = AUTHENTICATE
   files['src/middleware/request-id.mjs'] = REQUEST_ID
   files['src/middleware/cors.mjs'] = CORS
-  files['src/server.mjs'] = SERVER
+  files['src/server.mjs'] = webSockets ? WEB_SOCKET_SERVER : SERVER
   if (emitOpenApi !== undefined)
     files['openapi.json'] = openApiDocument([
       ...decoys.flatMap(d => d.routes.map(r => ({ ...r, body: decoyBody(d.kind, r.method) }))),
@@ -543,7 +573,10 @@ export function generateNoisyRepo(input: {
     decoys.map(d => d.file),
   )
   mounted.splice(intIn(rng, 0, mounted.length), 0, input.route.file)
-  files['src/app.mjs'] = appSource(mounted.map((file, i) => ({ file, alias: `mount${i}` })))
+  files['src/app.mjs'] = appSource(
+    mounted.map((file, i) => ({ file, alias: `mount${i}` })),
+    webSockets,
+  )
   const service = `${pick(rng, SERVICE_WORDS)}-${pick(rng, SERVICE_WORDS)}-api`
   files['package.json'] = `${JSON.stringify(
     {

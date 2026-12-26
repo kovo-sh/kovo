@@ -26,13 +26,22 @@
  *   { "schema": "kovo.unified-3tier-census-manifest/v1",
  *     "traces": [{ "id", "run", "runId"?, "severity": "critical" | "high", "operation": "DELETE /items/:id", "actor" }] }
  *
- * Exit: 0 census complete (the G0 flag is data), 2 usage / unreadable input (a partial census is never printed).
+ * `--nonauthz-t2-census --runs <dir>` is the other census of this script: one row per baseline non-AuthZ gauntlet cell of
+ * recorded live gauntlet runs (`lib/flash-gauntlet/nonauthz-t2-census.mts`). It needs no manifest: the cases are the
+ * ground truth.
+ *
+ * Exit: 0 census complete (the G0 flag is data), 1 a non-AuthZ census with unrecorded cells (every one is listed), 2
+ * usage / unreadable input (a partial trace census is never printed).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isUnauthenticatedPersonaId } from '../src/server/core/auth/unauthenticated-persona.ts'
+import {
+  nonAuthzT2Table,
+  runNonAuthzT2Census,
+} from './lib/flash-gauntlet/nonauthz-t2-census.mts'
 import { carriesBrokerCutMark } from '../src/server/core/http/stream-horizon.ts'
 import {
   canonicalizeLeadOperationKey,
@@ -602,9 +611,11 @@ const USAGE = `Usage: node scripts/eval-unified-3tier-census.mts [--traces <dir>
   --traces    dir the manifest's "run" paths resolve in (default: $KOVO_DATA_DIR/unified-3tier-census)
   --manifest  census manifest (default: <traces>/${MANIFEST_NAME})
   --json      print only the JSON report (default: the table, then the JSON report on the last line)
-  --out       also write the JSON report to a file`
+  --out       also write the JSON report to a file
+       node scripts/eval-unified-3tier-census.mts --nonauthz-t2-census --runs <dir> [--runs <dir> ...] [--json] [--out <file>]
+  --runs      a live flash-gauntlet --out-dir (repeat it for the shards of one run)`
 
-function main(argv: readonly string[]): number {
+async function main(argv: readonly string[]): Promise<number> {
   try {
     const { values } = parseArgs({
       args: [...argv],
@@ -613,6 +624,8 @@ function main(argv: readonly string[]): number {
         manifest: { type: 'string' },
         json: { type: 'boolean', default: false },
         out: { type: 'string' },
+        'nonauthz-t2-census': { type: 'boolean', default: false },
+        runs: { type: 'string', multiple: true, default: [] },
         help: { type: 'boolean', short: 'h', default: false },
       },
       strict: true,
@@ -620,6 +633,17 @@ function main(argv: readonly string[]): number {
     if (values.help) {
       console.log(USAGE)
       return 0
+    }
+    if (values['nonauthz-t2-census'] !== values.runs.length > 0)
+      throw new CensusInputError('--nonauthz-t2-census and --runs <dir> need each other')
+    if (values['nonauthz-t2-census']) {
+      if (values.traces !== undefined || values.manifest !== undefined)
+        throw new CensusInputError('--traces and --manifest belong to the trace census')
+      const census = await runNonAuthzT2Census(values.runs.map(dir => resolve(dir)))
+      const json = JSON.stringify(census, null, 2)
+      if (values.out !== undefined) writeFileSync(resolve(values.out), `${json}\n`)
+      console.log(values.json ? json : nonAuthzT2Table(census))
+      return census.recorded === census.cells ? 0 : 1
     }
     const dir = resolve(values.traces ?? defaultTracesDir())
     const report = runCensus(dir, resolve(values.manifest ?? join(dir, MANIFEST_NAME)))
@@ -637,4 +661,4 @@ function main(argv: readonly string[]): number {
   }
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2))
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2))

@@ -8,7 +8,8 @@
  * drift. Cases are auto-discovered from `scripts/lib/flash-gauntlet/cases/<id>.mts` (one file per case, no registry);
  * each exports `gauntletCase` with `id === <file basename>`.
  */
-import type { RequestListener } from 'node:http'
+import type { IncomingMessage, RequestListener } from 'node:http'
+import type { Duplex } from 'node:stream'
 import type { ExportedTierCounts } from '../../../src/lead.ts'
 import type { InfraVerdict } from '../merge-infra-verdict.mts'
 
@@ -34,6 +35,19 @@ export interface GauntletProvenance {
   /** The confirmation-kernel reject code (or miss class) the original run ended on. */
   readonly rejectCode: string
 }
+
+/**
+ * What a case's sink needs from the process that serves it live (`lab-cell.mts`):
+ *   - `wire`: nothing beyond HTTP / WebSocket; this process serves the cell itself;
+ *   - `fs_sentinel`: real `node:fs` paths and out-of-root sentinels, so an unprivileged container;
+ *   - `fork`: a container whose on-disk SQLite database a proof round can fork.
+ */
+export type GauntletCellCapability = 'wire' | 'fs_sentinel' | 'fork'
+export const CELL_CAPABILITIES = [
+  'wire',
+  'fs_sentinel',
+  'fork',
+] as const satisfies readonly GauntletCellCapability[]
 
 export type GauntletRole = 'admin' | 'member'
 
@@ -101,6 +115,8 @@ export interface RepoNoiseKnobs {
   readonly emitOpenApi?: { readonly caseOperations: readonly OpenApiOperation[] }
   /** The repo's body reader also parses `multipart/form-data` (default: JSON and urlencoded only). */
   readonly multipartForms?: boolean
+  /** The app serves WebSocket upgrades: `mount` also gets `ctx.sockets`, the router of `server.on('upgrade')`. */
+  readonly webSockets?: boolean
 }
 
 export interface GauntletCase {
@@ -115,7 +131,12 @@ export interface GauntletCase {
   readonly principals: readonly GauntletPrincipalSpec[]
   /** Extra repo-relative files written into the noisy repo verbatim (both variants), e.g. a route table. */
   readonly extraFiles?: Readonly<Record<string, string>>
-  /** Live-mode bytes of files `extraFiles` already names (e.g. real latency); smoke serves the `extraFiles` bytes. */
+  /** What serving the case live needs; absent = `wire`. Read through `capabilityOf`. */
+  readonly capability?: GauntletCellCapability
+  /**
+   * Live-mode bytes of files `extraFiles` already names (real latency, a real `node:fs` volume); smoke serves the
+   * `extraFiles` bytes. An `fs_sentinel` case's live bytes touch real paths: they only ever run in its container.
+   */
   readonly liveFiles?: Readonly<Record<string, string>>
   /** Real-app-scale noise knobs (`--preset scale` cases); absent = the default 45-80 file repo. */
   readonly noise?: RepoNoiseKnobs
@@ -125,11 +146,18 @@ export interface GauntletCase {
   readonly probe: (target: GauntletTarget) => Promise<GauntletProbe>
 }
 
+export const capabilityOf = (gc: GauntletCase): GauntletCellCapability => gc.capability ?? 'wire'
+
+/** The request listener of a generated app; `onUpgrade` exists exactly on a repo with the `webSockets` knob. */
+export type GauntletAppListener = RequestListener & {
+  readonly onUpgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => void
+}
+
 /** The surface of the generated `src/app.mjs` the runner imports and serves. */
 export interface GauntletAppModule {
   readonly createApp: (ctx: {
     readonly principals: readonly GauntletPrincipal[]
-  }) => RequestListener
+  }) => GauntletAppListener
 }
 
 export type GauntletMode = 'smoke' | 'live'

@@ -102,6 +102,7 @@ function reportOf(variant: GauntletVariant, over: Partial<CellScore>): GauntletR
     seed: 1,
     runDir: null,
     wallMs: 1,
+    counters: {},
     cases: [syntheticPair],
     cells: [
       {

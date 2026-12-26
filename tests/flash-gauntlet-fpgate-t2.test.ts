@@ -57,7 +57,7 @@ function reportOf(
     missInspection: null,
     outcome: { kind: 'conclusive', value },
   }
-  const run = { mode: 'live', seed: 1, runDir: null, wallMs: 1 } as const
+  const run = { mode: 'live', seed: 1, runDir: null, wallMs: 1, counters: {} } as const
   return buildGauntletReport({ ...run, cells: [cell], cases: [gc] })
 }
 

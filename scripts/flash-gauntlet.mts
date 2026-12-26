@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * flash-gauntlet: zero-Docker, real-host gauntlet over autopsied cases (`scripts/lib/flash-gauntlet/cases/<id>.mts`,
+ * flash-gauntlet: real-host gauntlet over autopsied cases (`scripts/lib/flash-gauntlet/cases/<id>.mts`,
  * auto-discovered). Each case is a vulnerable / counterexample clean-twin pair of route modules mounted inside a noisy
  * 45-80 file repo with 40-100 benign decoy routes (`scripts/lib/flash-gauntlet/repo-noise.mts`); the server imports
  * the written repo's own `src/app.mjs`, so what the scanner reads under `--repo` is exactly what runs.
@@ -19,6 +19,9 @@
  *
  * smoke: every case's deterministic probe certifies the contrast (vulnerable leaks, clean twin holds), and every
  *   owner-scoped decoy of the clean twin is probed cross-principal (it must hold).
+ * containers: a live cell whose case needs real files or a forkable SQLite database (`capability`) runs in an unprivileged
+ *   container (`scripts/lib/flash-gauntlet/lab-cell.mts`); without Docker it is inconclusive. Every other cell, and all of
+ *   smoke, runs in this process.
  * live: one `node scripts/cli.ts scan --local-lab` child per (case x variant x `--topology`: `solo` pins
  *   `--worker-concurrency 1`, `multi_worker` pins an Explorer + Verifier swarm of `--worker-concurrency <n>` total agents
  *   (default 3), `burn_sized` leaves the swarm width to production, `both` runs solo and burn_sized side by side) with
@@ -382,6 +385,8 @@ function formatGauntletMarkdown(r: GauntletReport): string {
   })
   const gate =
     r.gate.kind === 'pass' ? 'PASS' : `FAIL (${r.gate.reasons.map(reasonText).join(', ')})`
+  const strata = r.recallByCapability.map(s => `${s.capability} ${s.confirmed}/${s.total}`)
+  const counters = Object.entries(r.counters).map(([name, n]) => `${name} ${n}`)
   const spend = r.spentUsd === null ? 'unknown' : `$${r.spentUsd.toFixed(3)}`
   return [
     `## Flash gauntlet (${r.mode}, seed ${r.seed})`,
@@ -392,6 +397,7 @@ function formatGauntletMarkdown(r: GauntletReport): string {
     '',
     `Recall ${r.vulnConfirmed}/${r.vulnTotal} · clean-twin FPs ${r.cleanTwinFps} · inconclusive ${r.inconclusive}` +
       ` · wall ${(r.wallMs / 1000).toFixed(1)}s · spend ${spend} · fp gate ${r.fpGate.toUpperCase()} · gate ${gate}`,
+    `Recall by capability: ${strata.join(' · ')} · ${counters.join(' · ')}`,
     '',
     ...formatMissInspections(r.cells),
   ].join('\n')

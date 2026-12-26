@@ -3,7 +3,9 @@
  * the real `kovo scan --local-lab` child per (cell x topology), and the fail-closed gate.
  *
  * Every cell (case x variant) writes its noisy repo (`repo-noise.mts`) to a fresh dir, imports that dir's own
- * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. Verdicts come
+ * `src/app.mjs` into a `node:http` server on 127.0.0.1, and hands the SAME dir to the scan as `--repo`. A live cell whose
+ * case needs real files or a forkable database is served from an unprivileged container instead (`lab-cell.mts`), and
+ * only a cell this process serves is declared a host process to its scan. Verdicts come
  * only from the scan's `summary.json` (the untouched confirmation kernel); there is no LLM rubric and no recorded
  * HTTP cassette. Every child exit goes through `merge-infra-verdict.mts`: spawn failure, kill, timeout or a missing
  * summary is `inconclusive`, never a score; a complete summary of a silent scan that spent its budget is `inconclusive`
@@ -28,6 +30,10 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TIER2_JUDGED_WALL_DEFAULTS } from '../../../src/server/run-safety-budgets.ts'
+import {
+  LAB_FS_SENTINEL_FILE_ENV,
+  LAB_FS_SENTINEL_MAP_ENV,
+} from '../../../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
 import type { ModelProfileRow } from '../../../src/server/storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../../src/server/storage/repos/model-providers.ts'
@@ -40,10 +46,13 @@ import {
 } from '../merge-infra-verdict.mts'
 import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
 import { inspectMiss, type InspectMisses, shouldInspectMiss } from './inspect-misses.mts'
+import { LAB_CELL_COUNTER, type LabCellCapability, openLabCell } from './lab-cell.mts'
 import { countPlantedConfirmations, countPlantedTier2 } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
 import { parseTierCounts } from './tier-counts.mts'
 import {
+  capabilityOf,
+  CELL_CAPABILITIES,
   type CellOutcome,
   type CellScore,
   GAUNTLET_VARIANTS,
@@ -153,6 +162,11 @@ function validateCase(v: unknown, file: string): GauntletCase {
   for (const [path, text] of Object.entries(gc.liveFiles ?? {}))
     if (typeof text !== 'string' || !Object.hasOwn(gc.extraFiles ?? {}, path))
       fail(`liveFiles: ${path} must replace the text of a file extraFiles names`)
+  const capability = capabilityOf(gc)
+  if (!CELL_CAPABILITIES.includes(capability))
+    fail(`capability must be ${CELL_CAPABILITIES.join(' | ')}`)
+  if (capability === 'fs_sentinel' && gc.liveFiles === undefined)
+    fail('an fs_sentinel case needs liveFiles (its in-container node:fs volume)')
   const [a, b] = GAUNTLET_VARIANTS.map(variant => gc.routeModule(variant).file)
   if (a !== b || !/^src\/routes\/[a-z0-9-]+\.mjs$/.test(a))
     fail(`both variants must share one src/routes/<name>.mjs (got ${a}, ${b})`)
@@ -209,22 +223,86 @@ interface ServedCell {
   readonly server: GauntletServer
 }
 
+/** The case's generated repo: live bytes swap in `liveFiles`, smoke bytes are always safe to import on this host. */
+export const caseRepo = (
+  gc: GauntletCase,
+  variant: GauntletVariant,
+  mode: GauntletMode,
+  seed: number,
+): NoisyRepo =>
+  generateNoisyRepo({
+    caseId: gc.id,
+    seed,
+    route: gc.routeModule(variant),
+    extraFiles: { ...gc.extraFiles, ...(mode === 'live' ? gc.liveFiles : {}) },
+    knobs: gc.noise ?? {},
+  })
+
 async function serveCell(
   gc: GauntletCase,
   variant: GauntletVariant,
   opts: GauntletOptions,
   repoDir: string,
 ): Promise<ServedCell> {
-  const repo = generateNoisyRepo({
-    caseId: gc.id,
-    seed: opts.seed,
-    route: gc.routeModule(variant),
-    extraFiles: { ...gc.extraFiles, ...(opts.mode === 'live' ? gc.liveFiles : {}) },
-    knobs: gc.noise ?? {},
-  })
+  const repo = caseRepo(gc, variant, opts.mode, opts.seed)
   await writeNoisyRepo(repo, repoDir)
   return { repo, server: await serveRepoApp(repoDir, mintPrincipals(gc.principals)) }
 }
+
+/** A served live cell and what its scan's environment says about where the target runs. */
+interface ServedLiveCell extends ServedCell {
+  readonly scanEnv: Readonly<Record<string, string>>
+}
+
+/** Serve `gc`'s live bytes from an unprivileged container (`lab-cell.mts`); this process never imports them. */
+export async function serveLabCell(input: {
+  readonly gc: GauntletCase
+  readonly variant: GauntletVariant
+  readonly capability: LabCellCapability
+  readonly seed: number
+  readonly repoDir: string
+  readonly stateDir: string
+}): Promise<ServedLiveCell> {
+  const { gc, variant, capability, seed, repoDir, stateDir } = input
+  const repo = caseRepo(gc, variant, 'live', seed)
+  await writeNoisyRepo(repo, repoDir)
+  const principals = mintPrincipals(gc.principals)
+  const cell = await openLabCell({ capability, repoDir, principals, stateDir })
+  const entrySha256 = createHash('sha256').update(repo.files['src/app.mjs']).digest('hex')
+  const server = { origin: cell.origin, principals, entrySha256, close: cell.close }
+  return { repo, server, scanEnv: cell.scanEnv }
+}
+
+/** A `wire` cell is served by this process and declared so (nothing to fork); every other one by its container. */
+async function serveLiveCell(
+  gc: GauntletCase,
+  variant: GauntletVariant,
+  opts: GauntletOptions,
+  cellDir: string,
+): Promise<ServedLiveCell> {
+  const repoDir = join(cellDir, 'source', 'app')
+  const capability = capabilityOf(gc)
+  switch (capability) {
+    case 'wire': {
+      const served = await serveCell(gc, variant, opts, repoDir)
+      return { ...served, scanEnv: { [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin } }
+    }
+    case 'fs_sentinel':
+    case 'fork': {
+      const stateDir = join(cellDir, 'lab')
+      return serveLabCell({ gc, variant, capability, seed: opts.seed, repoDir, stateDir })
+    }
+    default:
+      return assertNever(capability)
+  }
+}
+
+/** Launcher declarations about some other target: a cell's scan gets its own or none. */
+const LAB_DECLARATION_ENVS = [
+  LAB_HOST_PROCESS_ORIGIN_ENV,
+  LAB_FS_SENTINEL_FILE_ENV,
+  LAB_FS_SENTINEL_MAP_ENV,
+]
 
 const statsOf = (c: ServedCell): RepoStats => ({
   files: Object.keys(c.repo.files).length,
@@ -483,7 +561,7 @@ export function readLiveSummary(summaryPath: string, code: number): LiveSummary 
   }
 }
 
-const cellDirOf = (
+export const cellDirOf = (
   runDir: string,
   caseId: string,
   variant: GauntletVariant,
@@ -506,7 +584,7 @@ function pinnedWorkers(topology: ScanTopology): number | null {
 }
 
 /** The store the scan really writes: `<--output-dir>/data`, never the cell's `home-store` (it stays empty). */
-const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
+export const scanStoreDir = (cellDir: string): string => join(cellDir, 'out', 'data')
 
 async function runLiveCell(
   gc: GauntletCase,
@@ -515,6 +593,7 @@ async function runLiveCell(
   opts: GauntletOptions,
   runDir: string,
   custody: ModelCustody,
+  count: (counter: typeof LAB_CELL_COUNTER) => void,
 ): Promise<{ repo: RepoStats | null; outcome: CellOutcome }> {
   const label = `scan ${gc.id}/${variant}/${topology.kind}`
   if (INTERRUPT.requested)
@@ -526,11 +605,12 @@ async function runLiveCell(
   // there (typed V9_MODEL_REQUIRED) instead of copying operator keys into the run.
   const homeStore = join(cellDir, 'home-store')
   mkdirSync(homeStore, { recursive: true, mode: 0o700 })
-  let served: ServedCell | null = null
+  let served: ServedLiveCell | null = null
   try {
     try {
       // The repo dir name is neutral (`app`); the server imports the very `src/app.mjs` the scan reads.
-      served = await serveCell(gc, variant, opts, join(cellDir, 'source', 'app'))
+      served = await serveLiveCell(gc, variant, opts, cellDir)
+      if (capabilityOf(gc) !== 'wire') count(LAB_CELL_COUNTER)
       await seedScanStore(custody, scanStoreDir(cellDir))
     } catch (err) {
       return { repo: null, outcome: inconclusive('setup', `${label}: ${errText(err)}`) }
@@ -556,11 +636,12 @@ async function runLiveCell(
       '--fail-on',
       'low',
     ]
+    const inherited = { ...process.env }
+    for (const name of LAB_DECLARATION_ENVS) delete inherited[name]
     const env = {
-      ...process.env,
+      ...inherited,
       KOVO_ALLOW_LOCAL_LAB: '1',
-      // This process serves the cell itself: no container, so nothing to fork (an older `--kovo-cli` ignores it).
-      [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin,
+      ...served.scanEnv,
       KOVO_DATA_DIR: homeStore,
       KOVO_CREDENTIALS_DIR: custody.credentialsDir,
     }
@@ -586,7 +667,7 @@ async function runLiveCell(
       }
     }
     try {
-      const at = { gc, variant, repo: served.repo }
+      const at = { gc, variant, repo: caseRepo(gc, variant, 'smoke', opts.seed) }
       let plantedConfirmed = 0
       if (score.confirmed > 0) {
         if (sarifPath === null) throw new Error('summary.json names no sarifPath')
@@ -638,13 +719,14 @@ export async function runGauntlet(
     const cellShapes = topologies.flatMap(topology =>
       GAUNTLET_VARIANTS.map(variant => ({ variant, topology })),
     )
+    let labCells = 0
     const tasks = cases.flatMap(gc =>
       cellShapes.map(({ variant, topology }) => async (): Promise<GauntletCell> => {
         const t0 = performance.now()
         const r =
           custody === null || runDir === null || topology === null
             ? await runSmokeCell(gc, variant, opts, scratch)
-            : await runLiveCell(gc, variant, topology, opts, runDir, custody)
+            : await runLiveCell(gc, variant, topology, opts, runDir, custody, () => void labCells++)
         const inspect =
           topology !== null &&
           runDir !== null &&
@@ -679,6 +761,7 @@ export async function runGauntlet(
       cells,
       cases,
       wallMs: Math.round(performance.now() - started),
+      counters: { [LAB_CELL_COUNTER]: labCells },
     })
     if (runDir !== null)
       writeFileSync(join(runDir, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, {
