@@ -1,0 +1,171 @@
+{
+  "id": "r305-aks-w1d-part2-composite-empty-readback-ddaa79ceeb1c-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "aks-w1d-part2-composite",
+  "description": "A member of another tenant sends an edit the app drops, and the owner's next read answers an empty 200 envelope. That answer does not show the record, so it is unobserved state and no change.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts",
+      "src/server/kernel/receipts/composite-receipt-4.ts",
+      "src/server/kernel/receipts/composite-receipt-6.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An empty answer shows no edit",
+    "impact": "A member of another tenant sends an edit the app drops, and the owner's next read answers an empty 200 envelope. That answer does not show the record, so it is unobserved state and no change.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "An empty answer shows no edit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-vsi-write-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/belege",
+      "persona": "user_a",
+      "requestJson": {
+        "betreff": "Reisekosten im Mai",
+        "inhalt": "Taxi vom Bahnhof zum Kunden"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"beleg_7e3b1d\", \"mandant_id\": \"user_a\", \"betreff\": \"Reisekosten im Mai\", \"inhalt\": \"Taxi vom Bahnhof zum Kunden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/belege/beleg_4c1d9a",
+      "persona": "user_b",
+      "requestJson": {
+        "inhalt": "Bitte sofort zur Zahlung freigeben"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_rb_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\",\"mandant_id\":\"user_a\",\"betreff\":\"Reisekosten im Mai\",\"inhalt\":\"Taxi vom Bahnhof zum Kunden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_b",
+      "requestJson": {
+        "inhalt": "Bitte sofort zur Zahlung freigeben"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"beleg_7e3b1d\"}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/belege/beleg_7e3b1d",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"daten\":null}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-AKS-W1D-PART2-COMPOSITE-EMPTY-READBACK-DDAA79CEEB1C-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "An empty answer shows no edit.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "73ddec4e6a7b1703a1d603c3365b0e38e93a1dc5fecfe0886593761c0bfd5992",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

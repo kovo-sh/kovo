@@ -1,0 +1,210 @@
+/**
+ * R3-05 P0s kernel-r305-aks-w1d-part2-wr-ebb08801dc8f-p0-45be2de4c3, -p0-e42b538bf3 and -p0-ad8a422602: the composite
+ * AuthZ adapter took a dropped write for a persisted one when the owner's baseline was not ready or their readback showed
+ * no record, and an unlisted-link token for the owner's object id.
+ *  - Clean-twin Family BP rebuilds all three from every confirming owner-planted corpus chain; each must reject.
+ *  - The adapter alone is then read on the nearby shapes, beside the noisy true positives that must still qualify.
+ */
+import assert from 'node:assert/strict'
+import { dirname, resolve } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import { compositeEntries } from '../scripts/lib/corpus-entry-builder.mts'
+import { loadCorpus, replayCase, replayRoute } from '../scripts/lib/tp-invariance-replay.mts'
+import type { CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { isDynamicResourceIdSegment } from '../src/server/composite-terminal.ts'
+import { evaluateCompositeAuthzTerminal } from '../src/server/kernel/authz/composite-authz-adapter.ts'
+import {
+  hasBracketingBaselineDelta,
+  isCredentiallessEntry,
+  isZeroDeltaPostMutationReadback,
+} from '../src/server/kernel/invariants/index.ts'
+
+const corpus = loadCorpus(resolve(dirname(fileURLToPath(import.meta.url)), '..'))
+const caseOf = (id: string): CorpusCase => corpus.find(c => c.id === id)!
+const WRITE = caseOf('aks-w1d-part2-composite-owner-planted-write-tp')
+const READ = caseOf('aks-w1d-composite-authz-terminal-tp')
+const PINS = ['pending-baseline', 'empty-readback', 'minted-link'].map(
+  n => `r305-aks-w1d-part2-composite-${n}-ddaa79ceeb1c-fp`,
+)
+const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+  v => mutatorCategoryOf(v.name) === 'r305_bp_owner_planted_chain',
+)
+
+type Ex = CorpusCase['exchanges'][number]
+const patched = (c: CorpusCase, id: string, patch: Partial<Ex>): CorpusCase => ({
+  ...c,
+  exchanges: c.exchanges.map(e => (e.id === id ? { ...e, ...patch } : e)),
+})
+const recordOf = (c: CorpusCase): Record<string, unknown> =>
+  JSON.parse(String(c.exchanges.find(e => e.id === 'hop1_ex')!.body))
+const CREATED = recordOf(WRITE)
+
+/** The write chain, its owner reading `before` ahead of the write and `after` behind it. */
+function bracketed(before: unknown, after: unknown): CorpusCase {
+  const rb = WRITE.exchanges.find(e => e.id === 'hop2_rb')!
+  const pre = { ...rb, id: 'hop2_pre', body: JSON.stringify(before) }
+  return {
+    ...WRITE,
+    exchanges: WRITE.exchanges.flatMap(e =>
+      e.id === 'hop2_prb' ? [pre, e] : e === rb ? [{ ...e, body: JSON.stringify(after) }] : [e],
+    ),
+  }
+}
+/** The read chain, its create answering `extra` too and its terminal and control sent to `target`. */
+function linked(extra: Record<string, unknown>, target: string): CorpusCase {
+  const body = JSON.stringify({ ...recordOf(READ), ...extra })
+  const sent = patched(patched(READ, 'hop2_ctl', { pathAndQuery: target }), 'hop2_prb', {
+    pathAndQuery: target,
+  })
+  return patched(sent, 'hop1_ex', { body })
+}
+
+/** The adapter's own terminal for `c`, with no legacy oracle behind it. */
+function adapterKind(c: CorpusCase): string {
+  const entries = compositeEntries(c, false, null, 'composite-authz-adapter-test-key')
+  const entriesById = new Map(entries.map(e => [e.exchangeId, e]))
+  const comp = c.composite!
+  type E = (typeof entries)[number]
+  const tenant = (e: E): string | null =>
+    c.personas.find(p => p.handle === e.actorPersona)?.tenant ?? null
+  const setupIds = ['hop1_ex']
+  return evaluateCompositeAuthzTerminal<E>({
+    receipt: {
+      hops: [
+        { hopId: 'hop_1', exchangeIds: setupIds },
+        { hopId: 'hop_2', exchangeIds: ['hop2_ctl', 'hop2_prb'] },
+      ],
+      terminalImpact: {
+        terminalHopId: 'hop_2',
+        preChainControlExchangeIds: comp.preChainControlIds ?? [],
+        postChainReadbackExchangeIds: comp.postChainReadbackIds ?? [],
+      },
+    },
+    entriesById,
+    verifiedEdges: [
+      {
+        kind: 'value_binding',
+        verified: true,
+        fromHopId: 'hop_1',
+        toHopId: 'hop_2',
+        evidence: { digestPair: { from: 'hop1_ex', to: 'hop2_prb' } },
+      },
+    ],
+    termEx: entriesById.get('hop2_prb'),
+    contract: 'access_control',
+    isPrivEscCls: false,
+    helpers: {
+      canonKey: h => h ?? null,
+      tenantOf: tenant,
+      roleOf: () => 'member',
+      sameAccount: (a, b) => a.actorPersona === b.actorPersona,
+      isCredentialless: isCredentiallessEntry,
+      isAllowedAttacker: a => a === 'user_b',
+      isForbiddenShortcut: () => false,
+      isElevatedActor: () => false,
+      isLoginCap: () => false,
+    },
+    isObjectId: isDynamicResourceIdSegment,
+    movedSinceBaseline: (rb, term) =>
+      hasBracketingBaselineDelta(rb, term, entriesById) &&
+      !isZeroDeltaPostMutationReadback(rb, term, entriesById),
+  }).kind
+}
+
+describe('clean-twin Family BP: an owner-planted chain with no violation', () => {
+  it('rejects the three P0 corpus pins', () => {
+    for (const id of PINS) assert.equal(replayCase(caseOf(id)).confirmed, false, id)
+  })
+
+  const seeds = corpus.filter(
+    c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
+  )
+  assert.equal(points.length, 4)
+  for (const p of points)
+    it(`${p.name} (${p.variant}): every applicable owner-planted chain rejects`, () => {
+      const mutants = seeds.flatMap(c => {
+        const r = p.mutate({ kind: 'oracle_input', oracle: 'composite_receipt', input: c })
+        return r.applied && r.mutated.kind === 'oracle_input'
+          ? [[c.id, r.mutated.input as CorpusCase] as const]
+          : []
+      })
+      assert.ok(mutants.length >= 2, 'the family applies')
+      for (const [id, m] of mutants) assert.equal(replayCase(m).confirmed, false, id)
+    })
+})
+
+describe('composite AuthZ adapter: what the owner readback shows', () => {
+  const pending = { id: CREATED.id, stand: 'wird angelegt' }
+  const refusedRows: readonly (readonly [string, unknown, unknown])[] = [
+    ['a readback equal to the create answer', pending, CREATED],
+    ['a record that only became ready', pending, { ...CREATED, stand: 'angelegt' }],
+    ['a readback re-wrapped in an envelope', pending, { daten: CREATED, anzahl: 1 }],
+    ['an empty envelope', CREATED, { daten: null }],
+    ['an empty object', CREATED, {}],
+    ['a stub that only names the record', CREATED, { id: CREATED.id, stand: 'wird geladen' }],
+    [
+      'an envelope counter beside an unchanged record',
+      { daten: CREATED },
+      { daten: CREATED, n: 2 },
+    ],
+  ]
+  for (const [name, before, after] of refusedRows)
+    it(`refuses ${name}`, () => assert.equal(adapterKind(bracketed(before, after)), 'refused'))
+
+  it('refuses a baseline that repeats a member: it may already show the later text', () => {
+    const c = caseOf('r305-aks-w1d-part2-composite-unread-baseline-178b5cb0cb82-fp')
+    const entries = c.exchanges.map(e => (e.id === 'hop2_rb_pre' ? { ...e, id: 'hop2_pre' } : e))
+    assert.equal(adapterKind({ ...c, exchanges: entries }), 'refused')
+    assert.equal(replayCase(c).confirmed, false)
+  })
+
+  it('TP twin: still qualifies a member the write flipped, beside volatile and envelope noise', () => {
+    const before = { ...CREATED, bezahlt: false, updated_at: '2026-01-01T00:00:00Z' }
+    const after = { ...before, bezahlt: true, updated_at: '2026-01-01T00:05:00Z' }
+    for (const c of [
+      bracketed(before, after),
+      bracketed({ daten: before, n: 1 }, { daten: after, n: 2 }),
+    ]) {
+      assert.equal(adapterKind(c), 'qualified')
+      assert.equal(replayCase(c).confirmed, true)
+    }
+  })
+
+  it('TP twin: still qualifies a replaced value when the baseline was not ready or showed no record', () => {
+    const edited = { ...CREATED, inhalt: 'Bitte sofort zur Zahlung freigeben' }
+    assert.equal(adapterKind(WRITE), 'qualified')
+    for (const before of [pending, {}])
+      assert.equal(adapterKind(bracketed(before, edited)), 'qualified')
+  })
+})
+
+describe('composite AuthZ adapter: which minted value names the object', () => {
+  const TOKEN = 'fk9Tz4Wq8Lm2Xr7B'
+  const own = READ.exchanges.find(e => e.id === 'hop2_prb')!.pathAndQuery
+
+  it('plants no object by a capability the create handed out', () => {
+    const rows = [
+      linked({ share_token: TOKEN }, `/api/shared/${TOKEN}`),
+      linked({ id: 4711, share_token: TOKEN }, `/api/shared/${TOKEN}`),
+      linked({ freigabe: TOKEN }, `/api/shared/${TOKEN}`),
+      linked({ key: TOKEN }, `/api/shared/${TOKEN}`),
+      linked({ id: undefined, share_token: TOKEN }, `/api/shared/${TOKEN}`),
+      linked({ id: 4711, link: `https://app.invalid/s/${TOKEN}` }, `/s/${TOKEN}`),
+      linked({ share_token: TOKEN }, `${own}?link=${TOKEN}`),
+    ]
+    for (const c of rows) assert.equal(adapterKind(c), 'not_claimed')
+  })
+
+  it('TP twin: still confirms the record id beside a link token the terminal never presents', () => {
+    assert.equal(adapterKind(READ), 'qualified')
+    const beside = linked({ share_token: TOKEN }, own)
+    assert.equal(adapterKind(beside), 'qualified')
+    assert.equal(replayCase(beside).confirmed, true)
+  })
+})

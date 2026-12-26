@@ -40,6 +40,7 @@ import { dbUnreachable } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
+import { DB_OWN_EARLIER_ROUND_SET_ASIDE } from '../src/server/verify/coding-prove/prove-own-earlier-round.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { postVerdictSubRound } from '../src/server/verify/coding-prove/choreography/spine.ts'
 import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
@@ -358,15 +359,17 @@ async function run(t: TestContext, variant: Variant, sibling: Sibling = 'none') 
   const plane = [...counters].filter(([k]) => k.startsWith(PLANE))
   const debug = JSON.stringify([out.confirmed, out.reasonCode, out.failedStage, plane])
   const count = (name: string): number => counters.get(`${PLANE}${name}`) ?? 0
-  return { out, count, debug }
+  const aside = counters.get(DB_OWN_EARLIER_ROUND_SET_ASIDE) ?? 0
+  return { out, count, aside, debug }
 }
 
 describe('R5A-NA-02: an auth-sink redirect is the DB insert bracket sibling guard', () => {
   for (const variant of ['vulnerable', 'envelope_sibling'] as const) {
     it(`${variant}: a 302 /login sibling guard arms the bracket and confirms`, async t => {
-      const { out, count, debug } = await run(t, variant)
+      const { out, count, aside, debug } = await run(t, variant)
       assert.equal(out.confirmed, true, debug)
       assert.match(JSON.stringify(out.receipt), /"plane":"db_row_insert"/, debug)
+      assert.ok(aside > 0, `round 2 re-sent round 1's uploads under new boundaries: ${debug}`)
       assert.ok(count('confirmed') >= 1, debug)
     })
   }
