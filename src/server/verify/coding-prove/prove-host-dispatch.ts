@@ -647,16 +647,17 @@ async function sendHostControl(
   )
 }
 
-/** One absent-object control, on an anonymous jar that is released as soon as the control was answered. */
-export async function sendAbsentAnonControl(
+/** One settlement-time anonymous send. The `absent` jar is released once answered: no absent-object control shares it. */
+async function sendAnonControl(
   core: ProveHostCore,
   state: RoundState,
   req: ProveHttpRequest,
+  jar: RoundEphemeralJarClass,
 ): Promise<RecordedRoundExchange> {
   try {
-    return await sendHostControl(core, state, ANONYMOUS_PERSONA, req, 'absent', ROUND_DIAL)
+    return await sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar, ROUND_DIAL)
   } finally {
-    core.wire.endSession(roundEphemeralJarSessionKey(state.session, 'absent'))
+    if (jar === 'absent') core.wire.endSession(roundEphemeralJarSessionKey(state.session, jar))
   }
 }
 
@@ -770,7 +771,7 @@ export async function ensureAnonControl(
     )
   }
   return runIsolatedAnonControl(core, state, probe, plan, (req, jar) =>
-    sendHostControl(core, state, ANONYMOUS_PERSONA, req, jar, ROUND_DIAL),
+    sendAnonControl(core, state, req, jar),
   )
 }
 
@@ -791,7 +792,7 @@ export function sendRoleAnonControl(
     const isControl = first && req.role !== undefined
     const tagged = isControl ? { ...req, role } : req
     first = false
-    return sendHostControl(core, state, ANONYMOUS_PERSONA, tagged, jar, ROUND_DIAL)
+    return sendAnonControl(core, state, tagged, jar)
   })
 }
 

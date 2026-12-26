@@ -29,9 +29,7 @@ import {
   prepareExchange,
   sendRoleAnonControl,
   ensureAnonControl,
-  sendAbsentAnonControl,
 } from '../prove-host-dispatch.ts'
-import { sendAbsentAnonPairs } from './absent-anon-controls.ts'
 import { armRedirectBenignTwin } from '../prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
@@ -107,12 +105,6 @@ export type NegControlArm =
       readonly premise: OwnFkControlPremise
     }
   | {
-      /** Two never-issued objects asked for at the address of each undecided anonymous reply on `probe`'s route. */
-      readonly kind: 'absent_anon_refusal_pair'
-      readonly probe: RecordedProveExchange
-      readonly objectIds: readonly string[]
-    }
-  | {
       /** The variant persona's replay of `variant` with every canary-carrying parameter set to the benign `'/'`. */
       readonly kind: 'redirect_benign_twin'
       readonly variant: RecordedProveExchange
@@ -128,13 +120,6 @@ export type NegControlArm =
 /** A settlement path's negative-control request (closed: one variant per path that brokers host controls). */
 export type NegControlRequest =
   | TenancyNegControlRequest
-  | {
-      /** The absent-object controls of the round's anonymous soft errors (`absent-anon-controls.ts`). */
-      readonly family: 'absent_anon_refusal'
-      readonly probe: RecordedProveExchange
-      /** The probed object's host-minted ids (empty: read off the reply's own address). */
-      readonly objectIds: readonly string[]
-    }
   | {
       /** A header-contract variant with no scripted `control` / `anon` arm: the anonymous replay of the variant. */
       readonly family: 'header_contract'
@@ -177,14 +162,6 @@ export function planNegControls(req: NegControlRequest): readonly NegControlArm[
     case 'handle_squat':
     case 'secondary_fk':
       return planTenancyNegControls(req)
-    case 'absent_anon_refusal':
-      return [
-        Object.freeze({
-          kind: 'absent_anon_refusal_pair',
-          probe: req.probe,
-          objectIds: req.objectIds,
-        }),
-      ]
     case 'header_contract':
       return [anonReplayArm(req.variant, ANY_ANON_CONTROL)]
     case 'open_redirect':
@@ -220,10 +197,6 @@ export interface NegControlPorts {
   readonly smallIntPath: (
     probe: RecordedProveExchange,
     premise: SmallIntPathControlPremise,
-  ) => Promise<void>
-  readonly absentAnonPair: (
-    probe: RecordedProveExchange,
-    objectIds: readonly string[],
   ) => Promise<void>
   readonly redirectTwin: (variant: RecordedProveExchange, canaryOrigin: string) => Promise<void>
   readonly hostRoleLeg: (role: string, send: HostRoleSend) => Promise<void>
@@ -277,10 +250,6 @@ export function negControlPortsOf(core: ProveHostCore, state: RoundState): NegCo
     smallIntFk: (probe, fkControl) => armSmallIntFkControl(core, state, { probe, fkControl }),
     ownFk: (probe, premise) => armOwnFkControl(core, state, probe, premise),
     smallIntPath: (probe, premise) => armSmallIntPathControl(core, state, probe, premise),
-    absentAnonPair: (probe, objectIds) =>
-      sendAbsentAnonPairs(core, state, probe, objectIds, req =>
-        sendAbsentAnonControl(core, state, req),
-      ),
     redirectTwin: (variant, canaryOrigin) =>
       armRedirectBenignTwin(core, state, variant, canaryOrigin),
     hostRoleLeg: (role, send) => sendHostRoleLeg(core, state, role, send),
@@ -309,9 +278,6 @@ export async function armNegControls(
         break
       case 'small_int_path_unissued':
         await ports.smallIntPath(arm.probe, arm.premise)
-        break
-      case 'absent_anon_refusal_pair':
-        await ports.absentAnonPair(arm.probe, arm.objectIds)
         break
       case 'redirect_benign_twin':
         await ports.redirectTwin(arm.variant, arm.canaryOrigin)
@@ -346,16 +312,6 @@ export function armPlannedAnonReplay(
   plan: AnonControlPlan = ANY_ANON_CONTROL,
 ): Promise<void> {
   return armPlannedNegControls(core, state, { family: 'anon_replay', call, probe, plan })
-}
-
-/** Arms the absent-object controls of every undecided anonymous soft error on `probe`'s route (`absent_anon_refusal`). */
-export function armAbsentAnonRefusalPair(
-  core: ProveHostCore,
-  state: RoundState,
-  probe: RecordedProveExchange,
-  objectIds: readonly string[],
-): Promise<void> {
-  return armPlannedNegControls(core, state, { family: 'absent_anon_refusal', probe, objectIds })
 }
 
 /*

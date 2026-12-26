@@ -151,7 +151,7 @@ import {
 } from '../../support/rbac-privileged-control.ts'
 import { missingProbeTagHint, selectSettlementProbe } from '../../support/settlement-probe.ts'
 import type { JudgedChoreography } from '../contract.ts'
-import { armAbsentAnonRefusalPair, armPlannedAnonReplay } from '../neg-controls.ts'
+import { armPlannedAnonReplay } from '../neg-controls.ts'
 import {
   choreography as rbacWitnesses,
   type ProveRbacPersona,
@@ -556,7 +556,6 @@ export async function settleProveIntraTenantRbac(
         ...kernelOrderOf({ kind: 'shifted_witness', order: fact, shift }, ex.exchangeId),
         wireAuthCustody: fact.wireAuthCustody,
         armIdentity: fact.armIdentity,
-        ...(fact.absentAnonControls ? { absentAnonControls: fact.absentAnonControls } : {}),
       }
     }
     // Injected ledger witnesses are fact-log hops too: the same sealed planes, so no round pair mixes planes.
@@ -786,10 +785,8 @@ async function settleTenantWideRbac(
   const deps = {
     ...rbacRunScopedDeps(core, state.fork),
     kernel: core.kernel,
-    ensureAnonControl: async (probe: RecordedProveExchange) => {
-      await armPlannedAnonReplay(core, state, input, probe)
-      await armAbsentAnonRefusalPair(core, state, probe, [])
-    },
+    ensureAnonControl: (probe: RecordedProveExchange) =>
+      armPlannedAnonReplay(core, state, input, probe),
     kernelSnapshots: core.kernelSnapshots,
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
       roundQuiesceWindowOf(core, state, window, mode, 'rbac', []),

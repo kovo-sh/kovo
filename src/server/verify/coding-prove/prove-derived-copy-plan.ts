@@ -31,7 +31,6 @@ import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundCredentialCustody } from './prove-round-credential-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { absentAnonControlsOf } from './choreography/round-choreography-state.ts'
 import type { SecondaryFkSettlementPlan } from './prove-secondary-fk-settlement.ts'
 import { bindOwnerCanary } from './support/owner-canary-binding.ts'
 import { hostMintLedgerOf, type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
@@ -85,7 +84,6 @@ export function roundKernelView(
       ...kernelOrderOf({ kind: 'run_axis', stamps }, ex.exchangeId),
       wireAuthCustody: planeOf(ex.exchangeId),
       armIdentity: recordedArmIdentityOf(factLog?.getExchange(ex.exchangeId)),
-      ...absentAnonControlsOf(state.choreography, ex.exchangeId),
     }
   }
 }

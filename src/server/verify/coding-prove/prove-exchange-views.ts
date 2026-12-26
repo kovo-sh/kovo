@@ -223,17 +223,6 @@ export const withAttestedCredential = (ex: RecordedRoundExchange): RecordedRound
   stampAttestedCredential(ex, credentialStamp('authz', ex.credentialFingerprint ?? ''))
 
 /**
- * The response headers minus the run transport's stamp of this hop's id (a header holding any other value stays). The
- * stamp is no target header: it differs on every hop, so the absent-object differential would read each reply as varying.
- */
-const withoutHostExchangeId = (ex: RecordedRoundExchange): Readonly<Record<string, string>> =>
-  Object.fromEntries(
-    Object.entries(ex.responseHeaders).filter(
-      ([name, value]) => name !== 'x-kovo-exchange-id' || value !== ex.exchangeId,
-    ),
-  )
-
-/**
  * Tenancy kernel view: the credential plane carries the hop's host-attested credential custody
  * ({@link RoundCredentialCustody}, read off its immutable run fact by the caller), and `attestedAuthHeaders` names the
  * custody headers the broker attested, so the fact builder's `hasAuthHeaders` holds iff the wire really carried a
@@ -265,7 +254,6 @@ export function toRbacExchange(
 ): IntraTenantRbacExchange & Pick<OracleExchangeLike, 'absentAnonControls'> {
   return {
     ...kernelWireCoreOf(ex, RECORDED_MASKED),
-    responseHeaders: withoutHostExchangeId(ex),
     path: kernelPathOf(ex),
     query: ex.query,
     requestBody: wireRequestBodyOf(ex),

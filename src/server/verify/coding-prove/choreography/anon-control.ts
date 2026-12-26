@@ -304,7 +304,7 @@ export async function runIsolatedAnonControl(
 ): Promise<void> {
   await sendIsolatedControl(core, state, probe, plan, send)
   // A script's call that stood in for the control may be the soft error, so this never hangs on a host send.
-  if (plan.placement === 'after_probe' && isReplaySafeReadMethod(probe.method))
+  if (plan.placement !== 'before_probe' && isReplaySafeReadMethod(probe.method))
     await sendAbsentObjectControls(core, state, probe, send)
 }
 
@@ -442,7 +442,8 @@ const isUncontrolledSoftError = (e: RecordedRoundExchange): boolean =>
  * The absent-object controls (AKS W1e) of every anonymous `GET` at the probe's address answered `2xx` with an error
  * beside other members: `{ error, login_url }` may be a refusal or a teaser of the record, and only what two ids nobody
  * was issued get for the same request tells them apart. Each pair is recorded on the reply it belongs to; the kernel
- * re-verifies every wire fact of it and compares the three replies. The two sends carry no role tag: no slot binds them.
+ * re-verifies every wire fact of it and compares the three replies. The two sends carry no role tag (no slot binds them)
+ * and each rides a fresh jar, so no cookie an earlier anonymous reply set tells the target's visitors apart.
  */
 async function sendAbsentObjectControls(
   core: ProveHostCore,
@@ -470,7 +471,7 @@ async function sendAbsentObjectControls(
     const { headers } = probeAnonReplayHeaders(core, anon)
     const ask = (id: string): Promise<RecordedRoundExchange | null> =>
       sendCounted(core, () =>
-        send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, 'control'),
+        send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, 'absent'),
       )
     const control1 = await ask(absent[0])
     const control2 = control1 === null ? null : await ask(absent[1])

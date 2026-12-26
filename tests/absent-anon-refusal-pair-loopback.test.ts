@@ -38,7 +38,7 @@ const REFUSAL: App = {
   vulnerable: true,
 }
 
-const PAIR = 'coding_prove.neg_control.absent_anon_refusal_pair'
+const PAIR = 'coding_prove.anon_control.absent_object.sent'
 const USERS = new Map([
   ['Bearer tok-alice-5c1e93', 'alice'],
   ['Bearer tok-bob-4f9a02', 'bob'],

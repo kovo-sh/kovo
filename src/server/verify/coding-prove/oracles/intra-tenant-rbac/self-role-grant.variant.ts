@@ -83,7 +83,7 @@ import { attestTwinFreshness } from '../../prove-twin-freshness.ts'
 import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
-import { armAbsentAnonRefusalPair, armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
+import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
 import { refetchKnownSchema } from '../../prove-self-grant-schema-refetch.ts'
 import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
@@ -649,7 +649,6 @@ async function settleSelfGrantSlots(
   // The bound slots are the round's adjudicated probe + slots (receipt attribution, post-settlement write guard).
   adjudicateRoundProbe(state, probe, slot.values())
   await armPlannedAnonReplay(core, state, input, deniedBefore)
-  await armAbsentAnonRefusalPair(core, state, deniedBefore, [])
   const anon = state.exchanges.findLast(
     e =>
       e.actorPersona === ANON &&
