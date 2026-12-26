@@ -332,7 +332,7 @@ test('the live review: only a standing row settles its question; a retracted one
   ])
     board({
       ...{ source: 'board_lead', workerId: 'w1', area: 'src', targetArea: null, mode: 'child' },
-      ...{ boardSeq: 1, attachedFrom: null, routePath: null, oracle: 'bola' },
+      ...{ boardSeq: 1, attachedFrom: null, origin: null, routePath: null, oracle: 'bola' },
       ...{ route: `GET /${name}`, text: `claim ${name}` },
     })
   const cite = { path: 'src/docs.js', startLine: 1, endLine: 1, role: 'unguarded_path' }

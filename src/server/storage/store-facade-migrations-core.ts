@@ -525,7 +525,7 @@ export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([['exported_tier',
 
 /**
  * Structured source-lead columns on `board_messages`: the lead's `source` (`board_lead` / `final_reply` /
- * `wire_fact`), the emitting `area`, its declared `route` (ids folded),
+ * `wire_fact`), the emitting `area`, the `origin` it names, its `route` (ids folded),
  * `route_path` (as posted) and `oracle`, and the redacted lead text before board display
  * encoding (`raw_body`). Additive + idempotent like the tables above (every writable open ensures them), all nullable
  * (pre-upgrade rows and non-lead posts carry none), and lazy runtime columns outside the Drizzle table
@@ -534,6 +534,7 @@ export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([['exported_tier',
 export const BOARD_MESSAGE_SOURCE_LEAD_COLUMNS = Object.freeze([
   ['source', 'TEXT'],
   ['area', 'TEXT'],
+  ['origin', 'TEXT'],
   ['route', 'TEXT'],
   ['route_path', 'TEXT'],
   ['oracle', 'TEXT'],

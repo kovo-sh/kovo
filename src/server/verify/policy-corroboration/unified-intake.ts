@@ -47,6 +47,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isExactOperation } from '../../core/url/exact-operation.ts'
 import {
   canonicalLeadOperationKey,
@@ -58,6 +59,7 @@ import type { StoredVerificationLead } from '../../storage/repos/verification-le
 import type { WireVetoedOperation } from '../leads/lead-admission.ts'
 import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import type { WithholdsPriorJudgment } from './blindness.ts'
+import { boardOriginOf, originCandidatesOf, type RunOrigins } from './board-origin.ts'
 import {
   defenseCaseDocOf,
   probeObjectSiblingDenied,
@@ -217,6 +219,8 @@ export type ReviewIntake =
 export interface BoardLeadPost {
   readonly id: string
   readonly area: string
+  /** The origin the post names; `null` (every post stored before the column existed too): its route decides. */
+  readonly origin: CanonicalOrigin | null
   /** The operation, its ids folded to `:id` by the board. */
   readonly route: string | null
   /** The path as posted, ids unfolded; `null`: the post is known by `route` alone. */
@@ -226,7 +230,7 @@ export interface BoardLeadPost {
 }
 
 /** The run facts a source-only case is decided on, and the acquittals of earlier closes. */
-export interface SourceReviewFactsOfRun {
+export interface SourceReviewFactsOfRun extends RunOrigins {
   readonly boardLeads: readonly BoardLeadPost[]
   /** Operations Tier 1 confirmed, this session or an earlier one. */
   readonly proved: readonly SettledOperationRef[]
@@ -237,13 +241,6 @@ export interface SourceReviewFactsOfRun {
   readonly wireVetoes: readonly WireVetoedOperation[]
   /** The keys of every case an earlier close acquitted (`acquittal-cache.ts`), sealed effects included. */
   readonly acquitted: ReadonlySet<string>
-  /** The run's known routes: a board lead names no origin, so its route's own origin is used. */
-  readonly routes: readonly {
-    readonly origin: string
-    readonly method: string
-    readonly pathTemplate: string
-  }[]
-  readonly approvedOrigins: readonly string[]
 }
 
 /** One witness as its lead names it (with the provenance of its own attempt) and its capsule, read back. */
@@ -641,110 +638,115 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
   }
 }
 
-type PostGroup = readonly [BoardLeadPost, ...BoardLeadPost[]]
-
-/** The reviewed operation of a board lead, or why it has none (a stored lead may name no route, or a wildcard one). */
-function boardSubjectOf(
-  { approvedOrigins, routes }: SourceReviewFactsOfRun,
+/** The reviewed operation of a board lead on every origin it may speak about (`board-origin.ts`), or why it has none. */
+function boardSubjectsOf(
+  source: SourceReviewFactsOfRun,
   post: BoardLeadPost,
 ):
-  | SourceReviewSubject
+  | NonEmpty<SourceReviewSubject>
   | Extract<SourceReviewExclusion, 'unrouted_board_lead' | 'no_approved_origin'> {
-  const [primary] = approvedOrigins
   const { method, path } = splitLeadOperationKey(post.route ?? '')
   if (!isExactOperation(method, path)) return 'unrouted_board_lead'
   const operationKey = canonicalLeadOperationKey(method, path)
-  const routeCovering = (key: string) =>
-    routes.find(r =>
-      leadOperationKeyCovers(canonicalLeadOperationKey(r.method, r.pathTemplate), key),
-    )
-  // A route catalog names the URL an operation is multiplexed on (`/graphql`), not always the operation.
-  const transport = canonicalLeadOperationKey(method, splitOperationSuffix(path).path)
-  const known = routeCovering(operationKey) ?? routeCovering(transport)
-  const origin = known?.origin ?? primary
-  return origin === undefined
-    ? 'no_approved_origin'
-    : { sourceLeadRef: post.id, origin, method, pathTemplate: path, operationKey }
+  const [first, ...rest] = originCandidatesOf(
+    boardOriginOf(post.origin, { method, path }, source),
+  ).map(origin => ({ sourceLeadRef: post.id, origin, method, pathTemplate: path, operationKey }))
+  return first === undefined ? 'no_approved_origin' : [first, ...rest]
+}
+
+/** Posts of one operation, contract and actors, and the operation on each origin they may speak about. */
+interface PostGroup {
+  readonly subjects: ReturnType<typeof boardSubjectsOf>
+  readonly posts: [BoardLeadPost, ...BoardLeadPost[]]
 }
 
 /**
- * The cases of the posts no other review covers, one per class the group is reviewed under (`reviewClassesOf`: a claim
- * naming no known class is argued on both fact sets). Each is labeled, and its claims quoted, from those posts alone.
+ * The cases of the posts no other review covers, per class the group is reviewed under (`reviewClassesOf`). A post is
+ * excluded only when covered on every origin it may speak about, else argued on the first one it is open on.
  */
 function sourceCasesOfPosts(
   source: SourceReviewFactsOfRun,
-  posts: PostGroup,
+  { subjects, posts }: PostGroup,
   refutedOnWire: readonly RefutedObjectRef[],
   sealedSources: readonly AnsweredQuestionRef[],
 ): readonly SourceDecision[] {
   const [first] = posts
-  const operation = boardSubjectOf(source, first)
-  if (typeof operation === 'string') return [excluded(first.id, operation)]
-  const refuted = refutedOnWire.filter(o => coversOperation(o, operation))
-  const sealed = sealedSources.filter(o => isExactlyOperation(o, operation))
-  const coverOf = (post: BoardLeadPost, vulnClass: string): SourceReviewExclusion | null => {
-    const settled = settledExclusionOf(source, operation, vulnClass)
+  if (typeof subjects === 'string') return [excluded(first.id, subjects)]
+  const coverOf = (
+    subject: SourceReviewSubject,
+    post: BoardLeadPost,
+    vulnClass: string,
+  ): SourceReviewExclusion | null => {
+    const settled = settledExclusionOf(source, subject, vulnClass)
     if (settled !== null) return settled
     // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
     const question = settledQuestionOf(vulnClass)
-    if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
-    return refuted.some(
-      o => o.reaches(o.question, question) && namesRefutedObject(post, o, source.routes),
+    if (
+      sealedSources.some(
+        o => isExactlyOperation(o, subject) && answersQuestion(o.question, question),
+      )
     )
-      ? 'refuted_on_wire'
-      : null
+      return 'covered_by_kernel_reject'
+    const refutes = (o: RefutedObjectRef): boolean =>
+      coversOperation(o, subject) &&
+      o.reaches(o.question, question) &&
+      namesRefutedObject(post, o, source.routes)
+    return refutedOnWire.some(refutes) ? 'refuted_on_wire' : null
   }
-  const caseOf = (classOf: (post: BoardLeadPost) => string): SourceDecision => {
-    const covers = posts.map(post => coverOf(post, classOf(post)))
-    const open = posts.filter((_, i) => covers[i] === null)
-    const [lead] = open
-    // No post is open, so every cover, the first one included, is a reason.
-    if (lead === undefined) return excluded(first.id, covers[0]!)
-    const subject = { ...operation, sourceLeadRef: lead.id }
-    // The posts share one question: the first class any of them names labels the case.
-    const named = open.find(p => p.oracle !== null) ?? lead
-    const vulnClass = classOf(named)
-    return {
-      kind: 'source_review',
-      case: {
+  const casesOf = (classOf: (post: BoardLeadPost) => string): readonly SourceDecision[] => {
+    const openOn = posts.map(p => subjects.find(s => coverOf(s, p, classOf(p)) === null))
+    const cases = subjects.flatMap((subject): SourceDecision[] => {
+      const open = posts.filter((_, i) => openOn[i] === subject)
+      const [lead] = open
+      if (lead === undefined) return []
+      // The posts share one question: the first class any of them names labels the case.
+      const named = open.find(p => p.oracle !== null) ?? lead
+      const vulnClass = classOf(named)
+      const operation = { kind: 'method_only', method: subject.method } as const
+      const origin = {
+        kind: 'board_lead',
+        area: lead.area,
+        statedClass: reviewLabelOf(named.oracle),
+        claims: open.map(p => p.text),
+      } as const
+      const reviewed: SourceOnlyCase = {
         kind: 'source_only',
-        subject,
+        subject: { ...subject, sourceLeadRef: lead.id },
         vulnClass,
-        premise: {
-          scope: factScopeOf(vulnClass),
-          operation: { kind: 'method_only', method: subject.method },
-        },
+        premise: { scope: factScopeOf(vulnClass), operation },
         unproved: 'No HTTP exchange was recorded for this claim.',
-        origin: {
-          kind: 'board_lead',
-          area: lead.area,
-          statedClass: reviewLabelOf(named.oracle),
-          claims: open.map(p => p.text),
-        },
-      },
-    }
+        origin,
+      }
+      return [{ kind: 'source_review', case: reviewed }]
+    })
+    // No post is open, so every cover, the first one included, is a reason.
+    return cases.length > 0
+      ? cases
+      : [excluded(first.id, coverOf(subjects[0], first, classOf(first))!)]
   }
   // One group is one contract, so its posts have the same number of classes.
-  return reviewClassesOf(first.oracle).map((_, i) =>
-    caseOf(post => reviewClassesOf(post.oracle)[i]!),
+  return reviewClassesOf(first.oracle).flatMap((_, i) =>
+    casesOf(post => reviewClassesOf(post.oracle)[i]!),
   )
 }
 
 /**
- * Posts grouped by exact `(operation, contract, actor)` in board order; an unrouted post is its own group. An exact key,
- * never `answersQuestion`: that relation is not transitive (an unscoped claim meets both a cross-tenant and a same-tenant
- * one), so grouping by it would let the post order decide which claims share a case.
+ * Posts grouped by exact `(operation, origins, contract, actor)` in board order; an unrouted post is its own group. An
+ * exact key, never `answersQuestion`: that relation is not transitive (an unscoped claim meets both a cross-tenant and a
+ * same-tenant one), so grouping by it would let the post order decide which claims share a case.
  */
-function groupPosts(posts: readonly BoardLeadPost[]): PostGroup[] {
-  const groups = new Map<string, [BoardLeadPost, ...BoardLeadPost[]]>()
-  for (const post of posts) {
+function groupPosts(source: SourceReviewFactsOfRun): readonly PostGroup[] {
+  const groups = new Map<string, PostGroup>()
+  for (const post of source.boardLeads) {
     const { method, path } = splitLeadOperationKey(post.route ?? '')
     const operation = method === '' ? post.id : canonicalLeadOperationKey(method, path)
     const { contract, actor } = reviewTermsOf(reviewedQuestionOf(post.oracle))
-    const key = JSON.stringify([operation, contract, actor])
+    const subjects = boardSubjectsOf(source, post)
+    const origins = typeof subjects === 'string' ? subjects : subjects.map(s => s.origin)
+    const key = JSON.stringify([operation, origins, contract, actor])
     const group = groups.get(key)
-    if (group === undefined) groups.set(key, [post])
-    else group.push(post)
+    if (group === undefined) groups.set(key, { subjects, posts: [post] })
+    else group.posts.push(post)
   }
   return [...groups.values()]
 }
@@ -791,8 +793,8 @@ export function selectUnifiedReviewCandidates(
       ? []
       : [ref]
   })
-  const board = groupPosts(source.boardLeads).flatMap(posts =>
-    sourceCasesOfPosts(source, posts, refutedOnWire, sealedSources),
+  const board = groupPosts(source).flatMap(group =>
+    sourceCasesOfPosts(source, group, refutedOnWire, sealedSources),
   )
   return [...leads, ...board]
 }

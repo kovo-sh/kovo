@@ -10,10 +10,13 @@ import {
   type TaxonomyReviewScope,
 } from '../../../vuln-taxonomy.ts'
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
+import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
+import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
 import { everyReview, wireReview, type PromptSection } from './review-prompt.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
   resolveOracleRoute,
+  settlementOracleName,
   routeSettlesNonAuthz,
   routesOfLabel,
   type ProveOracleDescriptor,
@@ -425,6 +428,20 @@ function splitClassOf(vulnClass: string | undefined): string | null {
  */
 export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
 
+/** A protocol-state sub-oracle; the family's own name states none of them. */
+type ProtocolStateSub = Exclude<ProtocolStateOracleId, 'protocol_state'>
+
+/**
+ * What a defect review argues about:
+ *   - `class`: the contract of one oracle route or class;
+ *   - `protocol_state`: one sub-oracle of that family. They share a kernel class and are still separate defects: a race
+ *     held within its limit says nothing about a skipped step-up. `unspecified` names the family alone, so it is a
+ *     contract of its own and never settles or refutes a named sub-oracle.
+ */
+export type DefectContract =
+  | { readonly kind: 'class'; readonly id: string }
+  | { readonly kind: 'protocol_state'; readonly sub: ProtocolStateSub | 'unspecified' }
+
 /**
  * The one question a review argues on its operation:
  *   - `access_control`: who may run it, about the actors the class names;
@@ -433,7 +450,7 @@ export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
  */
 export type ReviewQuestion =
   | { readonly kind: 'access_control'; readonly actor: ReviewActorScope }
-  | { readonly kind: 'defect'; readonly contract: string }
+  | { readonly kind: 'defect'; readonly contract: DefectContract }
   | { readonly kind: 'unspecified' }
 
 const UNSPECIFIED = Object.freeze({ kind: 'unspecified' }) satisfies ReviewQuestion
@@ -448,6 +465,34 @@ const UNTYPED_DEFECT_CLASS = 'unspecified_input_handling'
 export const reviewLabelOf = (oracle: string | null): string =>
   oracle === null ? UNSPECIFIED.kind : oracle
 
+const classDefect = (id: string): SettledQuestion => ({
+  kind: 'defect',
+  contract: { kind: 'class', id },
+})
+
+const isProtocolStateSub = (id: ProtocolStateOracleId): id is ProtocolStateSub =>
+  id !== 'protocol_state'
+
+/** The defect a non-authz route settles for a claim labeled `label`: the sub-oracle it names, else the route's own. */
+function routeDefectOf(route: ProveOracleDescriptor, label: string): SettledQuestion {
+  const named = settlementOracleName(label)
+  const sub = PREFIXED_ORACLE_IDS.filter(isProtocolStateSub).find(id => id === named)
+  if (sub === undefined && route.canonical !== 'protocol_state') return classDefect(route.canonical)
+  return { kind: 'defect', contract: { kind: 'protocol_state', sub: sub ?? 'unspecified' } }
+}
+
+/** The name two defect reviews of one contract share. */
+function defectContractKeyOf(contract: DefectContract): string {
+  switch (contract.kind) {
+    case 'class':
+      return contract.id
+    case 'protocol_state':
+      return contract.sub === 'unspecified' ? 'protocol_state' : contract.sub
+    default:
+      return assertNever(contract, 'DefectContract')
+  }
+}
+
 /**
  * The question a class (`null`: none was stated) asks, first match wins:
  *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route;
@@ -458,14 +503,14 @@ export const reviewLabelOf = (oracle: string | null): string =>
  */
 export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   if (vulnClass === null) return UNSPECIFIED
-  if (vulnClass === UNTYPED_DEFECT_CLASS) return { kind: 'defect', contract: vulnClass }
+  if (vulnClass === UNTYPED_DEFECT_CLASS) return classDefect(vulnClass)
   // A registered class resolves alike however it is spelled (`mass-assignment`).
   const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
   const entry = lookupVulnTaxonomy(label)
   const routes = routesOfLabel(label)
   const route = routes.length === 1 ? routes[0]! : null
   const split = splitClassOf(label) ?? splitClassOf(route?.kernelVulnClass)
-  if (split !== null) return { kind: 'defect', contract: split }
+  if (split !== null) return classDefect(split)
   const actors = new Set(routesOfLabel(vulnClass).map(routeActorScopeOf))
   const [only = 'unscoped'] = actors
   const accessControl: ReviewQuestion = {
@@ -473,13 +518,10 @@ export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
     actor: actors.size === 1 ? only : 'unscoped',
   }
   if (route !== null)
-    return routeSettlesNonAuthz(route)
-      ? { kind: 'defect', contract: route.canonical }
-      : accessControl
+    return routeSettlesNonAuthz(route) ? routeDefectOf(route, label) : accessControl
   const terminal = terminalScopeOf(label)
-  if (terminal === 'not_access_control') return { kind: 'defect', contract: label }
-  if (terminal === null && entry?.reviewScope === 'not_access_control')
-    return { kind: 'defect', contract: entry.id }
+  if (terminal === 'not_access_control') return classDefect(label)
+  if (terminal === null && entry?.reviewScope === 'not_access_control') return classDefect(entry.id)
   return terminal === null && entry === null && routes.length === 0 ? UNSPECIFIED : accessControl
 }
 
@@ -510,7 +552,7 @@ export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
     case 'defect':
       return {
         scope: { kind: 'known', scope: 'not_access_control' },
-        contract: question.contract,
+        contract: defectContractKeyOf(question.contract),
         actor: 'unscoped',
       }
     case 'unspecified':
@@ -612,6 +654,9 @@ export const asksSameQuestion = (a: string, b: string): boolean => {
   return left.contract === right.contract && left.actor === right.actor
 }
 
+const isProtocolState = (q: SettledQuestion): boolean =>
+  q.kind === 'defect' && q.contract.kind === 'protocol_state'
+
 /** The class as named, and the kernel class its oracle route reports a confirm under. */
 const classNamesOf = (vulnClass: string): readonly string[] => {
   const route = resolveOracleRoute(vulnClass)
@@ -623,12 +668,14 @@ const classNamesOf = (vulnClass: string): readonly string[] => {
  * Whether an operation settled as `settled` leaves nothing to argue for `claimed`: it answers the same question
  * (`answersQuestion`: a cross-tenant confirm leaves a same-tenant role claim open), or, across two contracts, both name one
  * kernel class. A confirm reports its route's kernel class (`sqli`) while a lead names the route (`query_differential`),
- * and the two need not resolve to one contract by name alone. Within one contract the actors alone decide.
+ * and the two need not resolve to one contract by name alone. Within one contract the actors alone decide, and two
+ * protocol-state sub-oracles never meet through the kernel class they share.
  */
 export function settlesReviewOf(settled: string, claimed: string): boolean {
   const [answered, asked] = [settledQuestionOf(settled), settledQuestionOf(claimed)]
   if (reviewTermsOf(answered).contract === reviewTermsOf(asked).contract)
     return answersQuestion(answered, asked)
+  if (isProtocolState(answered) && isProtocolState(asked)) return false
   const names = classNamesOf(claimed)
   return classNamesOf(settled).some(c => names.includes(c))
 }
