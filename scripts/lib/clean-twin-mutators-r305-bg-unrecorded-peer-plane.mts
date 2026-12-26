@@ -68,7 +68,7 @@ export const R305_BG_FACTORIES: { readonly [N in R305BGMutatorName]: (v: V) => M
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 100,
+  order: 57,
   variants: R305_BG_VARIANTS,
   factories: R305_BG_FACTORIES,
   families: { unrecordPeerPlane: 'r305_bg_unrecorded_peer_plane' },
