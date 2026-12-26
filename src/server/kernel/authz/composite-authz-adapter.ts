@@ -623,26 +623,50 @@ function survivesReading<E extends Entry>(
 }
 
 /**
- * Whether a not-found read after a `DELETE` may be the work of the owner's own reads: they do not show that the object
- * survives being read. The prober's not-found proves no removal, so it asks for nothing here.
+ * Whether what a read shows after a `DELETE` (not-found, or a changed record) may be the work of a read instead: the
+ * owner's own reads do not show that the object survives being read, or a read they do not vouch for came between. That is
+ * one of the object under another request (a reveal, a download) with no alike owner read after it, or one the object was
+ * still served to after the `DELETE`. The prober's not-found proves no removal, so it asks for nothing here.
  */
 function mayBeUsedUp<E extends Entry>({ entries, setup, term, before }: PlantedClaim<E>): boolean {
   if (requestOf(term).method !== 'DELETE') return false
   const reads = entries.filter(e => isEntryReadOperation(e))
-  const isGone = (e: E): boolean =>
-    outcomeIsNotFound(foldStatus(e.step.status)) &&
-    hopActor(e) !== hopActor(term) &&
-    !before(e, term)
-  if (!reads.some(isGone)) return false
+  const isTarget = (e: E): boolean => entryRawPath(e) === entryRawPath(term)
+  const isNotFound = (e: E): boolean => outcomeIsNotFound(foldStatus(e.step.status))
+  const later = reads.filter(e => !before(e, term))
+  const gone = later.filter(e => isNotFound(e) && hopActor(e) !== hopActor(term))
+  const shown = later.filter(e => isTarget(e) && isProtocolSucceedingEntry(e))
+  const effects = gone.length > 0 ? gone : shown
+  if (effects.length === 0) return false
   const ownReads = reads.filter(
     e =>
       hopActor(e) === hopActor(setup) &&
       (e.origin ?? null) === (term.origin ?? null) &&
-      entryRawPath(e) === entryRawPath(term) &&
+      isTarget(e) &&
       !before(e, setup) &&
       !before(term, e),
   )
-  return !survivesReading(ownReads, askedBy(term)?.address ?? [], { from: setup, to: term, before })
+  const address = askedBy(term)?.address ?? []
+  const minted = address.filter(v => recordsNaming(setup, [v]).length > 0)
+  const ids = minted.length > 0 ? minted : address
+  const namesObject = (e: E): boolean => {
+    const asked = askedBy(e)
+    return asked === null || [...asked.address, ...asked.args].some(v => ids.includes(v))
+  }
+  const isUnvouched = (e: E): boolean =>
+    !isTarget(e) &&
+    !isNotFound(e) &&
+    !isHttpAuthDenied(e.step.status) &&
+    namesObject(e) &&
+    !before(e, setup) &&
+    !effects.every(x => before(x, e)) &&
+    !ownReads.some(own => before(e, own))
+  const isStillServed = gone.length > 0 && shown.some(e => !gone.every(x => before(x, e)))
+  return (
+    isStillServed ||
+    reads.some(isUnvouched) ||
+    !survivesReading(ownReads, address, { from: setup, to: term, before })
+  )
 }
 
 /** Why no arm may qualify an owner-planted claim. */

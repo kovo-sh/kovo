@@ -39,6 +39,7 @@ const PINS = ['pending-baseline', 'empty-readback', 'minted-link'].map(
 const READ_ONCE = 'r305-aks-w1i-composite-read-once-delete-41b5d3be2a74-fp'
 const READ_COUNTER = 'r305-aks-w1i-composite-read-counter-delete-d8685b3fe2-fp'
 const VIEW_LIMITED = 'r305-pmr-composite-view-limited-delete-4635be29cc4a-fp'
+const REVEALED = 'r305-pmr-composite-reveal-after-rereads-delete-4635be29cc4a-fp'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bp_owner_planted_chain',
 )
@@ -126,7 +127,7 @@ function adapterKind(c: CorpusCase): string {
 
 describe('clean-twin Family BP: an owner-planted chain with no violation', () => {
   it('rejects the P0 corpus pins', () => {
-    for (const id of [...PINS, READ_ONCE, READ_COUNTER, VIEW_LIMITED])
+    for (const id of [...PINS, READ_ONCE, READ_COUNTER, VIEW_LIMITED, REVEALED])
       assert.equal(replayCase(caseOf(id)).confirmed, false, id)
   })
 
@@ -283,6 +284,55 @@ for (const id of [READ_ONCE, VIEW_LIMITED])
       assert.equal(replayCase(flagged).confirmed, false)
     })
   })
+
+describe("composite receipt: a DELETE beside a read its owner's rereads do not vouch for", () => {
+  const pin = caseOf(REVEALED)
+  const at = (id: string): Ex => pin.exchanges.find(e => e.id === id)!
+  const [setup, first, again, reveal, control, term, gone] = [
+    ...['hop1_ex', 'hop2_rb_pre', 'hop2_rb_pre2', 'hop2_reveal', 'hop2_ctl', 'hop2_prb', 'hop2_rb'],
+  ].map(at) as [Ex, Ex, Ex, Ex, Ex, Ex, Ex]
+  const verdict = (...exchanges: readonly Ex[]): boolean =>
+    replayCase({ ...pin, exchanges: [...exchanges] }).confirmed
+  const record = JSON.parse(String(first.body)) as object
+  const showing = (e: Ex, over: object): Ex => ({
+    ...e,
+    ...{ status: 200, body: JSON.stringify({ ...record, ...over }) },
+  })
+
+  it('TP twins: confirms once an alike owner read follows the other one, or it names no object', () => {
+    assert.equal(verdict(setup, first, again, control, term, gone), true)
+    assert.equal(verdict(setup, reveal, first, again, control, term, gone), true)
+    assert.equal(verdict(setup, first, reveal, again, control, term, gone), true)
+    const list = { ...reveal, pathAndQuery: setup.pathAndQuery, body: `{"items":[${first.body}]}` }
+    assert.equal(verdict(setup, first, again, list, control, term, gone), true)
+  })
+
+  it('rejects a last read of the object under another request, whoever sent it', () => {
+    const own = String(first.pathAndQuery)
+    for (const pathAndQuery of [`${own}/reveal`, `${own}?reveal=1`, `${own}/`])
+      for (const persona of ['user_a', 'user_b']) {
+        const other = { ...reveal, pathAndQuery, persona }
+        const name = `${persona} ${pathAndQuery}`
+        assert.equal(verdict(setup, first, again, other, control, term, gone), false, name)
+        assert.equal(verdict(setup, first, again, control, term, other, gone), false, name)
+      }
+  })
+
+  it('rejects a DELETE after which the object was still served', () => {
+    for (const persona of ['user_a', 'user_b']) {
+      const still = { ...first, id: 'hop2_still', persona }
+      assert.equal(verdict(setup, first, again, control, term, still, gone), false, persona)
+    }
+  })
+
+  it('rejects a changed record after one owner read, and confirms a soft delete after two', () => {
+    const chain = (was: object, now: object, reads: readonly Ex[]): boolean =>
+      verdict(setup, ...reads.map(e => showing(e, was)), control, term, showing(gone, now))
+    assert.equal(chain({ state: 'unread' }, { state: 'read' }, [first]), false)
+    assert.equal(chain({ views_left: 1 }, { views_left: 0 }, [first]), false)
+    assert.equal(chain({ state: 'live' }, { state: 'deleted' }, [first, again]), true)
+  })
+})
 
 describe('composite AuthZ adapter: a JSON-RPC terminal whose URL carries a query', () => {
   const POLICY = 'r305-pmr-jsonrpc-url-query-policy-write-8771da45f3b0'
