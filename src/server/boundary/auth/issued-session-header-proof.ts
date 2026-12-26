@@ -53,6 +53,15 @@ export type UnprovenReason =
   /** Another persona's session holds the same value: a key of the whole organization, not this account's session. */
   | 'shared_across_personas'
 
+/** What the app's answers say about the cookies of a sign-in that was also issued candidate headers. */
+export type CookieEvidence =
+  /** They are a session. */
+  | 'stand'
+  /** No replay told them from the headers: only a second sign-in can. */
+  | 'undecided'
+  /** The headers open a page the cookies do not, or a replay that would tell failed: never a session by themselves. */
+  | 'contested'
+
 declare const sessionHeaderBrand: unique symbol
 
 /** A header that may be a credential: built only from {@link classify}, which compared it with an earlier sign-in. */
@@ -73,9 +82,16 @@ export type SessionHeaderProof =
       readonly companions: ReadonlyMap<string, string>
     }
   | { readonly kind: 'cookie_session' }
-  /** A required header no earlier sign-in says anything about. `cookieStands`: the cookies are a session regardless. */
-  | { readonly kind: 'needs_second_sign_in'; readonly cookieStands: boolean }
-  | { readonly kind: 'unproven'; readonly reason: UnprovenReason }
+  /** A required header no earlier sign-in says anything about: it opened a page, so the cookies stand or are contested. */
+  | {
+      readonly kind: 'needs_second_sign_in'
+      readonly cookies: Exclude<CookieEvidence, 'undecided'>
+    }
+  | {
+      readonly kind: 'unproven'
+      readonly reason: UnprovenReason
+      readonly cookies: Exclude<CookieEvidence, 'stand'>
+    }
 
 /** What one sign-in was issued, in memory only: the first half of a pair. */
 export interface SignInGeneration {
@@ -83,6 +99,8 @@ export interface SignInGeneration {
   readonly byOrigin: ReadonlyMap<string, ReadonlyMap<string, string>>
   /** RFC 6238 time step of the code this sign-in submitted; null when it submitted none from a seed. */
   readonly usedTotpStep: number | null
+  /** What this sign-in's own replays said about its cookies. */
+  readonly cookies: CookieEvidence
 }
 
 /** The earlier values a sign-in's headers are compared with; every name is lower-case. */
@@ -261,8 +279,24 @@ async function cookieDecides(
   return (await ask(url, entries)).refused
 }
 
+/**
+ * Whether the candidates alone open `url` while the cookies do not and it is no public page. Any status but `2xx` counts
+ * as closed: an app may answer a missing session with a `403`, `404` or `400`.
+ */
+async function contestsCookies(
+  ask: Ask,
+  url: string,
+  entries: readonly Entry[],
+  cookie: string | null,
+): Promise<boolean> {
+  if (!(await ask(url, entries)).ok || (await ask(url, [])).ok) return false
+  return cookie === null || !(await ask(url, [], { cookie })).ok
+}
+
+type Undecided = { readonly kind: 'unproven'; readonly reason: UnprovenReason }
 type Decision =
-  | Exclude<SessionHeaderProof, { kind: 'needs_second_sign_in' }>
+  | Extract<SessionHeaderProof, { kind: 'proven' | 'cookie_session' }>
+  | Undecided
   | { readonly kind: 'compare' }
 
 /** What one witness URL proves (rules 1 to 6 of the module doc). */
@@ -358,9 +392,7 @@ export async function proveSessionHeaders(
   const ask = asker(input, signal ? AbortSignal.any([signal, deadline]) : deadline)
   const entries = [...candidates.headers]
   const witnesses = new Set([...(verifyUrl === null ? [] : [verifyUrl]), ...candidates.witnesses])
-  let unproven: Extract<Decision, { kind: 'unproven' }> = {
-    ...{ kind: 'unproven', reason: 'no_private_witness' },
-  }
+  let unproven: Undecided = { kind: 'unproven', reason: 'no_private_witness' }
   /** `step`'s outcome; null when its replays failed. A stopped or throttled sign-in stays stopped. */
   const attempt = async <T>(step: () => Promise<T>): Promise<T | null> => {
     if (deadline.aborted) return null
@@ -384,13 +416,24 @@ export async function proveSessionHeaders(
     }
     return false
   }
+  const cookiesContested = async (): Promise<boolean> => {
+    for (const url of witnesses) {
+      const contests = await attempt(() => contestsCookies(ask, url, entries, input.cookieFor(url)))
+      if (contests !== false) return true
+    }
+    return false
+  }
   for (const url of witnesses) {
     const decided = await attempt(() => decide(ask, url, input))
     if (decided === null) continue
     if (decided.kind === 'compare')
-      return { kind: 'needs_second_sign_in', cookieStands: await cookieStands() }
+      return {
+        kind: 'needs_second_sign_in',
+        cookies: (await cookieStands()) ? 'stand' : 'contested',
+      }
     if (decided.kind !== 'unproven') return decided
     if (decided.reason !== 'no_private_witness') unproven = decided
   }
-  return (await cookieStands()) ? { kind: 'cookie_session' } : unproven
+  const cookies = (await cookiesContested()) ? 'contested' : 'undecided'
+  return (await cookieStands()) ? { kind: 'cookie_session' } : { ...unproven, cookies }
 }

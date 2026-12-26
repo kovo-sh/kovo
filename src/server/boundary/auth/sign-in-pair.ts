@@ -1,7 +1,8 @@
 /**
  * A browser login as at most two sign-ins of the same account. The first one is enough for a cookie, bearer or
  * `Authorization` session, and for headers the stored session already qualified. Otherwise the account signs in once
- * more right away, because a session token changes from one sign-in to the next and a tenant selector does not. The
+ * more right away, because a session token changes from one sign-in to the next and a tenant selector does not (which
+ * also tells whether cookies no replay could tell from the headers are the session: `session-header-settlement.ts`). The
  * second sign-in cannot ask for a third (`browserLoginStrategy`'s return type), and one that fails is never repeated: a
  * CAPTCHA, a lockout or a one-time link only gets worse with every attempt.
  */
