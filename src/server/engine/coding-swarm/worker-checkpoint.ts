@@ -181,6 +181,10 @@ export class WorkerSession {
   get sessionTurns(): number {
     return this.turnsInSession
   }
+  /** The transcript index of the next appended message. */
+  get nextTranscriptIndex(): number {
+    return this.transcriptIndex
+  }
   /** The current conversation's first-miss recipe cards (`renderProveRun`). */
   get recipeCards(): KovoRunRecipeCards {
     return this.cards
