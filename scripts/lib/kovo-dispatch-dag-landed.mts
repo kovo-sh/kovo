@@ -136,11 +136,24 @@ export interface RetryLandingWhere {
   readonly since: string
 }
 
-/** `agents/<stream>` itself or a numbered retry `agents/<stream>-r<N>` (N all digits); never a longer sibling name. */
-export function isStreamOrRetry(branch: string, base: string): boolean {
+/**
+ * `agents/<stream>` itself or a numbered retry `agents/<stream>-r<N>` (N all digits); never a longer sibling name.
+ * One direction only: `retryStreamLandedOnMainline` must not read an earlier attempt as the landing of a later one.
+ */
+function isStreamOrRetry(branch: string, base: string): boolean {
   if (branch === base) return true
   const n = branch.startsWith(`${base}-r`) ? branch.slice(base.length + 2) : ''
   return n !== '' && [...n].every(c => c >= '0' && c <= '9')
+}
+
+/**
+ * Whether two branches are attempts of the same work: each is a common stem or a numbered retry of it, in any order
+ * (`foo`, `foo-r2`, `foo-r3`). Says whose commits they are, never that one of them landed.
+ */
+export function isSameWork(branch: string, other: string): boolean {
+  if (isStreamOrRetry(branch, other)) return true
+  const stem = other.slice(0, Math.max(0, other.lastIndexOf('-r')))
+  return isStreamOrRetry(other, stem) && isStreamOrRetry(branch, stem)
 }
 
 /**
