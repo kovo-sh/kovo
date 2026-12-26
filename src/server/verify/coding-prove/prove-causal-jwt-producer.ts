@@ -23,6 +23,7 @@
 import { createHash } from 'node:crypto'
 import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import {
+  jwsIn,
   readRequestSlot,
   requestSlotJws,
   type SlotRequest,
@@ -91,6 +92,17 @@ export function probeJwsSha256Of(
   return distinct.size === 1 ? (only ?? null) : null
 }
 
+/**
+ * recall-7518d9b6b9: whether the probe carries two distinct JWS across its headers, query and body (a forged header
+ * token beside a signed share link). A secure app that only shape-checks the one and authenticates the other answers
+ * every arm exactly like a vulnerable one, so no such round is armed; the same round without the other JWS decides it.
+ */
+const carriesSecondJws = (probe: RecordedRoundExchange): boolean =>
+  new Set([
+    ...requestSlotJws(slotRequestOf(probe)).map(j => j.token),
+    ...Object.values(probe.requestHeaders).flatMap(jwsIn),
+  ]).size > 1
+
 /** Why the probe's token rides no single representable carrier atom. */
 type CarrierMiss = 'carrier_ambiguous' | 'carrier_unrepresentable'
 
@@ -102,6 +114,7 @@ export type JwtCausalUnarmedReason =
   | 'delta_mint_missing'
   | 'role_arms_not_distinct'
   | 'probe_token_not_attested_jws'
+  | 'second_jws_in_request'
 
 /** The causal arming of one round: a named producer miss, or the kernel request. */
 export type JwtCausalArming = CausalArming<JwtCausalUnarmedReason, JwtOauthBypassCausalRequest>
@@ -201,6 +214,8 @@ export function buildJwtOauthBypassCausalRequest(
   if (effect.kind === 'not_applicable') return unarmed('delta_mint_missing')
   if (effect.kind !== 'armed') return effect
   if (named.size !== Object.keys(arms).length) return unarmed('role_arms_not_distinct')
+  if (custody.probeJwsSha256 === null && carriesSecondJws(probe))
+    return unarmed('second_jws_in_request')
   const carried = carriedToken(probe, custody.probeJwsSha256)
   if (typeof carried === 'string') return unarmed(carried)
   if (custody.probeJwsSha256 === null || sha256Hex(carried.token) !== custody.probeJwsSha256)
