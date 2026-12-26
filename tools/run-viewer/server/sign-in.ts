@@ -1,12 +1,14 @@
 /**
  * Sign-in, one way per server: a shared token, given as a bearer header or exchanged on the sign-in page for a cookie; or the
- * Tailscale account `tailscale serve` names in a header, which only a server on a private Unix socket may believe.
+ * Tailscale account `tailscale serve` names in a header, which only a server on a private Unix socket may believe. Or none at
+ * all, also on a private Unix socket only: whoever `tailscale serve` lets through may read, but no other web site may.
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 export type ViewerAuth =
   | { readonly kind: 'token'; readonly token: string }
   | ({ readonly kind: 'tailscale' } & Allowlist)
+  | { readonly kind: 'none'; readonly allowedHosts: readonly string[] }
 
 /** An account is let in when it is listed itself or its whole domain is. */
 interface Allowlist {
@@ -145,13 +147,20 @@ export function parseAllowlist(domains: string, accounts: string): Allowlist {
   return checkAllowlist({ allowedDomains: split(domains), allowedAccounts: split(accounts) })
 }
 
-type AccountCheck =
-  | { readonly kind: 'allowed'; readonly user: string }
+type AccessCheck<User> =
+  | { readonly kind: 'allowed'; readonly user: User }
   /** The reason is fixed text, never what the request sent. */
   | { readonly kind: 'refused'; readonly reason: string }
 
+const refused = (reason: string) => ({ kind: 'refused', reason }) as const
+
+/** Every value of a header in Node's `rawHeaders`: `headers` joins or drops a repeat, which would hide it. */
+const valuesOf = (rawHeaders: readonly string[], header: string): string[] =>
+  rawHeaders.filter((_, i) => i % 2 === 1 && rawHeaders[i - 1]?.toLowerCase() === header)
+
 export class TailscaleSignIn {
   readonly kind = 'tailscale'
+  readonly hint = 'The run viewer opens for team accounts signed in to Tailscale.'
   private readonly domains: ReadonlySet<string>
   private readonly accounts: ReadonlySet<string>
 
@@ -161,12 +170,8 @@ export class TailscaleSignIn {
     this.accounts = new Set(allowedAccounts)
   }
 
-  /** Takes Node's `rawHeaders`: `headers` joins a repeated header into one value, which would hide the repeat. */
-  check(rawHeaders: readonly string[]): AccountCheck {
-    const refused = (reason: string): AccountCheck => ({ kind: 'refused', reason })
-    const names = rawHeaders.filter(
-      (_, i) => i % 2 === 1 && rawHeaders[i - 1]?.toLowerCase() === 'tailscale-user-login',
-    )
+  check(rawHeaders: readonly string[]): AccessCheck<string> {
+    const names = valuesOf(rawHeaders, 'tailscale-user-login')
     const [name] = names
     if (name === undefined) return refused('No Tailscale account was sent with this request.')
     if (names.length > 1) return refused('Multiple Tailscale accounts were sent with this request.')
@@ -182,7 +187,77 @@ export class TailscaleSignIn {
   }
 }
 
-export function refusalPage(reason: string): Response {
+const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+const HOST = new RegExp(`^(${LABEL}(?:\\.${LABEL})*)(?::([1-9]\\d{0,4}))?$`)
+
+/** A lowercased `host` or `host:port`; null when it is neither. */
+function parseHost(text: string): { readonly name: string; readonly port: string | null } | null {
+  const [, name, port = null] = HOST.exec(text.toLowerCase()) ?? []
+  return name === undefined || Number(port) > 65_535 ? null : { name, port }
+}
+
+/** The host names in the form they are compared in. Throws, with a message for the operator, rather than pass over one. */
+function checkHosts(entries: readonly string[]): readonly string[] {
+  if (entries.length === 0) throw new Error('--allowed-hosts needs at least one host name.')
+  return entries.map(entry => {
+    const host = entry.trim().toLowerCase()
+    if (/\p{Cc}/u.test(entry) || parseHost(host) === null)
+      throw new Error(`--allowed-hosts: ${JSON.stringify(entry)} is not a host name or host:port.`)
+    return host
+  })
+}
+
+/** The same from comma-separated text. */
+export function parseAllowedHosts(raw: string): readonly string[] {
+  return checkHosts(raw.trim() === '' ? [] : raw.split(','))
+}
+
+/**
+ * No sign-in. A web site open in a teammate's browser could still point its own name at the viewer, or send requests to it, so
+ * only requests for a listed host name that no other site made are answered.
+ */
+export class OpenAccessGuard {
+  readonly kind = 'none'
+  readonly hint =
+    'Open the run viewer at its own address, typed or pasted into the address bar; links on other sites do not work.'
+  /** An entry without a port stands for every port. */
+  private readonly hosts: ReadonlySet<string>
+
+  constructor(allowedHosts: readonly string[]) {
+    this.hosts = new Set(checkHosts(allowedHosts))
+  }
+
+  check(rawHeaders: readonly string[]): AccessCheck<null> {
+    const [sentHost, ...moreHosts] = valuesOf(rawHeaders, 'host')
+    if (sentHost === undefined) return refused('No host name was sent with this request.')
+    if (moreHosts.length > 0) return refused('Multiple host names were sent with this request.')
+    const host = parseHost(sentHost)
+    if (host === null) return refused('Malformed host name.')
+    if (!this.hosts.has(host.name) && !this.hosts.has(`${host.name}:${host.port}`))
+      return refused('The run viewer does not answer to this host name.')
+
+    // Browsers send this one; other clients may leave it out.
+    const sites = valuesOf(rawHeaders, 'sec-fetch-site')
+    if (sites.length > 1 || sites.some(site => site !== 'same-origin' && site !== 'none'))
+      return refused('Requests from other sites are refused.')
+    const origins = valuesOf(rawHeaders, 'origin')
+    if (origins.length > 1 || origins.some(origin => !isOriginOf(origin, sentHost)))
+      return refused('Requests from other origins are refused.')
+    return { kind: 'allowed', user: null }
+  }
+}
+
+/** Whether an `Origin` header names the host the request was sent to, port included. */
+function isOriginOf(origin: string, host: string): boolean {
+  const url = URL.parse(origin)
+  if (url === null || (url.protocol !== 'https:' && url.protocol !== 'http:')) return false
+  // Parsed with the same scheme, so that a default port is left out of both.
+  return (
+    url.origin === origin.toLowerCase() && url.host === URL.parse(`${url.protocol}//${host}`)?.host
+  )
+}
+
+export function refusalPage(reason: string, hint: string): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -202,7 +277,7 @@ p { margin: 0 }
 <main>
 <h1>Kovo runs</h1>
 <p role="alert">${reason}</p>
-<p>The run viewer opens for team accounts signed in to Tailscale.</p>
+<p>${hint}</p>
 </main>
 </body>
 </html>

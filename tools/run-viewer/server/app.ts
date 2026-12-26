@@ -1,6 +1,7 @@
 /**
  * The run viewer's web server: the runs list, one run's timeline, chats, steps and working files, and the built pages.
- * Everything but the sign-in form needs a signed-in request, by shared token or by Tailscale account, never both. It only reads: no route changes a run or its folder.
+ * Everything but the sign-in form needs a signed-in request, by shared token or by Tailscale account, never both; or, with no
+ * sign-in, one for a listed host name that no other site made. It only reads: no route changes a run or its folder.
  */
 import { lstatSync, readdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -19,6 +20,7 @@ import { listRunFiles, readRunFile } from './run-files.ts'
 import { type FoundRun, runDbOf, RunIndex } from './run-index.ts'
 import { lookAtRun, RunRecords, type TextRule } from './run-records.ts'
 import {
+  OpenAccessGuard,
   refusalPage,
   signInPage,
   TailscaleSignIn,
@@ -108,12 +110,16 @@ function loadPages(dir: string): ReadonlyMap<string, { type: string; bytes: Buff
   )
 }
 
-function signInFor(auth: ViewerAuth): TokenSignIn | TailscaleSignIn {
+type SignIn = TokenSignIn | TailscaleSignIn | OpenAccessGuard
+
+function signInFor(auth: ViewerAuth): SignIn {
   switch (auth.kind) {
     case 'token':
       return new TokenSignIn(auth.token)
     case 'tailscale':
       return new TailscaleSignIn(auth)
+    case 'none':
+      return new OpenAccessGuard(auth.allowedHosts)
     default:
       return assertNever(auth)
   }
@@ -139,7 +145,7 @@ const LOGGED_SECTIONS: ReadonlySet<string> = new Set(['run', 'timeline', 'files'
 
 export class RunViewer {
   private readonly index: RunIndex
-  private readonly signIn: TokenSignIn | TailscaleSignIn
+  private readonly signIn: SignIn
   private readonly pages: ReturnType<typeof loadPages>
   private readonly workRoot: string
 
@@ -152,18 +158,19 @@ export class RunViewer {
     this.workRoot = workRoot
   }
 
-  /** Token sign-in only: anyone who reaches a network address can write the Tailscale header. */
+  /** Token sign-in only: anyone who reaches a network address can write the Tailscale header, or any host name. */
   async listen(port: number, host: string): Promise<Server> {
-    if (this.signIn.kind !== 'token') throw new Error('Tailscale sign-in needs a Unix socket.')
+    if (this.signIn.kind !== 'token')
+      throw new Error('A viewer without a token needs a Unix socket.')
     return this.start((server, done) => server.listen(port, host, done))
   }
 
   /**
-   * Tailscale sign-in only. The socket is its owner's alone (0600), so no other user of the machine can connect and claim an
-   * account; `tailscale serve` still can, as tailscaled runs as root.
+   * Tailscale sign-in, or none. The socket is its owner's alone (0600), so no other user of the machine can connect, or claim
+   * an account; `tailscale serve` still can, as tailscaled runs as root.
    */
   async listenSocket(socketPath: string): Promise<Server> {
-    if (this.signIn.kind !== 'tailscale') throw new Error('Token sign-in needs a network address.')
+    if (this.signIn.kind === 'token') throw new Error('Token sign-in needs a network address.')
     await clearStaleSocket(socketPath)
     return this.start((server, done) => {
       // Node binds before `listen` returns, so the socket never exists with a wider mode.
@@ -177,7 +184,12 @@ export class RunViewer {
   }
 
   private start(listen: (server: Server, done: () => void) => void): Promise<Server> {
-    const server = createServer((request, response) => void this.serve(request, response))
+    // Without a sign-in the guard refuses a missing Host itself, with a reason, where Node would send a bare 400.
+    const requireHostHeader = this.signIn.kind !== 'none'
+    const server = createServer(
+      { requireHostHeader },
+      (request, response) => void this.serve(request, response),
+    )
     return new Promise((resolve, reject) => {
       server.once('error', reject)
       listen(server, () => resolve(server))
@@ -209,10 +221,12 @@ export class RunViewer {
   }
 
   private async answer(request: IncomingMessage): Promise<Response> {
+    const { signIn } = this
+    const isRead = request.method === 'GET' || request.method === 'HEAD'
+    if (signIn.kind === 'none' && !isRead) return problem(405, 'Read only.')
     const url = URL.parse(request.url ?? '/', 'http://viewer.invalid')
     if (url === null) return problem(400, 'Bad request.')
     const { pathname, searchParams } = url
-    const { signIn } = this
     if (pathname === '/sign-in' && signIn.kind === 'tailscale') return problem(404, NOT_FOUND)
     if (pathname === '/sign-in' && signIn.kind === 'token' && request.method === 'POST') {
       const chunks: Buffer[] = []
@@ -225,7 +239,7 @@ export class RunViewer {
       }
       return signIn.submit(Buffer.concat(chunks).toString('utf8'), searchParams.get('next'))
     }
-    if (request.method !== 'GET' && request.method !== 'HEAD') return problem(405, 'Read only.')
+    if (!isRead) return problem(405, 'Read only.')
     const headers = new Headers()
     for (const name of ['authorization', 'cookie', 'last-event-id']) {
       const value = request.headers[name]
@@ -233,13 +247,16 @@ export class RunViewer {
     }
     const isApi = pathname.startsWith('/api/')
     let user: string | null = null
-    if (signIn.kind === 'tailscale') {
-      const account = signIn.check(request.rawHeaders)
-      if (account.kind === 'refused')
-        return isApi ? problem(403, account.reason) : refusalPage(account.reason)
-      user = account.user
-    } else if (!signIn.accepts(headers))
-      return isApi ? problem(401, 'Sign in first.') : signInPage(`${pathname}${url.search}`)
+    if (signIn.kind === 'token') {
+      if (!signIn.accepts(headers))
+        return isApi ? problem(401, 'Sign in first.') : signInPage(`${pathname}${url.search}`)
+    } else {
+      const access = signIn.check(request.rawHeaders)
+      if (access.kind === 'refused')
+        return isApi ? problem(403, access.reason) : refusalPage(access.reason, signIn.hint)
+      user = access.user
+    }
+    if (pathname === '/sign-in' && signIn.kind === 'none') return problem(404, NOT_FOUND)
     if (pathname === '/api/runs') return Response.json(this.index.list())
     if (isApi) return this.runAnswer(pathname, searchParams, headers, user)
     const page =
@@ -252,7 +269,7 @@ export class RunViewer {
     path: string,
     query: URLSearchParams,
     headers: Headers,
-    /** Null: signed in with the shared token, which names nobody. */
+    /** Null: signed in with the shared token, or not at all, which names nobody. */
     user: string | null,
   ): Promise<Response> {
     let parts: string[]
