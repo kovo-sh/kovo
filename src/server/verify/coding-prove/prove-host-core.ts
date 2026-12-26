@@ -75,7 +75,7 @@ import {
 import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
-import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { QuietWindowRace, RoundIsolation } from './prove-quiet-window.ts'
 import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
@@ -268,8 +268,8 @@ export interface ProveHostCore {
   readonly originQuiesce: ProveOriginQuiescePort
   /** Live round leases: round session -> origin -> hold (entries dropped at round end, so bounded by live rounds). */
   readonly roundLeases: Map<string, Map<string, RoundQuiesceHold>>
-  /** Round sessions whose window settled `foreign_mutations_in_window` (taken at round end, bounded by live rounds). */
-  readonly quietWindowRaces: Set<string>
+  /** Round session -> the quiet-window race its settlement met (taken at round end, bounded by live rounds). */
+  readonly quietWindowRaces: Map<string, QuietWindowRace>
   /** Armed lazy quiet windows: round session -> window (dropped at round end, so bounded by live rounds). */
   readonly roundQuietWindows: Map<string, RoundQuietWindow>
   /** C100 M3: proof round session -> its isolation claim / phase (dropped at round end, bounded by live rounds). */
@@ -354,7 +354,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     runHorizon: opts.runHorizon,
     originQuiesce: opts.originQuiesce,
     roundLeases: new Map(),
-    quietWindowRaces: new Set(),
+    quietWindowRaces: new Map(),
     roundQuietWindows: new Map(),
     roundIsolation: new Map(),
     fsSentinels: opts.fsSentinels,

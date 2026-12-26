@@ -523,7 +523,8 @@ async function settleOnce(
   )
   const { miss, result } = held.value
   // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
-  if (miss !== null) noteQuietWindowRace(core, state.session, sealed.raced ? miss : null)
+  if (miss !== null)
+    noteQuietWindowRace(core, state.session, sealed.raced ? miss : null, 'kernel_input')
   return { outcome: { kind: result.confirmed ? 'confirmed' : 'refuted', result }, held }
 }
 
