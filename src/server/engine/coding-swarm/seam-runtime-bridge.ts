@@ -263,8 +263,7 @@ function resolveEngineConfig(
   const stored = seam.storage.run(runId)
   // No operator budget configured => the engine is bounded by the run deadline / broker run-limit checks only. No
   // wall-clock-derived turn ceiling either: the operator's `budgetUsd` + the deadline `AbortSignal` bound the run.
-  const budgetUsd =
-    positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
+  const budgetUsd = positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
   const topology = seam.concurrencyTopology
   // `--focus-report` rides the run's stamped `--report` intake (never benchmark-eligible): its plane doc reaches the engine.
   const report = seam.swarmRuntime?.externalReport ?? null

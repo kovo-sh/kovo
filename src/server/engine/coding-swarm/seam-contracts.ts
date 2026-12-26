@@ -174,7 +174,7 @@ export interface CodingSwarmSeamContract {
   readonly repo: RunRepoPort
 }
 
-const validDeadline = (v: number | undefined): v is number =>
+const validDeadline = (v: number | null): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v > 0
 
 /** The live seam's stall-credited horizon when bound (it supersedes the plain pair), else the declared pair. */
@@ -253,7 +253,7 @@ export function horizonEngineBounds(
       const { deadlineMs, signal } = seam
       return {
         deadlineMs: validDeadline(deadlineMs) ? deadlineMs : undefined,
-        signal,
+        signal: signal ?? undefined,
       }
     }
     default:

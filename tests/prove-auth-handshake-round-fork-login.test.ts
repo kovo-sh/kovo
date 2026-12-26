@@ -61,6 +61,7 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
     ...{ authKind: 'login', headerName: null, loginConfig, secret: 'pw', canaryMarkers: [] },
   }
   const seam: Parameters<typeof seamCredentialVaultPort>[0] = {
+    onEvent: null,
     swarmRuntime: { personas: new Map([['alice', alice]]), persistSwarmLead: unused },
     v9ProveRoundBroker: { workerId: 'fork-login', broker },
   }

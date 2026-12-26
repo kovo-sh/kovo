@@ -189,10 +189,11 @@ export function toWitnessSnapshot(
   seq: number,
   attested: readonly string[],
 ): RecordedRequestExchange {
-  const kept: Record<string, string> = {}
-  for (const [k, v] of Object.entries(ex.requestHeaders ?? {})) {
-    if (!hasHeaderName(SNAPSHOT_STRIPPED_HEADERS, k.trim().toLowerCase())) kept[k] = v
-  }
+  const kept = Object.fromEntries(
+    Object.entries(ex.requestHeaders ?? {}).filter(
+      ([k]) => !hasHeaderName(SNAPSHOT_STRIPPED_HEADERS, k.trim().toLowerCase()),
+    ),
+  )
   const reqHeaders = scrubAttestedAuthHeaders(kept, attested)
   const reqParsed = parseJsonSafe(ex.requestBody ?? undefined)
   const resParsed = parseJsonSafe(ex.responseBody ?? undefined)

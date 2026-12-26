@@ -120,7 +120,10 @@ export interface V9Option7ExecutionSeam {
   readonly wireCatalog?: WireTemplateCatalog | null
   /** The run's durable `frontier_items` store, or why this seam has none (its ledger then lives in memory only). */
   readonly frontierStore: FrontierStoreBinding
-  readonly onEvent?: (kind: string, message: string, detail: Record<string, unknown>) => void
+  /** The run's seam event sink; `null` = this seam publishes no seam events. */
+  readonly onEvent:
+    | ((kind: string, message: string, detail: Record<string, unknown>) => void)
+    | null
   readonly v9RepoDir?: string | null
   readonly routes?: readonly GridRoute[]
   readonly allowedOrigins?: readonly string[]
@@ -157,15 +160,17 @@ export interface V9Option7ExecutionSeam {
     /** The run's canary broker as the coding prove host's OOB custody (`bindBrokerOobCustody`). */
     readonly oobCustody?: ProveOobCustodyPort | null
   }
-  readonly deadlineMs?: number
+  /** A plain run deadline, read only by a seam that binds no `horizon`; `null` = none declared. */
+  readonly deadlineMs: number | null
   /**
    * The live run's ONE stall-credited horizon (`buildV9LiveSeam`): when bound it IS the run's deadline + signal (its
    * `deadlineMs` is a live read), so the engine's stop gate and Root runway honor credited provider stalls.
    */
   readonly horizon?: StallCreditedRunTimeHorizon
-  readonly budgetUsd?: number
-  readonly signal?: AbortSignal
-  readonly onTurn?: (record: Option7TurnRecord) => void
+  /** The run's cancellation signal; `null` = this seam is never cancelled. */
+  readonly signal: AbortSignal | null
+  /** Receives every committed assistant turn; `null` = no live turn counter. */
+  readonly onTurn: ((record: Option7TurnRecord) => void) | null
   readonly transcript?: {
     readonly directory: string
     readonly sessionId: string
@@ -180,6 +185,7 @@ export interface V9Option7ExecutionSeam {
     readonly elapsedMs: number
     readonly terminationReason: string
   }
-  readonly onComplete?: (result: Option7RunResult) => void
-  readonly onError?: (err: unknown) => void
+  /** Run settlement callbacks; `null` = nothing settles behind this seam (the terminal event is still recorded). */
+  readonly onComplete: ((result: Option7RunResult) => void) | null
+  readonly onError: ((err: unknown) => void) | null
 }

@@ -78,6 +78,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   NO_FRONTIER_STORE,
+  NO_SEAM_RUN_CONTROLS,
   ZERO_SEAM_METRICS,
   createTestCodingSwarmSeam,
   seamFieldsFor,
@@ -674,6 +675,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     rmSync(storeDir, { recursive: true, force: true })
   })
   const seam: V9Option7ExecutionSeam = {
+    ...NO_SEAM_RUN_CONTROLS,
     frontierStore: NO_FRONTIER_STORE,
     getMetrics: ZERO_SEAM_METRICS,
     hostRuntime: liveHostRuntime,
