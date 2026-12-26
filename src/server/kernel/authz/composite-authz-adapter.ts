@@ -8,7 +8,7 @@
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
  * opaque id, is not told from content; nor is an object that vanishes on its own before the owner's last read (a lifetime
  * that ran out, a read limit no answer counts down). Words, flags and sightings are read by where they sit on the wire, never
- * by a list of names: a short word is content only in the member the owner sent it as, a flag the create set may open the
+ * by a list of names: a short word is content only in the member the owner sent it as and in a record served whole, a flag the create set may open the
  * object until the prober is refused it (or a sibling flagged alike), and a `404` denies only an object known to exist.
  */
 import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
@@ -723,16 +723,18 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     const leaksContent = [...(responseLeaves(term) ?? [])].some(
       v => answered.has(v.trim().toLowerCase()) && isFresh(v),
     )
-    // A word is content only in the object's own record, in the very member the owner sent it as.
-    const leaksWord = recordsNaming(term, atoms).some(now =>
-      Object.entries(now).some(
-        ([k, v]) =>
-          typeof v === 'string' &&
-          !atoms.includes(v) &&
-          sentAuthoredWord(planned, k, v) &&
-          isFresh(v),
-      ),
-    )
+    // A word may be an enum a locked stub still shows. It counts only in the whole record: every record the create answered is
+    // served alike, member for member, and the one with the word holds all that the owner sent.
+    const served = recordsNaming(term, atoms)
+    const created = recordsNaming(setup, atoms)
+    const isWhole =
+      created.length > 0 && created.every(was => served.some(now => answersAlike(was, now)))
+    const isWord = ([k, v]: [string, unknown]): boolean =>
+      typeof v === 'string' && !atoms.includes(v) && sentAuthoredWord(planned, k, v) && isFresh(v)
+    const holdsSent = (now: Record<string, unknown>): boolean =>
+      Object.entries(planned ?? {}).every(([k, v]) => answersAlike(v, now[k]))
+    const leaksWord =
+      isWhole && served.some(now => holdsSent(now) && Object.entries(now).some(isWord))
     return leaksContent || leaksWord ? qualified : unproven('owner_planted_content_not_served')
   }
   if (gone !== undefined) {

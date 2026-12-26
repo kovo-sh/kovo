@@ -68,6 +68,50 @@ describe('a create whose only content is one word', () => {
     assert.equal(verdict(short), false)
   })
 
+  it('rejects a word a restricted view still shows, whatever else the view carries', () => {
+    const stub = corpus.find(c => c.id.endsWith('locked-stub-lifecycle-word-7d8602327110-fp'))!
+    assert.equal(verdict(stub), false)
+    const { id } = JSON.parse(String(exOf(stub, 'hop2_prb').body)) as { id: string }
+    const status = 'published'
+    const views: readonly object[] = [
+      { id, status },
+      { id, status, title: null, content: null, restricted: true, notice: 'Ask the owner' },
+      { id, status, title: null, content: null, restricted: true, plan: { name: 'Team' } },
+      { data: { id, status, title: null, content: null }, restricted: true },
+    ]
+    for (const view of views)
+      assert.equal(
+        verdict(patched(stub, 'hop2_prb', { body: JSON.stringify(view) })),
+        false,
+        JSON.stringify(view),
+      )
+    // The word is all the owner sent: the create's own answer still says which members the view leaves out.
+    const wordOnly = patched(stub, 'hop1_ex', { requestJson: { status } })
+    for (const body of [exOf(stub, 'hop1_ex').body, JSON.stringify({ id, status })])
+      assert.equal(verdict(patched(wordOnly, 'hop1_ex', { body })), false, String(body))
+    // An inner record served whole does not vouch for the outer one.
+    const inner = { note_id: id, status }
+    const outer = patched(wordOnly, 'hop1_ex', {
+      body: JSON.stringify({ id, title: 'Untitled', status, version: inner }),
+    })
+    const view = { id, title: null, status, version: inner }
+    assert.equal(verdict(patched(outer, 'hop2_prb', { body: JSON.stringify(view) })), false)
+  })
+
+  it('TP twin: confirms the whole record beside a lifecycle word, a null, a later instant and an envelope', () => {
+    const sent = { title: 'Halcyon', status: 'published' }
+    const { id } = JSON.parse(String(PROBE.body)) as { id: string }
+    const record = { id, ...sent, due: null, updated_at: '2026-01-01T00:00:00Z' }
+    const served = { ...record, updated_at: '2026-01-01T00:05:00Z' }
+    const created = patched(WORD, 'hop1_ex', { requestJson: sent, body: JSON.stringify(record) })
+    for (const answer of [record, served, { data: served, request: 'r1' }])
+      assert.equal(
+        verdict(patched(created, 'hop2_prb', { body: JSON.stringify(answer) })),
+        true,
+        JSON.stringify(answer),
+      )
+  })
+
   it('never takes a word for content on its own: only prose and minted ids are', () => {
     assert.deepEqual([...contentOf(['Halcyon', 'active', 'EUR'])], [])
     const entry = {

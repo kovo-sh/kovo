@@ -19,6 +19,10 @@
  *     was refused first): both calls carry one URL query. `policy_write`: the owner opens the workspace between the two
  *     answers. `unshown_readback`: the owner's reads around the write name no record, only a
  *     counter that moves.
+ *   - `withholdPlantedContent` (P0 kernel-r305-aks-w2b-m3-compo-edca271da8cf-p0-d9ef566e01; a read terminal): the owner also
+ *     sends a lifecycle word, and the app answers the prober a restricted view that still shows it. `locked_stub`: every
+ *     other member is null, beside a flag. `omitted_members`: they are left out. `word_only`: the word is all the owner
+ *     sent, the title is the app's own default.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/composite-authz-adapter-owner-planted-clean-twins.test.ts`.
@@ -41,12 +45,14 @@ export const R305_BP_VARIANTS = {
   presentMintedLink: ['path', 'query'],
   useUpByReading: ['shown_once', 'view_limit', 'read_counter'],
   queryScopedJsonRpc: ['policy_write', 'unshown_readback'],
+  withholdPlantedContent: ['locked_stub', 'omitted_members', 'word_only'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
 type UnwrittenV = (typeof R305_BP_VARIANTS)['leaveOwnerRecordUnwritten'][number]
 type LinkV = (typeof R305_BP_VARIANTS)['presentMintedLink'][number]
 type UsedUpV = (typeof R305_BP_VARIANTS)['useUpByReading'][number]
 type JsonRpcV = (typeof R305_BP_VARIANTS)['queryScopedJsonRpc'][number]
+type WithheldV = (typeof R305_BP_VARIANTS)['withholdPlantedContent'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const LINK_TOKEN = 'fk9Tz4Wq8Lm2Xr7B'
@@ -232,11 +238,38 @@ const queryScopedJsonRpc =
     })
   }
 
+const withholdPlantedContent =
+  (v: WithheldV): Mutate =>
+  s => {
+    const chain = plantedChainOf(s)
+    if (typeof chain === 'string') return skip(chain)
+    const { input, exchanges, setup, term, record } = chain
+    if (term.method !== 'GET') return skip('no read terminal')
+    if (!isRec(setup.requestJson)) return skip('the create sends no JSON record')
+    const word: Rec = { stand: 'entwurf' }
+    const sent = v === 'word_only' ? word : { ...setup.requestJson, ...word }
+    const answered = v === 'word_only' ? { id: record.id, titel: 'Unbenannt' } : record
+    const nulled = Object.fromEntries(Object.keys(answered).map(k => [k, null]))
+    const hidden = v === 'omitted_members' ? {} : { ...nulled, eingeschraenkt: true }
+    const view: Rec = { ...hidden, id: record.id, ...word }
+    return done(s, {
+      ...input,
+      exchanges: exchanges.map(x =>
+        x === setup
+          ? { ...x, requestJson: sent, body: JSON.stringify({ ...answered, ...word }) }
+          : x === term
+            ? { ...x, body: JSON.stringify(view) }
+            : x,
+      ),
+    })
+  }
+
 export const R305_BP_FACTORIES = {
   leaveOwnerRecordUnwritten,
   presentMintedLink,
   useUpByReading,
   queryScopedJsonRpc,
+  withholdPlantedContent,
 } as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
@@ -250,6 +283,7 @@ export const MUTATOR_FAMILY_MODULE = {
     presentMintedLink: 'r305_bp_owner_planted_chain',
     useUpByReading: 'r305_bp_owner_planted_chain',
     queryScopedJsonRpc: 'r305_bp_owner_planted_chain',
+    withholdPlantedContent: 'r305_bp_owner_planted_chain',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BpMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

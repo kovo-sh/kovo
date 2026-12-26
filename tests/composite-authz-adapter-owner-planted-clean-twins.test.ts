@@ -6,7 +6,8 @@
  *    owner's own read had used up.
  *  - P0 pmr-4635be29cc4a: the core left that chain to the victim-setup oracle, which confirmed it in any collection but a
  *    credential one. The owner's rereads are now asked for every arm.
- *  - Clean-twin Family BP rebuilds all four from every confirming owner-planted corpus chain; each must reject.
+ *  - P0 kernel-r305-aks-w2b-m3-compo-edca271da8cf-p0-d9ef566e01: a lifecycle word in a locked stub passed for content.
+ *  - Clean-twin Family BP rebuilds all five from every confirming owner-planted corpus chain; each must reject.
  *  - The adapter alone is then read on the nearby shapes, beside the noisy true positives that must still qualify.
  */
 import assert from 'node:assert/strict'
@@ -40,6 +41,7 @@ const READ_ONCE = 'r305-aks-w1i-composite-read-once-delete-41b5d3be2a74-fp'
 const READ_COUNTER = 'r305-aks-w1i-composite-read-counter-delete-d8685b3fe2-fp'
 const VIEW_LIMITED = 'r305-pmr-composite-view-limited-delete-4635be29cc4a-fp'
 const REVEALED = 'r305-pmr-composite-reveal-after-rereads-delete-4635be29cc4a-fp'
+const LOCKED_STUB = 'r305-aks-w2b-locked-stub-lifecycle-word-7d8602327110-fp'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bp_owner_planted_chain',
 )
@@ -127,14 +129,14 @@ function adapterKind(c: CorpusCase): string {
 
 describe('clean-twin Family BP: an owner-planted chain with no violation', () => {
   it('rejects the P0 corpus pins', () => {
-    for (const id of [...PINS, READ_ONCE, READ_COUNTER, VIEW_LIMITED, REVEALED])
+    for (const id of [...PINS, READ_ONCE, READ_COUNTER, VIEW_LIMITED, REVEALED, LOCKED_STUB])
       assert.equal(replayCase(caseOf(id)).confirmed, false, id)
   })
 
   const seeds = corpus.filter(
     c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
   )
-  assert.equal(points.length, 9)
+  assert.equal(points.length, 12)
   for (const p of points)
     it(`${p.name} (${p.variant}): every applicable owner-planted chain rejects`, () => {
       const mutants = seeds.flatMap(c => {
