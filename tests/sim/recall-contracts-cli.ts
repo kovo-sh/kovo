@@ -1,6 +1,7 @@
 /** `scripts/sim-recall-contracts.mts` as its own process, which ends only once nothing it opened is still open. */
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { spawnAsync } from '../helpers/spawn-async.ts'
 import { LEDGER_FAULT_ENV, type LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
 import type { CellOutcome, Lane } from './recall-contracts.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
@@ -35,11 +36,14 @@ async function inSlot<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Every cell of `run`, in seed order; throws when the process printed anything but one outcome per cell. */
-export const runCells = (run: CellRun): Promise<readonly CellOutcome[]> =>
-  inSlot(() => spawnCells(run))
+/** The test a process belongs to: it dies with it. */
+type Owner = Pick<TestContext, 'after' | 'signal'>
 
-async function spawnCells(run: CellRun): Promise<readonly CellOutcome[]> {
+/** Every cell of `run`, in seed order; throws when the process printed anything but one outcome per cell. */
+export const runCells = (t: Owner, run: CellRun): Promise<readonly CellOutcome[]> =>
+  inSlot(() => spawnCells(t, run))
+
+async function spawnCells(t: Owner, run: CellRun): Promise<readonly CellOutcome[]> {
   const { lane = 'virtual', scenario, twins, seeds, fault } = run
   const args = [
     ...(fault === undefined ? [] : ['--import', HOOK]),
@@ -47,29 +51,21 @@ async function spawnCells(run: CellRun): Promise<readonly CellOutcome[]> {
     ...twins.flatMap(twin => ['--twin', twin]),
     ...seeds.flatMap(seed => ['--seed', String(seed)]),
   ]
-  const child = spawn(process.execPath, args, {
+  const { status, stdout, stderr } = await spawnAsync(t, process.execPath, args, {
     cwd: ROOT,
     env: {
       ...process.env,
       [LEDGER_FAULT_ENV]: fault === undefined ? '' : JSON.stringify(fault),
     },
+    signal: t.signal,
   })
-  const [out, err] = [child.stdout, child.stderr].map(async stream =>
-    Buffer.concat(await stream.toArray()).toString('utf8'),
-  )
-  const code = await new Promise<number | null>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('close', resolve)
-  })
-  const outcomes = (await out!)
+  const outcomes = stdout
     .split('\n')
     .filter(line => line.startsWith('{'))
     .map(line => JSON.parse(line) as CellOutcome)
   const expected = outcomes.some(o => o.failure !== null) ? 1 : 0
-  if (outcomes.length !== twins.length * seeds.length || code !== expected)
-    throw new Error(
-      `${args.join(' ')} exited ${code} after ${outcomes.length} cells:\n${await err}`,
-    )
+  if (outcomes.length !== twins.length * seeds.length || status !== expected)
+    throw new Error(`${args.join(' ')} exited ${status} after ${outcomes.length} cells:\n${stderr}`)
   return outcomes
 }
 

@@ -15,11 +15,11 @@ const SEEDS = [1, 2, 3, 4, 5, 6, 7, 8]
 describe('recall contracts, real sockets', { concurrency: true }, () => {
   for (const [nth, scenario] of LANES.loopback.entries()) {
     const seeds = SEEDS.filter(seed => seed % LANES.loopback.length === nth)
-    test(`${scenario}, seeds ${seeds}: the virtual lane's rows and trips`, async () => {
+    test(`${scenario}, seeds ${seeds}: the virtual lane's rows and trips`, async t => {
       const cells = { scenario, twins: ['vulnerable', 'hardened'], seeds } as const
       const [real, virtual] = await Promise.all([
-        runCells({ ...cells, lane: 'loopback' }),
-        runCells(cells),
+        runCells(t, { ...cells, lane: 'loopback' }),
+        runCells(t, cells),
       ])
       for (const cell of [...real, ...virtual]) assert.equal(cell.failure, null)
       assert.deepEqual(real.map(verdictOf), virtual.map(verdictOf))

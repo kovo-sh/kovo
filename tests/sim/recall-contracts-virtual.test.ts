@@ -26,13 +26,13 @@ const allHeld = (cells: readonly CellOutcome[]): void =>
 
 describe('recall contracts, virtual clock', { concurrency: true }, () => {
   for (const [nth, scenario] of SCANS.entries())
-    test(`${scenario}: 64 clean-twin seeds, and a byte-identical repeat`, async () => {
+    test(`${scenario}: 64 clean-twin seeds, and a byte-identical repeat`, async t => {
       // Every seed is repeated on one scenario, both builds.
       const seeds = SEEDS.filter(seed => seed % SCANS.length === nth)
       const [first, second, both, again] = await Promise.all([
-        ...HALVES.map(half => runCells({ scenario, twins: ['hardened'], seeds: half })),
-        runCells({ scenario, twins: ['vulnerable', 'hardened'], seeds }),
-        runCells({ scenario, twins: ['vulnerable'], seeds }),
+        ...HALVES.map(half => runCells(t, { scenario, twins: ['hardened'], seeds: half })),
+        runCells(t, { scenario, twins: ['vulnerable', 'hardened'], seeds }),
+        runCells(t, { scenario, twins: ['vulnerable'], seeds }),
       ])
       const clean = [...first!, ...second!]
       for (const cells of [clean, both!, again!]) allHeld(cells)
@@ -118,11 +118,11 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
 
 describe('each guard taken out trips its own contract', { concurrency: true }, () => {
   for (const [name, { contract, scenario, twin, fault }] of Object.entries(MUTANTS))
-    test(`${name}: ${contract}`, async () => {
+    test(`${name}: ${contract}`, async t => {
       const cell = { scenario, twins: [twin], seeds: [1] }
       const [intact, broken] = await Promise.all([
-        runCells(cell),
-        runCells({ ...cell, fault: { id: contract, ...fault } }),
+        runCells(t, cell),
+        runCells(t, { ...cell, fault: { id: contract, ...fault } }),
       ])
       allHeld(intact)
       assert.deepEqual(faultTripsOf(broken[0]!.trips), [contract], broken[0]!.failure ?? 'held')
