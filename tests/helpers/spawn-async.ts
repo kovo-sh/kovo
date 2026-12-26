@@ -52,6 +52,19 @@ function spawnGroupForTest(
   return child
 }
 
+/**
+ * `/bin/sh` arguments that run `file` in the shell's own pid (`exec`), on an empty stdin, tied to the spawning process:
+ * a watcher in the same process group blocks on the stdin pipe that process holds and SIGKILLs the group once the pipe
+ * ends, however its holder died (no `t.after` runs after a SIGKILL). Node closes the pipe when the child exits, which
+ * ends the watcher too. Spawn it with `detached: true` and a `'pipe'` stdin that is never ended.
+ */
+export function tetheredArgs(file: string, args: readonly string[]): string[] {
+  const tether = `exec 3<&0 </dev/null
+(read -r _ <&3; kill -KILL 0) >/dev/null 2>&1 &
+exec 3<&- "$@"`
+  return ['-c', tether, 'sh', file, ...args]
+}
+
 interface SpawnAsyncBase {
   readonly cwd: string
   readonly env?: NodeJS.ProcessEnv
@@ -86,18 +99,38 @@ export function spawnAsync(
   args: readonly string[],
   options: SpawnAsyncOptions,
 ): Promise<SpawnAsyncResult> {
+  return capture(t, file, args, options, options.input === undefined ? 'empty' : 'input')
+}
+
+/** `spawnAsync` for a long-running child that must not outlive this process, SIGKILL included (`tetheredArgs`). */
+export function spawnTetheredAsync(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  args: readonly string[],
+  options: SpawnAsyncOptions & { readonly input?: never },
+): Promise<SpawnAsyncResult> {
+  return capture(t, '/bin/sh', tetheredArgs(file, args), options, 'held')
+}
+
+function capture(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  args: readonly string[],
+  options: SpawnAsyncOptions,
+  stdin: 'empty' | 'input' | 'held',
+): Promise<SpawnAsyncResult> {
   return new Promise((resolve, reject) => {
     const child = spawnGroupForTest(t, file, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
       ...('signal' in options ? { signal: options.signal } : { timeout: options.timeout }),
-      stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      stdio: [stdin === 'empty' ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
     // A child may exit without reading its stdin: that EPIPE is no failure (as in `spawnSync`), its exit status decides.
     child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code !== 'EPIPE' && error.code !== 'ECONNRESET') reject(error)
     })
-    child.stdin?.end(options.input)
+    if (stdin === 'input') child.stdin?.end(options.input)
     let stdout = ''
     let stderr = ''
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
