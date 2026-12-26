@@ -3,15 +3,18 @@
  * (`scripts/lib/kernel-cosmetic-claim.ts` -> format-equivalence + emit-equivalence) in
  * `scripts/check-kernel-review.ts` (format-/emit-equivalent files are auto-exempt; a claim on a remaining file fails).
  * `scripts/check-contract-change.ts` only requires the trailer to authorize the parity bedrock; the claim is R3-05's.
- * Plus the strict paren-tolerant format AST identity (`scripts/lib/kernel-format-ast.ts`).
+ * Plus the strict paren-tolerant format AST identity (`scripts/lib/kernel-format-ast.ts`), the trailer parser's module
+ * surface (no hollow second verifier: post-merge P0 pmr-7ea10f64cc56), and the gate's TP-twin parity over real git ranges
+ * (the rule itself is pinned in `kernel-review-tp-twin-gate.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import * as claim from '../scripts/lib/kernel-cosmetic-claim.ts'
 import { verifyFormatEquivalentTsAst } from '../scripts/lib/kernel-format-ast.ts'
 import { emitCompilerOptions, verifyTypeOnlyEmitPair } from '../scripts/lib/kernel-emit-equivalence.ts'
 import { checkKernelReviewRepo, formatKernelReviewReport } from '../scripts/check-kernel-review.ts'
@@ -232,4 +235,111 @@ test('Kernel-cosmetic precedence: a malformed Reviewed-by (even beside Post-revi
   const lane = 'Post-review: pending oracle-status-guard\nReviewed-by: opus'
   const { kr, cli } = behavioralFixThenStrayCosmetic(t, lane)
   assertCosmeticFailClosed(lane, kr, cli)
+})
+
+test('kernel-cosmetic-claim exposes only the trailer parser consumed by check-kernel-review', () => {
+  assert.deepEqual(Object.keys(claim).sort(), [
+    'MALFORMED_COSMETIC_HINT',
+    'parseKernelCosmeticTrailer',
+  ])
+})
+
+test('parseKernelCosmeticTrailer: absent / claimed / malformed', () => {
+  assert.deepEqual(claim.parseKernelCosmeticTrailer('fix: x\n\nCo-Authored-By: a'), {
+    kind: 'absent',
+  })
+  assert.deepEqual(claim.parseKernelCosmeticTrailer('Kernel-cosmetic: jsdoc typo fix'), {
+    kind: 'claimed',
+    reason: 'jsdoc typo fix',
+  })
+  assert.deepEqual(claim.parseKernelCosmeticTrailer('Kernel-cosmetic: ok'), {
+    kind: 'malformed',
+    raw: 'ok',
+  })
+  assert.deepEqual(claim.parseKernelCosmeticTrailer('Kernel-cosmetic:'), {
+    kind: 'malformed',
+    raw: '(empty)',
+  })
+})
+
+const TWIN_RULE = 'scripts/lib/kernel-review-tp-twin.ts'
+const MONITORED = 'src/server/verify/policy-corroboration/counterparty-witness.ts'
+const PENDING = 'Post-review: pending oracle-status-guard'
+
+/** A repo whose base carries the TP-twin rule module (unless `grandfathered`), and a gate run over base..HEAD. */
+function twinRepo(t: { after: (fn: () => void) => void }, { grandfathered = false } = {}) {
+  const { repo, git } = initTempGitRepo(t, 'r3-tp-twin-')
+  const commit = (message: string, files: Record<string, string>, ...flags: string[]) => {
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(repo, rel)), { recursive: true })
+      writeFileSync(join(repo, rel), text)
+    }
+    git('add', '-A')
+    git('commit', ...flags, '-m', message)
+  }
+  commit('base', { [MONITORED]: BASE_KERNEL_SOURCE, ...(grandfathered ? {} : { [TWIN_RULE]: 'export {}\n' }) }, '--allow-empty')
+  const base = git('rev-parse', 'HEAD')
+  const gate = () => spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', base], { encoding: 'utf8' })
+  return { repo, git, commit, gate }
+}
+const twinCase = (side: 'fp' | 'tp', target: string) => ({
+  [`tests/parity/corpus/veto-${side}.json`]: JSON.stringify({
+    id: `veto-${side}`,
+    side,
+    expected: { confirmed: side === 'tp' },
+    covers: { files: [target] },
+  }),
+})
+const VETO_SOURCE = MUTATIONS[1]!.mutate(BASE_KERNEL_SOURCE)
+
+test('TP-twin parity: a kernel or verify veto pinned only by an FP case fails until its confirming twin lands', (t) => {
+  for (const [target, message] of [[KERNEL_FILE, `fix(kernel): veto\n\n${PENDING}`], [MONITORED, 'fix(review): veto']] as const) {
+    const { commit, gate } = twinRepo(t)
+    commit(message, { [target]: VETO_SOURCE, ...twinCase('fp', target) })
+    const missing = gate()
+    assert.equal(missing.status, 1, missing.stdout)
+    assert.match(missing.stderr, /add a confirming TP twin beside "veto-fp"/)
+    commit('test(parity): twin', twinCase('tp', target))
+    const paired = gate()
+    assert.equal(paired.status, 0, paired.stderr)
+  }
+})
+
+test('TP-twin parity: comment-only edits and ranges older than the rule module are exempt', (t) => {
+  const cosmetic = twinRepo(t)
+  cosmetic.commit('docs(kernel): reword\n\nKernel-cosmetic: comment and JSDoc rewording only', {
+    [KERNEL_FILE]: COMMENT_ONLY_SOURCE,
+    [MONITORED]: COMMENT_ONLY_SOURCE,
+    ...twinCase('fp', MONITORED),
+  })
+  const exempt = cosmetic.gate()
+  assert.equal(exempt.status, 0, exempt.stderr)
+
+  const old = twinRepo(t, { grandfathered: true })
+  old.commit('fix(review): veto', { [MONITORED]: VETO_SOURCE, ...twinCase('fp', MONITORED) })
+  const before = old.gate()
+  assert.equal(before.status, 0, before.stderr)
+  assert.ok(existsSync(join(REPO_ROOT, TWIN_RULE)), 'the grandfather marker tracks the module path')
+})
+
+test('TP-twin parity: a signed Expedited-kernel-fix only warns; an unsigned one still fails', (t) => {
+  const { repo, git, commit, gate } = twinRepo(t)
+  const operator = 'operator@example.invalid'
+  const key = join(repo, '.git', 'operator-key')
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', operator, '-f', key])
+  writeFileSync(`${key}.allowed`, `${operator} ${readFileSync(`${key}.pub`, 'utf8')}`)
+  git('config', 'gpg.format', 'ssh')
+  git('config', 'user.signingkey', key)
+  git('config', 'gpg.ssh.allowedSignersFile', `${key}.allowed`)
+  commit(`fix(kernel): hotfix\n\nExpedited-kernel-fix: ${operator} critical bypass hotfix`, {
+    [MONITORED]: VETO_SOURCE,
+    ...twinCase('fp', MONITORED),
+  })
+  const unsigned = gate()
+  assert.equal(unsigned.status, 1, unsigned.stdout)
+  assert.match(unsigned.stderr, /TP twin beside "veto-fp"/)
+  git('commit', '--amend', '--no-edit', '-S')
+  const signed = gate()
+  assert.equal(signed.status, 0, signed.stderr)
+  assert.match(signed.stderr, /WARN .*TP twin beside "veto-fp"/)
 })
