@@ -1,5 +1,5 @@
 /**
- * A branch re-armed after a deterministic gate failure gates solo. A branch that kept failing the same tests was
+ * A branch re-armed after two gate failures in a row gates solo; after one it groups like a fresh ticket. A branch that kept failing the same tests was
  * re-enqueued by its repair loop and grouped like a fresh ticket: every red gate ejected it and released its riders
  * (~40 min first-enqueue-to-land each). Now:
  *   - claim: a re-armed lead claims alone; a re-armed rider is left queued while the others group (the
@@ -56,7 +56,8 @@ const gatesSolo = (t: { readonly requeues?: unknown; readonly priority?: unknown
     { ...t, branch: 'agents/lead', preEnqueue: VERIFIED },
     { branch: 'agents/v', preEnqueue: VERIFIED },
   ]).tickets.length === 1
-const REARMED = [enqueueRow('repair')]
+const FAILED_ONCE = [enqueueRow('repair')]
+const REARMED = [enqueueRow('repair'), enqueueRow('repair')]
 const FLAKE_REARMED = [enqueueRow('flake')]
 
 interface Row {
@@ -152,6 +153,20 @@ test('a re-armed rider is left queued while the verified tickets around it group
   assert.deepEqual(claim(f).branches, ['agents/r'])
 })
 
+test('one failure keeps batching; the second in a row isolates, a conflict between them or not', t => {
+  const f = queueOf(t, [
+    { branch: 'agents/v1' },
+    { branch: 'agents/once', requeues: FAILED_ONCE },
+    { branch: 'agents/v2' },
+  ])
+  assert.deepEqual(claim(f).branches, ['agents/v1', 'agents/once', 'agents/v2'])
+  const conflict = enqueueRow('conflict', 'CONFLICT_DEFERRED')
+  assert.equal(gatesSolo({ requeues: [...FAILED_ONCE, conflict] }), false)
+  assert.equal(gatesSolo({ requeues: [...FAILED_ONCE, conflict, ...FAILED_ONCE] }), true)
+  assert.equal(gatesSolo({ requeues: [...REARMED, conflict] }), true, 'a conflict clears nothing')
+  assert.equal(gatesSolo({ requeues: [...FAILED_ONCE, ...FLAKE_REARMED, ...FAILED_ONCE] }), false)
+})
+
 test('a flake re-arm, a critical ticket and an infra retry after a flake keep batching', t => {
   const f = queueOf(t, [
     { branch: 'agents/f', requeues: FLAKE_REARMED },
@@ -218,7 +233,12 @@ test('a new-head push over the re-armed ticket keeps the standing until a gate p
   assert.equal(gatesSolo({ requeues: [...REARMED, newHead('queued')] }), true)
   assert.equal(
     gatesSolo({
-      requeues: [enqueueRow('gate_failure'), newHead('in_flight'), settleRow('infra_retry')],
+      requeues: [
+        ...FAILED_ONCE,
+        enqueueRow('gate_failure'),
+        newHead('in_flight'),
+        settleRow('infra_retry'),
+      ],
     }),
     true,
   )
@@ -229,17 +249,19 @@ test('a new-head push over the re-armed ticket keeps the standing until a gate p
     q.enqueueBranch({ branch: 'agents/y', sha: s, nonKernel: true }, { file: f.file, env: f.env })
   const entryY = () =>
     q.readQueue(f.file).entries.find((e: { branch: string }) => e.branch === 'agents/y')
-  enq(sha(21))
-  const claimed = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
-  q.applyBatchResults(claimed, [{ branch: 'agents/y', status: 'GATE_FAILED' }], {
-    file: f.file,
-    mainSha: sha(60),
-  })
+  for (const head of [20, 21]) {
+    enq(sha(head))
+    const claimed = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
+    q.applyBatchResults(claimed, [{ branch: 'agents/y', status: 'GATE_FAILED' }], {
+      file: f.file,
+      mainSha: sha(60),
+    })
+  }
   enq(sha(22))
   enq(sha(23))
   const kinds = entryY().requeues.map((r: { cause: { kind: string } }) => r.cause.kind)
   assert.equal(kinds.at(-1), 'new_head')
-  assert.equal(gatesSolo(entryY()), true, 'no gate passed since the GATE_FAILED')
+  assert.equal(gatesSolo(entryY()), true, 'no gate passed since the second GATE_FAILED')
   const again = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
   q.applyBatchResults(again, [{ branch: 'agents/y', status: 'MERGED', sha: sha(23) }], {
     file: f.file,
@@ -257,14 +279,20 @@ test('the real enqueue -> gate failure -> repair re-enqueue records the standing
     q.readQueue(f.file).entries.find((e: { branch: string }) => e.branch === 'agents/x')
   enq(sha(11))
   assert.equal(gatesSolo(entryX()), false, 'a fresh ticket groups')
-  const claimed = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
-  q.applyBatchResults(claimed, [{ branch: 'agents/x', status: 'GATE_FAILED' }], {
-    file: f.file,
-    mainSha: sha(50),
-  })
-  enq(sha(12)) // the repair loop's new head
+  const failGate = () => {
+    const claimed = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
+    q.applyBatchResults(claimed, [{ branch: 'agents/x', status: 'GATE_FAILED' }], {
+      file: f.file,
+      mainSha: sha(50),
+    })
+  }
+  failGate()
+  enq(sha(10)) // the repair loop's new head
+  assert.equal(gatesSolo(entryX()), false, 'one red gate keeps it grouping')
+  failGate()
+  enq(sha(12))
   assert.equal(entryX().state, 'queued')
-  assert.equal(gatesSolo(entryX()), true, 'a repair after a red gate isolates')
+  assert.equal(gatesSolo(entryX()), true, 'the second red gate in a row isolates')
   const again = q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 })
   q.applyBatchResults(again, [{ branch: 'agents/x', status: 'MERGED', sha: sha(12) }], {
     file: f.file,
