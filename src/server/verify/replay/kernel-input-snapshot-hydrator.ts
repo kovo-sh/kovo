@@ -39,12 +39,6 @@ import { kisLosslessPathOf } from './kis-capsule-arms.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
 import { encodeKisMintDraw } from './kis-mint-custody-codec.ts'
-import {
-  decodeKisPlantedRow,
-  encodeKisPlantedRow,
-  kernelPlantedRowOf,
-  liveMintPlantedRowSlot,
-} from './kis-planted-row-codec.ts'
 import { hydrateKisTenantHierarchy } from './kis-tenant-hierarchy-codec.ts'
 
 /** Tenancy window stamps of one fact (absent stays absent; a sealed `jarLineage` re-frozen). */
@@ -86,11 +80,6 @@ export const windowPremises = ({
 export const anchorsVictimSetup = (mode: TenancyCanaryInput['mode'] | undefined): boolean =>
   mode === 'read' || mode === 'secondary_fk_write' || mode === 'derived_copy'
 
-/** The kernel planted row of a parsed capsule canary (parse already refused every undecodable slot). */
-const kernelRowOfCanary = (c: KisCanary) => {
-  const d = decodeKisPlantedRow(c)
-  return d.ok ? kernelPlantedRowOf(d.slot) : {}
-}
 /** The capsule canaries of a kernel host mint ledger (tenancy and RBAC share this one codec). */
 export function kisCanariesOfLedger(
   ledger: readonly HostCanaryMintRecord[] | undefined,
@@ -102,7 +91,6 @@ export function kisCanariesOfLedger(
     ownerTenant: m.ownerTenant,
     mintedInExchangeId: m.mintedInExchangeId ?? null,
     mintedSeq: m.mintedSeq ?? null,
-    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)),
     ...encodeKisMintDraw(mintRecordDrawOf(m)),
   }))
 }
@@ -115,7 +103,6 @@ function ledgerOfKisCanaries(canaries: readonly KisCanary[]): HostCanaryMintReco
     purpose: m.purpose as HostCanaryMintRecord['purpose'],
     ...(m.mintedInExchangeId !== null ? { mintedInExchangeId: m.mintedInExchangeId } : {}),
     ...(m.mintedSeq !== null ? { mintedSeq: m.mintedSeq } : {}),
-    ...kernelRowOfCanary(m),
     ...(m.draw ? { draw: m.draw } : {}), // CFVC: the decoded host draw (parse refused every unsatisfied draw)
   }))
 }

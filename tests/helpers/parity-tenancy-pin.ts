@@ -10,11 +10,11 @@
 import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { RunGrantCustodyInput } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
-import type {
-  CarriedPlantedRowRef,
-  PlantedRowRef,
-} from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
-import { decodeKisPlantedRow } from '../../src/server/verify/replay/kis-planted-row-codec.ts'
+import type { PlantedRowRef } from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
+import {
+  decodeKisPlantedRow,
+  type CarriedPlantedRowRef,
+} from '../../src/server/verify/replay/kis-planted-row-codec.ts'
 
 export interface TenancyPin {
   mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
@@ -67,8 +67,8 @@ export interface TenancyPin {
   /** QA-A1A78DA5D R3-05 review: raw wire request body strings per exchange id (preserves duplicate JSON keys). */
   rawRequestBodies?: Readonly<Record<string, string>>
   /**
-   * SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row on the victim mint record (`plantedRow`); DJ-WIRE-ANCHOR
-   * F3b: a host custody row also carries its pk's wire address `carrier` (the kernel reads only a carried row as `custody`).
+   * SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row a frozen case recorded on the victim mint record;
+   * DJ-WIRE-ANCHOR F3b: a custody row also carries its pk's wire address `carrier`. Decode-only: the kernel reads neither.
    */
   plantedRow?: PlantedRowRef | CarriedPlantedRowRef
   /** PGT-E0B R3-05 review: host binary response custody (`responseBinary`) per exchange id (base64 export bytes). */
