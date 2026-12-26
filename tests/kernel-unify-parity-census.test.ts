@@ -173,6 +173,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'objbind-volatile-public-sibling-write-tp/glance/prb',
     'r3-11-cross-tenant-read-tp/entitled/prb',
     'r3-13-oracle-spec-canonical-authz-tp/ctl_owner_a/prb_owner_b',
+    'r305-aks-w1e-anon-neutral-query-and-header-tp/entitled/prb',
     'r305-cfvc-slug-mutation-canary-write-tp/before/prb',
     'r305-dj-bhw-s1-body-key-control-tp/entitled/prb',
     'r305-dj-bhw-s2-dbdiff-body-key-tp/entitled/prb',
