@@ -11,6 +11,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { isAsciiDigit, isAsciiLetter } from './ascii-class.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { requestTextPlanes } from './body-presence.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
@@ -29,7 +30,7 @@ import type { PrgIdSite } from './object-binding-controls.ts'
 import { requestRawMentionsId } from './object-binding-prg-mention.ts'
 import { responseTextOf, surelyBefore } from './object-binding-types.ts'
 import type { BindingExchange, BindingView, PathSwapRefusal } from './object-binding-types.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import {
   exchangeMentions,
   factPrincipalKey,
@@ -137,9 +138,6 @@ export const sameSegments = (a: readonly string[], b: readonly string[]): boolea
 export const pathOf = (x: BindingExchange): readonly string[] | null =>
   x.request.target.split('?', 1)[0]!.includes('%') ? null : requestPathSegments(x.request.target)
 
-export const isAsciiLetter = (ch: string): boolean =>
-  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-export const isAsciiDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /** A static route word: ASCII letter-led, letters, `_` and `-` only (the legacy static-segment class). */
 export const isStaticWord = (s: string): boolean =>
   s !== '' &&

@@ -23,7 +23,7 @@ import {
   isHttpAuthDenied,
   isObjectIdKey,
 } from '../fact-graph/predicates.ts'
-import { readResponseJson, walkJson } from '../invariants/victim-setup-idor-response.ts'
+import { readResponseJson, walkJson } from '../support/response-json.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'

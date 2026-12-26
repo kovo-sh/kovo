@@ -32,7 +32,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { sealFactTranscript } from './shared-authz-bedrock.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import { normStr } from './tenant-identity.ts'
 import { exchangeMentions, sealedRequestBody } from './tenancy-wire-primitives.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'

@@ -59,13 +59,15 @@ import {
   hasSubstantiveJsonValue,
   isJsonDenialBody,
   isStaticAssetResponse,
+  walkReading,
+  type ResponseVocabulary,
+} from './victim-setup-idor-response.ts'
+import {
   jsonText,
   parsedOrUndefined,
   readResponseJson,
-  walkReading,
   walkJson,
-  type ResponseVocabulary,
-} from './victim-setup-idor-response.ts'
+} from '../support/response-json.ts'
 import {
   STRUCTURED_ENVELOPE_TRANSPORTS,
   braceIdentifierList,

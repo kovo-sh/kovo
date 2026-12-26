@@ -18,7 +18,7 @@ import {
   type JsonLeaf,
 } from '../support/bounded-json-walk.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import {
   decodeUrlencodedPlane,
   type UrlencodedPlaneReading,

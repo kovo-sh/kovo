@@ -23,11 +23,8 @@ import { need } from '../primitives/index.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import type { SealedRequestBody } from './scoped-capability-lattice.ts'
-import {
-  boundedContains,
-  type HostTenantProvisioning,
-  type ProvenanceExchange,
-} from './tenancy-grant-provenance.ts'
+import { type HostTenantProvisioning, type ProvenanceExchange } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import { isMethodOverridden, objectHasPublicAudience } from './tenancy-visibility-helpers.ts'
 import { normStr } from './tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'

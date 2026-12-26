@@ -45,7 +45,7 @@ import {
   stripErrorSubtrees,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import {
   canonicalBodyText,
   oracleFactId,

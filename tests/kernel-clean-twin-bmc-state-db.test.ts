@@ -113,7 +113,7 @@ describe('state_race and db_bracket (real kernel, real HMAC)', () => {
       }
   })
 
-  test('a prior replay is exempt only as the claim re-sent: byte-exact, or one draw rotated in a prior run', () => {
+  test('a prior replay is exempt only byte-exact: a rotated draw rejects, in a prior run too', () => {
     const replay = (
       kind: 'replay_exact' | 'replay_rotated' | 'replay_mutated',
       at: 'g_pre' | 'prior_run',
@@ -122,7 +122,7 @@ describe('state_race and db_bracket (real kernel, real HMAC)', () => {
       assert.equal(replay('replay_exact', at), 'confirmed')
       assert.equal(replay('replay_mutated', at), 'db_row_diff_actor_prior_write')
     }
-    assert.equal(replay('replay_rotated', 'prior_run'), 'confirmed')
+    assert.equal(replay('replay_rotated', 'prior_run'), 'db_row_diff_actor_prior_write')
     assert.equal(replay('replay_rotated', 'g_pre'), 'db_row_diff_actor_prior_write')
   })
 

@@ -55,7 +55,7 @@ import {
 import { sealFactTranscript } from '../support/shared-authz-bedrock.ts'
 import { sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
 import { ambiguousTarget, sameConcreteTarget } from '../support/tenancy-visibility-helpers.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import * as fsm from '../support/field-scope-membership.ts'

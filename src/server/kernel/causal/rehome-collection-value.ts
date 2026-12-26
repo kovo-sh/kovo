@@ -42,7 +42,7 @@ import type {
   ObligationResult,
   SameAxis,
 } from '../primitives/obligation-types.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import {
   foldSealedOutcome,

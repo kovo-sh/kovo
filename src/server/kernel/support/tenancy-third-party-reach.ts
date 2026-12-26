@@ -25,7 +25,8 @@ import {
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
-import { boundedContains, unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
+import { unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import {
   addLeaves,
   allDigits,

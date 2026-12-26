@@ -1,12 +1,12 @@
 // @kernel
 /**
- * QA c60-eb92297c3c (proof 02c64b9a4c): the run veto's prior-round rotation credit (`sameProbeReplay` -> `canarySwap`)
+ * QA c60-eb92297c3c (proof 02c64b9a4c): the run veto once credited a prior round's re-send with one draw rotated. It
  * swapped ANY single >= 127-bit lowercase-hex run between two request bodies, so a body-keyed record key (a 32-hex
  * primary key under a JSON map key) or an un-attested 32-hex record id in a field passed as a host canary rotation: a
  * prior round's actor write to ANOTHER record skipped `mayGrant` and the bracket confirmed. Driven end to end through
  * the production sealer (`settleDbRowDiff` -> `evaluateDbRowDiffStage` -> `runQuietVeto` / `actorReadsRow`) over
- * host-signed brackets; the vulnerable twins must veto `db_row_diff_actor_prior_write`, and a genuine same-target
- * rotation of a host draw held in the bracket's reads still confirms. Synthetic names only (`records`, `owner`,
+ * host-signed brackets; the vulnerable twins must veto `db_row_diff_actor_prior_write`. The kernel credits no rotation any
+ * more: the host sets a proof's own round 1 aside, so a genuine re-run confirms without it and vetoes beside it. Synthetic names only (`records`, `owner`,
  * `attacker`, `peer`).
  */
 import assert from 'node:assert/strict'
@@ -141,9 +141,10 @@ describe('QA c60-eb92297c3c: two un-attested 32-hex record ids in a JSON field n
     assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
   })
 
-  test('paired TP: a genuine same-target rotation of a host draw held in the bracket’s reads still confirms', () => {
-    assertConfirmed(
-      scenario(patch({ exported: true, note: M1 }), patch({ exported: true, note: M2 }), [M1, M2]),
-    )
+  test('paired TP: a rotated host draw confirms once the host set round 1 aside; round 1 left on the run vetoes', () => {
+    const [r1, r2] = [M1, M2].map(note => patch({ exported: true, note })) as [Raw, Raw]
+    const s = scenario(r1, r2, [M1, M2])
+    assertConfirmed({ ...s, prior: [] })
+    assert.equal(rejectOf(settle(s)), 'db_row_diff_actor_prior_write')
   })
 })

@@ -323,14 +323,6 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
     const pre = older || spans.doneOrder < b.s0PreControl.span.startOrder
     const post = !older && peerOwn !== null && precedes(probe, x) && precedes(peerOwn, x)
     const exact = samePath(x, probe) && x.requestBody === probe.requestBody
-    const masked = (ex: Exchange): string => (ex.requestBody ?? '').replaceAll(DRAW_RE, 'draw')
-    const rotated = !exact && older && samePath(x, probe) && masked(x) === masked(probe)
-    if (actors && rotated) {
-      // Being retired (AUTH-KERNEL-SIMPLIFICATION M6): the host sets a proof's own earlier round aside first, so neither
-      // reading of the kernel is wrong here until the credit's deletion lands and asserts the reject.
-      undecided ??= "a prior round's re-send with one draw rotated"
-      continue
-    }
     if (actors && exact) {
       // The claim itself, sent again: no grant before the bracket, but a second candidate cause inside it.
       if (!pre && !post) undecided ??= "the actor's own re-send beside the probe"

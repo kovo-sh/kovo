@@ -18,7 +18,7 @@ import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { exchangeAuthHeaderPredicate } from './request-credentials.ts'
-import { boundedContains } from './tenancy-grant-provenance.ts'
+import { boundedContains } from './bounded-contains.ts'
 import {
   addLeaves,
   allDigits,

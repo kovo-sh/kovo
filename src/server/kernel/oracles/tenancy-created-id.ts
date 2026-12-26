@@ -73,7 +73,7 @@ import {
   sealedRequestOf,
 } from '../support/tenancy-visibility-helpers.ts'
 import { requestCarriesCanary } from '../support/formatted-canary-custody.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { boundedContains } from '../support/bounded-contains.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   echoedCreateBinding,

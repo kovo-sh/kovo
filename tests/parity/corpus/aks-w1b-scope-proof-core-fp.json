@@ -5,7 +5,8 @@
   "description": "AuthZ kernel W1b (M4, H2-strict). The case exchanges show a planted note served to a reader with no credential plane, so no boundary is claimed and the kernel rejects. scopeProofPins replay verifyScopeProof on whole sealed fork rounds: a shared note the canonical route serves, a read-only view and an org context (semantic arguments), a replica's 404, a public variant, a single-route case that claims no scope, a stale copy after an audience flip, and a flip that ran after the second plant. The confirming twins are in aks-w1b-scope-proof-core-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/authz/scope-proof-core.ts"
+      "src/server/kernel/authz/scope-proof-core.ts",
+      "src/server/kernel/support/ascii-class.ts"
     ],
     "classes": [
       "idor",
