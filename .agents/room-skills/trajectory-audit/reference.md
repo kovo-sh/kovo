@@ -77,7 +77,7 @@ Build the `<pino-action tag="TRAJECTORY-AUDIT-<N>">` card **directly from what t
 </pino-action>
 ```
 
-_(Adjust option count `a`..`d` to the actual convergence/splits; never mark a pivot option `recommended`; mark `Stay the course` `recommended` only when it is the `lean=take` option.)_
+_(Adjust option count `a`..`d` to the actual convergence/splits.)_
 
 **On answer:**
 

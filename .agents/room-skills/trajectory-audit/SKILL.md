@@ -55,7 +55,7 @@ Use when live recall drops and the broken link is unknown. Walk one missed findi
 - **Delete the cage first:** every lens opens with the Subsystem Deletion Check from [proactive reflex #23](../room-manager/rules/proactive-reflexes.md).
 - **Cross-family falsification before code:** a fresh Gemini Neon High pass re-checks every proposed fix against live `HEAD` and the strict `0.0%` FP bar before any coding DAG starts. Live-run discipline stays in [`benchmark-discipline/SKILL.md`](../../skills/benchmark-discipline/SKILL.md).
 
-## Pre-Dispatch Adversarial Falsification Loop (~5m, ~$0.40)
+## Pre-Dispatch Adversarial Falsification Loop
 
 Run before dispatching any multi-PR recall or architecture pivot, and on a 2-pulse flat-recall streak or a live flash-gauntlet drop below 50%. Skip it for small single-PR fixes.
 
