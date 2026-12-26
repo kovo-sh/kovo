@@ -58,8 +58,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
   turn, `file:line`, and structural root cause (universal primitive gap vs.
   discovery gap vs. prompt/runtime drift), and sends **ONE consolidated
   scorecard + `file:line` action pack straight to `@coordinator` in 1 hop**.
-  `@coordinator` seats a [`council-plan`](../../room-skills/council-plan/SKILL.md) only when a structural cluster
-  triggers a 5-seat recall council — never for routine per-app Gate-2 forensics.
+  The room that finds a structural cluster runs the 5-seat recall council ([`audit-fanout.md`](../../room-skills/room-manager/rules/audit-fanout.md)) — never for routine per-app Gate-2 forensics.
   Gate 2 lenses default to Opus; optional Neon spillover uses the summed-≥100% check (`node scripts/lib/agy-node-registry.mts spillover --min-sum 100 --json`), else Opus.
 - **Step 2b-neon (every live multi-app Flash wave):** in parallel with the Step 2b autopsy, `@foundry-warm-farm-ops` runs one dedicated read-only Gemini Neon (High) auditor per app (`node scripts/kovo-dispatch.mjs --model neon --mode research --allow-gemini-research`). Each auditor checks whether the app's ground truth is valid (never assume it is), the highest proof tier the case can reach, and the exact Guardian `file:line`, SDK-doc or kernel blockers. Fold every auditor result and the autopsy into the one consolidated scorecard before launching the next wave. Proof tiers: Tier 1 (wire-proven) confirms from host-attested wire facts and negative controls alone at strict 0.0% FP and blocks CI; Tier 2 (judged) confirms wire evidence that the blinded DeepSeek Flash Defense-Attorney pass corroborates against source code and sibling guards at strict 0.0% FP, for cases such as intra-tenant RBAC or visibility where wire facts alone cannot tell a missing guard from an intentionally open route; Tier 3 (out of scope) needs out-of-band channels, blind or timing inference, or a contested design-policy call that neither tier can prove at strict 0.0% FP.
 - **Step 2c:** apply the `>= 1`-cell Engine-Resilience Trigger (Hard Invariant 6) before any live re-run.
@@ -80,7 +79,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
 ## Room Ownership
 
 - `@foundry-warm-farm-ops`: owns Gates 0–3 end to end (above).
-- `@coordinator`: owns post-gate `~/guardian` coding DAGs, disjoint leases, SDK/host/kernel blockers, and cross-stream integration (zero inline edits); seats recall councils only as in Step 2b.
+- `@coordinator`: owns post-gate `~/guardian` coding DAGs, disjoint leases, SDK/host/kernel blockers, and cross-stream integration (zero inline edits).
 
 ## Hard Invariants
 
