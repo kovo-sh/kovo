@@ -26,6 +26,7 @@ import {
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_3f1c9a7e5d2b4c6a8e0f1d3b5a7c9e2f'
@@ -193,7 +194,7 @@ describe('RBAC premise cascade: the live wire denial witness is the only premise
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: JSON.stringify({ id: 'prj-owner-77', name: 'roadmap' }),
         attestedAuthHeaders: ['cookie'],
-        sessionGeneration: `gen-${who}`,
+        ...custodyStamps({ sessionGeneration: `gen-${who}` }),
         ...o,
       })
     live('w-own', 'owner', {})

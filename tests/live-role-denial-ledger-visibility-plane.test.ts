@@ -14,6 +14,7 @@ import { liveWitnessesOf } from '../src/server/verify/coding-prove/oracles/intra
 import { globalDominanceCounterCell } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -44,7 +45,7 @@ function ledgerWith(
       requestHeaders: { cookie: `sid=${h.who}`, accept: 'application/json' },
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(h.body),
-      factLogSeq: (n += 1),
+      ...custodyStamps({ factLogSeq: (n += 1) }),
     })
   return ledger
 }

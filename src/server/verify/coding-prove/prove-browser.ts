@@ -45,7 +45,7 @@ import { maxBrowserTimeoutMs } from '../../boundary/browser/scoped-browser-visit
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import { documentHopOf } from '../../boundary/browser/browser-session-hydration.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
-import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { htmlTokens } from '../../core/http/html-wire-codec.ts'
@@ -193,7 +193,7 @@ function browserArgs(scriptArgs: readonly unknown[], usage: string): unknown[] {
  * `broker_denied` for broker-local refusals) and the refused navigation origin; any other error passes through as-is.
  */
 function brokerDeniedMisuse(err: unknown, href: string, usage: string): unknown {
-  if (!(err instanceof BrokerDenied)) return err
+  if (!isBrokerDenied(err)) return err
   const reason = err.reasonCode ?? 'broker_denied'
   return new ProveSandboxApiMisuseError(
     `broker.denied reason=${reason} origin=${new URL(href).origin}: ${err.message}`,
@@ -665,7 +665,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     }).catch((err: unknown) => {
       const withheld = seal.refused()
       if (withheld !== null) throw withheld
-      if (err instanceof BrokerDenied) emitCounter('coding_prove.browser.broker_denied')
+      if (isBrokerDenied(err)) emitCounter('coding_prove.browser.broker_denied')
       throw brokerDeniedMisuse(err, target.href, entry === 'visit' ? VISIT_USAGE : SESSION_USAGE)
     })
     // A page the host withheld a write from is no evidence of what the target does.

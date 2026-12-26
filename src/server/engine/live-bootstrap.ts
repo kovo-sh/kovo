@@ -18,6 +18,7 @@ import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
+import { assertNever } from '../run-status.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
@@ -276,7 +277,20 @@ function mapPrivilegeTier(
 ): GridPrincipal['privilegeTier'] {
   if (isUnauthenticatedPersonaId(p.handle)) return 'anon'
   if (multiTenant && !elevated) return 'low'
-  return p.privilege === 'admin' || p.privilege === 'owner' || elevated ? 'high' : 'low'
+  if (elevated) return 'high'
+  switch (p.privilege) {
+    case 'admin':
+    case 'owner':
+      return 'high'
+    case 'viewer':
+    case 'member':
+    case 'editor':
+    case null:
+    case undefined:
+      return 'low'
+    default:
+      return assertNever(p.privilege, 'PersonaPrivilege')
+  }
 }
 
 /** The persona's vault-attested parent tenant as a grid field; omitted when none is declared. */

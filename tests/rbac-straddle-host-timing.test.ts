@@ -30,6 +30,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_83a1c9e7d5b3f1a2c4e6b8d0f2a4c6e8'
@@ -265,7 +266,7 @@ describe('BH83 intra_tenant_rbac: completion-order straddle of the readback wind
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: JSON.stringify({ id: 'prj-owner-77', name: 'roadmap' }),
         attestedAuthHeaders: ['cookie'],
-        sessionGeneration: `gen-${who}`,
+        ...custodyStamps({ sessionGeneration: `gen-${who}` }),
         ...o,
       })
     live('w-own', 'owner', {})

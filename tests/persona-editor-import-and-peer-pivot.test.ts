@@ -37,6 +37,7 @@ import {
   NO_SMALL_DOMAIN_K6,
   NO_WIRE_AUTH_CUSTODY,
 } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -149,7 +150,7 @@ function ledgerOf(owner: string, other: string, otherStatus: number): LiveRoleDe
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'nt-73', title: 'groceries' }),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
+      ...custodyStamps({ sessionGeneration: `gen-${who}` }),
       ...o,
     })
   live('w-own', owner, {})

@@ -21,6 +21,7 @@ import {
   createSeamScanSharedHost,
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4419'
 const FRAMING = { accept: 'application/json', 'x-requested-with': 'XMLHttpRequest' }
@@ -45,7 +46,7 @@ describe('ledger parity', () => {
         responseHeaders: { 'content-type': 'application/json' },
         responseBody: '{"id":"aud-1"}',
         dispatchedAfter: n - 1,
-        factLogSeq: n,
+        ...custodyStamps({ factLogSeq: n }),
         ...over,
       })
     read(1, 'owner', owner)
