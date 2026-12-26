@@ -478,7 +478,12 @@ interface ProveForkPort {
     purpose: ForkCheckoutPurpose,
   ): Promise<
     | { readonly kind: 'forked'; readonly fork: FreshForkUniverse }
-    | { readonly kind: 'unavailable'; readonly reason: ProveForkRefusal }
+    /** `detail`: what the lab saw, verbatim and unredacted (`checkoutRefusalOf` masks it). */
+    | {
+        readonly kind: 'unavailable'
+        readonly reason: ProveForkRefusal
+        readonly detail?: string
+      }
   >
 }
 

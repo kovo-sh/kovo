@@ -34,7 +34,7 @@ const DIAL_ISOLATED = defineContract('verify.prove_fork.dial_isolated', 'soundne
 /** Why a checkout served no fork; every `detail` is already redacted ({@link checkoutFailureOf}). */
 export type CheckoutFailure =
   /** The lab refused it. */
-  | { readonly kind: 'refused'; readonly refusal: ProveForkRefusal }
+  | { readonly kind: 'refused'; readonly refusal: ProveForkRefusal; readonly detail?: string }
   /** The run has no lab to ask (`universe`: its fork universe's own reason token). */
   | { readonly kind: 'no_universe'; readonly universe: string }
   /** The round or run ended first; the lab did not fail. */
@@ -66,8 +66,11 @@ export function checkoutFailureToken(failure: CheckoutFailure): string {
 export function checkoutFailureText(failure: CheckoutFailure): string {
   switch (failure.kind) {
     case 'refused':
+      return failure.detail === undefined
+        ? failure.refusal
+        : `${failure.refusal}: ${failure.detail}`
     case 'no_universe':
-      return checkoutFailureToken(failure)
+      return failure.universe
     case 'aborted':
       return `aborted: ${failure.detail}`
     case 'launch_failed':
@@ -145,27 +148,59 @@ async function refusedCheckout(
   return witness === null ? { kind: 'failed', failure } : { kind: 'unforkable', witness, failure }
 }
 
+/** Lab text quotes container stderr and SQL answers: SQL literals and DSN userinfo go before the credential redaction. */
+const redactedLabText = (text: string): string => redact(maskDsnUserinfo(maskSqlLiterals(text)))
+
+/** A lab's refusal as its failure, the host's own `detail` kept (redacted; absent when the lab gave none). */
+export function checkoutRefusalOf({
+  reason: refusal,
+  detail,
+}: LabRefusal): Extract<CheckoutFailure, { readonly kind: 'refused' }> {
+  return detail === undefined || detail === ''
+    ? { kind: 'refused', refusal }
+    : { kind: 'refused', refusal, detail: redactedLabText(detail) }
+}
+
 /**
  * A thrown checkout as its failure, every aggregated and chained cause in `detail`: `aborted` when the checkout's own
- * `signal` fired (its reason need not be an `AbortError`) or the error is an `AbortError`, else `launch_failed`. Lab
- * errors quote container stderr and SQL answers, so quoted SQL literals and DSN userinfo are masked before the
- * heuristic credential redaction (ambiguity over-masks).
+ * `signal` fired (its reason need not be an `AbortError`) or the error is an `AbortError`, else `launch_failed`.
+ * Ambiguous lab text is over-masked ({@link redactedLabText}).
  */
 export function checkoutFailureOf(
   error: unknown,
   signal: AbortSignal,
 ): Extract<CheckoutFailure, { readonly detail: string }> {
   const aborted = signal.aborted || (error instanceof Error && error.name === 'AbortError')
-  const detail = redact(maskDsnUserinfo(maskSqlLiterals(forkErrorText(error))))
+  const detail = redactedLabText(forkErrorText(error))
   return { kind: aborted ? 'aborted' : 'launch_failed', detail }
 }
 
-/** The fork universes that served an isolated fork (run-scoped: an entry dies with its run's universe object). */
-const forkedUniverses = new WeakSet<ProveHostCore['forkUniverse']>()
+/** A lab's refusal as it answered, `detail` unredacted: it is compared and masked here, never shown. */
+interface LabRefusal {
+  readonly reason: ProveForkRefusal
+  readonly detail?: string
+}
+
+/** What a run's checkouts answered so far (run-scoped: an entry dies with its run's universe object). */
+interface CheckoutHistory {
+  /** Whether one of them served an isolated fork. */
+  served: boolean
+  /** The unattested topology the latest answer was refused with; `null` once a fork or any other refusal answered. */
+  unattested: LabRefusal | null
+}
+const checkoutHistories = new WeakMap<ProveHostCore['forkUniverse'], CheckoutHistory>()
+
+function historyOf(universe: ProveHostCore['forkUniverse']): CheckoutHistory {
+  const known = checkoutHistories.get(universe)
+  if (known !== undefined) return known
+  const history: CheckoutHistory = { served: false, unattested: null }
+  checkoutHistories.set(universe, history)
+  return history
+}
 
 /** Whether the run's lab already served an isolated fork: a later `unforkable` answer never puts it on live. */
 export const hasServedFork = (core: Pick<ProveHostCore, 'forkUniverse'>): boolean =>
-  forkedUniverses.has(core.forkUniverse)
+  checkoutHistories.get(core.forkUniverse)?.served === true
 
 /**
  * Run `work` with the round clock paused (`holdForForkWait`): a cold freeze + container start, or the vitality read and
@@ -232,21 +267,25 @@ export async function targetProvenForkable(
 }
 
 /**
- * Whether a refusal may pass on its own, so a second checkout can answer differently. A standing topology fact, an
- * unchanged database-less stack or a disposed run answers the same every time.
+ * What a second checkout can answer after a refusal: `passing`, it may differ on its own; `unattested_topology`, it
+ * differs only once the host reads something else, so a repeated reading is not asked again; `standing`, a topology
+ * fact, an unchanged database-less stack or a disposed run answers the same every time.
  */
-function refusalMayPass(reason: ProveForkRefusal): boolean {
+function refusalPersistenceOf(
+  reason: ProveForkRefusal,
+): 'passing' | 'unattested_topology' | 'standing' {
   switch (reason) {
     case 'fork_engine_locality_unattested':
     case 'fork_mounts_unattested':
+    case 'fork_peers_unattested':
+      return 'unattested_topology'
     case 'fork_primary_drifted':
     case 'template_retargeting':
-    case 'fork_peers_unattested':
     case 'fork_volume_clone_failed':
     case 'db_discovery_incomplete':
     case 'db_sibling_discovery_gap':
     case 'not_started':
-      return true
+      return 'passing'
     case 'attach_databaseless_settled':
     case 'run_disposed':
     case 'run_has_no_lab':
@@ -259,9 +298,44 @@ function refusalMayPass(reason: ProveForkRefusal): boolean {
     case 'sqlite_root_owned':
     case 'attach_network_ambiguous':
     case 'fork_peers_unreachable':
-      return false
+      return 'standing'
     default:
       return assertNever(reason, 'ProveForkRefusal')
+  }
+}
+
+/**
+ * Whether a checkout failed because the host could not attest the target's topology. Such a target may well be forkable,
+ * so a proof round it refused never runs live instead.
+ */
+export const topologyUnattested = (checkout: ForkCheckout): boolean =>
+  checkout.kind === 'failed' &&
+  checkout.failure.kind === 'refused' &&
+  refusalPersistenceOf(checkout.failure.refusal) === 'unattested_topology'
+
+/**
+ * Whether a `failed` refusal is worth one more checkout now. The run's latest unattested topology is remembered, so the
+ * same `(reason, detail)` read again trips the breaker: that checkout stops there. Every later checkout still asks the
+ * lab once, so a changed reading or a served fork closes the breaker by itself.
+ */
+function refusalRetries(core: ForkCheckoutCore, refusal: LabRefusal): boolean {
+  const { reason, detail } = refusal
+  const history = historyOf(core.forkUniverse)
+  const before = history.unattested
+  const persistence = refusalPersistenceOf(reason)
+  history.unattested = persistence === 'unattested_topology' ? refusal : null
+  switch (persistence) {
+    case 'passing':
+      return true
+    case 'standing':
+      return false
+    case 'unattested_topology': {
+      const repeated = before?.reason === reason && before.detail === detail
+      if (repeated) core.onCounter?.(`${FORK_COUNTER}.unattested_breaker.${reason}`)
+      return !repeated
+    }
+    default:
+      return assertNever(persistence, 'RefusalPersistence')
   }
 }
 
@@ -298,18 +372,18 @@ async function attemptCheckout(
     }
     const outcome = await universe.port.fork(signal, purpose)
     if (outcome.kind !== 'forked') {
-      const { reason: refusal } = outcome
-      if (refusal === 'attach_databaseless_settled')
+      const failure = checkoutRefusalOf(outcome)
+      if (failure.refusal === 'attach_databaseless_settled')
         core.onCounter?.(`${FORK_COUNTER}.attach_databaseless_settled`)
-      const refused = await refusedCheckout(universe, { kind: 'refused', refusal }, signal)
-      return refused.kind === 'failed' && refusalMayPass(refusal) && !signal.aborted
+      const refused = await refusedCheckout(universe, failure, signal)
+      return refused.kind === 'failed' && !signal.aborted && refusalRetries(core, outcome)
         ? { kind: 'transient', checkout: refused }
         : settledAs(refused)
     }
     const { fork } = outcome
     if (new URL(fork.origin).origin === new URL(core.targetOrigin).origin)
       return await refuseLiveDial(fork)
-    forkedUniverses.add(universe)
+    checkoutHistories.set(universe, { served: true, unattested: null })
     return settledAs({ kind: 'forked', fork, s0Epoch: await s0EpochOf(core, signal) })
   } catch (err) {
     if (err instanceof ContractViolationError) throw err
@@ -324,7 +398,7 @@ async function attemptCheckout(
  * paused while it boots ({@link heldForForkWait}); the round's own deadline bounds everything after. A fork whose dial is
  * the live target itself isolates nothing: it breaks a `soundness` contract, so the checkout throws and the round with it.
  * A transient failure is re-issued once under the same signal; the second answer stands (the recorded port persists each
- * attempt's own cause).
+ * attempt's own cause). An unattested topology the run already read is not re-issued ({@link refusalRetries}).
  */
 export async function checkoutFork(
   core: ForkCheckoutCore,

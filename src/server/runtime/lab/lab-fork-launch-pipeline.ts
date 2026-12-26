@@ -59,7 +59,7 @@ import type { ForkResetStores } from './lab-fork-warm-reset.ts'
 import { readForkWriteSurface } from './lab-fork-write-surface.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
-import { checkoutFaultOf } from './lab-s0-forkability.ts'
+import { checkoutFaultOf, forkRefusal } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /** One fork's DB: its own copy of the frozen SQLite file, or whole clones of every frozen live server. */
@@ -210,7 +210,7 @@ async function runLaunchStages(
 
   const admission = await timed('admit', () => admitIsolatedFork(deps, launch.admission))
   if (admission.kind === 'unavailable')
-    return { kind: 'unavailable', reason: checkoutFaultOf(admission.reason) }
+    return forkRefusal(checkoutFaultOf(admission.reason), admission.detail)
   const { peers } = admission
   const readmit = (s: AbortSignal) =>
     readmitIsolatedFork(deps, { ...launch.admission, signal: s }, peers)
