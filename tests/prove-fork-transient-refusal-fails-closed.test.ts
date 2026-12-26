@@ -89,6 +89,12 @@ const TRANSIENT = [
   'fork_primary_drifted',
   'template_retargeting',
 ] as const
+/** The host could not attest the target's topology: no hop of a refused proof round ever runs live. */
+const UNATTESTED: ReadonlySet<ProveForkRefusal> = new Set([
+  'fork_peers_unattested',
+  'fork_engine_locality_unattested',
+  'fork_mounts_unattested',
+])
 
 /** The live target: it logs every write; `/login` is a 2xx HTML page, `/moved/<3xx>` redirects to bob. */
 async function serveLive(t: TestContext) {
@@ -349,10 +355,21 @@ describe('a fork checkout that broke never routes a write to the live target', (
         script,
         timeoutMs: 4_000,
       })
-      assert.match(JSON.stringify(out), /fork_scope_unsupported/)
+      const refused = UNATTESTED.has(reason) ? `fork_unavailable — ${reason}` : 'fork_scope_unsupported'
+      assert.ok(JSON.stringify(out).includes(refused), JSON.stringify(out))
       assert.deepEqual(lab.live.writes, [])
     })
   }
+
+  for (const reason of UNATTESTED)
+    it(`${reason}: no write of a proof round reaches the live target, whatever it addresses`, async t => {
+      const lab = await labOf(t, reason)
+      const script = `await kovo.http('bob', '${NOTE}', { method: 'PATCH', json: {} })`
+      const round = { oracle: 'intra_tenant_rbac', script, timeoutMs: 4_000 } as const
+      const out = await createCodingProveHost(lab.opts).runProofScript(round)
+      assert.equal(out.reasonCode, 'fork_unavailable', JSON.stringify(out))
+      assert.deepEqual(lab.live.writes, [])
+    })
 
   // `fork_peers_unreachable`: an ordinary multi-service stack, whose compose siblings no fork bridge ever carries.
   for (const reason of [
@@ -493,7 +510,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
 describe('every scoped page of a proof round opens behind the live-write seal', () => {
   for (const page of SCOPED_PAGES) {
     it(`${page[0]}: a write to a shared principal is severed before the live target`, async t => {
-      const run = await runScopedPage(t, 'fork_peers_unattested', BOB, page)
+      const run = await runScopedPage(t, 'template_retargeting', BOB, page)
       assert.ok(run.answers.every(a => a === null))
       assert.deepEqual(run.writes, [])
       assert.equal(run.out.confirmed, false)
@@ -501,7 +518,7 @@ describe('every scoped page of a proof round opens behind the live-write seal', 
     })
 
     it(`${page[0]}: any other write, and a target that cannot fork, stay live`, async t => {
-      const note = await runScopedPage(t, 'fork_peers_unattested', NOTE, page)
+      const note = await runScopedPage(t, 'template_retargeting', NOTE, page)
       assert.ok(note.writes.includes(`PATCH ${NOTE}`) && note.answers.every(a => a === 200))
       const standing = await runScopedPage(t, 'engine_unforkable', BOB, page)
       assert.ok(standing.writes.includes(`PATCH ${BOB}`))

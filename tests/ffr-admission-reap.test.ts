@@ -39,6 +39,7 @@ import {
 } from './helpers/attach-fork-primary-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const RUN = 'run-ffr'
 const NETWORK = 'app-a_default'
@@ -163,7 +164,7 @@ test('a second admission lists afresh, inspects only new containers and re-reads
   // Only the newcomer is inspected; its writable share refuses, which one live survey of every container confirms.
   const intruder = { ...sibling('relay', volume('uploads')), service: null }
   h.state.containers = [WEB, worker, intruder]
-  assert.deepEqual(await h.admit(), { kind: 'unavailable', reason: 'fork_mounts_unattested' })
+  assert.deepEqual(bareRefusal(await h.admit()), { kind: 'unavailable', reason: 'fork_mounts_unattested' })
   assert.deepEqual(surveyed(h.drain()), [
     [idOf(intruder.name)],
     [idOf(worker.name), idOf(intruder.name)],
@@ -185,14 +186,14 @@ test('a refusal over cached services is surveyed again live: a sibling stopped s
   assert.ok(worker !== undefined && backup !== undefined)
   const h = engineOf(t, WEB, worker, backup)
   const shared = { kind: 'unavailable', reason: 'live_mount_shared' }
-  assert.deepEqual(await h.admit(), shared)
+  assert.deepEqual(bareRefusal(await h.admit()), shared)
   h.drain()
   // The one still running proves the refusal by itself; citing the stopped one too would call the stack moving.
   h.state.containers = [WEB, worker, { ...backup, running: false }]
-  assert.deepEqual(await h.admit(), shared)
+  assert.deepEqual(bareRefusal(await h.admit()), shared)
   assert.deepEqual(surveyed(h.drain()), [[idOf(worker.name), idOf(backup.name)]])
   h.state.containers = [WEB, { ...worker, running: false }, { ...backup, running: false }]
-  assert.deepEqual(await h.admit(), { kind: 'unavailable', reason: 'fork_mounts_unattested' })
+  assert.deepEqual(bareRefusal(await h.admit()), { kind: 'unavailable', reason: 'fork_mounts_unattested' })
 })
 
 test('writer-free volumes are judged afresh: a writer that appears or leaves flips the answer', async t => {

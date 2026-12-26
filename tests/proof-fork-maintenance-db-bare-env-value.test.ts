@@ -34,6 +34,7 @@ import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { rowLines } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const SERVER = 'kovo-lab-db-0011aabbcc'
 const LIVE_NET = 'kovo-lab-runfork-0011aabb'
@@ -253,7 +254,7 @@ test('negative: a primary sharing a PostgreSQL socket dir or live mount source i
     const mountArgs = ['--mount', mount]
     const h = await bootedRun(t, { user: 'app', env: ENV_BASE, extraEnv: {}, mountArgs })
     assert.deepEqual(
-      await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000)),
+      bareRefusal(await h.router.portFor('run-pf').fork(AbortSignal.timeout(4_000))),
       { kind: 'unavailable', reason },
       JSON.stringify(mountArgs),
     )

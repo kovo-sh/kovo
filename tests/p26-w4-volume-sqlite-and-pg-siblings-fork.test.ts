@@ -37,6 +37,7 @@ import type { MysqlForkFlavor } from './helpers/mysql-fork-server-engine.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 const pg = (database: string, container = 'kovo-lab-db-0011aabbcc'): DbConnection => ({
@@ -515,7 +516,7 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
     },
     template: templateOf({ DATABASE_URL: 'postgres://app:pw@db/appdb' }, [], { kind: 'none' }),
   })
-  assert.deepEqual(await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000)), {
+  assert.deepEqual(bareRefusal(await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))), {
     kind: 'unavailable',
     reason: 'db_sibling_discovery_gap',
   })

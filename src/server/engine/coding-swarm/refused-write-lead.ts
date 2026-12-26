@@ -17,6 +17,7 @@ import type {
 import {
   checkoutFailureOf,
   checkoutFailureText,
+  checkoutRefusalOf,
 } from '../../verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -89,7 +90,10 @@ export function recordingForkUniverse(
         try {
           const out = await universe.port.fork(signal, purpose)
           if (out.kind === 'forked') record({ kind: 'fork_available' })
-          else record({ kind: 'fork_unavailable', reason: out.reason })
+          else {
+            const reason = checkoutFailureText(checkoutRefusalOf(out))
+            record({ kind: 'fork_unavailable', reason })
+          }
           return out
         } catch (err) {
           const reason = checkoutFailureText(checkoutFailureOf(err, signal))

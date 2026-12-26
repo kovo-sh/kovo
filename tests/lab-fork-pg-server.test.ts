@@ -83,6 +83,7 @@ import {
 } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEngineHost, PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -986,14 +987,14 @@ test('admitIsolatedFork refuses a writable volume shared with ANY running contai
   assert.ok(clean.calls.some(a => a[0] === 'inspect' && a.includes(idOf('app-a-sockrelay-1'))))
   for (const rw of [true, false])
     assert.deepEqual(
-      (await admit(t, [SOCKETS], { others: [sockSidecar(rw)] })).admission,
+      bareRefusal((await admit(t, [SOCKETS], { others: [sockSidecar(rw)] })).admission),
       UNATTESTED, // no service of the primary's compose project: refused, but proves nothing standing
       `sidecar RW=${rw}`,
     )
   // A read-only primary mount refuses too while the sidecar can write there.
   const readOnly = { ...SOCKETS, readOnly: true }
   assert.deepEqual(
-    (await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission,
+    bareRefusal((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission),
     UNATTESTED,
   )
 })
@@ -1018,11 +1019,11 @@ test("admitIsolatedFork admits a mutually read-only share, the live primary itse
   })
   // Another run's fork (or a non-fork container of this run) is not attested isolated: refused.
   assert.deepEqual(
-    (await admit(t, [SOCKETS], { others: [fork('run-other')] })).admission,
+    bareRefusal((await admit(t, [SOCKETS], { others: [fork('run-other')] })).admission),
     UNATTESTED,
   )
   const ownProxy = sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso' })
-  assert.deepEqual((await admit(t, [SOCKETS], { others: [ownProxy] })).admission, UNATTESTED)
+  assert.deepEqual(bareRefusal((await admit(t, [SOCKETS], { others: [ownProxy] })).admission), UNATTESTED)
 })
 
 test("admitIsolatedFork fails closed when the engine cannot attest every running container's mounts", async t => {
@@ -1040,7 +1041,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
   const others = [sockSidecar(true)]
   for (const verb of ['ps', 'inspect'])
     assert.deepEqual(
-      (await admit(t, [unrelated], { others, answer: fail(verb) })).admission,
+      bareRefusal((await admit(t, [unrelated], { others, answer: fail(verb) })).admission),
       UNATTESTED,
       verb,
     )
@@ -1079,7 +1080,7 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
     const warned: string[] = []
     t.mock.method(console, 'warn', (line: string) => warned.push(line))
     assert.deepEqual(
-      (await admit(t, [unrelated], { others, answer })).admission,
+      bareRefusal((await admit(t, [unrelated], { others, answer })).admission),
       UNATTESTED,
       String(detail),
     )

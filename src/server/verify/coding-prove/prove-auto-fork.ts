@@ -7,7 +7,8 @@
  *
  * A round stays on the live target only when the fork cannot carry it:
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
- *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
+ *     unsettled reading such as a server no container holds, but never an unattested topology): the live-write seal still
+ *     guards such a round;
  *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, a page opened on a
  *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`), or `user.loginAs`
  *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
@@ -19,8 +20,8 @@
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
- * Fail closed: a checkout that fails on a target that forked before, or is attested forkable, is `fork_unavailable`,
- * never a live hop, and an explicit `kovo.fork` never falls back to the live target.
+ * Fail closed: a checkout that fails on a target that forked before, is attested forkable, or has a topology the host
+ * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -29,6 +30,7 @@ import {
   checkoutFork,
   FORK_COUNTER,
   targetProvenForkable,
+  topologyUnattested,
 } from './prove-fork-checkout.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { enterForkSentinels } from './prove-fork-sentinel.ts'
@@ -249,7 +251,9 @@ export async function proveAutoForkDialOf(
   const out = await roundCheckout(core, state)
   const failsClosed =
     out.kind !== 'forked' &&
-    (effectiveRoundSignal(state.signal).aborted || (await targetProvenForkable(core, state)))
+    (topologyUnattested(out) ||
+      effectiveRoundSignal(state.signal).aborted ||
+      (await targetProvenForkable(core, state)))
   // Re-read: a concurrent hop or `kovo.fork` entry may have committed the round, or its end released it, meanwhile.
   const now: RoundForkLedger = state.fork
   if (now.explore.kind === 'fork_released')
