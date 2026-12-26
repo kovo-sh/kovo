@@ -21,7 +21,7 @@ import { forceLandFixture, X } from './helpers/force-land-fixture.ts'
 const UP = 'agents/up'
 const B = 'agents/down'
 const script = (rel: string) => fileURLToPath(new URL(`../scripts/${rel}`, import.meta.url))
-const REFUSED = /UNLANDED_UPSTREAM branch=\S+ upstream=agents\/up@[0-9a-f]{12} .*fix: /
+const REFUSED = /UNLANDED_UPSTREAM branch=\S+ upstream=agents\/up(?:-r2)?@[0-9a-f]{12} .*fix: /
 
 type Files = Record<string, string>
 /** The early-start fixture with a kernel manifest the real review lane can read. */
@@ -34,15 +34,16 @@ function repoFixture() {
   }
   return { ...f, base: f.put(f.repo, files, 'kernel manifest') }
 }
+const UPS: readonly Files[] = [{ 'docs/up.md': 'up\n' }, { 'docs/up2.md': 'up2\n' }]
 /** `down` started on the unlanded `up` (one commit per entry of `ups`) and committed its own change. */
-function started(ups: readonly Files[] = [{ 'docs/up.md': 'up\n' }, { 'docs/up2.md': 'up2\n' }]) {
+function started(ups = UPS, up = UP) {
   const f = repoFixture()
   const git = (...args: string[]) => f.git(f.repo, ...args)
   const wtUp = join(f.root, 'wt/up')
-  git('worktree', 'add', '-q', '-b', UP, wtUp, f.base)
+  git('worktree', 'add', '-q', '-b', up, wtUp, f.base)
   let sha = ''
   ups.forEach((files, i) => (sha = f.put(wtUp, files, `up ${i}`)))
-  const upstreams = [{ id: 'up', branch: UP, sha }]
+  const upstreams = [{ id: 'up', branch: up, sha }]
   const made = writeEarlyStart(gitPort(f), f.repo, { branch: B, composed: sha, upstreams })
   assert.ok(made.kind === 'recorded')
   const wt = join(f.root, 'wt/down')
@@ -187,15 +188,17 @@ describe('the three ways past', { concurrency: true }, () => {
     assert.equal(s.git('rev-parse', 'main'), main)
   })
 
-  it('force-land of a failed ticket that carries the upstream', t => {
+  it('force-land of a failed ticket that carries the upstream; the next retry of it passes', t => {
     const f = forceLandFixture(t)
-    const sha = f.head(UP, { 'scripts/up.mts': 'export const up = 1\n' })
-    const upstreams = [{ id: 'up', branch: UP, sha }]
+    const up = `${UP}-r2`
+    const next = `${UP}-r3`
+    const sha = f.head(up, { 'scripts/up.mts': 'export const up = 1\n' })
+    const upstreams = [{ id: 'up', branch: up, sha }]
     const made = writeEarlyStart(plainGit, f.repo, { branch: B, composed: sha, upstreams })
     assert.ok(made.kind === 'recorded')
-    f.git(f.repo, 'branch', 'agents/copy', sha)
-    f.git(f.repo, 'checkout', '-q', 'agents/copy')
+    f.git(f.repo, 'checkout', '-q', '-b', 'agents/copy', sha)
     f.git(f.repo, 'commit', '-q', '--amend', '-m', 'copied')
+    f.git(f.repo, 'branch', next)
     f.git(f.repo, 'checkout', '-q', 'main')
     const ticket = (branch: string, at: string) => ({
       ...{ branch, sha: at, stream: branch, state: 'failed', status: 'GATE_FAILED', reason: 'x' },
@@ -204,7 +207,8 @@ describe('the three ways past', { concurrency: true }, () => {
     })
     const copy = f.git(f.repo, 'rev-parse', 'agents/copy')
     f.receipt('agents/copy', copy)
-    const entries = [ticket('agents/copy', copy), ticket(UP, sha)]
+    f.receipt(next, copy)
+    const entries = [ticket('agents/copy', copy), ticket(next, copy)]
     writeFileSync(
       f.queueFile,
       JSON.stringify({ schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries }),
@@ -215,8 +219,12 @@ describe('the three ways past', { concurrency: true }, () => {
     assert.equal(refused.status, 1, refused.stderr)
     assert.match(refused.stderr, /FORCE_LAND_REFUSED .*reason=unlanded_upstream: /)
     assert.match(refused.stderr, REFUSED)
-    const own = f.cli(UP)
-    assert.equal(own.status, 0, `the upstream itself force-lands (${X} is flaky)\n${own.stderr}`)
+    const own = f.cli(next)
+    assert.equal(
+      own.status,
+      0,
+      `the next retry of the upstream force-lands (${X} is flaky)\n${own.stderr}`,
+    )
   })
 })
 
@@ -273,6 +281,30 @@ describe('what must still land', { concurrency: true }, () => {
     })
     assert.equal(refs(), next.kind === 'recorded' ? next.startBase : next.why)
   })
+
+  for (const route of ['batch', 'full', 'train'] as const)
+    it(`the next retry of an upstream that is itself a retry, by ${route}; never a similar name`, () => {
+      const s = started(UPS, `${UP}-r2`)
+      const r = routes(s.f)
+      s.moveMain()
+      const copy = (name: string) => {
+        s.f.git(s.branch(name, `${UP}-r2`), 'rebase', '-q', 'main')
+        return () => r[route](name)
+      }
+      if (route === 'batch')
+        for (const name of [`${UP}-r2-extra`, `${UP}-rx`, `${UP}-r`, `${UP}per-r3`])
+          refuses(s.f, copy(name))
+      lands(s.f, 'docs/up2.md', copy(`${UP}-r3`))
+    })
+
+  for (const name of [`${UP}-r2`, UP, `${UP}-r1`, `${UP}-r2-r3`])
+    it(`${name} when ${UP}-r2 is recorded: the commits are its own`, () => {
+      const s = started(UPS, `${UP}-r2`)
+      s.moveMain()
+      const wt = name === `${UP}-r2` ? s.wtUp : s.branch(name, `${UP}-r2`)
+      s.f.git(wt, 'rebase', '-q', 'main')
+      lands(s.f, 'docs/up2.md', () => routes(s.f).batch(name))
+    })
 
   it('a refused branch leaves the rest of its batch and train alone', () => {
     const s = started()

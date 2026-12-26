@@ -7,7 +7,9 @@
  *   - a commit it adds to main has a recorded patch id main does not have, however it got there (merge, copy, rebase); or
  *   - it is the early-started branch itself, not replayed yet (`refs/kovo/early-start/<branch>/base`), and an upstream
  *     of it is not wholly on main.
- * The upstream itself, or a retry of it (`<upstream>-r<N>`), always passes.
+ * The upstream itself always passes, and so does any other attempt of the same work (`isSameWork`: `foo`, `foo-r2` and
+ * `foo-r3`, whichever is recorded). An earlier attempt too: a retry reuses its commits, so they are its own code, and
+ * "land the retry first" would be the wrong fix. Whether a stale attempt should land is not this guard's question.
  *
  * Limit: a patch id names one commit's exact diff. A copy that was edited, whose context lines differ, or that was
  * squashed with other work is not recognized. A squash of exactly one upstream is: it has the combined patch id.
@@ -22,7 +24,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { isStreamOrRetry } from './kovo-dispatch-dag-landed.mts'
+import { isSameWork } from './kovo-dispatch-dag-landed.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
   conclusive,
@@ -203,7 +205,7 @@ export function findUnlandedUpstreams(at: {
     const found = new Map<string, UnlandedUpstream>()
     for (const r of records)
       for (const u of r.upstreams) {
-        const itself = isStreamOrRetry(branch, u.branch) || tip === u.sha
+        const itself = isSameWork(branch, u.branch) || tip === u.sha
         if (itself || found.has(u.sha)) continue
         const held = [...new Set([...u.each, u.combined])].filter(id => added.has(id))
         const waiting = unresolved && r.branch === branch
