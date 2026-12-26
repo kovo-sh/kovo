@@ -36,7 +36,7 @@ export function oidcSeedView(
   },
   mintedEmail: (handle: string) => string | undefined,
 ): OidcSeedView {
-  const subjects: Record<string, OidcSeedSubjectView> = {}
+  const subjects = new Map<string, OidcSeedSubjectView>()
   const names = recipe.idpClaimNames ?? DEFAULT_LAB_CLAIM_NAMES
   for (const { handle, idpRoles = [], idpGroups = [] } of recipe.personas) {
     const email = mintedEmail(handle)
@@ -47,11 +47,11 @@ export function oidcSeedView(
       email_verified: true,
       preferred_username: handle,
     })
-    subjects[handle] = {
+    subjects.set(handle, {
       sub: handle,
       email,
       consentTicket: host.oidc.issueConsentTicket(handle, handle),
-    }
+    })
   }
   const plane = idpIssuanceLedgerPlane(host.oidc)
   const read = plane.read(plane.signedSnapshot())
@@ -59,5 +59,9 @@ export function oidcSeedView(
     throw new Error(
       `SEED_RECIPE_DRIFT: the mock IdP issuance ledger failed its host read (${read.code}).`,
     )
-  return { issuer: host.oidc.issuer, subjects, issuances: read.ledger }
+  return {
+    issuer: host.oidc.issuer,
+    subjects: Object.fromEntries(subjects),
+    issuances: read.ledger,
+  }
 }

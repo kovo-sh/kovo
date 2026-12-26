@@ -275,3 +275,27 @@ describe('mock OIDC issuance ledger', () => {
     }
   })
 })
+
+test('oidcSeedView: a persona handle named after an Object.prototype member keeps its own subject view', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-oidc-handle-'))
+  try {
+    const host = await LabExternalServicesHost.create(
+      { issuer: ISSUER, tokenLifetimeSec: 300, captureBudgetBytes: 64 * 1024 },
+      { statePath: join(dir, 'ext.json'), socketDir: dir, loopback: 'disabled', nowMs },
+    )
+    const { subjects } = oidcSeedView(
+      host,
+      { personas: [{ handle: '__proto__' }, { handle: 'alice' }] },
+      () => 'persona@lab.test',
+    )
+    assert.deepEqual(
+      Object.entries(subjects).map(([handle, view]) => [handle, view.sub]),
+      [
+        ['__proto__', '__proto__'],
+        ['alice', 'alice'],
+      ],
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
