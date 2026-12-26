@@ -5,7 +5,7 @@
  * `session-snapshot-*.ts` and `vault-scope-anchors.ts`; every symbol is re-exported here so importers keep using this module.
  */
 import { randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import type {
@@ -17,15 +17,10 @@ import { loadKeyring, type KeyringLoad } from '../../core/result/stage-result.ts
 import { readPersonaExtraHeadersFile, writePersonaExtraHeadersFile } from './persona-extra-headers.ts'
 import {
   normalizePersonaRoutingHeaders,
-  PERSONA_ROUTING_HEADERS_SUFFIX,
   readPersonaRoutingHeadersFile,
   writePersonaRoutingHeadersFile,
 } from './persona-routing-headers.ts'
-import {
-  PERSONA_PLANTED_ROWS_SUFFIX,
-  readPersonaPlantedRowsFile,
-  writePersonaPlantedRowsFile,
-} from './persona-planted-rows.ts'
+import { readPersonaPlantedRowsFile, writePersonaPlantedRowsFile } from './persona-planted-rows.ts'
 import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCanary } from './vault-login-headers.ts'
 import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
 import * as principalFile from './persona-principal-sidecar.ts'
@@ -48,8 +43,9 @@ import { readRetiredPersonaNeedles, removeRetiredPersonaNeedles, writeRetiredPer
 import { captureDocumentOf, type CaptureSnapshot, decodeCapture } from './session-snapshot-codec.ts'
 import { captureSecrets, scopeToPersona } from './session-snapshot-scope.ts'
 import {
-  commitCapturedSession, dropMintedSession, readPersonaCapture, removeSessionFiles, sessionPathOf,
+  commitCapturedSession, dropMintedSession, readPersonaCapture, sessionPathOf,
 } from './session-snapshot-store.ts'
+import { discardCredentialFiles, moveSidecarsOnRotate, unlinkCredentialFiles } from '../../core/ports/persona-sidecars.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 export type {
@@ -209,10 +205,7 @@ export function createProjectPersona(
         createdAt: Date.now(),
       })
     } catch (error) {
-      removeSessionFiles(path)
-      const sidecars = [`${path}.headers`, path + PERSONA_PLANTED_ROWS_SUFFIX,
-        path + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX, path + principalFile.PERSONA_PRINCIPAL_SUFFIX]
-      for (const p of [path, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
+      discardCredentialFiles(path)
       throw error
     }
     storage.event(null, 'persona.created', `Registered persona ${input.handle}.`, {
@@ -396,28 +389,18 @@ export function updateProjectPersona(storage: Store, input: z.output<typeof upda
         credentialId: nextCredentialId,
         canaryMarkers,
       })
+      if (rotatedPath) moveSidecarsOnRotate(oldBasePath, rotatedPath)
+      const custodyPatch = { lifecycle: input.lifecycle, custody: input.custody }
+      lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, custodyPatch)
     } catch (error) {
-      if (rotatedPath) {
-        try { unlinkSync(rotatedPath) } catch { /* ignore */ }
-        removeRetiredPersonaNeedles(rotatedPath)
-      }
+      if (rotatedPath) discardCredentialFiles(rotatedPath)
       throw error
     }
 
     if (!retiredNeedles) removeRetiredPersonaNeedles(nextBasePath)
-    if (rotatedPath) {
-      removeRetiredPersonaNeedles(oldBasePath)
-      principalFile.removePersonaPrincipalFile(oldBasePath) // a rotated jar may belong to another principal
-      try { unlinkSync(oldBasePath) } catch { /* ignore */ }
-      try { renameSync(oldBasePath + '.headers', rotatedPath + '.headers') } catch { /* no sidecar */ }
-      const routingSuffix = PERSONA_ROUTING_HEADERS_SUFFIX
-      try { renameSync(oldBasePath + routingSuffix, rotatedPath + routingSuffix) } catch { /* no sidecar */ }
-      const plantedSuffix = PERSONA_PLANTED_ROWS_SUFFIX
-      try { renameSync(oldBasePath + plantedSuffix, rotatedPath + plantedSuffix) } catch { /* no sidecar */ }
-    }
-    lifecycleFile.carryPersonaLifecycleFile(oldBasePath, nextBasePath, { lifecycle: input.lifecycle, custody: input.custody })
-    // Invalidate any cached minted session when credentials or login config are updated.
-    if (rotatedPath) removeSessionFiles(oldBasePath)
+    // Invalidate any cached minted session when credentials or login config are updated; a rotation drops it with the
+    // old credential, after the new one holds everything it keeps.
+    if (rotatedPath) discardCredentialFiles(oldBasePath)
     else dropMintedSession(oldBasePath)
     if (nextCapture && rotatedPath) seedCapturedSession(rotatedPath, nextCapture, dedupedAllowlist)
 
@@ -550,11 +533,7 @@ export function deleteProjectPersona(storage: Store, input: z.output<typeof dele
     }
     storage.boundaryRows.deletePersona(existing.id)
     const basePath = join(kovoCredentialsDir(storage.directory), existing.credentialId)
-    removeSessionFiles(basePath)
-    const sidecars = [basePath + '.headers', basePath + PERSONA_PLANTED_ROWS_SUFFIX,
-      basePath + lifecycleFile.PERSONA_LIFECYCLE_SUFFIX, basePath + principalFile.PERSONA_PRINCIPAL_SUFFIX]
-    for (const p of [basePath, ...sidecars]) { try { unlinkSync(p) } catch { /* ignore */ } }
-    removeRetiredPersonaNeedles(basePath)
+    unlinkCredentialFiles(basePath)
     storage.event(null, 'persona.deleted', `Removed persona ${existing.handle}.`, { projectId: input.projectId, personaId: existing.id })
     return { id: existing.id }
   })
@@ -598,7 +577,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
     const plantedRows = readPersonaPlantedRowsFile(path, row.canaryMarkers)
     const sidecars = {
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
-      ...(routing ? { routingHeaders: routing } : {}),
+      ...(routing.kind === 'declared' ? { routingHeaders: routing.headers } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
       ...lifecycleFile.readPersonaLifecycleFile(path),
       ...(row.authKind !== 'login' ? principalFile.readPersonaPrincipalFile(path) : {}),
@@ -721,7 +700,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
       secretMtimeMs: mtimeMs,
       secretIno: ino,
       secretHistory: [secret],
-      ...(extraHeaders ? { extraHeaders } : {}),
+      ...(extraHeaders.kind === 'declared' ? { extraHeaders: extraHeaders.headers } : {}),
       ...sidecars,
     })
   }

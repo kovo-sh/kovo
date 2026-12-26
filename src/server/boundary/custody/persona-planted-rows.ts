@@ -11,10 +11,11 @@
  */
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { z } from 'zod'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 import { isCustodyPlantedRow, personaPlantedRow, type PersonaPlantedRow } from '../../../domain.ts'
 
 /** Sidecar suffix appended to the persona credential path. */
-export const PERSONA_PLANTED_ROWS_SUFFIX = '.planted-rows'
+export const PERSONA_PLANTED_ROWS_SUFFIX = PERSONA_SIDECARS.planted_rows.suffix
 
 const sidecarSchema = z
   .object({ v: z.union([z.literal(1), z.literal(2)]), rows: z.array(personaPlantedRow) })
