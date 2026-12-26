@@ -3,8 +3,10 @@
  * Every fork is a copy of the frozen start state, so what another round did on its own fork cannot have changed the rows
  * this bracket read. The rule is the tenancy kernel's (`kernel/support/tenancy-foreign-fork.ts`): state stays on its
  * fork, a value travels. A hop on a foreign fork is set aside only when it handed out no credential and nothing it
- * answered reaches a request of the round, directly or through other foreign hops. A live-target hop, a hop no dispatch
- * attests and an unreadable request set nothing aside, so the kernel's own run vetoes keep judging them.
+ * answered reaches a request of the round, directly or through other foreign hops. A credential the script
+ * set itself may be such a value (a token one fork minted, presented on another), and the fact log keeps it redacted, so
+ * a request carrying one is unreadable. A live-target hop, a hop no dispatch attests and an unreadable request set
+ * nothing aside, so the kernel's own run vetoes keep judging them.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
@@ -12,7 +14,9 @@ import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { extractRequestAddressSurface } from '../../kernel/support/object-address.ts'
 import { foldRequestHeaders } from '../../kernel/support/object-address-planes.ts'
+import { credentialHeaderEntries } from '../../kernel/support/request-credentials.ts'
 import { onForeignFork } from '../../kernel/support/tenancy-foreign-fork.ts'
+import { attestedAuthHeadersOf } from './prove-prior-run-custody.ts'
 import { universeStampOf } from './prove-prior-run-grants.ts'
 
 /** Live counter (delta = hops): prior-run hops on foreign forks a DB bracket was not judged beside. */
@@ -20,13 +24,31 @@ export const DB_FOREIGN_FORK_SET_ASIDE = 'coding_prove.db_bracket.foreign_fork_s
 
 type Fact = Readonly<HostExchangeFact>
 
-/** Every value `f` sent in a slot of its request, credentials aside (`null`: a plane the host cannot read). */
+/**
+ * `f` carried a credential neither the persona vault nor the broker's cookie jar supplied. A jar cookie needs no reading
+ * here: the hop that set it handed out a credential, so it is kept already ({@link handsCredential}).
+ */
+function carriesScriptCredential(f: Fact, attestedAuthHeaders: readonly string[]): boolean {
+  const wire = f.wireCredentialProvenance
+  const hostCookies = new Set([...(wire?.vaultCookieNames ?? []), ...(wire?.jarCookieNames ?? [])])
+  if (wire?.cookieNames.some(name => !hostCookies.has(name))) return true
+  const vaultHeaders = new Set(wire?.vaultHeaderNames)
+  const plane = { requestHeaders: f.requestHeaders ?? {}, attestedAuthHeaders }
+  return credentialHeaderEntries(plane).some(([header]) => {
+    const name = header.trim().toLowerCase()
+    return name !== 'cookie' && !vaultHeaders.has(name)
+  })
+}
+
+/** Every value `f` sent in a slot of its request, host-supplied credentials aside (`null`: a plane the host cannot read). */
 function sentValues(f: Fact): ReadonlySet<string> | null {
+  const attestedAuthHeaders = attestedAuthHeadersOf(f) ?? []
+  if (carriesScriptCredential(f, attestedAuthHeaders)) return null
   const surface = extractRequestAddressSurface({
     method: f.method,
     target: f.pathAndQuery,
     headers: foldRequestHeaders(f.requestHeaders),
-    attestedAuthHeaders: f.wireCredentialProvenance?.vaultHeaderNames ?? [],
+    attestedAuthHeaders,
     body: f.rawRequestBody,
   })
   if (surface.kind === 'undecidable') return null
