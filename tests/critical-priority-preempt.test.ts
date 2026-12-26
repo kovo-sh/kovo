@@ -180,9 +180,9 @@ describe('pool-scheduler P0 placement', () => {
     assert.equal(placementLane(undefined, withPlacementLane(env, null)), 'normal')
   })
 
-  it('a critical coding-worker / pre-enqueue-check is placed past gate_cores_reserved; normal waits', () => {
+  it('a critical coding-worker / pre-enqueue-check / kernel-review is placed past gate_cores_reserved; normal waits', () => {
     const inflight = gateInflight(20)
-    for (const job of ['coding-worker', 'pre-enqueue-check']) {
+    for (const job of ['coding-worker', 'pre-enqueue-check', 'kernel-review']) {
       const normal = selectNode([node()], job, inflight, { priority: 'normal' }) as Decision
       const p0 = selectNode([node()], job, inflight, { priority: 'critical' }) as Decision
       assert.deepEqual([normal.action, normal.reason], ['wait', 'gate_cores_reserved'], job)

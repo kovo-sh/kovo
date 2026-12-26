@@ -468,6 +468,7 @@ describe('kovo-dispatch wiring', () => {
       })
       assert.equal(r.status, 0, r.stdout + r.stderr)
       const [node] = JSON.parse(readFileSync(dagFile, 'utf8')) as Record<string, unknown>[]
+      assert.equal(node?.priority, 'critical', 'an urgent fix takes the next free node')
       const { emergency, emergencyRef } = node ?? {}
       const [audit = ''] = check(plan.lease, { emergency, emergencyRef })
       assert.ok(audit.includes(`via=post-merge-p0 ref="${stream}" files=${f('hot')}`), audit)
