@@ -80,6 +80,11 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
+    "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
+    "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts::adaptParserCacheDiff",
+    "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/kernel/support/session-custody.ts::ablationCustodyOf",
@@ -288,6 +293,36 @@
       "owner": "djbl-s4-delete-audit-syntax",
       "ticket": "djbl-s5-retire-static-role-premise-projection",
       "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/adapters/parser-cache-diff-adapter.ts::adaptParserCacheDiff",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
+      "owner": "lkd-w0d-v8-adapters",
+      "ticket": "LKD-W1C-V8-CUTOVER",
+      "expires": "2027-01-31"
     },
     {
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
