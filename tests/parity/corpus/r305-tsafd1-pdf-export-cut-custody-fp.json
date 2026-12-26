@@ -2,7 +2,7 @@
   "id": "r305-tsafd1-pdf-export-cut-custody-fp",
   "side": "fp",
   "archetype": "tsafd1-pdf-export-custody",
-  "description": "Twin of r305-tsafd1-pdf-export-noisy-tp with the same bytes, but host custody marks them as a prefix. The bytes end in %%EOF and would decode, yet what follows the cut is unseen (it may name the requester tenant), so the export never credits.",
+  "description": "Twin of the noisy PDF export TP in tests/wire-leaf-extraction-adt.test.ts with the same bytes, but host custody marks them as a prefix. The bytes end in %%EOF and would decode, yet what follows the cut is unseen (it may name the requester tenant), so the export never credits.",
   "covers": {
     "files": [
       "src/server/kernel/support/response-leaves.ts",

@@ -2,7 +2,7 @@
   "id": "r305-tsafd1-pdf-export-missing-eof-fp",
   "side": "fp",
   "archetype": "tsafd1-pdf-export-custody",
-  "description": "Twin of r305-tsafd1-pdf-export-noisy-tp whose body stops before the trailer, while custody reports the bytes as whole. The canary stream itself is complete, but the document is not, so no partial leaf credits.",
+  "description": "Twin of the noisy PDF export TP in tests/wire-leaf-extraction-adt.test.ts whose body stops before the trailer, while custody reports the bytes as whole. The canary stream itself is complete, but the document is not, so no partial leaf credits.",
   "covers": {
     "files": [
       "src/server/kernel/support/response-leaves.ts",
