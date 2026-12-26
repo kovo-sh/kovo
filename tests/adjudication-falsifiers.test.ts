@@ -189,9 +189,9 @@ function settledOf(snapshot: KernelInputSnapshotV1): string {
   const s = thinWireEffectOf(snapshot, WIRE_ONLY)
   if (s.kind === 'refused') return s.reason
   if (s.kind === 'source_only') return s.kind
-  return s.effect.kind === 'disclosure'
-    ? `live_effect:disclosure:${s.effect.bearing.mint}`
-    : `live_effect:${s.effect.kind}`
+  if (s.effect.kind !== 'disclosure') return `live_effect:${s.effect.kind}`
+  const { bearing } = s.effect
+  return `live_effect:disclosure:${bearing.kind === 'principal' ? bearing.mint : bearing.kind}`
 }
 const probeIn = (s: KernelInputSnapshotV1): KisFact => {
   const probe = s.facts.find(f => f.exchangeId === s.claims.probe)

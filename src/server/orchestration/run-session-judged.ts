@@ -188,6 +188,10 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { consistent, contradicted, unverifiable } = summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
+  trace.count(
+    'policy.review.effect.admin_equals_member_identical_body',
+    summary.effects.admin_equals_member_identical_body,
+  )
   trace.count('policy.review.effect.db_row', db_row)
   trace.count('policy.review.source_only', summary.sourceOnly.length)
   trace.count('policy.review.candidates_argued', summary.argued)

@@ -179,8 +179,8 @@ const recorded = (
 })
 const WRITE = recorded('owner_a', 'PATCH', '/api/users/3', 200)
 const flippedOn = (...rows: Parameters<typeof wireSummariesOf>[0]): RunAuthority => ({
+  ...NO_RUN_AUTHORITY,
   flips: authorityFlipReader(wireSummariesOf(rows)),
-  sealedTaints: [],
 })
 
 describe('2. one settlement per witness', () => {

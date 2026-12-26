@@ -618,7 +618,12 @@ test('the pass: a served-only write settles only as a source review; a sensor-at
   const effects = SENSOR_SAW_MUTATION
   const attested = await passOver(repo, [lead], snapshot, attorney('consistent'), { effects })
   assert.deepEqual(attested.recorded, [lead.id])
-  assert.deepEqual(attested.summary.effects, { state_delta: 1, disclosure: 0, db_row: 1 })
+  assert.deepEqual(attested.summary.effects, {
+    state_delta: 1,
+    disclosure: 0,
+    admin_equals_member_identical_body: 0,
+    db_row: 1,
+  })
 
   for (const [finding, reason] of [
     ['contradicted', 'span_claim_mismatch'],
