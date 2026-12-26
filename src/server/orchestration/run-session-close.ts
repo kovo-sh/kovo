@@ -17,6 +17,7 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { releaseV9RunWorldState } from '../engine/run-world-state.ts'
 import type { RunCoverageSummary } from '../../domain.ts'
+import { savedReportCounts } from '../storage/repos/reviewed-leads.ts'
 import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
@@ -44,6 +45,7 @@ import {
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
 import { RunAbortError } from '../run-context.ts'
 import { PostLoopStepAttempt } from '../observability/post-loop-timeline.ts'
+import type { StatusSettlement, WriteReport } from '../observability/post-loop-results.ts'
 import { isDisconnectStep, type PostLoopReviewRecorder } from '../observability/post-loop-review.ts'
 import { reviewFailureOf } from './review-failure.ts'
 import { redact } from '../redact.ts'
@@ -418,6 +420,7 @@ export function closeRunSession(
     redact(text, secrets),
   )
   const reviewTimeline = timeline.review(reviewFailureOf)
+  const results = timeline.results()
   const { guard, failed } = closeStepGuard(storage, run.id, assignment.id, reviewTimeline)
   guard('record_origin_coverage', () =>
     timeline.coverage(
@@ -539,14 +542,31 @@ export function closeRunSession(
   const finalizeRun = (): void => {
     guard('settle_worker', () => settleWorkerRow(storage, assignment.id, input))
     if (releaseLiveClaim) guard('release_live_claim', releaseLiveClaim)
-    if (input.runStatus) {
-      const runStatus = input.runStatus
-      const coverageSummary = summarizeRunCoverage(session)
-      const settled = guard('settle_run_status', () =>
-        settleRunStatus(session, runStatus, input.partialReport, coverageSummary),
-      )
-      if (settled && coverageSummary) graph.trace.count('seam.coverage_summary.persisted')
+    const { runStatus } = input
+    const facts = {
+      ...{ reason: input.workerOutcome, stepsFailed: failed },
+      terminationReason: input.sweep?.terminationReason ?? null,
     }
+    if (runStatus) {
+      const coverage = summarizeRunCoverage(session)
+      const coverageSummary = coverage.kind === 'built' ? coverage.summary : null
+      const report = {
+        partial: runStatus !== 'complete' || input.partialReport,
+        coverageSummaryFault: coverage.kind === 'failed' ? coverage : null,
+        contentsOf: (reportId: string) => {
+          const { candidates, approved } = storage.run(run.id)
+          const scope = new Set(candidates.filter(c => approved.includes(c.id)).map(c => c.origin))
+          return savedReportCounts(storage, run.id, reportId, origin => scope.has(origin))
+        },
+      }
+      const settled = guard('settle_run_status', () =>
+        results.settling(facts, report, writeReport =>
+          settleRunStatus(session, runStatus, report.partial, coverageSummary, writeReport),
+        ),
+      )
+      if (settled?.kind === 'settled' && coverageSummary)
+        graph.trace.count('seam.coverage_summary.persisted')
+    } else results.noStatusRequested(facts)
     graph.trace.count('seam.session.closed')
     guard('session_closed_event', () =>
       storage.event(
@@ -616,9 +636,13 @@ function countPersistedFrontier(graph: LiveRunGraph): number {
  * C39-W0-E plain host coverage summary for the closing report (same for both turn sources). A failure is recorded as a
  * structured run event and the report is written without a summary — never a fabricated one.
  */
-function summarizeRunCoverage(session: RunSession): RunCoverageSummary | null {
+function summarizeRunCoverage(
+  session: RunSession,
+):
+  | { readonly kind: 'built'; readonly summary: RunCoverageSummary }
+  | { readonly kind: 'failed'; readonly error: unknown } {
   try {
-    return collectRunCoverageSummary(session)
+    return { kind: 'built', summary: collectRunCoverageSummary(session) }
   } catch (err) {
     const errorName = err instanceof Error ? err.name : typeof err
     try {
@@ -634,13 +658,13 @@ function summarizeRunCoverage(session: RunSession): RunCoverageSummary | null {
         { code: 'KOVO_SESSION_CLOSE' },
       )
     }
-    return null
+    return { kind: 'failed', error: err }
   }
 }
 
 /**
- * Settle the run row and write its report; `true` only when a report was written. Only the session that still owns the
- * run (`sessionOwnsRun`: `running` at the session's opening `sessionEpoch`) may settle it. A session that lost ownership
+ * Settle the run row and write its report (through `writeReport`); `settled` only when a report was written. Only the
+ * session that still owns the run (`sessionOwnsRun`: `running` at the session's opening `sessionEpoch`) may settle it. A session that lost ownership
  * while the run is `running` again (pause -> resume while it unwound, operator revise, scope edit) was superseded: the
  * successor task owns the run, so this settles nothing and records a structured `run.session.superseded` event.
  */
@@ -649,7 +673,8 @@ function settleRunStatus(
   status: NonNullable<LiveRunSessionClose['runStatus']>,
   partialReport: boolean,
   coverageSummary: RunCoverageSummary | null,
-): boolean {
+  writeReport: WriteReport,
+): StatusSettlement {
   const { storage } = session.graph
   const runId = session.run.id
   const extras = { coverageSummary }
@@ -657,30 +682,25 @@ function settleRunStatus(
     const fresh = storage.run(runId)
     if (!sessionOwnsRun(session.run, fresh)) {
       // A non-running run (paused, stopped, settled) has nothing for this session to settle and no successor yet.
-      if (fresh.status === 'running')
-        storage.event(
-          runId,
-          'run.session.superseded',
-          'Superseded run session closed without settling the run; the successor task owns it.',
-          {
-            assignmentId: session.assignment.id,
-            requestedStatus: status,
-            pinnedSessionEpoch: session.run.sessionEpoch,
-            runSessionEpoch: fresh.sessionEpoch,
-            ...supersededRevisionDetail(session.run, fresh),
-          },
-        )
-      return false
+      if (fresh.status !== 'running') return { kind: 'already_left_running', status: fresh.status }
+      storage.event(
+        runId,
+        'run.session.superseded',
+        'Superseded run session closed without settling the run; the successor task owns it.',
+        {
+          assignmentId: session.assignment.id,
+          requestedStatus: status,
+          pinnedSessionEpoch: session.run.sessionEpoch,
+          runSessionEpoch: fresh.sessionEpoch,
+          ...supersededRevisionDetail(session.run, fresh),
+        },
+      )
+      return { kind: 'superseded', status: fresh.status }
     }
-    if (status !== 'complete') {
-      storage.setStatus(fresh, status)
-      storage.writeReport(storage.run(runId), true, extras)
-      return true
-    }
-    storage.updateRun(runId, { phase: 'complete' })
-    storage.setStatus(storage.run(runId), 'complete')
-    storage.writeReport(storage.run(runId), partialReport, extras)
-    return true
+    if (status === 'complete') storage.updateRun(runId, { phase: 'complete' })
+    storage.setStatus(storage.run(runId), status)
+    writeReport(() => storage.writeReport(storage.run(runId), partialReport, extras))
+    return { kind: 'settled', status }
   })
 }
 

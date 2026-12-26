@@ -7,7 +7,7 @@
  * append-only.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -18,11 +18,17 @@ import type { PlannedSynthReply, SynthRequestView } from '../scripts/lib/synth-l
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { RESULTS_EVENT } from '../src/server/observability/post-loop-results.ts'
 import { readSurfaceCheckpoint } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { bashReply, finishReply, lastResult, toolReply } from './helpers/engine-chaos-harness.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { startProcessContainerEngine } from './helpers/process-container-engine.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+
+interface ExportedFile {
+  readonly filename: string
+  readonly bytes: number
+}
 
 const REPO_ROOT = dirname(import.meta.dirname)
 const SOURCE: Readonly<Record<string, string>> = {
@@ -212,7 +218,20 @@ it('a solo Root claims #<n>, reads its raw surface facts and never drifts the KV
   const reviewed = store
     .eventsAfter(runId, 0)
     .filter(e => e.kind === TIER2_JUDGED_EVENT.leadAbstained)
+  const exported = store.eventsOfKinds(runId, [RESULTS_EVENT]).flatMap(({ detail }) => {
+    const { body } = detail as { body: Record<string, unknown> }
+    return body['kind'] === 'file_exported' ? [body] : []
+  })
   store.close() // the next scan needs the data directory
+  assert.deepEqual(
+    exported.map(body => body['artifact']),
+    ['markdown', 'sarif', 'leads', 'summary'],
+    report,
+  )
+  for (const { outcome } of exported as { outcome: { kind: string; file: ExportedFile } }[]) {
+    assert.equal(outcome.kind, 'written')
+    assert.equal(statSync(join(out, outcome.file.filename)).size, outcome.file.bytes)
+  }
   const counters = done?.detail['engineCounters'] as Record<string, number>
   assert.deepEqual(
     [

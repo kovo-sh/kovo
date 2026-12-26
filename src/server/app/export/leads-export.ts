@@ -25,10 +25,14 @@ import type {
   StoredPolicyCorroboratedAssessment,
 } from '../../storage/repos/policy-corroborated-assessments.ts'
 import {
-  isStandingSourceEvidence,
-  type StoredSourceEvidencedFinding,
-  type StoredSourceEvidenceWireWitness,
-  type StoredSourceSpan,
+  openSourceEvidence,
+  standingReviewedLeads,
+  type ReviewedLeadStores,
+} from '../../storage/repos/reviewed-leads.ts'
+import type {
+  StoredSourceEvidencedFinding,
+  StoredSourceEvidenceWireWitness,
+  StoredSourceSpan,
 } from '../../storage/repos/source-evidenced-findings.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
@@ -235,10 +239,8 @@ export function selectInternalLeads(
 }
 
 /** The run's advisory stores (the `Store` facade). */
-export interface RunLeadStores {
+export interface RunLeadStores extends ReviewedLeadStores {
   listVerificationLeadsForRun(runId: string): StoredVerificationLead[]
-  listPolicyCorroboratedAssessmentsForRun(runId: string): StoredPolicyCorroboratedAssessment[]
-  listSourceEvidencedFindingsForRun(runId: string): StoredSourceEvidencedFinding[]
 }
 
 /** What every user-facing surface reads: the two reviewed tiers, and the internal leads as a count. */
@@ -254,16 +256,11 @@ export function loadRunReviewedLeads(
   runId: string,
   inScope: (origin: string) => boolean,
 ): RunReviewedLeads {
-  const judged = stores
-    .listPolicyCorroboratedAssessmentsForRun(runId)
-    .filter(a => a.standing.kind === 'standing' && inScope(a.origin))
-  const reviewed = stores
-    .listSourceEvidencedFindingsForRun(runId)
-    .filter(f => isStandingSourceEvidence(f) && inScope(f.origin))
+  const { judged, sourceEvidenced: reviewed } = standingReviewedLeads(stores, runId, inScope)
   const stored = stores.listVerificationLeadsForRun(runId).filter(l => inScope(l.origin))
   return {
     judged,
-    sourceEvidenced: reviewed.filter(f => f.operatorDisposition === 'open'),
+    sourceEvidenced: openSourceEvidence(reviewed),
     // A dismissed Tier 3 row still promoted its lead: the operator settled it, so it is not back under investigation.
     internalLeadCount: selectInternalLeads(stored, judged, reviewed).length,
   }

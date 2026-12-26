@@ -694,8 +694,9 @@ function sourceRow(bodies: Bodies): PassStep {
   return { name, state, ...timesOf(body) }
 }
 
+export const GRAPH_STEP = "build the reviewers' code graph"
 function graphRow(bodies: Bodies): PassStep {
-  const name = "build the reviewers' code graph"
+  const name = GRAPH_STEP
   const body = lastOf(bodies, 'code_graph')
   if (!body) return unreached(name)
   const { outcome } = body

@@ -1,7 +1,7 @@
 /**
  * Run timeline, post-loop review. This file records its first step, how the close chose the leads to review (what the run
- * covered, every rejected proof attempt, the leads saved, the leads agents posted); `post-loop-review.ts` records the
- * later ones under the same attempt.
+ * covered, every rejected proof attempt, the leads saved, the leads agents posted); `post-loop-review.ts` records steps
+ * 2 to 4 and `post-loop-results.ts` the last one, under the same attempt.
  *
  * The recorder only observes: it is synchronous, returns the traced call's own value, rethrows its error, and counts
  * (never throws) a failed trace write. Each step is one record, written when the step ends: the close runs them without
@@ -21,6 +21,16 @@ import {
   type PostLoopPass,
   type ReviewFailureKind,
 } from './post-loop-review.ts'
+import {
+  buildPostLoopResults,
+  buildResultPage,
+  PostLoopResultsRecorder,
+  RESULTS_EVENT,
+  rollUpPhase,
+  type PostLoopResultPage,
+  type PostLoopResults,
+  type PostLoopSpan,
+} from './post-loop-results.ts'
 import { buildReviewPage, type PostLoopReviewPage } from './post-loop-review-page.ts'
 import { posterOf } from './post-loop-verdict-records.ts'
 import {
@@ -34,7 +44,7 @@ import {
 } from './step-record.ts'
 
 const STEP_EVENT = 'timeline.post_loop_step'
-export const POST_LOOP_EVENT_KINDS: readonly string[] = [STEP_EVENT, REVIEW_EVENT]
+export const POST_LOOP_EVENT_KINDS: readonly string[] = [STEP_EVENT, REVIEW_EVENT, RESULTS_EVENT]
 
 const count = z.number().int().nonnegative()
 
@@ -241,6 +251,11 @@ export class PostLoopStepAttempt implements LeadSettlementTimeline {
     return new PostLoopReviewRecorder(this.writes, failureOf)
   }
 
+  /** The recorder of this close's last step. */
+  results(): PostLoopResultsRecorder {
+    return new PostLoopResultsRecorder(this.writes)
+  }
+
   /** Runs `save`; its error is rethrown. */
   coverage(save: () => void, targets: () => readonly TargetStats[]): void {
     this.trace('coverage_recorded', save, saved => ({
@@ -393,18 +408,11 @@ interface PostLoopAtomicRow {
   readonly state: Extract<AtomicState, { kind: 'succeeded' | 'failed' }>
 }
 
-interface PostLoopSpan {
-  readonly kind: 'recorded'
-  /** `partially_recorded`: nothing recorded failed, but something left no record, so success is not claimed. */
-  readonly outcome: 'succeeded' | 'failed' | 'partially_recorded'
-  readonly startedAt: number
-  readonly endedAt: number
-}
-
 export interface PostLoopPhase {
   readonly kind: 'post_loop'
   readonly key: 'post_loop_review'
   readonly name: 'Post-loop review'
+  /** Over all five steps. */
   readonly state: PostLoopSpan | NotRecorded
   readonly steps: readonly {
     readonly key: (typeof CHOOSE_LEADS)['key']
@@ -412,8 +420,10 @@ export interface PostLoopPhase {
     readonly state: PostLoopSpan | NotRecorded
     readonly steps: readonly PostLoopAtomicRow[]
   }[]
-  /** Each close's later steps. */
+  /** Steps 2 to 4 of each close. */
   readonly passes: readonly PostLoopPass[]
+  /** The last step. Its rows name their close. */
+  readonly results: PostLoopResults
 }
 
 export interface PostLoopStepPage {
@@ -482,8 +492,9 @@ export function buildPostLoopPhase(
 } {
   const { records, lostByAttempt, unreadableRecords } = readRecords(events)
   const later = buildPostLoopPasses(events, clean)
-  // Both kinds of record carry the one running count of their close.
-  for (const [attemptId, lost] of later.lostByAttempt)
+  const results = buildPostLoopResults(events, clean)
+  // Every kind of record carries the one running count of its close.
+  for (const [attemptId, lost] of [...later.lostByAttempt, ...results.lostByAttempt])
     lostByAttempt.set(attemptId, Math.max(lostByAttempt.get(attemptId) ?? 0, lost))
   const steps = records
     .map(record => rowOf(record, clean))
@@ -492,16 +503,12 @@ export function buildPostLoopPhase(
   return {
     phase: {
       ...{ kind: 'post_loop', key: 'post_loop_review', name: 'Post-loop review' },
-      // The page does not show `passes` yet, so the phase never reads as a success.
-      state:
-        state.kind === 'recorded' && state.outcome === 'succeeded'
-          ? { ...state, outcome: 'partially_recorded' }
-          : state,
+      state: rollUpPhase({ state, steps }, later.passes, results),
       steps: [{ ...CHOOSE_LEADS, state, steps }],
-      passes: later.passes,
+      ...{ passes: later.passes, results: results.step },
     },
     lostWrites: [...lostByAttempt.values()].reduce((sum, lost) => sum + lost, 0),
-    unreadableRecords: unreadableRecords + later.unreadableRecords,
+    unreadableRecords: unreadableRecords + later.unreadableRecords + results.unreadableRecords,
   }
 }
 
@@ -513,9 +520,10 @@ export function buildPostLoopStepPage(
   events: readonly RunTimelineEvent[],
   stepId: string,
   clean: Clean,
-): PostLoopStepPage | PostLoopReviewPage | null {
+): PostLoopStepPage | PostLoopResultPage | PostLoopReviewPage | null {
   const record = readRecords(events).records.find(candidate => candidate.stepId === stepId)
-  if (!record) return buildReviewPage(events, stepId, clean)
+  if (!record)
+    return buildResultPage(events, stepId, clean) ?? buildReviewPage(events, stepId, clean)
   return {
     phase: 'post_loop_review',
     row: rowOf(record, clean),
