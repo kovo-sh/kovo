@@ -5,8 +5,10 @@
  *   Stage 2: shrink the remaining optional argument / value choices.
  *
  * A candidate is tested by replaying with ONLY the kept choices forced and every other site canonical (`0`); it
- * passes when the replay reproduces the exact target violation signature. Emits a `<= 2 KB` secret-free repro.
+ * passes when the replay reproduces the exact target violation signature. The kept choices are replayed once more before
+ * they are reported (`ShrinkWitnessError` if they no longer reproduce). Emits a `<= 2 KB` secret-free repro.
  */
+import { assertWitness, ddmin } from '../shrink-core.mts'
 import { choiceKey, forcedFromTrace } from './choice-tape.ts'
 import type { ChoiceTraceEntry, SynthMinimalRepro, SynthPolicyId } from './types.ts'
 
@@ -40,6 +42,7 @@ export interface ShrinkInput {
   readonly trace: readonly ChoiceTraceEntry[]
   /** Replay with `forced` choices (all others canonical); resolves the observed violation signature. */
   reproduce(forced: Map<string, number>): Promise<string>
+  /** Candidate replay budget; the final witness re-check is one replay on top of it. */
   readonly maxAttempts?: number
 }
 
@@ -47,51 +50,6 @@ export interface ShrinkResult {
   readonly repro: SynthMinimalRepro
   readonly kept: readonly ChoiceTraceEntry[]
   readonly attempts: number
-}
-
-function split<T>(items: readonly T[], n: number): T[][] {
-  const size = Math.ceil(items.length / n)
-  const out: T[][] = []
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
-  return out
-}
-
-/** Classic Zeller `ddmin`: a 1-minimal subset of `items` for which `test` still passes. */
-export async function ddmin<T>(
-  items: readonly T[],
-  test: (subset: readonly T[]) => Promise<boolean>,
-): Promise<T[]> {
-  let current = [...items]
-  if (current.length === 0 || (await test([]))) return []
-  let n = 2
-  while (current.length >= 2) {
-    const chunks = split(current, n)
-    let reduced = false
-    for (const chunk of chunks) {
-      if (await test(chunk)) {
-        current = chunk
-        n = 2
-        reduced = true
-        break
-      }
-    }
-    if (!reduced) {
-      for (let i = 0; i < chunks.length && chunks.length > 2; i += 1) {
-        const complement = chunks.filter((_, j) => j !== i).flat()
-        if (await test(complement)) {
-          current = complement
-          n = Math.max(n - 1, 2)
-          reduced = true
-          break
-        }
-      }
-    }
-    if (!reduced) {
-      if (n >= current.length) break
-      n = Math.min(current.length, n * 2)
-    }
-  }
-  return current
 }
 
 const isStructural = (e: { readonly site: string }): boolean =>
@@ -127,6 +85,15 @@ export async function shrinkSynthFailure(input: ShrinkInput): Promise<ShrinkResu
   const kept = await ddminStaged(
     input.trace.filter(e => e.choice !== 0),
     test,
+  )
+  assertWitness(
+    (await input.reproduce(forcedFromTrace(kept))) === input.signature,
+    `${input.policy} ${input.signature}`,
+    {
+      kind: 'seeded',
+      seed: input.seed,
+      command: `node scripts/synth-llm.ts run --policy ${input.policy} --seed ${input.seed} --shrink-on-fail`,
+    },
   )
   return { repro: buildMinimalRepro(input, kept, attempts), kept, attempts }
 }

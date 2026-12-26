@@ -9,9 +9,8 @@
  *  - the kernel still confirms it.
  * Minimality is therefore relative to that one guard. Every candidate is deep-frozen before the family reads it, so
  * neither `isCleanTwin` nor `evaluate` can write to a trace that later candidates share structure with.
- * The measure strictly decreases, so the passes reach a fixed point: a pass resumes where its last drop landed instead of
- * restarting, and the rounds repeat until one whole round drops nothing, so no early candidate is missed. The final
- * witness is replayed twice from fresh kernels; two different verdicts throw.
+ * The measure strictly decreases, so the passes reach a fixed point (`fixpointShrink`). The final witness is replayed
+ * twice from fresh kernels; two different verdicts throw.
  */
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
 import type {
@@ -21,6 +20,7 @@ import type {
   BoundedTrace,
   CleanTwinExpectation,
 } from './clean-twin-bmc.mts'
+import { chunkRemovals, fixpointShrink } from './shrink-core.mts'
 
 export interface BmcShrunkWitness<TFact extends BmcFamilyFact = BmcFamilyFact> {
   readonly family: TFact['family']
@@ -119,16 +119,13 @@ const withExchange = <F extends BmcFamilyFact>(
   exchanges: t.exchanges.map((ex, i) => (i === index ? { ...ex, ...patch } : ex)),
 })
 
-/** ddmin complements: every contiguous chunk of n/2, n/4, ..., 1 exchanges removed, with the arms that cited them. */
+/** Every contiguous chunk of exchanges removed (`chunkRemovals`), with the arms that cited them. */
 function* dropExchanges<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
-  const n = t.exchanges.length
-  for (let size = Math.floor(n / 2); size >= 1; size = Math.floor(size / 2))
-    for (let from = 0; from < n; from += size) {
-      const exchanges = t.exchanges.filter((_, i) => i < from || i >= from + size)
-      const gone = new Set(t.exchanges.slice(from, from + size).map(ex => ex.exchangeId))
-      const arms = Object.fromEntries(Object.entries(t.arms).filter(([, id]) => !gone.has(id)))
-      yield { ...t, exchanges, arms }
-    }
+  for (const { kept, removed } of chunkRemovals(t.exchanges)) {
+    const gone = new Set(removed.map(ex => ex.exchangeId))
+    const arms = Object.fromEntries(Object.entries(t.arms).filter(([, id]) => !gone.has(id)))
+    yield { ...t, exchanges: kept, arms }
+  }
 }
 
 function* pruneArms<F extends BmcFamilyFact>(t: BoundedTrace<F>): Generator<BoundedTrace<F>> {
@@ -271,29 +268,12 @@ export function shrinkBmcWitness<TFact extends BmcFamilyFact>(
     return ok
   }
   if (!holds(initial)) throw new Error(`bmc shrink: ${spec.id}: not a confirming clean twin`)
-  let cur = initial
-  let size = measureOf(cur)
-  const smaller = (cand: BoundedTrace<TFact>, measure: Measure): boolean => {
-    for (const [i, x] of measure.entries()) if (x !== size[i]) return x < size[i]!
-    return jsonOf(cand) < jsonOf(cur)
-  }
-  /** Take the first candidate of `pass`, from index `from` on, that is smaller and still holds; its index (else `null`). */
-  const step = (pass: Pass, from: number): number | null => {
-    let index = -1
-    for (const cand of pass(cur)) {
-      if (++index < from) continue
-      const measure = measureOf(cand)
-      if (!smaller(cand, measure) || !holds(cand)) continue
-      ;[cur, size] = [cand, measure]
-      return index
-    }
-    return null
-  }
-  for (let progress = true; progress;) {
-    progress = false
-    for (const pass of PASSES)
-      for (let at = step(pass, 0); at !== null; at = step(pass, at)) progress = true
-  }
+  const cur = fixpointShrink<BoundedTrace<TFact>>(initial, {
+    passes: PASSES,
+    measure: measureOf,
+    tieBreak: jsonOf,
+    holds,
+  })
   const expectedCleanTwin = spec.isCleanTwin(cur)
   const [verdict, replay] = [spec.evaluate(cur), spec.evaluate(cur)]
   if (canonicalJsonOf(verdict) !== canonicalJsonOf(replay))

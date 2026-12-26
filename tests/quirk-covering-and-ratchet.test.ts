@@ -329,6 +329,8 @@ function plantedRun(cx: QuirkCounterexample): FailureSignature {
   return { confirmed: true, failedStage: null, reasonCode: 'confirmed' }
 }
 
+const PLANTED = { kind: 'unseeded', caseId: 'planted' } as const
+
 describe('failure-signature-locked shrinker', () => {
   it('reduces a planted 3-quirk fault to the exact minimal stack and lowest knobs without drifting', async () => {
     const original = { quirks: ['q1', 'q2', 'q3', 'q4', 'q5', 'q6'], knobs: { depth: 9, width: 7 } }
@@ -336,11 +338,13 @@ describe('failure-signature-locked shrinker', () => {
       run: plantedRun,
       knobFloors: { depth: 0, width: 1 },
       maxRuns: 200,
+      repro: PLANTED,
     })
     assert.deepEqual(res.lockedSignature, MASKED)
     assert.deepEqual(res.minimal, { quirks: ['q2', 'q4', 'q5'], knobs: { depth: 3, width: 1 } })
     assert.deepEqual(plantedRun(res.minimal), MASKED)
     assert.equal(res.exhausted, false)
+    assert.equal(res.witness, 'reproduced')
     assert.ok(res.erroredCandidates > 0, 'thrown candidates were seen and rejected')
     assert.deepEqual(
       plantedRun({ quirks: ['q2', 'q5'], knobs: res.minimal.knobs }).reasonCode,
@@ -355,16 +359,23 @@ describe('failure-signature-locked shrinker', () => {
       run: plantedRun,
       knobFloors: { depth: 0 },
       maxRuns: 3,
+      repro: PLANTED,
     })
     assert.equal(res.exhausted, true)
     assert.equal(res.runs, 3)
+    assert.equal(res.witness, 'not_rechecked')
     assert.deepEqual(
       plantedRun(res.minimal),
       MASKED,
       'partial result still reproduces the locked signature',
     )
     await assert.rejects(
-      shrinkQuirkCounterexample(original, { run: plantedRun, knobFloors: {}, maxRuns: 9 }),
+      shrinkQuirkCounterexample(original, {
+        run: plantedRun,
+        knobFloors: {},
+        maxRuns: 9,
+        repro: PLANTED,
+      }),
       /no floor/,
     )
   })

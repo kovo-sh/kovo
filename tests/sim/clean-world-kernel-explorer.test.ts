@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ddmin } from '../../scripts/lib/synth-llm/shrink.ts'
+import { ddmin } from '../../scripts/lib/shrink-core.mts'
 import { decodeNextFlightPayload } from '../../src/server/core/http/next-flight.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/index.ts'
 import { evaluateIntraTenantRbac } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'

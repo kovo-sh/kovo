@@ -6,11 +6,12 @@
  * canary IDs, synthetic JSON envelopes, synthetic routes/headers). There are no real secrets,
  * credentials, or probe strings here. Synthetic bearer strings are opaque `qa-canary-*` labels.
  *
- * Pure TypeScript with type-only imports, so it works with Node native type stripping and
+ * Pure TypeScript (type-only imports plus the pure `seeded-rng.mts`), so it works with Node native type stripping and
  * `tsc --noEmit`. Generators return UNSIGNED host transcript entries; the test file signs them with
  * `signHostRecord` right before verification, so the minimizer can shrink cases without worrying
  * about stale signatures.
  */
+import { createRng, mulberry32, pick, type Rng } from '../../scripts/lib/seeded-rng.mts'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../../src/server/composite-receipt.ts'
 import type { ConversionEntryLike, SignedDownloadBindingInput } from '../../src/server/kernel/support/conversion-guards.ts'
 import type { StalePrivilegeGuardParams } from '../../src/server/kernel/support/stale-privilege-guard.ts'
@@ -21,79 +22,8 @@ import type { HostSignedRecord, TemporalRevocationInput } from '../../src/server
 // Seeded PRNG + combinators
 // =====================================================================================================================
 
-export interface Rng {
-  readonly seed: number
-  /** Uniform float in [0, 1). */
-  next: () => number
-  /** Uniform integer in [lo, hi] (inclusive). */
-  int: (lo: number, hi: number) => number
-  bool: (p?: number) => boolean
-  pick: <T>(xs: readonly T[]) => T
-  /** Random subset (stable relative order) with size in [min, max]. */
-  subset: <T>(xs: readonly T[], min?: number, max?: number) => T[]
-  /** Fisher-Yates shuffled copy. */
-  shuffle: <T>(xs: readonly T[]) => T[]
-  /** Synthetic lowercase alphanumeric canary ID (`<prefix>_<len chars>`), always containing a digit and a letter. */
-  canaryId: (prefix: string, len?: number) => string
-  /** Fork an independent deterministic stream (for per-case reproducibility). */
-  fork: (salt: number) => Rng
-}
-
-/** mulberry32: tiny, fast, well-distributed 32-bit PRNG (deterministic for a given seed). */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-/** Uniform element of a non-empty list drawn from a raw `mulberry32` stream (one draw per call). */
-export function pick<T>(next: () => number, xs: readonly T[]): T {
-  if (xs.length === 0) throw new Error('pick() on empty list')
-  return xs[Math.floor(next() * xs.length)]!
-}
-
-const ALNUM = 'abcdefghjkmnpqrstvwxyz23456789'
-
-export function createRng(seed: number): Rng {
-  const next = mulberry32(seed)
-  const int = (lo: number, hi: number): number => lo + Math.floor(next() * (hi - lo + 1))
-  const rng: Rng = {
-    seed,
-    next,
-    int,
-    bool: (p = 0.5) => next() < p,
-    pick: <T>(xs: readonly T[]): T => pick(next, xs),
-    subset: <T>(xs: readonly T[], min = 0, max = xs.length): T[] => {
-      const n = int(Math.min(min, xs.length), Math.min(max, xs.length))
-      const idx = rng.shuffle(xs.map((_, i) => i)).slice(0, n).sort((a, b) => a - b)
-      return idx.map(i => xs[i]!)
-    },
-    shuffle: <T>(xs: readonly T[]): T[] => {
-      const out = [...xs]
-      for (let i = out.length - 1; i > 0; i--) {
-        const j = Math.floor(next() * (i + 1))
-        const tmp = out[i]!
-        out[i] = out[j]!
-        out[j] = tmp
-      }
-      return out
-    },
-    canaryId: (prefix: string, len = 8): string => {
-      let s = ''
-      for (let i = 0; i < len; i++) s += ALNUM[Math.floor(next() * ALNUM.length)]!
-      // Guarantee a digit + a letter so dynamic-segment / opaque-ID heuristics see a real handle.
-      s = `${ALNUM[int(0, 21)]!}${s.slice(1, -1)}${int(2, 9)}`
-      return prefix ? `${prefix}_${s}` : s
-    },
-    fork: (salt: number): Rng => createRng((Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) + Math.imul(salt + 1, 0xc2b2ae35)) >>> 0),
-  }
-  return rng
-}
+// One definition, shared with the shrinkers and simulators; re-exported for every suite that imports it from here.
+export { createRng, mulberry32, pick, type Rng }
 
 /** Recursively rebuild plain objects with a random key order (arrays keep element order; values are untouched). */
 export function shuffleObjectKeys<T>(value: T, rng: Rng, deep = true): T {
