@@ -19,7 +19,9 @@ export type Rec = Record<string, any>
 // A literal import (the test graph reads it); the dispatcher ships no declarations.
 // @ts-expect-error TS7016: untyped .mjs
 const dispatcher: unknown = await import('../../scripts/kovo-dispatch.mjs')
-const { runKovoDispatch } = dispatcher as { runKovoDispatch: (argv: string[], deps: Rec) => Promise<number> }
+const { runKovoDispatch } = dispatcher as {
+  runKovoDispatch: (argv: string[], deps: Rec) => Promise<number>
+}
 
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))

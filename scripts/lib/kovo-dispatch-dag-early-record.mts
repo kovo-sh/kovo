@@ -6,7 +6,8 @@
  *   - `refs/kovo/early-start/<branch>/landed`: main when the last upstream landed (absent until then).
  * Written before the worker runs, removed only once the branch was replayed onto main. While it exists the branch may
  * carry unlanded upstream code, so `earlyStartRefusal` refuses its enqueue, and that of any branch whose history holds a start
- * base (a retry cut from it), record or not: the replay is the only way such a commit leaves a branch. `agents/*` branches are never pushed to a remote, nor are these.
+ * base (a retry cut from it), record or not: the replay is the only way such a commit leaves a branch.
+ * `agents/*` branches are never pushed to a remote, so neither are these refs.
  *
  * A leaf (no imports of the queue or the dispatcher): merge-train-queue.mjs `enqueueBranch` calls the guard.
  */
