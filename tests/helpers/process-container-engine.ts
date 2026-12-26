@@ -24,10 +24,12 @@ import {
   listenDisposable,
   spawnDisposable,
   type DisposableChild,
+  type SpawnDisposableOptions,
 } from '../../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './disposable.ts'
 import { loopbackApp, serveForkSocket, type ForkSocketServer } from './fork-ingress-engine.ts'
 import { ATTACH_SCRIPT, DOCKER_SHIM, shimArgv, shimReply } from './process-container-shim.ts'
+import { tetheredArgs } from './spawn-async.ts'
 
 const WORKER_BRIDGE = fileURLToPath(new URL('../../worker/bridge.ts', import.meta.url))
 const hexId = (): string => randomBytes(32).toString('hex')
@@ -512,17 +514,28 @@ class ProcessContainerEngine implements ContainerEngine {
     })
   }
 
+  /** Every process the engine starts: it dies with the test (`t.after`) and with the test's process (`tetheredArgs`). */
+  #spawnTethered(
+    file: string,
+    args: readonly string[],
+    opts: Pick<SpawnDisposableOptions, 'cwd' | 'env'>,
+    stderr: 'pipe' | 'inherit',
+  ): DisposableChild {
+    return spawnDisposable(this.#host, '/bin/sh', tetheredArgs(file, args), {
+      ...opts,
+      stdio: ['pipe', 'pipe', stderr],
+    })
+  }
+
   /** Run a target image's command: the fixture app prints its loopback port once it listens. */
   async #boot(container: Container): Promise<void> {
     const image = this.#images.get(container.image)
     if (!image) throw new EngineRefusal(`No such image: ${container.image}`)
     const env = pairsOf(container.env.map(e => this.#inHost(container, e)))
     const [bin = '', ...args] = container.cmd
-    const running = spawnDisposable(this.#host, bin === 'node' ? process.execPath : bin, args, {
-      cwd: image.hostDir,
-      env: { PATH: process.env.PATH ?? '', ...env, PORT: '0' },
-      stdio: ['ignore', 'pipe', 'inherit'],
-    })
+    const file = bin === 'node' ? process.execPath : bin
+    const appEnv = { PATH: process.env.PATH ?? '', ...env, PORT: '0' }
+    const running = this.#spawnTethered(file, args, { cwd: image.hostDir, env: appEnv }, 'inherit')
     const { child } = running
     container.process = running
     child.once('exit', () => void (container.state = 'exited'))
@@ -589,10 +602,7 @@ class ProcessContainerEngine implements ContainerEngine {
     const paths = this.#pathsOf(container)
     if (interactive) return { attach: { argv: [file, ...args], env, paths, session: null } }
     return new Promise(resolve => {
-      const { child } = spawnDisposable(this.#host, file, args, {
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
+      const { child } = this.#spawnTethered(file, args, { env }, 'pipe')
       let stdout = ''
       let stderr = ''
       child.stdout!.setEncoding('utf8').on('data', (c: string) => (stdout += c))

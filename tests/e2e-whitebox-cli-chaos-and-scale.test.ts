@@ -38,7 +38,7 @@ import {
   startProcessContainerEngine,
   type ContainerEngine,
 } from './helpers/process-container-engine.ts'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { spawnTetheredAsync } from './helpers/spawn-async.ts'
 import { steppableWallClock, type SteppableWallClock } from './helpers/steppable-wall-clock.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -373,7 +373,7 @@ async function scan(
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '60'],
     ...['--worker-concurrency', '1', '--max-rps', '20'],
   ]
-  const cli = await spawnAsync(
+  const cli = await spawnTetheredAsync(
     t,
     process.execPath,
     [...HARDENED_NODE_FLAGS, ...nodeArgs, 'scripts/cli.ts', ...args],

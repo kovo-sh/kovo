@@ -815,6 +815,7 @@ if (
   if (allPathsShippable) {
     const poolExecMod = await import(pathToFileURL(poolExecPath).href)
     const poolSchedMod = await import(pathToFileURL(poolSchedulerPath).href)
+    const { pipedChildExit } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/exit-settled-spawn.mts')).href)
     const target = await poolExecMod.selectFastTestsPoolTarget({ env: process.env })
     if (!target.usePool) {
       if (!jsonOut) {
@@ -867,8 +868,8 @@ if (
             let err = ''
             child.stdout?.on('data', (c) => { out += c })
             child.stderr?.on('data', (c) => { err += c })
-            child.on('error', (e) => res({ exitCode: 1, stdout: out, stderr: `${err}\n${e?.message ?? e}`, wallSec: Number(((Date.now() - t0) / 1000).toFixed(1)) }))
-            child.on('close', (code) => res({ exitCode: typeof code === 'number' ? code : 1, stdout: out, stderr: err, wallSec: Number(((Date.now() - t0) / 1000).toFixed(1)) }))
+            // The shard's own exit, not `close`: a server a warm test left behind holds the shard's stderr.
+            void pipedChildExit(child).then((exit) => res({ exitCode: exit.kind === 'exited' ? exit.code : 1, stdout: out, stderr: exit.kind === 'spawn_error' ? `${err}\n${exit.message}` : err, wallSec: Number(((Date.now() - t0) / 1000).toFixed(1)) }))
           })
 
         const runRemoteShard = async () => {
