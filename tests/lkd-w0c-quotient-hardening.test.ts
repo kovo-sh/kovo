@@ -195,7 +195,7 @@ describe('first-order randomized schedule (@kernel)', () => {
 
   it('the round survives its Kernel-Input Snapshot, and a malformed one is refused', () => {
     const r = scheduleRound(filters)
-    const snapshot = captureQueryDifferentialSnapshot(r, settleQueryDifferentialRound(r))
+    const snapshot = captureQueryDifferentialSnapshot(r, settleQueryDifferentialRound(r), {})
     const stored = JSON.parse(JSON.stringify(snapshot.scenario)) as { input: typeof r }
     assert.equal(queryDiffRoundParses({ ...stored.input }), true)
     assert.equal(replayQueryDifferentialRound(stored.input).confirmed, true)

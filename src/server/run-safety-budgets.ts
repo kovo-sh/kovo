@@ -332,6 +332,14 @@ export const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024 // kovo-cap: physical: 
 export const KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: KIS archive member inflate ceiling
 
 /**
+ * One window of the KIS binary secret scan: half the redactor's input ceiling, so shield tokens never push a window past
+ * the ceiling. It bounds one regex input, never the scanned bytes: every byte of a view is scanned.
+ */
+export const KIS_SECRET_SCAN_WINDOW_BYTES = MAX_REDACT_INPUT_BYTES / 2 // kovo-cap: physical: redactor input window
+/** Bytes two neighbour windows share: a credential of up to half of it lies whole in at least one settled window. */
+export const KIS_SECRET_SCAN_OVERLAP_BYTES = 256 * 1024 // kovo-cap: physical: redactor input window overlap
+
+/**
  * Physical zip-bomb ceiling on the ZIP members the host inflates to attest the canaries a binary upload carries
  * (`binaryUploadCanariesCarried`; 4 MiB summed over one request's members, 4x the 1 MiB in-memory request body bound).
  * Past it the upload is attested `opaque` (it carries no canary and may have planted any: fail closed), never truncated.

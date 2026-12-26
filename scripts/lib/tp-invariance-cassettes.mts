@@ -398,7 +398,7 @@ function writeBack({ snapshot, view: base }: LoadedCassette, view: CorpusCase): 
     fact: arm => patched(arm, rewrite({ kind: 'fact', arm })),
     raw: (arm, plane) => patched(arm, rewrite({ kind: 'raw', plane, arm })),
     wire: arm => patched(arm, rewrite({ kind: 'wire', arm })),
-    queryDiff: arm => patched(arm, rewrite({ kind: 'query_diff', arm })),
+    queryDiff: (arm, sender) => patched(arm, rewrite({ kind: 'query_diff', sender, arm })),
   })
   const out: Rec = {
     ...withAppended(

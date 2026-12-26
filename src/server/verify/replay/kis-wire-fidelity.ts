@@ -6,9 +6,10 @@
  * Binary custody (W0-A) is never rewritten: redacting a secret inside a ZIP / PDF breaks its CRCs / offsets, and a secret
  * inside a deflated member is invisible to a scan of the raw bytes. The detector reads a byte-exact Latin-1 view of the
  * raw bytes AND of every ZIP / gzip / tar member (`archive-member-bytes.ts`, nested archives included); any hit, or any
- * archive it cannot fully open, withholds the bytes. Pure, idempotent, zero I/O.
+ * archive it cannot fully open, withholds the bytes; the broker's equal-length mask is no hit. Pure, idempotent, zero I/O.
  */
 import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import { fillFormFields } from '../../protocol/request-body-encoder.ts'
@@ -16,6 +17,8 @@ import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
   KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES,
+  KIS_SECRET_SCAN_OVERLAP_BYTES,
+  KIS_SECRET_SCAN_WINDOW_BYTES,
 } from '../../run-safety-budgets.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-subst.ts'
@@ -223,23 +226,77 @@ const WITHHELD: KisBinaryCustody = Object.freeze({
   responseBodyTruncated: true,
 })
 
-const secretBearing = (view: Uint8Array, keep: readonly string[]): boolean => {
-  const text = Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('latin1')
-  return redactKeepingCanaries(text, keep) !== text
+/** What a custody scan found: only `clean` bytes may persist. A size limit is never reported as a secret. */
+export type BinarySecretScanResult =
+  | { readonly kind: 'clean' }
+  | { readonly kind: 'secret' }
+  | { readonly kind: 'unscannable'; readonly reason: string }
+const CLEAN: BinarySecretScanResult = Object.freeze({ kind: 'clean' })
+
+/** `redact()`'s own clip mark: U+2026 never occurs in a Latin-1 view, so it proves the text was cut, not matched. */
+const CLIP_MARK = '\u2026'
+/** `name=****`, `"name": "****"`: a field whose whole value is the broker's equal-length mask (`*`), so no secret. */
+const MASKED_FIELD_RE =
+  // @syntactic-regex: redaction broker equal-length mask under a `name=value` or quoted JSON field
+  /(?<![\w-])(["']?)[A-Za-z][\w-]*\1\s*(?:=\s*(["']?)\*+\2|:\s*(["'])\*+\3)(?=[\s\p{Cc}&,;}"']|$)/gu
+/** `Name: ****` to the end of its line, after an optional auth scheme. */
+const MASKED_LINE_RE =
+  // @syntactic-regex: redaction broker equal-length mask as a whole RFC 9110 field line
+  /(?<![\w-])[A-Za-z][\w-]*[ \t]*:[ \t]*(?:(?:Bearer|Basic|Token)[ \t]+)?\*+(?=[\p{Cc}"]|$)/giu
+
+/** `text` with every wholly masked field blanked, its name included: what is left is all a scan has to judge. */
+const withoutMaskedFields = (text: string): string => {
+  const blank = (m: string): string => '*'.repeat(m.length)
+  // @syntactic-regex: redaction `MASKED_FIELD_RE` / `MASKED_LINE_RE`
+  return text.replace(MASKED_FIELD_RE, blank).replace(MASKED_LINE_RE, blank)
+}
+
+function scanWindow(text: string, keep: readonly string[]): BinarySecretScanResult {
+  const redacted = redactKeepingCanaries(text, keep)
+  if (redacted === text) return CLEAN
+  if (redacted.includes(CLIP_MARK)) return { kind: 'unscannable', reason: 'scan_window_clipped' }
+  const unmasked = text.includes('*') ? withoutMaskedFields(text) : text
+  return unmasked !== text && redactKeepingCanaries(unmasked, keep) === unmasked
+    ? CLEAN
+    : { kind: 'secret' }
 }
 
 /**
- * Whether `bytes` may persist verbatim: neither the raw bytes nor any (nested) archive member carries a secret, and
- * every archive they open as was read whole. `false` = withhold them (never rewrite them).
+ * One view in overlapping windows, each below the redactor's input ceiling. A hit that disappears when the window ends
+ * half an overlap earlier was made by the cut (half a canary, half a literal) or lies whole in the next window, which
+ * then reports it.
  */
-export function kisBytesSecretFree(bytes: Uint8Array, keep: readonly string[]): boolean {
-  if (secretBearing(bytes, keep)) return false
-  const members = archiveMemberBytes(bytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
-  return members.kind === 'members' && !members.views.some(v => secretBearing(v, keep))
+function scanView(view: Uint8Array, keep: readonly string[]): BinarySecretScanResult {
+  const text = Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('latin1')
+  const overlap = KIS_SECRET_SCAN_OVERLAP_BYTES
+  for (let at = 0; ; at += KIS_SECRET_SCAN_WINDOW_BYTES - overlap) {
+    const end = at + KIS_SECRET_SCAN_WINDOW_BYTES
+    const isLast = end >= text.length
+    const found = scanWindow(text.slice(at, end), keep)
+    const settled =
+      found.kind === 'clean' || isLast ? found : scanWindow(text.slice(at, end - overlap / 2), keep)
+    if (settled.kind !== 'clean' || isLast) return settled
+  }
 }
 
 /**
- * Sanitized binary custody: byte-identical when {@link kisBytesSecretFree}, else `withheld` (so is a custody without
+ * Whether `bytes` may persist verbatim: `clean` when neither the raw bytes nor any (nested) archive member carries a
+ * secret and every archive they open as was read whole. Anything else is withheld, never rewritten.
+ */
+export function scanKisBytes(bytes: Uint8Array, keep: readonly string[]): BinarySecretScanResult {
+  const raw = scanView(bytes, keep)
+  if (raw.kind !== 'clean') return raw
+  const members = archiveMemberBytes(bytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
+  if (members.kind === 'unscannable') return { kind: 'unscannable', reason: 'archive_unreadable' }
+  for (const view of members.views) {
+    const member = scanView(view, keep)
+    if (member.kind !== 'clean') return member
+  }
+  return CLEAN
+}
+
+/**
+ * Sanitized binary custody: byte-identical when {@link scanKisBytes} reads them `clean`, else `withheld` (so is a custody without
  * its boolean cut flag). A recorded cut prefix stays cut either way.
  */
 export function sanitizeKisBinaryCustody(
@@ -248,8 +305,16 @@ export function sanitizeKisBinaryCustody(
   keep: readonly string[],
 ): KisBinaryCustody {
   if (typeof truncated !== 'boolean') return WITHHELD
-  if (!kisBytesSecretFree(Buffer.from(base64, 'base64'), keep)) return WITHHELD
-  return { responseBodyBase64: base64, responseBodyTruncated: truncated }
+  const scan = scanKisBytes(Buffer.from(base64, 'base64'), keep)
+  switch (scan.kind) {
+    case 'clean':
+      return { responseBodyBase64: base64, responseBodyTruncated: truncated }
+    case 'secret':
+    case 'unscannable':
+      return WITHHELD
+    default:
+      return assertNever(scan, 'BinarySecretScanResult')
+  }
 }
 
 /** Every JSON string token in order; a member name also takes its `:` and, when that is a string or number, its value. */

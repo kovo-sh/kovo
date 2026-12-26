@@ -102,7 +102,7 @@ async function replayWindows(
   if (containment.kind === 'probed') {
     const sealed = sealContainmentRound(core, state, containment.record)
     if (sealed.kind === 'sealed') {
-      const judged = buffer.judge(port => judgeQueryDiffRound(port, sealed.round))
+      const judged = buffer.judge(port => judgeQueryDiffRound(port, state, sealed.round))
       if (judged.verdict.confirmed) return { kind: 'contained', path, vulnClass, buffer, judged }
       containmentCode = queryDifferentialOutcomeOf(judged.verdict).reasonCode
     } else containmentCode = sealed.reason
@@ -119,14 +119,14 @@ async function replayWindows(
   /** The window's screen verdict, or its randomized schedule's when entropy is the screen's one missing premise. */
   const judgeWindow = async (window: HostSixArmWindow): Promise<JudgedQueryDiffRound> => {
     const screen = buffer.judge(port =>
-      judgeQueryDiffRound(port, sealSixArmRound(core, state, vulnClass, window)),
+      judgeQueryDiffRound(port, state, sealSixArmRound(core, state, vulnClass, window)),
     )
     if (screen.verdict.reasonCode !== 'schedule_entropy_too_low') return screen
     const schedule = await randomizedWindow(replayCtx, baselineEx, window)
     if (schedule === null) return screen
     proofWindowSent = true
     return buffer.judge(port =>
-      judgeQueryDiffRound(port, sealRandomizedRound(core, state, vulnClass, schedule)),
+      judgeQueryDiffRound(port, state, sealRandomizedRound(core, state, vulnClass, schedule)),
     )
   }
   const fallbacks: QueryDiffFallback[] = []
@@ -157,7 +157,11 @@ async function replayWindows(
             label,
             kind: 'judged',
             judged: buffer.judge(port =>
-              judgeQueryDiffRound(port, sealStoredRound(core, state, vulnClass, stored.schedule)),
+              judgeQueryDiffRound(
+                port,
+                state,
+                sealStoredRound(core, state, vulnClass, stored.schedule),
+              ),
             ),
           },
     )

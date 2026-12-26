@@ -142,12 +142,11 @@ export function credentialSlotSeal(
 }
 
 /**
- * The credential values of a capsule that are sealed wherever they are spelled, not only in their own slot. A value is a
- * credential in its slot whatever it looks like; elsewhere only a token-shaped one is evidence of the same secret (a bare
- * decimal is as likely an object id, a plain word a label). `verbatim` holds the values a host record beside the wire
- * planes keeps as they are (personas, claims, signed database reads): sealing one on the wire alone would split them.
+ * The credential values of a capsule that may be sealed outside their own slot. A short value or a bare decimal is as
+ * likely an object id. `verbatim` holds the values kept as they are beside the wire planes (personas, claims, signed
+ * database reads): sealing one on the wire alone would split them.
  */
-export const travellingCredentials = (
+export const sealableCredentials = (
   values: Iterable<string>,
   canaries: readonly string[],
   verbatim: ReadonlySet<string>,
@@ -155,13 +154,19 @@ export const travellingCredentials = (
   longestFirst(values).filter(
     v =>
       isShieldableMint(v) &&
-      isTokenShaped(v) &&
       !isBareDecimal(v) &&
       !verbatim.has(v) &&
       sealedSpansOf(v).length === 0 &&
       !isScrubPlaceholder(v) &&
       !carriesCanary(v, canaries),
   )
+
+/**
+ * The {@link sealableCredentials} sealed wherever they are spelled. A value is a credential in its slot whatever it looks
+ * like; inside any other text only a token-shaped one is evidence of the same secret (a plain word is a label).
+ */
+export const travellingCredentials = (sealable: readonly string[]): readonly string[] =>
+  sealable.filter(isTokenShaped)
 
 const isBareDecimal = (v: string): boolean => [...v].every(c => c >= '0' && c <= '9')
 

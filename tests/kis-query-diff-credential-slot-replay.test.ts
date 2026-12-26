@@ -87,7 +87,7 @@ function roundOf(o: {
 function replayOf(round: ReturnType<typeof roundOf>) {
   const live = settleQueryDifferentialRound(round)
   const snapshot: KernelInputSnapshotV1 = sanitizeKernelInputSnapshot(
-    captureQueryDifferentialSnapshot(round, live),
+    captureQueryDifferentialSnapshot(round, live, {}),
   )
   const replay = evaluateSnapshot(snapshot)
   assert.ok(replay)

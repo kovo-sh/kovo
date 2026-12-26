@@ -273,7 +273,7 @@ describe('C2-W1 SQL Token-Containment Law: KIS capsule round-trip', () => {
     it(`${id}: captures, parses and replays to the live verdict`, () => {
       const round = sqlPin(id)
       const live = settleQueryDifferentialRound(round)
-      const snap = captureQueryDifferentialSnapshot(round, live)
+      const snap = captureQueryDifferentialSnapshot(round, live, {})
       assert.equal(snap.outcome, live.confirmed ? 'confirmed' : 'rejected')
       assert.equal(snap.claims.probe, 'sql-probe')
       assert.deepEqual(snap.claims.controls, [])

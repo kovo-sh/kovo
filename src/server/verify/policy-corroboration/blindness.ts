@@ -20,7 +20,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { EXPLORE_UNPROVED_ORACLE } from '../../../lead.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { shortCredentialSealerOf } from '../replay/kis-sanitize.ts'
+import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { isAnonymousKisFact, priorRunExchangesOf } from './wire-facts.ts'
 
@@ -80,7 +80,7 @@ export interface ReviewerFact {
   readonly query: KisFact['query']
   readonly queryPairs: KisFact['queryPairs']
   readonly status: number
-  /** Short-named credential fields sealed; every other secret is the renderer's to redact, once, with the run's own. */
+  /** Named credential fields sealed (equal values stay equal); every other secret is the renderer's to redact, once. */
   readonly request: CaseBody
   readonly response: CaseBody
   readonly actorPersona: string | null
@@ -144,7 +144,7 @@ function recordedTextOf(raw: unknown, json: unknown): string | null {
   return value === undefined ? null : JSON.stringify(value)
 }
 
-type BodySeal = ReturnType<typeof shortCredentialSealerOf>
+type BodySeal = ReturnType<typeof credentialFieldSealerOf>
 
 /** The request plane: explore capsules are raw broker rows, so its credentials are sealed here, not at persistence. */
 function requestBodyOf(f: KisFact, seal: BodySeal): CaseBody {
@@ -175,7 +175,7 @@ export function reviewerFactsOf(snapshot: KernelInputSnapshotV1): ReviewerFacts 
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
   const left = new Set(unrelated)
   const canaries = capsuleShieldedCanariesOf(snapshot)
-  const seal = shortCredentialSealerOf(snapshot)
+  const seal = credentialFieldSealerOf(snapshot)
   return {
     facts: snapshot.facts
       .filter(f => !left.has(f))

@@ -3,8 +3,9 @@
  * screen, `randomized_pairs`, `store_then_trigger` or SQL containment) `settleQueryDifferentialRound` judged, carried verbatim as the `scenario` capsule of its own
  * family, so an offline replay re-derives the live verdict and reject code.
  *
- * The kernel's round names no actor, so every arm of its fact view is marked `actorless_capsule`
- * ({@link queryDiffFactOf}): it never reads as an anonymous serve, and the capsule can neither open a lead, refute one,
+ * The kernel's round names no actor, so the capsule records who sent each arm beside it ({@link ArmSender}), never inside
+ * it. An arm whose sender is `unrecorded` (a capsule older than the record) is marked `actorless_capsule`
+ * ({@link queryDiffFactOf}): it never reads as an anonymous serve, and its capsule can neither open a lead, refute one,
  * nor mark its operation attempted (`lead-admission.ts`).
  */
 import type {
@@ -28,6 +29,25 @@ import type {
 } from './kernel-input-snapshot.ts'
 import { kisArmIdentityOf } from './kis-arm-identity.ts'
 import type { ArmIdentitySchema } from '../../core/ports/arm-identity-port.ts'
+import type { ArmSender, ArmSenders } from './kis-arm-sender.ts'
+import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+
+/** The actor fields of an arm's fact. */
+function actorFieldsOf(
+  sender: ArmSender,
+): Pick<KisFact, 'actorPersona' | 'actorTenant' | 'isAnonymous' | 'anonServeEligibility'> {
+  switch (sender.kind) {
+    case 'persona':
+      return { actorPersona: sender.handle, actorTenant: sender.tenant }
+    case 'anonymous':
+      return { actorPersona: null, actorTenant: null, isAnonymous: true }
+    case 'unrecorded':
+      return { actorPersona: null, actorTenant: null, anonServeEligibility: 'actorless_capsule' }
+    default:
+      return assertNever(sender, 'ArmSender')
+  }
+}
 
 const ARM_NAMES: readonly QuotientArmName[] = [
   'base_1',
@@ -50,11 +70,12 @@ export function queryDiffExchangesOf(round: QueryDiffRound): readonly QueryDiffE
   return out
 }
 
-/** One sealed arm as a fact with no actor; `null`: no origin, status or absolute path (`line`) was recorded. */
+/** One sealed arm as a fact under its recorded sender; `null`: no origin, status or absolute path (`line`) was recorded. */
 export function queryDiffFactOf(
   e: QueryDiffExchange,
   line: Pick<KisFact, 'path' | 'query' | 'queryPairs'> | null,
   schema: ArmIdentitySchema,
+  sender: ArmSender,
 ): KisFact | null {
   if (!e.origin || line === null || typeof e.status !== 'number') return null
   const requestBody = e.requestBody ?? e.requestJson
@@ -70,9 +91,7 @@ export function queryDiffFactOf(
     ...(e.responseHeaders ? { responseHeaders: { ...e.responseHeaders } } : {}),
     ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
     ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
-    actorPersona: null,
-    actorTenant: null,
-    anonServeEligibility: 'actorless_capsule',
+    ...actorFieldsOf(sender),
     ...kisArmIdentityOf(e, schema),
     ...(e.stamp.kind === 'stamped'
       ? { sentOrder: e.stamp.span.startOrder, doneOrder: e.stamp.span.endOrder }
@@ -127,6 +146,7 @@ function claimIdsOf(round: QueryDiffRound): { probe: string; controls: string[] 
 export function captureQueryDifferentialSnapshot(
   round: QueryDiffRound,
   verdict: QueryDiffVerdict,
+  senders: ArmSenders,
   meta: KisCaptureMeta = {},
 ): KisScenarioSnapshotV1 {
   const result = kernelResultOf(verdict)
@@ -148,7 +168,7 @@ export function captureQueryDifferentialSnapshot(
     canaries: canariesOf(round),
     policyPremise: null,
     verdict: result,
-    scenario: { family: 'query_differential', input: round },
+    scenario: { family: 'query_differential', input: round, senders },
   }
 }
 
@@ -174,6 +194,18 @@ const isCanary = (c: unknown): boolean =>
   isRec(c) &&
   (c.kind === 'model_supplied' ||
     (c.kind === 'host_minted' && typeof c.value === 'string' && typeof c.entropyBits === 'number'))
+
+const isSender = (s: unknown): boolean =>
+  isRec(s) &&
+  (s.kind === 'anonymous' ||
+    s.kind === 'unrecorded' ||
+    (s.kind === 'persona' &&
+      typeof s.handle === 'string' &&
+      !isUnauthenticatedPersonaId(s.handle) &&
+      (s.tenant === null || typeof s.tenant === 'string')))
+/** Whether a persisted `scenario.senders` is well formed (absent: a capsule older than the record). */
+export const armSendersParse = (v: unknown): boolean =>
+  v === undefined || (isRec(v) && Object.values(v).every(isSender))
 
 /** Whether a persisted `scenario.input` is one whole round of any shape; a malformed one is refused, never coerced. */
 export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): boolean {
