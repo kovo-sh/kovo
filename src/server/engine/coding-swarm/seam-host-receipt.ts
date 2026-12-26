@@ -25,6 +25,7 @@ import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../.
 import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
+import { requestMethodOf } from '../../core/http/request-method.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import {
@@ -46,7 +47,6 @@ import {
   type ConfirmedChainComposite,
 } from '../../verify/coding-prove/prove-chain-settlement.ts'
 import { wsEndpointOf } from '../../verify/coding-prove/prove-cross-site-cswsh.ts'
-import { WS_EXCHANGE_METHOD } from '../../verify/coding-prove/prove-ws-fact.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import { agentProofAttribution } from '../../verify/inline/exec-verify-finding-identity.ts'
 import { resolveConfirmedOpId } from '../../verify/confirmed-finding-identity.ts'
@@ -509,14 +509,9 @@ function mutationIdentityOf(
   return { kind: 'input', input }
 }
 
-/**
- * The HTTP request method of a recorded wire verb: itself, or `GET` for a `kovo.ws` conversation (RFC 6455 section 4.1: the
- * handshake that opens the socket is a `GET`). Any other verb has no HTTP request to name and fails closed (`null`).
- */
-function requestMethodOf(wireVerb: string): HttpMethod | null {
-  if (wireVerb === WS_EXCHANGE_METHOD) return 'GET'
-  return httpMethods.find(m => m === wireVerb) ?? null
-}
+/** The HTTP method a finding on this wire verb names. A verb with no HTTP request behind it fails closed (`null`). */
+const findingMethodOf = (wireVerb: string): HttpMethod | null =>
+  httpMethods.find(m => m === requestMethodOf(wireVerb)) ?? null
 
 function persistHostConfirmedReceipt(
   deps: {
@@ -543,7 +538,7 @@ function persistHostConfirmedReceipt(
   const { origin, pathAndQuery } = target
   // The custody receipt (and the severity and tenancy read off it) keeps the recorded verb: a conversation is no safe read.
   const wireVerb = target.method.toUpperCase()
-  const method = requestMethodOf(wireVerb)
+  const method = findingMethodOf(wireVerb)
   if (method === null) return null
   const route = resolveOracleRoute(r.oracle)
   const attribution = agentProofAttribution(r.vulnClass)
