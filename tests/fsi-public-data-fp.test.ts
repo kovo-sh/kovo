@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { evaluateProtocolStateOracle } from '../src/server/kernel/oracles/protocol-state.ts'
+import { evaluateForcedSessionInvalidation } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
 
 const FSI = 'forced_session_invalidation'
 interface Arm {
@@ -51,8 +52,11 @@ const TWINS: readonly (readonly [string, string])[] = [
   ],
 ]
 test('TP twin: a signed-in bystander whose anonymous read is denied confirms', () => {
-  for (const [name, id] of TWINS)
-    assert.deepEqual(judge(pinOf(id).input), { confirmed: true, rejectedBy: null }, name)
+  for (const [name, id] of TWINS) {
+    const { input } = pinOf(id)
+    assert.deepEqual(judge(input), { confirmed: true, rejectedBy: null }, name)
+    assert.equal(evaluateForcedSessionInvalidation(input as never).confirmed, true, name)
+  }
 })
 test('the same signed-in rounds without the anonymous read prove nothing', () => {
   for (const [name, id] of TWINS)
