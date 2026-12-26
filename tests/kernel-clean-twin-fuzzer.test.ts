@@ -755,7 +755,7 @@ describe('persisted replay and the two polarities', () => {
     )
   })
 
-  // The one recorded clean twin the live kernel rejects and its stored copy confirms.
+  // A recorded clean twin the live kernel rejects and its stored copy confirms.
   const storedOnly = known.find(p => KNOWN_PERSISTED_DRIFT.get(p.fixture) === 'false_positive')!
   const seed = corpus.causal[0]!
   const mutator = CLEAN_TWIN_MUTATORS[0]!

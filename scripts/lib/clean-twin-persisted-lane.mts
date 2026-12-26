@@ -75,6 +75,11 @@ export const KNOWN_PERSISTED_DRIFT: ReadonlyMap<string, PersistedBreach> = new M
     'tests/parity/corpus/r305-c111-ws-p0-nested-link-fragment-basic-299d8d8dccef-fp.json#c111-ws-p0-basic-password-relays-owner-key-fp',
     'false_positive',
   ],
+  // A second JWS beside the forged one is sealed to an opaque fingerprint, so the "one distinct JWS" veto cannot see it.
+  [
+    'tests/parity/corpus/fn6-k7b-jwt-query-body-carriers-fp.json#query-second-distinct-jws-fp',
+    'false_positive',
+  ],
   // The signed baseline's JWT is sealed to an opaque fingerprint, so the stored baseline no longer reads as signed.
   [
     'tests/parity/corpus/r305-jwt-alg-none-missing-or-unparsed-baseline-fp.json#alg-none-signed-baseline-bearer-tp',
