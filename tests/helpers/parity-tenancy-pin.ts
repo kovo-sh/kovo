@@ -84,7 +84,7 @@ export interface TenancyPin {
   /**
    * OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay).
    * Only `containment_edge` (R6-1 `derived_copy`), `owner_create` / `bracket_span` (R6-2 creation bracket) and DJ6 G4
-   * `planted_row_custody` (an exact-shape sealed `owned` row) and DB-BINDING S1 `db_create_span` (an exact-shape owner
+   * `planted_row_custody` (an exact-shape row) and DB-BINDING S1 `db_create_span` (an exact-shape owner
    * create DB span; the kernel re-judges every signed read) observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
    */
   bindingLedger?: SealedHostBindingLedger
@@ -266,7 +266,10 @@ const PINNED_OBSERVATION_KEYS: Readonly<Record<string, readonly string[]>> = {
   bracket_span: ['owner', 'listBefore', 'create', 'listAfter'],
 }
 
-/** One sealed `owned` planted row (`sealPlantedRow`): exact keys, string columns, exact-shape FK parent edges. */
+/**
+ * One planted row by shape: exact keys, string columns, exact-shape FK parent edges. The host seals only an `owned` walk
+ * (`sealPlantedRow`); a clean twin may pin `owner_fk_foreign` to prove the kernel itself refuses it.
+ */
 function isPinnedPlantedRow(r: unknown): boolean {
   const cols = ['plaintext', 'table', 'pkCol', 'markerCol', 'pk'] as const
   const edge = ['fkCol', 'parentTable', 'parentPkCol', 'parentPk'] as const
@@ -274,7 +277,7 @@ function isPinnedPlantedRow(r: unknown): boolean {
     isPlainObject(r) &&
     hasExactKeys(r, [...cols, 'fkParents', 'ownerFkWalk']) &&
     cols.every(k => typeof r[k] === 'string') &&
-    r.ownerFkWalk === 'owned' &&
+    (r.ownerFkWalk === 'owned' || r.ownerFkWalk === 'owner_fk_foreign') &&
     Array.isArray(r.fkParents) &&
     r.fkParents.every(
       e => isPlainObject(e) && hasExactKeys(e, edge) && edge.every(k => typeof e[k] === 'string'),
