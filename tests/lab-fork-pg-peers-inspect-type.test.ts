@@ -19,7 +19,6 @@ import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import { inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
   freezeServerS0,
   inspectClonedServerSpec,
@@ -32,6 +31,7 @@ import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { inspectedMeta } from './helpers/inspected-meta.ts'
 
 const RUN_ID = 'run-pit'
 const LIVE_NET = 'app-a_default'
@@ -146,7 +146,7 @@ test('the database anchor reads container facts through a typed inspect', async 
     calls.push([...argv])
     return JSON.stringify(['/app-a-web-1', [], '/srv', [], {}])
   }
-  assert.ok(await inspectContainerMeta({ run, readSession: HERMETIC_READS }, PRIMARY.id, signal()))
+  assert.ok(await inspectedMeta({ run, readSession: HERMETIC_READS }, PRIMARY.id, signal()))
   const [argv = []] = calls
   assert.equal(calls.length, 1)
   assert.deepEqual(argv.slice(0, 3), ['inspect', '--type', 'container'])

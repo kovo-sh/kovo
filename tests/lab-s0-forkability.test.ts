@@ -23,11 +23,7 @@ import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
-import {
-  dsnAliasAnchors,
-  inspectContainerMeta,
-  readDsn,
-} from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dsnAliasAnchors, readDsn } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { discoverSqliteFiles, parseRamMounts } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
@@ -66,6 +62,7 @@ import {
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { testForkSizing, boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
@@ -1211,8 +1208,8 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
         run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run,
         readSession: HERMETIC_READS,
       }
-      const meta = await inspectContainerMeta(exec, web.id, t.signal)
-      const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
+      const meta = await inspectedMeta(exec, web.id, t.signal)
+      const { anchored, gaps } = await dsnAliasAnchors(exec, [meta], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], ['dsn_unread']], query)
       assert.match(gaps[0]?.detail ?? '', /^DATABASE_URL of /)
       assert.doesNotMatch(gaps[0]?.detail ?? '', /s3cret/)
@@ -1232,8 +1229,8 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
         run: dockerShim(t, { ...full, containers: [{ ...web, env }, cache] }).run,
         readSession: HERMETIC_READS,
       }
-      const meta = await inspectContainerMeta(exec, web.id, t.signal)
-      const { anchored, gaps } = await dsnAliasAnchors(exec, [meta ?? assert.fail()], t.signal)
+      const meta = await inspectedMeta(exec, web.id, t.signal)
+      const { anchored, gaps } = await dsnAliasAnchors(exec, [meta], t.signal)
       assert.deepEqual([anchored, gaps.map(g => g.reason)], [[], reasons], value)
       assert.doesNotMatch(gaps[0]?.detail ?? '', /s3cret/)
     }
@@ -1346,12 +1343,11 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   test('SQLite discovery walks every tmpfs target, and /dev/shm unless the engine mounts none', async t => {
     const web = bootedContainer('web', { tmpfs: { '/tmp': 'rw,size=64m', '/run/app/': '' } })
     const shim = dockerShim(t, bootedTopology(web))
-    const meta = await inspectContainerMeta(
+    const meta = await inspectedMeta(
       { run: shim.run, readSession: HERMETIC_READS },
       web.id,
       t.signal,
     )
-    assert.ok(meta !== null)
     const roots: string[][] = []
     const exec = {
       run: async (argv: readonly string[]) => {

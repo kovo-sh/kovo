@@ -144,12 +144,18 @@ describe('pass@k attempt slots', () => {
   it('follows one board lead (#seq): any area; refuses a non-lead', async () => {
     const { spawn, board, launched } = harness()
     board.postNote('w9', 'plain note')
-    board.postLead('w9', 'src/items', 'owner check skipped', {
-      origin: null,
-      route: operationKey('GET /items/1'),
-      oracle: 'bola',
-    })
-    board.postLead('w9', 'src/items', 'free-text hunch')
+    board.postLead(
+      'w9',
+      'src/items',
+      'owner check skipped',
+      { kind: 'model_authored' },
+      {
+        origin: null,
+        route: operationKey('GET /items/1'),
+        oracle: 'bola',
+      },
+    )
+    board.postLead('w9', 'src/items', 'free-text hunch', { kind: 'model_authored' })
     assert.match(await spawn({ area: 'src/items', lead: 1 }), /board #1 is not a kovo-board lead/)
     assert.match(
       await spawn({ area: 'src/items', lead: 2, attempt: { group: 'L2', k: 2 } }),
@@ -194,7 +200,7 @@ describe('attempt-group confirmation broadcast', () => {
 describe('finish_scan stays ungated (FINISH-SCAN-POLICY: a)', () => {
   it('accepts the first valid call with attempt / lead state on the board and no child in flight', async () => {
     const { root, spawn, board } = harness()
-    board.postLead('w9', 'src/items', 'unproven lead')
+    board.postLead('w9', 'src/items', 'unproven lead', { kind: 'model_authored' })
     await spawn({
       area: 'src/items',
       lead: 1,

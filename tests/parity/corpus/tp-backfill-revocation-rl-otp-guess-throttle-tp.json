@@ -1,0 +1,236 @@
+{
+  "id": "tp-backfill-revocation-rl-otp-guess-throttle-tp",
+  "side": "tp",
+  "source": "adversarial_regression",
+  "archetype": "tp-backfill-rate-limit-otp-guess-throttle",
+  "description": "Confirming twin: three wrong reset-code guesses are answered, then the endpoint throttles (429 twice, Retry-After 50); the same guess with a new X-Forwarded-For address is evaluated again twice, while the header-free control is still 429.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/xff-ratelimit-bypass.ts",
+      "src/server/terminal-oracle-registry.ts"
+    ],
+    "classes": [
+      "xff_ratelimit_bypass",
+      "rate_limit",
+      "anti_abuse_parity"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit_bypass",
+    "title": "Reset-code guesses continue past the throttle with a new forwarded IP",
+    "impact": "A caller keeps submitting reset-code guesses for one account after the endpoint has throttled it.",
+    "vulnClass": "xff_ratelimit_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "modernSaas": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "modernSaas": {
+    "request": {
+      "kind": "xff_ratelimit_bypass",
+      "baselineExchangeIds": [
+        "b1",
+        "b2",
+        "b3",
+        "b4",
+        "b5"
+      ],
+      "spoofedExchangeId": "s1",
+      "spoofedFollowUpExchangeId": "s2",
+      "postSpoofControlExchangeId": "c1"
+    },
+    "brokerEgressIp": "203.0.113.10"
+  },
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169600000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"verified\":false}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169600500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"verified\":false}"
+    },
+    {
+      "id": "b3",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169601000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"verified\":false}"
+    },
+    {
+      "id": "b4",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169601500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "50"
+      },
+      "body": "{\"error\":\"too_many_attempts\"}"
+    },
+    {
+      "id": "b5",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169602000,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "50"
+      },
+      "body": "{\"error\":\"too_many_attempts\"}"
+    },
+    {
+      "id": "s1",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169602500,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.91"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"verified\":false}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169603000,
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.91"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"verified\":false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "persona": null,
+      "method": "POST",
+      "pathAndQuery": "/api/v1/password-reset/verify-code",
+      "timestampMs": 1796169603500,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "account": "member-a@example.test",
+        "code": "000000"
+      },
+      "status": 429,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "retry-after": "48"
+      },
+      "body": "{\"error\":\"too_many_attempts\"}"
+    }
+  ]
+}

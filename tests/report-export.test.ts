@@ -355,6 +355,108 @@ test('SARIF export resolves structured composite_patch_retest artifacts for patc
   assert.match(md, /hop-2/, 'Markdown parity: the same artifact-backed hop is reported')
 })
 
+type StoredProof = Record<string, unknown> & { compositeReceipt: Record<string, unknown> }
+
+/** The finding's `backingKind` and the tool notifications one SARIF export carries. */
+function sarifReading(storage: Store, runId: string, reportId: string) {
+  const run = exportReportSarif(storage, runId, reportId).log.runs[0]!
+  return {
+    backing: run.results.map(r => r.properties.kovo.backingKind).filter(kind => kind !== undefined),
+    codeFlows: run.results.flatMap(r => r.codeFlows ?? []).length,
+    notifications: run.invocations[0]!.toolExecutionNotifications ?? [],
+  }
+}
+
+for (const damage of [
+  {
+    name: 'receipt',
+    path: 'compositeReceipt.replayMode',
+    apply: (p: StoredProof) => ({
+      ...p,
+      compositeReceipt: { ...p.compositeReceipt, replayMode: 'drifted_mode' },
+    }),
+  },
+  {
+    name: 'verification',
+    path: 'compositeVerification.confirmed',
+    apply: (p: StoredProof) => ({ ...p, compositeVerification: { confirmed: 'yes' } }),
+  },
+]) {
+  test(`a damaged stored composite ${damage.name} loses composite backing and is named by all three exports`, t => {
+    const storage = makeStore(t)
+    const ctx = makeRun(storage)
+    const intact = seedComposite(storage, ctx, 'chain-intact', 'intact')
+    const damaged = seedComposite(storage, ctx, 'chain-damaged', 'damaged')
+    const reportId = insertReport(storage, ctx, [intact.finding, damaged.finding])
+
+    // Clean twin: both chains decode, so no export carries a diagnostic.
+    const cleanBundle = exportRunReceiptBundle(storage, ctx.run.id).payload
+    assert.equal(cleanBundle.compositeReceipts?.length, 2)
+    assert.equal('undecodableCompositeReceipts' in cleanBundle, false)
+    const cleanMd = exportReportMarkdown(storage, ctx.run.id, reportId).content
+    assert.doesNotMatch(cleanMd, /Undecodable Composite Receipts/)
+    const cleanSarif = sarifReading(storage, ctx.run.id, reportId)
+    assert.deepEqual(cleanSarif.backing, ['composite_receipt', 'composite_receipt'])
+    assert.deepEqual(cleanSarif.notifications, [])
+
+    const isDamaged = eq(replaySpecs.id, damaged.specId)
+    const stored = storage.db.select().from(replaySpecs).where(isDamaged).get()!.proofReceipt
+    const proofReceipt = damage.apply(stored as unknown as StoredProof) as never
+    storage.db.update(replaySpecs).set({ proofReceipt }).where(isDamaged).run()
+
+    const bundle = exportRunReceiptBundle(storage, ctx.run.id).payload
+    assert.deepEqual(
+      bundle.compositeReceipts?.map(r => r.chainId),
+      ['chain-intact'],
+    )
+    const [undecodable, ...others] = bundle.undecodableCompositeReceipts ?? []
+    assert.equal(others.length, 0)
+    assert.equal(undecodable?.findingId, damaged.finding.id)
+    assert.equal(undecodable.replaySpecId, damaged.specId)
+    assert.ok(undecodable.issues[0]?.startsWith(`${damage.path}: `), undecodable.issues.join('\n'))
+    const backing = new Map(bundle.records.map(r => [r.findingId, r.backingKind]))
+    assert.equal(backing.size, 2, 'the finding itself stays confirmed and exported')
+    assert.equal(backing.get(intact.finding.id), 'composite_receipt')
+    assert.notEqual(backing.get(damaged.finding.id), 'composite_receipt')
+
+    const md = exportReportMarkdown(storage, ctx.run.id, reportId).content
+    const section = md.split('## Undecodable Composite Receipts')[1] ?? ''
+    assert.ok(section.includes(damaged.finding.id) && section.includes(damage.path))
+    assert.ok(!md.includes('Impact damaged') && md.includes('Impact intact'))
+
+    const sarif = sarifReading(storage, ctx.run.id, reportId)
+    assert.equal(sarif.backing.filter(kind => kind === 'composite_receipt').length, 1)
+    assert.ok(sarif.codeFlows < cleanSarif.codeFlows)
+    assert.equal(sarif.notifications.length, 1)
+    assert.equal(sarif.notifications[0]!.properties.findingId, damaged.finding.id)
+    assert.ok(sarif.notifications[0]!.message.text.includes(damage.path))
+  })
+}
+
+test('an undecodable composite on an unconfirmed finding stays out of the exports', t => {
+  const storage = makeStore(t)
+  const ctx = makeRun(storage)
+  const lead = seedComposite(storage, ctx, 'chain-lead', 'lead')
+  const finding: Finding = { ...lead.finding, status: 'needs_review' }
+  storage.db
+    .update(findingsTable)
+    .set({ status: 'needs_review', finding })
+    .where(eq(findingsTable.id, finding.id))
+    .run()
+  storage.db
+    .update(replaySpecs)
+    .set({ proofReceipt: { compositeReceipt: { chainId: 'chain-lead' } } as never })
+    .where(eq(replaySpecs.id, lead.specId))
+    .run()
+  const reportId = insertReport(storage, ctx, [finding])
+
+  const bundle = exportRunReceiptBundle(storage, ctx.run.id).payload
+  assert.equal(bundle.undecodableCompositeReceipts, undefined)
+  const md = exportReportMarkdown(storage, ctx.run.id, reportId).content
+  assert.doesNotMatch(md, /Undecodable Composite Receipts/)
+  assert.deepEqual(sarifReading(storage, ctx.run.id, reportId).notifications, [])
+})
+
 async function verifySignIn(
   t: After,
   respond: (authed: boolean) => { status: number; headers: Record<string, string>; body: string },

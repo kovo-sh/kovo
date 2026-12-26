@@ -18,7 +18,7 @@ import type { TestContext } from 'node:test'
 import { createSeedLabPort } from '../src/server/app/cli/seed-cli-ports.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { dsnAliasAnchors, inspectContainerMeta } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
   labDbConnections,
   runLabDbPlantStartup,
@@ -31,6 +31,7 @@ import {
 } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { inspectedMeta } from './helpers/inspected-meta.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -142,7 +143,7 @@ function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
 
 async function anchorsOf(ctrs: readonly Ctr[], excluded?: ReadonlySet<string>) {
   const exec = engine(...ctrs)
-  const project = [(await inspectContainerMeta(exec, APP, signal()))!]
+  const project = [await inspectedMeta(exec, APP, signal())]
   const { anchored, gaps } = await dsnAliasAnchors(exec, project, signal(), excluded)
   return { anchored: anchored.map(m => m.id), gaps: gaps.map(g => g.reason) }
 }

@@ -2,7 +2,6 @@
  * An API with asynchronous exports: tokens, jobs and artifacts are database rows, so a fork carries all of them. Each
  * account has one export slot, held until its owner has polled the job to completion.
  */
-import { randomUUID } from 'node:crypto'
 import { type AppReply, type FaultApp, isHandle, json } from '../sim-loopback-edge.ts'
 
 const EXPORTS = '/api/exports'
@@ -27,7 +26,7 @@ export const nodeSqlite: FaultApp = {
     "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
     "await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url }) })",
   ].join('\n'),
-  start: ({ mode, connect }) => {
+  start: ({ mode, connect, newId }) => {
     const db = connect()
     db.run('CREATE TABLE IF NOT EXISTS token (value TEXT PRIMARY KEY, owner TEXT)')
     db.run(
@@ -37,7 +36,7 @@ export const nodeSqlite: FaultApp = {
       if (method === 'POST' && path === '/api/token') {
         const { user } = JSON.parse(body) as { user: unknown }
         if (!isHandle(user)) return json(401, {})
-        const value = randomUUID()
+        const value = newId()
         db.run('INSERT INTO token VALUES (?, ?)', value, user)
         return json(201, { token: value })
       }
@@ -50,7 +49,7 @@ export const nodeSqlite: FaultApp = {
       if (path === EXPORTS && method === 'POST') {
         const [held] = db.all('SELECT id FROM job WHERE owner = ? AND polls = 0', user)
         if (held !== undefined) return json(409, { error: 'export already running', ...held })
-        const id = randomUUID()
+        const id = newId()
         const { title } = JSON.parse(body) as { title: string }
         db.run('INSERT INTO job VALUES (?, ?, ?, 0)', id, user, title)
         return json(202, { id })

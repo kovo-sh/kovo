@@ -17,7 +17,6 @@ import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import type { Run } from '../store.ts'
 import type {
-  ReconciledRunLeads,
   StoredVerificationLead,
   VerificationLeadInput,
 } from '../storage/repos/verification-leads.ts'
@@ -71,6 +70,19 @@ function leadRowInput(runId: string, lead: VerificationLead): VerificationLeadIn
   }
 }
 
+/**
+ * What the close's lead settlement left for the post-loop review. Only `reconciled` knows the run's open leads (possibly
+ * none); every other arm is a fault that hides them, so it must never read as an empty run.
+ */
+export type ReviewLeadSet =
+  | { readonly kind: 'reconciled'; readonly leads: readonly StoredVerificationLead[] }
+  /** A sealed capsule failed to decode: the whole selection failed closed. */
+  | { readonly kind: 'selection_unreadable'; readonly unreadableSnapshots: number }
+  /** The store refused the `admitted` leads. */
+  | { readonly kind: 'persist_failed'; readonly admitted: number; readonly errorName: string }
+  /** The settlement itself threw (the failed `settle_review_leads` close step names the error). */
+  | { readonly kind: 'settle_faulted' }
+
 export interface RunSessionLeadSettlement {
   /** Kernel-rejected attempts the selector evaluated. */
   readonly evaluated: number
@@ -86,8 +98,8 @@ export interface RunSessionLeadSettlement {
   /** Open leads of an earlier close this selection no longer admits. */
   readonly retracted: number
   readonly failed: number
-  /** The reconciled rows the post-loop review argues (`[]` when the selection or its persistence failed). */
-  readonly leads: readonly StoredVerificationLead[]
+  /** The reconciled rows the post-loop review argues, or why this close has none to hand over. */
+  readonly leadSet: ReviewLeadSet
 }
 
 const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, number> =>
@@ -142,7 +154,7 @@ export function priorConfirmedOperationsOf(
 /**
  * Pre-close settlement: reconcile `verification_leads` with what `evidence` selects. A persistence
  * failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or an anonymous
- * 2xx on an operation, so it fails the selection closed: zero leads to review (counted on the settled event). It refutes
+ * 2xx on an operation, so it fails the selection closed: `selection_unreadable` (counted on the settled event). It refutes
  * nothing either, so the stored rows are left as they are.
  */
 export function settleRunSessionLeads(
@@ -159,24 +171,30 @@ export function settleRunSessionLeads(
   graph.trace.count('seam.lead.refuted', selection.refutingCapsules)
   graph.trace.count('seam.lead.explore_admitted', explore.leads.length)
   const admitted = [...selection.leads, ...explore.leads].map(lead => leadRowInput(run.id, lead))
-  let reconciled: ReconciledRunLeads = { leads: [], retracted: 0 }
+  let leadSet: ReviewLeadSet
+  let retracted = 0
   let failed = 0
-  if (unreadable === 0) {
+  if (unreadable > 0) {
+    leadSet = { kind: 'selection_unreadable', unreadableSnapshots: unreadable }
+  } else {
     try {
-      reconciled = graph.storage.reconcileRunLeads(run.id, admitted)
+      const reconciled = graph.storage.reconcileRunLeads(run.id, admitted)
+      retracted = reconciled.retracted
+      leadSet = { kind: 'reconciled', leads: reconciled.leads }
     } catch (err) {
       failed = admitted.length
+      const errorName = err instanceof Error ? err.name : typeof err
+      leadSet = { kind: 'persist_failed', admitted: failed, errorName }
       writeLeadEvent(graph, run.id, 'v9.lead.persist_failed', 'Review lead persistence failed.', {
         failed,
-        errorNames: [err instanceof Error ? err.name : typeof err],
+        errorNames: [errorName],
       })
     }
   }
-  const { leads, retracted } = reconciled
   const persisted = admitted.length - failed
   graph.trace.count('seam.lead.persisted', persisted)
   graph.trace.count('seam.lead.retracted', retracted)
-  const counts: Omit<RunSessionLeadSettlement, 'leads'> = {
+  const counts: Omit<RunSessionLeadSettlement, 'leadSet'> = {
     evaluated,
     admitted: selection.leads.length,
     exploreAdmitted: explore.leads.length,
@@ -199,5 +217,5 @@ export function settleRunSessionLeads(
       exploreDropReasons: sortedCounts(explore.drops),
     },
   )
-  return { ...counts, leads }
+  return { ...counts, leadSet }
 }

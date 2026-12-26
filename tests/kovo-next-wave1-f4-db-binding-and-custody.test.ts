@@ -92,7 +92,9 @@ describe('lab DB locate: per-database isolation and named failures', () => {
   }
 
   test('(a) a healthy plant beside one skipped auxiliary DB keeps its row_absent (and still locates the row)', async () => {
-    const p = port(async () => [conn(appDb(), 'lab-app'), conn(junk(), 'lab-aux')])
+    // The auxiliary DB never answers, so each read discovers the same lab again.
+    const lab = [conn(appDb(), 'lab-app'), conn(junk(), 'lab-aux')]
+    const p = port(async () => lab)
     const absent = `kovo_tc_${randomBytes(17).toString('hex')}`
     assert.deepEqual(await p.locate([{ owner: 'bob', plaintext: absent }], ctx, signal, 'one'), [
       { kind: 'refused', reason: 'row_absent' },

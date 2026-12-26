@@ -2,7 +2,7 @@
  * The round exchange ledger (`layer: verify`): the one commit every channel that records into a round goes through
  * ({@link RoundExchangeCommit}), and its jar-rotation listeners. Nothing here sends.
  */
-import type { GraphqlWsConversationOutcome } from '../../boundary/transport/ws-broker.ts'
+import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import { assertNever } from '../../run-status.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { HostHop, withHostHop, type HostHopSpan } from './prove-host-hop.ts'
@@ -37,7 +37,9 @@ export type WriteAcceptance =
   | { readonly kind: 'ws_refused'; readonly status: number }
   | {
       readonly kind: 'ws_unsettled'
-      readonly outcome: Exclude<GraphqlWsConversationOutcome, 'completed'> | 'transport_error'
+      readonly end:
+        | Exclude<GraphqlWsEnd, { readonly kind: 'server_complete' | 'client_stop' }>
+        | { readonly kind: 'transport_error' }
     }
   | { readonly kind: 'ws_conversation' }
 

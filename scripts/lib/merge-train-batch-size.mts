@@ -54,6 +54,7 @@ import {
   type SettleRequeueKind,
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { sameGateLane } from './merge-train-lane-hint.mts'
 import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 
@@ -188,6 +189,7 @@ export interface BatchPassRate {
 export function batchPassRate(
   entries: readonly (SettledTicket & {
     readonly claimedAt?: unknown
+    readonly joinedBatch?: unknown
     readonly requeues?: unknown
   })[],
   nowMs: number,
@@ -202,7 +204,8 @@ export function batchPassRate(
     else if (PASS.includes(String(status)) && !red.has(batch)) red.set(batch, false)
   }
   for (const e of entries) {
-    if (e.state === 'landed' || e.state === 'failed') note(e.claimedAt, e.status)
+    // A ticket that joined a red batch's retest (`joinedBatch`: that batch's claim stamp) is no batch of its own.
+    if (e.state === 'landed' || e.state === 'failed') note(e.joinedBatch ?? e.claimedAt, e.status)
     // An earlier claim of a re-queued ticket: its row keeps that claim's stamp and verdict.
     for (const r of Array.isArray(e.requeues) ? (e.requeues as Partial<RequeueRow>[]) : [])
       note(r.prevClaimedAt, r.prevStatus)
@@ -774,6 +777,23 @@ function soloDetail(r: SoloReason): string {
       return assertNever(r)
   }
 }
+
+/**
+ * May waiting ticket `e` join the retest of a red batch's `kept` members (merge-batch-top-up.mts)? Only one that a
+ * claim would have grouped with them: their kernel class and gate lane, not critical, nothing that gates alone.
+ */
+export function mayJoinRetest(
+  e: Parameters<typeof soloReason>[0] & JoinClassified,
+  kept: readonly JoinClassified[],
+): boolean {
+  return (
+    entryPriority(e) !== 'critical' &&
+    soloReason(e) === null &&
+    kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
+    sameGateLane([...kept, e]).includes(e)
+  )
+}
+type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknown }
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:

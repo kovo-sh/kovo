@@ -573,7 +573,7 @@ export async function openTwoRoleRun(
       spanClaims?: SpanClaimCheck,
     ): Promise<readonly AttorneyBrief[]> => {
       const evidence = evidenceOf({ storage, trace }, run.id)
-      const { leads } = settleRunSessionLeads({ storage, trace }, run, evidence)
+      const { leadSet } = settleRunSessionLeads({ storage, trace }, run, evidence)
       const briefs: AttorneyBrief[] = []
       const session: Tier2JudgedSession = {
         run: storage.run(run.id),
@@ -597,7 +597,7 @@ export async function openTwoRoleRun(
         },
       }
       const pass = reviewWith(reviewer, briefs, () => undefined, spanClaims)
-      await startPostLoopReview(session, { leads, evidence }, pass, livePhase2Signal())
+      await startPostLoopReview(session, { leadSet, evidence }, pass, livePhase2Signal())
       return briefs
     },
     /**

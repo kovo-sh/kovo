@@ -1,0 +1,429 @@
+{
+  "id": "tp-backfill-template-exec-formatted-number-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "template-exec-formatted-number",
+  "description": "An invoice line preview evaluates the submitted template and prints the result as a currency amount with two decimals. The host-minted product is the whole-number part of that amount in both probe responses. The static amount in the footer is present in every response and proves nothing.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Invoice line preview evaluates a template expression and formats the result",
+    "impact": "A caller runs template expressions on the server through the invoice line template.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "two-decimal-currency",
+      "side": "tp",
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-format-tp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_fee3f1df-1133-4388-bdea-6dee1abd32be",
+          "family": "ssti",
+          "operandA": 29824044,
+          "operandB": 82424721,
+          "operator": "*",
+          "expectedOutput": "2458238505791724",
+          "expressionSyntax": "29824044*82424721",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_fee3f1df-1133-4388-bdea-6dee1abd32be@x4",
+            "runId": "run-tpl-format-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "58b2d1d52a038c267a1e62d2e7cdf9b4893be2587b6266caa6999811e266d7c0",
+            "mintedAtMs": 0,
+            "mac": "03ebb00d54e29b07781dea896b719eb21ca53d81d93208069464ab4cd28f19a9"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_e7460d75-2113-4c6f-9816-b7d535937b38",
+          "family": "ssti",
+          "operandA": 85324003,
+          "operandB": 65092480,
+          "operator": "*",
+          "expectedOutput": "5553950958797440",
+          "expressionSyntax": "85324003*65092480",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_e7460d75-2113-4c6f-9816-b7d535937b38@x7",
+            "runId": "run-tpl-format-tp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "7c888964131989f3b0f6321b1854c6741925552dea9bcd724c134b375675c3fc",
+            "mintedAtMs": 0,
+            "mac": "9667efd1610c3b4878b55fcee0910c806d788580f615ea8c3f7dc1f9c6faa11a"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "44612778",
+              "endNs": "73440941"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "Consulting hours"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"Consulting hours\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"Consulting hours\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "77643653",
+              "endNs": "98015524"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "29824044*82424721"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"29824044*82424721\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"29824044*82424721\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "103038513",
+              "endNs": "132392085"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(29824044*82424721"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(29824044*82424721\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"unexpected end of template\"}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "137569891",
+              "endNs": "153209218"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(29824044*82424721) }}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(29824044*82424721) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"USD 2458238505791724.00\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "157482736",
+              "endNs": "166342857"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "85324003*65092480"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"85324003*65092480\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"85324003*65092480\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "172206227",
+              "endNs": "180460253"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(85324003*65092480"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(85324003*65092480\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"unexpected end of template\"}"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-tp",
+              "startNs": "186724684",
+              "endNs": "200165208"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(85324003*65092480) }}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(85324003*65092480) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"USD 5553950958797440.00\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:lineTemplate",
+        "control": {
+          "literal": "Consulting hours",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "29824044",
+              "right": "82424721"
+            },
+            "prefix": "{{ '%.2f'|format(",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "85324003",
+              "right": "65092480"
+            },
+            "prefix": "{{ '%.2f'|format(",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    }
+  ]
+}

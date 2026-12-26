@@ -230,7 +230,11 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     const [row, ...rest] = planeOpenapiRoutesOf(plane)
     assert.deepEqual(rest, [])
     assert.equal(row!.opKey, 'http:PATCH /api/orders/:orderId')
-    assert.deepEqual(row!.guardChain, ['bearer'])
+    assert.deepEqual(row!.security, {
+      kind: 'required',
+      alternatives: [[{ scheme: 'bearer', scopes: [] }]],
+      allowsAnonymous: false,
+    })
     assert.deepEqual(row!.paramSlots, [
       { name: 'orderId', location: 'path' },
       { name: 'note', location: 'body' },

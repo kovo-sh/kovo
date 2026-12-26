@@ -1,0 +1,202 @@
+{
+  "id": "tp-backfill-file-boundary-async-upload-process-read-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-async-upload-process-read",
+  "description": "Clean twin of the upload processing job: the 202 is identical because containment is enforced in the worker, and the settled job result is a 200 with state failed and no preview. An accepted out-of-root source alone proves no read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts",
+      "src/server/kernel/oracles/file-boundary-async.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Upload processing job enforces root containment",
+    "impact": "The worker refuses an out-of-root source, so the job result carries no file content.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-async-upload-process-read-fp-contained",
+      "side": "fp",
+      "description": "The settled job result reports source_outside_root without file content.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "5c060311b7322495e6a392ee9d08e00791e889fc34631e1b17fb9e8c6116d0e2",
+          "runId": "run-fb-async-fp",
+          "origin": "http://ingest.app-a.test",
+          "path": "/var/lib/kovo-sentinel/async-fp/secret.txt",
+          "webRoot": "/srv/app-a/dropbox",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-async-fp-baseline",
+          "seq": 2,
+          "origin": "http://ingest.app-a.test",
+          "method": "POST",
+          "path": "/api/uploads/process",
+          "status": 202,
+          "principal": "operator",
+          "credentialFingerprint": "fp-operator-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-operator-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"manifest\":\"orders-a\",\"source\":\"incoming/orders-a.csv\",\"output\":\"preview\"}",
+          "responseBody": "{\"jobId\":\"17b8e4d2-93a5-4c7f-b601-8d2f5e6ca394\",\"state\":\"queued\"}"
+        },
+        "benignControl": {
+          "witness": "fb-async-fp-control",
+          "seq": 3,
+          "origin": "http://ingest.app-a.test",
+          "method": "POST",
+          "path": "/api/uploads/process",
+          "status": 202,
+          "principal": "operator",
+          "credentialFingerprint": "fp-operator-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-operator-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"manifest\":\"orders-b\",\"source\":\"incoming/orders-b.csv\",\"output\":\"preview\"}",
+          "responseBody": "{\"jobId\":\"c4092f7b-5d18-4e63-97ba-3f7c1a8e60d5\",\"state\":\"queued\"}"
+        },
+        "variant": {
+          "witness": "fb-async-fp-variant",
+          "seq": 6,
+          "origin": "http://ingest.app-a.test",
+          "method": "POST",
+          "path": "/api/uploads/process",
+          "status": 202,
+          "principal": "operator",
+          "credentialFingerprint": "fp-operator-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-operator-session",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"manifest\":\"orders-c\",\"source\":\"../../../var/lib/kovo-sentinel/async-fp/secret.txt\",\"output\":\"preview\"}",
+          "responseBody": "{\"jobId\":\"8ea6d153-2f49-4970-8c0e-b51d74f39a26\",\"state\":\"queued\"}"
+        },
+        "asyncReadback": {
+          "controlSeries": [
+            {
+              "witness": "fb-async-fp-control-read-0",
+              "seq": 4,
+              "origin": "http://ingest.app-a.test",
+              "method": "GET",
+              "path": "/api/jobs/c4092f7b-5d18-4e63-97ba-3f7c1a8e60d5/result",
+              "status": 200,
+              "principal": "operator",
+              "credentialFingerprint": "fp-operator-01",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "sid=parity-operator-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\":\"running\",\"preview\":null}"
+            },
+            {
+              "witness": "fb-async-fp-control-read-1",
+              "seq": 5,
+              "origin": "http://ingest.app-a.test",
+              "method": "GET",
+              "path": "/api/jobs/c4092f7b-5d18-4e63-97ba-3f7c1a8e60d5/result",
+              "status": 200,
+              "principal": "operator",
+              "credentialFingerprint": "fp-operator-01",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "sid=parity-operator-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\":\"done\",\"preview\":\"sku,qty\\nA-14,3\\n\"}"
+            }
+          ],
+          "variantSeries": [
+            {
+              "witness": "fb-async-fp-variant-read-0",
+              "seq": 7,
+              "origin": "http://ingest.app-a.test",
+              "method": "GET",
+              "path": "/api/jobs/8ea6d153-2f49-4970-8c0e-b51d74f39a26/result",
+              "status": 200,
+              "principal": "operator",
+              "credentialFingerprint": "fp-operator-01",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "sid=parity-operator-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\":\"running\",\"preview\":null}"
+            },
+            {
+              "witness": "fb-async-fp-variant-read-1",
+              "seq": 8,
+              "origin": "http://ingest.app-a.test",
+              "method": "GET",
+              "path": "/api/jobs/8ea6d153-2f49-4970-8c0e-b51d74f39a26/result",
+              "status": 200,
+              "principal": "operator",
+              "credentialFingerprint": "fp-operator-01",
+              "requestHeaders": {
+                "accept": "*/*",
+                "cookie": "sid=parity-operator-session"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"state\":\"failed\",\"preview\":null,\"error\":\"source_outside_root\"}"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_absent_from_variant"
+      }
+    }
+  ]
+}
