@@ -157,6 +157,13 @@ describe('composite AuthZ adapter: what the owner readback shows', () => {
   for (const [name, before, after] of refusedRows)
     it(`refuses ${name}`, () => assert.equal(adapterKind(bracketed(before, after)), 'refused'))
 
+  it('refuses a baseline that repeats a member: it may already show the later text', () => {
+    const c = caseOf('r305-aks-w1d-part2-composite-unread-baseline-178b5cb0cb82-fp')
+    const entries = c.exchanges.map(e => (e.id === 'hop2_rb_pre' ? { ...e, id: 'hop2_pre' } : e))
+    assert.equal(adapterKind({ ...c, exchanges: entries }), 'refused')
+    assert.equal(replayCase(c).confirmed, false)
+  })
+
   it('TP twin: still qualifies a member the write flipped, beside volatile and envelope noise', () => {
     const before = { ...CREATED, bezahlt: false, updated_at: '2026-01-01T00:00:00Z' }
     const after = { ...before, bezahlt: true, updated_at: '2026-01-01T00:05:00Z' }

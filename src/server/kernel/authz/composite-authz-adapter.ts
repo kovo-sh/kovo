@@ -544,6 +544,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     h.sameAccount(e, setup) &&
     isEntryReadOperation(e) &&
     isProtocolSucceedingEntry(e) &&
+    responseLeaves(e) !== null &&
     namesObject(e)
   const showsObject = (e: E): boolean => recordsNaming(e, atoms).length > 0
   const readback = isEntryReadOperation(term)
