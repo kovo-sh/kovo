@@ -4,7 +4,8 @@
  * and that claims a relational access boundary, wrapped as the `schemaVersion: 3` causal KIS capsule the live
  * settlement persists (`captureCausalProofSnapshot`). Both kernel entrypoints judge every subject:
  * `kernel.evaluateCausalProof` (the sole facade over `kernel/causal/evaluator.ts`) on the capsule's exact request,
- * and `evaluateSnapshot` (`verify/diagnostics/counterfactual-diff.ts`) on the capsule.
+ * and `evaluateSnapshot` (`verify/diagnostics/counterfactual-diff.ts`) on the capsule, both as captured and as the run
+ * store gives it back (`observePersisted`).
  *
  * Relational boundary = the request seals a victim-tenancy relation (`victimTenancy`, or a `victim_tenancy`
  * entitlement) and no browser execution frame (an execution verdict is not an access claim a grant can defeat).
@@ -20,11 +21,7 @@ import {
   hostPlantedRowCustodyOf,
   liveOwnershipProofOf,
 } from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  captureCausalProofSnapshot,
-  type KernelInputSnapshotV1,
-} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { captureCausalProofSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { FuzzFixture, FuzzVerdict } from './clean-twin-mutator.mts'
 import {
   corpusTenancyInput,
@@ -57,6 +54,13 @@ import {
 } from './clean-twin-corpus-multipart-csrf-seeds.mts'
 import { ROLE_ORDER_PIN_KEY, roleOrderSeedsOf } from './clean-twin-corpus-role-order-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
+import type { CausalSealerPin } from './clean-twin-noise-lane.mts'
+import {
+  observeCausalProof,
+  observePersisted,
+  observeSnapshot,
+  verdictOf,
+} from './clean-twin-obligation.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
 /** Literal directory reference: test-impact seeds this walker's suites from an added corpus case. */
@@ -73,10 +77,12 @@ const BESIDE_ERROR_KEY = '"rest-data-beside-error"'
 
 const kernel = createKernel()
 
-interface SealerPin {
-  readonly id: string
-  readonly side: string
-  readonly request: CausalProofRequest
+/** One recorded causal sealer pin, either side, and where the corpus records it. */
+export interface CorpusPin {
+  /** `<corpus file>#<pin id>`: the name the seed lanes give the same pin. */
+  readonly fixture: string
+  readonly caseId: string
+  readonly pin: CausalSealerPin
 }
 
 /** True when the request (ledger aside) seals a victim-tenancy relation and carries no browser execution frame. */
@@ -119,61 +125,46 @@ const causalOf = (s: FuzzSubject): CausalProofRequest | null =>
     ? s.snapshot.causal
     : null
 
-/** A kernel throw on a mutant is a fail-closed non-confirmation, surfaced in `rejectedBy`. */
-function guarded(run: () => FuzzVerdict): FuzzVerdict {
-  try {
-    return run()
-  } catch (err) {
-    return {
-      confirmed: false,
-      rejectedBy: `kernel_threw:${err instanceof Error ? err.message : String(err)}`,
-    }
-  }
-}
+/** `kernel.evaluateCausalProof` on a causal capsule's exact request; a throw or any other subject raises. */
+export const evaluateCausalCapsule = (s: FuzzSubject): FuzzVerdict => verdictOf(observeCausalProof(s))
 
-/** `kernel.evaluateCausalProof` on a causal capsule's exact request (any other subject never confirms here). */
-export function evaluateCausalCapsule(s: FuzzSubject): FuzzVerdict {
-  const request = causalOf(s)
-  if (request === null) return { confirmed: false, rejectedBy: 'not_a_causal_capsule' }
-  return guarded(() => {
-    const r = kernel.evaluateCausalProof(request)
-    return r.ok
-      ? { confirmed: true, rejectedBy: null }
-      : { confirmed: false, rejectedBy: r.rejectCode }
-  })
-}
-
-/** `evaluateSnapshot` on a KIS subject (an unreplayable snapshot fails closed). */
-export function evaluateKisSnapshot(s: FuzzSubject): FuzzVerdict {
-  if (s.kind !== 'kis') return { confirmed: false, rejectedBy: 'not_a_kis_snapshot' }
-  return guarded(() => {
-    const v = evaluateSnapshot(s.snapshot as KernelInputSnapshotV1)
-    return v === null
-      ? { confirmed: false, rejectedBy: 'kis_unreplayable' }
-      : { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
-  })
-}
-
-export const MODEL_EVALUATORS: readonly ModelEvaluator[] = [
+/** Both kernel entrypoints on a causal capsule as captured. */
+export const IN_MEMORY_EVALUATORS: readonly ModelEvaluator[] = [
   { name: 'evaluateCausalProof', evaluate: evaluateCausalCapsule },
-  { name: 'evaluateSnapshot', evaluate: evaluateKisSnapshot },
+  { name: 'evaluateSnapshot', evaluate: s => verdictOf(observeSnapshot(s)) },
+]
+/**
+ * Every way the kernel judges a causal capsule: in memory, and replayed from its stored bytes. Storing doubles the cost of
+ * a sweep, so the exhaustive PR sweeps judge in memory while `--soak` and the fuzzer's sampled lane store.
+ */
+export const MODEL_EVALUATORS: readonly ModelEvaluator[] = [
+  ...IN_MEMORY_EVALUATORS,
+  { name: 'persisted', evaluate: s => verdictOf(observePersisted(s)) },
 ]
 
 /**
- * A causal capsule confirms when EITHER kernel entrypoint confirms: a clean-twin mutant that confirms on
- * `evaluateCausalProof` alone (or `evaluateSnapshot` alone) is a false positive, never a rejection. A rejection
- * names every entrypoint's reject code.
+ * A causal capsule confirms when ANY evaluator confirms: a clean-twin mutant that confirms on one alone is a false
+ * positive, never a rejection. Every evaluator runs: one that reached no verdict raises unless a sibling confirms, and a
+ * rejection names every evaluator's reject code.
  */
 export function evaluateEither(
   s: FuzzSubject,
   evaluators: readonly ModelEvaluator[] = MODEL_EVALUATORS,
 ): FuzzVerdict {
   const rejected: string[] = []
+  const faults: unknown[] = []
+  let confirmed = false
   for (const e of evaluators) {
-    const v = e.evaluate(s)
-    if (v.confirmed) return { confirmed: true, rejectedBy: null }
-    rejected.push(`${e.name}:${String(v.rejectedBy)}`)
+    try {
+      const v = e.evaluate(s)
+      confirmed ||= v.confirmed
+      rejected.push(`${e.name}:${String(v.rejectedBy)}`)
+    } catch (err) {
+      faults.push(err)
+    }
   }
+  if (confirmed) return { confirmed: true, rejectedBy: null }
+  if (faults.length > 0) throw faults[0]
   return { confirmed: false, rejectedBy: rejected.join(',') }
 }
 
@@ -255,21 +246,17 @@ function resealPlantedRow(request: CausalProofRequest): CausalProofRequest {
   return { ...request, dbRowDiff: { ...db, grantPremise } }
 }
 
+/** The bracket capsule with its planted-row custody re-sealed (any other subject as it is). */
+const resealed = (s: FuzzSubject): FuzzSubject => {
+  const request = causalOf(s)
+  return request === null || s.kind !== 'kis' || !isRec(s.snapshot)
+    ? s
+    : { kind: 'kis', snapshot: { ...s.snapshot, causal: resealPlantedRow(request) } }
+}
+
 /** `kernel.evaluateCausalProof` on a DB bracket capsule with its planted-row custody re-sealed. */
 export const DB_FRAME_EVALUATORS: readonly ModelEvaluator[] = [
-  {
-    name: 'evaluateCausalProof',
-    evaluate: s => {
-      const request = causalOf(s)
-      if (request === null) return { confirmed: false, rejectedBy: 'not_a_causal_capsule' }
-      return guarded(() => {
-        const r = kernel.evaluateCausalProof(resealPlantedRow(request))
-        return r.ok
-          ? { confirmed: true, rejectedBy: null }
-          : { confirmed: false, rejectedBy: r.rejectCode }
-      })
-    },
-  },
+  { name: 'evaluateCausalProof', evaluate: s => evaluateCausalCapsule(resealed(s)) },
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -314,6 +301,8 @@ export interface CorpusSeeds {
    * principal-echo forgery-plane custody of the peer's re-armed token).
    */
   readonly browserExecPeerDenied: FuzzFixture[]
+  /** Every causal sealer pin of both sides, as recorded (not judged here): the persisted-replay and noise lanes' seeds. */
+  readonly sealerPins: CorpusPin[]
 }
 
 /**
@@ -357,6 +346,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const roleOrder: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
+  const sealerPins: CorpusPin[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
@@ -392,8 +382,9 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     if (!isRec(parsed)) continue
     const pins = (
       Array.isArray(parsed.causalSealerPins) ? parsed.causalSealerPins : []
-    ) as SealerPin[]
+    ) as CausalSealerPin[]
     for (const pin of pins) {
+      sealerPins.push({ fixture: `${CORPUS_REL}/${file}#${pin.id}`, caseId: String(parsed.id), pin })
       if (pin.side !== 'tp') continue
       const relational = claimsRelationalBoundary(pin.request)
       const lifecycleFamily = LIFECYCLE_FAMILIES.has(pin.request.family)
@@ -429,6 +420,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     roleOrder,
     browserExecMessage,
     browserExecPeerDenied,
+    sealerPins,
   }
 }
 

@@ -11,6 +11,8 @@
  *   C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
  *   through the real-seam fast lane) plus the corpus seeds, the BMC families and the Tier-B axiom check, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
  *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
+ * - Persisted replay and `--polarity both`: a clean twin only the stored bytes confirm, a lost true positive and a noise
+ *   regression each fail the run; every known drift still drifts; the gate command runs as a real process (< 15s).
  * The real-process entry and dispatcher pre-check cases are in `tests/kernel-clean-twin-fuzzer-precheck.test.ts` and
  * `tests/kernel-clean-twin-fuzzer-tp-precheck.test.ts`.
  */
@@ -37,6 +39,17 @@ import {
   readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { settleFuzzerRun, type FuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { capsuleVerdict } from '../scripts/lib/clean-twin-obligation.mts'
+import { noiseSeedOf } from '../scripts/lib/clean-twin-noise-lane.mts'
+import {
+  drawsPersisted,
+  KNOWN_PERSISTED_DRIFT,
+  persistedPins,
+  recordPersisted,
+} from '../scripts/lib/clean-twin-persisted-lane.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { createSeamPool } from './helpers/quirk-kit/seam-pool.ts'
 import { loadScenarioCatalog, recipeOf } from './helpers/tp-scenarios/record-cell.ts'
@@ -720,7 +733,163 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
     writeFileSync(bad, '{"neither":true}')
     assert.equal((await cli('--no-scenarios', '--input', bad)).status, 2)
     assert.equal((await cli('--bogus')).status, 2)
+    for (const flags of [['--soak'], ['--polarity', 'both']])
+      assert.equal((await cli('--no-scenarios', ...flags)).status, 2)
+    for (const flags of [
+      ['--polarity', 'neither'],
+      ['--seed', '0xzz'],
+      ['--seed'],
+    ])
+      assert.equal((await cli('--fast', ...flags)).status, 2)
     // The BMC lane runs with the corpus lanes: `--deep` without them would silently check nothing.
     assert.equal((await cli('--no-scenarios', '--deep')).status, 2)
+  })
+})
+
+describe('persisted replay and the two polarities', () => {
+  const corpus = loadAllCorpusSeeds()
+  const known = corpus.sealerPins.filter(p => KNOWN_PERSISTED_DRIFT.has(p.fixture))
+  const FULL = { kind: 'full' } as const
+
+  test('every known persisted drift still drifts the recorded way (delete a pin that stopped)', () => {
+    const { drift } = persistedPins(known)
+    assert.deepEqual(
+      new Map(drift.map(d => [d.fixture, d.breach])),
+      new Map([...KNOWN_PERSISTED_DRIFT].sort(([a], [b]) => (a < b ? -1 : 1))),
+    )
+  })
+
+  // The one recorded clean twin the live kernel rejects and its stored copy confirms.
+  const storedOnly = known.find(p => KNOWN_PERSISTED_DRIFT.get(p.fixture) === 'false_positive')!
+  const seed = corpus.causal[0]!
+  const mutator = CLEAN_TWIN_MUTATORS[0]!
+  const fuzzOne = (mutated: FuzzSubject) => {
+    const recorder = recordPersisted(FULL, capsuleVerdict)
+    const mutate = () => ({ applied: true, mutated }) as const
+    const report = fuzzCleanTwins([seed], recorder.evaluate, [{ ...mutator, mutate }])
+    return { report, persisted: recorder.report() }
+  }
+
+  test('a mutant only its stored copy confirms is a counterexample the in-memory lane misses', () => {
+    const { report, persisted } = fuzzOne(noiseSeedOf(storedOnly.caseId, storedOnly.pin).capture())
+    assert.deepEqual(report.counterexamples, [])
+    assert.deepEqual([persisted.capsules, persisted.mutants], [1, 1])
+    assert.deepEqual(persisted.counterexamples, [
+      { fixture: seed.fixture, mutator: mutator.name, evaluator: 'persisted', confirmed: true },
+    ])
+  })
+
+  test('a mutant the store cannot give a verdict on raises, naming the case', () => {
+    const recorder = recordPersisted(FULL, () => ({ confirmed: false, rejectedBy: 'guard' }))
+    const { snapshot } = seed.subject as { snapshot: Ex }
+    const causal = { ...(snapshot.causal as Ex), family: 'unregistered' }
+    assert.throws(
+      () =>
+        recorder.evaluate(
+          { kind: 'kis', snapshot: { ...snapshot, causal } },
+          { fixture: 'case', mutator: 'm' },
+        ),
+      /^Error: case under m \(persisted\): no kernel verdict/,
+    )
+  })
+
+  test('the sampled draw is a stable share of the cases, reshuffled by the seed', () => {
+    const ids = Array.from({ length: 2_000 }, (_, i) => `case-${i}|m`)
+    const drawn = (n: number) => ids.filter(id => drawsPersisted({ kind: 'sampled', seed: n }, id))
+    assert.deepEqual(drawn(1), drawn(1))
+    assert.notDeepEqual(drawn(1), drawn(2))
+    assert.ok(drawn(1).length > 150 && drawn(1).length < 350, String(drawn(1).length))
+    assert.ok(ids.every(id => drawsPersisted(FULL, id)))
+  })
+
+  test('a stored false positive exits 1; a lost true positive or a noise regression exits 2, with a repro', () => {
+    const empty = { capsules: 1, mutants: 1, uncapturable: [], drift: [], counterexamples: [] }
+    const at = { fixture: 'f', mutator: mutator.name, variant: null }
+    const run: FuzzerRun = {
+      report: {
+        fixtures: 1,
+        skippedBaselines: [],
+        appliedCount: 1,
+        applied: [{ ...at, rejectedBy: 'guard' }],
+        skipped: [],
+        counterexamples: [],
+      },
+      tierB: null,
+      bmc: null,
+      persisted: empty,
+      noise: null,
+      repro: ['--fast', '--seed', '0x2f0a1505'],
+      allowSealedKnownLive: false,
+      scenarioSeeds: null,
+      elapsedMs: 1,
+      json: false,
+    }
+    const settle = (over: Partial<FuzzerRun>) => {
+      let stderr = ''
+      const status = settleFuzzerRun(
+        { ...run, ...over },
+        { stdout: () => undefined, stderr: c => (stderr += c) },
+      )
+      return { status, stderr }
+    }
+    const drift = (fixture: string, breach: 'false_positive' | 'lost_confirmation') => ({
+      persisted: { ...empty, drift: [{ fixture, breach, live: 'a', stored: 'b' }] },
+    })
+    assert.equal(settle({}).status, 0)
+    const fp = settle(drift('new', 'false_positive'))
+    assert.equal(fp.status, 1)
+    assert.match(fp.stderr, /^CLEAN_TWIN_FP .*"fixture":"new"/m)
+    assert.match(fp.stderr, /repro: rerun this entry with --fast --seed 0x2f0a1505$/m)
+    const fn = settle(drift('new', 'lost_confirmation'))
+    assert.equal(fn.status, 2)
+    assert.match(fn.stderr, /^PERSISTED_DRIFT /m)
+    // A recorded drift is reported, not failed; the same pin drifting the other way is a new breach.
+    const recorded = settle(drift(storedOnly.fixture, 'false_positive'))
+    assert.equal(recorded.status, 0)
+    assert.match(recorded.stderr, /^KNOWN_PERSISTED_DRIFT /m)
+    assert.equal(settle(drift(storedOnly.fixture, 'lost_confirmation')).status, 2)
+
+    const cell = (side: 'tp' | 'fp', confirmed: boolean) => ({
+      cell: `noise.m::${side}`,
+      kind: 'noise' as const,
+      transformKey: 'noise.m',
+      fixtureId: side,
+      side,
+      family: 'f',
+      confirmed,
+      reason: 'r',
+    })
+    const lane = { cells: [cell('tp', true)], identityMisses: [], unreadable: [], unjudged: [], idle: [] }
+    const diff = { regressions: [], healed: [], unbaselined: [], lost: [] }
+    assert.equal(settle({ noise: { lane, diff } }).status, 0)
+    const lost = cell('tp', false)
+    const regressed = { lane: { ...lane, cells: [lost] }, diff: { ...diff, regressions: [lost] } }
+    assert.equal(settle({ noise: regressed }).status, 2)
+    assert.equal(settle({ noise: { lane: { ...lane, cells: [cell('fp', true)] }, diff } }).status, 1)
+    const split = [{ id: 's', cause: 'split' as const, why: 'split:a,b' }]
+    assert.equal(settle({ noise: { lane: { ...lane, unreadable: split }, diff } }).status, 2)
+  })
+
+  test('real process: the gate command is clean in both polarities', async t => {
+    const started = performance.now()
+    const { NODE_TEST_CONTEXT: _parent, ...env } = process.env
+    const args = ['--fast', '--polarity', 'both', '--seed', '0x2f0a1505']
+    const r = await spawnAsync(
+      t,
+      process.execPath,
+      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), ...args],
+      { cwd: join(import.meta.dirname, '..'), env, signal: t.signal },
+    )
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'clean-twin-fuzz-both-polarities',
+      ms: performance.now() - started,
+      budgetMs: 15_000,
+    })
+    assert.equal(r.status, 0, r.stderr)
+    const count = (key: string) => Number(new RegExp(` ${key}=(\\d+)`).exec(r.stdout)?.[1])
+    for (const key of ['persisted_capsules', 'persisted_mutants', 'noise_decoys'])
+      assert.ok(count(key) > 0, key)
+    assert.deepEqual([count('fp'), count('noise_regressions'), count('noise_unbaselined')], [0, 0, 0])
   })
 })

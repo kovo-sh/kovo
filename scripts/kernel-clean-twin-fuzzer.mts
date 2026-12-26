@@ -23,34 +23,47 @@
  * (`BMC_PIN`); one a family pins as known live prints a `KNOWN_LIVE_P0` line instead. The Tier-B kernel axioms
  * (`clean-twin-tierb-axioms.mts`) are checked over one corpus seed per proof class.
  *
+ * Persisted replay (`clean-twin-persisted-lane.mts`): every confirming causal baseline, and a hash-sampled share of the
+ * all-mutator shards' mutants and of the recorded sealer pins, is sanitized, stored and read back by the production codec
+ * and judged again. The scoped lanes' mutants are judged in memory only.
+ *
+ * `--polarity both` adds the benign-noise lane (`clean-twin-noise-lane.mts`): a true positive that stops confirming under
+ * noise is a false negative, unless the shrink-only baseline (`tp-invariance-baseline.json`) already records its cell.
+ *
  * Exit 0: every applied mutant, every BMC clean twin and every axiom edit rejected (0 FP), at least one mutator applied.
- * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, variant, confirmed: true }`
+ * Exit 1: a mutant, a stored clean twin or a noisy clean twin confirmed; stderr carries each exact `{ fixture, mutator, variant, confirmed: true }`
  * counterexample, and each confirming BMC cell / axiom edit as its `{ bmc | tierB: witness }` JSON (all on `CLEAN_TWIN_FP`
  * lines).
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall, on the
  * twin-cell scenario seeds or on a scoped seed lane, a Tier-B axiom no seed realized, an unexpected Tier-B recall flip
- * (`unexpectedRecallFlips`), or a BMC family that checked or
+ * (`unexpectedRecallFlips`), a true positive lost once stored (`PERSISTED_DRIFT`; the open ones of
+ * `KNOWN_PERSISTED_DRIFT` are only reported) or under noise (`NOISE_RECALL_REGRESSION`), a capsule or mutant without a
+ * verdict (`INCOMPLETE`), or a BMC family that checked or
  * declared nothing, left a cell unrealized, lost a true positive or a declared reject guard, was rejected by another
  * guard than its facts name or by a harness-misuse code, or holds a stale known-live pin (tolerated
  * under `--allow-sealed-known-live`); see `settleFuzzerRun`.
  * Exit 75 (`POOL_FAULT_EXIT`, = INFRA_FAULT_EXIT): a pool worker crashed or exited without a report — no verdict,
  * never a blame (a job that threw inside a worker is a deterministic fault instead: exit 2).
  *
- * Pool (`clean-twin-worker-pool.mts`): the Tier-B check, the BMC families and the single-mutator fuzz shards all queue
+ * Pool (`clean-twin-worker-pool.mts`): the Tier-B check, the BMC families, the persisted and noise lanes and the
+ * single-mutator fuzz shards all queue
  * on one `worker_threads` pool whose workers start as jobs queue; this thread fuzzes the scoped seeds while the workers
  * load and run, then merges every lane in order and drains the pool (`close`).
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus, BMC or Tier-B lane), `--fast` (every lane but the twin cells), `--deep` (the
- * BMC families' full product instead of their fast tier), `--json` (full report on stdout),
+ * BMC families' full product instead of their fast tier), `--soak` (store every pin and mutant, and run every noise
+ * mutator on every capsule, instead of the sampled draw), `--seed <uint32>` (the draw; decimal or `0x` hex, default the
+ * gate's), `--polarity <reject|both>` (default `reject`), `--json` (full report on stdout),
  * `--allow-sealed-known-live` (a BMC known-live pin the kernel under test seals prints `KNOWN_LIVE_SEALED` instead of
  * failing as stale; only the base-pinned grader `clean-twin-fuzz-grader.mts` passes it: base's pins cannot know the seal).
  */
 import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { FuzzFixture, FuzzReport, FuzzSubject } from './lib/clean-twin-mutator.mts'
-import { loadAllCorpusSeeds, modelSeedsOf } from './lib/clean-twin-corpus-seeds.mts'
+import { type CorpusPin, loadAllCorpusSeeds, modelSeedsOf } from './lib/clean-twin-corpus-seeds.mts'
 import {
   type AnyBmcFamily,
   bmcSuiteReportOf,
@@ -62,7 +75,27 @@ import {
 import { bmcOuterSignatureOf, formatBmcCorpusPin } from './lib/clean-twin-bmc-pin.mts'
 import { loadBmcFamilies } from './lib/clean-twin-bmc-registry.mts'
 import { unexpectedRecallFlips } from './lib/clean-twin-obligation.mts'
-import { fuzzScopedSeeds, mergeFuzzReports, runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
+import {
+  fuzzScopedSeeds,
+  mergeFuzzReports,
+  runFuzzShards,
+  runNoiseShards,
+  runPersistedPins,
+} from './lib/clean-twin-fuzz-shards.mts'
+import type { NoiseLane } from './lib/clean-twin-noise-lane.mts'
+import {
+  isKnownPersistedDrift,
+  mergePersistedReports,
+  type PersistedPlan,
+  type PersistedReport,
+} from './lib/clean-twin-persisted-lane.mts'
+import { formatPrngSeed, parsePrngSeed } from './lib/seeded-rng.mts'
+import {
+  type BaselineDiff,
+  diffBaseline,
+  GATE_SEED,
+  parseBaseline,
+} from './lib/tp-invariance-baseline.mts'
 import { runTierBShards, type TierBReport } from './lib/clean-twin-tierb-axioms.mts'
 import {
   type CleanTwinPool,
@@ -77,6 +110,15 @@ import {
  */
 const POOL_FAULT_EXIT = 75
 
+/** The shrink-only recall baseline the TP-invariance fuzzer writes; the noise lane reads its `noise.*` cells. */
+const NOISE_BASELINE = fileURLToPath(new URL('./tp-invariance-baseline.json', import.meta.url))
+
+/**
+ * `reject`: every clean-twin mutant must be rejected (false positives). `both`: benign noise over a true positive must
+ * also keep it confirmed (false negatives), and over a clean twin keep it rejected.
+ */
+type Polarity = 'reject' | 'both'
+
 interface Args {
   readonly inputs: readonly string[]
   readonly scenarios: boolean
@@ -84,6 +126,9 @@ interface Args {
   readonly json: boolean
   readonly bmcTier: BmcTier
   readonly allowSealedKnownLive: boolean
+  readonly polarity: Polarity
+  readonly soak: boolean
+  readonly seed: number
 }
 
 function parseArgs(argv: readonly string[]): Args {
@@ -93,6 +138,9 @@ function parseArgs(argv: readonly string[]): Args {
   let fast = false
   let bmcTier: BmcTier = 'fast'
   let allowSealedKnownLive = false
+  let polarity: Polarity = 'reject'
+  let soak = false
+  let seed: number = GATE_SEED
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--input') {
@@ -104,13 +152,32 @@ function parseArgs(argv: readonly string[]): Args {
     else if (a === '--fast') fast = true
     else if (a === '--deep') bmcTier = 'deep'
     else if (a === '--allow-sealed-known-live') allowSealedKnownLive = true
+    else if (a === '--soak') soak = true
+    else if (a === '--seed') seed = parsePrngSeed(argv[++i] ?? '')
+    else if (a === '--polarity') {
+      const v = argv[++i]
+      if (v !== 'reject' && v !== 'both') throw new Error(`${a} is reject or both`)
+      polarity = v
+    }
     else throw new Error(`unknown argument ${a}`)
   }
   if (bmcTier === 'deep' && !scenarios) throw new Error('--deep and --no-scenarios are exclusive')
   if (allowSealedKnownLive && !scenarios)
     throw new Error('--allow-sealed-known-live and --no-scenarios are exclusive')
+  if ((soak || polarity === 'both') && !scenarios)
+    throw new Error('--soak / --polarity both and --no-scenarios are exclusive')
   if (fast && !scenarios) throw new Error('--fast and --no-scenarios are exclusive')
-  return { inputs, scenarios, fast, json, bmcTier, allowSealedKnownLive }
+  return {
+    inputs,
+    scenarios,
+    fast,
+    json,
+    bmcTier,
+    allowSealedKnownLive,
+    polarity,
+    soak,
+    seed,
+  }
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -197,7 +264,7 @@ export async function main(
   // queued job finds none idle, so a lone `--input` case loads the kernel graph on one thread, not on every core.
   const pool = createCleanTwinPool()
   try {
-    return await runLanes(args, lane, pool, io, started)
+    return await runLanes(args, argv, lane, pool, io, started)
   } finally {
     await pool.close()
   }
@@ -215,9 +282,26 @@ async function runBmcLane(
   return bmcSuiteReportOf(shards.flatMap(s => s.families))
 }
 
+/** What `--polarity both` measured: the noise lane and its cells against the shared shrink-only baseline. */
+export interface NoiseRun {
+  readonly lane: NoiseLane
+  readonly diff: BaselineDiff
+}
+
+async function runNoiseRun(
+  pool: CleanTwinPool,
+  pins: readonly CorpusPin[],
+  args: Args,
+): Promise<NoiseRun> {
+  const baseline = parseBaseline(JSON.parse(readFileSync(NOISE_BASELINE, 'utf8')) as unknown)
+  const lane = await runNoiseShards(pool, pins, { seed: args.seed, exhaustive: args.soak })
+  return { lane, diff: diffBaseline(lane, baseline) }
+}
+
 /** The lanes of one run on `pool`, settled in a fixed order; resolves to the process exit code. */
 async function runLanes(
   args: Args,
+  argv: readonly string[],
   lane: ScenarioLane,
   pool: CleanTwinPool,
   io: FuzzerIo,
@@ -228,6 +312,11 @@ async function runLanes(
   let scopedFuzz: FuzzReport | null = null
   let tierBRun: Promise<TierBReport> | null = null
   let bmcRun: Promise<BmcSuiteReport> | null = null
+  let pinsRun: Promise<PersistedReport> | null = null
+  let noiseRun: Promise<NoiseRun> | null = null
+  // An explicit `--input` run is a repro: it stores everything it is given.
+  const plan: PersistedPlan =
+    args.soak || !args.scenarios ? { kind: 'full' } : { kind: 'sampled', seed: args.seed }
   let scenarioSeeds: readonly string[] | null = null
   try {
     fixtures = inputFixtures(args)
@@ -235,11 +324,12 @@ async function runLanes(
       // First, so a malformed registry (exit 2) never leaves a queued job behind.
       const bmcFamilies = await loadBmcFamilies()
       const corpus = loadAllCorpusSeeds()
-      tierBRun = runTierBShards(pool, modelSeedsOf(corpus.causal))
+      tierBRun = runTierBShards(pool, modelSeedsOf(corpus.causal), plan.kind)
       bmcRun = runBmcLane(pool, bmcFamilies, args.bmcTier)
-      // Both awaited below; marked handled so an exit-2 throw first never also reports them unhandled.
-      tierBRun.catch(() => undefined)
-      bmcRun.catch(() => undefined)
+      pinsRun = runPersistedPins(pool, corpus.sealerPins, plan)
+      if (args.polarity === 'both') noiseRun = runNoiseRun(pool, corpus.sealerPins, args)
+      // All awaited below; marked handled so an exit-2 throw first never also reports them unhandled.
+      for (const run of [tierBRun, bmcRun, pinsRun, noiseRun]) run?.catch(() => undefined)
       // On this thread, while the workers start up.
       scopedFuzz = fuzzScopedSeeds(corpus)
       fixtures = [
@@ -260,20 +350,26 @@ async function runLanes(
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const [fuzzEnd, tierBEnd, bmcEnd] = await Promise.allSettled([
-    runFuzzShards(pool, fixtures),
+  const [fuzzEnd, tierBEnd, bmcEnd, pinsEnd, noiseEnd] = await Promise.allSettled([
+    runFuzzShards(pool, fixtures, plan),
     tierBRun,
     bmcRun,
+    pinsRun,
+    noiseRun,
   ])
   if (
     fuzzEnd.status === 'rejected' ||
     tierBEnd.status === 'rejected' ||
-    bmcEnd.status === 'rejected'
+    bmcEnd.status === 'rejected' ||
+    pinsEnd.status === 'rejected' ||
+    noiseEnd.status === 'rejected'
   ) {
     const failures = [
       { lane: 'fuzz', end: fuzzEnd },
       { lane: 'tier-b axioms', end: tierBEnd },
       { lane: 'bmc', end: bmcEnd },
+      { lane: 'persisted', end: pinsEnd },
+      { lane: 'noise', end: noiseEnd },
     ].flatMap(({ lane, end }) => (end.status === 'rejected' ? [{ lane, err: end.reason }] : []))
     // A job that threw is a deterministic harness / fixture fault (exit 2), exactly as when the lane ran on this
     // thread; a dead pool worker (one that cannot start or exits without a report) is an infra fault that names no
@@ -285,7 +381,7 @@ async function runLanes(
     )
     return threw === undefined ? POOL_FAULT_EXIT : 2
   }
-  const fuzzed = mergeFuzzReports([fuzzEnd.value, ...(scopedFuzz === null ? [] : [scopedFuzz])])
+  const fuzzed = mergeFuzzReports([fuzzEnd.value.fuzz, ...(scopedFuzz === null ? [] : [scopedFuzz])])
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const elapsedMs = Math.round(performance.now() - started)
   return settleFuzzerRun(
@@ -293,6 +389,13 @@ async function runLanes(
       report,
       tierB: tierBEnd.value,
       bmc: bmcEnd.value,
+      persisted: mergePersistedReports(
+        pinsEnd.value === null
+          ? [fuzzEnd.value.persisted]
+          : [fuzzEnd.value.persisted, pinsEnd.value],
+      ),
+      noise: noiseEnd.value,
+      repro: [...argv, ...(argv.includes('--seed') ? [] : ['--seed', formatPrngSeed(args.seed)])],
       allowSealedKnownLive: args.allowSealedKnownLive,
       scenarioSeeds,
       elapsedMs,
@@ -309,6 +412,12 @@ export interface FuzzerRun {
   readonly tierB: TierBReport | null
   /** The constructive bounded model checker (`null`: `--no-scenarios`). */
   readonly bmc: BmcSuiteReport | null
+  /** What the stored copies of the fuzzed capsules and of the drawn sealer pins said. */
+  readonly persisted: PersistedReport
+  /** The benign-noise lane (`null` under `--polarity reject`). */
+  readonly noise: NoiseRun | null
+  /** The arguments that reproduce this run, its seed spelled out. */
+  readonly repro: readonly string[]
   /** Report the BMC's stale known-live pins as sealed instead of failing on them (every other BMC gap still fails). */
   readonly allowSealedKnownLive: boolean
   /** The confirmed twin-cell scenario seeds (full run only; `null` under `--fast` / `--no-scenarios`). */
@@ -368,8 +477,57 @@ function bmcPinFiles({ shrunk, positiveTwin }: BmcCounterexample) {
  * and a fuzz with 0 applied mutants. Every skipped baseline of every lane is reported.
  */
 export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
-  const { report, tierB, bmc, elapsedMs: ms } = run
-  if (run.json) io.stdout(`${JSON.stringify({ ...report, tierB, bmc, elapsedMs: ms }, null, 2)}\n`)
+  const status = settleLanes(run, io)
+  if (status !== 0)
+    io.stderr(`kernel-clean-twin-fuzzer: repro: rerun this entry with ${run.repro.join(' ')}\n`)
+  return status
+}
+
+/** Cells and seeds of the noise lane where a clean twin confirmed. */
+const noiseFalsePositives = ({ lane }: NoiseRun): { noise: string; confirmed: true }[] => [
+  ...lane.identityMisses.filter(m => m.side === 'fp' && m.confirmed).map(m => m.id),
+  ...lane.cells.filter(c => c.side === 'fp' && c.confirmed).map(c => c.cell),
+].map(noise => ({ noise, confirmed: true }))
+
+/** Report every true positive the store or benign noise lost, and every case without a verdict; how many there were. */
+function reportLosses(persisted: PersistedReport, noise: NoiseRun | null, io: FuzzerIo): number {
+  const lost = persisted.drift.filter(
+    d => d.breach === 'lost_confirmation' && !isKnownPersistedDrift(d),
+  )
+  for (const d of lost) io.stderr(`PERSISTED_DRIFT ${JSON.stringify(d)}\n`)
+  if (noise === null) return lost.length
+  const { lane, diff } = noise
+  for (const c of diff.regressions) io.stderr(`NOISE_RECALL_REGRESSION ${JSON.stringify(c)}\n`)
+  for (const cell of diff.lost)
+    io.stderr(
+      `NOISE_RECALL_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
+    )
+  const split = lane.unreadable.filter(u => u.cause === 'split')
+  for (const u of [...split, ...lane.unjudged]) io.stderr(`INCOMPLETE ${JSON.stringify(u)}\n`)
+  return (
+    lost.length + diff.regressions.length + diff.lost.length + split.length + lane.unjudged.length
+  )
+}
+
+/** `noise_known_fn`: drops the baseline records; `noise_unbaselined`: drops of cells it never drew (another seed, soak). */
+function noiseSummary({ lane, diff }: NoiseRun): string {
+  const tp = lane.cells.filter(c => c.side === 'tp')
+  const dropped = tp.filter(c => !c.confirmed).length
+  return (
+    ` noise_tp=${tp.length - dropped}/${tp.length} noise_decoys=${lane.cells.length - tp.length} noise_fp=0 ` +
+    `noise_regressions=0 noise_known_fn=${dropped - diff.unbaselined.length} ` +
+    `noise_unbaselined=${diff.unbaselined.length} noise_unreadable=${lane.unreadable.length}`
+  )
+}
+
+function settleLanes(run: FuzzerRun, io: FuzzerIo): number {
+  const { report, tierB, bmc, persisted, noise, elapsedMs: ms } = run
+  if (run.json)
+    io.stdout(
+      `${JSON.stringify({ ...report, tierB, bmc, persisted, noise, elapsedMs: ms }, null, 2)}\n`,
+    )
+  const knownDrift = persisted.drift.filter(isKnownPersistedDrift)
+  for (const d of knownDrift) io.stderr(`KNOWN_PERSISTED_DRIFT ${JSON.stringify(d)}\n`)
   for (const b of report.skippedBaselines)
     io.stderr(
       `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped` +
@@ -385,6 +543,9 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
   const witnesses = [
     ...(tierB?.counterexamples ?? []).map(w => ({ tierB: w })),
     ...(bmc?.counterexamples ?? []).map(w => ({ bmc: w })),
+    ...persisted.counterexamples,
+    ...persisted.drift.filter(d => d.breach === 'false_positive' && !isKnownPersistedDrift(d)),
+    ...(noise === null ? [] : noiseFalsePositives(noise)),
   ]
   if (report.counterexamples.length > 0 || witnesses.length > 0) {
     for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
@@ -393,7 +554,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       for (const file of bmcPinFiles(c)) io.stderr(`BMC_PIN ${JSON.stringify(file)}\n`)
     io.stderr(
       `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) and ` +
-        `${witnesses.length} BMC cell(s) / axiom edit(s) confirmed (0.0% FP contract broken) — fix the kernel ` +
+        `${witnesses.length} BMC cell(s) / axiom edit(s) / stored or noisy clean twin(s) confirmed (0.0% FP contract broken) — fix the kernel ` +
         `before R3-05 review\n`,
     )
     return 1
@@ -422,6 +583,29 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     io.stderr(
       `kernel-clean-twin-fuzzer: FAIL ${flips.length} true positive(s) refused under a principal renaming, or under a ` +
         `reordered / duplicated ledger by a guard other than causal_spec_malformed\n`,
+    )
+    return 2
+  }
+  const losses = reportLosses(persisted, noise, io)
+  if (losses > 0) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: FAIL ${losses} true positive(s) lost, or case(s) without a verdict, once stored or ` +
+        `under benign noise\n`,
+    )
+    return 2
+  }
+  // The corpus lanes ran exactly when the BMC did: they always store a capsule and a mutant, and realize every mutator.
+  if (bmc !== null && (persisted.capsules === 0 || persisted.mutants === 0)) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS persisted replay: ${persisted.capsules} capsule(s), ` +
+        `${persisted.mutants} mutant(s) stored\n`,
+    )
+    return 2
+  }
+  if (noise !== null && (noise.lane.cells.length === 0 || noise.lane.idle.length > 0)) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS noise lane: ${noise.lane.cells.length} cell(s), idle mutator(s) ` +
+        `[${noise.lane.idle.join(',')}]\n`,
     )
     return 2
   }
@@ -455,6 +639,9 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
         `bmc_missing_guards=${bmc.missingRejectGuards.length} ` +
         `bmc_tp_cells=${bmc.enumeratedTpConfirmed} bmc_indeterminate=${bmc.indeterminateCells} ` +
         `bmc_known_live=${bmc.knownLive.length}`) +
+    ` persisted_capsules=${persisted.capsules} persisted_mutants=${persisted.mutants} persisted_fp=0 persisted_fn=0 ` +
+    `persisted_known_drift=${knownDrift.length}` +
+    (noise === null ? '' : noiseSummary(noise)) +
     ` elapsedMs=${ms}\n`
   if (run.json) io.stderr(summary)
   else io.stdout(summary)

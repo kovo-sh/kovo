@@ -1,6 +1,7 @@
 /**
  * The clean-twin fuzzer's one `worker_threads` pool (`scripts/kernel-clean-twin-fuzzer.mts`): the bounded
- * model checker's families, the Tier-B axiom check and the single-mutator fuzz shards all queue FIFO on the same `W =
+ * model checker's families, the Tier-B axiom check, the single-mutator fuzz shards, the persisted-replay shards and the
+ * benign-noise families all queue FIFO on the same `W =
  * clamp(floor(cpus / 2), 2, 8)` workers, so each worker loads the kernel module graph once and the lanes overlap
  * instead of running serially on the main thread. A job is plain structured-clone data (seeds, fixtures, a family id);
  * a worker never recomputes another job's inputs.
@@ -21,20 +22,39 @@ import { availableParallelism } from 'node:os'
 import { Worker } from 'node:worker_threads'
 
 import type { BmcFamilyId, BmcSuiteReport, BmcTier } from './clean-twin-bmc.mts'
+import type { CorpusPin } from './clean-twin-corpus-seeds.mts'
 import type { FuzzFixture, FuzzReport } from './clean-twin-mutator.mts'
+import type { NoiseLane } from './clean-twin-noise-lane.mts'
+import type { PersistedPlan, PersistedReport } from './clean-twin-persisted-lane.mts'
 import type { ModelSeed } from './clean-twin-model-cells.mts'
 import type { TierBReport } from './clean-twin-tierb-axioms.mts'
 
-/** `tierBCheck(seeds, MODEL_EVALUATORS)` over one seed (`runTierBShards` in `clean-twin-tierb-axioms.mts`). */
+/** `tierBCheck` over one seed (`runTierBShards` in `clean-twin-tierb-axioms.mts`); a `full` plan also stores every edit. */
 export interface TierBJob {
   readonly kind: 'tierb'
   readonly seeds: readonly ModelSeed[]
+  readonly persisted: PersistedPlan['kind']
 }
 
-/** `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` over one contiguous fixture shard. */
+/** `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` over one contiguous fixture shard, storing what `persisted` draws. */
 export interface FuzzJob {
   readonly kind: 'fuzz'
   readonly fixtures: readonly FuzzFixture[]
+  readonly persisted: PersistedPlan
+}
+
+/** `persistedPins` over one contiguous shard of the recorded sealer pins. */
+export interface PersistedJob {
+  readonly kind: 'persisted'
+  readonly pins: readonly CorpusPin[]
+}
+
+/** `runNoiseLane` with every noise mutator over the pins of one proof family. */
+export interface NoiseJob {
+  readonly kind: 'noise'
+  readonly pins: readonly CorpusPin[]
+  readonly seed: number
+  readonly exhaustive: boolean
 }
 
 /** `runBmcSuite` over the one registered family `family` (its spec holds functions, so only its id is shipped). */
@@ -44,7 +64,7 @@ export interface BmcJob {
   readonly tier: BmcTier
 }
 
-export type PoolJob = TierBJob | FuzzJob | BmcJob
+export type PoolJob = TierBJob | FuzzJob | PersistedJob | NoiseJob | BmcJob
 
 /** The pool's last message to a worker: end the thread with `process.exit(0)` (its `exit` hooks run). */
 export interface PoolClose {
@@ -54,10 +74,18 @@ export interface PoolClose {
 /** Every message a pool worker receives. */
 export type PoolMessage = PoolJob | PoolClose
 
+/** One fuzz pass: its in-memory report, and what its stored capsules said. */
+export interface FuzzShardReport {
+  readonly fuzz: FuzzReport
+  readonly persisted: PersistedReport
+}
+
 /** Each job kind's reply value. */
 export interface PoolReplies {
   readonly tierb: TierBReport
-  readonly fuzz: FuzzReport
+  readonly fuzz: FuzzShardReport
+  readonly persisted: PersistedReport
+  readonly noise: NoiseLane
   readonly bmc: BmcSuiteReport
 }
 

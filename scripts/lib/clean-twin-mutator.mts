@@ -82,6 +82,13 @@ export interface FuzzVerdict {
   readonly rejectedBy: string | null
 }
 export type FuzzEvaluator = (subject: FuzzSubject) => FuzzVerdict
+/** Which case of a fuzz pass a subject is: a fixture's baseline (`mutator: null`) or its mutant (`mutatorLabel`). */
+export interface FuzzCase {
+  readonly fixture: string
+  readonly mutator: string | null
+}
+/** An evaluator that is also told which case it judges (any `FuzzEvaluator` is one). */
+export type FuzzCaseEvaluator = (subject: FuzzSubject, at: FuzzCase) => FuzzVerdict
 
 export interface FuzzFixture {
   readonly fixture: string
@@ -330,7 +337,7 @@ export interface NoisePreserveMutator {
   readonly over: PreservedVerdicts
   readonly mutate: (subject: FuzzSubject) => MutationResult
 }
-/** Every `must_preserve` mutator (replayed by `runNoiseLane` in `tp-invariance-engine.mts`), in registry order. */
+/** Every `must_preserve` mutator (replayed by `runNoiseLane` in `clean-twin-noise-lane.mts`), in registry order. */
 export const NOISE_PRESERVE_MUTATORS: readonly NoisePreserveMutator[] = REGISTRY.entries.flatMap(
   ({ name, mutate, polarity }) =>
     polarity.kind === 'must_preserve'
@@ -375,11 +382,12 @@ function carriesInterimArm(subject: unknown): boolean {
   return walk(subject)
 }
 
-/** `evaluate(subject)`; a mutant the kernel reached no verdict on fails the run naming `where`, never counts as rejected. */
-function judged(evaluate: FuzzEvaluator, subject: FuzzSubject, where: string): FuzzVerdict {
+/** `evaluate(subject)`; a mutant the kernel reached no verdict on fails the run naming the case, never counts as rejected. */
+function judged(evaluate: FuzzCaseEvaluator, subject: FuzzSubject, at: FuzzCase): FuzzVerdict {
   try {
-    return evaluate(subject)
+    return evaluate(subject, at)
   } catch (err) {
+    const where = `${at.fixture} under ${at.mutator}`
     throw new Error(`${where}: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
   }
 }
@@ -387,7 +395,7 @@ function judged(evaluate: FuzzEvaluator, subject: FuzzSubject, where: string): F
 /** Run every mutator over every confirming fixture; a confirming mutant is an FP counterexample. */
 export function fuzzCleanTwins(
   fixtures: readonly FuzzFixture[],
-  evaluate: FuzzEvaluator,
+  evaluate: FuzzCaseEvaluator,
   mutators: readonly CleanTwinMutator[] = CLEAN_TWIN_MUTATORS,
 ): FuzzReport {
   const skippedBaselines: FuzzReport['skippedBaselines'][number][] = []
@@ -395,7 +403,7 @@ export function fuzzCleanTwins(
   const skipped: FuzzReport['skipped'][number][] = []
   const counterexamples: FuzzCounterexample[] = []
   for (const f of fixtures) {
-    const base = evaluate(f.subject)
+    const base = evaluate(f.subject, { fixture: f.fixture, mutator: null })
     if (!base.confirmed) {
       skippedBaselines.push({
         fixture: f.fixture,
@@ -411,7 +419,7 @@ export function fuzzCleanTwins(
         skipped.push({ ...at, reason: r.reason })
         continue
       }
-      const v = judged(evaluate, r.mutated, `${f.fixture} under ${mutatorLabel(m)}`)
+      const v = judged(evaluate, r.mutated, { fixture: f.fixture, mutator: mutatorLabel(m) })
       applied.push({ ...at, rejectedBy: v.rejectedBy })
       if (v.confirmed) counterexamples.push({ ...at, confirmed: true })
     }

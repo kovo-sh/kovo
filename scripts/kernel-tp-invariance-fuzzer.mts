@@ -36,30 +36,35 @@ import { fileURLToPath } from 'node:url'
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import { NOISE_PRESERVE_MUTATORS } from './lib/clean-twin-mutator.mts'
 import { observeCapsule } from './lib/clean-twin-obligation.mts'
-import { cassetteAlias, cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
 import {
-  diffBaseline,
-  discoverFixtures,
-  GATE_SEED,
-  kernelEvaluate,
-  nextBaseline,
-  parseBaseline,
-  runFuzz,
-  runNoiseLane,
-  type CellResult,
-  type Evaluate,
-  type Fixture,
-  type IdentityMiss,
+  kisSeedsOf,
   type NoiseLane,
   type NoiseSeed,
+  runNoiseLane,
+} from './lib/clean-twin-noise-lane.mts'
+import { cassetteAlias, cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
+import {
+  type CellResult,
+  diffBaseline,
+  GATE_SEED,
+  type IdentityMiss,
+  nextBaseline,
+  parseBaseline,
   type TpInvarianceBaseline,
+} from './lib/tp-invariance-baseline.mts'
+import {
+  discoverFixtures,
+  kernelEvaluate,
+  runFuzz,
+  type Evaluate,
+  type Fixture,
 } from './lib/tp-invariance-engine.mts'
 import {
   buildReport,
   renderDeathMap,
   type TpInvarianceReport,
 } from './lib/tp-invariance-report.mts'
-import { kisSeedsOf, loadCorpus } from './lib/tp-invariance-replay.mts'
+import { loadCorpus } from './lib/tp-invariance-replay.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_BASELINE = resolve(ROOT, 'scripts/tp-invariance-baseline.json')

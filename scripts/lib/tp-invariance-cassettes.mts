@@ -22,7 +22,9 @@ import {
   type ProofGtCassetteV1,
 } from './proof-gt-cassette.mts'
 import { legacyV1FamilyOf } from './proof-gt-legacy-v1-upcast.mts'
-import type { Evaluate, Fixture, IdentityMiss, NoiseSeed } from './tp-invariance-engine.mts'
+import type { NoiseSeed } from './clean-twin-noise-lane.mts'
+import type { IdentityMiss } from './tp-invariance-baseline.mts'
+import type { Evaluate, Fixture } from './tp-invariance-engine.mts'
 import type {
   CorpusCase,
   CorpusExchange,

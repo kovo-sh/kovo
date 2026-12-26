@@ -28,6 +28,7 @@ import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
+  type CorpusPin,
   type CorpusSeeds,
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
@@ -45,7 +46,20 @@ import {
   type FuzzVerdict,
   mutatorCategoryOf,
 } from './clean-twin-mutator.mts'
-import { type CleanTwinPool, PoolJobThrew, shardRanges } from './clean-twin-worker-pool.mts'
+import { mergeNoiseLanes, type NoiseLane } from './clean-twin-noise-lane.mts'
+import {
+  drawsPersisted,
+  KNOWN_PERSISTED_DRIFT,
+  mergePersistedReports,
+  type PersistedPlan,
+  type PersistedReport,
+} from './clean-twin-persisted-lane.mts'
+import {
+  type CleanTwinPool,
+  type FuzzShardReport,
+  PoolJobThrew,
+  shardRanges,
+} from './clean-twin-worker-pool.mts'
 
 const kernel = createKernel()
 
@@ -127,30 +141,34 @@ function subjectBytes(subject: FuzzSubject): string {
 /**
  * `fuzzCleanTwins(fixtures, evaluateFuzzSubject)` on `pool`, one job per contiguous shard of the DISTINCT subjects: the
  * mutators and the kernel are pure functions of the subject alone, so a byte-identical subject (several corpus files
- * record one pin) has one result, repeated in the report under every fixture that carries it.
+ * record one pin) has one result, repeated in the report under every fixture that carries it. The stored capsules
+ * `persisted` draws are keyed by, and reported under, the first of those fixtures.
  */
 export async function runFuzzShards(
   pool: CleanTwinPool,
   fixtures: readonly FuzzFixture[],
-): Promise<FuzzReport> {
+  persisted: PersistedPlan,
+): Promise<FuzzShardReport> {
   const labels = new Map<string, string>()
   const distinct: FuzzFixture[] = []
-  const labelOf = fixtures.map(({ subject }) => {
+  const taken = new Set<string>()
+  const labelOf = fixtures.map(({ fixture, subject }) => {
     const bytes = subjectBytes(subject)
     const known = labels.get(bytes)
     if (known !== undefined) return known
-    const label = String(distinct.length)
+    // The fixture's own name keys the persisted draw, so it must not move when a corpus case is added.
+    const label = taken.has(fixture) ? `${fixture}@${distinct.length}` : fixture
+    taken.add(label)
     labels.set(bytes, label)
     distinct.push({ fixture: label, subject })
     return label
   })
-  const judged = mergeFuzzReports(
-    await Promise.all(
-      shardRanges(distinct.length, pool.size).map(r =>
-        pool.submit({ kind: 'fuzz', fixtures: distinct.slice(r.from, r.to) }),
-      ),
+  const shards = await Promise.all(
+    shardRanges(distinct.length, pool.size).map(r =>
+      pool.submit({ kind: 'fuzz', fixtures: distinct.slice(r.from, r.to), persisted }),
     ),
   )
+  const judged = mergeFuzzReports(shards.map(s => s.fuzz))
   const perFixture = <T extends { readonly fixture: string }>(rows: readonly T[]): T[] => {
     const byLabel = Map.groupBy(rows, r => r.fixture)
     return fixtures.flatMap(({ fixture }, i) =>
@@ -159,13 +177,52 @@ export async function runFuzzShards(
   }
   const applied = perFixture(judged.applied)
   return {
-    fixtures: fixtures.length,
-    skippedBaselines: perFixture(judged.skippedBaselines),
-    appliedCount: applied.length,
-    applied,
-    skipped: perFixture(judged.skipped),
-    counterexamples: perFixture(judged.counterexamples),
+    fuzz: {
+      fixtures: fixtures.length,
+      skippedBaselines: perFixture(judged.skippedBaselines),
+      appliedCount: applied.length,
+      applied,
+      skipped: perFixture(judged.skipped),
+      counterexamples: perFixture(judged.counterexamples),
+    },
+    persisted: mergePersistedReports(shards.map(s => s.persisted)),
   }
+}
+
+/** The recorded sealer pins `plan` draws, stored and replayed on `pool`. */
+export async function runPersistedPins(
+  pool: CleanTwinPool,
+  pins: readonly CorpusPin[],
+  plan: PersistedPlan,
+): Promise<PersistedReport> {
+  const drawn = pins.filter(p => drawsPersisted(plan, p.fixture))
+  return mergePersistedReports(
+    await Promise.all(
+      shardRanges(drawn.length, pool.size).map(r =>
+        pool.submit({ kind: 'persisted', pins: drawn.slice(r.from, r.to) }),
+      ),
+    ),
+  )
+}
+
+/**
+ * The benign-noise lane over `pins` on `pool`, one job per proof family (each family is its own draw). A pin already known
+ * to drift when stored has no joint verdict to preserve: the persisted lane reports it.
+ */
+export async function runNoiseShards(
+  pool: CleanTwinPool,
+  pins: readonly CorpusPin[],
+  opts: { readonly seed: number; readonly exhaustive: boolean },
+): Promise<NoiseLane> {
+  const families = Map.groupBy(
+    pins.filter(p => !KNOWN_PERSISTED_DRIFT.has(p.fixture)),
+    p => p.pin.request.family,
+  )
+  return mergeNoiseLanes(
+    await Promise.all(
+      [...families.values()].map(family => pool.submit({ kind: 'noise', pins: family, ...opts })),
+    ),
+  )
 }
 
 /** One seed set fuzzed apart from the all-mutator shards: its own mutators and evaluator. */

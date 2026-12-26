@@ -21,7 +21,7 @@ import {
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
   evaluateEither,
-  MODEL_EVALUATORS,
+  IN_MEMORY_EVALUATORS,
 } from '../../scripts/lib/clean-twin-corpus-seeds.mts'
 import {
   chainsOf,
@@ -112,7 +112,7 @@ export function defineCleanTwinFamilyShard(shardFileUrl: string): void {
     const chains = chainsOf(points, 1)
     const corpus = corpusCausalSeeds()
     assert.ok(corpus.length > 0, 'no corpus causal seeds')
-    const causal = monotonicitySweep(corpus, s => evaluateEither(s, MODEL_EVALUATORS), chains)
+    const causal = monotonicitySweep(corpus, s => evaluateEither(s, IN_MEMORY_EVALUATORS), chains)
     assert.deepEqual(causal.skippedBaselines, [])
     assert.deepEqual(causal.violations, [])
     assert.ok(causal.checked > 0, 'vacuous corpus sweep')
