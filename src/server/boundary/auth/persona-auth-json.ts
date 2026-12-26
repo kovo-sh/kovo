@@ -554,27 +554,26 @@ export async function jsonLoginStrategy(
       body: (await probeRes.text()).slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars),
     }
   }
-  const { session: minted, tokenSource, carrier } = await assembleJsonLoginSession(
-    res,
-    body,
-    {
-      loginUrl: loginTarget.url,
-      csrfCookies,
-      tokenJsonPath: config.tokenJsonPath,
-      tokenCarrier: config.tokenCarrier,
-      refreshToken,
-      submittedSecrets: [email, password],
-      probe,
-    },
-  )
+  const {
+    session: minted,
+    tokenSource,
+    carrier,
+  } = await assembleJsonLoginSession(res, body, {
+    loginUrl: loginTarget.url,
+    csrfCookies,
+    tokenJsonPath: config.tokenJsonPath,
+    tokenCarrier: config.tokenCarrier,
+    refreshToken,
+    submittedSecrets: [email, password],
+    probe,
+  })
   const session = deps.finishSession(persona.sessionPath, minted, persist)
   const { headerType, expiresAt } = session
   const holdsToken = tokenSource.kind !== 'cookie_only'
   // A cookie session has a refresh of its own only when the operator declared the cookie grant.
   const refreshable =
     persist &&
-    (holdsToken ||
-      (config.refreshGrantKind === 'cookie_only' && config.refreshUrl !== undefined))
+    (holdsToken || (config.refreshGrantKind === 'cookie_only' && config.refreshUrl !== undefined))
   const renewer = refreshable
     ? jsonSessionRefresh(
         {
@@ -598,10 +597,9 @@ export async function jsonLoginStrategy(
     ? refreshIntervalSecOf(
         'json',
         resolveRefreshCadence('json', {
-          credentials:
-            holdsToken
-              ? [session.value]
-              : (session.bundle?.cookies ?? []).map(({ value }) => value),
+          credentials: holdsToken
+            ? [session.value]
+            : (session.bundle?.cookies ?? []).map(({ value }) => value),
           configuredSec: config.refreshIntervalSec,
           nowMs: Date.now(),
         }),

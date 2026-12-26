@@ -11,10 +11,7 @@
  * tenant or role selector is a candidate like any other name; if one were ever proven, the kernel's never-credential
  * deny-set (`NON_CREDENTIAL_SHAPING_HEADERS`) still reads it as request shaping.
  */
-import {
-  credentialBareForms,
-  credentialRemainder,
-} from '../../core/http/auth-credentials.ts'
+import { credentialBareForms, credentialRemainder } from '../../core/http/auth-credentials.ts'
 import { isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'

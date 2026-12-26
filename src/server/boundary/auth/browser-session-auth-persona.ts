@@ -251,10 +251,7 @@ export function updateBrowserSessionPersonaFromAction(
     refreshUrl: data.refreshUrl,
     ...(effectiveIdpOrigins !== undefined
       ? {
-          idpOrigins: validateBrowserPersonaOrigins(
-            project.environment,
-            effectiveIdpOrigins ?? [],
-          ),
+          idpOrigins: validateBrowserPersonaOrigins(project.environment, effectiveIdpOrigins ?? []),
         }
       : {}),
     refreshIntervalSec: data.refreshIntervalSec,

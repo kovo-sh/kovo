@@ -299,11 +299,7 @@ export async function runAuthCaptureCli(argv: readonly string[]): Promise<AgentE
       return AGENT_EXIT_CODES.error
     }
     const bundle = await session.completeCapture()
-    const summary = summarizeCapture(
-      bundle,
-      session.captureMetadata(),
-      session.needsSecondSignIn(),
-    )
+    const summary = summarizeCapture(bundle, session.captureMetadata(), session.needsSecondSignIn())
     if (summary.needsSecondSignIn)
       console.error(
         '[kovo] auth-capture: the app sends request headers that one sign-in cannot tell from a fixed selector; they were ' +

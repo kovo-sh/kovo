@@ -54,7 +54,11 @@ import {
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { Store } from '../src/server/store.ts'
-import { egressVerdict, interactivePolicy, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
+import {
+  egressVerdict,
+  interactivePolicy,
+  refreshPolicy,
+} from './helpers/auth-origin-policy-helpers.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
 const APP = requireCanonicalOrigin('https://app.nk4.example')

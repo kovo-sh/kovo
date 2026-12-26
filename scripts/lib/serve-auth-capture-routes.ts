@@ -103,9 +103,7 @@ export async function handleAuthCaptureStartRequest(ctx: ServeRouteContext): Pro
     typeof body.ttlMs === 'number' && Number.isFinite(body.ttlMs) ? body.ttlMs : undefined
   const secondOf = typeof body.secondSignInOf === 'string' ? body.secondSignInOf.trim() : ''
   try {
-    const firstSignIn = secondOf
-      ? captureManager.escrow.firstSignInOf(secondOf, projectId)
-      : null
+    const firstSignIn = secondOf ? captureManager.escrow.firstSignInOf(secondOf, projectId) : null
     const capture = await captureManager.startCapture({
       projectId,
       targetOrigin: parsedTarget.data,

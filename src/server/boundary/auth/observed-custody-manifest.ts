@@ -427,9 +427,10 @@ export function admittedRefreshTuples(
   manifest: ObservedCustodyManifest | undefined,
   declaredRefreshUrl: string | undefined,
 ): AdmittedRefreshTuple[] {
-  const observed = (manifest?.refreshTuples ?? []).map(
-    (tuple): AdmittedRefreshTuple => ({ ...tuple, source: { kind: 'observed_minter' } }),
-  )
+  const observed = (manifest?.refreshTuples ?? []).map((tuple): AdmittedRefreshTuple => ({
+    ...tuple,
+    source: { kind: 'observed_minter' },
+  }))
   const url = declaredRefreshUrl === undefined ? null : URL.parse(declaredRefreshUrl)
   const origin = url === null ? null : normalizeScopeOrigin(url.origin)
   if (url === null || origin === null) return observed

@@ -627,7 +627,9 @@ async function runInteractiveLoginCapture(
           origins: meta,
           cookies: personaCookieRecords(storageState.cookies),
           plaintext: allowLocalLab ? 'local_lab' : 'https_only',
-          pass: options.firstSignIn ? { kind: 'second', first: options.firstSignIn } : { kind: 'first' },
+          pass: options.firstSignIn
+            ? { kind: 'second', first: options.firstSignIn }
+            : { kind: 'first' },
         })
         secondSignIn = issued.needsSecondSignIn
         if (issued.notice !== null) emit({ type: 'error', message: issued.notice })

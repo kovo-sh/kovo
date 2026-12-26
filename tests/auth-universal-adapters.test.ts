@@ -292,7 +292,10 @@ test('browser_session: French login page logs in structurally; cookie provenance
   const manifest = captureCustodyManifest({ exchanges })
   const before = manager.custodyTelemetry()
   assert.equal(
-    isRefreshRequestAllowed(admittedRefreshTuples(manifest, undefined), { method: 'POST', url: new URL(`${origin}/connexion`) }),
+    isRefreshRequestAllowed(admittedRefreshTuples(manifest, undefined), {
+      method: 'POST',
+      url: new URL(`${origin}/connexion`),
+    }),
     true,
   )
   assert.equal(

@@ -23,6 +23,7 @@ export interface PersonaCaptureFormBindings {
   setSelectedStartOrigin: Dispatch<SetStateAction<string>>
   setVerifyPath: Dispatch<SetStateAction<string>>
   setIdpOriginsText: Dispatch<SetStateAction<string>>
+  capturedToken: string
   setCapturedToken: Dispatch<SetStateAction<string>>
   setImportedStorageStateJson: Dispatch<SetStateAction<string>>
   setImportJsonText: Dispatch<SetStateAction<string>>
@@ -43,6 +44,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
     setSelectedStartOrigin,
     setVerifyPath,
     setIdpOriginsText,
+    capturedToken,
     setCapturedToken,
     setImportedStorageStateJson,
     setImportJsonText,
@@ -171,6 +173,9 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
       setAdvancedOpen(true)
       return
     }
+    // Pairs once, and only while the first capture is still the one staged in this form.
+    const secondSignInOf = capturedToken === secondSignInOfRef.current ? capturedToken : ''
+    secondSignInOfRef.current = ''
     const mergedAllowlist = [...new Set([targetOrigin, ...allowlist, ...defaultProjectOrigins])]
     setCaptureBusy(true)
     setCaptureError('')
@@ -186,7 +191,7 @@ export function usePersonaCaptureBrowser(form: PersonaCaptureFormBindings) {
           projectId: project.id,
           targetOrigin,
           allowedOrigins: mergedAllowlist,
-          ...(secondSignInOfRef.current ? { secondSignInOf: secondSignInOfRef.current } : {}),
+          ...(secondSignInOf ? { secondSignInOf } : {}),
         }),
       })
       const payload = (await res.json().catch(() => ({}))) as {

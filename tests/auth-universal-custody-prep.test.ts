@@ -457,7 +457,11 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
     false,
   )
   assert.equal(
-    isRefreshRequestAllowed(admittedRefreshTuples(manifest, undefined), { method: 'PUT', url: new URL(`${IDP}/oauth/rotate`) }, sink),
+    isRefreshRequestAllowed(
+      admittedRefreshTuples(manifest, undefined),
+      { method: 'PUT', url: new URL(`${IDP}/oauth/rotate`) },
+      sink,
+    ),
     false,
   )
   assert.equal(
