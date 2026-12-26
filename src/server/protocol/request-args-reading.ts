@@ -46,10 +46,12 @@ function outgrowsDouble(numeral: string): boolean {
 }
 
 /** One string or number token of a valid JSON text; nothing else in it holds a quote or a digit. */
+// @syntactic-regex: rfc RFC 8259 6-7 — string and number tokens of an already validated JSON text
 const JSON_SCALAR_TOKEN_RE = /"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g
 
 /** `text` is one valid JSON document. A string that embeds a document (WS frame, GraphQL variables) is respelled too. */
 function respellJson(text: string, isGraphql: boolean): string {
+  // @syntactic-regex: rfc RFC 8259 6-7 — the token grammar above
   return text.replace(JSON_SCALAR_TOKEN_RE, token => {
     if (!token.startsWith('"')) return outgrowsDouble(token) ? `"${token}"` : token
     if (!token.includes('{') && !token.includes('[')) return token
@@ -78,7 +80,10 @@ function respell(text: string, isGraphql: boolean): string {
 }
 
 /** The same request, its numerals respelled. A REST query value is already text, so its query stays as sent. */
-function respelledRequest(req: ProtocolRequestInput, decoded: DecodedRequest): ProtocolRequestInput {
+function respelledRequest(
+  req: ProtocolRequestInput,
+  decoded: DecodedRequest,
+): ProtocolRequestInput {
   const isGraphql = decoded.transport === 'graphql'
   const body = typeof req.body === 'string' ? respell(req.body, isGraphql) : req.body
   if (decoded.transport === 'rest') return { ...req, body }

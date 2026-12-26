@@ -151,7 +151,11 @@ describe('readRequestArgs', () => {
     assert.equal(rest({ id: 7 }).kind, 'complete')
     assert.equal(rest(`{"id":${MINE}`).kind, 'undecodable')
     const packet = (id: string) =>
-      read({ method: 'POST', path: '/socket.io/?EIO=4&transport=polling&sid=s', body: `42["open",{"id":${id}}]` })
+      read({
+        method: 'POST',
+        path: '/socket.io/?EIO=4&transport=polling&sid=s',
+        body: `42["open",{"id":${id}}]`,
+      })
     assert.equal(packet('7').kind, 'complete')
     assert.equal(packet(MINE).kind, 'undecodable')
   })

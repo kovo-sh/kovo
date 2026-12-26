@@ -37,6 +37,9 @@ const withExactMembers = (
 function withExact(value: unknown, pointer: string, exact: ReadonlyMap<string, string>): unknown {
   const text = exact.get(pointer)
   if (text !== undefined) return { [NUMERAL_SLOT]: text }
-  if (Array.isArray(value)) return value.map((v, i) => withExact(v, childPointer(pointer, i), exact))
-  return value === null || typeof value !== 'object' ? value : withExactMembers(value, pointer, exact)
+  if (Array.isArray(value))
+    return value.map((v, i) => withExact(v, childPointer(pointer, i), exact))
+  return value === null || typeof value !== 'object'
+    ? value
+    : withExactMembers(value, pointer, exact)
 }
