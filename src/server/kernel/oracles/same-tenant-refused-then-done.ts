@@ -75,8 +75,9 @@
  *  b. one tenant peer read `d`'s own origin + path twice before `d` and saw the target's canary both times (`firstPreRead`,
  *     `secondPreRead`), and its identical read after the refused replay (`readbackId`) is a `404` / `410` without it;
  *  c. the same reader then still reads the sibling, at a path differing from the target's in exactly one segment. That
- *     identical read by that reader was served at least as often as anyone asked for the target, so an object that expires
- *     after N views, in total or per reader, would have lost the sibling as well;
+ *     identical read by that reader showed the sibling at least as often as anyone asked for the target (at its address, or
+ *     at any other that served it apart from the sibling), so an object that expires after N views, in total or per
+ *     reader, would have lost the sibling as well;
  *  d. nothing else can have removed the target: between `secondPreRead` and `readbackId` no uncited exchange by anyone
  *     exists (a pending earlier send counts), and since the target's creation nobody sent any other state-changing
  *     request (one could have scheduled the removal);
@@ -1021,10 +1022,21 @@ function removalReadbackError(
   const siblingShown = objectShown(v, siblingAfter, e.siblingCanary, sent)
   if (siblingShown) return siblingShown
   // Asymmetric on purpose: anyone's read may have used up the target, only this reader's identical ones clear the sibling.
+  // Another spelling of the target's address opens it too: a read showing the target alone, or an unreadable one since its
+  // creation, counts. A listing shows both objects and favours neither.
+  const opensTarget = (x: Fx): boolean => {
+    const text = v.responseText(x)
+    if (text === null) return !v.before(x, target)
+    return text.includes(e.canary) && !text.includes(e.siblingCanary)
+  }
   const asksTarget = (x: Fx): boolean =>
-    x.isReadOperation && originGap(second, x) === null && pathOf(x) === pathOf(second)
+    x.isReadOperation &&
+    ((originGap(second, x) === null && pathOf(x) === pathOf(second)) || opensTarget(x))
+  // A placeholder served at the sibling's address (before its creation, say) never opened the sibling.
   const servesSibling = (x: Fx): boolean =>
-    isSubstantiveSuccess(x) && identicalRequest(v, siblingAfter, x)
+    isSubstantiveSuccess(x) &&
+    identicalRequest(v, siblingAfter, x) &&
+    objectShown(v, x, e.siblingCanary, sent) === null
   const targetViews = g.exchanges.filter(x => asksTarget(x) && !v.before(after, x)).length
   const siblingViews = g.exchanges.filter(
     x => servesSibling(x) && !v.before(siblingAfter, x),
