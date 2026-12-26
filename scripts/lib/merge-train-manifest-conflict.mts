@@ -12,7 +12,7 @@
  * `base` (reviewed history is never rebased). Then every conflicted file's own freshness check AND the trusted
  * `check-kernel-review.ts --root <wt> --base <base>` must exit 0. Any path outside the registry, tool exit, merge
  * conflict, spawn error or timeout fails closed (a `plans/*.md` ledger resolves when every hunk is append-only on both
- * sides: merge-train-plans-append.mts; a retired generated file takes its deletion: merge-train-retired-paths.mts): the
+ * sides: merge-train-plans-append.mts; a retired generated file takes main's side: merge-train-retired-paths.mts): the
  * worktree is reset to `base` and the caller keeps its conflict
  * status (CONFLICT_DEFERRED / TRAIN_CONFLICT / CONFLICT). The failure is typed (merge-infra-verdict `FaultOutcome`):
  * a tool that ran and exited non-zero or a refused merge is a `violation`; an unplaced offload, spawn error,
@@ -198,7 +198,7 @@ export function trackedRegenRows<R extends { readonly path: string }>(
 }
 
 /**
- * Non-empty and every path is a registry row, a retired generated file (its deletion wins) or a `plans/*.md` ledger (its
+ * Non-empty and every path is a registry row, a retired generated file (main's side wins) or a `plans/*.md` ledger (its
  * hunks must be append-only to resolve).
  */
 export function isGeneratedJsonOnlyConflict(paths: readonly string[]): boolean {

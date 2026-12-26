@@ -1,7 +1,7 @@
 /**
- * Transition for a generated file deleted from the tree (`RETIRED_GENERATED_PATHS`, merge-train-regen-registry.mts): a
- * branch forked before the deletion that still edits `scripts/bl-heuristic-baseline.json` hits a modify/delete conflict,
- * which every merge path settles by taking the deletion. Real git repos; the resolver runs as its real CLI
+ * A generated file nothing reads any more (`RETIRED_GENERATED_PATHS`, merge-train-regen-registry.mts): an open branch
+ * that still edits `scripts/bl-heuristic-baseline.json` never conflicts on it. Every merge path takes main's side: its
+ * copy while main still has the file, the deletion once it does not. Real git repos; the resolver runs as its real CLI
  * (merge-train-manifest-conflict.mts) with only the review command stubbed, the train's compose step in a child process.
  */
 import assert from 'node:assert/strict'
@@ -102,7 +102,7 @@ test("the train's worktree-less compose step resolves the same conflict", t => {
   assert.equal(f.git('ls-tree', '-r', '--name-only', step.sha), 'src/a.ts\nsrc/b.ts')
 })
 
-test('the deletion wins from the branch side too (main still edits the file)', t => {
+test("main's copy wins over a branch's deletion (main still has the file)", t => {
   const f = fixture(t, { keep: true })
   f.git('checkout', '-q', 'agents/old')
   f.git('rm', '-q', RETIRED)
@@ -110,18 +110,25 @@ test('the deletion wins from the branch side too (main still edits the file)', t
   f.git('checkout', '-q', 'main')
   const r = f.resolveCli()
   assert.equal(r.status, 0, r.stderr)
-  assert.equal(f.git('ls-tree', '-r', '--name-only', 'HEAD'), 'src/a.ts\nsrc/b.ts')
+  assert.equal(f.git('show', `HEAD:${RETIRED}`), '{"total":3}')
 })
 
-test('fails closed: both sides still holding the file, or any real conflict beside it, stays a conflict', t => {
-  for (const [o, why] of [
-    [{ keep: true }, /retired, but neither side deleted it/],
-    [{ clash: true }, /conflicts beyond the generated-JSON registry: .*src\/a\.ts/],
-  ] as const) {
-    const f = fixture(t, o)
+test("both sides edited the file: main's copy lands, with the branch's other changes", t => {
+  const f = fixture(t, { keep: true })
+  const r = f.resolveCli()
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stderr, /RETIRED_PATH_KEPT path=scripts\/bl-heuristic-baseline\.json/)
+  assert.equal(f.git('show', `HEAD:${RETIRED}`), '{"total":3}')
+  assert.equal(f.git('show', 'HEAD:src/a.ts'), 'a2')
+  assert.equal(f.git('status', '--porcelain'), '')
+})
+
+test('fails closed: a real conflict beside the file stays a conflict', t => {
+  for (const keep of [false, true]) {
+    const f = fixture(t, { keep, clash: true })
     const r = f.resolveCli()
     assert.equal(r.status, 1, r.stderr)
-    assert.match(r.stderr, why)
+    assert.match(r.stderr, /conflicts beyond the generated-JSON registry: .*src\/a\.ts/)
     assert.equal(f.git('rev-parse', 'HEAD'), f.base)
     assert.equal(f.git('status', '--porcelain'), '')
   }

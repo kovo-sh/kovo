@@ -305,7 +305,7 @@ export function withAutofixRegenerated<T extends { ok: boolean; outOfLease: stri
  * or ENQUEUE_AUTOFIX pass may refresh as a side effect; the merge train reconciles concurrent writers and its merged-
  * tree gate re-checks them. Out of lease they are auto-admitted (`withBookkeepingBaselines`; OPTIMISTIC-GIT-CONCURRENCY:
  * a sibling lease is a soft hint, never a claim). Never a source / kernel / agent doc path. A retired
- * generated file is admitted too: a branch forked before its deletion may carry an edit, and the train takes the deletion.
+ * generated file is admitted too: an open branch may still carry an edit, and a conflict on it takes main's side.
  */
 export const BOOKKEEPING_BASELINE_FILES: readonly string[] = Object.freeze([
   TIMINGS_SEED_REL,

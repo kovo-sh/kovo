@@ -286,10 +286,11 @@ export const GENERATED_JSON_REGISTRY: readonly RegistryRow[] = Object.freeze([
 ])
 
 /**
- * Generated files deleted from the tree that branches forked before the deletion may still edit. Nothing reads one any
- * more, so a modify/delete conflict on it takes the deletion (merge-train-retired-paths.mts); drop an entry once no
- * open branch predates its deletion.
- *   - `scripts/bl-heuristic-baseline.json`: check-bl-heuristic-ratchet.mts scans its base tree instead.
+ * Generated files that nothing reads or writes any more, but that open branches may still edit. A conflict on one takes
+ * main's side (merge-train-retired-paths.mts): its copy while main still has the file, else the deletion. Drop an entry
+ * once the file is deleted and no open branch predates its deletion.
+ *   - `scripts/bl-heuristic-baseline.json`: check-bl-heuristic-ratchet.mts scans its base tree instead. The file is
+ *     deleted in a later change: a train that still owns its row blames any branch that deletes it.
  */
 export const RETIRED_GENERATED_PATHS: ReadonlySet<string> = new Set([
   'scripts/bl-heuristic-baseline.json',

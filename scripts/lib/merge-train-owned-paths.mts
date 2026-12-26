@@ -14,8 +14,8 @@
  * per-key merge that never conflicts (merge-train-conflict-stages.mts `resolveTimingsSeed`), though the train never
  * re-syncs it per batch (`baseReset: 'none'`).
  *
- * `RETIRED_GENERATED_PATHS` are train-owned for conflicts too: the train takes the deletion
- * (merge-train-retired-paths.mts), and so does a target sync that takes main's side.
+ * `RETIRED_GENERATED_PATHS` are train-owned for conflicts too: the train takes main's side, its copy or its
+ * deletion (merge-train-retired-paths.mts), and so does a target sync.
  */
 import { GENERATED_JSON_REGISTRY, RETIRED_GENERATED_PATHS } from './merge-train-regen-registry.mts'
 

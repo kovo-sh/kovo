@@ -145,7 +145,7 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     file: NO_SCRIPT_BLOAT,
     kind: 'array_literal_elements',
     anchor: 'BASELINE_JSONS',
-    ceiling: 24,
+    ceiling: 25,
     remediation:
       'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
   },
