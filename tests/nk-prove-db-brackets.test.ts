@@ -932,7 +932,7 @@ const companionOf = (user: number): string => `
     INSERT INTO notes (id, owner_id, title) VALUES (OLD.id + 1, 104, 'filler'); END;`
 
 describe('pmr-e7430329cfd9: the kernel judges a delete probe on the read that saw it', () => {
-  it('a hard delete beside a fresh same-key companion of the owner confirms', async t => {
+  it('TP twin: a hard delete beside a fresh same-key companion of the owner confirms', async t => {
     const script = silentCreate(DELETE)
     const r = await prove(t, {
       ...{ mode: 'delete', twin: 'vulnerable', script },
@@ -970,7 +970,7 @@ describe('pmr-e7430329cfd9: the kernel judges a delete probe on the read that sa
       for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), code, dump(r))
     })
 
-  it('a hard delete cascading to a child of the created row confirms', async t => {
+  it('TP twin: a hard delete cascading to a child of the created row confirms', async t => {
     const script = silentCreate(DELETE)
     const r = await prove(t, {
       ...{ mode: 'delete', twin: 'vulnerable', script },

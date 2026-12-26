@@ -32,8 +32,8 @@
  *     CE-1a a shared board table with no owner FK and CE-1b a note filed under a folder the actor owns
  *     (`row_owner_unattested`), CE-2a an in-place update of a standing row (`target_not_fresh`) and CE-2b a concurrent
  *     second insert (`concurrent_row`), CE-3 a memo the app files under another owner (`row_owner_unattested`), CE-4
- *     another user's audit row sharing the note key (`target_ambiguous`; the owner's own companion binds), CE-5 a share to the actor between the create and the probe
- *     (`grant_frontier_moved`), CE-6 an app that denies the write (`mutation_canary_not_in_bound_object`: the row is
+ *     another user's audit row sharing the note key (`target_ambiguous`; the owner's own companion binds), CE-5 a share
+ *     to the actor between the create and the probe (`grant_frontier_moved`), CE-6 an app that denies the write (`mutation_canary_not_in_bound_object`: the row is
  *     bound, the unchanged `sPostProbe` credits no mutation).
  * Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
  */
