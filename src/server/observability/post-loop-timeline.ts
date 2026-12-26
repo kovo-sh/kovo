@@ -122,13 +122,14 @@ export type PostLoopStepDetail = z.infer<typeof detailSchema>
 type PostLoopAtomicKind = PostLoopStepDetail['kind']
 
 const CHOOSE_LEADS = { key: 'choose_leads', name: 'Choose the leads to review' } as const
-const ATOMIC_NAMES: Readonly<Record<PostLoopAtomicKind, string>> = {
-  coverage_recorded: 'record what the run covered',
-  attempts_checked: 'check every rejected proof attempt',
-  leads_saved: 'save the leads',
-  board_leads_collected: 'collect the leads agents posted',
-}
-const ATOMIC_KINDS = Object.keys(ATOMIC_NAMES) as [PostLoopAtomicKind, ...PostLoopAtomicKind[]]
+/** In the order the close runs them. */
+const ATOMIC_STEPS = {
+  coverage_recorded: { name: 'record what the run covered' },
+  attempts_checked: { name: 'check every rejected proof attempt' },
+  leads_saved: { name: 'save the leads' },
+  board_leads_collected: { name: 'collect the leads agents posted' },
+} as const satisfies Record<PostLoopAtomicKind, { readonly name: string }>
+const ATOMIC_KINDS = Object.keys(ATOMIC_STEPS) as [PostLoopAtomicKind, ...PostLoopAtomicKind[]]
 
 const outcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('succeeded'), detail: detailSchema }),
@@ -363,7 +364,12 @@ export class PostLoopStepAttempt implements LeadSettlementTimeline {
           ...{ v: 1, stepId: randomUUID(), attemptId, kind },
           ...{ startedAt, durationMs, outcome, lostWrites },
         }
-        this.sink.event(this.runId, STEP_EVENT, `${ATOMIC_NAMES[kind]}: ${outcome.kind}`, record)
+        this.sink.event(
+          this.runId,
+          STEP_EVENT,
+          `${ATOMIC_STEPS[kind].name}: ${outcome.kind}`,
+          record,
+        )
       } catch {
         this.lostWrites += 1 // reported by this close's next record; a trace write never fails the run
       }
@@ -477,7 +483,7 @@ function readRecords(events: readonly RunTimelineEvent[]) {
 function rowOf(record: StepRecord, clean: Clean): PostLoopAtomicRow {
   const { stepId, attemptId, kind, startedAt, durationMs, outcome } = record
   return {
-    ...{ stepId, attemptId, kind, name: ATOMIC_NAMES[kind], startedAt },
+    ...{ stepId, attemptId, kind, name: ATOMIC_STEPS[kind].name, startedAt },
     state:
       outcome.kind === 'succeeded'
         ? { kind: 'succeeded', durationMs }
