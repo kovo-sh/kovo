@@ -660,7 +660,9 @@ export function judgeCrossSiteSso3B(
           const controls: Array<SsoLoginCsrfInput['invalidCallbackControl']> = []
           for (const ctlPage of unauthPages) {
             if (ctlPage.session.browserContextId === ownerPage.session.browserContextId) continue
-            const ctlExchanges = witnessedExchangesOf(ctlPage.session.wireLog()).map(e => e.exchange)
+            const ctlExchanges = witnessedExchangesOf(ctlPage.session.wireLog()).map(
+              e => e.exchange,
+            )
             const ctlCb = ctlExchanges.find(ex => {
               if (!ex.sealed) return false
               const u = URL.parse(ex.url)

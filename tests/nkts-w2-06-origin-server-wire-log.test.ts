@@ -275,7 +275,7 @@ describe('openCrossSiteOriginPage: every popup is on the record', () => {
     const release = root.holdFrameTree()
     root.emit('Runtime.bindingCalled', {
       ...{ name: root.rawBinding(), executionContextId: 3 },
-      payload: JSON.stringify(['', [NONCE]]),
+      payload: JSON.stringify([0, [NONCE, 'binding:attested']]),
     })
     assert.deepEqual(await session.drain(AbortSignal.timeout(20)), {
       kind: 'deadline',

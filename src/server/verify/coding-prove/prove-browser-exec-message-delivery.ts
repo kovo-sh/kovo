@@ -155,8 +155,9 @@ function refusedBeforeSend({ exchange: ex, redirectFollowUp }: CrossSiteRecorded
 /**
  * Seal one page's facts (`null`: a request-lossy, over-ceiling or incomplete record: the ledger could miss a planting
  * request; a binding call still unjudged when `signal` aborted; or an unwitnessed popup or a `partial` message log: a
- * page or frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only a request that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own
- * origin), is left out: a lossy request to any origin the proxy does serve could carry the nonce.
+ * page or frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only a request
+ * that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own origin), is
+ * left out: a lossy request to any origin the proxy does serve could carry the nonce.
  */
 async function pageFactsOf(
   session: CrossSiteOriginPageSession,
