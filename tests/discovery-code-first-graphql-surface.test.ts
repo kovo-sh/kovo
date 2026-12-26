@@ -1,8 +1,8 @@
 /**
  * Code-first GraphQL on the advisory surface: code-first servers emit their schema as an SDL document, and the SDL
  * codec (`phase0/static-routes.ts`) is the one framework-agnostic path that projects its root operations. Each
- * operation row carries its kind, field name, and the field's declaring `file:line`; the transport row stays anchored at
- * the whole document. The declared-spec provider (`code-routes.ts`) never re-projects SDL operations (no dual path).
+ * operation row carries its kind, field name, and the field's declaring `file:line`, and no transport path: a schema names
+ * none. The declared-spec provider (`code-routes.ts`) never re-projects SDL operations (no dual path).
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -76,18 +76,17 @@ test('emitted code-first schema projects each operation with kind, field, and fi
   }))
   const file = 'acme/server/schema.gql'
   assert.deepEqual(anchors, [
-    { method: 'POST', pathTemplate: '/graphql', file, startLine: 1, endLine: 24 },
     {
       method: 'POST',
-      pathTemplate: '/graphql#gql:query:workspaceNote',
+      pathTemplate: '#gql:query:workspaceNote',
       file,
       startLine: 14,
       endLine: 14,
     },
-    { method: 'POST', pathTemplate: '/graphql#gql:query:notes', file, startLine: 18, endLine: 18 },
+    { method: 'POST', pathTemplate: '#gql:query:notes', file, startLine: 18, endLine: 18 },
     {
       method: 'POST',
-      pathTemplate: '/graphql#gql:mutation:updateNote',
+      pathTemplate: '#gql:mutation:updateNote',
       file,
       startLine: 22,
       endLine: 22,
@@ -106,9 +105,8 @@ test('repeated SDL root fields keep the first declaration only', t => {
     r.codeLocation.startLine,
   ])
   assert.deepEqual(ops, [
-    ['/graphql', 1],
-    ['/graphql#gql:query:me', 2],
-    ['/graphql#gql:query:other', 6],
+    ['#gql:query:me', 2],
+    ['#gql:query:other', 6],
   ])
 })
 
@@ -120,8 +118,8 @@ test('Subscription root fields project as subscription operations past any docum
   const sdl = `type Query {\n${filler}\n  last: Int\n}\ntype Subscription {\n  onEvent(id: ID!): Event\n}\n`
   writeFileSync(join(dir, 'app-a', 'schema.graphql'), sdl, 'utf8')
   const paths = extractStaticSdlRoutes(dir).routes.map(r => r.pathTemplate)
-  assert.ok(paths.includes('/graphql#gql:query:last'))
-  assert.ok(paths.includes('/graphql#gql:subscription:onEvent'))
+  assert.ok(paths.includes('#gql:query:last'))
+  assert.ok(paths.includes('#gql:subscription:onEvent'))
 })
 
 test('declared-spec provider does not re-project SDL operations (single SDL path)', t => {
@@ -197,7 +195,7 @@ test('SDL in a directory the digest withholds yields its operations; its path st
   const dir = join(root, 'services', 'credentials')
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'schema.graphql'), 'type Mutation { rotateKey(id: ID!): Boolean }\n')
-  // Clean twin: a withheld document without a root operation adds no row, not even the transport one.
+  // Clean twin: a withheld document without a root operation adds no row.
   writeFileSync(join(dir, 'a.graphql'), 'type Key { id: ID! }\ntoken: CANARY\n')
   const { digest } = buildSurfaceTopology(root, null)
   assert.equal(digest.repoFiles, '')
@@ -205,7 +203,6 @@ test('SDL in a directory the digest withholds yields its operations; its path st
   const rows = extractStaticSdlRoutes(root).routes.map(r => [r.pathTemplate, r.codeLocation.file])
   const file = 'services/credentials/schema.graphql'
   assert.deepEqual(rows, [
-    ['/graphql', file],
-    ['/graphql#gql:mutation:rotateKey', file],
+    ['#gql:mutation:rotateKey', file],
   ])
 })
