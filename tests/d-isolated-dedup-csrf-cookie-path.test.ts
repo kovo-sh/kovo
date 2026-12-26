@@ -24,12 +24,13 @@ import {
 } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import { parseCookieHeaderPairs } from '../src/server/boundary/transport/broker-jar-cookies.ts'
 import {
-  type IsolatedPersonaSession,
   IsolatedSessionCache,
   isolatedSessionToPersonaHeaders,
   mintedSessionToIsolatedResult,
 } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import type { IsolatedMintResult } from '../src/server/boundary/auth/isolated-mint-target.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -136,7 +137,7 @@ const cookieSession = (value: string): MintedPersonaSession => ({
 function harness(
   t: TestContext,
   session: MintedPersonaSession,
-  mintIsolatedSession: (at: string) => Promise<IsolatedPersonaSession | null>,
+  mintIsolatedSession: (at: string) => Promise<IsolatedMintResult>,
 ) {
   const runId = `w2a-d-${randomUUID()}`
   const persona: ResolvedPersona = {
@@ -181,9 +182,10 @@ function harness(
   return { send }
 }
 
-const isolatedLogin = async (at: string): Promise<IsolatedPersonaSession> => ({
-  headers: { Cookie: `sid=${await login(at)}` },
-})
+const isolatedLogin = async (at: string): Promise<IsolatedMintResult> =>
+  mintedLogin({
+    headers: { Cookie: `sid=${await login(at)}` },
+  })
 const wire = (path: string): Seen[] => seen.filter(s => s.path === path)
 const sids = (path: string) => wire(path).map(s => cookieOf(s.cookie, 'sid'))
 const until = async (done: () => boolean): Promise<void> => {
@@ -236,7 +238,7 @@ test('A8-06: each origin keeps its own isolated login; an expiry on one never ev
 test('A8-06: login times are strictly ordered, and a login ended by a sibling exchange is never reused', async () => {
   const cache = new IsolatedSessionCache()
   let n = 0
-  const mint = async () => ({ headers: { Cookie: `sid=${(n += 1)}-abcdefgh` } })
+  const mint = async () => mintedLogin({ headers: { Cookie: `sid=${(n += 1)}-abcdefgh` } })
   const key = { runId: 'r', sessionKey: 'k', personaHandle: HANDLE, origin }
   const at = async (served: { mintedAt: number; deadSince: number | null } | null) => {
     const out = served ? await cache.remint(key, served, mint) : await cache.getOrMint(key, mint)
@@ -316,9 +318,11 @@ const pathSession = (): MintedPersonaSession => {
 
 for (const plane of ['shared', 'isolated'] as const) {
   test(`A8-08: the ${plane} vault sends the longest path reaching the request, each name once`, async t => {
-    const h = harness(t, plane === 'shared' ? pathSession() : cookieSession('sid=x'), async at =>
-      mintedSessionToIsolatedResult(pathSession(), [at], at),
-    )
+    const h = harness(t, plane === 'shared' ? pathSession() : cookieSession('sid=x'), async at => {
+      const session = mintedSessionToIsolatedResult(pathSession(), [at], at)
+      assert.ok(session)
+      return mintedLogin(session)
+    })
     const scope = plane === 'shared' ? {} : { session: 'round-c' }
     await h.send('/app/orders', scope)
     await h.send('/other', scope)

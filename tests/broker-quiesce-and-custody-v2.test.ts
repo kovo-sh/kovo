@@ -24,6 +24,7 @@ import {
 } from './fixtures/micro-exercises/ex24-cookie-rotation-single-session-twin.ts'
 import { launchExercise } from './fixtures/micro-exercises/types.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.quiesce-custody.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -274,7 +275,7 @@ test('ex24 single-session: first isolated mint detects eviction and adopts the c
     mintIsolatedSession: async () => {
       const session = await signIn(app, 'org_a_member')
       minted.push(session.cookie)
-      return { headers: { Cookie: session.cookie } }
+      return mintedLogin({ headers: { Cookie: session.cookie } })
     },
   })
   t.after(() => broker.closeTransport())

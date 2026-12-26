@@ -26,6 +26,7 @@ import {
   personaBrokerLab,
 } from './helpers/persona-broker-lab.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const RUN = 'run-wire-keeper-refresh'
 const CLEARS_SID = { 'set-cookie': 'sid=; Max-Age=0; Path=/', location: '/login' }
@@ -77,7 +78,10 @@ async function signedOutRefreshes(
           ? { status: 302, headers: { 'content-type': 'text/html', ...headers }, body: '' }
           : { status: 200 },
     reauth: async () => (counts.reauth++, REFRESH_FAILED),
-    mintIsolatedSession: async () => (counts.mints++, { headers: { Cookie: 'sid=iso1' } }),
+    mintIsolatedSession: async () => (
+      counts.mints++,
+      mintedLogin({ headers: { Cookie: 'sid=iso1' } })
+    ),
   })
   await lab.send('alice', 'GET', path, {
     followRedirects: false,

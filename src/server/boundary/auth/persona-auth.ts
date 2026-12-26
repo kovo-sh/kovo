@@ -40,8 +40,9 @@ import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { canonicalPersonaLoginAdapter, isLocalLabEnvEnabled } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
-import { mintedSessionToIsolatedResult, resolveIsolatedPersonaTarget } from '../../broker-session-isolation.ts'
-import type { IsolatedPersonaSession, LoginUniverse } from '../../broker-session-isolation.ts'
+import { mintedSessionToIsolatedResult } from '../../broker-session-isolation.ts'
+import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import { type IsolatedMintResult, resolveIsolatedLogin } from './isolated-mint-target.ts'
 import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
@@ -430,9 +431,9 @@ export class PersonaAuthManager {
   }
 
   /**
-   * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`; returns `null` for non-login
-   * static personas (unisolatable) and THROWS when a login persona's login aborts or yields no session. A `fork`
-   * universe signs in to that lab fork only (`loginHostIn`): not one byte of the login reaches the live target.
+   * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`: `unisolatable` for a static
+   * credential, `fault` when the store or config names no login to run. THROWS when the login itself aborts or yields no
+   * session. A `fork` universe signs in to that lab fork only (`loginHostIn`): not one byte reaches the live target.
    */
   async mintIsolatedPersonaSession(
     personaHandle: string,
@@ -445,27 +446,19 @@ export class PersonaAuthManager {
       signal?: AbortSignal
       universe: LoginUniverse
     },
-  ): Promise<IsolatedPersonaSession | null> {
+  ): Promise<IsolatedMintResult> {
     const runKey = normalizePoolRunId(runId)
     const entry = runKey ? this.runControllers.get(runKey) : undefined
-    const target = resolveIsolatedPersonaTarget(
-      personaHandle,
-      runKey,
-      entry?.personas?.get(personaHandle),
-      options,
-    )
-    if (!target) return null
-    const persona = [
-      ...resolveRunPersonas(target.storage, target.projectId, [target.personaId]).values(),
-    ][0]
-    if (!persona || persona.authKind !== 'login' || !persona.secretPath || !persona.loginConfig)
-      return null
+    const registered = entry?.personas?.get(personaHandle)
+    const login = resolveIsolatedLogin(personaHandle, runKey, registered, options)
+    if (login.kind !== 'login') return login
+    const { target, originAllowlist, headerName } = login
     const runSignal = entry?.controller.signal
     const effectiveSignal =
       options.signal && runSignal
         ? AbortSignal.any([options.signal, runSignal])
         : (options.signal ?? runSignal)
-    // A login persona's failed login is `mint_failed` (throws), never `null` = unisolatable (rides shared).
+    // A login persona's failed login is `mint_failed` (throws), never `unisolatable` (rides shared).
     if (effectiveSignal?.aborted)
       throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
     const authRes = await this.loginHostIn(options.universe).authenticatePersona(
@@ -479,17 +472,17 @@ export class PersonaAuthManager {
     if (!authRes.session)
       throw new Error(`Isolated login of persona "${personaHandle}" returned no session.`)
     const origin =
-      options.origin && persona.originAllowlist.includes(options.origin)
+      options.origin && originAllowlist.includes(options.origin)
         ? options.origin
-        : persona.originAllowlist[0]
-    return origin
-      ? mintedSessionToIsolatedResult(
-          authRes.session,
-          persona.originAllowlist,
-          origin,
-          persona.headerName,
-        )
-      : null
+        : originAllowlist[0]
+    const session =
+      origin && mintedSessionToIsolatedResult(authRes.session, originAllowlist, origin, headerName)
+    if (!session)
+      return {
+        ...{ kind: 'fault', why: 'no_credential_for_origin' },
+        detail: `isolated login of persona "${personaHandle}" holds no credential for ${origin ?? 'any origin'}`,
+      }
+    return { kind: 'minted', session }
   }
 
   async startRunRefreshers(

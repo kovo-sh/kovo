@@ -39,6 +39,7 @@ import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-pro
 import { attestedPersonas, proveHostTestPorts } from '../prove-host-test-ports.ts'
 import { SCRIPT_FAILURE_CODES } from '../quirk-kit/matrix-runner.ts'
 import { SealedRunBroker } from '../sealed-run-broker.ts'
+import { mintedLogin, STATIC_CREDENTIAL } from '../isolated-mint.ts'
 
 // ---- scenario ADT ---------------------------------------------------------------------------------------------------
 
@@ -202,11 +203,11 @@ export async function runArchetypeArm(
     mintIsolatedSession: async input => {
       switch (sessions.kind) {
         case 'static':
-          return null
+          return STATIC_CREDENTIAL
         case 'login': {
           const token = sessions.mint(input.personaHandle)
           mintedOwner.set(token, input.personaHandle)
-          return { headers: { Authorization: `Bearer ${token}` } }
+          return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
         }
         default:
           return assertNeverSessions(sessions)

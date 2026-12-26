@@ -34,6 +34,7 @@ import {
   tick,
 } from './helpers/persona-broker-lab.ts'
 import { loopbackLoginApp } from './helpers/persona-loopback-login-lab.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:1'
 const RUN = 'run-djbl3-s1'
@@ -164,7 +165,7 @@ async function leaseLab(t: TestContext, o: { readonly singleSession: boolean }) 
       const minted = await realRoundLogin(loginOrigin)
       roundSid = minted.headers.Cookie?.slice('sid='.length) ?? ''
       if (o.singleSession) live.delete(`${personaHandle}-1`)
-      return minted
+      return mintedLogin(minted)
     },
     reauth: async handle => {
       reauths.push(handle)
@@ -335,7 +336,8 @@ describe('a run resumed under its disposed id (real broker)', () => {
         status: 200,
         body: JSON.stringify(req.pathname === '/api/me' ? { id: OWN_ID[req.cookie] } : {}),
       }),
-      mintIsolatedSession: async () => ({ headers: { Cookie: `sid=round-${++logins}` } }),
+      mintIsolatedSession: async () =>
+        mintedLogin({ headers: { Cookie: `sid=round-${++logins}` } }),
     })
     /** One session's start: its first hop seals the run, and both personas read their own id. */
     const start = async () => {
