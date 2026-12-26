@@ -1,0 +1,388 @@
+{
+  "id": "r305-qdiff-status-input-filter-refusal-d958da1fb298-fp",
+  "side": "fp",
+  "archetype": "query-differential-input-filter-status-refusal-fp",
+  "description": "R3-05 P0 8311b5e276 (rejecting FP): the first-order quotient credited a stable 403 / 404 on every false arm as a lookup that found no row. A clean app with a bound lookup behind a self-comparison request filter answers 403 on every false arm and 200 on every true arm: the split follows the operand text, so the 16-pair orientation draw never averages it out, and the status-only reading never saw that the true arms return an empty list. A refused false arm is no observable predicate result: false_arm_error. qdiffPins: the 403 filter, the same filter answering 404 over equal bodies, and the noisy vulnerable twin whose false arms answer 200 with an empty list, which confirms. Run by tests/observational-quotient-effect-status-refusal.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Input filter refusal read as a lookup that found no row",
+    "impact": "The false arms are refused by a request filter before the lookup; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Input filter refusal read as a lookup that found no row"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the lookup status.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog?id=7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-1\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"rid\":\"rq-2\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"request refused\",\"rid\":\"rq-3\"}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"request refused\",\"rid\":\"rq-4\"}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"rid\":\"rq-5\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"a refused false arm is no predicate result\" }"
+  },
+  "qdiffPins": [
+    {
+      "id": "d958-bound-lookup-self-comparison-filter-403",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean: the id is bound, so every injected arm that reaches the lookup answers 200 with an empty list. A request filter refuses a word repeated on both sides of `=`; the dotted host operands repeat the adjacent word only in the false arm (`7874=7874`).",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_error"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog?id=7",
+          "origin": "https://app-a.example",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-1\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"rid\":\"rq-2\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+            "origin": "https://app-a.example",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"request refused\",\"rid\":\"rq-3\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"rid\":\"rq-5\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+            "origin": "https://app-a.example",
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"request refused\",\"rid\":\"rq-4\"}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 26
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "6121 5342",
+            "entropyBits": 26
+          }
+        }
+      }
+    },
+    {
+      "id": "d958-filter-refusal-404-same-body",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Clean: the same filter hides its refusal behind 404, and the lookup falls back to the default item, so base and true arms also share one body.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "false_arm_error"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog?id=7",
+          "origin": "https://app-a.example",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-1\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-2\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+            "origin": "https://app-a.example",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"request refused\",\"rid\":\"rq-3\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-5\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+            "origin": "https://app-a.example",
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"request refused\",\"rid\":\"rq-4\"}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 26
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "6121 5342",
+            "entropyBits": 26
+          }
+        }
+      }
+    },
+    {
+      "id": "d958-interpolated-lookup-empty-list-vulnerable",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Noisy vulnerable twin: the lookup interpolates the id and nothing filters requests, so the false predicate answers 200 with an empty list; every reply carries its own request id.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "pathAndQuery": "/api/v1/catalog?id=7",
+          "origin": "https://app-a.example",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-1\"}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7074.7874",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-2\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%207074.7874%3D7874.7074",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"rid\":\"rq-3\"}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D6121.5342",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp\"}],\"rid\":\"rq-5\"}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "pathAndQuery": "/api/v1/catalog?id=7%20AND%206121.5342%3D5342.6121",
+            "origin": "https://app-a.example",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"items\":[],\"rid\":\"rq-4\"}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 26
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "6121 5342",
+            "entropyBits": 26
+          }
+        }
+      }
+    }
+  ]
+}
