@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * Reports slow tests and repeat flakes from merge-batch logs. Only repeat flakes become backlog rows;
+ * the daily test-speed audit reads slow tests from the report.
+ */
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,7 +15,8 @@ import './lib/script-beacon.mts' // [stale-watch]
 
 const USAGE = `usage: node scripts/test-tail-and-flake-quarry.mts [--logs-dir <dir>] [--since-hours 24]
        [--slow-ms 5000] [--min-flakes 2] [--json] [--dry-run] [--file-backlog]
-Scans merge-batch logs by modification time. --file-backlog files findings unless --dry-run is set.
+Scans merge-batch logs by modification time. Reports slow tests and repeat flakes.
+--file-backlog files the repeat flakes only, unless --dry-run is set; slow tests stay in the report.
 `
 const HOUR_MS = 60 * 60 * 1000
 const TIMING_PREFIX = 'GATE_FILE_MS '
@@ -151,64 +156,59 @@ function metrics(finding: Finding): string {
 }
 
 function fileBacklog(findings: Finding[], sinceHours: number, json: boolean): void {
-  if (findings.length === 0) return
+  const flakes = findings.filter(finding => finding.flaky)
+  if (flakes.length === 0) return
   const file = defaultBacklogPath(process.env)
   const existing = new Map(readBacklog(file).map(item => [item.id, item]))
-  for (const finding of findings) {
-    const { testFile, slow, flaky } = finding
-    const hash = createHash('sha256').update(testFile).digest('hex').slice(0, 32)
-    for (const kind of ['slow', 'flake'] as const) {
-      if (kind === 'slow' ? !slow : !flaky) continue
-      const id = `${kind}-test-${hash}`
-      const alreadyFiled = (item: BacklogItem | undefined) =>
-        item?.id === id &&
-        item.ref === id &&
-        item.track === 'systemic' &&
-        item.files.length === 1 &&
-        item.files[0] === testFile
-      if (alreadyFiled(existing.get(id))) continue
+  for (const finding of flakes) {
+    const { testFile } = finding
+    const id = `flake-test-${createHash('sha256').update(testFile).digest('hex').slice(0, 32)}`
+    const alreadyFiled = (item: BacklogItem | undefined) =>
+      item?.id === id &&
+      item.ref === id &&
+      item.track === 'systemic' &&
+      item.files.length === 1 &&
+      item.files[0] === testFile
+    if (alreadyFiled(existing.get(id))) continue
 
-      const action =
-        kind === 'slow'
-          ? 'Reduce merge-gate runtime for'
-          : 'Investigate repeat merge-gate flakes in'
-      const summary = `${action} ${testFile}. Last ${sinceHours}h of merge logs (${metrics(finding)}).`
-      let diagnostic = ''
-      const status = coordBacklog(
-        [
-          'add',
-          '--file',
-          file,
-          '--id',
-          id,
-          '--ref',
-          id,
-          '--source',
-          SOURCE,
-          '--track',
-          'systemic',
-          '--priority',
-          'p2',
-          '--urgency',
-          'pull',
-          '--files',
-          testFile,
-          '--summary',
-          summary,
-        ],
-        {
-          stdout: json ? process.stderr : process.stdout,
-          stderr: { write: chunk => (diagnostic += chunk) },
-        },
-      )
-      // A concurrent add is deduplicated under the backlog lock. A concurrent add and close can
-      // instead reject the ID, so check the authoritative row before treating that as a failure.
-      if (
-        status !== 0 &&
-        !readBacklog(file).some(item => item.status === 'done' && alreadyFiled(item))
-      ) {
-        throw new Error(diagnostic.trim())
-      }
+    const summary =
+      `Investigate repeat merge-gate flakes in ${testFile}. ` +
+      `Last ${sinceHours}h of merge logs (${metrics(finding)}).`
+    let diagnostic = ''
+    const status = coordBacklog(
+      [
+        'add',
+        '--file',
+        file,
+        '--id',
+        id,
+        '--ref',
+        id,
+        '--source',
+        SOURCE,
+        '--track',
+        'systemic',
+        '--priority',
+        'p2',
+        '--urgency',
+        'pull',
+        '--files',
+        testFile,
+        '--summary',
+        summary,
+      ],
+      {
+        stdout: json ? process.stderr : process.stdout,
+        stderr: { write: chunk => (diagnostic += chunk) },
+      },
+    )
+    // A concurrent add is deduplicated under the backlog lock. A concurrent add and close can
+    // instead reject the ID, so check the authoritative row before treating that as a failure.
+    if (
+      status !== 0 &&
+      !readBacklog(file).some(item => item.status === 'done' && alreadyFiled(item))
+    ) {
+      throw new Error(diagnostic.trim())
     }
   }
 }
