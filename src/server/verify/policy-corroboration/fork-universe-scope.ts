@@ -31,9 +31,9 @@ const UNATTESTED: StateUniverse = Object.freeze({ kind: 'unattested' })
 /** A recorded broker row's universe id (`null`: unattested), or `undefined` for an exchange the run never recorded. */
 export type RowUniverseReader = (exchangeId: string) => string | null | undefined
 
-/** The universe a broker row's recorded id names. */
-export function rowStateUniverseOf(rowUniverse: string | null): StateUniverse {
-  if (rowUniverse === null) return UNATTESTED
+/** The universe a broker row's recorded id names; a row that records none (`null`, or no such field) is unattested. */
+export function rowStateUniverseOf(rowUniverse: string | null | undefined): StateUniverse {
+  if (rowUniverse === null || rowUniverse === undefined) return UNATTESTED
   return rowUniverse === CANONICAL_UNIVERSE
     ? { kind: 'canonical' }
     : { kind: 'fork', forkId: rowUniverse }

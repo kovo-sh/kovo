@@ -94,6 +94,7 @@ describe('one state universe', () => {
 
   test('a broker row names its universe', () => {
     assert.deepEqual([CANONICAL_UNIVERSE, 'f1', null].map(rowStateUniverseOf), [LIVE, F1, NONE])
+    assert.deepEqual(rowStateUniverseOf(undefined), NONE, 'no recorded field is never a fork')
   })
 })
 
