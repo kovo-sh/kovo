@@ -34,9 +34,9 @@ import {
   type WitnessDrain,
 } from './browser-witness-cdp.ts'
 import {
-  cdpHeaderLines,
   crossSiteCookieHmac,
   crossSiteHostNow,
+  decodeCdpHeaderLines,
   type CdpWitnessSession,
 } from './browser-witness-wire-ledger.ts'
 import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
@@ -44,7 +44,6 @@ import { BrowserWsCloseLedger, type WsCloseEnd } from './browser-ws-witness.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type {
   CrossSiteAttachedCookies,
-  CrossSiteHeaderLine,
   CrossSiteHostSpan,
   CrossSiteInitiator,
   CrossSiteRecordedHeaders,
@@ -173,8 +172,9 @@ interface MutableSocket {
   readonly requestId: string
   readonly wsUrl: string
   readonly initiator: CdpMainDocument | OpaqueChildDocument
-  sendHeaders: Json | null
-  wireHeaders: Json | null
+  /** The two request header sets as CDP reported them, undecoded (`undefined`: not reported). */
+  sendHeaders: unknown
+  wireHeaders: unknown
   responseHeaders: Json | null
   status: number | null
   errorStatus: number | null
@@ -194,6 +194,10 @@ function initiatorOf(doc: CdpMainDocument | OpaqueChildDocument): CrossSiteWsIni
   const origin = toCanonicalOrigin(doc.origin)
   return origin === null ? { kind: 'unattested' } : { kind: 'canary', origin }
 }
+
+/** The request header set Chromium put on the wire, else the one it was about to send. */
+const requestHeadersOf = (s: MutableSocket): unknown =>
+  s.wireHeaders === undefined ? s.sendHeaders : s.wireHeaders
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 
@@ -231,7 +235,7 @@ function wireHandshakeOf(
   s: MutableSocket,
   lookup: (secWebSocketKey: string) => ObservedWsHandshake | null,
 ): ObservedWsHandshake | null {
-  const [key, ...extra] = headerOf(s.wireHeaders ?? s.sendHeaders ?? {}, 'sec-websocket-key')
+  const [key, ...extra] = headerOf(obj(requestHeadersOf(s)), 'sec-websocket-key')
   return key === undefined || extra.length > 0 ? null : lookup(key.trim())
 }
 
@@ -277,7 +281,7 @@ function outcomeOf(
     return {
       kind: 'upgraded',
       status: 101,
-      acceptVerified: acceptVerified(s.wireHeaders ?? s.sendHeaders ?? {}, s.responseHeaders),
+      acceptVerified: acceptVerified(obj(requestHeadersOf(s)), s.responseHeaders),
     }
   if (s.status !== null) return { kind: 'refused', status: s.status }
   if (s.errorStatus !== null) return { kind: 'refused', status: s.errorStatus }
@@ -296,8 +300,8 @@ function outcomeOf(
 export function createCrossSiteWsRecorder(deps: {
   readonly browserContextId: string
   readonly hmac: (value: string) => string
-  /** The wire recorder's header-line codec (multi-value lines split, `Cookie` values HMAC'd). */
-  readonly headerLines: (raw: unknown) => CrossSiteHeaderLine[]
+  /** The wire recorder's header codec (multi-value lines split, `Cookie` values HMAC'd; malformed = `truncated`). */
+  readonly decodeHeaders: (raw: unknown) => CrossSiteRecordedHeaders
   readonly hostNow: () => number
   /** The session proxy's wire record of the upgrade carrying this `Sec-WebSocket-Key` (cookies HMAC'd by `hmac`). */
   readonly lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null
@@ -342,8 +346,8 @@ export function createCrossSiteWsRecorder(deps: {
         requestId: id,
         wsUrl: url,
         initiator: mainDocument,
-        sendHeaders: null,
-        wireHeaders: null,
+        sendHeaders: undefined,
+        wireHeaders: undefined,
         responseHeaders: null,
         status: null,
         errorStatus: null,
@@ -356,13 +360,13 @@ export function createCrossSiteWsRecorder(deps: {
     const s = sockets.get(id)
     if (s === undefined) return
     if (method === 'Network.webSocketWillSendHandshakeRequest') {
-      s.sendHeaders = obj(obj(p.request).headers)
+      s.sendHeaders = obj(p.request).headers
       s.sent ??= deps.hostNow()
     } else if (method === 'Network.webSocketHandshakeResponseReceived') {
       const response = obj(p.response)
       s.status = num(response.status)
       s.responseHeaders = obj(response.headers)
-      s.wireHeaders = response.requestHeaders === undefined ? null : obj(response.requestHeaders)
+      s.wireHeaders = response.requestHeaders
       s.done ??= deps.hostNow()
     } else if (method === 'Network.webSocketFrameSent') {
       frame('sent', p)
@@ -382,7 +386,10 @@ export function createCrossSiteWsRecorder(deps: {
     const handshake = outcomeOf(s, wire)
     if (handshake === null || s.done === null)
       return { kind: 'unsettled', requestId: s.requestId, wsUrl: s.wsUrl }
-    const raw = s.wireHeaders ?? s.sendHeaders
+    const raw = requestHeadersOf(s)
+    const handshakeHeaders = deps.decodeHeaders(raw)
+    // `Cookie` lines of a malformed header set may be partial: only the wire's own record can stand in for them.
+    const reported = handshakeHeaders.kind === 'lossless' ? attachedOf(obj(raw), deps.hmac) : null
     return {
       kind: 'settled',
       capture: {
@@ -391,12 +398,8 @@ export function createCrossSiteWsRecorder(deps: {
         initiatorOrigin: s.initiator.origin,
         initiator: initiatorOf(s.initiator),
         wsUrl: s.wsUrl,
-        handshakeHeaders:
-          raw === null ? { kind: 'truncated' } : { kind: 'lossless', lines: deps.headerLines(raw) },
-        attachedCookies:
-          raw === null
-            ? { kind: 'truncated' }
-            : (attachedOf(raw, deps.hmac) ?? wireAttachedOf(handshake, wire)),
+        handshakeHeaders,
+        attachedCookies: reported ?? wireAttachedOf(handshake, wire),
         handshake,
         handshakeSpan: { sent: s.sent ?? s.done, done: s.done },
         frames: [...s.ledger.frames],
@@ -575,7 +578,7 @@ export async function recordCrossSiteWire(
   const ws = createCrossSiteWsRecorder({
     browserContextId,
     hmac,
-    headerLines: raw => cdpHeaderLines(raw, hmac),
+    decodeHeaders: raw => decodeCdpHeaderLines(raw, hmac),
     lookupWsHandshake,
     hostNow: crossSiteHostNow,
   })

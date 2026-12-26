@@ -193,7 +193,7 @@ describe('recorder join (fail closed)', () => {
     const recorder = createCrossSiteWsRecorder({
       browserContextId: 'ctx',
       hmac,
-      headerLines: () => [],
+      decodeHeaders: () => ({ kind: 'lossless', lines: [] }),
       hostNow: () => 1,
       lookupWsHandshake: lookup,
     })
