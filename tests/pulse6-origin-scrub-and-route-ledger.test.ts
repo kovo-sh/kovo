@@ -7,6 +7,7 @@
  *   - `foldServedSpecs` persists a live-captured spec's rows to `openapi-routes.jsonl` even when it was never published;
  *   - `liveRoutes` lists only a route the wire answered live.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -45,7 +46,7 @@ describe('extra-header scrub needles', () => {
       headerName: null,
       secret: 'tok_9f2c4e7a1b3d5f60a8c2e4b6d8f0a1c3',
       canaryMarkers: [],
-      extraHeaders,
+      extraHeaders: custodyHeaderMap(extraHeaders),
     }
     const builder = createSecretNeedleBuilder()
     builder.addPersona(persona, { refreshFromDisk: false })

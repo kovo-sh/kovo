@@ -1,4 +1,5 @@
 /** Which sign-in-issued headers become a persona's session, part 3: shared keys, cookies, refreshes, failed proofs. */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
@@ -236,7 +237,7 @@ test('G3-B3 a persona whose app also insists on an org header tests ok, across a
     ORG,
     'the signed-out request differs by the session only',
   )
-  const routed = { ...lab.persona(), routingHeaders: { 'X-Org-Id': PEER_ORG } }
+  const routed = { ...lab.persona(), routingHeaders: custodyHeaderMap({ 'X-Org-Id': PEER_ORG }) }
   assert.deepEqual(personaVaultHeaderNames(routed, lab.origin), ['x-session'])
 })
 

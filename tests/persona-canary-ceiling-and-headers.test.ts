@@ -1,3 +1,4 @@
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -83,7 +84,7 @@ function loginPersona(
     secret: '',
     canaryMarkers: [],
     session,
-    ...(extraHeaders ? { extraHeaders } : {}),
+    ...(extraHeaders ? { extraHeaders: custodyHeaderMap(extraHeaders) } : {}),
   }
 }
 

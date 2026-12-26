@@ -5,12 +5,9 @@
 import { createHash } from 'node:crypto'
 import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import type { BrokerExchangeResult } from '../transport/broker.ts'
-import { readCompleteBrokerBody } from '../transport/broker-response-custody.ts'
+import type { CapturedResponseBody } from '../transport/broker-response-custody.ts'
 import { namedValues, readRecord } from '../transport/persona-self-principal.ts'
 import { normalizeVerifyPath } from './session-liveness.ts'
-
-/** Any pre-redaction capture of the broker (`BrokerHttpRequest.onRawResponse`), as far as identity reading needs it. */
-export type RawCheckBody = { readonly body: string; readonly bodyTruncated: boolean }
 
 /** What the caller named: a path to open, or a request to send; `undefined` when it named neither. */
 export function namedCheckRequest(input: {
@@ -56,10 +53,9 @@ export function accountKeysOf(
   app: URL,
   request: PersonaCheckRequest,
   exchange: BrokerExchangeResult,
-  raw: RawCheckBody | null,
+  body: CapturedResponseBody | null,
 ): string[] {
   const credential = exchange.principalCredentialFingerprint
-  const body = raw === null ? null : readCompleteBrokerBody(raw)
   const record = body?.kind === 'complete' ? readRecord(body.text, exchange.mediaType) : null
   const { pathname, search } = new URL(request.path, app)
   const named = namedValues(`${pathname}${search}`)

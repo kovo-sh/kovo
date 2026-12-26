@@ -6,6 +6,7 @@
  * vault's load-time credential-name floor). An identity-valued extra header (`X-Forwarded-User: <handle>`) is attested
  * as `identity_extra` and stays under the bypass grammar, so the anonymous control never carries an identity carrier.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { personaRoutingHeaders } from '../src/server/boundary/custody/vault-secret-needles.ts'
@@ -172,7 +173,7 @@ describe('c74 F5 declared routingHeaders on anonymous replay', () => {
       headerName: 'Cookie',
       secret: 'sid=0123456789abcdef0123456789abcdef',
       canaryMarkers: [],
-      extraHeaders: { 'X-Forwarded-User': 'admin', 'X-Platform-Tenant': 'default' },
+      extraHeaders: custodyHeaderMap({ 'X-Forwarded-User': 'admin', 'X-Platform-Tenant': 'default' }),
     }
     const routing = personaRoutingHeaders(persona)
     assert.deepEqual(routing, {

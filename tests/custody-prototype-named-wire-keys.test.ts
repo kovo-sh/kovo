@@ -9,6 +9,7 @@ import {
   staticPersonaFrame,
 } from '../src/server/boundary/custody/persona-extra-headers.ts'
 import {
+  custodyHeaderMap,
   frameForSessionOrigin,
   normalizePersonaBundle,
   sanitizeHeaders,
@@ -51,7 +52,7 @@ test('header codecs keep prototype-named fields as own entries', () => {
       headerName: null,
       secret: 'tok',
       canaryMarkers: [],
-      extraHeaders: { ...wire(), authorization: 'shadow' },
+      extraHeaders: custodyHeaderMap({ ...wire(), authorization: 'shadow' }),
     },
     'tok',
   )
