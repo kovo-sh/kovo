@@ -6,15 +6,15 @@
  *  - a guessed epoch unit: a comparison with `1e11` / `1e12` that divides or multiplies by 1000 (milliseconds and
  *    Unix seconds meet only in the snapshot codec, which knows which one it reads);
  *  - a second session container or cookie shape under a retired name;
- *  - a session file path spelled outside its owners (the store writes it, the legacy reader reads it).
+ *  - a session file path spelled outside the persona sidecar table.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const DIR = 'src/server'
 const CUSTODY = `${DIR}/boundary/custody`
-/** The files that own the session file names: the reader, and the deletion of a project's credential files. */
-const PATH_OWNERS = [`${CUSTODY}/vault-credential-files.ts`, `${DIR}/core/ports/storage-upward.ts`]
+/** The table that owns the session file names. */
+const PATH_OWNERS = [`${DIR}/core/ports/persona-sidecars.ts`]
 const RETIRED_SHAPES = ['BrowserStorageBundle', 'BrowserSessionBundle', 'BrowserMirrorCookie']
 const EPOCH_GUESSES = [1e11, 1e12]
 const COMPARISONS = [

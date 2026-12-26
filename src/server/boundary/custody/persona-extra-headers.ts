@@ -13,14 +13,75 @@
  * Validation errors name the offending header only — never its value.
  */
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { z } from 'zod'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 import { admitSessionSnapshot } from './persona-session-snapshot-budget.ts'
 import { custodyHeaderMap } from './vault-bundle.ts'
 import type { CustodyHeaderMap } from './vault-bundle.ts'
 import type { PersonaCredentialFrame, ResolvedPersona } from './vault.ts'
 
-const PERSONA_EXTRA_HEADERS_SUFFIX = '.headers'
+const PERSONA_EXTRA_HEADERS_SUFFIX = PERSONA_SIDECARS.headers.suffix
+
+/**
+ * A declared header sidecar that cannot be read as one. The persona fails to resolve: running it without the headers
+ * would silently change its credential or its tenant. The message never quotes file content.
+ */
+export class PersonaHeaderSidecarError extends Error {
+  constructor(sidecar: 'headers' | 'routing', problem: string) {
+    super(`Persona ${sidecar === 'headers' ? 'extra' : 'routing'}-header file ${problem}.`)
+    this.name = 'PersonaHeaderSidecarError'
+  }
+}
+
+/** A header sidecar as read: only a file that does not exist is `undeclared`. */
+export type HeaderSidecarRead =
+  | { readonly kind: 'undeclared' }
+  | { readonly kind: 'declared'; readonly headers: CustodyHeaderMap }
+
+/** `z.custom`, not `z.record`: a record silently drops a `__proto__` header, which is a legal field name. */
+const HEADER_SIDECAR = z.strictObject({
+  v: z.literal(1),
+  headers: z.custom<Readonly<Record<string, string>>>(raw => {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return false
+    const values = Object.values(raw)
+    return values.length > 0 && values.every(value => typeof value === 'string')
+  }, 'expected a non-empty object of string values'),
+})
+
+/** Read one header sidecar strictly; `normalize` applies the plane's own header-name rules. */
+export function readHeaderSidecar(
+  credentialPath: string,
+  sidecar: 'headers' | 'routing',
+  normalize: (headers: Readonly<Record<string, string>>) => CustodyHeaderMap,
+): HeaderSidecarRead {
+  const path = credentialPath + PERSONA_SIDECARS[sidecar].suffix
+  let stat: ReturnType<typeof statSync>
+  try {
+    stat = statSync(path)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'undeclared' }
+    throw err
+  }
+  if (!stat.isFile()) throw new PersonaHeaderSidecarError(sidecar, 'is not a regular file')
+  if ((stat.mode & 0o077) !== 0)
+    throw new PersonaHeaderSidecarError(sidecar, 'must have owner-only permissions')
+  if (stat.size === 0) throw new PersonaHeaderSidecarError(sidecar, 'is empty')
+  const text = readFileSync(path, 'utf8')
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new PersonaHeaderSidecarError(sidecar, 'is not valid JSON')
+  }
+  const parsed = HEADER_SIDECAR.safeParse(raw)
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map(issue => issue.path.join('.') || '<root>')
+    throw new PersonaHeaderSidecarError(sidecar, `is malformed at ${fields.join(', ')}`)
+  }
+  return { kind: 'declared', headers: normalize(parsed.data.headers) }
+}
 
 /** `Authorization` value of a `basic` persona: `user:pass` is base64-encoded, a `Basic ...` / bare token passes. */
 export function basicAuthorizationValue(secret: string): string {
@@ -99,22 +160,11 @@ export function writePersonaExtraHeadersFile(credentialPath: string, headers: He
   chmodSync(path, 0o600)
 }
 
-/** Read the extra-header sidecar; `undefined` when absent. Fails closed on unsafe permissions. */
-export function readPersonaExtraHeadersFile(credentialPath: string): CustodyHeaderMap | undefined {
-  const path = credentialPath + PERSONA_EXTRA_HEADERS_SUFFIX
-  let stat: ReturnType<typeof statSync>
-  try {
-    stat = statSync(path)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
-    throw err
-  }
-  if ((stat.mode & 0o077) !== 0) throw new Error('Persona extra-header file must have owner-only permissions.')
-  if (!stat.isFile() || stat.size === 0) return undefined
-  const parsed = JSON.parse(readFileSync(path, 'utf8')) as { headers?: unknown }
-  // Primary-header collisions are rejected at write time; re-validate shape and size here only.
-  const headers = normalizePersonaExtraHeaders(parsed.headers, { authKind: 'none' })
-  return Object.keys(headers).length > 0 ? headers : undefined
+/** Read the extra-header sidecar. Primary-header collisions are rejected at write time, so not re-checked here. */
+export function readPersonaExtraHeadersFile(credentialPath: string): HeaderSidecarRead {
+  return readHeaderSidecar(credentialPath, 'headers', headers =>
+    normalizePersonaExtraHeaders(headers, { authKind: 'none' }),
+  )
 }
 
 /**

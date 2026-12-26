@@ -36,6 +36,7 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { dbUnreachable } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
@@ -238,7 +239,7 @@ async function proveHost(t: TestContext, { handler, files, gap, seedRows }: Lab)
     exec: sqliteExecutor(),
     connections: async () => ({
       conns: files.map(file => ({ engine: 'sqlite' as const, container: 'lab-db', file })),
-      gaps: gap === true ? [{ reason: 'db_unreachable' as const, detail: 'ctr-billing' }] : [],
+      gaps: gap === true ? [dbUnreachable('ctr-billing')] : [],
     }),
   })
   assert.equal(lab.kind, 'bound')

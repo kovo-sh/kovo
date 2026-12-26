@@ -102,7 +102,7 @@ function rig(
       dequeueReadyBatch: () => queue.splice(0, 1),
       claimableTickets: () => queue,
       criticalClaimable: () => false,
-      passRate: lane => ({ lane, p, samples: 10 }),
+      batchPassRate: () => ({ p, samples: 10 }),
       releaseClaims: claims => void queue.unshift(...claims),
       applyBatchResults: claims => ({
         landed: claims.map(c => c.branch),

@@ -2,6 +2,7 @@
  * SMART-TRIAGE (a + b): a red (non-MAIN_RED) merge batch asks a triage model who caused the failure BEFORE blame /
  * solo fan-out. A named culprit leaves the batch and the rest re-gates together ONCE; only a passing gate ever lands
  * anything. A red re-gate falls back to today's path (blame -> binary split; <= 2 members solo). The culprits then gate on their own:
+ * waiting tickets may join the rest's re-gate (merge-batch-top-up.mts; train side: merge-batch-top-up.test.ts).
  * the model's claim never fails a ticket, only a red gate the member rode in does;
  * a malformed reply, a timeout / spawn error, or no culprit takes today's path on the original batch.
  * Hermetic: real temp git repos + real runMergeBatch; injected fake model + fake gate; the default reviewer model is
@@ -24,6 +25,7 @@ import {
   reviewerTriageModel,
   runSmartTriage,
 } from '../scripts/lib/merge-batch-smart-triage.mts'
+import { claimOpts, NO_TOP_UP, type TopUp } from '../scripts/lib/merge-batch-top-up.mts'
 import {
   BATCH_DECISION_LEDGER_FILE,
   type BatchDecisionRow,
@@ -75,7 +77,7 @@ function setup(t: TestContext, names: readonly string[]) {
     spawnSync('git', ['cat-file', '-e', `${sha}:${name}.md`], { cwd: repo, env: GIT_ENV })
       .status === 0
   const members = (sha: string) => names.filter(n => has(sha, n))
-  return { repo, stateDir, members }
+  return { repo, stateDir, members, head: (name: string) => git('rev-parse', name) }
 }
 type Env = ReturnType<typeof setup>
 type Row = { branch: string; status: string; note: string }
@@ -130,6 +132,7 @@ async function run(
     drumLeads?: string[]
     clearRedLock?: boolean
   } = {},
+  topUp: TopUp = NO_TOP_UP,
 ) {
   const prompts: string[] = []
   const errFrom = errLines.length
@@ -145,6 +148,7 @@ async function run(
     },
     {
       gate,
+      topUp,
       kernelReview: () => ({ ok: true }),
       skipSync: true,
       rerunOnBase: async () => ({ kind: 'conclusive', value: {} }), // branch-caused: never MAIN_RED / FLAKY
@@ -223,20 +227,49 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
   })
 
+  /** The train's port: `waiting` joins the first retest that asks. */
+  const waitingTickets = (env: Env, waiting: readonly string[]) => {
+    const asked: string[][] = []
+    const topUp: TopUp = async kept => {
+      asked.push([...kept])
+      return asked.length > 1
+        ? null
+        : claimOpts(waiting.map(branch => ({ branch, sha: env.head(branch), priority: 'high' })))
+    }
+    return { asked, topUp }
+  }
+  const culpritB2: TriageModel = async () => ({
+    ok: true,
+    text: reply([
+      ['b1', 'safe'],
+      ['b2', 'culprit'],
+      ['b3', 'safe'],
+    ]),
+  })
+
+  test('a red topped-up retest splits as usual: only the bad joined ticket fails', async t => {
+    const env = setup(t, ['b1', 'b2', 'b3', 'w1', 'w2'])
+    const { gate, gated, passed } = gateOf(env, 'w1')
+    const w = waitingTickets(env, ['w1', 'w2'])
+    // The first gate is red without `w1` (a wrongly named or real culprit alike); every later one only with it.
+    const firstRed = async (req: { tipSha: string; branches: string[] }) => {
+      if (gated.length) return gate(req)
+      gated.push(req.branches)
+      const logPath = join(env.stateDir, 'gate-first.log')
+      writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
+      return { ok: false, logPath }
+    }
+    const { s, row } = await run(env, culpritB2, ['b1', 'b2', 'b3'], firstRed, {}, w.topUp)
+    assert.deepEqual(gated[1], ['b1', 'b3', 'w1', 'w2'])
+    assert.equal(row('w1').status, 'GATE_FAILED')
+    assert.deepEqual([...s.merged].sort(), ['b1', 'b2', 'b3', 'w2'])
+    assertLandedOnlyOnPass(s.merged, passed)
+    assert.equal(w.asked.length, 1, 'the split halves are never topped up again')
+  })
+
   test('a red mixed batch asks the model before it splits by priority, a critical one included', async t => {
     const names = ['b1', 'b2', 'b3']
     const model: TriageModel = async () => ({ ok: true, text: reply([['b3', 'culprit']]) })
-    const drum = setup(t, names)
-    const d = gateOf(drum, 'b3')
-    const r = await run(drum, model, names, d.gate, { drumLeads: ['b1'] })
-    assert.deepEqual(
-      d.gated,
-      [names, ['b1', 'b2'], ['b3']],
-      'one re-gate lands both innocent members',
-    )
-    assert.deepEqual(r.s.merged, ['b1', 'b2'])
-    assert.equal(r.row('b3').status, 'GATE_FAILED')
-    assert.doesNotMatch(r.stderr, /PIGGYBACK_EJECT/)
     // No culprit named: the priority split runs exactly as before.
     const unsure = setup(t, names)
     const u = gateOf(unsure, 'b3')
@@ -251,6 +284,7 @@ describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () 
     assert.deepEqual(c.gated, [names, ['b1', 'b2'], ['b3']], 'a critical batch asks first too')
     assert.doesNotMatch(k.stderr, /PIGGYBACK_EJECT/)
     assert.deepEqual(k.s.merged, ['b1', 'b2'])
+    assert.equal(k.row('b3').status, 'GATE_FAILED')
     // Main is red: the emergency fix never waits for the model.
     const red = setup(t, names)
     writeFileSync(join(red.stateDir, 'main-red.lock'), 'source=merge_batch_main_red\n')
@@ -383,6 +417,7 @@ describe('runSmartTriage (pure orchestration)', () => {
       io: {
         batch: 'tip',
         triage: async () => r,
+        topUp: async () => [],
         regate: async (rest: readonly { name: string }[]) => {
           calls.push(`regate:${rest.map(m => m.name).join(',')}`)
           return { pass: regatePass }
@@ -399,6 +434,20 @@ describe('runSmartTriage (pure orchestration)', () => {
   const verdicts = (v: Array<[string, 'culprit' | 'safe' | 'unsure']>): TriageReply => ({
     kind: 'verdicts',
     members: v.map(([branch, verdict]) => ({ branch, verdict, confidence: 'high', evidence: 'x' })),
+  })
+
+  test('waiting tickets join the re-gate of the rest, never the culprits own gate', async () => {
+    const x = io(verdicts([['a', 'culprit']]), true)
+    const asked: string[][] = []
+    await runSmartTriage(group, {
+      ...x.io,
+      topUp: async rest => {
+        asked.push(rest.map(m => m.name))
+        return [{ name: 'w', sha: '3' }]
+      },
+    })
+    assert.deepEqual(x.calls, ['regate:b,w', 'land', 'regate:a', 'land'])
+    assert.deepEqual(asked, [['b']])
   })
 
   test('rest re-gates once, then the culprits gate on their own; each lands only on its own pass', async () => {

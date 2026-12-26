@@ -1,6 +1,7 @@
 /**
  * A worker sandbox that cannot start at all: a host-attested, deterministic refusal (the engine has no safe worker
- * identity mapping, the Podman engine has no `podman` CLI, the daemon cannot mount the scratch mode) or a failed
+ * identity mapping, the Podman engine has no `podman` CLI, the daemon cannot mount the scratch mode,
+ * the requested source root is missing) or a failed
  * create the host re-probed structurally (`image inspect` / `version` exit status, never engine prose). Unlike one
  * transient sandbox failure, every later shell call would fail identically, so the swarm settles the run `failed`
  * as `sandbox_unavailable` instead of burning its wall-clock budget on a dead shell.
@@ -13,6 +14,7 @@ export const WORKER_SANDBOX_STARTUP_CODES = [
   'ROOTLESS_DOCKER_MOUNT_IDENTITY',
   'PODMAN_CLI_UNAVAILABLE',
   'VOLUME_SUBPATH_UNSUPPORTED',
+  'REPOS_MOUNT_MISSING',
   'WORKER_IMAGE_MISSING',
   'CONTAINER_ENGINE_UNAVAILABLE',
 ] as const

@@ -11,14 +11,19 @@ import {
 import { idealOraclePolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import type { SynthTelemetry } from '../../scripts/lib/synth-llm/types.ts'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../src/server/runtime/lab/lab-host-process-target.ts'
+import { applyEnv } from './cassette-replay-harness.ts'
 import {
   type EdgeFault,
   type FaultApp,
   FaultSchedule,
+  NO_ENGINE_HOST,
   openLoopbackTarget,
   type TwinMode,
   withModelFaults,
 } from './sim-loopback-edge.ts'
+import { withEnv } from '../helpers/with-env.ts'
+import { confirmedRowsOf, contractTripsOf } from './sim-scan.ts'
 
 export interface LoopbackScenario {
   readonly app: FaultApp
@@ -41,18 +46,47 @@ export interface LoopbackRun {
   readonly result: SynthExecutionResult
   /** Per model profile, in failover order. */
   readonly model: readonly SynthTelemetry[]
+  /** What the run's store holds: its confirmed rows (`confirmedRowsOf`) and tripped contracts. */
+  readonly confirmedRows: readonly string[]
+  readonly contractTrips: readonly string[]
   /** Planned faults that did not land in full. */
   readonly missed: readonly EdgeFault[]
 }
 
 /** The model profiles of a run, in failover order; a burst follows the product from one to the next. */
-const PROFILES = ['lead', 'peer'] as const
+export const PROFILES = ['lead', 'peer'] as const
 
-/** Scan `mode`'s build of the scenario's app with the real `Execution`, over real sockets on every edge. */
+let engineLeases = 0
+let hiddenEngine: Disposable | undefined
+
+/**
+ * Hide the host's container engine while any scenario runs (they share this process's env). The scan attaches to a
+ * loopback origin, so it would list and inspect every container of the host per checkout, and a slow engine there would
+ * leave it unfinished.
+ */
+function hideEngine(): Disposable {
+  if (engineLeases === 0) hiddenEngine = withEnv({ DOCKER_HOST: NO_ENGINE_HOST })
+  engineLeases += 1
+  return {
+    [Symbol.dispose]: () => {
+      engineLeases -= 1
+      if (engineLeases === 0) hiddenEngine?.[Symbol.dispose]()
+    },
+  }
+}
+
+/**
+ * Scan `mode`'s build of the scenario's app with the real `Execution`, over real sockets on every edge. This process
+ * serves the app itself and declares it, as any launcher of a host-process target does; undeclared, every fork checkout
+ * asks the container engine who holds the port (some 30 CLI spawns a scan). The declaration is process-wide and names one
+ * origin, so scans run one at a time.
+ */
 export async function runLoopbackScenario(
   { app, faults }: LoopbackScenario,
   mode: TwinMode,
+  seed: number | string = app.name,
 ): Promise<LoopbackRun> {
+  using _engine = hideEngine()
   const schedule = new FaultSchedule(faults)
   await using target = await openLoopbackTarget(app, mode, schedule)
   await using cleanup = new AsyncDisposableStack()
@@ -61,7 +95,20 @@ export async function runLoopbackScenario(
   const secrets = target.personas.map(p => p.secret)
   const policy = withModelFaults(idealOraclePolicy, schedule)
   for (const id of PROFILES)
-    server.registerSession(id, { policy, seed: app.name, manifest: target.manifest, secrets })
-  const result = await runSynthExecution({ target: target.target, server, sessionIds: PROFILES })
-  return { result, model: PROFILES.map(id => server.getTelemetry(id)), missed: schedule.missed() }
+    server.registerSession(id, { policy, seed, manifest: target.manifest, secrets })
+  cleanup.defer(applyEnv({ [LAB_HOST_PROCESS_ORIGIN_ENV]: target.live.origin }))
+  let stored: Pick<LoopbackRun, 'confirmedRows' | 'contractTrips'> | undefined
+  const result = await runSynthExecution({
+    ...{ target: target.target, server, sessionIds: PROFILES },
+    onBeforeTeardown: (storage, runId) => {
+      const confirmedRows = confirmedRowsOf(storage, runId)
+      stored = { confirmedRows, contractTrips: contractTripsOf(storage, runId) }
+    },
+  })
+  return {
+    result,
+    ...stored!,
+    model: PROFILES.map(id => server.getTelemetry(id)),
+    missed: schedule.missed(),
+  }
 }

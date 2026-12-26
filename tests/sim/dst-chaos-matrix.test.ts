@@ -23,7 +23,6 @@ import {
   raceRunsOf,
   runChaos,
 } from './dst-chaos-shared.ts'
-import type { SimForkEvent } from './sim-fork-port.ts'
 import {
   assertSound,
   COLLECTIONS,
@@ -88,12 +87,14 @@ const forkingWorker = (turn: number, collection: string): PlannedSynthReply => {
 
 /**
  * A one-seat rule in front of `route`, per universe: a claim is checked against the seat as of its arrival and taken
- * when it is answered, so overlapping claims both pass. It opens once a race can have started (after `fromMs`).
+ * when it is answered, so overlapping claims both pass. It holds where the race's `setup` write arrived first.
  */
-function oneSeat(route: string, fromMs: number): TargetHook {
+function oneSeat(route: string, setup: string): TargetHook {
+  const racing = new Set<string>()
   const takenAtMs = new Map<string, number>()
   return (request, runtime) => {
-    if (request.route !== route || request.atMs < fromMs) return undefined
+    if (request.route === setup) racing.add(request.origin)
+    if (request.route !== route || !racing.has(request.origin)) return undefined
     const taken = takenAtMs.get(request.origin)
     if (taken !== undefined && taken <= request.atMs) return { status: 409, headers: {} }
     takenAtMs.set(request.origin, taken ?? runtime.monotonicNow())
@@ -115,15 +116,16 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
       maxDurationMs: 900_000,
       fork: { kind: 'slow_boot', bootMs: BOOT_MS },
       worker: forkingWorker,
-      // The race is each notes fork's only traffic after both proof rounds: two boots at least.
-      onTargetRequest: oneSeat(`POST ${NOTES}`, 2 * BOOT_MS + DEFAULT_PROVE_ROUND_TIMEOUT_MS),
+      onTargetRequest: oneSeat(`POST ${NOTES}`, `POST ${RECORDS}`),
       virtualDateNow: true,
     }))
 
-  const atOf = (forks: SimForks, kind: SimForkEvent['kind'], universe: string): number => {
-    const event = forks.events.find(e => e.kind === kind && `fork:${e.forkId}` === universe)
-    assert.ok(event !== undefined, `${universe} was ${kind}`)
-    return event.atMs
+  const checkoutOf = (forks: SimForks, universe: string) => {
+    const checkedOut = forks.events.filter(e => e.kind === 'checked_out')
+    return only(
+      checkedOut.filter(e => `fork:${e.forkId}` === universe),
+      `checkout of ${universe}`,
+    )
   }
   const forkAnswering = (s: SimScan, request: string): string => {
     const universe = s.persisted.exchanges.find(
@@ -141,10 +143,13 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     const proved = forkAnswering(s, `POST ${NOTES}`)
     const written = forkAnswering(s, `POST ${FILES}`)
     assert.equal(new Set([explored, proved, written]).size, 3)
-    // Both `kovo.fork` entries claimed their fork while the explore checkout was still booting.
-    const exploreReady = atOf(forks, 'checked_out', explored)
+    // Both `kovo.fork` entries asked for their fork while the explore checkout was still booting.
+    const exploreReady = checkoutOf(forks, explored).atMs
     for (const universe of [proved, written])
-      assert.ok(atOf(forks, 'claimed', universe) < exploreReady, `${universe} waited alongside`)
+      assert.ok(
+        checkoutOf(forks, universe).askedAtMs < exploreReady,
+        `${universe} waited alongside`,
+      )
     assert.ok(
       s.persisted.confirmed.some(f => f.operation.endsWith(`GET ${NOTES}/:id`)),
       'the forked proof confirms',

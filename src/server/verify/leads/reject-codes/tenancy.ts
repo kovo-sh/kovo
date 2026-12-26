@@ -1,4 +1,5 @@
 import type { AuthzEffectRejectCode } from '../../../kernel/authz/authz-effect-witness.ts'
+import type { ScopeProofRejectCode } from '../../../kernel/authz/scope-proof-core.ts'
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
 import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
 import type { FieldScopeRlsRejectCode } from '../../../kernel/oracles/field-scope-rls.ts'
@@ -50,6 +51,24 @@ const AUTHZ_EFFECT_KERNEL = {
   anon_control_unbound: 'flash_suppliable',
   db_effect_unbound: 'integrity',
 } as const satisfies Partial<Record<AuthzEffectRejectCode, NonRefutedRejectClass>>
+
+/**
+ * AKS W1b: the AuthZ scope proof (`verifyScopeProof`). Every code names an arm, order or control the round lacked, so none
+ * refutes the claim. Typed over `ScopeProofRejectCode`.
+ */
+const SCOPE_PROOF_KERNEL = {
+  scope_arms_unbound: 'flash_suppliable',
+  scope_window_intruded: 'flash_suppliable',
+  framing_delta_absent: 'flash_suppliable',
+  // One canonical request was refused, then served: access moved during the round, so nothing was judged.
+  refusal_not_stable: 'inconclusive',
+  control_liveness_failed: 'flash_suppliable',
+  anon_variant_unbound: 'flash_suppliable',
+  // Served (public), or answered with something else than an auth refusal (404, 429, a cut body).
+  anon_variant_not_refused: 'inconclusive',
+  audience_flip_unproven: 'flash_suppliable',
+  post_flip_canary_absent: 'inconclusive',
+} as const satisfies Record<ScopeProofRejectCode, NonRefutedRejectClass>
 
 /**
  * OBJ-BIND W0-D: every k2 object-binding graph refusal (`resolveObjectBindingGraph`, `bindOwnIdAlias`; shared with the
@@ -304,9 +323,11 @@ const KERNEL = {
   ...STAGE_E_KERNEL,
   ...OBJECT_BINDING_KERNEL,
   ...AUTHZ_EFFECT_KERNEL,
+  ...SCOPE_PROOF_KERNEL,
 } as const satisfies Record<
   Exclude<
     | AuthzEffectRejectCode
+    | ScopeProofRejectCode
     | FlowCanaryRejectCode
     | FieldScopeRlsRejectCode
     | TenancyHandleSquatRejectCode

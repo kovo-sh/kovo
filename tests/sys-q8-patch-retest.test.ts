@@ -314,7 +314,7 @@ test('Q8-6: receipt-export.ts reads structured patchBrokeHopId/compositeVerdict 
     patchBrokeHopId: 'hop-2',
     compositeVerdict: 'fixed' as const,
   }
-  const extractedFixed = extractStoreCompositeReceipts([freshSpecRow], [structuredFixedRetest])
+  const extractedFixed = extractStoreCompositeReceipts([freshSpecRow], [structuredFixedRetest]).receipts
   assert.equal(extractedFixed.length, 1)
   assert.equal(extractedFixed[0]!.patchBrokeHopId, 'hop-2', 'structured patchBrokeHopId must win over summary text')
   assert.equal(extractedFixed[0]!.compositeVerdict, 'fixed')
@@ -330,7 +330,7 @@ test('Q8-6: receipt-export.ts reads structured patchBrokeHopId/compositeVerdict 
     patchBrokeHopId: 'hop-3',
     compositeVerdict: 'precondition_changed' as const,
   }
-  const extractedDrift = extractStoreCompositeReceipts([freshSpecRow], [structuredDriftRetest])
+  const extractedDrift = extractStoreCompositeReceipts([freshSpecRow], [structuredDriftRetest]).receipts
   assert.equal(extractedDrift.length, 1)
   assert.equal(extractedDrift[0]!.compositeVerdict, 'precondition_changed')
   assert.equal(extractedDrift[0]!.patchRetestVerdict, 'inconclusive')
@@ -360,13 +360,13 @@ test('Q8-6: receipt-export.ts reads structured patchBrokeHopId/compositeVerdict 
     exchangeIds: [] as string[],
     createdAt: Date.now(),
   }
-  const extractedLegacy = extractStoreCompositeReceipts([freshSpecRow], [legacyFixedRetest])
+  const extractedLegacy = extractStoreCompositeReceipts([freshSpecRow], [legacyFixedRetest]).receipts
   assert.equal(extractedLegacy[0]!.patchBrokeHopId, 'hop-3')
   assert.equal(extractedLegacy[0]!.patchRetestVerdict, 'fixed')
 
   // Legacy record with verdict === 'inconclusive' MUST NOT extract patchBrokeHopId from summary!
   const legacyInconclusive = { ...legacyFixedRetest, id: randomUUID(), verdict: 'inconclusive' as const }
-  const extractedLegacyInconclusive = extractStoreCompositeReceipts([freshSpecRow], [legacyInconclusive])
+  const extractedLegacyInconclusive = extractStoreCompositeReceipts([freshSpecRow], [legacyInconclusive]).receipts
   assert.equal(extractedLegacyInconclusive[0]!.patchBrokeHopId, undefined)
   assert.equal(extractedLegacyInconclusive[0]!.patchRetestVerdict, 'inconclusive')
 

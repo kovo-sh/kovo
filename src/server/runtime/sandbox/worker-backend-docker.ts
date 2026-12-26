@@ -371,7 +371,7 @@ export function resolveWorkerSharedGid(env: NodeJS.ProcessEnv): number | null {
 
 /** Session-lifetime `/kovo-ipc` dir, tracked for process-exit cleanup. */
 export function allocateSessionIpcDir(host: WorkerHost, prefix: string): string {
-  const { ipcDir } = host.makeOneShotIpcDir(`${prefix}-${randomUUID()}`)
+  const ipcDir = host.makeOneShotIpcDir(`${prefix}-${randomUUID()}`)
   host.trackLiveStagedRepoDir(ipcDir)
   return ipcDir
 }

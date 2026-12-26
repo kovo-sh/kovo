@@ -11,6 +11,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { extractCodeRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
+import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import { buildSurfaceTopology } from '../src/server/discovery/surface-topology.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
@@ -85,7 +86,9 @@ test('the live producer always satisfies the reader', () => {
       { ...route, pathTemplate: '/a' },
       { ...route, pathTemplate: '/b' },
     ],
-    moduleRoutes: [{ method: 'GET', pathTemplate: '/b', sourceFile: 'openapi.json' }],
+    moduleRoutes: [
+      { method: 'GET', pathTemplate: routeTemplateOf('/b'), sourceFile: 'openapi.json' },
+    ],
     observed: [{ ...route, pathAndQuery: '/a', count: 2 }],
     operations: [],
     stopReason: 'completed',

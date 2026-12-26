@@ -45,7 +45,10 @@ function capsule(attempt: number): KernelInputSnapshotV1 {
     seq: i,
     origin: ORIGIN,
     method: 'GET',
+    path: '/',
     status: 200,
+    actorPersona: null,
+    actorTenant: null,
     body: page(i),
   }))
   return {
@@ -57,7 +60,7 @@ function capsule(attempt: number): KernelInputSnapshotV1 {
     failedStage: 'canary',
     facts,
     personas: [],
-    claims: { probe: `ex-${attempt}` },
+    claims: { probe: `ex-${attempt}`, anonControls: [], controls: [], transcript: null },
     canaries: [],
     policyPremise: null,
     verdict: { confirmed: false, reasonCode: 'no_leak', rejectedBy: 'canary', reason: 'no leak' },

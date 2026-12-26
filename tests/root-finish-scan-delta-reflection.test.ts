@@ -122,9 +122,9 @@ describe('(a) the one structural hold: sub-worker results in flight', () => {
 
   it('new board leads and worker reports never hold or re-open a finish', async () => {
     const h = harness()
-    h.board.postLead('w9', 'src/old', 'seen before')
+    h.board.postLead('w9', 'src/old', 'seen before', { kind: 'model_authored' })
     h.board.postNote('w9', 'worker report: probed /a')
-    h.board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
+    h.board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     assert.match(h.root.hostFacts(), / board_leads=2 /)
     assert.deepEqual(await h.finish('inconclusive'), finished('inconclusive'))
     assert.ok(!h.counters.some(c => c.startsWith('root.finish.reflection')), h.counters.join(','))

@@ -74,7 +74,7 @@ const text = (data: string) => ({ opcode: 'text' as const, data: Buffer.from(dat
 
 test('the upgrade hop is released after the 101, before any frame', TEST_OPTS, async t => {
   const { session, hooks } = await openSession(t, () => null)
-  assert.equal(session.handshake.accepted, true)
+  assert.equal(session.handshake.verdict.kind, 'accepted')
   assert.deepEqual(hooks.counts, {
     upgradeReleases: 1,
     frameEntries: 0,

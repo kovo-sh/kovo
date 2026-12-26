@@ -193,8 +193,10 @@ describe('wait_for_workers openLeads (c90 M4-A)', () => {
     async () => {
       const { pool, controller, close, board, counters } = parkedPool(T0 + 500)
       try {
-        board.postLead('w9', 'area/sub', 'covered by the running verify w1')
-        board.postLead('w9', 'billing', 'no verify worker on billing')
+        board.postLead('w9', 'area/sub', 'covered by the running verify w1', {
+          kind: 'model_authored',
+        })
+        board.postLead('w9', 'billing', 'no verify worker on billing', { kind: 'model_authored' })
         const { result } = await recordingTimers(() => pool.wait(controller.signal))
         assert.deepEqual(result.openLeads, [
           {

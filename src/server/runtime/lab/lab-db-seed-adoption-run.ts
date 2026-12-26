@@ -100,7 +100,7 @@ async function adoptionDatabases(
   readonly skipped: readonly DatabaseReachabilityWarning[]
 }> {
   const expanded = await expandServerSiblingDatabases(conns, exec, signal)
-  discoveryGaps.push(...expanded.gaps)
+  discoveryGaps.push(...expanded.gaps.map(g => g.detail))
   const all = expanded.conns
   const candidates: CandidateDatabase[] = []
   const failed = new Map<string, string>()

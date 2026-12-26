@@ -108,7 +108,7 @@ describe('WebSocketSession oversized-frame containment', () => {
       { address: '127.0.0.1', family: 4 },
       { egress: { proxy: null, mtls: null }, maxBufferedBytes: 64 * 1024, timeoutMs: 2_000 },
     )
-    assert.equal(session.handshake.accepted, true)
+    assert.equal(session.handshake.verdict.kind, 'accepted')
     return { session, ...started }
   }
 

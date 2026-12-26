@@ -3,6 +3,7 @@
  * process over its own on-disk database and root filesystem, and the scripted model as a real `/v1/responses` listener.
  * Faults land only on those edges; the product between them runs unchanged.
  */
+import { randomUUID } from 'node:crypto'
 import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -22,6 +23,9 @@ import {
 import { SHELL_HTTP_TOOL, SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/shell-surface.ts'
 import type { FaultPlan, SynthTargetManifest } from '../../scripts/lib/synth-llm/types.ts'
 import type { SimModel } from './sim-provider.ts'
+
+/** `DOCKER_HOST` of an engine that is not there: a simulated lab never reads the containers of the host it runs on. */
+export const NO_ENGINE_HOST = 'unix:///run/kovo-test/docker.sock'
 
 export type TwinMode = 'vulnerable' | 'hardened'
 
@@ -55,6 +59,8 @@ export interface AppMachine {
   readonly rootfs: string
   /** Connect to the app's database (created empty on first use). */
   connect(): AppDatabase
+  /** A fresh UUID for a session, token or row. */
+  newId(): string
 }
 
 export const HANDLES = ['member_a', 'member_b'] as const
@@ -62,7 +68,7 @@ export type Handle = (typeof HANDLES)[number]
 const TENANTS: Readonly<Record<Handle, string>> = { member_a: 'tenant-a', member_b: 'tenant-b' }
 export const isHandle = (value: unknown): value is Handle => HANDLES.some(h => h === value)
 
-type Send = (method: string, path: string, init?: RequestInit) => Promise<Response>
+export type Send = (method: string, path: string, init?: RequestInit) => Promise<Response>
 
 export interface FaultApp {
   readonly name: string
@@ -144,6 +150,73 @@ export class FaultSchedule {
 
 class DatabaseRefused extends Error {}
 
+const DATABASE_DIR = 'database'
+const ROOTFS_DIR = 'rootfs'
+
+/** The machines one build of a fault app runs on; the schedule's database faults land once `armed`. */
+export class AppMachines implements Disposable {
+  readonly #app: FaultApp
+  readonly #mode: TwinMode
+  readonly #schedule: FaultSchedule
+  readonly #newId: () => string
+  readonly #connections = new DisposableStack()
+  /** Set once the members are signed in: the sign-in itself never meets a fault. */
+  armed = false
+
+  constructor(app: FaultApp, mode: TwinMode, schedule: FaultSchedule, newId: () => string) {
+    this.#newId = newId
+    this.#app = app
+    this.#mode = mode
+    this.#schedule = schedule
+  }
+
+  /** Start a process on `disk`; a statement its database refuses answers 500. */
+  start(disk: string): (request: AppRequest) => AppReply {
+    for (const dir of [DATABASE_DIR, ROOTFS_DIR]) mkdirSync(join(disk, dir), { recursive: true })
+    const connect = (): AppDatabase => {
+      const db = new DatabaseSync(join(disk, DATABASE_DIR, 'app.sqlite'))
+      this.#connections.defer(() => db.close())
+      const statement = (sql: string) => {
+        if (this.armed && this.#schedule.cross('database') !== undefined)
+          throw new DatabaseRefused('connection refused')
+        return db.prepare(sql)
+      }
+      return {
+        all: (sql, ...params) => statement(sql).all(...params),
+        run: (sql, ...params) => void statement(sql).run(...params),
+      }
+    }
+    const rootfs = join(disk, ROOTFS_DIR)
+    const answer = this.#app.start({ mode: this.#mode, rootfs, connect, newId: this.#newId })
+    return request => {
+      try {
+        return answer(request)
+      } catch (err) {
+        if (!(err instanceof DatabaseRefused)) throw err
+        return json(500, { error: 'database unavailable' })
+      }
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.#connections.dispose()
+  }
+}
+
+/** Sign every member in over `send`. */
+export async function signInMembers(
+  app: FaultApp,
+  send: Send,
+): Promise<readonly SynthStaticTargetPersona[]> {
+  const personas: SynthStaticTargetPersona[] = []
+  for (const handle of HANDLES) {
+    const tenantRef = TENANTS[handle]
+    const credential = await app.signIn(handle, send)
+    personas.push({ handle, roleLabel: `${tenantRef} member`, tenantRef, ...credential })
+  }
+  return personas
+}
+
 // ---------------------------------------------------------------------------------------------
 // The target edge
 // ---------------------------------------------------------------------------------------------
@@ -174,9 +247,6 @@ async function readText(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-const DATABASE_DIR = 'database'
-const ROOTFS_DIR = 'rootfs'
-
 /** Start `app`, sign both members in, then arm `schedule`: the sign-in itself never meets a fault. */
 export async function openLoopbackTarget(
   app: FaultApp,
@@ -189,41 +259,21 @@ export async function openLoopbackTarget(
   opening.use(cleanup)
   const root = mkdtempSync(join(tmpdir(), 'kovo-loopback-'))
   cleanup.defer(() => rmSync(root, { recursive: true, force: true }))
-  let armed = false
+  const machines = cleanup.use(new AppMachines(app, mode, schedule, randomUUID))
   let forks = 0
 
   const boot = async (disk: string): Promise<AppProcess> => {
-    for (const dir of [DATABASE_DIR, ROOTFS_DIR]) mkdirSync(join(disk, dir), { recursive: true })
-    const connect = (): AppDatabase => {
-      const db = new DatabaseSync(join(disk, DATABASE_DIR, 'app.sqlite'))
-      cleanup.defer(() => db.close())
-      const statement = (sql: string) => {
-        if (armed && schedule.cross('database') !== undefined)
-          throw new DatabaseRefused('connection refused')
-        return db.prepare(sql)
-      }
-      return {
-        all: (sql, ...params) => statement(sql).all(...params),
-        run: (sql, ...params) => void statement(sql).run(...params),
-      }
-    }
-    const answer = app.start({ mode, rootfs: join(disk, ROOTFS_DIR), connect })
+    const answer = machines.start(disk)
     const serve = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       const method = req.method ?? 'GET'
       const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
       const body = await readText(req)
-      if (armed && schedule.cross('target', `${method} ${path}`) !== undefined) {
+      if (machines.armed && schedule.cross('target', `${method} ${path}`) !== undefined) {
         req.socket.resetAndDestroy()
         return
       }
       const headers = req.headers as AppRequest['headers']
-      let reply: AppReply
-      try {
-        reply = answer({ method, path, headers, body })
-      } catch (err) {
-        if (!(err instanceof DatabaseRefused)) throw err
-        reply = json(500, { error: 'database unavailable' })
-      }
+      const reply = answer({ method, path, headers, body })
       res.writeHead(reply.status, reply.headers).end(reply.body)
     }
     const server = createServer((req, res) => {
@@ -242,13 +292,8 @@ export async function openLoopbackTarget(
 
   const liveDisk = join(root, 'live')
   const live = await boot(liveDisk)
-  const personas: SynthStaticTargetPersona[] = []
-  for (const handle of HANDLES) {
-    const tenantRef = TENANTS[handle]
-    const credential = await app.signIn(handle, live.send)
-    personas.push({ handle, roleLabel: `${tenantRef} member`, tenantRef, ...credential })
-  }
-  armed = true
+  const personas = await signInMembers(app, live.send)
+  machines.armed = true
   const [method, path] = app.routes[0]!
   opening.move()
   return {

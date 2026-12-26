@@ -11,10 +11,10 @@
  *    (`boundary/custody/vault.ts` re-exports it; `ProjectsRepository.deleteProject` calls it after
  *    the cascade commits).
  */
-import { unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AssessmentCheckId, CheckCoverage, Finding } from '../../../domain.ts'
 import { kovoCredentialsDir } from '../config/kovo-paths.ts'
+import { discardCredentialFiles } from './persona-sidecars.ts'
 
 export type ApprovalDecisionKind = 'approve' | 'escalate_human' | 'deny'
 export type ApprovalDecidedBy =
@@ -36,6 +36,7 @@ export type ApprovalFailSafeReason =
   | 'judge_provider_stall'
   | 'judge_provider_stream_drop'
   | 'judge_provider_context_overflow'
+  | 'judge_provider_request_rejected'
   | 'judge_invalid_response'
   | 'judge_provider_unavailable'
 
@@ -91,7 +92,7 @@ export function checkCoverage(
 }
 
 /**
- * Remove local 0600 persona credential & minted session files for one or more credential IDs.
+ * Remove local 0600 persona credential files and all their sidecars for one or more credential IDs.
  * Intended to run after a project-deletion transaction commits so credential files are never
  * orphaned on disk and a rolled-back transaction never loses credentials.
  */
@@ -103,21 +104,7 @@ export function deletePersonaCredentialFiles(
   const credDir = kovoCredentialsDir(dataDirectory)
   for (const credentialId of credentialIds) {
     if (!credentialId || credentialId.includes('..') || /[\\/\0]/.test(credentialId)) continue
-    const basePath = join(credDir, credentialId)
-    for (const candidate of [
-      basePath,
-      `${basePath}.session`,
-      `${basePath}.v3.session`,
-      `${basePath}.headers`,
-      `${basePath}.retired`,
-    ]) {
-      try {
-        unlinkSync(candidate)
-        removed += 1
-      } catch {
-        // Already absent or unreadable; best-effort cleanup.
-      }
-    }
+    removed += discardCredentialFiles(join(credDir, credentialId))
   }
   return removed
 }

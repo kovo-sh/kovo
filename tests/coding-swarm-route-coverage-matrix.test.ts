@@ -86,7 +86,7 @@ const specRow = (method: string, pathTemplate: string): OpenapiRouteRow => ({
   pathTemplate,
   sourceFile: 'openapi.yaml',
   line: 1,
-  guardChain: [],
+  security: { kind: 'undeclared' },
   paramSlots: [],
 })
 

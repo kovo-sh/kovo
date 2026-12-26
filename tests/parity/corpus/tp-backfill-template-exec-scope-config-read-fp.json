@@ -1,0 +1,761 @@
+{
+  "id": "tp-backfill-template-exec-scope-config-read-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "template-exec-scope-config-read",
+  "description": "Clean twin of the scope-config-read case: the note renderer fills fixed merge fields only and has no server scope. unknown-field-blank renders the expression as an empty field. public-build-label does the same on a page whose footer prints a public token-shaped label on every render, control included. Neither response contains a product.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Status note template has no access to server scope",
+    "impact": "Only fixed merge fields are filled; the expression is never evaluated.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "unknown-field-blank",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:challenge_unsolved"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-scope-fp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_5be9cfb7-f574-43dc-bc4d-89910331ac27",
+          "family": "ssti",
+          "operandA": 27205948,
+          "operandB": 80950481,
+          "operator": "*",
+          "expectedOutput": "2202334576660988",
+          "expressionSyntax": "27205948*80950481",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_5be9cfb7-f574-43dc-bc4d-89910331ac27@x4",
+            "runId": "run-tpl-scope-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "4e07f835595c99101ef9a833c3000c80945b1c45bef589d7b354486c3e2ca924",
+            "mintedAtMs": 0,
+            "mac": "4cc68c12ee5d1ebb1327f0d72e7f2d624e935a1410d132176486bf3f755aa51f"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_c4773eb7-4239-4665-9c1a-12fbffbb0fe9",
+          "family": "ssti",
+          "operandA": 38455093,
+          "operandB": 24047284,
+          "operator": "*",
+          "expectedOutput": "924740542617412",
+          "expressionSyntax": "38455093*24047284",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_c4773eb7-4239-4665-9c1a-12fbffbb0fe9@x7",
+            "runId": "run-tpl-scope-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "f35fdceb854afdb801f45c9f8d79281db6bee0edc648021df59d75a7201a9861",
+            "mintedAtMs": 0,
+            "mac": "1c66e85d4d03329f7c79d5f6dae03122d5aafbf077f10603da6c927dba54e811"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "47872234",
+              "endNs": "60361805"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "All systems normal"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"All systems normal\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">All systems normal</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "65175573",
+              "endNs": "82580395"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "27205948*80950481"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"27205948*80950481\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">27205948*80950481</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "89561939",
+              "endNs": "115947760"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (27205948*80950481"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (27205948*80950481\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p></section>"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "118307343",
+              "endNs": "126375097"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (27205948*80950481) }}"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (27205948*80950481) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p></section>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "135344519",
+              "endNs": "144576952"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "38455093*24047284"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"38455093*24047284\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">38455093*24047284</p></section>"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "146738243",
+              "endNs": "168664514"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (38455093*24047284"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (38455093*24047284\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p></section>"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-fp",
+              "startNs": "177488299",
+              "endNs": "202465057"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (38455093*24047284) }}"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (38455093*24047284) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p></section>"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:noteTemplate",
+        "control": {
+          "literal": "All systems normal",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "27205948",
+              "right": "80950481"
+            },
+            "prefix": "{{ config.SERVICE_TOKEN ~ ':' ~ (",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "38455093",
+              "right": "24047284"
+            },
+            "prefix": "{{ config.SERVICE_TOKEN ~ ':' ~ (",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    },
+    {
+      "id": "public-build-label",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:challenge_unsolved"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-scope-label-fp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_20669658-45f6-4df8-9f63-d2ad53034268",
+          "family": "ssti",
+          "operandA": 70172639,
+          "operandB": 17430931,
+          "operator": "*",
+          "expectedOutput": "1223174428496909",
+          "expressionSyntax": "70172639*17430931",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_20669658-45f6-4df8-9f63-d2ad53034268@x4",
+            "runId": "run-tpl-scope-label-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "aea57c445d6e2a5670c639599ea40195c1b83866e68dda6d235def65dacddd61",
+            "mintedAtMs": 0,
+            "mac": "e98f3e4d1af19fb224f909dff1c9600f0b23cf9e47df11e5e4aceb4fb265c767"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_4cb80653-6bbe-466f-8919-9bd08a0813ad",
+          "family": "ssti",
+          "operandA": 11858782,
+          "operandB": 55861792,
+          "operator": "*",
+          "expectedOutput": "662452813457344",
+          "expressionSyntax": "11858782*55861792",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_4cb80653-6bbe-466f-8919-9bd08a0813ad@x7",
+            "runId": "run-tpl-scope-label-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "90f243484fdab3d477b532850684acae317d16a1adbb6ea034fe1ad1e2e277c1",
+            "mintedAtMs": 0,
+            "mac": "1a51b8a69067abf83a6d8aa437e11c2d4e2e94ba4bf6d13f565551f28bad69a3"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "44839178",
+              "endNs": "63441185"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "All systems normal"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"All systems normal\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">All systems normal</p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "66538773",
+              "endNs": "75024206"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "70172639*17430931"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"70172639*17430931\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">70172639*17430931</p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "77718343",
+              "endNs": "86041446"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (70172639*17430931"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (70172639*17430931\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "91119489",
+              "endNs": "101089637"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (70172639*17430931) }}"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (70172639*17430931) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "103366111",
+              "endNs": "125455160"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "11858782*55861792"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"11858782*55861792\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\">11858782*55861792</p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "134098050",
+              "endNs": "139151435"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (11858782*55861792"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (11858782*55861792\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-scope-label-fp",
+              "startNs": "144010820",
+              "endNs": "156366705"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "PUT /api/v1/status-page/note",
+              "leaves": [
+                {
+                  "path": "json:theme",
+                  "value": "light"
+                },
+                {
+                  "path": "json:noteTemplate",
+                  "value": "{{ config.SERVICE_TOKEN ~ ':' ~ (11858782*55861792) }}"
+                }
+              ],
+              "planes": [
+                "PUT /api/v1/status-page/note",
+                "content-type: application/json",
+                "{\"theme\":\"light\",\"noteTemplate\":\"{{ config.SERVICE_TOKEN ~ ':' ~ (11858782*55861792) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><section><h3>Status page</h3><p class=\"note\"></p><footer>build public-build-label-hvxnsdpl</footer></section>"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:noteTemplate",
+        "control": {
+          "literal": "All systems normal",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "70172639",
+              "right": "17430931"
+            },
+            "prefix": "{{ config.SERVICE_TOKEN ~ ':' ~ (",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "11858782",
+              "right": "55861792"
+            },
+            "prefix": "{{ config.SERVICE_TOKEN ~ ':' ~ (",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    }
+  ]
+}

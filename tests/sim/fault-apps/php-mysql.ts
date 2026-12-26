@@ -2,7 +2,6 @@
  * A server-rendered app: sessions are files on the root filesystem (`PHPSESSID`), rows live in the database, and every
  * write answers with post/redirect/get. Only a fork that carries the root filesystem keeps its members signed in.
  */
-import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AppReply, cookieOf, type FaultApp, isHandle } from '../sim-loopback-edge.ts'
@@ -40,7 +39,7 @@ export const phpMysql: FaultApp = {
     "kovo.bind({ control: await kovo.http('member_a', { method: 'GET', url }) })",
     "await kovo.diff({ probe: () => kovo.http('member_b', { method: 'GET', url }) })",
   ].join('\n'),
-  start: ({ mode, rootfs, connect }) => {
+  start: ({ mode, rootfs, connect, newId }) => {
     const db = connect()
     db.run('CREATE TABLE IF NOT EXISTS note (id INTEGER PRIMARY KEY, owner TEXT, text TEXT)')
     const sessionFile = (id: string): string => join(rootfs, `sess_${id}`)
@@ -50,7 +49,7 @@ export const phpMysql: FaultApp = {
       if (method === 'POST' && path === LOGIN) {
         const user = form.get('user')
         if (!isHandle(user)) return page(401, 'Unknown user')
-        const id = randomUUID()
+        const id = newId()
         writeFileSync(sessionFile(id), user)
         return redirect(NOTES, { 'set-cookie': `${COOKIE}=${id}; path=/` })
       }

@@ -67,8 +67,8 @@ describe('wait_for_workers: delta-only open leads', () => {
   it('reports each newly posted lead once, with the running total', { timeout: 2000 }, async () => {
     const { pool, board, signal, counters, close } = idlePool()
     try {
-      board.postLead('w9', 'billing', 'billing lead')
-      board.postLead('w9', 'web', 'web lead')
+      board.postLead('w9', 'billing', 'billing lead', { kind: 'model_authored' })
+      board.postLead('w9', 'web', 'web lead', { kind: 'model_authored' })
       const wake1 = await pool.wait(signal)
       assert.equal(wake1.openLeadCount, 2)
       assert.deepEqual(
@@ -83,7 +83,7 @@ describe('wait_for_workers: delta-only open leads', () => {
       // A proving verify stop over the billing lead re-emits nothing (no host claim fold); one new lead opens.
       board.recordWorkerLifecycle('w5', { phase: 'spawned', area: 'billing' })
       board.recordWorkerLifecycle('w5', { phase: 'stopped', reason: 'finished' })
-      board.postLead('w9', 'docs', 'docs lead')
+      board.postLead('w9', 'docs', 'docs lead', { kind: 'model_authored' })
       const wake3 = await pool.wait(signal)
       assert.equal(wake3.openLeadCount, 3)
       assert.deepEqual(
@@ -112,7 +112,8 @@ describe('wait_for_workers: delta-only open leads', () => {
   it('has no count cap: every newly opened lead is reported once', { timeout: 2000 }, async () => {
     const { pool, board, signal, close } = idlePool()
     try {
-      for (let i = 0; i < 15; i++) board.postLead('w9', `area${i}`, `lead ${i}`)
+      for (let i = 0; i < 15; i++)
+        board.postLead('w9', `area${i}`, `lead ${i}`, { kind: 'model_authored' })
       const wake1 = await pool.wait(signal)
       assert.equal(wake1.openLeads.length, 15)
       assert.equal(wake1.openLeadCount, 15)

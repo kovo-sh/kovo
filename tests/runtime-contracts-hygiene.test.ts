@@ -171,8 +171,8 @@ describe('[cell-tick] ctrip / leads_open / provers', () => {
       assert.equal(n('lead_opened') - n('lead_left_open'), expected)
     }
     const host = boardLeadHost()
-    const first = board.postLead('w1', 'src', 'first').event.seq
-    const second = board.postLead('w1', 'src', 'second').event.seq
+    const first = board.postLead('w1', 'src', 'first', { kind: 'model_authored' }).event.seq
+    const second = board.postLead('w1', 'src', 'second', { kind: 'model_authored' }).event.seq
     openNow(2)
     leads.claim(first, 'w2', host)
     leads.claim(first, 'w2', host)
@@ -181,7 +181,11 @@ describe('[cell-tick] ctrip / leads_open / provers', () => {
     openNow(2)
     // The routed form takes the place of an open lead, then of a claimed one.
     const attach = (seq: number, text: string) =>
-      leads.attachRoute(seq, 'w3', () => board.postLead('w3', 'src', text).event)
+      leads.attachRoute(
+        seq,
+        'w3',
+        () => board.postLead('w3', 'src', text, { kind: 'model_authored' }).event,
+      )
     attach(first, 'first, routed')
     openNow(2)
     leads.claim(second, 'w3', host)

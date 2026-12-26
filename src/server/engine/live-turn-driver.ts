@@ -222,10 +222,7 @@ function noteToolSurface(deps: V9TurnDriverDeps, toolNames: readonly string[]): 
 function toCircuitFailureKind(typed: ProviderFailureError | null): ProviderCircuitFailureKind {
   if (!typed) return 'other'
   if (typed.kind === 'stall') return 'stall_timeout'
-  if (typed.kind === 'rate_limited' || typed.kind === 'quota' || typed.kind === 'auth' || typed.kind === 'server' || typed.kind === 'stream_drop' || typed.kind === 'context_overflow') {
-    return typed.kind
-  }
-  return 'other'
+  return typed.kind
 }
 
 interface CandidateAttemptOutcome {

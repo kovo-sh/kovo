@@ -27,6 +27,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-ws-external.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { wsResolver } from './helpers/ws-handle-resolver.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const BEARER = 'tok-bearer-k3b-5c0e9a71d4'
@@ -236,8 +237,10 @@ test('malformed query / binary frames fail closed before planning; connect-query
     allowedOrigins: new Set(['http://127.0.0.1:1']),
     canaryOrigins: new Set<string>(),
   }
-  const plan = planProveWebsocket({ url: 'ws://127.0.0.1:1/s', query: { t: 'H' } }, scope, t =>
-    t === 'H' ? 'resolved' : t,
+  const plan = planProveWebsocket(
+    { url: 'ws://127.0.0.1:1/s', query: { t: 'H' } },
+    scope,
+    wsResolver(t => (t === 'H' ? 'resolved' : t)),
   )
   assert.equal(plan.pathAndQuery, '/s?t=resolved', 'query values resolve mint handles')
 

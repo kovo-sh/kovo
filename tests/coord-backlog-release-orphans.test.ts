@@ -18,7 +18,10 @@ const OLD = '2026-01-01T00:00:00.000Z'
 const NEW = '2026-02-01T00:00:00.000Z'
 const BEFORE = ['--before', '2026-01-15']
 const LIVE = 'src/live.ts'
-const GONE = 'src/gone.ts'
+/** Committed on main, then deleted. */
+const GONE = 'src/old/gone.ts'
+/** Never committed anywhere. */
+const PLANNED = 'src/planned.ts'
 
 const claimed = (id: string, files: string[], over: Partial<BacklogItem> = {}): BacklogItem => ({
   ...{ id, source: 'qa', track: 'systemic', priority: 'p2', urgency: 'pull', files, summary: id },
@@ -49,12 +52,20 @@ function fixture(t: TestContext, items: readonly BacklogItem[]) {
     assert.equal(r.status, 0, r.stderr)
   }
   put(join(repo, LIVE), 'export {}\n')
+  put(join(repo, GONE), 'export {}\n')
   git('init', '-q', '-b', 'main')
   git('add', '.')
   git('commit', '-q', '-m', 'init')
+  git('rm', '-q', GONE)
+  git('commit', '-q', '-m', 'drop')
   put(store, items.map(i => `${JSON.stringify(i)}\n`).join(''))
   return {
     git,
+    commitFile: (path: string) => {
+      put(join(repo, path), 'export {}\n')
+      git('add', path)
+      git('commit', '-q', '-m', `add ${path}`)
+    },
     text: () => readFileSync(store, 'utf8'),
     row: (id: string) => readBacklog(store).find(i => i.id === id),
     queue: (entries: readonly { branch: string; state: string }[]) =>
@@ -168,16 +179,60 @@ test('reconcile-orphans settles orphans and never touches an owned or newer clai
   assert.deepEqual(untouched.map(f.row), before)
 })
 
-test('--close-missing-only leaves claims with surviving files claimed', async t => {
-  const f = fixture(t, [claimed('gone', [GONE]), claimed('kept', [LIVE])])
+test('reconcile-orphans closes a claim whose file main deleted', async t => {
+  const f = fixture(t, [
+    claimed('file', [GONE]),
+    claimed('dir', ['src/old']),
+    claimed('mixed', [PLANNED, GONE]),
+  ])
+  const r = await f.run('reconcile-orphans', ...BEFORE, '--json')
+  assert.equal(r.code, 0, r.stderr)
+  assert.deepEqual(JSON.parse(r.stdout).closed, ['file', 'dir', 'mixed'])
+  for (const id of ['file', 'dir', 'mixed']) {
+    assert.equal(f.row(id)?.status, 'done')
+    assert.match(f.row(id)?.resolutionNote ?? '', /^missing_files\b/)
+  }
+})
+
+test('reconcile-orphans reopens a claim on planned files main never had', async t => {
+  const sideOnly = 'src/side-only.ts'
+  const f = fixture(t, [claimed('planned', [PLANNED]), claimed('side', [sideOnly])])
+  // Added and removed inside a merged side branch: main itself never had the file.
+  f.git('checkout', '-q', '-b', 'side')
+  f.commitFile(sideOnly)
+  f.git('rm', '-q', sideOnly)
+  f.git('commit', '-q', '-m', 'drop side file')
+  f.git('checkout', '-q', 'main')
+  f.git('merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+
+  const r = await f.run('reconcile-orphans', ...BEFORE)
+  assert.equal(r.code, 0, r.stderr)
+  assert.match(
+    r.stdout,
+    /^closed 0 .*\nreopened 2 orphaned claims \(reason: no live owner\): planned, side\n/,
+  )
+  for (const id of ['planned', 'side']) {
+    assert.equal(f.row(id)?.status, 'open')
+    assert.equal(f.row(id)?.claimedBy, undefined)
+    assert.equal(f.row(id)?.resolutionNote, undefined)
+  }
+})
+
+test('--close-missing-only leaves claims with surviving or planned files claimed', async t => {
+  const f = fixture(t, [
+    claimed('gone', [GONE]),
+    claimed('kept', [LIVE]),
+    claimed('planned', [PLANNED]),
+  ])
   const r = await f.run('reconcile-orphans', ...BEFORE, '--close-missing-only')
   assert.equal(r.code, 0, r.stderr)
   assert.match(
     r.stdout,
-    /^closed 1 .*: gone\nreopened 0 .*\nkept 1 claimed\n {2}kept {2}files_present\n$/,
+    /^closed 1 .*: gone\nreopened 0 .*\nkept 2 claimed\n {2}kept {2}files_present\n {2}planned {2}files_never_on_main\n$/,
   )
   assert.equal(f.row('gone')?.status, 'done')
   assert.equal(f.row('kept')?.status, 'claimed')
+  assert.equal(f.row('planned')?.status, 'claimed')
 })
 
 test('reconcile-orphans refuses a missing or bad cutoff and unreadable owner evidence', async t => {

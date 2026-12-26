@@ -24,7 +24,7 @@ import {
   type ExecReviewInput,
   type ExecTier3ApprovalInput,
 } from './exec-verify-exchange.ts'
-import { proofReceiptMode } from '../../proof-receipt.ts'
+import { proofReceiptMode } from '../../kernel/support/replay-envelope-guard.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { buildInlineVerifyFeedback } from '../../replay-feedback.ts'
 import { verifyReplaySpec, type ReplayVerificationResult } from '../replay/replay-verifier.ts'
