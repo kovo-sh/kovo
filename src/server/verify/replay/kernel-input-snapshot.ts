@@ -175,6 +175,11 @@ export interface KisFact extends KisWindowStamps {
   /** BH83: prove-host event-order stamps; replay keeps the kernel's window / chronology vetoes. */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
+  /**
+   * The run-wide span of an earlier exchange in a capsule whose own facts keep round ticks (`kis-authz-core-capsule.ts`).
+   * It orders only against another `runSpan`; such a fact has no `sentOrder` / `doneOrder`, so no reader mixes the axes.
+   */
+  readonly runSpan?: { readonly sentOrder: number; readonly doneOrder: number }
 }
 export interface KisPersona {
   readonly handle: string
