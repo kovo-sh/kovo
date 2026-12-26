@@ -38,11 +38,8 @@ export const DEFAULT_MAX_RESPONSE_BYTES = BROKER_RESPONSE_BODY_HARD_MAX_BYTES
 // ---------------------------------------------------------------------------
 
 export function headersToRecord(initHeaders?: HeadersInit): LowerCaseHeaders {
-  const record = {} as LowerCaseHeaders // WHATWG `Headers` iterates lower-cased, combined names
-  new Headers(initHeaders).forEach((value, key) => {
-    record[key] = value
-  })
-  return record
+  // WHATWG `Headers` iterates lower-cased names. Repeated Set-Cookie entries keep the last value here.
+  return Object.fromEntries(new Headers(initHeaders)) as LowerCaseHeaders
 }
 
 /** The canonical `core/js/proto-keys.ts` table under its egress header-parsing name (never a second copy). */
