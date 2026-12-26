@@ -33,7 +33,13 @@ const SHA = (c: string) => c.repeat(40)
 const FILES = ['tests/a.test.ts', 'tests/b.test.ts']
 const PHASES = { plan: 0, setup: 0, tsc: 5, static: 3, tests: 7 }
 const primary = { node: 'primary', host: 'primary.invalid' }
-const gateFailures = { kind: 'sent', overlap: [], recent: [], recentOnce: [], unreadable: 0 } as const
+const gateFailures = {
+  kind: 'sent',
+  overlap: [],
+  recent: [],
+  recentOnce: [],
+  unreadable: 0,
+} as const
 const range = {
   repo: REPO,
   main: SHA('a'),
