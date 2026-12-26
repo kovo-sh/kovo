@@ -6,7 +6,7 @@
  *  - the forgery: the declared tamper kind as the host-forged technique, the exact token the probe's single
  *    representable carrier atom (`Authorization: Bearer`, one cookie pair, 2B-Pre-2k2 the one custom header whose whole
  *    value is the attested JWS, or C-44 the one query / form / JSON body slot holding it) put on the wire, bound to the broker's attested probe JWS by its SHA-256, plus
- *    the round's target-served JWS digests (`served_jws_digests` custody);
+ *    the target-issued JWS digests of the round and the run (`served_jws_digests` custody);
  *  - the invalid-credential control: the round's garbage-token `control` arm (the kernel binds it to the probe);
  *  - the `anon_denied` negative control: the round's credential-free `unauthControl` arm;
  *  - the probe's bounded effect: a write carrying exactly one host delta mint (`typedDeltaEffectOf`; a write without
@@ -71,7 +71,7 @@ export interface JwtCausalCustody {
 }
 
 /** One recorded exchange's raw request as the kernel's JWT slot reading (a body recorded without its wire text: unread). */
-const slotRequestOf = (ex: RecordedRoundExchange): SlotRequest => ({
+export const slotRequestOf = (ex: RecordedRoundExchange): SlotRequest => ({
   pathAndQuery: ex.pathAndQuery,
   mediaType: requestMediaTypeOf(ex.requestHeaders),
   body: ex.requestBody ?? (requestBodyViewOf(ex).kind === 'absent' ? '' : null),
