@@ -157,6 +157,8 @@ function sqliteExecutor(latencyMs: number): DbPlantExecutor {
 
 /**
  * How the app's form create lands (the vulnerable app's plain insert, or one clean twin's) and guards its reads.
+ * `access_row`: the app publishes each note to every member through a `note_access` row under its own key (the
+ * scenario's seed declares the table).
  * `multi_cell`: the one fresh note carries the title in its `body` too; `audit_copy`: the app also files the title in a
  * distinct audit row (a second row holding the canary); `sibling_copy`: the app also files the title in the `events`
  * table of its last sibling database. `item_*` (`POST /items/add/ -> 302 /items/<id>/change/`): the app also files
@@ -172,6 +174,7 @@ export type Twin =
   | 'double_insert'
   | 'filed_under_other'
   | 'audit_same_pk'
+  | 'access_row'
   | 'owner_only_write'
   | 'multi_cell'
   | 'audit_copy'
@@ -260,6 +263,10 @@ async function startApp(
             sibling.prepare('INSERT INTO events (label) VALUES (?)').run(title)
             sibling.close()
           }
+          if (twin === 'access_row')
+            db.prepare("INSERT INTO note_access (note_id, audience) VALUES (?, 'all_members')").run(
+              id,
+            )
           if (twin === 'audit_same_pk')
             db.prepare('INSERT INTO audit_log (id, actor_id, body) VALUES (?, ?, ?)').run(
               id,
