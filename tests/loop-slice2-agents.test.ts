@@ -38,7 +38,6 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import type { Store } from '../src/server/store.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -178,7 +177,6 @@ function lifeOf<K extends AgentChat['opening'][number]['detail']['kind']>(
 }
 
 test('finders and provers run beside the Root: rows, system lines, links, stop causes, no credential', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const proverStarted = Promise.withResolvers<void>()
   const finderDone = Promise.withResolvers<void>()
   const secondStopped = Promise.withResolvers<void>()

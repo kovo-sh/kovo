@@ -11,7 +11,7 @@ export function TimelineFrame({
   trail,
   children,
 }: {
-  /** The way out of the run, at the top left; null where the app around the page has its own. */
+  /** The way out of the run, at the top left. */
   back: ReactNode
   runId: string
   runName: string
@@ -25,12 +25,8 @@ export function TimelineFrame({
         aria-label="Breadcrumb"
         className="flex h-11 flex-none items-center gap-2 border-b border-line px-[18px] text-[13px]"
       >
-        {back !== null && (
-          <>
-            {back}
-            <span aria-hidden="true" className="mx-1 h-4 w-px flex-none bg-line-2" />
-          </>
-        )}
+        {back}
+        <span aria-hidden="true" className="mx-1 h-4 w-px flex-none bg-line-2" />
         <Link
           to="/runs/$runId"
           params={{ runId }}

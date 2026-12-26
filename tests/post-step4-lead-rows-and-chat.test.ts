@@ -54,7 +54,6 @@ import {
   type Scan,
   type Session,
 } from './helpers/post-loop-close.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -84,7 +83,6 @@ async function get<T>(
   s: Pick<Scan, 'storage' | 'runId'>,
   ask: { readonly stepId: string } | { readonly agentId: string } | null = null,
 ): Promise<T> {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { runId, storage } = s
   const response = runTimelineResponse(
     () => storage,

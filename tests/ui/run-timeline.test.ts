@@ -1,11 +1,13 @@
 /**
- * Run timeline page in a real browser: first view, keyboard, URL state, step pages, live rows, layout, and the dev
- * setting. Set `KOVO_UI_SHOTS_DIR=<dir>` to also capture screenshots.
+ * The run viewer's timeline page in a real browser: first view, keyboard, URL state, step pages, live rows and layout;
+ * and Kovo's own web app without it. Set `KOVO_UI_SHOTS_DIR=<dir>` to also capture screenshots.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -30,6 +32,7 @@ import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-ti
 import { reviewTranscriptDir } from '../../src/server/orchestration/reviewer-conversation.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
+import { RunViewer } from '../../tools/run-viewer/server/app.ts'
 import { recordSyntheticLoop } from '../helpers/synthetic-loop-run.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
@@ -38,6 +41,7 @@ import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.t
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
+const TOKEN = 'test-token-0123456789-0123456789-abcdef'
 const ORIGIN = 'https://app-a.example'
 const BRIEF = `# Turn-0 brief for app-a\n\n${'- GET /items/{id}\n'.repeat(120)}LAST LINE OF THE BRIEF`
 
@@ -706,34 +710,42 @@ test('run timeline page', async t => {
   await recordEnding(store, endedRunId)
   const syntheticRunId = createRun(store, projectId, 'A synthetic run of 1,000 turns')
   await recordSyntheticLoop(store, syntheticRunId, 1_000)
-  store.close() // the server takes the data directory's lock
+  store.close() // Kovo's server takes the data directory's lock
+  {
+    using db = new DatabaseSync(join(dataDir, 'kovo.sqlite'))
+    const start = db.prepare("UPDATE runs SET status = 'running' WHERE id = ?")
+    for (const id of [runId, liveRunId]) start.run(id) // only a run that is going has a live stream
+  }
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
   writeFileSync(join(shared, 'sdk.md'), 'SDK docs for the run\n')
 
-  const serve = (setting: string) =>
-    spawnKovoServer({
-      dataDir,
-      cwd: REPO_ROOT,
-      env: {
-        KOVO_ALLOW_LOCAL_MODEL: '1',
-        KOVO_OFFLINE: '',
-        KOVO_PUBLIC_ORIGIN: '',
-        KOVO_DEV_RUN_TIMELINE: setting,
-        // This process writes the events, so the server only sees them on its keepalive tick.
-        KOVO_SSE_KEEPALIVE_MS: '200',
-      },
-    })
-  let server = await serve('1')
-  t.after(() => server.stop())
+  const [pagesDir, workRoot] = [join(dataDir, 'viewer-pages'), join(dataDir, 'viewer-work')]
+  mkdirSync(workRoot)
+  const vite = join(REPO_ROOT, 'node_modules/vite/bin/vite.js')
+  const build = ['build', 'tools/run-viewer', '--outDir', pagesDir, '--emptyOutDir']
+  execFileSync(process.execPath, [vite, ...build], { cwd: REPO_ROOT, stdio: 'pipe' })
+  const viewer = new RunViewer({
+    roots: [dataDir],
+    auth: { kind: 'token', token: TOKEN },
+    pagesDir,
+    workRoot,
+  })
+  const server = await viewer.listen(0, '127.0.0.1')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
   const page = await context.newPage()
   const pageErrors: string[] = []
   page.on('pageerror', error => pageErrors.push(String(error)))
-  const secret = await server.readBootstrapSecret()
-  await page.goto(`${server.origin}/?bootstrap=${encodeURIComponent(secret ?? '')}`)
+  await page.goto(`${origin}/`)
+  await page.getByLabel('Access token').fill(TOKEN)
+  await page.getByRole('button', { name: 'Sign in' }).click()
 
   const row = (name: string) => page.locator('[data-row]').filter({ hasText: name })
   const focused = () => page.evaluate(() => document.activeElement?.textContent ?? '')
@@ -766,11 +778,8 @@ test('run timeline page', async t => {
       [1440, 900],
     ] as const) {
       await page.setViewportSize({ width, height })
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate(mode => {
-          document.documentElement.dataset.appearance = mode
-          document.documentElement.dataset.theme = mode
-        }, theme)
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme })
         await settleUi(page)
         await assertLayoutGates(page, { label: `${name} ${width} ${theme}` })
         if (!SHOTS_DIR) continue
@@ -781,11 +790,10 @@ test('run timeline page', async t => {
     await page.setViewportSize({ width: 1280, height: 720 })
   }
 
-  await t.test('the run header links to three collapsed rows', async () => {
-    await page.goto(`${server.origin}/runs/${runId}`)
-    await page.getByTestId('run-timeline-link').click()
+  await t.test('the runs list links to three collapsed rows', async () => {
+    await page.locator(`a[href="/runs/${runId}"]`).click()
     await row('Turn-0').waitFor()
-    assert.equal(new URL(page.url()).pathname, `/runs/${runId}/timeline`)
+    assert.equal(new URL(page.url()).pathname, `/runs/${runId}`)
     assert.equal(await page.locator('[data-row]').count(), 3)
     await checkLayout('first-view')
   })
@@ -864,7 +872,7 @@ test('run timeline page', async t => {
         const [, rest] = pathname.split(`/api/runs/${loopRunId}/timeline`)
         if (rest !== undefined && !fetched.includes(rest + search)) fetched.push(rest + search)
       })
-      await page.goto(`${server.origin}/runs/${loopRunId}/timeline`)
+      await page.goto(`${origin}/runs/${loopRunId}`)
       await row('Continuous loop').click()
       await row('Root (30 turns)').waitFor()
       assert.deepEqual(fetched, [''])
@@ -995,7 +1003,7 @@ test('run timeline page', async t => {
     const live = loopRecorder(eventsTable(dataDir), dataDir, liveRunId)
     t.after(() => live.close())
     for (let n = 1; n <= 7; n += 1) await live.record(n)
-    await page.goto(`${server.origin}/runs/${liveRunId}/timeline?open=continuous_loop&agent=root`)
+    await page.goto(`${origin}/runs/${liveRunId}?open=continuous_loop&agent=root`)
     await turn(7).waitFor()
     await untilTurnInUrl(7)
     await live.record(8)
@@ -1019,7 +1027,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('an older run says it was not recorded', async () => {
-    await page.goto(`${server.origin}/runs/${olderRunId}/timeline?open=turn0`)
+    await page.goto(`${origin}/runs/${olderRunId}?open=turn0`)
     await page.getByRole('row', { name: /^Turn-0 not recorded for this run/ }).waitFor()
     await page.getByRole('row', { name: /^Continuous loop not recorded for this run/ }).waitFor()
     await row('Post-loop review').getByText('not recorded for this run').waitFor()
@@ -1032,7 +1040,7 @@ test('run timeline page', async t => {
   await t.test(
     'an older run with a transcript shows its chat and what was not recorded',
     async () => {
-      await page.goto(`${server.origin}/runs/${transcriptRunId}/timeline?open=continuous_loop`)
+      await page.goto(`${origin}/runs/${transcriptRunId}?open=continuous_loop`)
       await row('Root (3 turns)').getByText('times not recorded').waitFor()
       await row('Root (3 turns)').click()
       await turn(3).getByText('The old reply of turn 3').waitFor()
@@ -1061,7 +1069,7 @@ test('run timeline page', async t => {
   )
 
   await t.test('sub-agents have rows and chats, linked to each other', async () => {
-    await page.goto(`${server.origin}/runs/${agentsRunId}/timeline?open=continuous_loop`)
+    await page.goto(`${origin}/runs/${agentsRunId}?open=continuous_loop`)
     const names = page.locator('[data-row][aria-level="2"] [role=gridcell]:first-child')
     await names.first().waitFor()
     const prover = 'w2 prover: lead #12 POST /api/orgs/:id/members/:id/roles'
@@ -1107,9 +1115,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('results have their own column, beside a waterfall that stays visible', async () => {
-    await page.goto(
-      `${server.origin}/runs/${resultsRunId}/timeline?open=continuous_loop.turn0&agent=root`,
-    )
+    await page.goto(`${origin}/runs/${resultsRunId}?open=continuous_loop.turn0&agent=root`)
     await turn(1).getByText('Trying it all').waitFor()
     const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
     assert.equal(await resultOf('Root (1 turn)'), '1 confirmed')
@@ -1191,7 +1197,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('the end of the loop opens to its four steps, each with its page', async () => {
-    await page.goto(`${server.origin}/runs/${endedRunId}/timeline?open=continuous_loop`)
+    await page.goto(`${origin}/runs/${endedRunId}?open=continuous_loop`)
     const end = row('End the loop')
     await end.waitFor()
     assert.match(await end.innerText(), /ok\s+deadline/)
@@ -1261,7 +1267,7 @@ test('run timeline page', async t => {
         t.diagnostic(`SYNTHETIC, in Chromium, ${what}: ${Math.round(performance.now() - from)} ms`)
       }
       await timed('page load', async () => {
-        await page.goto(`${server.origin}/runs/${syntheticRunId}/timeline?open=continuous_loop`)
+        await page.goto(`${origin}/runs/${syntheticRunId}?open=continuous_loop`)
         await row('Root (1000 turns)').waitFor()
       })
       await timed('open the longest chat', async () => {
@@ -1289,7 +1295,7 @@ test('run timeline page', async t => {
   )
 
   await t.test('the post-loop review opens to how the leads were chosen', async () => {
-    await page.goto(`${server.origin}/runs/${reviewedRunId}/timeline`)
+    await page.goto(`${origin}/runs/${reviewedRunId}`)
     await row('Post-loop review').getByText('partly recorded').waitFor()
     assert.equal(await page.locator('[data-row]').count(), 3, 'collapsed at first')
     await row('Post-loop review').click()
@@ -1351,9 +1357,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('each reviewed lead has its result, and opens the reviewer’s chat', async () => {
-    await page.goto(
-      `${server.origin}/runs/${leadsRunId}/timeline?open=post_loop_review.review_leads`,
-    )
+    await page.goto(`${origin}/runs/${leadsRunId}?open=post_loop_review.review_leads`)
     await row('POST /flaw').waitFor()
     const cells = await page
       .locator('[data-row][aria-level="3"]')
@@ -1401,16 +1405,24 @@ test('run timeline page', async t => {
     await checkLayout('post-loop-refused-chat')
   })
 
-  await t.test('without the dev setting there is no link and no page', async () => {
-    await server.stop()
-    server = await serve('')
-    const again = await server.readBootstrapSecret()
-    await page.goto(`${server.origin}/?bootstrap=${encodeURIComponent(again ?? '')}`)
-    await page.goto(`${server.origin}/runs/${runId}`)
+  await t.test('Kovo’s own web app has no link to it and no such page or API', async () => {
+    ensureUiBuilt()
+    const kovo = await spawnKovoServer({
+      dataDir,
+      cwd: REPO_ROOT,
+      env: { KOVO_ALLOW_LOCAL_MODEL: '1', KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '' },
+    })
+    t.after(() => kovo.stop())
+    const secret = await kovo.readBootstrapSecret()
+    await page.goto(`${kovo.origin}/?bootstrap=${encodeURIComponent(secret ?? '')}`)
+    await page.goto(`${kovo.origin}/runs/${loopRunId}`)
     await page.getByTestId('run-header-actions').waitFor()
-    assert.equal(await page.getByTestId('run-timeline-link').count(), 0)
-    await page.goto(`${server.origin}/runs/${runId}/timeline`)
-    await page.getByTestId('state-not-found').waitFor()
+    assert.equal(await page.getByRole('link', { name: 'Timeline' }).count(), 0)
+    await page.goto(`${kovo.origin}/runs/${loopRunId}/timeline`)
+    await page.getByTestId('run-header-actions').waitFor() // the run page itself: it has no such child page
+    assert.equal(await page.getByRole('treegrid').count(), 0)
+    const api = await page.request.get(`${kovo.origin}/api/runs/${loopRunId}/timeline`)
+    assert.doesNotMatch(api.headers()['content-type'] ?? '', /json/)
   })
   assert.deepEqual(pageErrors, [])
 })
