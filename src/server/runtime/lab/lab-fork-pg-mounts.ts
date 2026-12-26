@@ -668,8 +668,7 @@ async function inspectEachLive(
   if (vanished.size > 0) {
     const still = new Set(await listedIds(exec, signal))
     for (const [id, detail] of vanished)
-      if (still.has(id))
-        return { kind: 'unattested', detail: `listed container ${id}: ${detail}` }
+      if (still.has(id)) return { kind: 'unattested', detail: `listed container ${id}: ${detail}` }
   }
   return mountsOfRead(others, cached, inspected, input)
 }

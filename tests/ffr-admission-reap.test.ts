@@ -78,7 +78,9 @@ const docOf = (c: FakeContainer) => ({
           },
   },
   Mounts: c.mounts.map(m => ({
-    ...(m.kind === 'volume' ? { Type: 'volume', Name: m.name } : { Type: 'bind', Source: m.source }),
+    ...(m.kind === 'volume'
+      ? { Type: 'volume', Name: m.name }
+      : { Type: 'bind', Source: m.source }),
     ...{ Destination: m.target, RW: !m.readOnly },
   })),
 })
@@ -273,21 +275,25 @@ const ledgerOf = (): ForkLedger => ({
   ],
 })
 
-test('a fork is reaped phase by phase, each phase side by side, leaving nothing', { timeout: 5_000 }, async t => {
-  const h = reapEngine(t, HELD)
-  const ledger = ledgerOf()
-  // A serial reap would wait forever on the first removal of a phase.
-  await stopForkIsolation(h.io, ledger)
-  assert.deepEqual([ledger.created.length, h.left.size], [0, 0])
-  const phase = (name: string): number =>
-    Object.values(HELD).findIndex(names => names.includes(name))
-  const order = h.removed.map(phase)
-  assert.deepEqual(
-    order,
-    order.toSorted((a, b) => a - b),
-    'no phase starts before the last one ended',
-  )
-})
+test(
+  'a fork is reaped phase by phase, each phase side by side, leaving nothing',
+  { timeout: 5_000 },
+  async t => {
+    const h = reapEngine(t, HELD)
+    const ledger = ledgerOf()
+    // A serial reap would wait forever on the first removal of a phase.
+    await stopForkIsolation(h.io, ledger)
+    assert.deepEqual([ledger.created.length, h.left.size], [0, 0])
+    const phase = (name: string): number =>
+      Object.values(HELD).findIndex(names => names.includes(name))
+    const order = h.removed.map(phase)
+    assert.deepEqual(
+      order,
+      order.toSorted((a, b) => a - b),
+      'no phase starts before the last one ended',
+    )
+  },
+)
 
 test('one stuck resource never keeps its siblings; a pinned bridge waits for the retry', async t => {
   const h = reapEngine(t, HELD)
@@ -305,28 +311,32 @@ test('one stuck resource never keeps its siblings; a pinned bridge waits for the
   assert.deepEqual([ledger.created.length, h.left.size], [0, 0])
 })
 
-test('app mount clones are removed side by side; a failed one stays for the retry', { timeout: 5_000 }, async t => {
-  const h = reapEngine(t, { volume: HELD.volume })
-  const clones: AttachForkVolumeClone[] = HELD.volume.map(volumeName => ({
-    volume: {
-      ...{ kind: 'volume', volumeName, volumeNonce: '', dataDir: '/data' },
-      ...{ baselineVolume: null, user: '1000:1000' },
-    },
-  }))
-  const errors: unknown[] = []
-  const step = async (run: () => Promise<void>): Promise<void> =>
-    run().catch((err: unknown) => void errors.push(err))
-  h.stuck.add('data-1')
-  await reapForkClones(h.io, RUN, clones, step, signal())
-  assert.equal(errors.length, 1)
-  assert.deepEqual(
-    clones.map(c => c.volume.volumeName),
-    ['data-1'],
-  )
-  h.stuck.clear()
-  await reapForkClones(h.io, RUN, clones, step, signal())
-  assert.deepEqual([clones.length, h.left.size, errors.length], [0, 0, 1])
-})
+test(
+  'app mount clones are removed side by side; a failed one stays for the retry',
+  { timeout: 5_000 },
+  async t => {
+    const h = reapEngine(t, { volume: HELD.volume })
+    const clones: AttachForkVolumeClone[] = HELD.volume.map(volumeName => ({
+      volume: {
+        ...{ kind: 'volume', volumeName, volumeNonce: '', dataDir: '/data' },
+        ...{ baselineVolume: null, user: '1000:1000' },
+      },
+    }))
+    const errors: unknown[] = []
+    const step = async (run: () => Promise<void>): Promise<void> =>
+      run().catch((err: unknown) => void errors.push(err))
+    h.stuck.add('data-1')
+    await reapForkClones(h.io, RUN, clones, step, signal())
+    assert.equal(errors.length, 1)
+    assert.deepEqual(
+      clones.map(c => c.volume.volumeName),
+      ['data-1'],
+    )
+    h.stuck.clear()
+    await reapForkClones(h.io, RUN, clones, step, signal())
+    assert.deepEqual([clones.length, h.left.size, errors.length], [0, 0, 1])
+  },
+)
 
 /** Every container, volume and network the run's engine calls created and never removed. */
 function leaks(calls: readonly string[][], pg: Awaited<ReturnType<typeof attachedStack>>['pg']) {
