@@ -3,7 +3,7 @@
  * CC-W1D: the canary-less private-read custody evaluator (`private-read-custody.ts`) behind `read_disclosure`'s
  * `projection_differential` mode. Custody is wire-derived only: R2's non-owner-only taint rejects a value a shared
  * catalog, a third member, an anonymous caller or the viewer itself already held, in any host order, while the
- * custodian's own wire never taints. Pins the three rejecting clean-twin FP corpus cases
+ * custodian's own wire never taints. Pins the rejecting clean-twin FP corpus cases
  * (`r305-private-read-*-fp`) and shows each one's twin without the tainting exchange confirms.
  */
 import assert from 'node:assert/strict'
@@ -119,6 +119,18 @@ function staffCase(before: readonly Raw[] = [], after: readonly Raw[] = []) {
 describe('private-read custody R2: non-owner-only taint', () => {
   test('TP: only the custodian ever held the values', () => {
     assert.deepEqual(staffCase(), CONFIRMED)
+  })
+
+  const hop = (to: string): Raw => ({
+    ...get('viewer', '/api/own/band', 302, {}),
+    responseHeaders: { ...JSON_HDR, location: to },
+  })
+  test('TP twin: a viewer redirect naming another number holds nothing', () => {
+    assert.deepEqual(staffCase([hop('/bands/9100017')]), CONFIRMED)
+  })
+  test('FP: a viewer redirect naming the value, plain or in minor units, taints', () => {
+    for (const to of ['/bands/91000', '/bands/9100000'])
+      rejects(staffCase([hop(to)]), 'value_held_by_non_owner')
   })
 
   test('TP: the custodian re-reading its own values (any order) never taints', () => {
@@ -303,6 +315,8 @@ function corpusRun(c: PrivateReadCorpus, drop: ReadonlySet<string> = new Set()) 
 }
 
 const PINS = [
+  'r305-private-read-header-prior-sight-4f3923756d-fp',
+  'r305-private-read-rescaled-prior-sight-b9a7ccb5ae6b-fp',
   'r305-private-read-shared-catalog-fp',
   'r305-private-read-shared-library-item-fp',
   'r305-private-read-viewer-prior-sight-fp',
