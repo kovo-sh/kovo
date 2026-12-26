@@ -150,13 +150,13 @@ export function createBrowserVisitRecorder(deps: BrowserVisitRecorderDeps): Brow
           responseHeaders: traceHeaders,
           responseBody: factBody,
           attestedAuthHeaders: custody.kind === 'attested' ? custody.vaultHeaderNames : [],
-          sessionExpired: sessionExpiredOf(
-            x,
-            traceHeaders,
-            traceBody,
-            pRec?.loginConfig?.loginUrl ?? null,
-          ),
         },
+        sessionExpired: sessionExpiredOf(
+          x,
+          traceHeaders,
+          traceBody,
+          pRec?.loginConfig?.loginUrl ?? null,
+        ),
       })
       dropped += feed.dropped
       return exchangeId

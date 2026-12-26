@@ -14,7 +14,8 @@ export const SEAM_BROKER_REFUSAL_CODES = [
 ] as const
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
-import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
+import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
+import type { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { isOwnPrincipalMutationRefusal } from '../../boundary/transport/persona-self-principal.ts'
 import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-grant-guard.ts'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
@@ -46,14 +47,14 @@ function refusalDetailOf(cause: unknown, detail: string | undefined): string | u
  * name (`validateCallerHeaders`, never a header value), e.g. how to register an in-round redeemed Bearer.
  */
 const isCallerHeaderRefusal = (cause: unknown): cause is BrokerDenied =>
-  cause instanceof BrokerDenied && cause.reasonCode === 'forbidden_header'
+  isBrokerDenied(cause) && cause.reasonCode === 'forbidden_header'
 
 /**
  * A local-lab shared explore/recon destructive write denial (`shared_recon_destructive_refused`): its message is
  * host-authored guidance naming only the worker's own method + path and the isolated-prove alternative.
  */
 const isSharedReconDestructiveRefusal = (cause: unknown): cause is BrokerDenied =>
-  cause instanceof BrokerDenied && cause.reasonCode === 'shared_recon_destructive_refused'
+  isBrokerDenied(cause) && cause.reasonCode === 'shared_recon_destructive_refused'
 
 export class SeamBrokerRefusal extends Error {
   readonly ok = false

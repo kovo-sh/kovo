@@ -4,29 +4,28 @@
  * `read_replay_post_revoke` effect, every arm a string id. A capsule naming any other shape is refused whole.
  */
 import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import { closedKindGuard } from '../../core/closed-kind-guard.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 
 type Scope = TemporalRevocationCausalRequest['revocationScope']
 
+type ScopeArm = (v: Record<string, unknown>) => boolean
+const sessionRevoke: ScopeArm = v =>
+  v.kind === 'credential_revoke' && (v.loginRepeat === null || isStr(v.loginRepeat))
+const accountRevoke: ScopeArm = v =>
+  v.kind === 'credential_revoke' && isStr(v.freshLoginGranted) && isStr(v.freshLoginRejection)
+const grantRevoke: ScopeArm = v =>
+  v.kind === 'grant_or_share_revoke' && isStr(v.preGrantControl) && isStr(v.grantEvent)
+
 /** A closed revocation scope (the kernel's `RevocationScope<ArmId>`). */
-export function isRevocationScope(v: unknown): boolean {
-  if (!isRec(v)) return false
-  switch (v.revocation) {
-    case 'logout':
-    case 'token_revoke':
-      return v.kind === 'credential_revoke' && (v.loginRepeat === null || isStr(v.loginRepeat))
-    case 'password_reset':
-    case 'account_disable':
-      return (
-        v.kind === 'credential_revoke' && isStr(v.freshLoginGranted) && isStr(v.freshLoginRejection)
-      )
-    case 'grant_revoke':
-    case 'share_revoke':
-      return v.kind === 'grant_or_share_revoke' && isStr(v.preGrantControl) && isStr(v.grantEvent)
-    default:
-      return false
-  }
-}
+export const isRevocationScope = closedKindGuard<Scope['revocation']>('revocation', {
+  logout: sessionRevoke,
+  token_revoke: sessionRevoke,
+  password_reset: accountRevoke,
+  account_disable: accountRevoke,
+  grant_revoke: grantRevoke,
+  share_revoke: grantRevoke,
+})
 
 /** A cited `read_replay_post_revoke` effect (revoked grant G0's replay of its own pre-revoke read). */
 export const isReadReplayEffect = (v: unknown): boolean =>

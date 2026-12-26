@@ -10,6 +10,7 @@
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import { isStrictSafeMethod } from '../core/http/crud-methods.ts'
+import { assertNever } from '../run-status.ts'
 import { operationIsBatch } from '../protocol/operation-calls.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../protocol/json-path-helpers.ts'
@@ -31,6 +32,8 @@ import {
 import {
   classifyExchange,
   entryIdentity,
+  isMemberOfClass,
+  isServedSide,
   lacksCarrier,
   routeFacts,
   softShape,
@@ -48,6 +51,25 @@ export { personaCustodyIdentifiers } from '../boundary/auth/vault-auth-custody-f
 
 export const LIVE_DENIAL_LEDGER_PAIRS_RECORDED = 'rbac.live_denial_ledger.pairs_recorded'
 export const LIVE_DENIAL_LEDGER_TRUNCATED = 'rbac.live_denial_ledger.truncated'
+
+/**
+ * Host order of a fed exchange. `fact_log`: the host fact log sequenced it (every live feed). `unsequenced`: a Phase-0
+ * backfill the round's fact log never held; it orders by arrival and reads `backfilled` in the veto transcript.
+ */
+export type LedgerHostOrder =
+  | { readonly kind: 'fact_log'; readonly seq: number }
+  | { readonly kind: 'unsequenced' }
+/**
+ * Session custody of a fed exchange (Audit #1 P0-2). `attested`: the broker-attested credential generation of the sent
+ * hop. `unattested`: no generation is known, so it never bridges a 401. `expired`: the liveness verdict read session loss
+ * (login redirect, auth challenge, superseded generation), so the exchange is never a pair nor a self read.
+ */
+export type LedgerSession =
+  | { readonly kind: 'attested'; readonly generation: string }
+  | { readonly kind: 'unattested' }
+  | { readonly kind: 'expired' }
+/** What the same-origin veto transcript records: it never pairs, so it reads neither host order nor session. */
+export type VetoTranscriptExchange = Omit<LiveRoleDenialExchange, 'hostOrder' | 'session'>
 
 export interface LiveRoleDenialExchange {
   readonly exchangeId: string
@@ -72,12 +94,9 @@ export interface LiveRoleDenialExchange {
   readonly sharedScopeIds?: readonly string[]
   /** C49 Move 1: broker/vault-attested custody header names of this exchange (shaping names dropped fail-closed). */
   readonly attestedAuthHeaders?: readonly string[]
-  /** Audit #1 P0-2: broker-attested credential generation of the sent hop (absent = unknown: never bridges a 401). */
-  readonly sessionGeneration?: string | null
-  /** Audit #1 P0-2: session-liveness expiry verdict (login redirect, auth challenge, superseded generation). */
-  readonly sessionExpired?: boolean
-  /** C62: host fact-log monotonic `seq` (every production feed stamps it; fixtures: arrival order). */
-  readonly factLogSeq?: number
+  readonly session: LedgerSession
+  /** C62: the host order this exchange is indexed under. */
+  readonly hostOrder: LedgerHostOrder
 }
 /** `visibility_not_found` (DJ-VIS S1): a member `GET` 404 vs an owner 2xx; it feeds only the visibility premise. */
 export type LiveRoleDenialKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
@@ -132,17 +151,41 @@ interface LedgerRecord {
   readonly route: RouteFacts
 }
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
-/** Member classes a 200 page GET denial / an operation denial rests on (exhaustive: a new class must pick a side). */
-const DENIAL_CLASS: Readonly<
-  Record<MemberClass, { readonly page: boolean; readonly operation: boolean }>
-> = {
-  forbidden: { page: true, operation: true },
-  unauth: { page: true, operation: false },
-  redirect_away: { page: true, operation: false },
-  typed_denied: { page: false, operation: true },
-  soft_2xx: { page: false, operation: false },
-  other_status: { page: false, operation: false },
-  not_found: { page: false, operation: false },
+/** Member classes whose exchange opens a post-denial liveness window (exhaustive: a new class must pick a side). */
+const OPENS_DENIAL_WINDOW: Readonly<Record<MemberClass, boolean>> = {
+  forbidden: true,
+  unauth: true,
+  redirect_away: true,
+  typed_denied: true,
+  soft_2xx: false,
+  other_status: false,
+  not_found: false,
+}
+
+/** The denial a member variant of `memberClass` witnesses against owner control `o`; `null`: none. */
+function denialKindOf(o: Classified, memberClass: MemberClass): LiveRoleDenialKind | null {
+  const get = o.method === 'GET'
+  const page = get && o.status === 200
+  switch (memberClass) {
+    // A REST JSON GET 401/403 against an owner JSON 200 is an operation denial (Tier 2), never a page denial.
+    case 'forbidden':
+      return page && !o.jsonResponse ? 'page_denial' : 'operation_denial'
+    case 'unauth':
+      if (!page) return null
+      return o.jsonResponse ? 'operation_denial' : 'page_denial'
+    case 'redirect_away':
+      return page ? 'page_denial' : null
+    case 'typed_denied':
+      return 'operation_denial'
+    // DJ-VIS S1: a GET 404 is a visibility witness only (never an operation / page denial).
+    case 'not_found':
+      return get && o.status >= 200 && o.status < 300 ? 'visibility_not_found' : null
+    case 'soft_2xx':
+    case 'other_status':
+      return null
+    default:
+      return assertNever(memberClass, 'MemberClass')
+  }
 }
 
 export class LiveRoleDenialLedger {
@@ -226,9 +269,8 @@ export class LiveRoleDenialLedger {
    * Record a hop into the same-origin veto transcript ONLY (never classified, paired, or observed for identity /
    * liveness) and without a fact-log `seq`, so it reads `backfilled`: it vetoes a soft-200 template, never credits.
    */
-  recordVetoOnly(ex: LiveRoleDenialExchange): void {
-    const { factLogSeq: _unsequenced, ...vetoOnly } = ex
-    this.transcript.record(vetoOnly)
+  recordVetoOnly(ex: VetoTranscriptExchange): void {
+    this.transcript.record(ex, { kind: 'unsequenced' })
   }
 
   /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
@@ -276,7 +318,7 @@ export class LiveRoleDenialLedger {
         [cand.a, cand.b],
         [cand.b, cand.a],
       ] as const) {
-        if (o.member !== null || (wantOrigin && o.origin !== wantOrigin)) continue
+        if (o.side.kind !== 'owner' || (wantOrigin && o.origin !== wantOrigin)) continue
         if (
           (wantTenant && o.tenant !== wantTenant) ||
           (wantMember && m.credKey.toLowerCase() !== wantMember)
@@ -324,13 +366,13 @@ export class LiveRoleDenialLedger {
   }
 
   recordExchange(ex: LiveRoleDenialExchange): void {
-    this.transcript.record(ex)
+    this.transcript.record(ex, ex.hostOrder)
     const c = this.classify(ex)
     if (!c) return
     const slot = this.index.get(c.key) ?? []
     for (const prior of slot) {
-      if (c.member === null && prior.member !== null) this.tryPair(c, prior)
-      else if (c.member !== null && prior.member === null) this.tryPair(prior, c)
+      if (c.side.kind === 'owner' && prior.side.kind === 'member') this.tryPair(c, prior)
+      else if (c.side.kind === 'member' && prior.side.kind === 'owner') this.tryPair(prior, c)
       this.noteSoftCandidate(prior, c)
     }
     // Fresh re-witness: an entry of the same identity (every refutation-relevant field: principal, class, parity,
@@ -353,7 +395,7 @@ export class LiveRoleDenialLedger {
   recordPair(owner: LiveRoleDenialExchange, member: LiveRoleDenialExchange): boolean {
     const o = this.classify(owner),
       m = this.classify(member)
-    return Boolean(o && m && o.member === null && m.member !== null && this.tryPair(o, m))
+    return Boolean(o && m && o.side.kind === 'owner' && this.tryPair(o, m))
   }
 
   dispose(): void {
@@ -372,12 +414,12 @@ export class LiveRoleDenialLedger {
     const credKey = (ex.credKey ?? '').trim()
     // `none` is a ledger-local unauthenticated spelling: rejected here, never widened into the shared alias table.
     if (isUnauthenticatedPersonaId(credKey) || credKey.toLowerCase() === 'none') return null
-    const seq = ex.factLogSeq ?? this.seq + 1
+    const seq = ex.hostOrder.kind === 'fact_log' ? ex.hostOrder.seq : this.seq + 1
     this.seq = Math.max(this.seq, seq)
     const method = ex.method.trim().toUpperCase(),
       origin = ex.origin.trim().toLowerCase().replace(/\/+$/, '')
     const attested = attestedAuthHeaderNames(ex.attestedAuthHeaders),
-      generation = ex.sessionGeneration?.trim() || null,
+      generation = ex.session.kind === 'attested' ? ex.session.generation.trim() || null : null,
       snapshot = toWitnessSnapshot(ex, origin, method, credKey, seq, attested),
       d = ex.dispatchedAfter,
       sentAfter = Number.isSafeInteger(d) && d >= 0 && d < seq ? d : 0
@@ -393,7 +435,7 @@ export class LiveRoleDenialLedger {
     // C68: a batched GraphQL / RPC exchange is never one operation's witness (nor a self read).
     if (operationIsBatch(dReq)) return null
     this.identities.notePlane(credKey, ex.pathAndQuery, ex.requestHeaders, ex.requestBody)
-    const read = method === 'GET' && ex.status >= 200 && ex.status < 300 && !ex.sessionExpired
+    const read = method === 'GET' && ex.status >= 200 && ex.status < 300 && ex.session.kind !== 'expired'
     const json = read ? parseJsonSafe(ex.responseBody ?? undefined) : null
     const event: AliveEvent = { seq, sentAfter, exchangeId: ex.exchangeId, snapshot, generation }
     if (json?.ok) {
@@ -432,8 +474,8 @@ export class LiveRoleDenialLedger {
       generation,
       attested,
     })
-    const windowed = c?.member && !['soft_2xx', 'other_status', 'not_found'].includes(c.member)
-    if (windowed) this.windows.noteDenial(credKey, generation, seq)
+    if (c?.side.kind === 'member' && OPENS_DENIAL_WINDOW[c.side.memberClass])
+      this.windows.noteDenial(credKey, generation, seq)
     return c
   }
 
@@ -443,27 +485,11 @@ export class LiveRoleDenialLedger {
       o.tenant !== m.tenant ||
       o.parity !== m.parity ||
       o.credKey === m.credKey ||
-      !m.member
+      m.side.kind !== 'member'
     )
       return false
-    // A REST JSON GET 401/403 against an owner JSON 200 is an operation denial (Tier 2), never a page denial.
-    const jsonGetDenial =
-      m.method === 'GET' &&
-      o.status === 200 &&
-      o.jsonResponse &&
-      (m.member === 'forbidden' || m.member === 'unauth')
-    // DJ-VIS S1: a GET 404 is a visibility witness only (never an operation / page denial).
-    const kind: LiveRoleDenialKind | null = jsonGetDenial
-      ? 'operation_denial'
-      : m.member === 'not_found'
-        ? m.method === 'GET' && o.status >= 200 && o.status < 300
-          ? 'visibility_not_found'
-          : null
-        : m.method === 'GET' && o.status === 200 && DENIAL_CLASS[m.member].page
-          ? 'page_denial'
-          : DENIAL_CLASS[m.member].operation
-            ? 'operation_denial'
-            : null
+    const { memberClass } = m.side
+    const kind = denialKindOf(o, memberClass)
     if (!kind) return false
     const pairKey = `${o.key}|${o.credKey}|${m.credKey}|${kind}|${o.carriage}>${m.carriage}`
     const at = this.pairAt.get(pairKey)
@@ -472,14 +498,14 @@ export class LiveRoleDenialLedger {
     // keeps witnesses before its probe and leads with the freshest). Admission stays lazy (`antiForgeryAdmitted` over
     // every indexed observation), so nothing refuting is dropped.
     const prev = at === undefined ? null : this.records[at]!
-    if (prev && (prev.memberClass !== m.member || prev.windowStart >= Math.min(o.seq, m.seq)))
+    if (prev && (prev.memberClass !== memberClass || prev.windowStart >= Math.min(o.seq, m.seq)))
       return false
     if (this.records.length >= this.maxPairs) {
       this.count(LIVE_DENIAL_LEDGER_TRUNCATED)
       return false
     }
     this.pairAt.set(pairKey, this.records.length)
-    this.records.push(this.buildRecord(pairKey, (prev?.round ?? 0) + 1, o, m, m.member, kind))
+    this.records.push(this.buildRecord(pairKey, (prev?.round ?? 0) + 1, o, m, memberClass, kind))
     if (!prev) this.count(LIVE_DENIAL_LEDGER_PAIRS_RECORDED)
     return true
   }
@@ -537,7 +563,7 @@ export class LiveRoleDenialLedger {
     const redirected = (r: LedgerRecord): boolean =>
       r.memberClass === 'redirect_away' &&
       (this.index.get(r.key) ?? []).some(
-        c => c.credKey === r.pair.ownerCredKey && c.member === r.memberClass,
+        c => c.credKey === r.pair.ownerCredKey && isMemberOfClass(c.side, r.memberClass),
       )
     return this.records.filter(r => this.antiForgeryAdmitted(r) && !redirected(r))
   }
@@ -566,9 +592,9 @@ export class LiveRoleDenialLedger {
     for (const c of this.index.get(r.key) ?? []) {
       if (c.parity !== r.parity) continue
       if (c.credKey === r.pair.memberCredKey) {
-        if (c.member === null || c.member === 'soft_2xx') return false
+        if (isServedSide(c.side)) return false
       } else if (c.credKey === r.pair.ownerCredKey && c.carriage === r.memberCarriage) {
-        if (c.member === r.memberClass) return false
+        if (isMemberOfClass(c.side, r.memberClass)) return false
         controlled = true
       }
     }
@@ -584,7 +610,7 @@ export class LiveRoleDenialLedger {
       x.credKey === y.credKey ||
       x.tenant !== y.tenant ||
       x.parity !== y.parity ||
-      (x.member !== null && y.member !== null)
+      (x.side.kind === 'member' && y.side.kind === 'member')
     )
       return
     const softKey = `${x.key}|${[x.credKey, y.credKey].sort().join('|')}`

@@ -5,7 +5,12 @@
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { runDeadlineReserveMs } from '../core/budgets/run-safety-budgets-deadline.ts'
 import type { RunDisposableObjectPort } from '../boundary/transport/run-disposable-objects.ts'
-import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../domain.ts'
+import {
+  declaredParentTenantOf,
+  httpMethods,
+  type HttpMethod,
+  type PersonaPrivilege,
+} from '../../domain.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
@@ -269,6 +274,15 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
   return routes
 }
 
+/** Declared vault privileges of the `high` grid tier (exhaustive: a new privilege must pick a tier). */
+const ELEVATED_PRIVILEGE: Readonly<Record<PersonaPrivilege, boolean>> = {
+  viewer: false,
+  member: false,
+  editor: false,
+  admin: true,
+  owner: true,
+}
+
 function mapPrivilegeTier(
   p: ResolvedPersona,
   elevated: boolean,
@@ -276,7 +290,7 @@ function mapPrivilegeTier(
 ): GridPrincipal['privilegeTier'] {
   if (isUnauthenticatedPersonaId(p.handle)) return 'anon'
   if (multiTenant && !elevated) return 'low'
-  return p.privilege === 'admin' || p.privilege === 'owner' || elevated ? 'high' : 'low'
+  return elevated || (p.privilege && ELEVATED_PRIVILEGE[p.privilege]) ? 'high' : 'low'
 }
 
 /** The persona's vault-attested parent tenant as a grid field; omitted when none is declared. */

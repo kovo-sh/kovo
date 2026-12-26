@@ -5,14 +5,12 @@
  * `classifyOriginReachability`. Navigation, harvesting and parameter synthesis belong to the agent, not this probe.
  */
 import { randomUUID } from 'node:crypto'
-import {
-  BrokerCircuitOpen,
-  BrokerDenied,
-  type BrokerExchangeResult,
-} from '../../../boundary/transport/broker.ts'
+import type { BrokerExchangeResult } from '../../../boundary/transport/broker.ts'
+import { classifyBrokerFailure } from '../../../boundary/transport/broker-denial.ts'
 import { headerCI } from '../../../core/http/header-read.ts'
 import { serviceDescTargets } from '../../../core/http/link-relations.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../../../run-safety-budgets.ts'
+import { assertNever } from '../../../run-status.ts'
 import {
   classifyOriginReachability,
   isSelfServedSuccess,
@@ -145,13 +143,22 @@ export async function probeOriginLiveness(
       }
     } catch (err) {
       if (params.signal.aborted) return stopped('aborted')
-      if (err instanceof BrokerCircuitOpen) return stopped('circuit_open')
-      if (err instanceof BrokerDenied) return stopped('broker_denied')
-      samples.push({
-        kind: 'transport_error',
-        path,
-        errorName: err instanceof Error ? err.name : typeof err,
-      })
+      const failure = classifyBrokerFailure(err)
+      switch (failure.kind) {
+        case 'circuit_open':
+          return stopped('circuit_open')
+        case 'denied':
+          return stopped('broker_denied')
+        case 'other':
+          samples.push({
+            kind: 'transport_error',
+            path,
+            errorName: err instanceof Error ? err.name : typeof err,
+          })
+          break
+        default:
+          assertNever(failure, 'BrokerFailure')
+      }
     }
   }
   return {

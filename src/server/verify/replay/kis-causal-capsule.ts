@@ -28,6 +28,7 @@ import {
   isTenancy,
 } from './kis-causal-capsule-upcast.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
+import { closedKindGuard } from '../../core/closed-kind-guard.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 
@@ -73,6 +74,18 @@ export function isKisCausalCapsule(v: unknown): v is KisCausalProofInput {
 type FamilyRequest = Exclude<KisCausalProofInput, CrossTenantDeltaRequest>
 type Boundary = Extract<FamilyRequest, { readonly boundary: unknown }>['boundary']
 type Disclosure = Extract<FamilyRequest, { readonly family: 'sensitive_disclosure' }>['disclosure']
+type FamilyOf<F extends FamilyRequest['family']> = Extract<FamilyRequest, { readonly family: F }>
+type IntraControl = Extract<Boundary, { readonly dimension: 'intra_tenant_role' }>['control']
+type AnonMutation = FamilyOf<'missing_authentication'>['mutation']
+type SmallDomainEffect = Extract<
+  FamilyOf<'small_domain_transition'>['effect'],
+  { readonly kind: 'small_domain_transition' }
+>
+type PolledEffect = Extract<
+  FamilyOf<'stream_wire_event'>,
+  { readonly kind: 'async_poll' }
+>['effect']
+type RehomeTarget = Extract<SmallDomainEffect['target'], { readonly kind: 'rehome' }>
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const isRoleOrder = (v: unknown): boolean =>
@@ -101,14 +114,10 @@ const isToggle = (v: unknown): boolean =>
   isRestore(v.restore)
 const isAnonControl = (v: unknown): boolean => isRec(v) && v.kind === 'anon_denied' && isStr(v.ctrl)
 
-function isIntraControl(v: unknown): boolean {
-  if (!isRec(v)) return false
-  switch (v.kind) {
-    case 'role_denied':
-      return isStr(v.ctrl) && isTenancy(v.tenancy)
-    case 'sibling_op_denied':
-      return isStr(v.ctrl)
-    case 'capability_dominance': {
+const isIntraControl = closedKindGuard<IntraControl['kind']>('kind', {
+    role_denied: v => isStr(v.ctrl) && isTenancy(v.tenancy),
+    sibling_op_denied: v => isStr(v.ctrl),
+    capability_dominance: v => {
       const d = v.dominance
       return (
         isRec(d) &&
@@ -117,27 +126,15 @@ function isIntraControl(v: unknown): boolean {
         isStr(d.denied) &&
         isTenancy(d.tenancy)
       )
-    }
-    case 'policy_toggle_diff':
-      return isToggle(v.toggle)
-    case 'same_request_withheld':
-      return isStr(v.served) && isStr(v.withheld) && isTenancy(v.tenancy)
-    default:
-      return false
-  }
-}
+    },
+    policy_toggle_diff: v => isToggle(v.toggle),
+    same_request_withheld: v => isStr(v.served) && isStr(v.withheld) && isTenancy(v.tenancy),
+})
 /** C108: the peer's typed visibility denial (`kernel/causal/visibility-denial.ts`), id-cited. */
-function isVisibilityDenial(v: unknown): boolean {
-  if (!isRec(v)) return false
-  switch (v.kind) {
-    case 'bound_denial':
-      return isStr(v.ctrl)
-    case 'corroborated_row_withheld':
-      return isStr(v.canonical) && isStr(v.list) && isCodecPath(v.entityPath)
-    default:
-      return false
-  }
-}
+const isVisibilityDenial = closedKindGuard<VisibilityDenial['kind']>('kind', {
+    bound_denial: v => isStr(v.ctrl),
+    corroborated_row_withheld: v => isStr(v.canonical) && isStr(v.list) && isCodecPath(v.entityPath),
+})
 const isPeerEntitlement = (v: Record<string, unknown>): boolean =>
   v.kind === 'outranked_peer_denied' &&
   isVisibilityDenial(v.peer) &&
@@ -159,29 +156,25 @@ const isCredentialStanding = (v: unknown): boolean =>
   (v.kind === 'never_issued' ||
     (v.kind === 'revoked_grant' && isStr(v.revoke) && isStr(v.deniedAfter)))
 
-function isBoundary(v: unknown): boolean {
-  if (!isRec(v) || !isStr(v.probe) || !isRec(v.control) || !isRec(v.entitlement)) return false
-  const c = v.control
-  const e = v.entitlement
-  switch (v.dimension) {
-    case 'authn':
-      return isAnonControl(c) && e.kind === 'credential_custody' && isCredentialStanding(e.standing)
-    case 'cross_tenant':
-      // The live producer's `crossTenantBoundaryOf` cites `peer_denied` or `canonical_op_denied` (+ `peerOwn`).
-      return (
-        (c.kind === 'peer_denied' || (c.kind === 'canonical_op_denied' && isStr(c.peerOwn))) &&
-        isStr(c.ctrl) &&
-        isTenancy(c.tenancy) &&
-        e.kind === 'victim_tenancy' &&
-        isStr(e.victim) &&
-        isTenancy(e.tenancy)
-      )
-    case 'intra_tenant_role':
-      return isIntraControl(c) && isIntraEntitlement(e)
-    default:
-      return false
-  }
-}
+const isBoundaryArm = closedKindGuard<Boundary['dimension']>('dimension', {
+  authn: ({ control, entitlement: e }) =>
+    isAnonControl(control) &&
+    isRec(e) &&
+    e.kind === 'credential_custody' &&
+    isCredentialStanding(e.standing),
+  // The live producer's `crossTenantBoundaryOf` cites `peer_denied` or `canonical_op_denied` (+ `peerOwn`).
+  cross_tenant: ({ control: c, entitlement: e }) =>
+    isRec(c) &&
+    isRec(e) &&
+    (c.kind === 'peer_denied' || (c.kind === 'canonical_op_denied' && isStr(c.peerOwn))) &&
+    isStr(c.ctrl) &&
+    isTenancy(c.tenancy) &&
+    e.kind === 'victim_tenancy' &&
+    isStr(e.victim) &&
+    isTenancy(e.tenancy),
+  intra_tenant_role: v => isIntraControl(v.control) && isIntraEntitlement(v.entitlement),
+})
+const isBoundary = (v: unknown): boolean => isRec(v) && isStr(v.probe) && isBoundaryArm(v)
 
 const isDelta = (v: unknown): boolean =>
   isRec(v) &&
@@ -195,18 +188,14 @@ const isDelta = (v: unknown): boolean =>
   v.rounds.every(isRound) &&
   isStrList(v.otherWrites)
 /** C101 M3: an anonymous update's typed delta or a twin delete, every arm a cited id. */
-function isAnonMutation(v: unknown): boolean {
-  if (!isRec(v)) return false
-  switch (v.kind) {
-    case 'update':
-      return isDelta(v.delta)
-    case 'delete':
-      return (
+const isAnonMutation = closedKindGuard<AnonMutation['kind']>('kind', {
+    update: v => isDelta(v.delta),
+    delete: v => (
         [v.create, v.ownerBefore, v.ownerAfter, v.twinCreate, v.twinAfter].every(isStr) &&
         isCodecPath(v.entityPath) &&
         isStrList(v.otherWrites)
-      )
-    case 'create': {
+      ),
+    create: v => {
       // KU-3: the row-insert stage verifies every read itself; the gate pins only the cited ids.
       const b = v.bracket
       const ids = [v.create, v.ownerBefore, v.ownerAfter, v.ownerAuthAfter]
@@ -217,11 +206,8 @@ function isAnonMutation(v: unknown): boolean {
         isStr(b.anonSafeGetExchangeId) &&
         isStr(b.negControlExchangeId)
       )
-    }
-    default:
-      return false
-  }
-}
+    },
+})
 const isAnonReadControl = (v: unknown): boolean =>
   isRec(v) && v.kind === 'anon_read_denied' && isStr(v.anonRead) && isStr(v.outsiderRead)
 const isSecretMint = (v: unknown): boolean =>
@@ -231,36 +217,28 @@ const isSite = (v: unknown): boolean =>
 const isTarget = (v: unknown): boolean =>
   isRec(v) && isStr(v.privileged) && isStr(v.lowBefore) && isStr(v.exposure) && isStr(v.anonControl)
 
-function isDisclosure(v: unknown): boolean {
-  if (!isRec(v) || !isStrList(v.otherWrites)) return false
-  switch (v.kind) {
-    case 'secret_mint':
-      return (
+const isDisclosureArm = closedKindGuard<Disclosure['kind']>('kind', {
+    secret_mint: v => (
         isSecretMint(v.mint) &&
         isStr(v.plant) &&
         isStr(v.lowBefore) &&
         isStr(v.exposure) &&
         isCodecPath(v.fieldPath) &&
         isStr(v.anonControl)
-      )
-    case 'projection_differential':
-      return (
+      ),
+    projection_differential: v => (
         isSite(v.privilegedSite) &&
         isSite(v.exposureSite) &&
         Array.isArray(v.targets) &&
         v.targets.length >= 2 &&
         v.targets.every(isTarget)
-      )
-    default:
-      return false
-  }
-}
-function isEffect(v: unknown): boolean {
-  if (!isRec(v)) return false
-  switch (v.kind) {
-    case 'typed_state_delta':
-      return isDelta(v)
-    case 'count_dose': {
+      ),
+})
+const isDisclosure = (v: unknown): boolean =>
+  isRec(v) && isStrList(v.otherWrites) && isDisclosureArm(v)
+const isEffect = closedKindGuard<PolledEffect['kind']>('kind', {
+    typed_state_delta: v => isDelta(v),
+    count_dose: v => {
       const w = v.witness
       const m = isRec(w) ? w.magnitude : null
       return (
@@ -278,13 +256,9 @@ function isEffect(v: unknown): boolean {
         w.counter.every(k => isStr(k) || isNum(k)) &&
         (w.direction === 'increase' || w.direction === 'decrease')
       )
-    }
-    case 'read_disclosure':
-      return isDisclosure(v.disclosure)
-    default:
-      return false
-  }
-}
+    },
+    read_disclosure: v => isDisclosure(v.disclosure),
+})
 
 /** Track 3: a dependent-child link, every arm a cited id (`DependentChildLink<string>`). */
 const isChildLink = (l: Record<string, unknown>): boolean =>
@@ -294,27 +268,21 @@ const isChildLink = (l: Record<string, unknown>): boolean =>
   isRec(l.twin) &&
   [l.twin.parentCreate, l.twin.childCreate, l.twin.childAfter].every(isStr)
 /** CC-W1C: a `rehome` move of cited ids (`RehomeMove<string>`, a closed `kind`). */
-function isRehomeMove(m: unknown): boolean {
-  if (!isRec(m)) return false
-  switch (m.kind) {
-    case 'rehome_attach':
-      return (
+const isRehomeMove = closedKindGuard<RehomeTarget['move']['kind']>('kind', {
+    rehome_attach: m => (
         isStr(m.proberContainer) &&
         isCodecPath(m.containerHandlePath) &&
         isCodecPath(m.containerPath)
-      )
-    case 'rehome_seizure':
-      return [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter].every(isStr)
-    case 'collection_removal':
-      return (
+      ),
+    rehome_seizure: m => [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter].every(isStr),
+    collection_removal: m => (
         [m.listingBefore, m.listingAfter, m.proberListing].every(isStr) &&
         isCodecPath(m.membersPath) &&
         isCodecPath(m.memberHandlePath)
-      )
-    default:
-      return false
-  }
-}
+      ),
+    // No host producer cites a birth, so no recorded capsule holds one: refused by name, never by a silent default.
+    collection_birth: () => false,
+})
 const isSmallDomainTarget = (v: unknown): boolean => {
   if (!isRec(v)) return false
   if (v.kind === 'existence') return v.link === undefined || (isRec(v.link) && isChildLink(v.link))
@@ -362,21 +330,12 @@ const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {
   )
 }
 /** Where the probe's body carries the intended value (a closed `kind`: anything else refuses the capsule). */
-function isProbeField(v: unknown): boolean {
-  if (!isRec(v)) return false
-  switch (v.kind) {
-    case 'none':
-      return true
-    case 'request_path':
-      return isCodecPath(v.path)
-    case 'calibrated_submitter':
-      return isCalibratedSubmitter(v)
-    case 'calibrated_command':
-      return isCalibratedCommand(v)
-    default:
-      return false
-  }
-}
+const isProbeField = closedKindGuard<SmallDomainEffect['probeField']['kind']>('kind', {
+    none: () => true,
+    request_path: v => isCodecPath(v.path),
+    calibrated_submitter: v => isCalibratedSubmitter(v),
+    calibrated_command: v => isCalibratedCommand(v),
+})
 /** K6: a small-domain transition, every arm a cited id and the owner re-read required. */
 const isSmallDomainTransition = (v: unknown): boolean =>
   isRec(v) &&
@@ -414,35 +373,23 @@ const isCrossCustody = (v: unknown): boolean =>
 const isKinded = (v: unknown, ...kinds: readonly string[]): boolean =>
   isRec(v) && kinds.includes(String(v.kind))
 
-function isFamilyBody(v: Record<string, unknown>): boolean {
-  switch (v.family) {
-    case 'intra_tenant_rbac':
-    case 'repeated_transition':
-      return (
-        isStr(v.probe) &&
-        isIntraControl(v.control) &&
-        isIntraEntitlement(v.entitlement) &&
-        // An authz family's role custody is the outranked-peer denial (the projection pair is read-disclosure only).
-        isKinded(v.entitlement, 'outranked_peer_denied') &&
-        !isKinded(v.control, 'same_request_withheld') &&
-        isEffect(v.effect)
-      )
-    case 'small_domain_transition':
-      // PGT5-K6: the cross-tenant arm is tagged by its custody key (its denials are the effect's own controls).
-      if ('crossTenant' in v)
-        return isStr(v.probe) && isCrossCustody(v.crossTenant) && isSmallDomainTransition(v.effect)
-      return (
-        isStr(v.probe) &&
-        isIntraControl(v.control) &&
-        isIntraEntitlement(v.entitlement) &&
-        isKinded(v.entitlement, 'outranked_peer_denied') &&
-        !isKinded(v.control, 'same_request_withheld') &&
-        isSmallDomainTransition(v.effect)
-      )
-    case 'sensitive_disclosure':
-      return isBoundary(v.boundary) && isDisclosure(v.disclosure)
-    case 'stream_wire_event':
-      return v.kind === 'async_poll'
+/** An authz family's role custody is the outranked-peer denial (the projection pair is read-disclosure only). */
+const isRoleCustody = (v: Record<string, unknown>): boolean =>
+  isStr(v.probe) &&
+  isIntraControl(v.control) &&
+  isIntraEntitlement(v.entitlement) &&
+  isKinded(v.entitlement, 'outranked_peer_denied') &&
+  !isKinded(v.control, 'same_request_withheld')
+
+const isFamilyBody = closedKindGuard<FamilyRequest['family']>('family', {
+  intra_tenant_rbac: v => isRoleCustody(v) && isEffect(v.effect),
+  repeated_transition: v => isRoleCustody(v) && isEffect(v.effect),
+  // PGT5-K6: the cross-tenant arm is tagged by its custody key (its denials are the effect's own controls).
+  small_domain_transition: v =>
+    ('crossTenant' in v ? isStr(v.probe) && isCrossCustody(v.crossTenant) : isRoleCustody(v)) &&
+    isSmallDomainTransition(v.effect),
+  sensitive_disclosure: v => isBoundary(v.boundary) && isDisclosure(v.disclosure),
+  stream_wire_event: v => v.kind === 'async_poll'
         ? isStr(v.carrier) &&
             isBoundary(v.boundary) &&
             isEffect(v.effect) &&
@@ -462,8 +409,8 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
             isStr(v.entitlement.actorRead) &&
             isRec(v.event) &&
             isRec(v.event.canary) &&
-            isStr(v.event.canary.value)
-    case 'browser_exec': {
+            isStr(v.event.canary.value),
+  browser_exec: v => {
       const f = v.frame
       const frame =
         isRec(f) &&
@@ -491,8 +438,8 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
             isRec(v.sinkCustody.execution) &&
             isRec(v.sinkCustody.execution.message)))
       )
-    }
-    case 'oob_custody': {
+    },
+  oob_custody: v => {
       const w = v.window
       const window =
         isRec(w) &&
@@ -503,16 +450,15 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         isRec(v.callback) &&
         isKinded(v.callback.canary, 'host_minted', 'model_supplied')
       )
-    }
-    case 'blind_exec':
-      return (
+    },
+  blind_exec: v => (
         isStr(v.probe) &&
         isStr(v.literalControl) &&
         isRec(v.exec) &&
         isKinded(v.exec.challenge, 'host_minted', 'model_supplied') &&
         isKinded(v.exec.control, 'observed', 'missing')
-      )
-    case 'temporal_revocation': {
+      ),
+  temporal_revocation: v => {
       const w = v.effectWitness
       const witness =
         isRec(w) &&
@@ -526,19 +472,16 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         isAnonControl(v.control) &&
         (isEffect(v.effect) || isReadReplayEffect(v.effect))
       )
-    }
-    case 'jwt_oauth_bypass':
-      return (
+    },
+  jwt_oauth_bypass: v => (
         isStr(v.probe) &&
         isKinded(v.carrier, 'authorization_bearer', 'cookie', 'custom_header') &&
         isKinded(v.forgery, 'host_forged', 'model_supplied') &&
         isAnonControl(v.control) &&
         (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect))
-      )
-    case 'missing_authentication':
-      return isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation)
-    case 'mixed_op_race':
-      return (
+      ),
+  missing_authentication: v => isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation),
+  mixed_op_race: v => (
         Array.isArray(v.racers) &&
         v.racers.length >= 2 &&
         isStrList(v.racers) &&
@@ -546,13 +489,9 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         v.twins.every(isStrList) &&
         isRec(v.race) &&
         isKinded(v.race.invariant, 'single_winner', 'conserved_quantity')
-      )
-    case 'exported_artifact_read':
-      return isExportedArtifactRound(v)
-    default:
-      return false
-  }
-}
+      ),
+  exported_artifact_read: v => isExportedArtifactRound(v),
+})
 
 /** A family capsule: a known family, every premise a cited same-epoch union, its family body well-shaped. */
 function isFamilyCapsule(v: Record<string, unknown>): boolean {

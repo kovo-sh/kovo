@@ -66,7 +66,8 @@ interface Phase0LedgerExchange {
   readonly requestBody: string | null
   readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string | null
-  readonly sessionGeneration: string
+  readonly hostOrder: { readonly kind: 'unsequenced' }
+  readonly session: { readonly kind: 'attested'; readonly generation: string }
 }
 
 /** An untruncated anonymous / tenantless Phase-0 hop, recorded into the same-origin veto transcript only. */
@@ -129,30 +130,49 @@ interface Bound {
   readonly wireSeq: number
 }
 
+type FrameBinding =
+  | { readonly kind: 'bound'; readonly bound: Bound }
+  | { readonly kind: 'dropped'; readonly reason: Phase0BackfillDropReason }
+const droppedAs = (reason: Phase0BackfillDropReason): FrameBinding => ({ kind: 'dropped', reason })
+
+/** Drop reasons whose frame may still ride the veto transcript (exhaustive); every other one cuts its origin. */
+const MAY_VETO: Readonly<Record<Phase0BackfillDropReason, boolean>> = {
+  no_principal: true,
+  no_tenant: true,
+  truncated: false,
+  no_host_exchange: false,
+  fingerprint_unattested: false,
+  auth_generation_unattested: false,
+  wire_seq_unattested: false,
+  superseded_generation: false,
+  generation_fingerprint_ambiguous: false,
+}
+
 const ANON_FINGERPRINT = 'anon'
 
 function bindFrame(
   frame: Phase0CapturedFrame,
   tenantOf: (credKey: string) => string | null,
   attestationOf: (hostExchangeId: string) => Phase0HopAttestation | null,
-): Bound | Phase0BackfillDropReason {
+): FrameBinding {
   const credKey = frame.persona.trim()
-  if (!credKey || isUnauthenticatedPersonaId(credKey)) return 'no_principal'
+  if (!credKey || isUnauthenticatedPersonaId(credKey)) return droppedAs('no_principal')
   const tenant = (tenantOf(credKey) ?? '').trim()
-  if (!tenant) return 'no_tenant'
+  if (!tenant) return droppedAs('no_tenant')
   if (frame.pathTruncated || frame.requestBodyTruncated || frame.responseBodyTruncated)
-    return 'truncated'
+    return droppedAs('truncated')
   const exchangeId = frame.hostExchangeId?.trim() ?? ''
   const att = exchangeId ? attestationOf(exchangeId) : null
-  if (att === null) return 'no_host_exchange'
+  if (att === null) return droppedAs('no_host_exchange')
   const fingerprint = att.credentialFingerprint?.trim() ?? ''
   // An `anon` fingerprint is the broker's attestation that no principal credential rode the hop.
-  if (!fingerprint || fingerprint === ANON_FINGERPRINT) return 'fingerprint_unattested'
+  if (!fingerprint || fingerprint === ANON_FINGERPRINT) return droppedAs('fingerprint_unattested')
   const gen = att.authGeneration
-  if (gen === null || !Number.isSafeInteger(gen) || gen < 0) return 'auth_generation_unattested'
+  if (gen === null || !Number.isSafeInteger(gen) || gen < 0) return droppedAs('auth_generation_unattested')
   const seq = att.wireSeq
-  if (seq === null || !Number.isSafeInteger(seq) || seq <= 0) return 'wire_seq_unattested'
-  return { frame, exchangeId, credKey, tenant, fingerprint, authGeneration: gen, wireSeq: seq }
+  if (seq === null || !Number.isSafeInteger(seq) || seq <= 0) return droppedAs('wire_seq_unattested')
+  const bound = { frame, exchangeId, credKey, tenant, fingerprint, authGeneration: gen, wireSeq: seq }
+  return { kind: 'bound', bound }
 }
 
 /**
@@ -235,15 +255,15 @@ export function backfillRoleDenialLedgerFromPhase0(input: {
   // Every dropped frame either rides the veto transcript (an untruncated anonymous / tenantless hop) or cuts its origin.
   const drop = (frame: Phase0CapturedFrame, r: Phase0BackfillDropReason): void => {
     dropped[r] = (dropped[r] ?? 0) + 1
-    const veto = r === 'no_principal' || r === 'no_tenant' ? vetoOnlyOf(frame) : null
+    const veto = MAY_VETO[r] ? vetoOnlyOf(frame) : null
     if (veto) vetoOnly.push(veto)
     else cutOrigins.add(frame.origin)
   }
   const bound: Bound[] = []
   for (const frame of frames) {
     const b = bindFrame(frame, input.tenantOf, input.attestationOf)
-    if (typeof b === 'string') drop(frame, b)
-    else bound.push(b)
+    if (b.kind === 'dropped') drop(frame, b.reason)
+    else bound.push(b.bound)
   }
   const admitted = admitGenerations(bound, (b, r) => drop(b.frame, r))
   const before = ledger.pairsRecorded
@@ -262,7 +282,8 @@ export function backfillRoleDenialLedgerFromPhase0(input: {
       requestBody: f.rawRequestBody,
       responseHeaders: f.responseHeaders,
       responseBody: f.rawResponseBody,
-      sessionGeneration: b.fingerprint,
+      hostOrder: { kind: 'unsequenced' },
+      session: { kind: 'attested', generation: b.fingerprint },
     })
   }
   for (const v of vetoOnly) ledger.recordVetoOnly(v)
