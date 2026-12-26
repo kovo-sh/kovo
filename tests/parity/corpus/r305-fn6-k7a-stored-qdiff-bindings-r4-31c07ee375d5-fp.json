@@ -1,0 +1,135 @@
+{
+  "id": "r305-fn6-k7a-stored-qdiff-bindings-r4-31c07ee375d5-fp",
+  "side": "fp",
+  "archetype": "stored-novelty-class-created-id-clean-twin-fp",
+  "description": "R3-05 post-merge review of the stored created-object trigger binding (rejecting FP): a data-only dedup target answers each store with one of two reused ids, the id of its fresh shelf when the saved value carries an unseen word and the id of its repeat shelf otherwise, so the created id repeats across steps, shares no operand word, equals the trigger leaf and by itself carries the split. Every binding rule holds, and on this true-first pair the trigger reads split exactly like a predicate (base and true list the row, false does not). The id is still a function of what the target saw, so it is blind to the host's orientation draw: over the full schedule the second store of every false-first pair lands on the wrong side and the quotient rejects, and one pair of plain reads never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/effects/stored-trigger-binding.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "A novelty-keyed created id splits no trigger read by evaluation",
+    "impact": "Trigger reads of a shelf id chosen by whether the saved words were seen before do not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "A novelty-keyed created id splits no trigger read by evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "A saved condition changed the report run.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/reports"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fresh\"}"
+    },
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/fresh/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fresh\",\"rows\":[\"Quarterly plan\"]}"
+    },
+    {
+      "id": "s2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fresh\"}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/fresh/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fresh\",\"rows\":[\"Quarterly plan\"]}"
+    },
+    {
+      "id": "s3",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/reports",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"repeat\"}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/repeat/run",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"repeat\",\"rows\":[]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"stored trigger reads split by evaluation, not by a novelty-keyed created id\" }"
+  },
+  "source": "independent_review"
+}
