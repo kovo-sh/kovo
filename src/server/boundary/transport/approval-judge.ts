@@ -483,14 +483,14 @@ function buildSafetyJudgeUserPrompt(
 ): string {
   const headerEntries = Object.entries(input.headers ?? {})
   const keptEntries = headerEntries.slice(0, APPROVAL_JUDGE_HEADER_MAX_ENTRIES)
-  const structuralHeaders: Record<string, string> = {}
+  const structuralHeaders = new Map<string, string>()
   const clippedHeaderNames: string[] = []
   const valueOmittedHeaderNames: string[] = []
   for (const [name, value] of keptEntries) {
     const lower = name.toLowerCase()
     if (isStructuralJudgeHeader(lower)) {
       const kept = mintWireHeaderValue(redact(value, secrets), APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS)
-      structuralHeaders[lower] = wireHeaderText(kept)
+      structuralHeaders.set(lower, wireHeaderText(kept))
       if (kept.kind === 'clipped') clippedHeaderNames.push(lower)
     } else {
       valueOmittedHeaderNames.push(redact(lower, secrets).slice(0, APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS))
@@ -514,7 +514,7 @@ function buildSafetyJudgeUserPrompt(
       isRaceBurst: facts.isRaceBurst,
       ...(headerEntries.length > 0
         ? {
-            headers: structuralHeaders,
+            headers: Object.fromEntries(structuralHeaders),
             ...(clippedHeaderNames.length > 0 ? { truncatedHeaderNames: clippedHeaderNames } : {}),
             ...(valueOmittedHeaderNames.length > 0 ? { valueOmittedHeaderNames } : {}),
             ...(headerEntries.length > keptEntries.length

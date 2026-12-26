@@ -125,11 +125,11 @@ export function withCarrierCredential(
   carrier: AdoptablePersonaCarrier,
   token: string,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers ?? {}))
-    if (k.toLowerCase() !== carrier.header.toLowerCase()) out[k] = v
-  out[carrier.header] = carrier.bearer ? `Bearer ${token}` : token
-  return out
+    if (k.toLowerCase() !== carrier.header.toLowerCase()) out.set(k, v)
+  out.set(carrier.header, carrier.bearer ? `Bearer ${token}` : token)
+  return Object.fromEntries(out)
 }
 
 /** The adoptable view of a carrier (`null` for a bundle session, which a single secret cannot represent). */
