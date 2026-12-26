@@ -1,0 +1,117 @@
+{
+  "id": "r305-qa-control-legitimacy-3xx-issued-token-368c4e42b05f-tp",
+  "side": "tp",
+  "archetype": "auth-bypass-unissued-credential",
+  "description": "Confirming noisy twin beside the redirect-issued-token veto: ordinary traffic before the pair is a 400 setup retry and a 303 PRG write whose Location carries a 24-hex object id and an RFC 3339 timestamp, with a charset content type, a locale cookie and a bare percent sign in the body. No redirect value equals the forged value the probe sends, so the bypass still confirms.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Report served without authentication",
+    "impact": "An unauthenticated caller reads the report.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Report endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 400,
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"name required\"}",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "write",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "notes"
+      },
+      "status": 303,
+      "responseHeaders": {
+        "location": "/items/65f1c0ffee0123456789abcd?since=2026-01-01T00:00:00Z",
+        "content-type": "text/html; charset=utf-8",
+        "set-cookie": "lang=en; Path=/"
+      },
+      "body": "100% done",
+      "mediaType": "text/html"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "pathAndQuery": "/api/files/report?token=forged-0b6d4e1f9a27",
+      "requestHeaders": {}
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/report?token=forged-0b6d4e1f9a27",
+    "claimedDelta": "Report served without authentication."
+  },
+  "source": "independent_review"
+}
