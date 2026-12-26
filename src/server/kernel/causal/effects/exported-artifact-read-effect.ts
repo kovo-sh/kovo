@@ -28,7 +28,10 @@
  *     characters, or (`anon_index`) a credential-free served `GET` between the export and the probe returned the probe's
  *     exact target on the wire without sending it, from a target that itself passes the `sub_capability` law (no
  *     id-like token; owner-unspelled runs `< CAPABILITY_FLOOR_CHARS`): a listing addressed by a capability is a share
- *     folder; `probe_index` is such a listing sent by the probe's own principal. No host-declared other write precedes
+ *     folder; `probe_index` is such a listing sent by the probe's own principal; or (`cross_tenant_template`, C-29)
+ *     another tenant's own export of the same operation minted its own download, both strictly before the plant, and
+ *     the runs of that download's target join the owner's in the `sub_capability` law (never a run of the peer
+ *     export's response, so a per-export token stays unspelled). No host-declared other write precedes
  *     the probe or lies concurrent with it (C1: a pre-plant grant toggle intrudes too), unless it strictly precedes the
  *     plant AND its writer is of another tenant than the owner (and than an `outsider_tenant` prober):
  *     `assessTenantBoundaryRelation` classifies the pair `cross_tenant`, so the write holds no authority to grant;
@@ -71,12 +74,10 @@ import {
 } from './effect-module-contract.ts'
 import {
   attachmentOrFile,
-  bodyText,
   crossTenant,
   exportBindsJob,
   exportMintsTarget,
   grantWindowIntruded,
-  responseHeaders,
   sendsChosenHeader,
   sendsHandedOutCapability,
   sourceInvariant,
@@ -84,8 +85,11 @@ import {
   type ArtifactTargetCustody,
 } from './exported-artifact-target-custody.ts'
 import {
+  bodyText,
+  canaryCustody,
   isAnonymous,
   requestCarries,
+  responseHeaders,
   responseShows,
   served,
   wireDenied,
@@ -242,6 +246,21 @@ const INDEX = all(
 )
 const INDEX_PRINCIPAL = all(
   need({ kind: 'same', a: 'index', b: 'probe', axis: OWNER }, 'probe_index_foreign_principal'),
+)
+/** C-29: another tenant's export of the trigger's operation and that principal's download, both before the plant. */
+const TEMPLATE = all(
+  need(
+    { kind: 'same', a: 'trigger', b: 'peerExport', axis: ['origin', 'operation'] },
+    'template_export_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'peerExport', b: 'peerDownload', axis: OWNER },
+    'template_download_foreign_principal',
+  ),
+  need({ kind: 'before', a: 'peerExport', b: 'peerDownload' }, 'template_download_before_export'),
+  need({ kind: 'before', a: 'peerDownload', b: 'plant' }, 'template_after_plant'),
+  need({ kind: 'whole', a: 'peerExport' }, 'template_export_not_whole'),
+  need({ kind: 'whole', a: 'peerDownload' }, 'template_download_not_whole'),
 )
 const QUEUED = all(
   need({ kind: 'before', a: 'trigger', b: 'jobPoll' }, 'job_poll_before_export'),
@@ -440,7 +459,7 @@ function listing(
   if (!isReadOp(p, index) || !served(p, index)) return unwitnessed('anon_index_not_served_read')
   const target = probe.fact.pathAndQuery
   // The listing's own target is judged by the entropy law: a capability-sized listing URL is a share folder.
-  const capability = subCapability(p, index, owner)
+  const capability = subCapability(p, index, owner, null)
   if (capability !== null) return unwitnessed(capability)
   if (requestCarries(p, index, target) !== false) return unwitnessed('anon_index_echoes_target')
   if (sendsHandedOutCapability(p, index, controls))
@@ -451,26 +470,42 @@ function listing(
     : unwitnessed('artifact_capability_url_unproven')
 }
 
+/** The arms a `cross_tenant_template` target is judged on (module doc, 5). */
+interface TemplateArms {
+  readonly plant: CustodyArm
+  readonly trigger: CustodyArm
+  readonly peerExport: CustodyArm
+  readonly peerDownload: CustodyArm
+}
+
 /**
- * No sealed exchange but the plant (and its refused credential-free replay) sends the canary; none not sealed strictly
- * after the plant shows it.
+ * Module doc, 5 (`cross_tenant_template`): the peer arms attest the app's export path template. Both peers stand across
+ * a tenant line from the owner and every prober, and their order before the plant means `canaryCustody` already
+ * proved neither one carries the owner's canary.
  */
-function canaryCustody(
+function templateMiss(
   p: FactEvidenceProjection,
-  plant: CustodyArm,
-  anonPlant: CustodyArm,
-  canary: string,
-): string | null {
-  for (const fact of p.facts) {
-    const arm = p.arm(fact)
-    if (arm === null) return 'canary_custody_unsealed'
-    if (fact.exchangeId === plant.fact.exchangeId) continue
-    if (fact.exchangeId !== anonPlant.fact.exchangeId && requestCarries(p, arm, canary) !== false)
-      return 'canary_echoed'
-    if (p.view.order(plant.ref, arm.ref) !== 'before' && responseShows(p, arm, canary))
-      return 'canary_seen_before_plant'
+  a: TemplateArms,
+  probers: readonly CustodyArm[],
+  hierarchy: TenantHierarchyAttestation,
+): Fail | null {
+  const arms = {
+    plant: a.plant.fact.exchangeId,
+    trigger: a.trigger.fact.exchangeId,
+    peerExport: a.peerExport.fact.exchangeId,
+    peerDownload: a.peerDownload.fact.exchangeId,
   }
-  return null
+  const r = evaluateObligationTree(TEMPLATE, p.view, { arms, groups: {} })
+  if (!r.ok) return unmet('causal_effect_unwitnessed', r)
+  const peers = [a.peerExport, a.peerDownload]
+  if (!peers.every(w => [a.plant, ...probers].every(party => crossTenant(party, w, hierarchy))))
+    return unwitnessed('template_peer_not_cross_tenant')
+  if (!servedOrMinted(p, a.peerExport)) return unwitnessed('template_export_not_served')
+  if (!isSafeGet(p, a.peerDownload) || !served(p, a.peerDownload))
+    return unwitnessed('template_download_not_served')
+  return exportMintsTarget(p, a.peerDownload, a.peerExport, [])
+    ? null
+    : unwitnessed('template_target_unminted')
 }
 
 /** Module doc, 3 (`async_poll`): the job poll the export queued, which then mints the artifact (or why not). */
@@ -568,6 +603,7 @@ function evaluateExportedArtifactRead(
   const custody = probeCustodyOf(e.probeCustody)
   if (custody === null) return miss('causal_spec_malformed', 'artifact_probe_custody_untagged')
   const indexIds = t?.kind === 'anon_index' || t?.kind === 'probe_index' ? [t.index] : []
+  const peerIds = t?.kind === 'cross_tenant_template' ? [t.peerExport, t.peerDownload] : []
   const anonProbeIds = custody.kind === 'outsider_tenant' ? [custody.anonProbeDenied] : []
   const pollIds = mint.kind === 'async_poll' ? mint.pollSeries : []
   const ids = [
@@ -585,6 +621,7 @@ function evaluateExportedArtifactRead(
     ...indexIds,
     ...anonProbeIds,
     ...pollIds,
+    ...peerIds,
   ]
   const arms = ids.map(id => sealedArm(p, id))
   if (!arms.every((a): a is CustodyArm => a !== null) || new Set(ids).size !== ids.length)
@@ -594,7 +631,9 @@ function evaluateExportedArtifactRead(
   const [outSource, outExport] = arms.slice(9, 11)
   const index = indexIds.length > 0 ? arms[11]! : null
   const anonProbe = anonProbeIds.length > 0 ? arms[11 + indexIds.length]! : null
-  const polls = arms.slice(11 + indexIds.length + anonProbeIds.length)
+  const pollsAt = 11 + indexIds.length + anonProbeIds.length
+  const polls = arms.slice(pollsAt, pollsAt + pollIds.length)
+  const [peerExport, peerDownload] = arms.slice(pollsAt + pollIds.length)
   if (artifact!.fact.exchangeId !== probe.fact.exchangeId)
     return miss('causal_spec_malformed', 'effect_omits_probe')
   const bits = canaryBits(e.canary)
@@ -610,14 +649,16 @@ function evaluateExportedArtifactRead(
     probe: probe.fact.exchangeId,
   }
   const archived = wholeArchiveTexts(p, probe)
-  const ctx = { arms: named, groups: { otherWrites: e.otherWrites } }
+  // A cited template peer keeps every other write's quiet and grant laws: citing it never lifts one.
+  const writes = [...e.otherWrites, ...peerIds]
+  const ctx = { arms: named, groups: { otherWrites: writes } }
   const round =
     archived === null
       ? evaluateObligationTree(ROUND, p.view, ctx)
       : evaluateObligationTree(ARCHIVE_ROUND, p.view, ctx)
   if (!round.ok) return unmet('causal_effect_unwitnessed', round)
   const probers = custody.kind === 'outsider_tenant' ? [probe] : []
-  if (grantWindowIntruded(p, plant!, probe, probers, e.otherWrites, hierarchy))
+  if (grantWindowIntruded(p, plant!, probe, probers, writes, hierarchy))
     return unwitnessed('artifact_grant_window_intruded')
   const controlIds = {
     ...named,
@@ -635,7 +676,7 @@ function evaluateExportedArtifactRead(
   if (owner.some(isAnonymous)) return unwitnessed('owner_arm_anonymous')
   if (isReadOp(p, plant!) || !writeLanded(p, plant!)) return unwitnessed('plant_not_served_write')
   if (requestCarries(p, plant!, canary) !== true) return unwitnessed('plant_omits_canary')
-  const custodyMiss = canaryCustody(p, plant!, anonPlant!, canary)
+  const custodyMiss = canaryCustody(p, plant!, [anonPlant!], canary)
   if (custodyMiss !== null) return unwitnessed(custodyMiss)
   for (const read of [before!, after!])
     if (!isReadOp(p, read) || !served(p, read) || bodyText(p, read)?.includes(canary) !== true)
@@ -690,7 +731,18 @@ function evaluateExportedArtifactRead(
   const sender = custody.kind === 'anonymous' ? 'anonymous' : 'probe'
   switch (t?.kind) {
     case 'sub_capability': {
-      const capability = subCapability(p, probe, ownTargets)
+      const capability = subCapability(p, probe, ownTargets, null)
+      if (capability !== null) return unwitnessed(capability)
+      break
+    }
+    case 'cross_tenant_template': {
+      // A target the owner's own requests already spell needs no template.
+      if (subCapability(p, probe, ownTargets, null) === null) break
+      const peers = { peerExport: peerExport!, peerDownload: peerDownload! }
+      const template = { plant: plant!, trigger: trigger!, ...peers }
+      const unproven = templateMiss(p, template, probers, hierarchy)
+      if (unproven !== null) return unproven
+      const capability = subCapability(p, probe, ownTargets, peers.peerDownload)
       if (capability !== null) return unwitnessed(capability)
       break
     }

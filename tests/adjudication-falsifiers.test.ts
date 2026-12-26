@@ -619,7 +619,7 @@ const searchLeak = (): KisCausalProofInput => ({
       kind: 'secret_mint',
       mint: { mintId: 'm-1', alphabet: '0123456789abcdef', length: 32, value: SECRET },
       plant: 'x2',
-      lowBefore: 'x1',
+      viewerBaseline: { kind: 'observed', arm: 'x1' },
       exposure: 'x5',
       fieldPath: [{ kind: 'key', key: 'memo' }],
       anonControl: 'x6',

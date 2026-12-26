@@ -15,6 +15,7 @@ import {
 } from '../../kernel/causal/effects/stored-trigger-binding.ts'
 import { decodeComponentOrNull } from '../../kernel/wire-leaves.ts'
 import { assertNever } from '../../run-status.ts'
+import { actorRequestKeyOf } from './prove-query-diff-arms.ts'
 import { custodiedCreatedLocation } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -85,8 +86,8 @@ function createdObjectBinding(
 
 /**
  * The model's recorded trigger read of a two-step stored round, or `null`: the exchanges recorded right after the
- * settled true and false stores carry no host-minted handle, differ from the store request, and are one request (method,
- * target, body), or one request but for the id their own store created. The kernel judges every rule itself.
+ * settled true and false stores carry no host-minted handle, differ from the store request, and are one request of
+ * one actor (`actorRequestKeyOf`), or that request but for the id their own store created. The kernel judges every rule itself.
  */
 export function recordedTrigger(
   state: RoundState,
@@ -95,16 +96,16 @@ export function recordedTrigger(
 ): RecordedTrigger | null {
   const next = (e: RecordedProveExchange) =>
     state.exchanges.filter(x => x.seq > e.seq).sort((a, b) => a.seq - b.seq)[0]
-  const envelope = (e: RecordedProveExchange) =>
-    JSON.stringify([e.method.toUpperCase(), e.requestBody ?? null])
-  const key = (e: RecordedProveExchange) => JSON.stringify([envelope(e), e.pathAndQuery])
   const [afterTrue, afterFalse] = [next(trueEx), next(falseEx)]
   if (afterTrue === undefined || afterFalse === undefined) return null
   const handleFree = afterTrue.usedHandles.length === 0 && afterFalse.usedHandles.length === 0
-  if (!handleFree || key(afterTrue) === key(trueEx) || envelope(afterTrue) !== envelope(afterFalse))
+  const readKey = actorRequestKeyOf(afterTrue)
+  if (!handleFree || readKey === actorRequestKeyOf(trueEx)) return null
+  // Only the target may differ between the two reads: another actor, origin, method or body is no repeat.
+  if (readKey !== actorRequestKeyOf({ ...afterFalse, pathAndQuery: afterTrue.pathAndQuery }))
     return null
   const binding: StoredTriggerBinding | null =
-    key(afterTrue) === key(afterFalse)
+    readKey === actorRequestKeyOf(afterFalse)
       ? { kind: 'fixed' }
       : createdObjectBinding([trueEx, afterTrue], [falseEx, afterFalse])
   return binding === null ? null : { read: afterFalse, store: falseEx, binding }

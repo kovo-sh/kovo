@@ -155,7 +155,7 @@ function replay(edit: Edit = ex => ex): ReadDisclosureEffectResult {
     kind: 'secret_mint',
     mint: pin.mint,
     plant: armOf(pin.plant),
-    lowBefore: armOf(pin.lowBefore),
+    viewerBaseline: { kind: 'observed', arm: armOf(pin.lowBefore) },
     exposure,
     fieldPath: pin.fieldPath,
     anonControl: armOf(pin.anonControl),

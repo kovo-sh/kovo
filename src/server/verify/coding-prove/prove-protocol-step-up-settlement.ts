@@ -19,6 +19,7 @@ import type {
 } from '../../kernel/oracles/protocol-state.ts'
 import { assertNever } from '../../run-status.ts'
 import {
+  hostRequestBodyPlaneOf,
   stepUpContractCustodyRequest,
   type ProtocolCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
@@ -373,9 +374,7 @@ function sessionElevationArmOf(
 ): StepUpArm {
   const base = timedArmOf(core, state, ex)
   const fact = factLog.getExchange(ex.exchangeId)
-  const rawReqBody = fact?.rawRequestBody ?? base.requestBody
   const rawResBody = fact?.rawResponseBody ?? base.responseBody ?? ''
-  const reqJson = rawReqBody ? safeJsonParse<unknown>(rawReqBody, undefined) : undefined
   const resJson = rawResBody ? safeJsonParse<unknown>(rawResBody, undefined) : undefined
   let principalId: string | null
   let credentialFingerprint: string | null
@@ -396,9 +395,8 @@ function sessionElevationArmOf(
     ...base,
     ...(requestHeaders !== undefined ? { requestHeaders } : {}),
     ...(responseHeaders !== undefined ? { responseHeaders } : {}),
-    ...(rawReqBody !== undefined ? { requestBody: rawReqBody } : {}),
+    ...hostRequestBodyPlaneOf(fact?.rawRequestBody ?? base.requestBody),
     responseBody: rawResBody,
-    ...(reqJson !== undefined ? { requestJson: reqJson } : {}),
     ...(resJson !== undefined ? { responseJson: resJson } : {}),
     principalId,
     credentialFingerprint,

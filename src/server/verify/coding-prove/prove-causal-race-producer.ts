@@ -21,6 +21,8 @@ import type {
   HostCanaryMint,
   MixedOpRaceEffectInput,
   RaceReadback,
+  RaceRun,
+  RunStateCustody,
 } from '../../kernel/causal/effects/event-plane-race-effect.ts'
 import { sealLiveEvidenceView } from '../../kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
@@ -102,6 +104,24 @@ function canaryOf(mint: HostDeltaMint): HostCanaryMint | null {
   return mint.kind === 'string'
     ? { value: mint.value, alphabet: mint.alphabet, length: mint.length }
     : null
+}
+
+/**
+ * How the runs' states relate, read off the recorded readbacks: a baseline that already shows an earlier run's slot
+ * canary means the runs share one live collection (`in_place_chain`); else each run started afresh. The kernel re-proves
+ * either claim on the sealed documents, so a wrong reading only rejects.
+ */
+function runStateCustodyOf(
+  sequential: readonly RaceRun<CanaryRaceSlot>[],
+  burst: RaceRun<CanaryRaceSlot>,
+): RunStateCustody {
+  const chain = [...sequential, burst]
+  const inherits = chain.some(({ baseline }, k) => {
+    if (baseline.kind !== 'whole' || baseline.document.kind !== 'json') return false
+    const shown = JSON.stringify(baseline.document.root)
+    return chain.slice(0, k).some(r => r.slots.some(s => shown.includes(s.canary.value)))
+  })
+  return inherits ? { kind: 'in_place_chain' } : { kind: 'forked_equal' }
 }
 
 /**
@@ -234,6 +254,7 @@ export function buildMixedOpRaceCausalRequest(round: RaceCausalRound): RaceCausa
     })
     const race: MixedOpRaceEffectInput = {
       invariant: { kind: 'single_winner', burst: burstRun, sequential },
+      stateCustody: runStateCustodyOf(sequential, burstRun),
       barrierOverlap: { kind: 'host_barrier', releaseTick: release.releaseTick },
       otherWrites,
     }

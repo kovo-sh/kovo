@@ -14,6 +14,8 @@
  *  - `no-boolean-session-custody`: kernel code reads the bare `cleanSession` flag only as the host taint (`=== false` /
  *    `!== false`) or passes it on; clean credit goes through {@link CUSTODY_LEAF} over the verified fact log, and the
  *    entry carriers ({@link CARRIER_FILES}) take the flag only from `SessionCustodyCarrier`, beside its custody stamp.
+ *  - `json-without-wire-body`: a verify-side function that parses a fact's `rawRequestBody` into a `requestJson` member
+ *    also writes `requestBody`. Without the wire text the kernel seals a form or other non-JSON body as "no body sent".
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -40,6 +42,8 @@ const CARRIER_FILES: readonly string[] = [
   `${ROOT}/support/hydrated-entry-primitives.ts`,
   `${ROOT}/support/stale-privilege-guard.ts`,
 ]
+/** Where the host builds the kernel's exchange arms. */
+const ARM_BUILDERS = 'src/server/verify'
 /** The one function that may spell a number, in its home module. */
 const MINT = 'wireNumeral'
 
@@ -365,6 +369,39 @@ function booleanSessionCustody(rel: string, sf: ts.SourceFile): string[] {
   return out
 }
 
+/** Functions that write a `requestJson` parsed from `rawRequestBody` and no `requestBody` beside it. */
+function jsonWithoutWireBody(rel: string, sf: ts.SourceFile): string[] {
+  const out: string[] = []
+  const contains = (n: ts.Node, hit: (x: ts.Node) => boolean): boolean =>
+    hit(n) || (ts.forEachChild(n, c => contains(c, hit) || undefined) ?? false)
+  const writes = (n: ts.Node, name: string): boolean =>
+    contains(
+      n,
+      x =>
+        (ts.isPropertyAssignment(x) || ts.isShorthandPropertyAssignment(x)) &&
+        nameOf(x.name) === name,
+    )
+  const parsesRawBody = (n: ts.Node): boolean =>
+    ts.isCallExpression(n) &&
+    /parse/i.test(n.expression.getText(sf)) &&
+    n.arguments.some(a => contains(a, x => ts.isIdentifier(x) && x.text === 'rawRequestBody'))
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isFunctionLike(n) &&
+      contains(n, parsesRawBody) &&
+      writes(n, 'requestJson') &&
+      !writes(n, 'requestBody')
+    )
+      out.push(
+        `${at(rel, sf, n)} json-without-wire-body: parses \`rawRequestBody\` into \`requestJson\` without ` +
+          'forwarding `requestBody`; spread `hostRequestBodyPlaneOf(rawRequestBody)`',
+      )
+    else ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
 function check(ctx: RepoInvariantContext): string[] {
   const out = sharedTruncated(ctx)
   for (const rel of ctx.files(ROOT))
@@ -378,6 +415,9 @@ function check(ctx: RepoInvariantContext): string[] {
   for (const root of PARAM_ROOTS)
     for (const rel of ctx.files(root))
       if (rel.endsWith('.ts')) out.push(...lastWinsParams(rel, ctx.sourceFile(rel)))
+  for (const rel of ctx.files(ARM_BUILDERS))
+    if (rel.endsWith('.ts') && ctx.read(rel).includes('rawRequestBody'))
+      out.push(...jsonWithoutWireBody(rel, ctx.sourceFile(rel)))
   return out
 }
 
@@ -426,6 +466,16 @@ const CLEAN_CUSTODY = {
     '',
   ].join('\n'),
 }
+const ARM_BUILDER = `${ARM_BUILDERS}/inline/arm.ts`
+const CLEAN_ARM = [
+  'export const planeOf = (rawRequestBody) => {',
+  '  const requestJson = safeJsonParse(rawRequestBody, undefined)',
+  '  return { requestBody: rawRequestBody, requestJson }',
+  '}',
+  'export const arm = (f) => ({ ...planeOf(f.rawRequestBody) })',
+  'export const leaf = (f) => leafOf(parseJsonSafe(f.rawRequestBody))',
+  '',
+].join('\n')
 const REST = Object.fromEntries(
   NUMERAL_FILES.filter(f => f !== LEAVES && f !== DISPATCH).map(f => [f, EMPTY]),
 )
@@ -434,7 +484,7 @@ export const invariant: RepoInvariant = {
   id: 'kernel-wire-plane-invariants',
   description:
     'kernel wire leaves keep tagged cut / opaque arms, spell numbers only through wireNumeral, keep every parameter ' +
-    'copy, and never credit a clean session from the bare cleanSession flag',
+    'copy, and never credit a clean session from the bare cleanSession flag; host arm builders keep the wire body',
   check,
   fixtures: {
     clean: {
@@ -443,6 +493,7 @@ export const invariant: RepoInvariant = {
       [DISPATCH]: CLEAN_DISPATCH,
       [LEAVES]: CLEAN_LEAVES,
       [PARAMS]: CLEAN_PARAMS,
+      [ARM_BUILDER]: CLEAN_ARM,
     },
     violating: {
       ...REST,
@@ -452,6 +503,13 @@ export const invariant: RepoInvariant = {
         'export const b = (e) => e.cleanSession !== true',
         'export const c = (e) => (e.cleanSession ? 1 : 0)',
         'export const d = ({ cleanSession }) => 1',
+        '',
+      ].join('\n'),
+      [ARM_BUILDER]: [
+        'export function arm(f) {',
+        "  const requestJson = safeJsonParse(f.rawRequestBody ?? '', undefined)",
+        '  return { method: f.method, ...(requestJson !== undefined ? { requestJson } : {}) }',
+        '}',
         '',
       ].join('\n'),
       [DISPATCH]: [

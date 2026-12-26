@@ -38,13 +38,14 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
+import { namedCharRefAt } from '../../../core/http/html-char-refs.ts'
 import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import {
   canonicalizeReflectionText,
   threeAlignmentBase64Cores,
 } from '../../fact-graph/text-codecs.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
-import { requestCarries, served } from './read-disclosure-effect.ts'
+import { requestCarries, served, writeLanded } from './read-disclosure-effect.ts'
 import {
   definePureEffectModule,
   type EffectDischarge,
@@ -132,14 +133,18 @@ function samePageRoute(probe: CustodyArm, twin: CustodyArm): boolean {
 }
 
 /**
- * The stored write committed on the wire: served `2xx`, or the kernel's own Post-Redirect-Get (a same-origin `302` /
- * `303` of a decoded non-read, never a login sink). A PRG alone may be a validation flash re-rendered to its writer:
+ * The stored write committed on the wire: the shared `writeLanded` (served `2xx`, or an RFC 9110 empty `204`, never a
+ * `202` or a `204` carrying bytes), or the kernel's own Post-Redirect-Get (a same-origin `302` / `303` of a decoded
+ * non-read, never a login sink). A PRG or a `204` alone may be a validation flash re-rendered to its writer:
  * `storedViewGate`'s writer != viewer seals rule that out, exactly as for a `2xx` write.
  */
 function writeCommitted(p: FactEvidenceProjection, write: CustodyArm): boolean {
-  if (served(p, write)) return true
-  const op = p.view.decodedOperation(write.ref)
-  return op.ok && !op.value.isReadOperation && exchangeIsPostRedirectGet(write.fact)
+  // `writeLanded` admits a PRG without decoding it, so every PRG is settled here: an undecodable one never commits.
+  if (exchangeIsPostRedirectGet(write.fact)) {
+    const op = p.view.decodedOperation(write.ref)
+    return op.ok && !op.value.isReadOperation
+  }
+  return writeLanded(p, write)
 }
 
 /** The sealed arm a declared exchange id names (`null`: no admitted ledger exchange carries it). */
@@ -154,9 +159,6 @@ function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: str
   const body = p.view.rawBodyText(arm.ref, 'request')
   return !('kind' in body) && p.view.read(body).includes(token)
 }
-
-const asciiAlnum = (c: number): boolean =>
-  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 
 const isHex = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
@@ -207,25 +209,6 @@ const isOctal = (c: number): boolean => c >= 48 && c <= 55
 /** An HTML character reference's code point as the parser maps it (`0`, a surrogate or past U+10FFFF: U+FFFD). */
 const htmlCodePoint = (cp: number): string =>
   cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? '\uFFFD' : String.fromCodePoint(cp)
-/** An HTML predefined named reference (case-folded; `null`: any other name, opaque when spelled with a `;`). */
-function namedRef(name: string): string | null {
-  switch (name.toLowerCase()) {
-    case 'amp':
-      return '&'
-    case 'lt':
-      return '<'
-    case 'gt':
-      return '>'
-    case 'quot':
-      return '"'
-    case 'apos':
-      return "'"
-    case 'nbsp':
-      return '\u00a0'
-    default:
-      return null
-  }
-}
 /** A JS `SingleEscapeCharacter`'s value; any other non-escape character is an identity escape (`\p` reads `p`). */
 function jsSingleEscape(c: string): string {
   switch (c) {
@@ -297,7 +280,7 @@ function backslashStep(t: string, i: number): Step {
   return [jsSingleEscape(c), i + 2]
 }
 
-/** An HTML numeric reference (`&#D...` / `&#xH...`, `;` optional) or a named one (`namedRef`; else spelled: opaque). */
+/** An HTML numeric reference (`&#D...` / `&#xH...`, `;` optional) or a named one (the canonical WHATWG table; else literal). */
 function ampStep(t: string, i: number): Step {
   if (t[i + 1] === '#') {
     const hex = t[i + 2] === 'x' || t[i + 2] === 'X'
@@ -307,11 +290,8 @@ function ampStep(t: string, i: number): Step {
     const cp = Number.parseInt(t.slice(from, end), hex ? 16 : 10)
     return [htmlCodePoint(cp), t[end] === ';' ? end + 1 : end]
   }
-  const end = runEnd(t, i + 1, asciiAlnum)
-  if (end === i + 1) return null
-  const named = namedRef(t.slice(i + 1, end))
-  if (named !== null) return [named, t[end] === ';' ? end + 1 : end]
-  return t[end] === ';' ? 'opaque' : null
+  const named = namedCharRefAt(t, i)
+  return named === null ? null : [named.text, named.end]
 }
 
 /** A codec a render or the app may decode: WHATWG percent, a JS / JSON string literal, HTML character references. */
@@ -355,7 +335,7 @@ function decodePass(t: string, codecs: readonly Codec[]): Pass {
  * S1-RK7: the raw plane and every text any sequence of `DECODERS` passes reaches (a superset of each single-codec
  * fixpoint and of every interleaving of them). Each changing pass strictly shortens the text and a reached text is
  * expanded once, so the closure is finite; a pass that does not shorten (never expected) or an opaque spelling (a
- * malformed `%XX` run, an unresolved named reference) yields `null`.
+ * malformed `%XX` run) yields `null`.
  */
 function decodedLayers(raw: string): readonly string[] | null {
   const seen = new Set([raw])

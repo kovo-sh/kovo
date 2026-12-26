@@ -22,6 +22,26 @@ import {
 } from './prove-byte-parity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
+declare const actorRequestKey: unique symbol
+/** One request as one actor sent it. Two exchanges are repeats of each other only when their keys are equal. */
+type ActorRequestKey = string & { readonly [actorRequestKey]: true }
+
+/** The {@link ActorRequestKey} of an exchange: origin, method, target and body, plus the persona and credential. */
+export const actorRequestKeyOf = (
+  e: Pick<
+    RecordedProveExchange,
+    'origin' | 'method' | 'pathAndQuery' | 'requestBody' | 'actorPersona' | 'credentialFingerprint'
+  >,
+): ActorRequestKey =>
+  JSON.stringify([
+    e.origin,
+    e.method.toUpperCase(),
+    e.pathAndQuery,
+    e.requestBody ?? null,
+    e.actorPersona,
+    e.credentialFingerprint,
+  ]) as ActorRequestKey
+
 interface MatchedBooleanOperandsRow {
   readonly rec: BooleanOperandsMintRecord
   readonly baselineEx: RecordedProveExchange

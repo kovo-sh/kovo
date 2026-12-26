@@ -609,7 +609,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     const spec: SensitiveDisclosureCausalSpec = {
       mode: 'secret_mint',
       plant: 'plant',
-      lowBefore: 'low',
+      viewerBaseline: { kind: 'observed', arm: 'low' },
       exposure: 'exposure',
       fieldPath: ['memo'],
       withheldPair: { kind: 'untagged' },

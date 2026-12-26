@@ -137,7 +137,7 @@ function secretRound(
     kind: 'secret_mint',
     mint: { mintId: 's-1', alphabet: HEX, length: SECRET.length, value: SECRET },
     plant: planted!,
-    lowBefore: lowBefore!,
+    viewerBaseline: { kind: 'observed', arm: lowBefore! },
     exposure: exposure!,
     fieldPath: [{ kind: 'key', key: 'memo' }],
     anonControl: anonControl!,

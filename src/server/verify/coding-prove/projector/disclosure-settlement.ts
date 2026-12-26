@@ -14,6 +14,7 @@ import { assertNever } from '../../../run-status.ts'
 import type { PreparedSettlementContext } from '../oracle-module-contract.ts'
 import {
   buildSensitiveDisclosureCausalRequest,
+  disclosureArmIds,
   type SensitiveDisclosureBindResult,
   type SensitiveDisclosureCausalSpec,
   type SensitiveDisclosureUnarmedReason,
@@ -80,11 +81,7 @@ export function citedArmsOf(request: SensitiveDisclosureCausalRequest): readonly
         : c.kind === 'peer_denied' && e.kind === 'victim_tenancy'
           ? [e.victim, c.ctrl]
           : [boundary.probe]
-  const effect =
-    d.kind === 'secret_mint'
-      ? [d.lowBefore, d.plant, d.exposure, d.anonControl]
-      : d.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
-  return [...new Set([...parties, ...effect])]
+  return [...new Set([...parties, ...disclosureArmIds(d)])]
 }
 
 /** Stable counter label of an unarmed reason. */
