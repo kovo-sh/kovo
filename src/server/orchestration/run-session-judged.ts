@@ -42,6 +42,7 @@ import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import { answersReview } from '../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { RunEvidence } from './run-evidence.ts'
+import type { ReviewLeadSet } from './run-session-leads.ts'
 import {
   runTier2JudgedPass,
   type AbstainedOutcome,
@@ -74,11 +75,18 @@ import {
 } from './pinned-repo-reviewer.ts'
 import type { RunSession } from './run-session.ts'
 
+/** Why no lead is left to argue: the run has none (`no_open_leads`), or a settlement fault hides them. */
+type EmptyLeadSetReason =
+  | 'no_open_leads'
+  | 'lead_selection_unreadable'
+  | 'lead_persist_failed'
+  | 'lead_settle_faulted'
+
 /** Why the pass did not run (every open lead stays an internal investigation lead; recorded on `policy.tier2_judged.skipped`). */
 export type Tier2SkipReason =
   | 'no_mounted_repo'
   | 'repo_unpinned'
-  | 'no_open_leads'
+  | EmptyLeadSetReason
   | ReviewerUnavailable['reason']
 
 /** The run session facts the pass reads (a strict subset of `RunSession`). */
@@ -236,14 +244,16 @@ const passEndOf = (summary: PassSummary): PassEnd =>
       ? { kind: 'lead_faulted', summary }
       : { kind: 'settled', summary }
 
-/** What a close hands its review: the leads it reconciled, and the recorded evidence it reconciled them from. */
+/** What a close hands its review: the lead set it settled, and the recorded evidence it reconciled them from. */
 export interface ReviewedRun {
-  readonly leads: readonly StoredVerificationLead[]
+  readonly leadSet: ReviewLeadSet
   readonly evidence: RunEvidence
 }
 
 /** Everything one review pass decides on: the run's open leads and every stored board lead (a `kovo-board acquit` is board-local). */
 export interface Tier2JudgedPlan extends ReviewedRun {
+  /** The reviewable leads of `leadSet` (`[]` for a faulted set: only the board leads are argued). */
+  readonly leads: readonly StoredVerificationLead[]
   readonly boardLeads: readonly BoardLeadPost[]
   /** The pass's one registered wall (`resolveTier2JudgedWallMs` over the run wall and every case; opened after the seal). */
   readonly maxWallMs: number
@@ -259,36 +269,68 @@ const skipJudged = (
     ...diag,
   })
 
+/** The leads `leadSet` hands the pass, and what its skip records when neither they nor the board leave a case. */
+function reviewableLeadsOf(leadSet: ReviewLeadSet): {
+  readonly leads: readonly StoredVerificationLead[]
+  readonly whenEmpty: EmptyLeadSetReason
+  readonly diag: Record<string, unknown>
+} {
+  switch (leadSet.kind) {
+    case 'reconciled': {
+      // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
+      // (`run-evidence.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
+      // before any attorney call.
+      const { leads } = leadSet
+      return {
+        leads: [
+          ...leads.filter(l => l.kisSnapshotId !== null),
+          ...leads.filter(
+            l => l.kisSnapshotId === null && l.admitClass === EXPLORE_UNPROVED_ORACLE,
+          ),
+        ],
+        whenEmpty: 'no_open_leads',
+        diag: {},
+      }
+    }
+    case 'selection_unreadable': {
+      const { unreadableSnapshots } = leadSet
+      return { leads: [], whenEmpty: 'lead_selection_unreadable', diag: { unreadableSnapshots } }
+    }
+    case 'persist_failed': {
+      const { admitted, errorName } = leadSet
+      return { leads: [], whenEmpty: 'lead_persist_failed', diag: { admitted, errorName } }
+    }
+    case 'settle_faulted':
+      return { leads: [], whenEmpty: 'lead_settle_faulted', diag: {} }
+    default:
+      return assertNever(leadSet, 'ReviewLeadSet')
+  }
+}
+
 /**
  * What the pass argues: the leads this close reconciled (`settleRunSessionLeads`, never a re-read of the store, which may
  * still hold a row the operator kept and newer evidence refuted) and every stored board post. `null` when there is nothing
- * to argue (the skip is recorded).
+ * to argue (the skip is recorded, under the fault's own reason when the settlement failed).
  */
 export function planTier2JudgedPass(
   session: Tier2JudgedSession,
-  { leads: reconciled, evidence }: ReviewedRun,
+  { leadSet, evidence }: ReviewedRun,
 ): Tier2JudgedPlan | null {
   if (session.repoDir === null) {
     skipJudged(session, 'no_mounted_repo')
     return null
   }
-  // Sealed-capsule leads first; an `explore_unproved` lead (no capsule) is argued over its cited raw wire rows
-  // (`run-evidence.ts`), under the run's own state pollution, and must still pass the `$0` thin wire
-  // before any attorney call.
-  const leads = [
-    ...reconciled.filter(l => l.kisSnapshotId !== null),
-    ...reconciled.filter(l => l.kisSnapshotId === null && l.admitClass === EXPLORE_UNPROVED_ORACLE),
-  ]
+  const { leads, whenEmpty, diag } = reviewableLeadsOf(leadSet)
   const boardLeads = session.graph.storage.listBoardLeads(session.run.id)
   if (leads.length + boardLeads.length === 0) {
-    skipJudged(session, 'no_open_leads')
+    skipJudged(session, whenEmpty, diag)
     return null
   }
   const maxWallMs = resolveTier2JudgedWallMs(
     session.maxDurationMs,
     leads.length + boardLeads.length,
   )
-  return { leads, evidence, boardLeads, maxWallMs }
+  return { leadSet, leads, evidence, boardLeads, maxWallMs }
 }
 
 /** The run facts a source-only case is decided on, read at pass time. */
@@ -385,6 +427,7 @@ export async function startTier2JudgedPass(
     reviewEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
       deadlineMs,
       maxWallMs,
+      leadSet: plan.leadSet.kind,
       leads: leads.length,
       boardLeads: plan.boardLeads.length,
       lanes: session.run.workerConcurrency,

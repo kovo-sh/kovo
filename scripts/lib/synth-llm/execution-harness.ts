@@ -35,7 +35,7 @@ import type { CanaryListenerOptions } from '../../../src/server/boundary/transpo
 import type { V9TurnTimeoutOverrides } from '../../../src/server/engine/live-turn-driver.ts'
 import { readWorkerSession } from '../../../src/server/worker-session-reader.ts'
 import { applyEnv, SIM_GATE_NO_CHROMIUM } from '../../../tests/sim/cassette-replay-harness.ts'
-import { createStubWorkerBackend } from '../../../tests/sim/flight-sim.ts'
+import { simWorkerBackend } from '../../../tests/sim/sim-engine-exec.ts'
 import {
   type ApprovedRunPersona,
   setupApprovedRun,
@@ -346,7 +346,7 @@ async function createRunBackend(
   verifier: SynthVerifierKind,
   storage: Store,
 ): Promise<WorkerBackend> {
-  if (verifier === 'stub') return createStubWorkerBackend()
+  if (verifier === 'stub') return simWorkerBackend()
   const imageRef = resolveWorkerImageRef()
   const image = await inspectDockerWorkerImage(imageRef)
   if (!image)

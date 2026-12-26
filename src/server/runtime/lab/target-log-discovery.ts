@@ -25,9 +25,12 @@ async function labContainerDbConnections(
 ): Promise<DbConnection[]> {
   const conns: DbConnection[] = []
   for (const container of new Set(containers)) {
-    const meta = await inspectContainerMeta(exec, container, signal)
-    const engine = meta === null ? null : declaredServerEngine(meta.env)
-    if (meta === null || engine === null) continue
+    const read = await inspectContainerMeta(exec, container, signal)
+    // Its DB passwords are redaction needles: without its env the reader withholds every line.
+    if (read.kind === 'unreadable') throw new Error(`lab log facts: ${read.detail}`)
+    const { meta } = read
+    const engine = declaredServerEngine(meta.env)
+    if (engine === null) continue
     const server = await serverConnection(meta, engine, exec, signal)
     if (server.kind === 'connection' || server.kind === 'catalog_login') conns.push(server.conn)
   }

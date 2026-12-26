@@ -116,9 +116,9 @@ describe('board leads ride the footer, never a finish hold', () => {
   it('counts every lead note (a covering spawn clears none); finish_scan is accepted on call #1', async () => {
     const { root, board, clock, counters } = harness(6, 1200)
     clock.spend = 1
-    board.postLead('w9', 'src/claimed', 'already picked up')
+    board.postLead('w9', 'src/claimed', 'already picked up', { kind: 'model_authored' })
     board.recordWorkerLifecycle('w8', { phase: 'spawned', area: 'src/claimed/sub' })
-    board.postLead('w9', 'src/open', 'unprobed write path on items')
+    board.postLead('w9', 'src/open', 'unprobed write path on items', { kind: 'model_authored' })
     assert.match(root.hostFacts(), / board_leads=2 anchored_dirs=0\/0 /)
     // `verified` at confirmed=0 with posted leads and an unattempted tier-0 row: an advisory label, accepted.
     const out = await root.dispatch(call('finish_scan', { disposition: 'verified', summary: 's' }))

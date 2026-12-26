@@ -229,6 +229,49 @@ export interface DeclaredSpecParam {
   readonly location: Extract<ParamLocation, 'path' | 'query' | 'header' | 'cookie' | 'form'>
 }
 
+/** One security scheme a requirement names, with the OAuth scopes / roles it asks for (`[]`: none listed). */
+export interface DeclaredSchemeUse {
+  readonly scheme: string
+  readonly scopes: readonly string[]
+}
+
+/** One Security Requirement Object: every scheme in it must be satisfied together (AND). */
+export type DeclaredAuthAlternative = readonly [DeclaredSchemeUse, ...DeclaredSchemeUse[]]
+
+/** What a document states about an operation's authentication (a declaration to test, never proof of enforcement). */
+export type DeclaredSecurity =
+  /** Neither the operation nor its document states a readable `security`. */
+  | { readonly kind: 'undeclared' }
+  /** An explicit `security: []` (or only `{}`): the operation is declared public. */
+  | { readonly kind: 'anonymous_only' }
+  /** Any one alternative suffices (OR); `allowsAnonymous`: a `{}` entry makes authentication optional. */
+  | {
+    readonly kind: 'required'
+    readonly alternatives: readonly [DeclaredAuthAlternative, ...DeclaredAuthAlternative[]]
+    readonly allowsAnonymous: boolean
+  }
+
+/** Read one `security` value. A value or entry of the wrong type states nothing, so it never reads as anonymous access. */
+function declaredSecurityOf(security: unknown): DeclaredSecurity {
+  if (!Array.isArray(security)) return { kind: 'undeclared' }
+  if (security.length === 0) return { kind: 'anonymous_only' }
+  const alternatives: DeclaredAuthAlternative[] = []
+  let allowsAnonymous = false
+  for (const entry of security) {
+    const requirement = asRecord(entry)
+    if (requirement === null) continue
+    const [first, ...rest] = Object.entries(requirement).map(([scheme, scopes]): DeclaredSchemeUse => ({
+      scheme,
+      scopes: Array.isArray(scopes) ? scopes.filter((s): s is string => typeof s === 'string') : [],
+    }))
+    if (first === undefined) allowsAnonymous = true
+    else alternatives.push([first, ...rest])
+  }
+  const [first, ...rest] = alternatives
+  if (first !== undefined) return { kind: 'required', alternatives: [first, ...rest], allowsAnonymous }
+  return allowsAnonymous ? { kind: 'anonymous_only' } : { kind: 'undeclared' }
+}
+
 /** One operation a repo-declared OpenAPI / Swagger document declares (origin-free; raw `paths` key kept). */
 export interface DeclaredSpecDocumentOperation {
   readonly rawPath: string
@@ -241,8 +284,8 @@ export interface DeclaredSpecDocumentOperation {
   readonly params: readonly DeclaredSpecParam[]
   /** Declared request bodies: one entry per media type and shape (`[]` when the operation declares none). */
   readonly bodies: readonly DeclaredOperationBodyMedia[]
-  /** Security requirement scheme names as declared (operation-level, else document-level); `[]` when none. */
-  readonly securitySchemes: readonly string[]
+  /** Declared security (the operation's own `security` when it has one, else the document's). */
+  readonly security: DeclaredSecurity
 }
 
 /**
@@ -317,11 +360,10 @@ export function readDeclaredSpecDocument(
           if (name && location) params.push({ name, location })
         }
       }
-      const security = op.security !== undefined ? op.security : root.security
-      const securitySchemes = [...new Set((Array.isArray(security) ? security : []).flatMap(s => Object.keys(asRecord(s) ?? {})))]
+      const security = declaredSecurityOf(op.security !== undefined ? op.security : root.security)
       const bodies = declaredOperationBodies(refs, root, at.doc, op)
       if (bodies.some(body => bodyMayMissKeys(body.shape))) incompleteBodies += 1
-      out.push({ rawPath, routePath, mounts, method, params, bodies, securitySchemes })
+      out.push({ rawPath, routePath, mounts, method, params, bodies, security })
     }
   }
   return { operations: out, unresolvedPathRefs: refs.unresolved.size, incompleteBodies, serverMountGaps: [...serverMountGaps] }

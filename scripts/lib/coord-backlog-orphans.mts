@@ -8,7 +8,7 @@
  * Evidence is read before the backlog lock and fails closed: an unreadable queue, a DAG run whose writer may be live,
  * a failed git read or no main ref throws, and nothing is written.
  */
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { ownerAlive } from './boot-safe-lock.mts'
 import { type BacklogItem, releaseItems } from './coord-backlog.mts'
 import { readDagRuns } from './dag-run-dir-reap.mts'
@@ -24,6 +24,7 @@ export type HoldReason =
   | 'merge_ticket'
   | 'landed_ticket'
   | 'files_present'
+  | 'files_never_on_main'
 
 export interface OrphanEvidence {
   /** Stream names (`agents/` stripped) per owner kind. */
@@ -33,6 +34,8 @@ export interface OrphanEvidence {
   readonly landed: ReadonlySet<string>
   /** Every file and directory path on main. */
   readonly mainPaths: ReadonlySet<string>
+  /** Every file main's history deleted, plus its parent directories (a path may have been re-created since). */
+  readonly deletedPaths: ReadonlySet<string>
 }
 
 export interface OrphanReport {
@@ -55,17 +58,35 @@ function agentBranches(repoDir: string): Set<string> {
   return new Set(refs.split('\n').flatMap(ref => AGENT_REF_RE.exec(ref)?.[1] ?? []))
 }
 
-/** Paths on origin/main and local main together: a file is gone only when neither has it. */
-function pathsOnMain(repoDir: string): Set<string> {
+/** origin/main and local main, whichever resolve. */
+function mainRefs(repoDir: string): string[] {
   const heads = ['refs/remotes/origin/main', 'refs/heads/main'].filter(
     ref => gateGitProbe(repoDir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).ok,
   )
   if (heads.length === 0) throw new Error(`${repoDir}: no main ref resolves`)
+  return heads
+}
+
+/** Paths on origin/main and local main together: a file is gone only when neither has it. */
+function pathsOnMain(repoDir: string, heads: readonly string[]): Set<string> {
   const paths = new Set<string>()
   for (const head of heads) {
     const args = ['ls-tree', '-r', '-t', '-z', '--full-tree', '--name-only', head]
     for (const path of gateGitRead(repoDir, args).split('\0')) if (path) paths.add(path)
   }
+  return paths
+}
+
+/**
+ * Paths main once had and removed, from one history walk. Merges are diffed against their first parent, so a file that
+ * only ever lived inside a side branch does not count; `--no-renames` reports the old path of a move as deleted.
+ */
+function pathsDeletedOnMain(repoDir: string, heads: readonly string[]): Set<string> {
+  const args = ['log', '--first-parent', '-m', '--no-renames', '--diff-filter=D']
+  const out = gateGitRead(repoDir, [...args, '--format=', '--name-only', '-z', ...heads, '--'])
+  const paths = new Set<string>()
+  for (const file of out.split('\0'))
+    for (let p = file; p && p !== '.' && !paths.has(p); p = posix.dirname(p)) paths.add(p)
   return paths
 }
 
@@ -89,12 +110,14 @@ export function readOrphanEvidence(
   const tickets = readTrainTickets(join(resolveMergeTrainQueueDir(env), 'merge-train-queue.json'))
   const streamsOf = (keep: (state: string) => boolean): Set<string> =>
     new Set(tickets.filter(t => keep(t.state)).map(t => streamKeyOf(t.branch)))
+  const heads = mainRefs(repoDir)
   return {
     branches: agentBranches(repoDir),
     dagStreams: liveDagStreams(join(resolveKovoStateDir(env), 'dag-runs')),
     tickets: streamsOf(s => s !== 'landed' && !DEAD_TICKET_STATES.has(s)),
     landed: streamsOf(s => s === 'landed'),
-    mainPaths: pathsOnMain(repoDir),
+    mainPaths: pathsOnMain(repoDir, heads),
+    deletedPaths: pathsDeletedOnMain(repoDir, heads),
   }
 }
 
@@ -115,7 +138,10 @@ function holdReason(item: BacklogItem, e: OrphanEvidence, beforeMs: number): Hol
   return null
 }
 
-/** Pure: close orphans whose files are all gone from main, reopen the rest (`items` is null when no row moves). */
+/**
+ * Pure: close orphans whose files are all gone from main when main once had at least one of them; reopen the rest,
+ * including planned new files main never had (`items` is null when no row moves).
+ */
 export function reconcileOrphans(
   items: readonly BacklogItem[],
   evidence: OrphanEvidence,
@@ -131,8 +157,10 @@ export function reconcileOrphans(
       held.push({ id: item.id, reason })
       return item
     }
-    if (item.files.some(f => evidence.mainPaths.has(f))) {
-      if (o.closeMissingOnly) held.push({ id: item.id, reason: 'files_present' })
+    const present = item.files.some(f => evidence.mainPaths.has(f))
+    if (present || !item.files.some(f => evidence.deletedPaths.has(f))) {
+      const keep: HoldReason = present ? 'files_present' : 'files_never_on_main'
+      if (o.closeMissingOnly) held.push({ id: item.id, reason: keep })
       else reopened.push(item.id)
       return item
     }
