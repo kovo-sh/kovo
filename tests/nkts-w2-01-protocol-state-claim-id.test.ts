@@ -178,10 +178,6 @@ test('live: alias and mode seal the sub-oracle, and each keeps its lead on one e
     { oracle: 'jwt_oauth_bypass' },
     { oracle: 'step_up_bypass' },
   ])
-  assert.deepEqual(run.sealed.toSorted(), [
-    'jwt_oauth_bypass',
-    'step_up_bypass',
-    'step_up_bypass',
-  ])
+  assert.deepEqual(run.sealed.toSorted(), ['jwt_oauth_bypass', 'step_up_bypass', 'step_up_bypass'])
   assert.deepEqual(run.leads.toSorted(), ['jwt_oauth_bypass', 'step_up_bypass'])
 })
