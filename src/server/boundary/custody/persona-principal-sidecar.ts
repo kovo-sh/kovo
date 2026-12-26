@@ -6,9 +6,10 @@
  * credential rotation drops it (a new credential may belong to another principal), never carries it over. A sidecar with
  * unsafe permissions, an unknown version or an empty identifier fails closed at resolve time.
  */
-import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 
-export const PERSONA_PRINCIPAL_SUFFIX = '.principal'
+const PERSONA_PRINCIPAL_SUFFIX = PERSONA_SIDECARS.principal.suffix
 
 /** Persist the declared identifier for the credential at `credentialPath` (owner-only); undeclared = no sidecar. */
 export function writePersonaPrincipalFile(
@@ -49,13 +50,4 @@ export function readPersonaPrincipalFile(credentialPath: string): {
   const id = typeof raw.principalIdentifier === 'string' ? raw.principalIdentifier.trim() : ''
   if (!id) throw new Error('Persona principal file declares no principal identifier.')
   return { principalIdentifier: id }
-}
-
-/** Drop the credential's sidecar (persona delete, or a credential rotation that unbinds the declared principal). */
-export function removePersonaPrincipalFile(credentialPath: string): void {
-  try {
-    unlinkSync(credentialPath + PERSONA_PRINCIPAL_SUFFIX)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
-  }
 }

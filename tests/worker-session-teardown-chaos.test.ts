@@ -5,6 +5,8 @@
  *   1. A wedged session RPC ends in a typed `SessionExecFault` and the command is never sent a second time, while a
  *      container that died is still replaced.
  *   2. The one-shot `run` removes its container strictly before the host dirs mounted into it.
+ *   3. A container whose removal is unconfirmed keeps its mounts and ledger entry (`run` and sessions alike).
+ *   4. A requested but missing source root refuses the worker before any container is created.
  */
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
@@ -24,7 +26,9 @@ import {
   SessionExecFaultError,
   sessionExecFaultOf,
 } from '../src/server/runtime/sandbox/worker-backend-exec.ts'
+import { ReposMountMissingError } from '../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { workerSandboxStartupFailureOf } from '../src/server/runtime/sandbox/worker-sandbox-startup-error.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const TIMEOUT_MS = 1_000
@@ -217,3 +221,106 @@ describe('one-shot run teardown', () => {
     })
   }
 })
+
+/** The two ways a backend starts a container over `/repos`, each run through to its teardown. */
+const CONTAINER_CALLS = {
+  'one-shot run': async (backend: LinuxWorkerBackend, reposDir?: string) => {
+    const job = { assignmentId: randomUUID(), files: [], command: 'true', outputs: [] }
+    await backend.run(job, new AbortController().signal, reposDir === undefined ? {} : { reposDir })
+  },
+  session: async (backend: LinuxWorkerBackend, reposDir?: string) => {
+    const options = reposDir === undefined ? {} : { reposDir }
+    const session = await backend.openSession('a1', new AbortController().signal, options)
+    await session.close()
+  },
+} as const
+
+/** A backend over a fake engine whose `rm` and `ls` are scripted; `creates` holds every create argv. */
+function engineLab(
+  t: TestContext,
+  engine: { rm: () => string; ls: () => string; create?: (argv: string[]) => void },
+) {
+  const creates: string[][] = []
+  class ProbeBackend extends LinuxWorkerBackend {
+    get tracked(): number {
+      return this.activeContainers.size
+    }
+  }
+  const backend = new ProbeBackend({
+    dockerRunner: async args => {
+      if (args[1] === 'create') {
+        creates.push(args)
+        engine.create?.(args)
+      }
+      if (args[1] === 'rm') return engine.rm()
+      if (args[1] === 'ls') return engine.ls()
+      return args[1] === 'start'
+        ? JSON.stringify({ exitCode: 0, stdout: 'ok', stderr: '', outputs: {} })
+        : ''
+    },
+    sessionSpawner: () =>
+      Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        kill: () => true,
+      }) as unknown as ChildProcess,
+  })
+  t.after(() => backend.close())
+  return { backend, creates }
+}
+
+const refuse = (): never => {
+  throw new Error('daemon timeout')
+}
+
+for (const [route, call] of Object.entries(CONTAINER_CALLS)) {
+  describe(`${route}: removal and source root`, () => {
+    for (const [outcome, ls] of [
+      ['retained', refuse],
+      ['absent', () => ''],
+    ] as const) {
+      test(`failed removals, container ${outcome}`, async t => {
+        using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
+        const warn = t.mock.method(console, 'warn', () => undefined)
+        const reposDir = tempDir(t)
+        writeFileSync(join(reposDir, 'a.ts'), 'export const a = 1\n')
+        let mounts: string[] = []
+        const { backend } = engineLab(t, {
+          rm: refuse,
+          ls,
+          create: argv => {
+            mounts = [mountSource(argv, '/kovo-ipc'), mountSource(argv, '/repos')]
+          },
+        })
+        await call(backend, reposDir)
+        const kept = outcome === 'retained'
+        assert.deepEqual(
+          mounts.map(dir => existsSync(dir)),
+          [kept, kept],
+          'mounts live as long as the container may',
+        )
+        assert.equal(backend.tracked, kept ? 1 : 0)
+        const warned = warn.mock.calls.some(c => String(c.arguments[0]).includes('exit reaper'))
+        assert.equal(warned, kept)
+        if (kept)
+          t.after(() => mounts.forEach(dir => rmSync(dir, { recursive: true, force: true })))
+      })
+    }
+
+    test('a missing source root is a startup refusal; an unset one runs without /repos', async t => {
+      using _env = withEnv({ KOVO_WORKER_AUTO_PULL: undefined })
+      const { backend, creates } = engineLab(t, { rm: () => '', ls: () => '' })
+      await assert.rejects(call(backend, join(tempDir(t), 'gone')), (error: unknown) => {
+        assert.ok(error instanceof ReposMountMissingError)
+        assert.equal(workerSandboxStartupFailureOf(error)?.code, 'REPOS_MOUNT_MISSING')
+        return true
+      })
+      assert.equal(creates.length, 0, 'no source-less container was created')
+      assert.equal(backend.tracked, 0)
+      await call(backend)
+      assert.equal(creates.length, 1)
+      assert.ok(!creates[0]?.some(arg => arg.includes('/repos')))
+    })
+  })
+}

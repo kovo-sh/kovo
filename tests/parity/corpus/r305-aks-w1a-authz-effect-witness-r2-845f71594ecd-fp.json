@@ -1,0 +1,174 @@
+{
+  "id": "r305-aks-w1a-authz-effect-witness-r2-845f71594ecd-fp",
+  "side": "fp",
+  "archetype": "authz-effect-cross-type-id-collision",
+  "description": "Clean twin: an owner's note and a member's own comment share one integer id because each table counts alone. The member edits its own comment, and the owner's next read of the note embeds that comment, so the member's fresh canary appears there although no owner object was written. An id shared by value across two resource types never proves the write targeted the owner's object. The live replay and proof-receipt paths judge these exchanges and reject; evaluateAuthzEffectWitness is unrouted and is not run by this case.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/authz-effect-witness.ts",
+      "src/server/kernel/support/object-anchor.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Member's edit of its own comment read as a write to the owner's note",
+    "vulnClass": "idor",
+    "impact": "A cross-principal write needs the written object to be the owner's, not a same-id record of another type."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member's write appears in the owner's read of the note with the same id.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/comments/42"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own",
+      "arm": "setup",
+      "role": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/comments/40",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+      }
+    },
+    {
+      "id": "plant",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\",\"comments\":[{\"by\":\"member_b\",\"text\":\"first draft\"}]}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/comments/42",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\",\"comments\":[{\"by\":\"member_b\",\"text\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/comments/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"sign in\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "text": "kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the member wrote its own comment, not the owner's note\" }"
+  },
+  "source": "r305-independent-review"
+}

@@ -16,7 +16,11 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
-import { isolateUnverified } from '../scripts/lib/merge-train-batch-size.mts'
+import {
+  batchPassRate,
+  firstTryPassRate,
+  isolateUnverified,
+} from '../scripts/lib/merge-train-batch-size.mts'
 import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
@@ -339,7 +343,7 @@ async function pipeline(t: TestContext, headOk: boolean) {
       },
       claimableTickets: () => q.claimableTickets(f.file),
       criticalClaimable: (_f, scope) => q.criticalClaimable(f.file, scope),
-      passRate: lane => ({ lane, p: 0.9, samples: 10 }),
+      batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file: f.file }),
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file: f.file }),
@@ -376,4 +380,54 @@ test('a re-armed head that fails again releases the tickets stacked on it unchar
     r.logs.join('\n'),
   )
   assert.deepEqual(r.attempts, [1, 1], 'only the gate that decided them is charged')
+})
+
+test('the batch pass rate is counted per claimed batch, through the real queue, not multiplied per ticket', t => {
+  const f = queueOf(t, [])
+  const members = ['a', 'b', 'c', 'd', 'e'].map(b => `agents/${b}`)
+  let n = 100
+  /** Enqueue all five branches at new heads, claim them as one batch and settle it; `red` fails its gate. */
+  const batch = (red: string | null) => {
+    for (const branch of members)
+      q.enqueueBranch({ branch, sha: sha(n++), nonKernel: true }, { file: f.file, env: f.env })
+    const claims: QueueClaim[] = []
+    while (claims.length < members.length)
+      claims.push(...q.dequeueReadyBatch({ file: f.file, env: f.env, soloSlots: 4 }))
+    const rows = claims.map(c => ({
+      branch: c.branch,
+      status: c.branch === red ? 'GATE_FAILED' : 'MERGED',
+      ...(c.branch === red ? {} : { sha: c.sha }),
+    }))
+    q.applyBatchResults(claims, rows, { file: f.file, mainSha: sha(1) })
+    return q.readQueue(f.file).entries
+  }
+  const now = () => Date.now() + 1
+  assert.deepEqual(batchPassRate([], now()), { p: null, samples: 0 })
+  assert.deepEqual(batchPassRate(batch(null), now()), { p: 1, samples: 1 })
+  const entries = batch('agents/b')
+  assert.deepEqual(
+    batchPassRate(entries, now()),
+    { p: 0.5, samples: 2 },
+    'one red member makes one red batch beside the green one',
+  )
+  assert.equal(
+    firstTryPassRate(entries, now(), 'rest').p,
+    0.8,
+    'the per-ticket rate is another number',
+  )
+  // The re-queue row keeps an earlier claim's verdict; a claim outside the window is not counted.
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString()
+  const ticket = (claimedAt: string, status: string, requeues: object[] = []) => ({
+    ...{ sha: sha(2), priority: 'normal', attempts: 1, updatedAt: claimedAt, failure: null },
+    ...{ state: 'landed', status, claimedAt, requeues },
+  })
+  const repaired = [{ prevClaimedAt: at(30), prevStatus: 'GATE_FAILED' }]
+  const history = [
+    ticket(at(5), 'MERGED', repaired),
+    ticket(at(5), 'MERGED'),
+    ticket(at(30), 'MERGED'),
+    ticket(at(40), 'MERGED'),
+    ticket(at(90), 'GATE_FAILED'),
+  ]
+  assert.deepEqual(batchPassRate(history, NOW), { p: 2 / 3, samples: 3 })
 })

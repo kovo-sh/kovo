@@ -48,8 +48,8 @@ import {
   type PersonaHealVia,
   personaAuthHealthFeed,
 } from './persona-auth-health.ts'
-import { degradedFenceDecision, PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
-import { ownSessionVeto, principalAddressVeto } from './persona-principal-vetoes.ts'
+import { degradedFenceDecision } from './persona-degraded-fence.ts'
+import { type CustodyDenial, custodyDenialOf } from './persona-principal-vetoes.ts'
 import { createPersonaLeaseRegistry } from './persona-round-lease.ts'
 import {
   type CustodyExchange,
@@ -189,22 +189,16 @@ export class PersonaAuthCustody {
   }
 
   /**
-   * Pre-wire custody shields of one hop: the admin-lane isolation and session-ending shared-principal vetoes (any
-   * persona or none), the persona's own-session vetoes (`ownSessionVeto`), the degraded fence.
+   * Pre-wire custody shields of one hop (`custodyDenialOf`): the principal-address vetoes (any persona or none), the
+   * persona's own-session vetoes, the degraded fence. A hop dialed into a lab fork passes them all.
    */
   preWireDenial(
     hop: CustodyPreWireHop,
     req: CustodyPreWireRequest,
     now: number,
-  ): { message: string; reasonCode: string } | null {
-    const lane = principalAddressVeto(this, hop)
-    if (lane) return { message: lane, reasonCode: 'broker_denied' }
-    const { runKey, handle } = hop
-    if (handle === null) return null
-    const own = ownSessionVeto(this, this.attribution, { ...hop, handle }, req)
-    if (own) return { message: own, reasonCode: 'broker_denied' }
-    const fenced = this.degradedDenial(runKey, handle, req, now)
-    return fenced ? { message: fenced, reasonCode: PERSONA_DEGRADED_REASON } : null
+  ): CustodyDenial | null {
+    const degraded = (handle: string) => this.degradedDenial(hop.runKey, handle, req, now)
+    return custodyDenialOf(this, this.attribution, hop, req, degraded)
   }
 
   /**

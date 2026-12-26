@@ -150,14 +150,25 @@ function releaseMergeLock(lockDir, pid, nonce) {
   })
 }
 
+/**
+ * A live process of this host holds the lock right now: a waiter's poll needs one file read, never the flock(1) child
+ * `tryAcquire` starts. Anything else (free, dead owner, no readable owner, another host) goes through `tryAcquire`.
+ */
+function heldByLiveOwner(lockDir, { isAlive = ownerLive } = {}) {
+  const owner = readOwner(join(lockDir, 'owner.json'))
+  return owner?.host === hostname() && isAlive(owner.pid, owner)
+}
+
 async function acquireMergeLock(lockDir, deps = {}) {
   const { pollMs = MERGE_LOCK_POLL_MS, timeoutMs = MERGE_LOCK_TIMEOUT_MS } = deps
   const { sleep = sleepMs, now = Date.now, onWait } = deps
   const startedAt = now()
   let waited = false
   for (;;) {
-    const result = tryAcquire(lockDir, process.pid, deps)
-    if (result.state === 'owned') return result.nonce
+    if (!waited || !heldByLiveOwner(lockDir, deps)) {
+      const result = tryAcquire(lockDir, process.pid, deps)
+      if (result.state === 'owned') return result.nonce
+    }
     if (now() - startedAt > timeoutMs) {
       throw new Error(`merge lock ${lockDir} still held after ${Math.round(timeoutMs / 1000)}s`)
     }

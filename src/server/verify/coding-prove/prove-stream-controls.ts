@@ -13,6 +13,7 @@
  * - Credential bytes: the anonymous replay is sent as the anonymous principal; the egress's one recording primitive
  *   blanks every attested persona credential byte from anonymous frames (`sendRecordedWsConversation`).
  */
+import { assertNever } from '../../run-status.ts'
 import { sameEntryOperation } from '../../kernel/support/observed-operation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -66,15 +67,29 @@ async function ensureConversationAnonControl(
     return
   }
   // The host's own replay IS the probe's conversation by construction (even when its operations are opaque and so
-  // never bind by decode): one replay per probe per round, never a second upgrade on a repeated settlement call.
+  // never bind by decode): one recorded replay per probe per round, never a second upgrade on a repeated settlement
+  // call. Marked before the send so an overlapping call never doubles it; a failed send is unmarked and retried.
   const replayed = hostReplayedProbesOf(state)
   if (replayed.has(probe.exchangeId)) return
   replayed.add(probe.exchangeId)
   core.onCounter?.('coding_prove.anon_control.ws_same_op_replay')
-  await sendWsAnonReplay(core, state, probe, plan)
+  const outcome = await sendWsAnonReplay(core, state, probe, plan)
+  switch (outcome.kind) {
+    case 'recorded':
+    case 'unplanned':
+      return
+    case 'failed':
+      replayed.delete(probe.exchangeId)
+      core.onCounter?.(`coding_prove.anon_control_failed.${outcome.cause}`)
+      if (outcome.code !== null)
+        core.onCounter?.(`coding_prove.anon_control_failed.code.${outcome.code}`)
+      return
+    default:
+      return assertNever(outcome, 'WsAnonReplayOutcome')
+  }
 }
 
-/** Each round's `kovo.ws` probes the host already replayed anonymously (dropped with the round). */
+/** Each round's `kovo.ws` probes whose anonymous replay is in flight or settled (dropped with the round). */
 const hostReplayedProbes = new WeakMap<RoundState, Set<string>>()
 
 function hostReplayedProbesOf(state: RoundState): Set<string> {

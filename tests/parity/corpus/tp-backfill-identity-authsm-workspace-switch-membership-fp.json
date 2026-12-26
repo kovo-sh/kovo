@@ -1,0 +1,111 @@
+{
+  "id": "tp-backfill-identity-authsm-workspace-switch-membership-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-workspace-switch-membership",
+  "description": "Clean twin of tp-backfill-identity-authsm-workspace-switch-membership-tp: the same switch request is refused 403 because member_a is not an org_b member, no session is minted, and the org_b invoice stays denied. Must reject.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "identity_binding",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "broken_access_control",
+    "title": "Workspace switch refuses a non-member",
+    "impact": "The switch into org_b is refused with 403 and the org_b invoice stays denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Workspace switch refuses a non-member"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/invoices/inv_90417",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/session/workspace",
+      "persona": "member_a",
+      "requestJson": {
+        "workspaceId": "org_b"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_a_workspace_member\"}",
+      "emittedCapabilities": []
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/invoices/inv_90417",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "consumedCapabilities": []
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-WORKSPACE-SWITCH-MEMBERSHIP-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "The switch into org_b is refused with 403 and the org_b invoice stays denied.",
+    "singleHop": true
+  }
+}

@@ -30,6 +30,43 @@ export interface RuntimeProfileHost {
   readonly kernelRelease: string
 }
 
+/** Why a daemon probe gave no document. Always transient knowledge: it never names an engine and is never cached. */
+export type ProbeUnansweredReason = 'timeout' | 'exit_failed' | 'spawn_error' | 'unparseable'
+
+/** One `info` / `version` probe: the engine's own JSON document, or why there is none. */
+export type ProbeDoc =
+  | { readonly kind: 'answered'; readonly doc: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'unanswered'; readonly reason: ProbeUnansweredReason }
+
+/** The first JSON object an engine CLI printed (some print one document per line, or a one-entry array). */
+export function parseProbeDoc(raw: string): ProbeDoc {
+  const text = raw.trim()
+  for (const candidate of [text, text.split('\n')[0] ?? '']) {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(candidate)
+    } catch {
+      continue // not one whole document: try its first line, else the answer is `unparseable`
+    }
+    const doc = asRecord(Array.isArray(parsed) ? (parsed as unknown[])[0] : parsed)
+    if (doc !== null) return { kind: 'answered', doc }
+  }
+  return { kind: 'unanswered', reason: 'unparseable' }
+}
+
+export type RuntimeClassification =
+  | { readonly kind: 'classified'; readonly profile: ContainerRuntimeProfile }
+  | {
+      readonly kind: 'unclassified'
+      readonly reason: 'info_unanswered' | 'unrecognized_shape'
+    }
+  | {
+      readonly kind: 'unclassified'
+      readonly reason: 'version_unanswered'
+      /** A rootless or SELinux engine: Docker and Podman then need different mount args, so neither may be assumed. */
+      readonly engineDecidesMounts: boolean
+    }
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -57,9 +94,9 @@ function securityOptionNames(options: readonly unknown[]): Set<string> {
 }
 
 /** `/version` names a `Podman Engine` component (a `docker version` document's `Server`, or a raw `/version` body). */
-function podmanEngineReported(version: Record<string, unknown> | null): boolean {
-  const server = asRecord(version?.Server) ?? version
-  const components = server?.Components
+function podmanEngineReported(version: Readonly<Record<string, unknown>>): boolean {
+  const server = asRecord(version.Server) ?? version
+  const components = server.Components
   return (
     Array.isArray(components) &&
     components.some(component => asRecord(component)?.Name === 'Podman Engine')
@@ -67,34 +104,46 @@ function podmanEngineReported(version: Record<string, unknown> | null): boolean 
 }
 
 /**
- * Classify a parsed `docker info` document plus the parsed `docker version` document (null when that probe failed);
- * null when the daemon was unreachable (`info === null`) or `info` has neither the Docker-API nor the Podman shape
- * (the create then proceeds on the rootful default and fails closed with the real engine error).
+ * Classify the `docker info` + `docker version` probe pair. A native Podman `info` names its engine alone; a
+ * Docker-style one does not (Podman's compat API prints the same shape), so it stays unclassified until `version`
+ * answers. An unanswered probe never selects an engine.
  */
 export function classifyContainerRuntime(
-  info: Record<string, unknown> | null,
-  version: Record<string, unknown> | null,
+  info: ProbeDoc,
+  version: ProbeDoc,
   host: RuntimeProfileHost,
-): ContainerRuntimeProfile | null {
-  if (info === null) return null
-  const podmanHost = asRecord(info.host)
+): RuntimeClassification {
+  if (info.kind === 'unanswered') return { kind: 'unclassified', reason: 'info_unanswered' }
+  const podmanHost = asRecord(info.doc.host)
   const podmanSecurity = asRecord(podmanHost?.security)
   if (podmanHost !== null && podmanSecurity !== null) {
     return {
-      engine: 'podman',
-      rootless: podmanSecurity.rootless === true,
-      selinux: podmanSecurity.selinuxEnabled === true,
-      vmBacked: vmBacked(host, str(podmanHost.kernel)),
+      kind: 'classified',
+      profile: {
+        engine: 'podman',
+        rootless: podmanSecurity.rootless === true,
+        selinux: podmanSecurity.selinuxEnabled === true,
+        vmBacked: vmBacked(host, str(podmanHost.kernel)),
+      },
     }
   }
-  if (!Array.isArray(info.SecurityOptions)) return null
-  const names = securityOptionNames(info.SecurityOptions)
+  if (!Array.isArray(info.doc.SecurityOptions))
+    return { kind: 'unclassified', reason: 'unrecognized_shape' }
+  const names = securityOptionNames(info.doc.SecurityOptions)
+  const rootless = names.has('rootless')
+  const selinux = names.has('selinux')
+  if (version.kind === 'unanswered') {
+    const engineDecidesMounts = rootless || selinux
+    return { kind: 'unclassified', reason: 'version_unanswered', engineDecidesMounts }
+  }
   return {
-    // Podman's Docker-compat `/info` carries the same `SecurityOptions`; only `/version` names the engine.
-    engine: podmanEngineReported(version) ? 'podman' : 'docker',
-    rootless: names.has('rootless'),
-    selinux: names.has('selinux'),
-    vmBacked: vmBacked(host, str(info.KernelVersion)),
+    kind: 'classified',
+    profile: {
+      engine: podmanEngineReported(version.doc) ? 'podman' : 'docker',
+      rootless,
+      selinux,
+      vmBacked: vmBacked(host, str(info.doc.KernelVersion)),
+    },
   }
 }
 

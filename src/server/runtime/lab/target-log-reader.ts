@@ -332,7 +332,7 @@ interface OriginPublisher {
 }
 
 /** Every {@link OriginPublisher} of `origin`; an engine fault rejects. */
-async function originPublishers(
+export async function originPublishers(
   exec: DbPlantExecutor,
   origin: string,
   signal: AbortSignal,

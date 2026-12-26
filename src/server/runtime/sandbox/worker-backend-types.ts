@@ -280,9 +280,23 @@ export interface ContainerArgsInput {
   env?: NodeJS.ProcessEnv
 }
 
+declare const stagedRepos: unique symbol
+/** A host directory holding a staged, container-readable `/repos` snapshot (minted by `prepareReposMount` only). */
+export type StagedReposDir = string & { readonly [stagedRepos]: true }
+
+/** The source one container call mounts: none was requested, or a staged snapshot. A missing root throws instead. */
+export type ReposAcquisition =
+  | { readonly kind: 'not_requested' }
+  | {
+      readonly kind: 'staged'
+      readonly mountDir: StagedReposDir
+      /** Give the snapshot back (idempotent). */
+      readonly release: () => void
+    }
+
 export interface PreparedReposMount {
   /** Host directory bind-mounted read-only at `/repos`. */
-  mountDir: string
+  mountDir: StagedReposDir
   /** True when Kovo staged a clean container-readable copy instead of binding `reposDir` directly. */
   staged: boolean
   /** Remove any temporary staged directory (idempotent no-op when `staged === false`). */
@@ -295,8 +309,7 @@ export interface StageReposLimits {
   maxInodes?: number
 }
 
-export function normalizeReposDirKey(reposDir?: string): string | undefined {
-  if (!reposDir) return undefined
+export function normalizeReposDirKey(reposDir: string): string {
   try {
     return realpathSync(reposDir)
   } catch {
@@ -350,12 +363,9 @@ export interface WorkerHost {
     signal: AbortSignal,
   ): Promise<void>
   /** Stage an immutable, secret-stripped `/repos` snapshot tracked in the exit ledger. */
-  prepareReposMount(
-    reposDir: string | undefined,
-    options: { sessionId: string },
-  ): PreparedReposMount | null
+  prepareReposMount(reposDir: string, options: { sessionId: string }): PreparedReposMount
   /** Per-container `/kovo-ipc` host dir (tmpfs or DooD scratch) with owner/group-only modes. */
-  makeOneShotIpcDir(sessionId: string | undefined): { ipcDir: string; cleanupDir: string }
+  makeOneShotIpcDir(sessionId: string | undefined): string
   /** Worker image: explicit input, then `KOVO_WORKER_IMAGE`, then the pinned default tag. */
   resolveWorkerImage(explicitImage: string | undefined): string
 }
