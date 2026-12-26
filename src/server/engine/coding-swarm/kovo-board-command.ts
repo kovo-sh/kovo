@@ -9,7 +9,10 @@ import {
   parseSourceOperationKey,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { factScopeOf } from '../../verify/policy-corroboration/verdict-facts-shared.ts'
+import {
+  reviewTermsOf,
+  reviewedQuestionOf,
+} from '../../verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   leadStateLabel,
   unroutedLeadHint,
@@ -172,8 +175,11 @@ function postBoardLead(
 }
 
 /** The scope the source review will read a lead in: a raw fact for the poster, never a reason to refuse the lead. */
-const reviewedAsOf = (oracle: string | null): string =>
-  `${factScopeOf(oracle)}${oracle === null ? ' (no --oracle)' : ''}`
+const reviewedAsOf = (oracle: string | null): string => {
+  const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
+  const read = scope.kind === 'known' ? scope.scope : 'access_control and not_access_control'
+  return `${read}${oracle === null ? ' (no --oracle)' : ''}`
+}
 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
   const { method, path } = splitLeadOperationKey(route)

@@ -15,6 +15,11 @@ const LEAD_ADMIT_CLASSES = [
   'safety_blocked_destructive',
   'taxonomy_unclassified',
   'structural_block',
+  /**
+   * A control the prover never supplied, on an access-control attempt whose effect the host sealed all the same. Never a
+   * registered class of any reject code: only the wire selector promotes to it (`lead-admission-control-gap.ts`).
+   */
+  'control_gap',
 ] as const
 export type LeadAdmitClass = (typeof LEAD_ADMIT_CLASSES)[number]
 export const isLeadAdmitClass = (v: string): v is LeadAdmitClass =>
@@ -53,11 +58,47 @@ export interface SealedWitnessRef {
 }
 /** The oracle, family and admit class of a lead no prove round sealed: a host-internal label no reviewer is shown. */
 export const EXPLORE_UNPROVED_ORACLE = 'explore_unproved'
+/**
+ * What shows that the app restricts what an explore probe was served:
+ *   - `same_operation_peer`: another persona was refused the probe's own operation;
+ *   - `same_object_sibling`: the probe's OWN persona was refused the probe's object on another operation, which another
+ *     persona was served there. It proves no restriction of this operation: source review (Tier 3) only.
+ */
+export type ExploreDenialWitness =
+  | { readonly kind: 'same_operation_peer'; readonly denialExchangeIds: readonly string[] }
+  | { readonly kind: 'same_object_sibling'; readonly siblingDenialExchangeIds: readonly string[] }
+
+/** The refused exchanges a denial witness cites. */
+export function denialIdsOf(denial: ExploreDenialWitness): readonly string[] {
+  switch (denial.kind) {
+    case 'same_operation_peer':
+      return denial.denialExchangeIds
+    case 'same_object_sibling':
+      return denial.siblingDenialExchangeIds
+    default:
+      return assertNever(denial, 'ExploreDenialWitness')
+  }
+}
+
+const denialOfKind = (
+  kind: ExploreDenialWitness['kind'],
+  ids: readonly string[],
+): ExploreDenialWitness => {
+  switch (kind) {
+    case 'same_operation_peer':
+      return { kind, denialExchangeIds: ids }
+    case 'same_object_sibling':
+      return { kind, siblingDenialExchangeIds: ids }
+    default:
+      return assertNever(kind, 'ExploreDenialWitness')
+  }
+}
+
 /** The raw broker rows an `explore_unproved` lead is argued from (it seals no capsule). */
 export interface ExploreWitnessRef {
   readonly kind: 'explore'
   readonly probeExchangeId: string
-  readonly denialExchangeIds: readonly string[]
+  readonly denial: ExploreDenialWitness
 }
 export type WitnessRef = SealedWitnessRef | ExploreWitnessRef
 
@@ -99,6 +140,8 @@ export interface UnprovedExploreLead extends VerificationLeadCore {
   readonly admitClass: typeof EXPLORE_UNPROVED_ORACLE
   readonly reasonCode: null
   readonly kisSnapshotId: null
+  /** What the lead's own probe rests on. */
+  readonly denial: ExploreDenialWitness
   /** Every further `(persona, object)` served beside a refusal of that very object, in record order. */
   readonly alternateWitnesses: readonly ExploreWitnessRef[]
   readonly missingFact: null
@@ -123,13 +166,8 @@ export function mintVerificationLead(fields: VerificationLeadFields): Verificati
 /** Every witness a lead is argued from, its own first. */
 export function witnessRefsOf(lead: VerificationLead): readonly WitnessRef[] {
   if (lead.kisSnapshotId === null) {
-    const { probeExchangeId, witnesses } = lead
-    const cited = new Set(witnesses.flatMap(w => w.exchangeIds))
-    cited.delete(probeExchangeId)
-    return [
-      { kind: 'explore', probeExchangeId, denialExchangeIds: [...cited] },
-      ...lead.alternateWitnesses,
-    ]
+    const { probeExchangeId, denial } = lead
+    return [{ kind: 'explore', probeExchangeId, denial }, ...lead.alternateWitnesses]
   }
   const { kisSnapshotId, admitClass, reasonCode, missingFact, alternateWitnesses } = lead
   return [
@@ -146,11 +184,34 @@ export const LEGACY_ALTERNATE_WITNESSES_KEY = 'alternateKisSnapshotIds'
 const isStringArray = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every(id => typeof id === 'string')
 
-function isWitnessRef(v: unknown): v is WitnessRef {
-  if (typeof v !== 'object' || v === null) return false
+/** A recorded denial witness (`null`: malformed). */
+function denialFrom(v: unknown): ExploreDenialWitness | null {
+  if (typeof v !== 'object' || v === null) return null
+  const { kind, denialExchangeIds, siblingDenialExchangeIds } = v as Record<string, unknown>
+  if (kind === 'same_operation_peer' && isStringArray(denialExchangeIds))
+    return denialOfKind(kind, denialExchangeIds)
+  return kind === 'same_object_sibling' && isStringArray(siblingDenialExchangeIds)
+    ? denialOfKind(kind, siblingDenialExchangeIds)
+    : null
+}
+
+/** A recorded witness (`null`: malformed). An explore one recorded before its denial was tagged cited peers alone. */
+function witnessRefFrom(v: unknown): WitnessRef | null {
+  if (typeof v !== 'object' || v === null) return null
   const r = v as Record<string, unknown>
-  if (r['kind'] === 'explore')
-    return typeof r['probeExchangeId'] === 'string' && isStringArray(r['denialExchangeIds'])
+  if (r['kind'] !== 'explore') return isSealedWitnessRef(r) ? r : null
+  const { probeExchangeId, denialExchangeIds } = r
+  const denial = isStringArray(denialExchangeIds)
+    ? denialOfKind('same_operation_peer', denialExchangeIds)
+    : denialFrom(r['denial'])
+  return typeof probeExchangeId === 'string' && denial !== null
+    ? { kind: 'explore', probeExchangeId, denial }
+    : null
+}
+
+function isSealedWitnessRef(
+  r: Readonly<Record<string, unknown>>,
+): r is Readonly<Record<string, unknown>> & SealedWitnessRef {
   return (
     r['kind'] === 'sealed' &&
     typeof r['kisSnapshotId'] === 'string' &&
@@ -161,6 +222,16 @@ function isWitnessRef(v: unknown): v is WitnessRef {
   )
 }
 
+/** The `WitnessRef[]` a stored lead's evidence records (`[]`: none recorded; `null`: malformed). */
+function recordedWitnessRefs(
+  evidence: Readonly<Record<string, unknown>>,
+): readonly WitnessRef[] | null {
+  const { [WITNESS_REFS_EVIDENCE_KEY]: refs = [] } = evidence
+  if (!Array.isArray(refs)) return null
+  const read = refs.map(witnessRefFrom)
+  return read.every(r => r !== null) ? read : null
+}
+
 /**
  * The sealed capsules a stored lead's evidence names (a row recorded before `WitnessRef[]`: its alternates only), or
  * `null` when the evidence is malformed: a witness that may veto the lead cannot be named, so the lead is unreadable.
@@ -168,23 +239,20 @@ function isWitnessRef(v: unknown): v is WitnessRef {
 export function storedWitnessSnapshotIds(
   evidence: Readonly<Record<string, unknown>>,
 ): readonly string[] | null {
-  const refs = evidence[WITNESS_REFS_EVIDENCE_KEY]
-  if (refs === undefined) {
+  if (evidence[WITNESS_REFS_EVIDENCE_KEY] === undefined) {
     const legacy = evidence[LEGACY_ALTERNATE_WITNESSES_KEY] ?? []
     return isStringArray(legacy) ? legacy : null
   }
-  if (!Array.isArray(refs) || !refs.every(isWitnessRef)) return null
-  return refs.flatMap(r => (r.kind === 'sealed' ? [r.kisSnapshotId] : []))
+  const refs = recordedWitnessRefs(evidence)
+  return refs && refs.flatMap(r => (r.kind === 'sealed' ? [r.kisSnapshotId] : []))
 }
 
 /** The raw broker rows a stored lead's explore witnesses cite (`[]`: a sealed lead, or malformed evidence). */
 export function storedExploreExchangeIds(
   evidence: Readonly<Record<string, unknown>>,
 ): readonly string[] {
-  if (storedWitnessSnapshotIds(evidence) === null) return []
-  const refs = (evidence[WITNESS_REFS_EVIDENCE_KEY] ?? []) as readonly WitnessRef[]
-  return refs.flatMap(r =>
-    r.kind === 'explore' ? [r.probeExchangeId, ...r.denialExchangeIds] : [],
+  return (recordedWitnessRefs(evidence) ?? []).flatMap(r =>
+    r.kind === 'explore' ? [r.probeExchangeId, ...denialIdsOf(r.denial)] : [],
   )
 }
 
@@ -211,8 +279,13 @@ export interface StoredLeadWitnesses {
 export function ownWitnessRefOf(lead: StoredLeadWitnesses): StoredWitnessRef {
   const { kisSnapshotId, admitClass, rejectCode } = lead
   if (kisSnapshotId === null) {
-    const [probeExchangeId = '', ...denialExchangeIds] = lead.exchangeIds
-    return { kind: 'explore', probeExchangeId, denialExchangeIds }
+    const [probeExchangeId = '', ...denialIds] = lead.exchangeIds
+    // The row's columns name the exchanges; only its recorded witness says what their refusals show.
+    const recorded = recordedWitnessRefs(lead.evidence)?.find(
+      r => r.kind === 'explore' && r.probeExchangeId === probeExchangeId,
+    )
+    const kind = recorded?.kind === 'explore' ? recorded.denial.kind : 'same_operation_peer'
+    return { kind: 'explore', probeExchangeId, denial: denialOfKind(kind, denialIds) }
   }
   return {
     kind: 'sealed',
@@ -233,7 +306,7 @@ export function alternateWitnessRefsOf(
 ): readonly StoredWitnessRef[] | null {
   const ids = storedWitnessSnapshotIds(lead.evidence)
   if (ids === null) return null
-  const recorded = (lead.evidence[WITNESS_REFS_EVIDENCE_KEY] ?? []) as readonly WitnessRef[]
+  const recorded = recordedWitnessRefs(lead.evidence) ?? []
   const own = ownWitnessRefOf(lead)
   if (own.kind === 'explore')
     return recorded.filter(r => r.kind === 'explore' && r.probeExchangeId !== own.probeExchangeId)

@@ -8,6 +8,7 @@
  * `clean_twin_fp` whatever it cites. A violation must be convicted on spans the host's attestor verifies at the app's
  * staged intake commit (Tier 3: and the source-evidence settlement must mint it).
  */
+import { intakeRefOf } from '../../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -252,7 +253,10 @@ function sourceCaseOf(item: G4Case, intake: SourceOnlyCase['origin']['kind']): S
     },
     hostDrawOf({ kind: 'seeded', seed: 0 }),
   )
-  const cases = entries.flatMap(e => (e.kind === 'source_review' ? [e.case] : []))
+  const cases = entries.flatMap(e =>
+    // An untyped claim is also argued as a defect; the items label the access-control question alone.
+    e.kind === 'source_review' && e.case.premise.scope === 'access_control' ? [e.case] : [],
+  )
   if (cases.length !== 1) throw new Error(`${item.id}: ${cases.length} source-only cases`)
   return cases[0]!
 }
@@ -265,7 +269,7 @@ export function tier3Decision(
 ): DecisionPoint {
   const item = itemOf(itemId)
   const sourceCase = sourceCaseOf(item, intake)
-  const { origin, vulnClass, unproved } = sourceCase
+  const { vulnClass, premise, unproved } = sourceCase
   const draw = drawOf(id)
   const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
   const { caseFile } = projectSourceCase(sourceCase, { secrets: [], draw })
@@ -278,12 +282,9 @@ export function tier3Decision(
     prompt,
     convicted: (reply, repo) => {
       const settled = settleSourceEvidencedVerdict({
-        intake:
-          origin.kind === 'board_lead'
-            ? { intakeSource: 'board_lead', wireWitness: null }
-            : { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness },
+        intake: intakeRefOf(sourceCase),
         vulnClass,
-        operation: offer.operation,
+        premise,
         unproved,
         intakeCommitSha: repo.intakeHeadSha,
         packetSha256: createHash('sha256').update(prompt).digest('hex'),

@@ -1,6 +1,6 @@
 /**
- * Rung-1 (<5s, `$0`): the closed `ReviewQuestion` union. An absent or unknown class is its own `unspecified` arm that
- * settles fail closed as an access-control review, `mass_assignment` / `csrf` stay their own `defect` contracts, and the
+ * Rung-1 (<5s, `$0`): the closed `ReviewQuestion` union. An absent or unknown class is its own `unspecified` arm, which
+ * is reviewed once per fact set (a class the host stored still reads as access control), `mass_assignment` / `csrf` stay their own `defect` contracts, and the
  * anonymous public veto (`publicServeRefutes`) is a separate axis read off the sealed capsule.
  */
 import assert from 'node:assert/strict'
@@ -10,11 +10,15 @@ import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-boar
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import {
   answersQuestion,
+  asksSameQuestion,
   factScopeOf,
   refutesQuestion,
+  reviewClassesOf,
   reviewLabelOf,
   reviewTermsOf,
   reviewedQuestionOf,
+  settledQuestionOf,
+  settlesReviewOf,
   type ReviewQuestion,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
@@ -26,7 +30,7 @@ import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap
 import { nonAuthzTwinHarness, type TwinPair } from './helpers/non-authz-twins.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
-const FAIL_CLOSED = { scope: 'access_control', contract: 'access_control', actor: 'unscoped' }
+const ACCESS = { scope: { kind: 'known', scope: 'access_control' }, contract: 'access_control' }
 
 describe('the three arms', () => {
   test('access_control: authorization, authentication and disclosure aliases, with the actors they name', () => {
@@ -38,7 +42,7 @@ describe('the three arms', () => {
       ['info_disclosure', 'unscoped'],
     ] as const) {
       assert.deepEqual(reviewedQuestionOf(c), { kind: 'access_control', actor }, c)
-      assert.deepEqual(reviewTermsOf(reviewedQuestionOf(c)), { ...FAIL_CLOSED, actor }, c)
+      assert.deepEqual(reviewTermsOf(reviewedQuestionOf(c)), { ...ACCESS, actor }, c)
     }
   })
 
@@ -51,16 +55,32 @@ describe('the three arms', () => {
     ] as const) {
       const question = reviewedQuestionOf(c)
       assert.deepEqual(question, { kind: 'defect', contract }, c)
-      const terms = { scope: 'not_access_control', contract, actor: 'unscoped' }
+      const scope = { kind: 'known', scope: 'not_access_control' }
+      const terms = { scope, contract, actor: 'unscoped' }
       assert.deepEqual(reviewTermsOf(question), terms, c)
     }
   })
 
-  test('unspecified: an absent or unknown class says so, and settles as access control', () => {
+  test('unspecified: an absent or unknown class says so, and is reviewed on both fact sets', () => {
     for (const c of [null, '', 'unspecified', 'nonsense', 'explore_unproved']) {
       assert.deepEqual(reviewedQuestionOf(c), { kind: 'unspecified' }, String(c))
-      assert.deepEqual(reviewTermsOf(reviewedQuestionOf(c)), FAIL_CLOSED, String(c))
+      assert.deepEqual(
+        reviewTermsOf(reviewedQuestionOf(c)),
+        { scope: { kind: 'undetermined' }, contract: 'unspecified', actor: 'unscoped' },
+        String(c),
+      )
+      const classes = reviewClassesOf(c)
+      assert.equal(classes[0], reviewLabelOf(c))
+      assert.deepEqual(
+        classes.map(factScopeOf),
+        ['access_control', 'not_access_control'],
+        String(c),
+      )
+      // The two never answer, dedupe or settle each other.
+      assert.equal(settlesReviewOf(classes[0], classes[1]!), false)
+      assert.equal(asksSameQuestion(classes[0], classes[1]!), false)
     }
+    for (const c of ['bola', 'csrf']) assert.deepEqual(reviewClassesOf(c), [c])
     assert.equal(reviewLabelOf(null), 'unspecified')
     assert.equal(reviewLabelOf('nonsense'), 'nonsense')
   })
@@ -70,8 +90,13 @@ describe('the three arms', () => {
     assert.throws(() => reviewTermsOf(rogue), /ReviewQuestion/)
   })
 
-  test('an unspecified claim meets every access-control review and no defect one', () => {
-    const [none, bola, csrf] = [null, 'bola', 'csrf'].map(reviewedQuestionOf) as [
+  test('an unspecified claim is no access-control claim until its access-control review asks it', () => {
+    const [bola, none] = ['bola', null].map(reviewedQuestionOf) as [ReviewQuestion, ReviewQuestion]
+    assert.deepEqual([answersQuestion(bola, none), refutesQuestion(none, bola)], [false, false])
+  })
+
+  test('a class the host stored under no known name meets every access-control review and no defect one', () => {
+    const [none, bola, csrf] = ['unspecified', 'bola', 'csrf'].map(settledQuestionOf) as [
       ReviewQuestion,
       ReviewQuestion,
       ReviewQuestion,
@@ -97,7 +122,8 @@ test('kovo-board lead echoes the scope the review resolves', () => {
     assert.equal(out.exitCode, 0, out.text)
     const echoed = /; reviewed_as=(.*)$/.exec(out.text)?.[1]
     const suffix = oracle === null ? ' (no --oracle)' : ''
-    assert.equal(echoed, `${factScopeOf(oracle)}${suffix}`, String(oracle))
+    const scopes = reviewClassesOf(oracle).map(factScopeOf).join(' and ')
+    assert.equal(echoed, `${scopes}${suffix}`, String(oracle))
   }
 })
 
