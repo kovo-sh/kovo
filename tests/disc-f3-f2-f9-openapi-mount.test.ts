@@ -219,6 +219,7 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
       timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: null,
+      origins: ['http://127.0.0.1:9'],
       externalReport: null,
       runtimeSpecRows: rows,
       listTemplates: () => [],

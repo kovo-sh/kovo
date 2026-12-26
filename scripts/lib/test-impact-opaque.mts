@@ -192,6 +192,12 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     files: /^scripts\/lib\/clean-twin-bmc-family-[^/]+\.mts$/,
     reason: 'loadBmcFamilies imports every bounded-model-checker family module it lists',
   },
+  'scripts/lib/algebraic-laws/runner.mts': {
+    kind: 'scope',
+    dirs: ['scripts/lib/algebraic-laws'],
+    files: /\.law\.mts$/,
+    reason: 'discoverLaws imports every *.law.mts module beside it',
+  },
   'scripts/lib/clean-twin-mutator-registry.mts': {
     kind: 'scope',
     dirs: ['scripts/lib'],

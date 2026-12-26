@@ -315,6 +315,7 @@ describe('W0C reject lattice + tactic engine consume the closed arms', () => {
     probeIsReadOperation: probeMethod === 'GET',
     probePath: '/api/reports/:id',
     probePersona: 'member',
+    probeServed: true,
     denialWitnessCount: 0,
     unresolved,
     writeDenialWitnesses: 0,

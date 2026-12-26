@@ -31,6 +31,8 @@ export interface TpInvarianceReport {
   readonly schema: 'kovo.tp-invariance-report/v1'
   readonly fixtures: FuzzRun['fixtures']
   readonly identityMisses: readonly IdentityMiss[]
+  /** Noise seeds the kernel reached no verdict on (never fuzzed). */
+  readonly unreadable: FuzzRun['unreadable']
   /** Untransformed clean twins that confirm: must be 0 (never baselined). */
   readonly fpIdentityMisses: number
   readonly transforms: number
@@ -120,6 +122,7 @@ export function buildReport(run: FuzzRun, diff: BaselineDiff): TpInvarianceRepor
     schema: 'kovo.tp-invariance-report/v1',
     fixtures: run.fixtures,
     identityMisses: run.identityMisses,
+    unreadable: run.unreadable,
     fpIdentityMisses: run.identityMisses.filter(m => m.side === 'fp' && m.confirmed).length,
     transforms: run.transforms,
     comboPairs: run.comboPairs,

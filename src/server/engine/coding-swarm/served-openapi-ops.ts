@@ -24,18 +24,11 @@ import {
   routeTemplateOf,
 } from '../../discovery/route-ir/declared-spec-routes.ts'
 import { declaredReferenceScope } from '../../discovery/providers/phase0/declared-surface.ts'
-import type { RouteGuardIRRecord, RouteIRTruncation } from '../../discovery/route-ir/types.ts'
+import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
 import type { ProjectSpec } from '../../storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { openapiRouteRow, PROJECT_SPEC_SOURCE_DIR, type OpenapiRouteRow } from './seam-surface.ts'
-
-/** The `openapi-routes.jsonl` row of `r` deployed at `pathTemplate` (origin-qualified off the primary origin). */
-const routeRowAt = (r: RouteGuardIRRecord, pathTemplate: string): OpenapiRouteRow => ({
-  ...openapiRouteRow(r),
-  opKey: `http:${r.method} ${pathTemplate}`,
-  pathTemplate,
-})
 
 /** One archived body's declared rows plus the codec's truncation / parse telemetry (never silent). */
 export interface ServedSpecRoutes {
@@ -78,12 +71,12 @@ export function servedSpecRoutesOf(
   const rows = ir.records.flatMap(r => {
     const placed = placeDeclaredRoute(r, [served], inScope)
     rebound ||= placed.rebound
-    return placed.routes.map(({ origin, routePath }) => {
-      const where = origin === target ? '' : origin
-      const path = routeTemplateOf(routePath)
+    return placed.routes.map(route => {
+      const where = route.origin === target ? '' : route.origin
+      const path = routeTemplateOf(route.routePath)
       return {
         op: `${canonicalMethod(r.method)} ${where}${normalizePathTemplate(path)}`,
-        row: { ...routeRowAt(r, `${where}${path}`), sourceFile: artifact },
+        row: { ...openapiRouteRow(r, route, target), sourceFile: artifact },
       }
     })
   })
@@ -233,11 +226,8 @@ export function projectSpecOpenapiRowsOf(
     parseFailures += ir.diagnostics.parseFailures
     unresolvedPathRefs += ir.diagnostics.unresolvedPathRefs
     for (const r of ir.records) {
-      for (const { origin, routePath } of placeDeclaredRoute(r, scope.targets, scope.inScope)
-        .routes) {
-        const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
-        rows.push(routeRowAt(r, `${where}${routeTemplateOf(routePath)}`))
-      }
+      for (const route of placeDeclaredRoute(r, scope.targets, scope.inScope).routes)
+        rows.push(openapiRouteRow(r, route, primary))
     }
   }
   if (truncated.length > 0 || parseFailures > 0 || unresolvedPathRefs > 0)

@@ -27,6 +27,15 @@ export interface IdentityMiss {
   readonly reason: string
 }
 
+/** A noise seed whose unmutated capsule got no kernel verdict: it threw, was refused as malformed or split the entrypoints. */
+export interface UnreadableSeed {
+  readonly id: string
+  readonly side: FixtureSide
+  /** `split`: two entrypoints judged the unmutated capsule apart; `no_verdict`: unreadable or malformed as recorded. */
+  readonly cause: 'split' | 'no_verdict'
+  readonly why: string
+}
+
 /** One transformed replay. `cell` = `<transformKey>::<fixtureId>` (the baseline ratchet key). */
 export interface CellResult {
   readonly cell: string
@@ -68,6 +77,8 @@ export interface TpInvarianceBaseline {
 export interface RatchetRun {
   readonly cells: readonly CellResult[]
   readonly identityMisses: readonly IdentityMiss[]
+  /** Noise seeds that reached no verdict (never fuzzed); a `tp` one loses its surviving baseline cells. */
+  readonly unreadable: readonly UnreadableSeed[]
 }
 
 export interface BaselineDiff {
@@ -77,7 +88,10 @@ export interface BaselineDiff {
   readonly healed: readonly CellResult[]
   /** FN cells the baseline never evaluated (new fixture / transform / pair): reported, recorded on the next update. */
   readonly unbaselined: readonly CellResult[]
-  /** Surviving cells of a TP fixture whose UNtransformed replay now drops: the fixture left the pool, and its cells with it. */
+  /**
+   * Surviving cells of a TP fixture that no longer confirms UNtransformed (it drops, or reaches no verdict at all): the
+   * fixture left the pool, and its cells with it.
+   */
   readonly lost: readonly string[]
 }
 
@@ -93,7 +107,9 @@ export function diffBaseline(run: RatchetRun, baseline: TpInvarianceBaseline | n
     else if (!c.confirmed && !fn.has(c.cell)) unbaselined.push(c)
     else if (c.confirmed && fn.has(c.cell)) healed.push(c)
   }
-  const dropped = new Set(run.identityMisses.filter(m => m.side === 'tp').map(m => m.id))
+  const dropped = new Set(
+    [...run.identityMisses, ...run.unreadable].filter(m => m.side === 'tp').map(m => m.id),
+  )
   const lost = [...ok].filter(cell => dropped.has(cell.slice(cell.indexOf('::') + 2)))
   return { regressions, healed, unbaselined, lost }
 }

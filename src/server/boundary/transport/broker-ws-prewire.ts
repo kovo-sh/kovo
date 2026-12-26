@@ -7,6 +7,7 @@
  * A conversation whose planned messages are all proven read-only (an upgrade that sends none included) is a `GET` to the
  * custody vetoes; any other one is a write to the path it opened on.
  */
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type {
   AdmittedHop,
@@ -23,7 +24,6 @@ import {
 import { BrokerDenied, routeCircuitKey, routeScopeForHop } from './broker-types.ts'
 import { type EgressRefusal, egressRefusalReasonCode } from './live-egress-judge.ts'
 import type { PersonaAuthCustody } from './persona-auth-custody.ts'
-import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
 
 /**
@@ -109,6 +109,7 @@ export async function admitBrokerWsHop(
     {
       runKey: hop.runKey,
       handle: hop.personaHandle,
+      universe: egressUniverseOf(dial.kind === 'fork' ? dial : null),
       lane: hop.custody.lane,
       isolated: hop.isolated,
       method,
@@ -122,15 +123,7 @@ export async function admitBrokerWsHop(
     { allowSessionDestructive: hop.custody.allowSessionDestructive },
     hop.now,
   )
-  if (denied !== null)
-    return {
-      kind: 'refused',
-      message: denied.message,
-      code:
-        denied.reasonCode === PERSONA_DEGRADED_REASON
-          ? denied.reasonCode
-          : 'persona_custody_shield',
-    }
+  if (denied !== null) return { kind: 'refused', ...denied }
   const upgrade = await judge.judge(
     { kind: 'ws_upgrade', plane: 'script_ws', url, dial, frameInterception: 'broker_probe' },
     signal,

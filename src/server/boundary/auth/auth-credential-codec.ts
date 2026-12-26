@@ -47,9 +47,17 @@ import { LAST_COOKIE_DATE_MS } from '../custody/persona-session-snapshot.ts'
 // Bearer + JWT
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The RFC 6750 `Bearer` token68 of an `Authorization` value (canonical `bearerToken68`); `null` for anything else. */
+// @syntactic-regex: rfc RFC 6750 §2.1 Bearer credentials whose token is the `id|secret` form (`|` is outside token68)
+const PIPED_BEARER_RE = /^[\t ]*Bearer +([A-Za-z0-9._~+/-]+(?:\|[A-Za-z0-9._~+/-]+)+=*)[\t ]*$/i
+
+/**
+ * The `Bearer` token of an `Authorization` value: RFC 6750 `token68` (canonical `bearerToken68`) or the `id|secret` form
+ * some servers mint; `null` for anything else.
+ */
 export const bearerOf = (authorization: string | null | undefined): string | null =>
-  typeof authorization === 'string' ? bearerToken68(authorization) : null
+  typeof authorization === 'string'
+    ? (bearerToken68(authorization) ?? PIPED_BEARER_RE.exec(authorization)?.[1] ?? null)
+    : null
 
 export { decodeJwtClaims }
 

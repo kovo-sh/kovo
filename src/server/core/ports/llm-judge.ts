@@ -40,6 +40,8 @@ export type ProviderFailureKind =
   | 'stall'
   | 'stream_drop'
   | 'context_overflow'
+  /** The provider refused the request's shape in-stream (a schema wire code): the same request fails again. */
+  | 'request_rejected'
 
 /** Typed provider failure surfaced to the judge (the runtime's `ProviderFailureError`, rethrown as-is). */
 export interface LlmJudgeFailure extends Error {

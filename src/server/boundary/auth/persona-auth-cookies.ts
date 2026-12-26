@@ -14,10 +14,11 @@ import type {
   PersonaStorageSnapshot,
   PlaywrightStorageState,
 } from '../custody/vault.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
-import { bearerOf, cookieCodec } from './auth-credential-codec.ts'
-import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
+import { bearerOf, cookieCodec, promoteFlatSessionBundle } from './auth-credential-codec.ts'
+import { recordedCookieAdmitsHost, recordedCookieDomain } from '../../core/http/cookie-scope.ts'
 
 /**
  * Registrable-domain scoping is backed by the vendored Public Suffix List
@@ -235,15 +236,50 @@ export function storageByOriginInScope(
   return out
 }
 
+/**
+ * What is known of the origins a cookie belongs to: a jar or a `Set-Cookie` recorded its scope, or it is a pair of a
+ * pasted `Cookie` request header, which names no origin at all (RFC 6265 §5.4).
+ */
+export type CookieOriginScope =
+  | { readonly kind: 'observed'; readonly domain: string; readonly hostOnly: boolean }
+  | { readonly kind: 'unobserved_request_pair' }
+
+/**
+ * The records of one cookie under its scope: an observed one keeps exactly the domain it was recorded with; an
+ * unobserved pair is host-only on every host of `allowlist` and on no other, like a flat session (`promoteFlatSessionBundle`).
+ */
+export function cookieRecordsInScope(
+  cookie: Omit<PersonaCookieRecord, 'domain'>,
+  scope: CookieOriginScope,
+  allowlist: readonly string[],
+): PersonaCookieRecord[] {
+  switch (scope.kind) {
+    case 'observed':
+      return [{ ...cookie, domain: recordedCookieDomain(scope.domain, scope.hostOnly) }]
+    case 'unobserved_request_pair': {
+      const value = cookieCodec.serializeCookieHeader([[cookie.name, cookie.value]])
+      const flat = { headerType: 'cookie', value, adapterUsed: 'imported' } as const
+      return promoteFlatSessionBundle(flat, allowlist)?.cookies ?? []
+    }
+    default:
+      return assertNever(scope)
+  }
+}
+
+const observedScopeOf = (domain: string): CookieOriginScope => ({
+  kind: 'observed',
+  domain: domain.startsWith('.') ? domain.slice(1) : domain,
+  hostOnly: !domain.startsWith('.'),
+})
+
 /** Browser-context cookies (named, valued, domain-bound only) as persisted `PersonaCookieRecord`s. */
 export function personaCookieRecords(cookies: readonly AuthBrowserCookie[]): PersonaCookieRecord[] {
   const records: PersonaCookieRecord[] = []
   for (const c of cookies) {
     if (!c.name || !c.value || !c.domain) continue
-    records.push({
+    const record = {
       name: c.name,
       value: c.value,
-      domain: c.domain,
       path: c.path ?? '/',
       ...(c.httpOnly ? { httpOnly: true } : {}),
       ...(c.secure ? { secure: true } : {}),
@@ -254,7 +290,8 @@ export function personaCookieRecords(cookies: readonly AuthBrowserCookie[]): Per
       ...(typeof c.expires === 'number' && c.expires > 0
         ? { expires: Math.floor(c.expires * 1000) }
         : {}),
-    })
+    }
+    records.push(...cookieRecordsInScope(record, observedScopeOf(c.domain), []))
   }
   return records
 }

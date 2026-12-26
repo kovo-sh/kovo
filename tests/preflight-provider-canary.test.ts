@@ -446,9 +446,9 @@ describe('preflight-provider-canary: 2xx stream failures are typed, never http_2
       })
     )[0]
 
-  it('an HTTP 200 stream carrying an in-stream error frame is ok:false status:200 stream_drop', async () => {
+  it('an HTTP 200 stream carrying an in-stream schema rejection is ok:false status:200 request_rejected', async () => {
     const row = await run('instream', () => sse200(IN_STREAM_REJECTION))
-    assert.deepEqual([row.ok, row.status, row.errorCode], [false, 200, 'stream_drop'])
+    assert.deepEqual([row.ok, row.status, row.errorCode], [false, 200, 'request_rejected'])
   })
 
   it('an HTTP 200 stream with an unexpected or unparseable event shape is never http_200', async () => {
@@ -532,7 +532,7 @@ describe('preflight-provider-canary: 2xx stream failures are typed, never http_2
     // A pair that still rejects the interleaved replay surfaces the typed failure after exactly one retry.
     const rejected: Rec[] = []
     const stuck = await run('stuck', () => sse200(IN_STREAM_REJECTION), rejected)
-    assert.deepEqual([stuck.ok, stuck.status, stuck.errorCode], [false, 200, 'stream_drop'])
+    assert.deepEqual([stuck.ok, stuck.status, stuck.errorCode], [false, 200, 'request_rejected'])
     assert.deepEqual(rejected.map(callOrder), [GROUPED, INTERLEAVED])
   })
 })
@@ -578,7 +578,7 @@ describe('withAdjacentToolOutputs (responses input order)', () => {
 })
 
 describe('preflight-provider-canary CLI (real process, loopback gateway)', () => {
-  it('passes the gateway wire shape and reports a typed in-stream failure as stream_drop, never http_200', async t => {
+  it('passes the gateway wire shape and reports a typed in-stream failure as request_rejected, never http_200', async t => {
     let rejectAll = false
     const { port } = await listenDisposable(t, (req, res) => {
       let raw = ''
@@ -637,10 +637,13 @@ describe('preflight-provider-canary CLI (real process, loopback gateway)', () =>
       const fail = await runCli()
       assert.equal(fail.code, 1)
       const failRow = JSON.parse(fail.stdout).rows[0]
-      assert.deepEqual([failRow.ok, failRow.status, failRow.errorCode], [false, 200, 'stream_drop'])
+      assert.deepEqual(
+        [failRow.ok, failRow.status, failRow.errorCode],
+        [false, 200, 'request_rejected'],
+      )
       assert.match(
         fail.stderr,
-        /FAIL Gateway provider=127\.0\.0\.1 status=200 error\.code=stream_drop/,
+        /FAIL Gateway provider=127\.0\.0\.1 status=200 error\.code=request_rejected/,
       )
       assert.ok(!(pass.stdout + pass.stderr + fail.stdout + fail.stderr).includes(SECRET))
     } finally {

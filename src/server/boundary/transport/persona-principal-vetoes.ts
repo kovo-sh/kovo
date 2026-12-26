@@ -6,8 +6,12 @@
  *  - the session-ending shield (`sessionEndingSharedPrincipalDenial`): while a temporal-revocation round of the run is
  *    open, a write naming a protected shared persona's attested own principal id (the round's revocation would disable,
  *    demote or re-key an account every other round rides);
- *  - the persona's own-session vetoes (`ownSessionVeto`): the self-brick quarantine and the own-principal mutation veto.
+ *  - the persona's own-session vetoes (`ownSessionVeto`): the self-brick quarantine and the own-principal mutation veto;
+ *  - the degraded-account fence (`persona-degraded-fence.ts`).
+ * Every one of them protects a LIVE account, so a hop dialed into a lab fork passes them all.
  */
+import { assertNever } from '../../../shared/run-status.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import type { CustodyPreWireHop, CustodyPreWireRequest } from './persona-auth-custody-types.ts'
 import type { PersonaDeathAttribution } from './persona-death-attribution.ts'
@@ -19,6 +23,31 @@ import {
   sessionEndingSharedPrincipalDenial,
 } from './persona-round-lease.ts'
 import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
+
+/** Every pre-wire custody shield, by the `reasonCode` its `BrokerDenied` carries on every transport. */
+const CUSTODY_DENIAL_CODES = [
+  'self_brick_quarantined',
+  'shared_route_quarantined',
+  'own_principal_mutation',
+  'lane_isolation',
+  'session_ending_shared_principal',
+  'persona_degraded',
+] as const
+export type CustodyDenialCode = (typeof CUSTODY_DENIAL_CODES)[number]
+
+/** A custody refusal; `message` is a host-authored, secret-free diagnostic the agent may read verbatim. */
+export interface CustodyDenial {
+  readonly code: CustodyDenialCode
+  readonly message: string
+}
+
+/** Whether a broker `reasonCode` names a custody shield. */
+export const isCustodyDenialCode = (code: string | undefined): code is CustodyDenialCode =>
+  CUSTODY_DENIAL_CODES.some(known => known === code)
+
+/** `message` refused under `code` (`null` = admitted); a route key's `\0` separators read as spaces. */
+const denialOf = (code: CustodyDenialCode, message: string | null): CustodyDenial | null =>
+  message === null ? null : { code, message: message.replaceAll('\0', ' ') }
 
 /** The run custody the vetoes read: both self-principal ledgers and the lease registry. */
 interface PrincipalVetoCustody {
@@ -58,35 +87,36 @@ interface OwnSessionCustody extends PrincipalVetoCustody {
  * account kills the shared persona too) is refused a write naming its own attested principal, unless the caller opted
  * in (`allowSessionDestructive`) or probes a mutated credential (`authMutation`). `null` = admitted.
  */
-export function ownSessionVeto(
+function ownSessionVeto(
   custody: OwnSessionCustody,
   routes: Pick<PersonaDeathAttribution, 'sharedRouteDenial'>,
   hop: Pick<CustodyPreWireHop, 'runKey' | 'isolated' | 'method' | 'template' | 'pathname'> & {
     readonly handle: string
   },
   req: CustodyPreWireRequest,
-): string | null {
+): CustodyDenial | null {
   const { runKey, handle, method, pathname } = hop
   const optIn = req.allowSessionDestructive === true
   if (!hop.isolated && !optIn) {
     const brickKey = personaSessionKeeperKey(runKey, handle, null)
     const brick =
-      custody.selfBrickDenial(brickKey, method, hop.template) ??
-      routes.sharedRouteDenial(runKey, method, hop.template)
+      denialOf('self_brick_quarantined', custody.selfBrickDenial(brickKey, method, hop.template)) ??
+      denialOf('shared_route_quarantined', routes.sharedRouteDenial(runKey, method, hop.template))
     if (brick) return brick
   }
   if (optIn || req.authMutation) return null
-  return (
+  return denialOf(
+    'own_principal_mutation',
     custody.selfPrincipals.ownPrincipalMutationDenial(runKey, handle, method, pathname) ??
-    custody.isolatedPrincipals.ownPrincipalMutationDenial(runKey, handle, method, pathname)
+      custody.isolatedPrincipals.ownPrincipalMutationDenial(runKey, handle, method, pathname),
   )
 }
 
 /** The first principal-address veto of `hop` (`null` = admitted); the ledgers are read only by a write that needs them. */
-export function principalAddressVeto(
+function principalAddressVeto(
   custody: PrincipalVetoCustody,
   hop: Pick<CustodyPreWireHop, 'runKey' | 'lane' | 'method' | 'origin' | 'pathname'>,
-): string | null {
+): CustodyDenial | null {
   const { runKey, method, pathname } = hop
   const addressed = () => principalAddressedBy(custody, runKey, pathname)
   const active = () => custody.leases.activeProofHandles(runKey, hop.origin)
@@ -95,10 +125,42 @@ export function principalAddressVeto(
   const shared = () =>
     custody.selfPrincipals.sharedPrincipalAddressedBy(runKey, pathname, protectedHandles)
   return (
-    laneIsolationDenial(hop, addressed, active) ??
-    sessionEndingSharedPrincipalDenial(
-      { sessionEndingRound: protectedHandles.size > 0, method, pathname },
-      shared,
+    denialOf('lane_isolation', laneIsolationDenial(hop, addressed, active)) ??
+    denialOf(
+      'session_ending_shared_principal',
+      sessionEndingSharedPrincipalDenial(
+        { sessionEndingRound: protectedHandles.size > 0, method, pathname },
+        shared,
+      ),
     )
   )
+}
+
+/**
+ * The first custody shield refusing `hop` before the wire (`null` = admitted). `degraded` asks the account's degraded
+ * fence and may claim its half-open slot, so only a live hop every veto admitted reaches it.
+ */
+export function custodyDenialOf(
+  custody: OwnSessionCustody,
+  routes: Pick<PersonaDeathAttribution, 'sharedRouteDenial'>,
+  hop: CustodyPreWireHop,
+  req: CustodyPreWireRequest,
+  degraded: (handle: string) => string | null,
+): CustodyDenial | null {
+  const universe: EgressUniverse = hop.universe
+  switch (universe.kind) {
+    case 'fork':
+      return null
+    case 'canonical': {
+      const { handle } = hop
+      const addressed = principalAddressVeto(custody, hop)
+      if (addressed !== null || handle === null) return addressed
+      return (
+        ownSessionVeto(custody, routes, { ...hop, handle }, req) ??
+        denialOf('persona_degraded', degraded(handle))
+      )
+    }
+    default:
+      return assertNever(universe, 'EgressUniverse')
+  }
 }

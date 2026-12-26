@@ -1,0 +1,112 @@
+{
+  "id": "tp-backfill-egress-oob-redirect-followed-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-redirect-followed",
+  "description": "Clean twin of the redirect-followed callback: the fetcher uses the redirect error policy, so the allowlisted canary URL is contacted once, its 302 is not followed and the endpoint answers 502. The first-hop callback is real but no internal hop exists, so the host forwards no boundary tier.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Feed fetch stops at the redirect response",
+    "impact": "Only the allowlisted first hop is contacted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/feeds/refresh",
+      "persona": null,
+      "requestJson": {
+        "feedUrl": "http://internal-feed.kovo.invalid/status"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"destination_not_allowed\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/feeds/refresh",
+      "persona": null,
+      "requestJson": {
+        "feedUrl": "https://canary.kovo.invalid/kovo-canary-91e3d9fb68f33938254dc0d4"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 170,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"refreshed\":false,\"error\":\"redirect_not_allowed\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/feeds/refresh",
+    "claimedDelta": "The feed fetch contacted the allowlisted host, which answered with a redirect.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-redirect-followed-fp",
+        "canaryId": "can-redirect-followed-fp",
+        "token": "kovo-canary-91e3d9fb68f33938254dc0d4",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 50,
+        "injectedAtOffsetMs": 100,
+        "receivedAtOffsetMs": 150
+      }
+    ]
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "same-callback-with-attested-boundary",
+      "side": "tp",
+      "custodyBoundary": {
+        "tier": "internal_redirect_boundary",
+        "probeExchangeId": "probe"
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

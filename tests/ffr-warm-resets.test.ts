@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { readCatalogState } from '../src/server/runtime/lab/db-catalog-state-read.ts'
 import { createLabDbExecutor } from '../src/server/runtime/lab/db-plant-read-session.ts'
@@ -32,8 +33,15 @@ import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { replaySqliteS0 } from '../src/server/runtime/lab/lab-fork-sqlite-reset.ts'
 import type { SqliteForkStore } from '../src/server/runtime/lab/lab-fork-sqlite-reset.ts'
 import { parsePgCsvlog } from '../src/server/runtime/lab/lab-fork-statement-journal.ts'
-import { CLEAN_S0_HEAP, resetWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
-import type { ForkWriteSurface } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import {
+  CLEAN_S0_HEAP,
+  resetOrReuseWarmPod,
+  resetWarmPod,
+} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import type {
+  ForkWriteSurface,
+  WarmPodRoundEffect,
+} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { parseWriteSurface } from '../src/server/runtime/lab/lab-fork-write-surface.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -247,6 +255,43 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     assert.equal(l.count('explore_pod_reset'), 0)
     assert.equal(l.count('explore_spent.writable_mounts'), 2)
     assert.deepEqual(l.forks, { checkedOut: 2, disposed: 2 })
+  })
+
+  it('a cold fork over an unowned mount records one diagnostic per event and never throws; own mounts record none', () => {
+    const settle = (mounts: readonly object[], effects: readonly WarmPodRoundEffect[]) => {
+      const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+      const writeSurface = parseWriteSurface(JSON.stringify([false, mounts]), LAUNCHED)
+      const run = () => Promise.reject(new Error('no engine'))
+      const reset = { kind: 'bound', run, sidecars: [] } as const
+      const pod = { heap: CLEAN_S0_HEAP, reset, writeSurface }
+      const settled = withContractScope(scope, () => effects.map(e => resetOrReuseWarmPod(pod, e)))
+      return { scope, settled }
+    }
+    const effects = [{ kind: 'read_only' }, { kind: 'dirty', reason: 'db_rows_changed' }] as const
+    const bind = { Type: 'bind', Source: '/srv/up', Destination: '/up', RW: true }
+    const shared = settle([...FORK_MOUNTS, bind], effects)
+    const cold = { kind: 'cold_fork', reason: 'writable_mounts:/up' }
+    assert.deepEqual(shared.settled, [cold, cold])
+    const [trip, ...others] = shared.scope.trips()
+    assert.ok(trip !== undefined && others.length === 0)
+    assert.equal(trip.count, 2, 'every event is recorded')
+    assert.equal(trip.first.id, 'runtime.lab_fork.warm_pod_writable_mounts')
+    assert.equal(trip.first.severity, 'diagnostic')
+    assert.deepEqual(trip.first.facts, {
+      mounts: 1,
+      targets: { kind: 'masked', chars: 3 },
+      rootfs: { kind: 'token', token: 'writable' },
+      effect: { kind: 'token', token: 'read_only' },
+      heap_epoch: 0,
+    })
+    assert.throws(() => shared.scope.assertClean(), /warm_pod_writable_mounts/)
+
+    const own = settle(FORK_MOUNTS, effects)
+    assert.deepEqual(
+      own.settled.map(s => s.kind),
+      ['reuse', 'reset'],
+    )
+    assert.deepEqual(own.scope.trips(), [])
   })
 
   it('a volume handed over by name or without one counts; host-owned mounts and a tmpfs do not', () => {

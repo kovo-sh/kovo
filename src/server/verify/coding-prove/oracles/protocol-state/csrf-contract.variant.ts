@@ -19,6 +19,11 @@ import {
   type ProtocolVariant,
 } from '../../prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
+import {
+  carriedMarkerOf,
+  probeMarkerOf,
+  severalMarkersFact,
+} from '../../support/prove-probe-marker.ts'
 
 /** The arms resolved as causal role receipts (`control` is operation-matched by `selectCsrfControl`). */
 const ROLES = ['unauthControl', 'probe', 'beforeRead', 'afterRead'] as const
@@ -29,7 +34,15 @@ export const variant: ProtocolVariant = {
     const roles = causalRoleReceipts(state.exchanges, [contract], ROLES)
     if (roles.kind === 'refused') return causalRoleReceiptGap(roles)
     const receipt = roles.receiptOf
-    const canary = state.canaries.filter(c => c.kind === 'mutationCanary').at(-1)?.plaintext ?? ''
+    const read = probeMarkerOf(state.canaries, receipt('probe'))
+    if (read.kind === 'several')
+      return {
+        gap: severalMarkersFact(read),
+        reasonCode: 'missing_protocol_state_custody',
+        subGap: null,
+      }
+    // No carried marker is the kernel's own `weak_canary` refusal.
+    const canary = carriedMarkerOf(read) ?? ''
     const picked = selectCsrfControl(state.exchanges, contract, receipt('probe'))
     if (picked.refusal !== null) {
       const gap = causalSlotRefusalMessage("the probe operation's control slot", picked.refusal)

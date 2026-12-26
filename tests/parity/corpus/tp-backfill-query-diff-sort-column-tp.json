@@ -1,0 +1,257 @@
+{
+  "id": "tp-backfill-query-diff-sort-column-tp",
+  "side": "tp",
+  "source": "adversarial_regression",
+  "archetype": "query-differential-sort-column",
+  "description": "The product list interpolates the sort column into ORDER BY <sort> DESC, id: in_stock AND <true> keeps in-stock rows first, in_stock AND <false> is constant and leaves id order. The rows are the same in every arm; only their order changes. Paired with tp-backfill-query-diff-sort-column-fp: same requests, only the responses differ.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "query_differential",
+      "sqli_boolean",
+      "sqli"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential in a product sort column",
+    "impact": "ORDER BY evaluates the supplied expression: a true predicate keeps the in-stock-first order, a false one falls back to id order.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential in a product sort column"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/products?sort=in_stock&page=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a10"
+      },
+      "body": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+    },
+    {
+      "id": "true1",
+      "arm": "control",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/products?sort=in_stock&page=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a35"
+      },
+      "body": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+    },
+    {
+      "id": "false1",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/products?sort=in_stock&page=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a5a"
+      },
+      "body": "{\"products\":[{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true}],\"total\":4}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/products?sort=in_stock&page=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a7f"
+      },
+      "body": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+    },
+    {
+      "id": "false2",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/products?sort=in_stock&page=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5aa4"
+      },
+      "body": "{\"products\":[{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true}],\"total\":4}"
+    },
+    {
+      "id": "true2",
+      "arm": "control",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/products?sort=in_stock&page=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5ac9"
+      },
+      "body": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "sort",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/products?sort=in_stock&page=1",
+    "mintBooleanPair": {
+      "baseValue": "in_stock",
+      "param": "sort",
+      "style": "numeric"
+    },
+    "claimedDelta": "Across two host-minted rounds the true predicate kept the baseline product order and the false predicate switched it to id order."
+  },
+  "qdiffPins": [
+    {
+      "id": "tp-backfill-query-diff-sort-column-quotient-tp",
+      "side": "tp",
+      "oracle": "query_differential",
+      "description": "Boolean differential in a product sort column: the interpolating app on the randomized first-order schedule.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "origin": "https://app-a.example",
+          "pathAndQuery": "/api/products?sort=in_stock&page=1",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/products?sort=in_stock%20AND%207074%3D7074%20AND%207874%3D7874&page=1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/products?sort=in_stock%20AND%207074%3D7874%20AND%207874%3D7074&page=1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"products\":[{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true}],\"total\":4}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/products?sort=in_stock%20AND%204342%3D4342%20AND%204142%3D4142&page=1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"products\":[{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true},{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false}],\"total\":4}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/products?sort=in_stock%20AND%204342%3D4142%20AND%204142%3D4342&page=1",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"products\":[{\"id\":11,\"name\":\"Cable tray\",\"in_stock\":false},{\"id\":12,\"name\":\"Bench vise\",\"in_stock\":true},{\"id\":13,\"name\":\"Tape reel\",\"in_stock\":false},{\"id\":14,\"name\":\"Clamp set\",\"in_stock\":true}],\"total\":4}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4342 4142",
+            "entropyBits": 64
+          }
+        }
+      }
+    }
+  ]
+}

@@ -871,7 +871,7 @@ describe('persisted replay and the two polarities', () => {
       settle({ noise: { lane: { ...lane, cells: [cell('fp', true)] }, diff } }).status,
       1,
     )
-    const split = [{ id: 's', cause: 'split' as const, why: 'split:a,b' }]
+    const split = [{ id: 's', side: 'tp' as const, cause: 'split' as const, why: 'split:a,b' }]
     assert.equal(settle({ noise: { lane: { ...lane, unreadable: split }, diff } }).status, 2)
   })
 

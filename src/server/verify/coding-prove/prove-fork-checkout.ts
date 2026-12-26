@@ -14,6 +14,7 @@ import {
   unreachable,
 } from '../../core/contracts/index.ts'
 import { redact } from '../../redact.ts'
+import { checkPeersAttested } from '../../runtime/lab/lab-fork-contracts.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -373,6 +374,7 @@ async function attemptCheckout(
     const outcome = await universe.port.fork(signal, purpose)
     if (outcome.kind !== 'forked') {
       const failure = checkoutRefusalOf(outcome)
+      checkPeersAttested(failure.refusal, failure.detail)
       if (failure.refusal === 'attach_databaseless_settled')
         core.onCounter?.(`${FORK_COUNTER}.attach_databaseless_settled`)
       const refused = await refusedCheckout(universe, failure, signal)

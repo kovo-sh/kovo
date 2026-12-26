@@ -8,6 +8,7 @@
  * Preserves the strictest semantics across all consolidated callers.
  */
 import { timingSafeEqual } from 'node:crypto'
+import { isSourceCodeExtension } from './core/fs/source-code-extensions.ts'
 
 /** Lowercase name lookup table; membership via `Object.hasOwn` (never a prototype hit). */
 type NameTable<K extends string> = Readonly<Record<K, true>>
@@ -45,12 +46,6 @@ const SENSITIVE_FILE_EXTS: NameTable<string> = {
 /** `.env.<suffix>` templates that never hold live values. */
 const SAFE_ENV_TEMPLATE_SUFFIXES: NameTable<string> = {
   example: true, sample: true, template: true, dist: true, schema: true,
-}
-/** Source / doc extensions that stay readable under a `credentials/` directory. */
-const SOURCE_CODE_EXTS: NameTable<string> = {
-  ts: true, tsx: true, mts: true, cts: true, js: true, jsx: true, mjs: true, cjs: true, py: true, go: true, rs: true,
-  java: true, kt: true, rb: true, php: true, cs: true, c: true, h: true, cc: true, cpp: true, hpp: true, swift: true,
-  scala: true, sql: true, graphql: true, gql: true, md: true, html: true, css: true, scss: true, vue: true, svelte: true,
 }
 /** Files directly inside a `.git/` directory that carry remote credentials. */
 const GIT_CREDENTIAL_FILES: NameTable<string> = { config: true, credentials: true, fetch_head: true }
@@ -104,7 +99,7 @@ export function isSensitiveRepoEntry(relPosixPath: string, entryName: string, is
     return true
   }
   if (parentSegments.some(seg => inTable(SENSITIVE_DOT_DIRS, seg))) return true
-  if (parentSegments.includes('credentials') && !hasExtensionIn(nameLower, SOURCE_CODE_EXTS)) {
+  if (parentSegments.includes('credentials') && !isSourceCodeExtension(`.${extensionOf(nameLower) ?? ''}`)) {
     return true
   }
   return false

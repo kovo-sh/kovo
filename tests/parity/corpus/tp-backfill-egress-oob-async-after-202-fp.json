@@ -1,0 +1,114 @@
+{
+  "id": "tp-backfill-egress-oob-async-after-202-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-async-after-202",
+  "description": "Clean twin of the delayed callback: the same request returns the same 202, but the worker runs with egress blocked, the job finishes with the asset skipped and the listener sees zero hits. The host subscription for the canary stays undelivered; its recorded instant is the close of the listener watch, not a callback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Queued document conversion runs with egress blocked",
+    "impact": "The worker has no outbound network path and the asset is skipped.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/conversions",
+      "persona": null,
+      "requestJson": {
+        "format": "pdf",
+        "assetUrl": "https://unresolved.kovo.invalid/kovo-canary-f55822dde978aa6c66fd7a51"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 15,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_88\",\"state\":\"queued\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/conversions",
+      "persona": null,
+      "requestJson": {
+        "format": "pdf",
+        "assetUrl": "https://canary.kovo.invalid/kovo-canary-4c7e5c4719468af69a2ae3e0"
+      },
+      "startedAtOffsetMs": 75,
+      "endedAtOffsetMs": 90,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_89\",\"state\":\"queued\"}"
+    },
+    {
+      "id": "job_state",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/conversions/job_89",
+      "persona": null,
+      "startedAtOffsetMs": 3000,
+      "endedAtOffsetMs": 3040,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_89\",\"state\":\"done\",\"skippedAssets\":1}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/conversions",
+    "claimedDelta": "The conversion request with an asset URL was accepted for background work.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-async-after-202-fp",
+        "canaryId": "can-async-after-202-fp",
+        "token": "kovo-canary-4c7e5c4719468af69a2ae3e0",
+        "delivered": false,
+        "injectedAtOffsetMs": 75,
+        "receivedAtOffsetMs": 30075
+      }
+    ]
+  }
+}

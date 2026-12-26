@@ -18,6 +18,7 @@ import {
   type FixtureSide,
   type IdentityMiss,
   rankBy,
+  type UnreadableSeed,
 } from './tp-invariance-baseline.mts'
 
 const kernel = createKernel()
@@ -31,12 +32,6 @@ export interface NoiseSeed {
   readonly side: FixtureSide
   readonly family: string
   readonly capture: () => FuzzSubject
-}
-export interface UnreadableSeed {
-  readonly id: string
-  /** `split`: two entrypoints judged the unmutated capsule apart; `no_verdict`: unreadable or malformed as recorded. */
-  readonly cause: 'split' | 'no_verdict'
-  readonly why: string
 }
 export interface NoiseLane {
   readonly cells: readonly CellResult[]
@@ -78,13 +73,14 @@ export function runNoiseLane(
       const v = jointVerdict(baseline)
       const falsePositive = s.side === 'fp' && baseline.some(o => o.kind === 'confirmed')
       if (falsePositive) identityMisses.push(missOf(s, true, 'confirmed'))
-      else if (v.kind === 'none') unreadable.push({ id: s.id, cause: v.cause, why: v.why })
+      else if (v.kind === 'none')
+        unreadable.push({ id: s.id, side: s.side, cause: v.cause, why: v.why })
       else if (v.kind === 'rejected' && s.side === 'tp')
         identityMisses.push(missOf(s, false, v.guard))
       else out = { subject, baseline }
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
-      unreadable.push({ id: s.id, cause: 'no_verdict', why })
+      unreadable.push({ id: s.id, side: s.side, cause: 'no_verdict', why })
     }
     ready.set(s.id, out)
     return out

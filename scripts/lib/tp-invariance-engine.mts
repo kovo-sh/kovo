@@ -24,6 +24,7 @@ import {
   type IdentityMiss,
   rankBy,
   SAMPLER,
+  type UnreadableSeed,
 } from './tp-invariance-baseline.mts'
 import {
   replayCase,
@@ -123,6 +124,8 @@ export interface FuzzRun {
   readonly inapplicablePairs: readonly string[]
   /** Fixtures whose untransformed replay disagrees with the label (never fuzzed); an `fp` one is a false positive. */
   readonly identityMisses: readonly IdentityMiss[]
+  /** Noise seeds that reached no verdict (never fuzzed); a `tp` one loses its surviving baseline cells. */
+  readonly unreadable: readonly UnreadableSeed[]
 }
 
 /** Runs every single transform, the deterministic pairwise matrix and the top-10 stacks over the fixtures. */
@@ -221,6 +224,7 @@ export function runFuzz(
     cells,
     inapplicablePairs,
     identityMisses,
+    unreadable: [], // a wire replay always settles; only the noise lane's capsules can go unread
   }
 }
 

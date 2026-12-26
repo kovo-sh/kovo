@@ -17,7 +17,8 @@
  *     verdict on (`INCOMPLETE`) or a mutator no capsule realizes exits 2.
  *   - FN death-map: every TP drop ranked by transform, oracle family and reject reason.
  *   - Shrink-only baseline (`scripts/tp-invariance-baseline.json`): a TP cell the baseline records as surviving that now
- *     drops, or whose fixture no longer confirms untransformed, fails closed; recorded FNs never block; `--update-baseline` refuses to record a regression.
+ *     drops, or whose fixture no longer confirms untransformed (a rejection or no verdict at all), fails closed; recorded
+ *     FNs never block; `--update-baseline` refuses to record a regression.
  *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy (transformed or not) to a report.
  *   - `--exhaustive`: every single transform on every applicable fixture (off the merge train; never writes a baseline).
  *   - `--cassettes <path>`: fuzz real recorded Proof-GT cassettes (confirmed TPs + clean-twin decoys) instead of the
@@ -228,6 +229,7 @@ function main(): number {
     ...fuzzed,
     cells: [...fuzzed.cells, ...noise.cells],
     identityMisses: [...source.skipped, ...fuzzed.identityMisses, ...noise.identityMisses],
+    unreadable: noise.unreadable,
   }
   const diff = diffBaseline(run, baseline)
   const report = buildReport(run, diff)
@@ -244,6 +246,10 @@ function main(): number {
   for (const m of run.identityMisses)
     process.stderr.write(
       `${TAG}: identity miss ${m.side} ${source.nameOf(m.id)} (${m.reason}); not fuzzed\n`,
+    )
+  for (const u of run.unreadable)
+    process.stderr.write(
+      `${TAG}: no verdict ${u.side} ${source.nameOf(u.id)} (${u.why}); not fuzzed\n`,
     )
   /** A cell as stderr prints it. */
   const named = (c: CellResult): CellResult => {

@@ -283,6 +283,70 @@ test('baseline: surviving cells of a fixture that no longer confirms are lost, n
   assert.throws(() => nextBaseline(run, diff), /refusing to record 1 TP regression/)
 })
 
+test('baseline: surviving noise cells of a TP seed that reaches no verdict are lost, whatever its sibling does', () => {
+  const { name } = NOISE_PRESERVE_MUTATORS[0]!
+  const mutant: FuzzSubject = { kind: 'kis', snapshot: { tag: 'mutant' } }
+  const hum = {
+    name,
+    over: 'any',
+    mutate: () => ({ applied: true, mutated: mutant }) as const,
+  } as const
+  const seed = (id: string, capture: NoiseSeed['capture']): NoiseSeed => ({
+    id,
+    side: 'tp',
+    family: 'f',
+    capture,
+  })
+  const gone: FuzzSubject = { kind: 'kis', snapshot: { tag: 'gone' } }
+  const sibling = seed('sibling', () => ({ kind: 'kis', snapshot: { tag: 'sibling' } }))
+  const captureThrows = seed('gone', () => {
+    throw new TypeError('unsealable')
+  })
+  const cases: readonly (readonly [NoiseSeed, readonly Observation[]])[] = [
+    ...NO_VERDICT.map(o => [seed('gone', () => gone), [o]] as const),
+    [seed('gone', () => gone), [yes, no]],
+    [captureThrows, []],
+  ]
+  for (const [broken, observed] of cases) {
+    // Exhaustive: the draw reaches both seeds whichever one ranks first.
+    const lane = runNoiseLane([broken, sibling], [hum], s => (s === gone ? observed : [yes]), {
+      ...gate,
+      exhaustive: true,
+    })
+    assert.deepEqual(
+      lane.cells.map(c => [c.fixtureId, c.confirmed]),
+      [['sibling', true]],
+    )
+    const run = {
+      ...runFuzz([], () => ({ confirmed: false, reason: '' }), { combos: false, ...gate }),
+      ...lane,
+    }
+    const cell = `noise.${name}::gone`
+    const ok = [cell, `noise.${name}::sibling`]
+    const diff = diffBaseline(run, { schema: BASELINE_SCHEMA, sampler: SAMPLER, fn: [], ok })
+    assert.deepEqual(diff.lost, [cell], lane.unreadable[0]?.why)
+    assert.throws(() => nextBaseline(run, diff), /refusing to record 1 TP regression/)
+  }
+})
+
+test('real process: a baselined TP capsule with no verdict fails the run and is never rewritten away', async t => {
+  const lane = runNoiseLane(corpusSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, gate)
+  const gone = lane.unreadable.find(u => u.side === 'tp')
+  if (gone === undefined) return t.skip('every drawn corpus TP capsule reaches a verdict')
+  const cell = `noise.${NOISE_PRESERVE_MUTATORS[0]!.name}::${gone.id}`
+  const path = join(tmp, 'baseline.json')
+  const forged = JSON.stringify({ schema: BASELINE_SCHEMA, sampler: SAMPLER, fn: [], ok: [cell] })
+  writeFileSync(path, forged)
+  const cli = join(ROOT, 'scripts/kernel-tp-invariance-fuzzer.mts')
+  const args = [cli, '--no-combos', '--baseline', path, '--update-baseline']
+  const res = await spawnAsync(t, process.execPath, args, { cwd: ROOT, timeout: 30_000 })
+  assert.equal(res.status, 1, res.stderr)
+  assert.ok(res.stderr.includes(`no verdict tp ${gone.id} (${gone.why})`), res.stderr)
+  assert.ok(res.stderr.includes(JSON.stringify({ cell, reason: 'fixture_identity_lost' })))
+  assert.match(res.stderr, /baseline not written: refusing to record 1 TP regression/)
+  assert.equal(readFileSync(path, 'utf8'), forged)
+})
+
 // ---------------------------------------------------------------- causal cassettes
 /** A cassette over the corpus causal seed `id` (JSON round-tripped, as a recorded bundle carries it). */
 function causalCassette(caseId: string, seed: NoiseSeed) {

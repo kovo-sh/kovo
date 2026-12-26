@@ -1,0 +1,4 @@
+{
+  "id": "tp-backfill-browser-csrf-json-write-fp",
+  "signature": "proof_receipt/impact:remediation_mutation_idempotent"
+}
