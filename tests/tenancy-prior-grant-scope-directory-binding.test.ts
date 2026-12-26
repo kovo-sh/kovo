@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import { priorRunGrantVeto } from '../src/server/kernel/oracles/tenancy-prior-grant-scope.ts'
 import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
@@ -38,7 +39,7 @@ interface Shape {
   readonly text?: string
 }
 /** The pin with its reads on fork A and the round on fork B; bodies replaced, record members added. */
-const verdict = (pin: string, s: Shape = {}) => {
+const inputOf = (pin: string, s: Shape = {}) => {
   const c = variantOf(pinnedCase(pin), [], e => {
     const merged = (extra: Json | undefined) =>
       extra ? { ...e, body: JSON.stringify({ ...(JSON.parse(e.body!) as Json), ...extra }) } : e
@@ -53,13 +54,15 @@ const verdict = (pin: string, s: Shape = {}) => {
     }
     return { ...e, pathAndQuery, ...(s.directory ? { body: JSON.stringify(s.directory) } : {}) }
   })
-  return evaluateTenancyCanary(
-    mapTenancyExchanges(corpusTenancyInput(c), (x): TenancyCanaryExchange & HostUniverseStamp => ({
+  return mapTenancyExchanges(
+    corpusTenancyInput(c),
+    (x): TenancyCanaryExchange & HostUniverseStamp => ({
       ...x,
       stateUniverse: { kind: 'fork', forkId: FORKS[x.exchangeId ?? ''] ?? 'fork-b' },
-    })),
+    }),
   )
 }
+const verdict = (pin: string, s: Shape = {}) => evaluateTenancyCanary(inputOf(pin, s))
 const vetoes = (v: ReturnType<typeof verdict>): void => {
   assert.equal(v.confirmed, false)
   assert.equal(v.rejectedBy, 'intervening_share_or_grant')
@@ -124,4 +127,29 @@ describe('a foreign-fork read that names no one principal_a knows', () => {
     const directory = { roles: [{ name: 'Reader', grants: [LITERAL] }] }
     confirms(verdict(ROW_PIN, { me: { role: 'Reader' }, directory, record: scope, probe: scope }))
   })
+})
+
+/**
+ * The run-wide veto alone, one twin per pin. The directory and the owner response still show the same id, as in the pin;
+ * only principal_a's own hops change (for the keyed pin the probed record too, since it shows the id), so the twin
+ * confirms through the plain-read relief.
+ */
+describe('the run-wide grant veto beside each directory pin', () => {
+  const vetoed = (pin: string, s?: Shape): boolean => {
+    const input = inputOf(pin, s)
+    const owner = input.victimSetupExchange?.actorTenant ?? null
+    assert.notEqual(owner, null)
+    return !priorRunGrantVeto(input, { confirmed: true, evidence: {} }, owner).confirmed
+  }
+  const stranger = { name: 'robin', email: 'robin@tenant-c.example' }
+  const twins: readonly (readonly [string, Shape])[] = [
+    [ROW_PIN, { me: stranger }],
+    [KEYED_PIN, { me: stranger, probe: { slots: {} } }],
+    [NAME_KEYED_PIN, { me: stranger }],
+  ]
+  for (const [pin, twin] of twins)
+    it(`TP twin: ${pin} confirms once principal_a holds nothing the directory shows`, () => {
+      assert.equal(vetoed(pin), true, 'the pin itself keeps its veto')
+      assert.equal(vetoed(pin, twin), false)
+    })
 })
