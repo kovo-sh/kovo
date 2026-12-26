@@ -12,7 +12,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import { anchorNamesProber } from '../policy-corroboration/prober-recipient.ts'
+import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import {
@@ -37,6 +37,23 @@ export type ControlGapEffect =
   | { readonly kind: 'counterparty_mint' }
   | { readonly kind: 'none' }
 
+/**
+ * The owner's anchor write settles that the object was addressed to the prober. A serial match may be a count, so it
+ * settles nothing and stays the reviewer's question.
+ */
+function isAddressedToProber(s: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const addressing = anchorAddressingOf(s, probe)
+  switch (addressing.kind) {
+    case 'addressed':
+      return true
+    case 'ambiguous_serial':
+    case 'unaddressed':
+      return false
+    default:
+      return assertNever(addressing, 'AnchorAddressing')
+  }
+}
+
 /** The probe's response discloses another principal's host mint, in an object its owner did not address to the prober. */
 function disclosesCounterpartyMint(s: KernelInputSnapshotV1, probe: KisFact): boolean {
   if (!outcomeIsOk(foldStatus(probe.status)) || carriesBrokerCutMark(probe.responseHeaders))
@@ -50,7 +67,7 @@ function disclosesCounterpartyMint(s: KernelInputSnapshotV1, probe: KisFact): bo
       !request.includes(mint.toLowerCase()) &&
       leafCarries(projected.leaves, mint),
   )
-  return isDisclosed && !anchorNamesProber(s, probe)
+  return isDisclosed && !isAddressedToProber(s, probe)
 }
 
 export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): ControlGapEffect {

@@ -146,6 +146,36 @@ describe('control gap: a missing control beside a sealed effect', () => {
     assert.equal(reviewOf(snapshot).kind, 'review')
   })
 
+  test('an object the owner addressed to the prober drops; a serial that may be a count does not', () => {
+    const roundOf = (assignee: string) =>
+      capsule(
+        'tenancy_canary',
+        TENANCY_GAP,
+        [
+          write({
+            ...{ exchangeId: 'anchor', method: 'POST', path: '/api/items', status: 201 },
+            ...{ actorPersona: 'owner', actorTenant: 'tenant-b' },
+            requestBody: JSON.stringify({ title: 'draft', assignee }),
+          }),
+          disclosed,
+        ],
+        {
+          ...minted,
+          claims: {
+            ...{ probe: 'probe', anchor: 'anchor', anonControls: [], controls: [] },
+            ...{ transcript: null, probeIdentifiers: ['pat@app-a.test', '2'] },
+          },
+        },
+      )
+    assert.deepEqual(select(roundOf('pat@app-a.test')).leads, [])
+    for (const assignee of ['2', 'someone@app-a.test'])
+      assert.deepEqual(
+        select(roundOf(assignee)).leads.map(l => l.admitClass),
+        ['control_gap'],
+        assignee,
+      )
+  })
+
   const dropped = { reject_class_not_admissible: 1 }
   for (const [name, snapshot, drops] of [
     ['nothing changed', capsule('intra_tenant_rbac', GAP, unwritten), dropped],
