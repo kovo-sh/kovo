@@ -4,7 +4,6 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { isLocalLabEnvEnabled } from '../../../domain.ts'
-import { isRunTimelineEnabled } from '../../core/config/index.ts'
 import { MERGED_DUPLICATE_PLACEMENT, projectRunFindings, runFindingsScopeContext } from '../../../findings-view.ts'
 import type {
   CanonicalSeverity,
@@ -355,7 +354,6 @@ function runData({ store, execution }: ActionContext, data: { runId: string }) {
     ...projected,
     labTarget: serializeLabTarget(execution().labRunner.getTarget(data.runId)),
     localLabEnvEnabled: isLocalLabEnvEnabled(),
-    runTimelineEnabled: isRunTimelineEnabled(),
     hasModel: modelReady(db),
   }
 }

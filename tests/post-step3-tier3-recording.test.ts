@@ -37,7 +37,6 @@ import {
   type Scan,
 } from './helpers/post-loop-close.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 const NOT_RECORDED = { kind: 'not_recorded', label: 'not recorded for this run' }
@@ -67,7 +66,6 @@ async function reviewed(s: Scan) {
   const { last, events, timeline } = await served(s)
   const [row] = last.leads
   assert.ok(row?.reviewId)
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const query = { kind: 'step', runId: s.runId, stepId: row.reviewId } as const
   const response = runTimelineResponse(() => s.storage, query)
   assert.equal(response.status, 200)

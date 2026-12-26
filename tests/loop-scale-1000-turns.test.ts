@@ -22,14 +22,12 @@ import {
 } from '../src/server/api/routes/run-timeline.ts'
 import { Store } from '../src/server/store.ts'
 import { recordSyntheticLoop } from './helpers/synthetic-loop-run.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const TURNS = 1_000
 const ms = (value: number) => `${value.toFixed(1)} ms`
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`
 
 test('SYNTHETIC run of 1,000 turns: page load, longest chat, scrolling to its first turn', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const dir = mkdtempSync(join(tmpdir(), 'kovo-scale-'))
   const store = new Store(dir)
   t.after(() => {
