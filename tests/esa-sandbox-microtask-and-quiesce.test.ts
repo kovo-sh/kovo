@@ -213,10 +213,14 @@ describe('a running realm drain schedules no second drain', () => {
   })
 
   /** A live realm whose `release()` settles a host promise from inside the drain that calls it. */
-  function releasingRealm(t: TestContext, budgetMs: number, onExpired: () => void) {
+  function releasingRealm(
+    t: TestContext,
+    budgetMs: number,
+    onExpired: (clock: ProveRoundClock) => void,
+  ) {
     const clock = new ProveRoundClock(liveHostRuntime)
     const { realm, drain } = openProveRealm(clock)
-    clock.arm(budgetMs, onExpired)
+    clock.arm(budgetMs, () => onExpired(clock))
     t.after(() => clock.end())
     const gate = Promise.withResolvers<void>()
     realm['release'] = () => {
@@ -250,14 +254,16 @@ describe('a running realm drain schedules no second drain', () => {
     assert.equal(await late, 9)
   })
 
-  // Hang guard only: a suppressed drain leaves `again` pending forever.
+  // The callback arms the next phase first, as the host does: on an ended clock the drain gets 1ms, and one that takes
+  // longer is terminated with its job dropped. A suppressed drain leaves `again` pending until that phase expires.
   it(
     'an expiry callback of a terminated drain can enter the realm again at once',
     { timeout: 10_000 },
     async t => {
       const again = Promise.withResolvers<unknown>()
-      const r = releasingRealm(t, 50, () => {
-        again.resolve(callInRealm(r.realm, answer, []))
+      const r = releasingRealm(t, 50, clock => {
+        clock.arm(5_000, () => again.reject(new Error("the next phase's drain never ran")))
+        callInRealm(r.realm, answer, []).then(again.resolve, again.reject)
       })
       const answer = r.evaluate('() => 5') as () => unknown
       void callInRealm(r.realm, r.evaluate('() => { for (;;) {} }') as () => unknown, [])
