@@ -6,8 +6,7 @@
  *    closed terminal, proven by wire provenance alone.
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
- * opaque id, is not told from content; so is an object its owner's one read before a `DELETE` already used up. A chain
- * with other reads and a `404` control are not claimed here.
+ * opaque id, is not told from content. A chain with other reads and a `404` control are not claimed here.
  */
 import {
   decodeRequestArgsMeta,
@@ -628,8 +627,10 @@ export const plantedContentOf = (setup: Entry): readonly string[] => [
  *    terminal sent, or the record moved since the same read before the terminal, to a state its create did not answer.
  *    An answer that does not show the object is unobserved state, never a change;
  *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
- *    the same wire request answered not-found after it. No sign of a lost session may explain that answer: no refusal of
- *    the owner, and no earlier not-found to a credential-free caller of the same target.
+ *    the same wire request answered not-found after it. One served read may itself use the object up (a credential shown
+ *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state.
+ *    No sign of a lost session may explain the not-found: no refusal of the owner, and no earlier not-found to a
+ *    credential-free caller of the same target.
  */
 export function evaluateCompositeAuthzTerminal<E extends Entry>(
   chain: OwnerPlantedChain<E>,
@@ -699,12 +700,21 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
         )
       : undefined
   const readback = shown ?? gone
-  const baseline =
-    readback &&
-    sealed.rows.find(({ e }) => {
-      return before(setup, e) && before(e, term) && isOwnerRead(e) && sameWireRequest(e, readback)
-    })?.e
-  const listed = [setup, term, control, readback, baseline]
+  const baselines = sealed.rows.flatMap(({ e }) => {
+    const isBetween = readback !== undefined && before(setup, e) && before(e, term)
+    return isBetween && isOwnerRead(e) && sameWireRequest(e, readback) ? [e] : []
+  })
+  const [baseline] = baselines
+  // Reading the object neither removes nor changes it: the owner's reads, in turn, all serve it in one state.
+  const last = baselines.at(-1)
+  const isReread =
+    isDelete &&
+    baseline !== undefined &&
+    last !== undefined &&
+    before(baseline, last) &&
+    baselines.every(showsObject) &&
+    new Set(baselines.map(e => readbackStateFingerprint(e.step))).size === 1
+  const listed = [setup, term, control, readback, ...(isReread ? baselines : [baseline])]
   const strays = sealed.rows.map(r => r.e).filter(e => !listed.includes(e))
   const isStray = (e: E): boolean =>
     h.isCredentialless(e)
@@ -756,8 +766,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       h.isCredentialless(e)
         ? entryRawPath(e) === target && before(e, term) && answersGone(e)
         : h.sameAccount(e, setup)
-    const served = baseline !== undefined && showsObject(baseline)
-    return served && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
+    return isReread && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
   }
   if (readback === undefined) return { kind: 'not_claimed' }
   const wrote = (askedBy(term)?.args ?? []).filter(v => contentOf([v]).size > 0)
