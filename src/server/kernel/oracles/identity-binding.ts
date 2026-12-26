@@ -37,6 +37,7 @@ import {
 } from '../support/identity-binding-idp-issuance.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
+import { principalCredParity } from '../support/request-credentials.ts'
 import { requestHeaderIdentity } from '../support/resource-identity.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -795,8 +796,9 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   const plane = credentialPlaneOf(r),
     relation = credentialRelation(f, r),
     // One kept cookie beside a re-minted one proves no rotation: the persona vault attests custody, never which cookie is
-    // the session (a session rotated into the jar rides unattested beside a vault CSRF cookie).
-    rotated = relation === 'distinct'
+    // the session (a session rotated into the jar rides unattested beside a vault CSRF cookie). Raw header planes differ
+    // on any cookie, so they too are held to value-disjoint parity (a kept `sid` or bearer beside a rolled CSRF cookie).
+    rotated = relation === 'distinct' && principalCredParity(f, r) === 'distinct'
   const own = graph.exchanges.filter(x => x.canonicalActor === attacker)
   if (!holdsStrongCredential(plane, own, rotated))
     return reject('credential_weak', 'R lacks strong C', ctx)

@@ -197,7 +197,7 @@ test('clean-twin Family BQ: a cookie kept through the confirming rotation reject
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     v => mutatorCategoryOf(v.name) === 'r305_bq_kept_jar_session',
   )
-  assert.equal(points.length, 2)
+  assert.equal(points.length, 3)
   assert.equal(evaluate(base).confirmed, true)
   for (const p of points) {
     const r = p.mutate({ kind: 'oracle_input', oracle: 'identity_binding', input: base })
@@ -206,4 +206,26 @@ test('clean-twin Family BQ: a cookie kept through the confirming rotation reject
     assert.equal(v.confirmed, false, p.variant)
     assert.equal(v.rejectedBy, 'binding_credential_mismatch', p.variant)
   }
+})
+
+test('parity corpus: a header-plane or path-scoped kept session beside a rolled CSRF cookie rejects', () => {
+  const cases = casesOf('r305-identity-binding-header-plane-kept-session-fp')
+  assert.equal(cases.length, 3)
+  for (const c of cases) {
+    const v = evaluate(c)
+    assert.equal(v.confirmed, false, c.id)
+    assert.equal(v.rejectedBy, c.expected.rejectedBy, `${c.id}: ${v.reason}`)
+  }
+})
+
+test('TP (header plane): a session F re-mints confirms when R keeps none of F credentials', () => {
+  const [oldSid, newSid] = ['rolled-one-11aa22bb33cc', 'rolled-two-44dd55ee66ff']
+  const exchanges = base.exchanges.map(({ wireAuthCustody: _sealed, ...e }): Ex => {
+    if (e.exchangeId === 'mint') return { ...e, requestHeaders: { cookie: 'sid=other-3f9a7c2e1b5d' } }
+    const sid = e.exchangeId === 'read' ? newSid : oldSid
+    const minted = e.exchangeId === 'bind' ? { 'set-cookie': `sid=${newSid}; Path=/` } : {}
+    return { ...e, requestHeaders: { cookie: `sid=${sid}` }, responseHeaders: minted }
+  })
+  const v = evaluate({ ...base, exchanges })
+  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
 })
