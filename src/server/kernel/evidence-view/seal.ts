@@ -790,9 +790,7 @@ const isHeaderLines = (h: SealInputRequest['headers'] | undefined): h is WireHea
  * Header lines of a recorded header record: one line per string value, a multi-value entry expanded in recorded order.
  * A non-string value makes the whole plane unrecorded (`null`), never a silently dropped line.
  */
-function headerLines(
-  headers: SealInputRequest['headers'] | undefined,
-): WireHeaderLines | null {
+function headerLines(headers: SealInputRequest['headers'] | undefined): WireHeaderLines | null {
   if (isHeaderLines(headers)) return headers
   if (headers === null || headers === undefined || typeof headers !== 'object') return null
   const lines: (readonly [string, string])[] = []
