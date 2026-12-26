@@ -120,7 +120,9 @@ describe('spawn_worker lead focus', () => {
     assert.deepEqual(properties.lead, {
       type: 'integer',
       minimum: 1,
-      description: 'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N',
+      description:
+        'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the finder should explore around ' +
+        '(its prover is started by the host)',
     })
   })
 })

@@ -74,12 +74,12 @@ export interface Family {
   /** The prover's `kovo-run` script on that lead. */
   readonly prove: string
   /**
-   * The turns of the `nth` (0-based) prover; past its last turn the model answers nothing (absent: every prover runs
+   * The turns of the prover the host starts on the lead; past the last one the model answers nothing (absent: it runs
    * `prove` once, then reports).
    */
-  readonly proverTurns?: (nth: number) => readonly PlannedSynthReply[]
-  /** Provers the Root may spawn on the lead, each once the previous one gave it back unconfirmed (absent: 1). */
-  readonly provers?: number
+  readonly proverTurns?: () => readonly PlannedSynthReply[]
+  /** The Root claims the lead and runs `prove` itself once its one prover gave it back unconfirmed (absent: never). */
+  readonly rootSettles?: true
   /** What the reviewer argues against the guard line. */
   readonly violation: string
   /** A live read the offline reviewer tries before it opens the source (`null`: none). */
@@ -238,9 +238,9 @@ async function writeOperatorFiles(lab: Lab, family: Family, out: string, modelUr
 
 // ---- the scripted model ---------------------------------------------------------------------------------------------
 
-/** Every `unassigned_leads` value the Root's `[host progress]` lines stated, in order (`none`: back to zero). */
-export const unassignedLeadsOf = (progress: readonly string[]): readonly string[] =>
-  progress.flatMap(line => [...line.matchAll(/\bunassigned_leads=(\w+)/g)].map(m => m[1]!))
+/** Every `open_leads` value the Root's `[host progress]` lines stated, in order (`none`: back to zero). */
+export const openLeadsOf = (progress: readonly string[]): readonly string[] =>
+  progress.flatMap(line => [...line.matchAll(/\bopen_leads=(\w+)/g)].map(m => m[1]!))
 
 const WAIT = toolReply('wait', 'wait_for_workers', { waitSec: 5 })
 
@@ -248,9 +248,9 @@ const finish = (summary: string): PlannedSynthReply =>
   toolReply('finish', 'finish_scan', { disposition: 'verified', summary })
 
 /**
- * The Root: finder, then a prover on the finder's posted lead (another one while the host lists that lead as given back
- * and `Family.provers` allows it), then the end of the scan. A step the host refused ends the
- * scan at once: the assertions then fail on the missing step instead of on the deadline.
+ * The Root: a finder, then a wait for the prover the host starts on the finder's lead, then the end of the scan. With
+ * `Family.rootSettles` it first settles a lead the host lists as given back itself. A step the host refused, or a lead no
+ * prover ever took, ends the scan at once: the assertions then fail on the missing step instead of on the deadline.
  */
 function root(
   view: SynthRequestView,
@@ -258,31 +258,27 @@ function root(
   progress: readonly string[],
 ): PlannedSynthReply {
   const seen = view.results.map(r => r.output).join('\n')
-  const spawned = (mode: string): boolean => seen.includes(`mode=${mode} `)
   /** The settled reports of `mode` (a running worker's row carries no summary). */
   const reports = (mode: string): number =>
     [...seen.matchAll(new RegExp(`"mode": "${mode}"[^}]*"summary"`, 'g'))].length
-  const provers = seen.split('mode=prover ').length - 1
   if (seen.includes('spawn_worker refused')) return finish('a worker was refused')
-  if (!spawned('finder'))
+  if (!seen.includes('mode=finder '))
     return toolReply('spawn-finder', 'spawn_worker', {
       area: 'server.js',
       brief: 'Sweep the handlers of server.js and post each suspected flaw as a routed lead.',
-      mode: 'finder',
     })
-  if (reports('finder') === 0 || reports('prover') < provers) return WAIT
-  // Another prover follows only a lead the host itself lists as given back.
-  const givenBack = Number(unassignedLeadsOf(progress).at(-1)) > 0
-  if (provers === 0 || (provers < (family.provers ?? 1) && givenBack)) {
-    const lead = /"openLeads": \[\s*\{[^}]*"seq": (\d+)/.exec(seen)?.[1]
-    if (lead === undefined) return finish('no lead reached the Root')
-    const brief = `Settle the posted lead on ${family.route}.`
-    return toolReply('spawn-prover', 'spawn_worker', {
-      area: 'server.js',
-      brief,
-      lead: Number(lead),
-    })
+  if (reports('finder') === 0 || reports('prover') === 0) {
+    const idle = /"active_finders": 0,\s*"active_provers": 0/.test(lastResult(view))
+    return reports('finder') > 0 && idle ? finish('no prover took the lead') : WAIT
   }
+  const givenBack = Number(openLeadsOf(progress).at(-1)) > 0
+  if (family.rootSettles && givenBack)
+    return bashReply(
+      'claim',
+      `kovo-board claim ${/"openLeads": \[\s*\{[^}]*"seq": (\d+)/.exec(seen)?.[1]}`,
+    )
+  if (family.rootSettles && /\bclaimed #\d+ target_mode=/.test(lastResult(view)))
+    return bashReply('prove', 'kovo-run', family.prove)
   return finish('lead settled')
 }
 
@@ -367,11 +363,10 @@ function castOf(family: Family) {
       return root(view, family, outputs.progress)
     }
     if (!workers.includes(view.sessionKey)) workers.push(view.sessionKey)
-    const nth = workers.indexOf(view.sessionKey) - 1
-    const role = nth < 0 ? 'finder' : 'prover'
+    const role = workers.indexOf(view.sessionKey) === 0 ? 'finder' : 'prover'
     outputs[role] = seen
     const prover = family.proverTurns ?? (() => [bashReply('prove', 'kovo-run', family.prove)])
-    const turns = nth < 0 ? finder(family) : prover(nth)
+    const turns = role === 'finder' ? finder(family) : prover()
     // A `proverTurns` script that ran out says nothing: the host sees an empty model reply.
     const done = role === 'prover' && family.proverTurns ? '' : `${role} done`
     return turns[seen.length] ?? textReply('report', done)

@@ -198,18 +198,18 @@ describe('(d) Root footer delta', () => {
       { key: 'active_children', text: 'active_children=0' },
       ...(leads === 0
         ? []
-        : [{ key: 'unassigned_leads' as const, text: `unassigned_leads=${leads}` }]),
+        : [{ key: 'open_leads' as const, text: `open_leads=${leads}` }]),
       { key: 'live_routes', text: 'live_routes=4' },
     ]
     const first = renderRootFooterDelta(footer(3), FRESH_ROOT_FOOTER)
     assert.equal(
       first.text,
-      'left=$1.00 (50%) / 9s active_children=0 unassigned_leads=3 live_routes=4',
+      'left=$1.00 (50%) / 9s active_children=0 open_leads=3 live_routes=4',
     )
     const same = renderRootFooterDelta(footer(3), first.state)
-    assert.equal(same.text, 'left=$1.00 (50%) / 9s unassigned_leads=3', 'open leads stand')
+    assert.equal(same.text, 'left=$1.00 (50%) / 9s open_leads=3', 'open leads stand')
     const cleared = renderRootFooterDelta(footer(0), same.state)
-    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s unassigned_leads=none')
+    assert.equal(cleared.text, 'left=$1.00 (50%) / 9s open_leads=none')
     assert.equal(renderRootFooterDelta(footer(0), cleared.state).text, 'left=$1.00 (50%) / 9s')
   })
 })
@@ -312,6 +312,7 @@ describe('(f) a child re-reads the board before it exits', () => {
       toolOutputMaxBytes: 64_000,
       scratchRoot: tempDir(),
       counter: () => {},
+      wakeDispatch: () => undefined,
       failRun: err => assert.fail(String(err)),
     })
     const [workerId, area] = ['w1', 'src/api']

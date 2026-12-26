@@ -139,25 +139,19 @@ function orchestrator() {
 }
 
 describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
-  it('the schema offers no lens; the optional mode is the C3-M5 finder / prover framing', () => {
+  it('the schema offers no lens and no mode: every spawned worker is a finder', () => {
     const params = SPAWN_WORKER_PI_TOOL.parameters as {
       properties: Record<string, unknown>
       required: string[]
     }
-    assert.deepEqual(Object.keys(params.properties).sort(), [
-      'area',
-      'attempt',
-      'brief',
-      'lead',
-      'mode',
-    ])
+    assert.deepEqual(Object.keys(params.properties).sort(), ['area', 'attempt', 'brief', 'lead'])
     assert.deepEqual(params.required, ['area', 'brief'])
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
     for (const token of ['lens', 'audit', 'mode=', 'cross_tenant', 'browser_client'])
       assert.equal(text.includes(token), false, token)
     assert.match(
       SPAWN_WORKER_PI_TOOL.description,
-      /^Launch one parallel sub-worker on an independent area while you investigate another/,
+      /^Launch one parallel finder on an independent area while you investigate another/,
     )
   })
 

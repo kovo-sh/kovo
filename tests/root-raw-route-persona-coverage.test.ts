@@ -210,7 +210,8 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
       {
         activeChildren: 0,
         maxChildren: 2,
-        unassignedLeads: 0,
+        queuedFinders: 0,
+        queuedProvers: 0,
         liveRoutes: 1,
         routeCoverageFile: '/kovo-shared/route-coverage.json',
         spendUsd: 0.5,

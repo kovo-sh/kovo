@@ -1,6 +1,6 @@
 /**
  * T23 (Rung 1, hermetic, `$0`, < 5s): open work stays in the Root's sight, and no review lane idles while a case can run.
- *   (a) non-zero `unassigned_leads` / `idle_worker_slots` ride every footer delta, a zero is stated once;
+ *   (a) non-zero `open_leads` / `idle_worker_slots` ride every footer delta, a zero is stated once;
  *   (b) open leads split by the oracle they name;
  *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
  *   (d) the review pass argues an independent source case while a dependent one waits for its sealed review.
@@ -47,8 +47,11 @@ const facts = (over: Partial<RootFooterFacts>): RootFooterFacts => ({
   secondsLeft: null,
   activeChildren: 0,
   activeModes: { finder: 0, prover: 0 },
-  unassignedLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+  queuedFinders: 0,
+  queuedProvers: 0,
+  openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
   maxChildren: 2,
+  idleSlots: 2,
   uncollectedReports: 0,
   provesRun: { authz: 0, nonAuthz: 0 },
   confirmed: { authz: 0, nonAuthz: 0 },
@@ -74,13 +77,13 @@ test('(a) open work rides every delta while non-zero; a zero is stated once', ()
     return next.text
   }
   const left = 'left=$10.00 (100%) / none'
-  const open = { unassignedLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
-  const lead = 'unassigned_leads=6 (authz=1 non_authz=2 untagged=3)'
+  const open = { openLeads: { authz: 1, nonAuthz: 2, untagged: 3 } }
+  const lead = 'open_leads=6 (authz=1 non_authz=2 untagged=3)'
   assert.ok(delta(open).includes(` ${lead} idle_worker_slots=2 `))
   for (let turn = 0; turn < 3; turn += 1)
     assert.equal(delta(open), `${left} ${lead} idle_worker_slots=2`)
-  const busy = { activeChildren: 2 }
-  assert.equal(delta(busy), `${left} active_children=2 idle_worker_slots=0 unassigned_leads=none`)
+  const busy = { activeChildren: 2, idleSlots: 0 }
+  assert.equal(delta(busy), `${left} active_children=2 idle_worker_slots=0 open_leads=none`)
   assert.equal(delta(busy), left, 'zeros do not repeat')
 })
 

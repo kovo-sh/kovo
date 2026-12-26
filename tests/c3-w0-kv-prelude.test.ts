@@ -88,6 +88,7 @@ function poolHarness(scratchRoot: string) {
     toolOutputMaxBytes: 64_000,
     scratchRoot,
     counter: name => count(`coding_swarm.${name}`),
+    wakeDispatch: () => undefined,
     failRun: err => {
       throw err
     },

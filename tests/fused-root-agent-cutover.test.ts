@@ -244,7 +244,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok((counters.get('coding_swarm.root.host_facts_injected') ?? 0) > 0)
     assert.ok(
       appended(rootTurns, 1).includes(
-        'active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
+        'active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ' +
           'route_ledger=0d/1s unsent_operations=0 live_routes=1 ' +
           'verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0 route_coverage=',
@@ -435,7 +435,7 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
     const { root, counters, finish } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'left=$1.50 (75%) / 500s active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
+      'left=$1.50 (75%) / 500s active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=2 (authz=2 non_authz=0) ' +
         'confirmed=0 (authz=0 non_authz=0) anchored_dirs=0/0 ' +
         'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) ' +
         'declared_spec_ops=0',

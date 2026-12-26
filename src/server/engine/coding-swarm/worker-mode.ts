@@ -29,8 +29,7 @@ export function renderWorkerModeLine(mode: WorkerMode): string {
         '--oracle <id> <text>`. --route names the request that carries the input or causes the change; for a ' +
         'stored defect, name the write. Route not known yet: post with --at alone. The text says briefly what looks wrong and why. ' +
         'Black-box run: explore the live surface and anchor with --route alone. Leads are your whole deliverable: ' +
-        'you owe no proof, the host starts one prover on each. So read `kovo-board leads --open` before you post: skip a ' +
-        'flaw already listed, and post a different parameter or sink on the same route as its own lead. Keep reading until your area is covered, then close ' +
+        'you owe no proof, the host starts one prover on each. Keep reading until your area is covered, then close ' +
         'with what you read and what is still unread.'
       )
     case 'prover':

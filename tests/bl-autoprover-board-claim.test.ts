@@ -35,11 +35,7 @@ function harness() {
     board.postLead('w1', 'src', text, { origin: null, route, oracle: ORACLE }).event.seq
   /** What the host dispatcher does: claim a queued lead for the Prover it is about to launch. */
   const spawn = (workerId: string, seq: number) => {
-    const row = leads.rows().find(r => r.lead.seq === seq)
-    assert.ok(row)
-    const claim = leads.claimForSpawn(workerId, { mode: 'prover', lead: row.lead }, host)
-    assert.ok(claim)
-    return claim.kind
+    return leads.claimForSpawn(workerId, seq, host).kind
   }
   const run = (workerId: string, ...argv: string[]) =>
     runKovoBoardCommand(board, workerId, argv, undefined, sources, host)

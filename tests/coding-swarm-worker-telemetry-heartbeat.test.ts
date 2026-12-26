@@ -142,6 +142,7 @@ test(
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: () => {},
+      wakeDispatch: () => undefined,
       failRun: err => {
         throw err
       },
@@ -314,6 +315,7 @@ test(
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: () => {},
+      wakeDispatch: () => undefined,
       failRun: err => assert.fail(String(err)),
     })
     type Facts = { workerId: string; wireHops: number; proves: number; confirmed: number }

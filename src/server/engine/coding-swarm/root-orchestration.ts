@@ -363,7 +363,7 @@ export class RootOrchestrator {
       spendUsd: o.host.spendUsd(),
       budgetUsd: o.cfg.budgetUsd,
       elapsedSec,
-      windowSec: this.windowSec(),
+      windowSec: coordinatorWindowSec(elapsedSec, o.cfg.deadlineMs ?? null, o.now()),
     })
     return { kind: 'continue', notice }
   }
@@ -380,7 +380,6 @@ export class RootOrchestrator {
       finderLoad: this.queue.finderLoad(),
       queuedFinders: this.queue.queuedFinders,
       secondsLeft: this.secondsLeft(),
-      windowSec: this.windowSec(),
       routeCoverageFile: this.routeCoverageFile,
     }
   }
@@ -636,12 +635,6 @@ export class RootOrchestrator {
     return deadlineMs === undefined
       ? null
       : Math.max(0, Math.round((deadlineMs - this.o.now()) / 1000))
-  }
-
-  /** The run window in seconds, elapsed time included (`null`: no deadline). */
-  private windowSec(): number | null {
-    const { cfg, host, now } = this.o
-    return coordinatorWindowSec(host.elapsedSec(), cfg.deadlineMs ?? null, now())
   }
 
   /** The budget is spent or the deadline passed: queued work never starts, and `finish_scan` accepts at once. */

@@ -101,8 +101,8 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'independent source area, route family or role to a parallel sub-worker while you investigate another, ' +
       'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
-    `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
-      'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
+    `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus your finders: ` +
+      'a prover in a slot delays a finder, never refuses it; the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
       'the remaining budget and window; spawn_worker is refused with raw host facts when finders hold every slot).',
     'Worker startup overlap: when you delegate, spawn your initial workers on Turn 0, ahead of or in the same turn ' +
       'as your first kovo-run. Workers then start while any kovo.fork() universe the host prewarms is still ' +

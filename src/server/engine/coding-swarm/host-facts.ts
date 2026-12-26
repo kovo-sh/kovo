@@ -6,8 +6,7 @@
 
 /** The Root's `[host progress]` footer segments (`root-finish-telemetry.ts`, `renderRootFooter`): a closed union. */
 export type RootFooterKey =
-  | 'spend'
-  | 'elapsed'
+  | 'left'
   | 'active_children'
   | 'active_finders'
   | 'active_provers'
@@ -43,8 +42,7 @@ export type RootFooterKey =
 
 /** One-line meaning of every Root footer segment (the static legend; 1:1 with {@link RootFooterKey}, render order). */
 const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
-  spend: '$ spent / budget',
-  elapsed: 'seconds elapsed / run window',
+  left: '$<usd> (<pct>%) / <sec>s budget and seconds left',
   active_children: 'running sub-workers',
   active_finders: 'running finders',
   active_provers: 'running provers',
@@ -97,7 +95,7 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only spend, elapsed, non-zero ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, non-zero ' +
     'open_leads, unproved_* and idle_worker_slots, and changed facts ' +
     '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`

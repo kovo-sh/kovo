@@ -91,8 +91,6 @@ export interface RootSurface {
   readonly queuedFinders: number
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly secondsLeft: number | null
-  /** The whole run window in seconds, elapsed time included (`null`: no deadline). */
-  readonly windowSec: number | null
   /** Path of the latest `route-coverage.json` spill (`null`: none written yet). */
   readonly routeCoverageFile: string | null
 }
@@ -106,8 +104,7 @@ export function rootFooterFactsOf(
   return {
     budgetUsd: s.budgetUsd,
     spendUsd: host.spendUsd(),
-    elapsedSec: host.elapsedSec(),
-    windowSec: s.windowSec,
+    secondsLeft: s.secondsLeft,
     activeChildren: host.activeChildren(),
     activeModes: host.activeModes(),
     queuedFinders: s.queuedFinders,

@@ -141,6 +141,7 @@ function poolOf(o: {
     toolOutputMaxBytes: 64_000,
     scratchRoot: tempDir(),
     counter: (n, d = 1) => rt.telemetry.recordCounter(`coding_swarm.${n}`, d),
+    wakeDispatch: () => undefined,
     failRun: err => {
       if (o.onRunFailed === undefined) assert.fail(String(err))
       o.onRunFailed(err)

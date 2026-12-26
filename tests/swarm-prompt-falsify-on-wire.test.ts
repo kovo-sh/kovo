@@ -80,16 +80,18 @@ test('a plain spawn opens on the Explorer brief: leads are the deliverable, no p
   assert.doesNotMatch(EXPLORER, /kovo-run|kovo\.prove|differential|acquit/)
 })
 
-test('a lead spawn opens on the Verifier brief: source triage, then a live proof for survivors', () => {
+test('a prover opens on the Verifier brief: source triage, then a live proof', () => {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
-  const { seq: lead } = board.postLead('w9', 'src/items', 'owner check skipped').event
-  assert.ok(spawnedBrief({ lead }, board).startsWith(`${VERIFIER}\n[lead] #${lead} lead`))
+  board.postLead('w9', 'src/items', 'owner check skipped')
+  const { lead } = board.leads.proverQueue()[0]!
+  const focus = { mode: 'prover', attempt: null, lead, packet: null } as const
+  assert.ok(focusedWorkerBrief(focus, null, 'B').startsWith(`${VERIFIER}\n[lead] #${lead.seq} lead`))
   const [stepA, stepB] = [VERIFIER.indexOf('Step A,'), VERIFIER.indexOf('Step B,')]
   assert.ok(stepA > 0 && stepB > stepA, 'Step A precedes Step B')
   const triage = VERIFIER.slice(stepA, stepB)
   assert.match(triage, /before any live request, read the full call path/)
   assert.match(triage, /make the strongest case that it is safe/)
-  assert.match(triage, /covers this route and oracle only moves the lead to the back of your queue/)
+  assert.match(triage, /covers this route and oracle settles nothing yet/)
   assert.match(VERIFIER.slice(stepB), /real HTTP verb, run it with `kovo-run`.*`kovo\.prove\(/)
 })
 
@@ -158,7 +160,7 @@ test('role doctrine carries no framework or bug-pattern hint', () => {
   }
 })
 
-test('every static head keeps kernel-only scoring; the Root may hand one prover several leads', () => {
+test('every static head keeps kernel-only scoring; the host starts one prover per lead', () => {
   for (const kind of ['root', 'child_verify'] as const) {
     const head = staticHead(prompt(kind))
     assert.ok(
@@ -168,6 +170,7 @@ test('every static head keeps kernel-only scoring; the Root may hand one prover 
     // The deadline framing is the Root's: it alone stops workers and ends the scan.
     assert.equal(head.includes('The host enforces the hard wall deadline'), kind === 'root', kind)
   }
-  assert.match(staticHead(prompt('root')), /one prover can settle several/)
-  assert.match(rootBrief, /a prover gets one or more leads or hypotheses/)
+  for (const kind of ['root', 'child_verify'] as const)
+    assert.match(staticHead(prompt(kind)), /the host starts one prover on every open kovo-board lead/)
+  assert.match(rootBrief, /the host starts one prover on each open lead/)
 })

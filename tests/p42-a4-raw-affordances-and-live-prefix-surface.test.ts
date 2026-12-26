@@ -75,7 +75,7 @@ test('one engine run delivers the live route count and the file holding the path
   assert.ok(waited, 'wait_for_workers answered')
   assert.match(
     waited,
-    /"unassignedLeads": 0,\s*"liveRoutes": 4,\s*"routeCoverageFile": "[^"]*route-coverage\.json"/,
+    /"queuedFinders": 0,\s*"queuedProvers": 0,\s*"liveRoutes": 4,\s*"routeCoverageFile": "[^"]*route-coverage\.json"/,
   )
   const coverage = texts.find(c => c.includes('"operations": ['))
   assert.ok(coverage, 'the file the summary names reads back')

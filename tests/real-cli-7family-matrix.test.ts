@@ -48,7 +48,7 @@ function assertScan(s: Scan, tiers: Tiers): void {
   assert.equal(s.exitCode, tiers.tier1 > 0 ? 2 : 0, s.report)
 
   assert.match(s.outputs.finder.join('\n'), /posted lead #\d+ for area server\.js/, s.report)
-  assert.match(s.outputs.root.join('\n'), /spawned w2 area='server\.js' lead=#\d+; mode=prover/)
+  assert.match(s.outputs.root.join('\n'), /"workerId": "w2",\s*"area": "[^"]+",\s*"mode": "prover"/)
   assert.equal(s.outputs.prover.length, 1, s.report)
 
   assert.deepEqual(

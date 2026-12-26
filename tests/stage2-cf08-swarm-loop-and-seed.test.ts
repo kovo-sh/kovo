@@ -221,6 +221,7 @@ describe('(f) a board post that used up the Root wait never strands finish_scan'
         }
         return turn === 0 ? reply('', 'bash', lead) : reply('items covered')
       }
+      if (id === 'w2') return reply('lead left open') // the prover the host starts on that lead
       if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
       if (turn === 1) return reply('', 'wait_for_workers')
       const tool = req.messages.findLast(m => m.role === 'tool')?.content ?? ''
@@ -230,11 +231,12 @@ describe('(f) a board post that used up the Root wait never strands finish_scan'
     }, 1)
     assert.match(waited, /"board_post"/, 'the only wait woke on the lead')
     assert.match(waited, /"reports": \[\]/, 'before the child settled')
-    assert.equal(held.length, 1, 'one held finish_scan, never one per poll')
+    assert.equal(held.length, 2, 'one held finish_scan per worker, never one per poll')
     assert.match(held[0]!, /finish_scan not applied: .*wait_for_workers delivers them/)
     assert.match(held[0]!, /"worker_exit"[^]*items covered/)
+    assert.match(held[1]!, /"worker_exit"[^]*lead left open/)
     assert.equal(r.counters.get('coding_swarm.root.tool.wait_for_workers'), 1)
-    assert.equal(r.counters.get('coding_swarm.root.tool.finish_scan'), 2)
+    assert.equal(r.counters.get('coding_swarm.root.tool.finish_scan'), 3)
     assert.equal(r.counters.get('coding_swarm.root.finish.inconclusive'), 1)
     assertAppendOnly(r.requests)
   })

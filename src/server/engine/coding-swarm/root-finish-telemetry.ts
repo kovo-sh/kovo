@@ -171,9 +171,8 @@ export interface ForbiddenShare {
 export interface RootFooterFacts {
   readonly budgetUsd: number
   readonly spendUsd: number
-  readonly elapsedSec: number
-  /** The whole run window in seconds, elapsed time included (`null`: no deadline). */
-  readonly windowSec: number | null
+  /** Seconds to the run deadline (`null`: no deadline). */
+  readonly secondsLeft: number | null
   readonly activeChildren: number
   /** The running sub-workers by mode (`active_finders`, `active_provers`). */
   readonly activeModes: WorkerModeCounts
@@ -209,15 +208,12 @@ export interface RootFooterFacts {
   readonly routeCoverageFile: string | null
 }
 
-/** `spend=$<usd>/$<budget>` (`unbounded` budget) and `elapsed=<sec>s/<window>s` (`none`: no deadline). */
-function runwaySegments(f: RootFooterFacts): RootFooterSegment[] {
-  const bounded = f.budgetUsd > 0 && Number.isFinite(f.budgetUsd)
-  const budget = bounded ? `$${f.budgetUsd.toFixed(2)}` : 'unbounded'
-  const window = f.windowSec === null ? 'none' : `${f.windowSec}s`
-  return [
-    { key: 'spend', text: `spend=$${f.spendUsd.toFixed(2)}/${budget}` },
-    { key: 'elapsed', text: `elapsed=${Math.round(f.elapsedSec)}s/${window}` },
-  ]
+/** `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline). */
+function renderRunway(f: RootFooterFacts): string {
+  const time = f.secondsLeft === null ? 'none' : `${f.secondsLeft}s`
+  if (!(f.budgetUsd > 0) || !Number.isFinite(f.budgetUsd)) return `left=unbounded / ${time}`
+  const left = Math.max(0, f.budgetUsd - f.spendUsd)
+  return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
 }
 
 /** `route_ledger=<discovered>d/<wire_sent>s`, never elided: `0d/0s` (nothing known yet) is not a covered surface. */
@@ -235,7 +231,7 @@ function renderVerbsSent(t: RouteLedgerTally): string {
   return `verbs_sent(${verbs.map(m => `${m}=${t.verbsSent[m] ?? 0}`).join(' ')})`
 }
 
-/** One rendered footer segment: its key and its exact text (`key=value` or `key(...)`). */
+/** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
 export interface RootFooterSegment {
   readonly key: RootFooterKey
   readonly text: string
@@ -288,7 +284,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
   const rejects = r.notApplicable + r.noRound + r.hostUnarmed + r.kernelOpen + r.transient
   return [
-    ...runwaySegments(f),
+    { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
     { key: 'active_finders', text: `active_finders=${f.activeModes.finder}` },
     { key: 'active_provers', text: `active_provers=${f.activeModes.prover}` },
@@ -367,7 +363,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * runway (`spend`, `elapsed`) rides EVERY delta, changed or not, and so does non-zero standing open
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so does non-zero standing open
  * work (`standsOpen`): a zero is stated once.
  */
 export function renderRootFooterDelta(
@@ -377,7 +373,7 @@ export function renderRootFooterDelta(
   const next = new Map<RootFooterKey, string>()
   const out: string[] = []
   for (const seg of segments) {
-    if (seg.key === 'spend' || seg.key === 'elapsed') {
+    if (seg.key === 'left') {
       out.push(seg.text)
       continue
     }

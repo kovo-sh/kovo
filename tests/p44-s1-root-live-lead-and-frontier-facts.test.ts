@@ -2,7 +2,7 @@
  * P44 S1 (Rung 1, hermetic, `$0`, < 5s): the Root's `[host progress]` line counts unassigned leads and live routes
  * whatever tool the turn called.
  *   (a) one real engine run whose Root never calls `wait_for_workers` and whose only worker slot is busy;
- *   (b) a spawn on a lead takes it out of `unassigned_leads` while its worker runs;
+ *   (b) a spawn on a lead takes it out of `open_leads` while its worker runs;
  *   (c) the Root prompt carries one dispatch sentence beside the untouched scoring objective.
  */
 import { operationKey } from './helpers/branded-seams.ts'
@@ -132,7 +132,7 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
 
   const progress = transcript.map(textOf).filter(c => c.startsWith('[host progress]'))
   // The footer right after the `kovo-run` bash turn, the worker still running.
-  const next = progress.find(c => c.includes(' unassigned_leads=1 '))
+  const next = progress.find(c => c.includes(' open_leads=1 '))
   assert.ok(next, progress.join('\n---\n'))
   assert.match(progress[0]!, / idle_worker_slots=0 /)
   assert.doesNotMatch(next, /idle_worker_slots/, 'an unchanged zero is not repeated')
@@ -204,7 +204,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
 }
 
 describe('(b) spawned lead seqs', () => {
-  test('a launched worker decrements unassigned_leads; a plain spawn or a failed launch does not', async () => {
+  test('a started prover decrements open_leads; a finder does not, and a failed launch gives its lead back', async () => {
     const uses: number[] = []
     const h = harness(seq => {
       uses.push(seq)
@@ -217,24 +217,20 @@ describe('(b) spawned lead seqs', () => {
     }
     h.board.postLead('w9', 'src/items', 'owner check skipped', anchor)
     h.board.postLead('w9', 'src/web', 'role read from the body')
-    assert.match(h.progress(), / unassigned_leads=2 /)
+    assert.match(h.progress(), / open_leads=2 /)
     assert.deepEqual(uses, [], 'a footer reads no source packet')
     await h.spawn({})
     h.failLaunch(true)
-    await assert.rejects(h.spawn({ lead: 1 }), /launch failed/)
-    assert.match(
-      h.progress(),
-      / unassigned_leads=2 \(authz=1 non_authz=0 untagged=1\)/,
-      'unchanged',
-    )
+    assert.throws(() => h.orchestrator.dispatchQueued(), /launch failed/)
+    assert.match(h.progress(), / open_leads=2 \(authz=1 non_authz=0 untagged=1\)/, 'given back')
     h.failLaunch(false)
     await h.spawn({ lead: 1 })
-    assert.match(h.progress(), / unassigned_leads=1 /)
-    await h.spawn({ lead: 1 })
-    assert.match(h.progress(), / unassigned_leads=1 /, 'a second worker on one lead counts once')
-    await h.spawn({ lead: 2 })
-    assert.match(h.progress(), / unassigned_leads=none/)
-    assert.doesNotMatch(h.progress(), /unassigned_leads/, 'a zero is stated once')
+    assert.match(h.progress(), / open_leads=2 /, 'a finder holds no lead')
+    h.orchestrator.dispatchQueued()
+    assert.match(h.progress(), / open_leads=1 /, 'lead 1 already had its one prover')
+    h.board.leads.claim(1, 'root', { readWire: cursor => ({ rows: [], cursor }) })
+    assert.match(h.progress(), / open_leads=none/)
+    assert.doesNotMatch(h.progress(), /open_leads/, 'a zero is stated once')
   })
 
   test('zero cages: open leads and idle slots never hold a finish or force a spawn', async () => {
@@ -252,7 +248,7 @@ describe('(b) spawned lead seqs', () => {
 test('(c) the Root head carries one dispatch sentence beside the untouched scoring objective', () => {
   const { head } = sessionPromptText('root')
   assert.equal(head.split(SCORING_OBJECTIVE_PIN).length, 2, 'objective once, verbatim')
-  assert.equal(head.split('When unassigned_leads > 0: with idle_worker_slots > 0').length, 2)
+  assert.equal(head.split('Board leads: the host starts one prover on every open').length, 2)
   const child = sessionPromptText('child_verify').head
-  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('unassigned_leads'))
+  assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads >'))
 })

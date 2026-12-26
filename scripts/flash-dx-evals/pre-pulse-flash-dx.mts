@@ -117,7 +117,7 @@ const FIXTURE_WORKER_SLOTS = 4
 
 /** Synthetic first `[host progress]` footer segments (the live footer's key vocabulary; values are fills). */
 const HOST_PROGRESS =
-  `[host progress] spend=$0.00/$4.00 elapsed=0s/1800s active_children=0 idle_worker_slots=${FIXTURE_WORKER_SLOTS} ` +
+  `[host progress] left=$4.00 (100%) / 1800s active_children=0 idle_worker_slots=${FIXTURE_WORKER_SLOTS} ` +
   `max_children=${FIXTURE_WORKER_SLOTS}`
 
 const TOOL_CALL_PROTOCOL =
