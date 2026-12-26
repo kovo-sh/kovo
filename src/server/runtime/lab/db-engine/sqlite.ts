@@ -1,5 +1,5 @@
 /** SQLite's driver (`driver.ts`), over the table-valued pragmas and the client ladder of `db-plant-sqlite-client.ts`. */
-import type { DbConnection, DbPlantExecutor, DbSchemaGraph } from '../db-plant.ts'
+import type { DbCellForm, DbConnection, DbPlantExecutor, DbSchemaGraph } from '../db-plant.ts'
 import {
   sqliteClientArgv,
   sqliteScriptFrame,
@@ -29,7 +29,7 @@ import {
   utf8Hex,
 } from './stream.ts'
 
-const operand = (sql: string): SqlOperand => ({ sql }) as SqlOperand
+const operand = (sql: string, form: DbCellForm): SqlOperand => ({ sql, form }) as SqlOperand
 
 const literal = (value: string): string => `CAST(X'${utf8Hex(value)}' AS TEXT)`
 
@@ -74,9 +74,9 @@ const sql: DbEngineSql = {
   readFrom: rel => qualifiedName(doubleQuoted, rel),
   insertInto: rel => qualifiedName(doubleQuoted, rel),
   // Every cell carries its own storage class, whatever form its column was declared to have.
-  column: name => operand(doubleQuoted(name)),
-  nullOperand: () => operand('NULL'),
-  max: op => operand(`MAX(${op.sql})`),
+  column: name => operand(doubleQuoted(name), 'by_storage_class'),
+  nullOperand: () => operand('NULL', 'by_storage_class'),
+  max: op => operand(`MAX(${op.sql})`, op.form),
   literal,
   // No uuid / json storage class: a `CAST(... AS UUID | JSON)` would apply NUMERIC affinity (`'550e...'` -> 550).
   typed: (_type, value) => literal(value),

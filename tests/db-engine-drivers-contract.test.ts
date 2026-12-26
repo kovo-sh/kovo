@@ -19,8 +19,13 @@ import {
   decodeStreamRows,
   type StreamQuery,
 } from '../src/server/runtime/lab/db-engine/stream.ts'
-import type { DbConnection, DbEngine } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  createDbPlant,
+  type DbConnection,
+  type DbEngine,
+} from '../src/server/runtime/lab/db-plant.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { catalogAnswer } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ENGINES: readonly DbEngine[] = ['postgres', 'mysql', 'mariadb', 'sqlite']
@@ -201,6 +206,67 @@ describe('operands and values', () => {
       assert.notEqual(of(x, d.digestCell(v)), of(y, d.digestCell(v)))
     }
     assert.equal(of('NULL', d.digestCell(v)), null)
+  })
+
+  /** The `form` the driver's own catalog statement answers for a column of each of `types`, run on a stand-in catalog. */
+  const mysqlForms = (types: readonly string[]) => {
+    using db = new DatabaseSync(':memory:')
+    db.function('DATABASE', () => 'app')
+    db.exec(`
+      ATTACH ':memory:' AS information_schema;
+      CREATE TABLE information_schema.TABLES (TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE);
+      CREATE TABLE information_schema.COLUMNS (TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, DATA_TYPE, COLUMN_TYPE,
+        CHARACTER_SET_NAME, CHARACTER_MAXIMUM_LENGTH, EXTRA, IS_NULLABLE, COLUMN_DEFAULT);
+      INSERT INTO information_schema.TABLES VALUES ('app', 't', 'BASE TABLE');
+    `)
+    const add = db.prepare(
+      "INSERT INTO information_schema.COLUMNS VALUES ('app', 't', ?, ?, ?, NULL, NULL, '', 'YES', NULL)",
+    )
+    for (const type of types) add.run(type, type, type)
+    const { reads } = mysql.catalog
+    assert.equal(reads.kind, 'any_release')
+    return readAll(db, reads.reads.columns)
+  }
+
+  test('a MySQL digest reads FLOAT, BIT and spatial cells losslessly, and only the digest widens a FLOAT', async t => {
+    const spatial = [
+      ...['geometry', 'point', 'linestring', 'polygon', 'multipoint', 'multilinestring'],
+      ...['multipolygon', 'geometrycollection', 'geomcollection'],
+    ]
+    const bytes = ['bit', 'blob', ...spatial]
+    const exact = ['double', 'decimal', 'int', 'varchar', 'datetime', 'json']
+    const columns = mysqlForms(['float', ...bytes, ...exact])
+    const names = columns.map(c => c.c!)
+    const hex = (c: string) => `CAST(LOWER(HEX(\`${c}\`)) AS CHAR)`
+    const text = (c: string) => `CAST(\`${c}\` AS CHAR)`
+    for (const engine of ['mysql', 'mariadb'] as const) {
+      const asked: string[] = []
+      const conn = { engine, container: 'db-1', user: 'u', database: 'app' } as const
+      const plant = createDbPlant(
+        { ...conn, auth: { kind: 'password_env', password: 'pw' } },
+        {
+          run(argv) {
+            const sql = argv.at(-1)!.replace(/^--execute=/, '')
+            const answer = catalogAnswer(engine, sql, { columns })
+            if (answer === null && sql !== '--version') asked.push(sql)
+            return Promise.resolve(answer ?? '')
+          },
+          readSession: HERMETIC_READS,
+        },
+      )
+      const scan = [{ table: 't', columns: names }]
+      await plant.scanDigestRows(scan, t.signal)
+      await plant.scanRows(scan, t.signal)
+      const [digest, readback, ...more] = asked
+      assert.deepEqual(more, [])
+      assert.ok(digest!.includes('CAST(`float` * 1e0 AS CHAR)'), digest)
+      assert.ok(!digest!.includes(text('float')), digest)
+      assert.ok(readback!.includes(text('float')), 'a readback keeps the text the app prints')
+      for (const sql of [digest!, readback!]) {
+        for (const c of bytes) assert.ok(sql.includes(hex(c)), `${engine} ${c}: ${sql}`)
+        for (const c of exact) assert.ok(sql.includes(text(c)), `${engine} ${c}: ${sql}`)
+      }
+    }
   })
 })
 
