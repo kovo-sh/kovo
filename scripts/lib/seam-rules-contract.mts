@@ -73,6 +73,12 @@ export const SEAM_SEVERITY_CONTRACT_TEXT = `SEVERITY CONTRACT:
   tests are P1-P3 advisory. The reply schema has one advisory level: report the evidence-backed ones as "P1" and
   omit the rest; never emit "P2" or "P3".`
 
+/** R6 clause both surfaces state verbatim: a mocked shell never proves a command that runs inside a container. */
+const CONTAINER_SHELL_REAL_DOCKER_TEXT =
+  'Any PR that authors or modifies shell commands executed inside Docker containers (wipe scripts, mount resets, IPC ' +
+  'relays) must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the worker image, never trusting ' +
+  'mocked shell sessions alone; a missing one is P0.'
+
 /** Wrap width for rendered rule lines (R8: added lines stay <= 140 chars). */
 export const SEAM_RULE_WRAP_COLUMNS: number = 116
 
@@ -169,13 +175,14 @@ export const SEAM_RULES_CONTRACT: readonly SeamRule[] = Object.freeze(
           'discriminated union + `assertNever`); never compare or pair exchanges or grants across forks without ' +
           'checking `stateUniverse`. Every new or modified ' +
           '`scripts/**` CLI/harness needs >= 1 real-process test spawning the actual script end to end against a ' +
-          'fast (< 5s) loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests.',
+          'fast (< 5s) loopback boundary (127.0.0.1 server or PATH shim), never only stubbed or `--dry-run` tests. ' +
+          CONTAINER_SHELL_REAL_DOCKER_TEXT,
         reviewer:
           'catch {} error erasure or silent {} tool-arg fallback. Also newly added: (a) a silent `string | null` ' +
           'default-scope fallback, where an unknown or null oracle, class, or scope defaults to an access-control or ' +
           'permissive scope instead of a closed discriminated union with `assertNever`; (b) a `StateUniverse`-blind ' +
           'cross-fork comparison that compares or pairs exchanges or grants across forks without checking ' +
-          '`stateUniverse`.',
+          `\`stateUniverse\`. ${CONTAINER_SHELL_REAL_DOCKER_TEXT}`,
         allowlist:
           'explicit non-fatal telemetry in telemetry.ts; best-effort cleanup catches with a comment; a `null` arm ' +
           'that rejects, abstains, or stays an explicit unknown; pairs proven to share one `stateUniverse`.',
