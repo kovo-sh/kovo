@@ -36,7 +36,7 @@ import type {
 } from './seam-surface-adapter.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import type { UnprovedTally } from './unproved-operations.ts'
+import type { UnprovedOperationRow, UnprovedTally } from './unproved-operations.ts'
 import type { WorkerModeCounts } from './worker-mode.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
@@ -249,14 +249,41 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** The `unproved_*` segments, each elided (lossless) at zero. */
+/** ` (<origin>: <row>, <row>; <origin>: ...)`: every row in full, each origin named once, first-seen order. */
+function rowsByOrigin<R extends UnprovedOperationRow>(
+  rows: readonly R[],
+  render: (row: R) => string,
+): string {
+  const byOrigin = new Map<string, string[]>()
+  for (const row of rows) {
+    const shown = byOrigin.get(row.origin)
+    if (shown === undefined) byOrigin.set(row.origin, [render(row)])
+    else shown.push(render(row))
+  }
+  return ` (${[...byOrigin].map(([origin, shown]) => `${origin}: ${shown.join(', ')}`).join('; ')})`
+}
+
+/** The `unproved_*` segments, each its count and the rows it counts, elided (lossless) at zero. */
 function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
   const [reads, writes] = [u.crossPersonaReads, u.crossPersonaWrites]
-  const crossPersona = `unproved_cross_persona_2xx=${reads + writes} (reads=${reads} writes=${writes})`
+  const { sourceRoutes, crossPersona2xx, deleteBesideCollection403 } = u.rows
+  const named = (key: RootFooterKey, n: number, detail: () => string): RootFooterSegment[] =>
+    n === 0 ? [] : [{ key, text: `${key}=${n}${detail()}` }]
   return [
-    ...counted('unproved_source_routes', u.sourceRoutes),
-    ...spaced('unproved_cross_persona_2xx', reads + writes === 0 ? '' : crossPersona),
-    ...counted('unproved_delete_beside_collection_403', u.deleteBesideCollection403),
+    ...named('unproved_source_routes', u.sourceRoutes, () => rowsByOrigin(sourceRoutes, r => r.op)),
+    ...named(
+      'unproved_cross_persona_2xx',
+      reads + writes,
+      () =>
+        ` (reads=${reads} writes=${writes})` +
+        rowsByOrigin(crossPersona2xx, r => `${r.op} ${r.access} [${r.personas.join(',')}]`),
+    ),
+    ...named('unproved_delete_beside_collection_403', u.deleteBesideCollection403, () =>
+      rowsByOrigin(
+        deleteBesideCollection403,
+        r => `${r.op} [${r.collection} 403: ${r.refusedPersonas.join(',')}]`,
+      ),
+    ),
   ]
 }
 
