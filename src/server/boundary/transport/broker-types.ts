@@ -1,9 +1,9 @@
 /**
- * Shared request-broker types, constants, error classes, and pure helpers (route scope, exchange secret
- * matching, wire credential provenance).
+ * Shared request-broker request, exchange and header types plus constants. Re-exports the secret matching
+ * (`broker-secret-matches.ts`), error classes (`broker-errors.ts`), route scopes (`broker-route-scope.ts`) and health
+ * records (`broker-health-types.ts`) split out of this file; none of those modules imports it.
  * Split out of `broker.ts` (behavior-preserving); `broker.ts` re-exports every public symbol here.
  */
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HttpMethod, PreparedObservation } from '../../../domain.ts'
 import type { CsrfBind } from '../../../replay-spec.ts'
@@ -27,18 +27,9 @@ import type {
   WireCredentialSource,
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
-import {
-  isSafeMetadataPath,
-  type NamedSecret,
-  scanSecretHeaders,
-  scanSecrets,
-  type SecretMatch,
-  sha256Prefix,
-} from '../../redact.ts'
+import type { NamedSecret, SecretMatch } from '../../redact.ts'
 import {
   BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
-  BROKER_SECRET_BODY_KV_SCAN_MAX_CHARS,
-  BROKER_SECRET_HEADER_VALUE_SCAN_MAX_CHARS,
   RUN_SAFETY_BUDGET_DEFAULTS,
   RUN_SAFETY_BUDGET_HARD_CEILINGS,
 } from '../../run-safety-budgets.ts'
@@ -48,7 +39,6 @@ import {
   type TargetLoadStatusClass,
 } from '../../target-load-policy.ts'
 import type { ScopeHook } from '../../core/scope/policy.ts'
-import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import type {
   AdmissionDecision,
   AdmissionReasonCode,
@@ -57,14 +47,11 @@ import type {
 import type { EgressDenyCode } from '../egress/gateway-types.ts'
 import type { SseCaptureSummary } from '../egress/gateway-sse.ts'
 import type { OriginBudgetEventKind } from './origin-budget-breaker.ts'
-import type { DeclaredQuotaPolicy } from './rate-limit-headers.ts'
-import type { BrokerRejection } from '../../core/fx/index.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -274,6 +261,31 @@ export {
   computeWireCredentialFingerprint,
   normalizeHeaders,
 } from './broker-wire-credential-provenance.ts'
+export { collectExchangeSecretMatches } from './broker-secret-matches.ts'
+export {
+  BrokerApprovalRequired,
+  BrokerCircuitOpen,
+  BrokerDenied,
+  brokerThrottleOf,
+  BrokerThrottled,
+  type CircuitOpenWire,
+  RedactionCapacityError,
+  toBrokerDenied,
+} from './broker-errors.ts'
+export {
+  routeCircuitKey,
+  type RouteScope,
+  routeScopeForHop,
+  routeScopeLabel,
+  routeScopeTemplate,
+  routeTemplateForPath,
+} from './broker-route-scope.ts'
+export type {
+  AggregateRateBucket,
+  OriginHealth,
+  RouteHealth,
+  RouteThrottleHealth,
+} from './broker-health-types.ts'
 
 /** The broker's serialized capture state. Only an incomplete capture can carry a lossy redaction marker. */
 export type BrokerBodyCaptureState =
@@ -427,103 +439,6 @@ export interface OriginQuiesceStamp {
   readonly lockWaitMs: number
 }
 
-const SAFE_SECRET_KEY_RE = /^[a-zA-Z0-9_.\-$]{1,64}$/ // @syntactic-regex: redaction `SAFE_SECRET_KEY_RE` — secret key grammar
-const SIGNING_KV_KEY_RE = // @syntactic-regex: redaction `SIGNING_KV_KEY_RE` — signing-secret key names
-  /(?:(?:webhook|hmac|sign(?:ing)?|mac)[_-]?(?:salt|secret|key)|private[_-]?key|delegation[_-]?key)/i
-const NON_SECRET_KEY_SUFFIX_RE = // @syntactic-regex: redaction `NON_SECRET_KEY_SUFFIX_RE` — non-secret key suffixes
-  /(?:public|url|uri|id|alg(?:orithm)?|len(?:gth)?|count|mode|type|header|name|format|status|enabled)$/i
-const SECRET_HEADER_NAME_RE = // @syntactic-regex: redaction `SECRET_HEADER_NAME_RE` — secret header names
-  /^(?:x-[a-z0-9-]*(?:delegation|signing|hmac|webhook|secret|api|service|internal)[a-z0-9-]*(?:key|secret|salt|token)|x-(?:api|delegation|signing)-key)$/i
-const TEXT_KV_SECRET_RE = // @syntactic-regex: redaction `TEXT_KV_SECRET_RE` — text key / value secret pairs
-  /(?:"([a-zA-Z0-9_.\-$]{1,64})"|'([a-zA-Z0-9_.\-$]{1,64})'|(?<![a-zA-Z0-9_.\-$])([a-zA-Z0-9_.\-$]{1,64}))\s*[:=]\s*(?:"([^"\\]{6,4096})"|'([^']{6,4096})'|([^\s&,;}"']{6,4096}))/g
-
-/** Signing / secret-header key names (beyond the host credential-key grammar) whose values are secrets. */
-function isSigningSecretKey(key: string): boolean {
-  return (
-    (SIGNING_KV_KEY_RE.test(key) || SECRET_HEADER_NAME_RE.test(key.toLowerCase())) &&
-    !NON_SECRET_KEY_SUFFIX_RE.test(key)
-  )
-}
-
-const isLiteralVal = (v: string): boolean =>
-  // @syntactic-regex: rfc RFC 8259 §3 literal names (plus `undefined`) — never a secret value
-  v === '[redacted]' || /^(?:true|false|null|undefined)$/i.test(v)
-
-function sanitizeSecretKey(rawKey: string, secrets: readonly NamedSecret[]): string | null {
-  const key = rawKey.trim()
-  return SAFE_SECRET_KEY_RE.test(key) && isSafeMetadataPath(key, secrets) ? key : null
-}
-
-/**
- * Scan pre-redaction body + headers for `SecretMatch` fingerprints while preserving sanitized
- * structural key/field/header names (`body.<key>`, `header.<name>`) and never storing raw secrets.
- */
-export function collectExchangeSecretMatches(
-  rawBody: string,
-  rawResponseHeaders: Record<string, string | string[] | undefined>,
-  secrets: readonly NamedSecret[] = [],
-): SecretMatch[] {
-  // The scanner's JSON walk attributes credential- and signing-key leaves to their exact sanitized paths.
-  const bodyMatches = scanSecrets(rawBody, { secrets, secretLeafKey: isSigningSecretKey })
-  const headerMatches = scanSecretHeaders(rawResponseHeaders, { secrets })
-  const needsAttr = new Set(
-    bodyMatches.filter(m => !m.fieldPath || m.fieldPath === 'body').map(m => m.sha256Prefix),
-  )
-  const seenBodyFp = new Set(bodyMatches.map(m => m.sha256Prefix))
-  const fpToPath = new Map<string, string>()
-  const extraBody: SecretMatch[] = []
-  const bounded = rawBody.slice(0, BROKER_SECRET_BODY_KV_SCAN_MAX_CHARS)
-  // Text key-value pass: attributes body-level matches the JSON walk could not place (and non-JSON bodies), and
-  // fingerprints signing keys outside the JSON walk; fingerprints the walk already holds are never re-added.
-  for (const m of bounded.matchAll(TEXT_KV_SECRET_RE)) {
-    const safeKey = sanitizeSecretKey(m[1] ?? m[2] ?? m[3] ?? '', secrets)
-    const rawVal = m[4] ?? m[5] ?? m[6] ?? ''
-    if (!safeKey || rawVal.length < 6) continue
-    const fp = sha256Prefix(rawVal)
-    const fieldPath = `body.${safeKey}`
-    if (needsAttr.has(fp) && !fpToPath.has(fp)) fpToPath.set(fp, fieldPath)
-    else if (
-      !seenBodyFp.has(fp) &&
-      extraBody.length < 32 &&
-      isSigningSecretKey(safeKey) &&
-      !isLiteralVal(rawVal)
-    ) {
-      seenBodyFp.add(fp)
-      extraBody.push({ kind: 'key_value', sha256Prefix: fp, fieldPath, count: 1 })
-    }
-  }
-  const enrichedBody = bodyMatches.map(m =>
-    (!m.fieldPath || m.fieldPath === 'body') && fpToPath.has(m.sha256Prefix)
-      ? { ...m, fieldPath: fpToPath.get(m.sha256Prefix)! }
-      : m,
-  )
-  const seenHdrFp = new Set(headerMatches.map(m => m.sha256Prefix))
-  const seenHdrNames = new Set(
-    headerMatches.map(m => (m.fieldPath ?? '').replace(/^headers?\./i, '').toLowerCase()),
-  )
-  const extraHeaders: SecretMatch[] = []
-  for (const [name, rawVal] of Object.entries(rawResponseHeaders)) {
-    if (rawVal === undefined || extraHeaders.length >= 16) continue
-    const lower = name.trim().toLowerCase()
-    const safeHdr = SECRET_HEADER_NAME_RE.test(lower) ? sanitizeSecretKey(lower, secrets) : null
-    if (!safeHdr || seenHdrNames.has(safeHdr)) continue
-    const joined = Array.isArray(rawVal) ? rawVal.join(', ') : String(rawVal)
-    const val = joined.trim().slice(0, BROKER_SECRET_HEADER_VALUE_SCAN_MAX_CHARS)
-    if (val.length < 6 || isLiteralVal(val)) continue
-    const fp = sha256Prefix(val)
-    if (seenHdrFp.has(fp)) continue
-    seenHdrFp.add(fp)
-    seenHdrNames.add(safeHdr)
-    extraHeaders.push({
-      kind: 'key_value',
-      sha256Prefix: fp,
-      fieldPath: `header.${safeHdr}`,
-      count: 1,
-    })
-  }
-  return [...enrichedBody, ...extraBody, ...headerMatches, ...extraHeaders]
-}
-
 export type RawHttpResponse = {
   status: number
   headers: IncomingHttpHeaders
@@ -604,26 +519,6 @@ export function normalizeRunKey(runId?: string | null): string {
   return trimmed || 'default'
 }
 
-export class BrokerDenied extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerDenied')
-  }
-
-  /** Closed-enum admission reason (`malformed_path`, `out_of_scope`, ...) when the denial came from admission. */
-  readonly reasonCode: string | undefined
-  /**
-   * Admission `matchedRule` (e.g. `explicit_denylist:path` vs `explicit_denylist:origin:<origin>`): disambiguates the
-   * denial's scope where one `reasonCode` covers both a single path and a whole origin.
-   */
-  readonly matchedRule: string | undefined
-  constructor(message: string, reasonCode?: string, matchedRule?: string) {
-    super(message)
-    this.name = 'BrokerDenied'
-    this.reasonCode = reasonCode
-    this.matchedRule = matchedRule
-  }
-}
-
 /** Admission decision narrowed to an allowed request (normalized origin + parsed URL present). */
 export type AllowedAdmissionDecision = AdmissionDecision & {
   outcome: 'allow'
@@ -634,211 +529,4 @@ export type AllowedAdmissionDecision = AdmissionDecision & {
 export interface GrantScopeCheck {
   readonly scopeRunId: string
   readonly advanceToRevision?: number
-}
-export const toBrokerDenied = (rejection: BrokerRejection): BrokerDenied =>
-  new BrokerDenied(
-    rejection.message,
-    typeof rejection.meta?.reasonCode === 'string' ? rejection.meta.reasonCode : undefined,
-    typeof rejection.meta?.matchedRule === 'string' ? rejection.meta.matchedRule : undefined,
-  )
-
-/**
- * Whether the refused exchange put any bytes on the wire: `unsent` only for an admission refusal before the exchange's
- * first dispatch (re-admitting the same request is then exact); `sent` once any hop of the exchange was dispatched (a
- * response-capture / wire-error trip, or a later redirect / re-auth hop refused) — the target may already have acted.
- */
-export type CircuitOpenWire = 'unsent' | 'sent'
-
-/** `scope: 'route'` = only that (origin, method, route[, Server Action]) is cooling down; siblings stay reachable. */
-export class BrokerCircuitOpen extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerCircuitOpen')
-  }
-
-  readonly origin: string
-  readonly reason: string
-  readonly scope: 'origin' | 'route'
-  readonly routeTemplate?: string
-  #wire: CircuitOpenWire
-  constructor(
-    origin: string,
-    reason: string,
-    wire: CircuitOpenWire,
-    scope: 'origin' | 'route' = 'origin',
-    routeTemplate?: string,
-  ) {
-    super(`Defensive circuit breaker opened for ${origin}: ${reason}`)
-    this.name = 'BrokerCircuitOpen'
-    this.origin = origin
-    this.reason = reason
-    this.#wire = wire
-    this.scope = scope
-    if (routeTemplate !== undefined) this.routeTemplate = routeTemplate
-  }
-
-  get wire(): CircuitOpenWire {
-    return this.#wire
-  }
-
-  /** Monotonic: the exchange that propagates this refusal had already dispatched a hop. */
-  markWireSent(): void {
-    this.#wire = 'sent'
-  }
-}
-
-/**
- * Admission deferred by target rate limiting (Retry-After / queue wait over budget) — never a network timeout, and
- * never a hard circuit: zero wire bytes left, so callers wait out `retryAfterMs` (or surface the typed
- * `BROKER_THROTTLED` fact) instead of failing as circuit-open. It still `instanceof BrokerCircuitOpen` for admission
- * stop/quarantine consumers; seams that must distinguish check `brokerThrottleOf` FIRST.
- */
-export class BrokerThrottled extends BrokerCircuitOpen {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerThrottled')
-  }
-
-  readonly code = 'BROKER_THROTTLED'
-  readonly retryAfterMs: number
-  constructor(origin: string, retryAfterMs: number, detail: string) {
-    const waitMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0
-    super(origin, `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`, 'unsent')
-    this.message = `Rate-limit admission deferral for ${origin}: ${this.reason}`
-    this.retryAfterMs = waitMs
-  }
-}
-
-/** The `BrokerThrottled` pre-wire deferral on `err` or its `cause` chain (cycle-safe), else `null`. */
-export function brokerThrottleOf(err: unknown): BrokerThrottled | null {
-  const seen = new Set<unknown>()
-  for (let cur: unknown = err; cur !== null && typeof cur === 'object' && !seen.has(cur);) {
-    if (cur instanceof BrokerThrottled) return cur
-    seen.add(cur)
-    cur = (cur as { cause?: unknown }).cause
-  }
-  return null
-}
-
-/** Route-breaker scope: a bare string is a GET template; objects add the method and Next.js Server Action selector. */
-export type RouteScope =
-  | string
-  | { readonly template: string; readonly method: string; readonly selector?: string | null }
-export const routeScopeTemplate = (r: RouteScope): string =>
-  typeof r === 'string' ? r : r.template
-/** `(origin, template, method[, selector])` key so `POST /` Server Actions never trip `GET /` or each other (HEAD shares GET). */
-export function routeCircuitKey(origin: CanonicalOrigin, r: RouteScope): string {
-  const m = typeof r === 'string' ? 'GET' : r.method.toUpperCase(),
-    sel = typeof r === 'string' ? '' : (r.selector ?? '').slice(0, 96)
-  return `${origin}\0${routeScopeTemplate(r)}\0${m === 'HEAD' ? 'GET' : m}${sel ? `\0${sel}` : ''}`
-}
-export const routeScopeLabel = (r: RouteScope): string =>
-  typeof r === 'string'
-    ? r
-    : `${r.method.toUpperCase()} ${r.template}${r.selector ? ' (server action)' : ''}`
-/** Hop route scope from the outbound method + headers (the `Next-Action` selector only on POST). */
-export function routeScopeForHop(method: string, pathname: string, headers: HeaderBag): RouteScope {
-  const sel =
-    method.toUpperCase() === 'POST'
-      ? Object.entries(headers ?? {})
-          .find(([k]) => k.toLowerCase() === 'next-action')?.[1]
-          ?.trim()
-      : undefined
-  return { template: routeTemplateForPath(pathname), method, ...(sel ? { selector: sel } : {}) }
-}
-
-export class BrokerApprovalRequired extends Error {
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  constructor(origin: string, method: string, pathAndQuery: string) {
-    super(`Tier 3 operator approval required for ${method} ${origin}${pathAndQuery}`)
-    this.name = 'BrokerApprovalRequired'
-    this.origin = origin
-    this.method = method
-    this.pathAndQuery = pathAndQuery
-  }
-}
-
-export class RedactionCapacityError extends Error {
-  readonly runId: string
-  readonly cap: number
-  readonly activeCount: number
-  constructor(runId: string, cap: number, activeCount: number) {
-    super(
-      `Redaction registry capacity (${cap}) exceeded for run "${runId}" (${activeCount} active secrets); failing closed instead of evicting live secrets.`,
-    )
-    this.name = 'RedactionCapacityError'
-    this.runId = runId
-    this.cap = cap
-    this.activeCount = activeCount
-  }
-}
-
-/**
- * Stable `(origin, routeTemplate)` circuit key: the canonical `normalizeRouteTemplate` (case-folded) with every
- * collapsed dynamic segment rendered as `*`.
- */
-export function routeTemplateForPath(pathname: string): string {
-  return normalizeRouteTemplate(pathname, { preserveCase: false })
-    .split('/')
-    .map(seg => (seg === ':id' ? '*' : seg))
-    .join('/')
-}
-
-export type AggregateRateBucket = {
-  tokens: number
-  lastRefill: number
-  lastUsed: number
-  inFlight: number
-}
-
-export type OriginHealth = {
-  errors5xx: number[]
-  errors429: number[]
-  openReason?: string | undefined
-  openUntil?: number | undefined
-  /** Consecutive trips drive the per-origin exponential backoff. */
-  consecutiveOpens: number
-  /** Last computed backoff (exposed for tests/diagnostics). */
-  backoffMs: number
-  /** 5xx observations attributable to our own active injection/parser probes (never trips). */
-  probeInduced5xx: number[]
-  tokens: number
-  lastRefill: number
-  inFlight: number
-  /** Adaptive rate cap after 429 pressure; recovers toward the configured cap on healthy responses. */
-  adaptiveRps?: number | undefined
-  retryAfterUntil?: number | undefined
-  /** Last AIMD 429 pace step (`stepThrottlePacing`); its echo credits expire with the circuit window. */
-  throttlePacedAt?: number | undefined
-  /** Requests already in flight at that pace step whose responses are echoes (never re-pace nor charge the breaker). */
-  throttleEchoCredit?: number | undefined
-  /** Consecutive origin 429-exhaustion pacing cooldowns (doubles the cooldown); reset by a healthy response. */
-  throttleCooldowns?: number | undefined
-  /** Last AIMD decrease or `+1` recovery step; `stepThrottleRecovery` waits one recovery window after it. */
-  adaptiveStepAt?: number | undefined
-  /** Latest server-declared windowed quota (`parseRateLimitHeaders`); caps AIMD recovery and sets its window. */
-  declaredQuota?: DeclaredQuotaPolicy | undefined
-}
-
-/**
- * Route-scoped `429` cooldown keyed by `routeCircuitKey`: a single throttled route waits out its own Retry-After /
- * backoff while sibling routes keep flowing; only >= 2 distinct throttled templates escalate origin-wide.
- */
-export type RouteThrottleHealth = {
-  readonly origin: string
-  readonly template: string
-  /** Admission deadline for THIS route only (Retry-After, else the doubling circuit backoff). */
-  retryAfterUntil: number
-  /** Last ambient (non-self-induced) 429 on this route; the escalation window reads it. */
-  lastAmbient429At: number
-  /** Consecutive throttles on this route (drives the backoff when no Retry-After is sent). */
-  consecutive: number
-}
-
-export type RouteHealth = {
-  failures: number[]
-  openUntil?: number | undefined
-  cooldownMs: number
-  halfOpen: boolean
-  consecutiveOpens: number
 }
