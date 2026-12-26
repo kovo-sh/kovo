@@ -182,8 +182,8 @@ const queryPairs = (raw: string): [string, string][] => {
 const recordBesideError = (ex: Exchange): boolean =>
   scalarsOf(dataBesideError(parseJson(ex.body)), new Set()).size > 0
 /**
- * How the app answered one send. Data beside an error (a GraphQL partial answer, a record with an `error` member) is served, never a refusal; a `3xx`
- * is served only for a write (post/redirect/get), never for a read (a login bounce).
+ * How the app answered one send. Data beside an error (a GraphQL partial answer, a record with an `error` member) is
+ * served, never a refusal; a `3xx` is served only for a write (post/redirect/get), never for a read (a login bounce).
  */
 function answerOf(op: DecodedRequest, ex: Exchange): Hop['answer'] {
   const got = decodeProtocolResponse(op, {
