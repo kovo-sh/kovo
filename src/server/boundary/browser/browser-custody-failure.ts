@@ -16,6 +16,8 @@ export type BrowserCustodyOp =
   | 'lease_close'
   | 'page_settle'
   | 'page_title'
+  | 'popup_instrument'
+  | 'popup_watch_close'
   | 'refresh_listener'
   | 'response_body'
   | 'route_abort'

@@ -81,7 +81,8 @@ async function attachedAttestor(
     await flush()
     return attestor.snapshot().callbackCount > before
   }
-  const hostReads = () => fake.sent.filter(m => m === 'Page.getFrameTree').length
+  const readsAt = fake.sent.length
+  const hostReads = () => fake.sent.slice(readsAt).filter(m => m === 'Page.getFrameTree').length
   return { attestor, call, hostReads }
 }
 

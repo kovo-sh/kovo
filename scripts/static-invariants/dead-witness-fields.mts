@@ -42,7 +42,6 @@ import type {
 
 /** Shrink-only fingerprints of the hits on main when the rule landed (pay down by fixing, then delete the pin). */
 const LEGACY_DEBT: readonly string[] = [
-  'DEAD_WITNESS_FIELD src/server/boundary/browser/cross-site-cdp-witness.ts attachCrossSiteCdpWitness.oopifTargets',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-custody-gap-facts.ts privateReadCustodyGapOf.ownerResponseSteps',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-custody-gap-facts.ts privateReadCustodyGapOf.adoptedValues',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.missingLeg',

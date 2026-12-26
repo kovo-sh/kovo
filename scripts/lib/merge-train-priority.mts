@@ -22,6 +22,8 @@
  * plain highs. With no active drum (or no ready feeder) selection is exactly the four-lane one.
  * Starvation guard: when tickets ranked below the previous claimed batch's lane are ready, the next batch is the
  * lane of the OLDEST such ticket, so every lane down to `normal` gets a turn after at most one batch per higher lane.
+ * It never passes a ticket that waited longer: while an older one, lifted by its age boost, ranks above that lane, the
+ * highest lane leads as usual (on 2026-12-26 tickets of 5 to 15 minutes gated twice ahead of `high` ones of 40).
  * `low` never takes that turn from a higher lane (a burst of background fixes would lead every other batch while
  * `high` waits): it fills spare slots, leads when nothing higher is ready, and its age boost lifts it to `normal`.
  *
@@ -232,10 +234,20 @@ export function selectPriorityBatch<T extends LaneClassified>(
   // A ticket enqueued as critical (its OWN priority, not age-boosted) always takes the next batch: the anti-starvation
   // rotation must not hand a true P0's turn to a lower lane. Boosted tickets still fill the batch's spare slots.
   const trueP0 = ready.some(e => entryPriority(e) === 'critical')
-  const starved =
+  // Nor may it pass a ticket that waited longer: one lifted above the starved lane by its age, older than its lead.
+  const passedOver =
     lastLane === null || trueP0
-      ? undefined
-      : ready.find(e => laneOf(e) !== 'low' && laneRank(laneOf(e)) > laneRank(lastLane))
+      ? -1
+      : ready.findIndex(e => laneOf(e) !== 'low' && laneRank(laneOf(e)) > laneRank(lastLane))
+  const candidate = ready[passedOver]
+  const agedAhead = (lead: T) =>
+    ready
+      .slice(0, passedOver)
+      .some(
+        e =>
+          ticketLane(e, aging) !== entryPriority(e) && laneRank(laneOf(e)) < laneRank(laneOf(lead)),
+      )
+  const starved = candidate && !agedAhead(candidate) ? candidate : undefined
   const lane: ClaimLane = starved
     ? laneOf(starved)
     : ready.map(laneOf).reduce((a, b) => (laneRank(b) < laneRank(a) ? b : a))

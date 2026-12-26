@@ -11,6 +11,7 @@
  *  Parity:      a credentialed persona's page keeps riding the round jar itself; an anon page's own jar is released on
  *               the lease's teardown, a round jar never is.
  */
+import { createSubresourcePinStore } from '../src/server/boundary/browser/passive-subresource-gate.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import { NO_LIVE_LEASE } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
@@ -221,6 +222,7 @@ describe('anon.newPage(): an isolated fork of the round jar per page', () => {
         options: {},
         helpers: { hasDestructiveInput: () => false },
         assetScopeFor: () => undefined,
+        subresourcePins: createSubresourcePinStore(),
         createVisitLoopbackProxy: async () => {
           controller.abort(new Error('lease aborted'))
           return {

@@ -18,11 +18,16 @@ import {
   isTrustworthyCookieOrigin,
 } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
+import { fetchProbe } from './helpers/cookie-login-probe.ts'
 
 const SESSION = 'sess-replay-9c2a'
 
 async function loopbackLogin(): Promise<{ origin: string; session: MintedPersonaSession }> {
-  const server = http.createServer((_req, res) => {
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET') {
+      res.statusCode = req.headers.cookie?.includes(SESSION) ? 200 : 401
+      return void res.end()
+    }
     res.setHeader('set-cookie', [`sid=${SESSION}; Path=/; HttpOnly; Secure; SameSite=None`])
     res.setHeader('content-type', 'application/json')
     res.end('{"ok":true}')
@@ -40,7 +45,7 @@ async function loopbackLogin(): Promise<{ origin: string; session: MintedPersona
       tokenCarrier: undefined,
       refreshToken: null,
       submittedSecrets: [],
-      probe: null,
+      probe: fetchProbe(new URL('/', origin)),
     })
     return { origin, session }
   } finally {

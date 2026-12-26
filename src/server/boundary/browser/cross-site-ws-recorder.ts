@@ -26,8 +26,11 @@ import { createHash } from 'node:crypto'
 import type { ObservedWsHandshake } from '../egress/ws-handshake-wire-observer.ts'
 import {
   attachCdpWitnessBus,
+  requiredHostCdpSession,
   type CdpMainDocument,
   type CdpWitnessBus,
+  type CdpWitnessConsumer,
+  type HostCdpSession,
 } from './browser-witness-cdp.ts'
 import {
   cdpHeaderLines,
@@ -444,6 +447,21 @@ export async function attachCrossSiteWireRecorder(
   /** The session proxy's wire-attested WebSocket handshakes (cookies HMAC'd under the same `sessionKey`). */
   lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null,
 ): Promise<CrossSiteWireRecorder> {
+  const session = await requiredHostCdpSession(context, page)
+  return await recordCrossSiteWire(session, browserContextId, sessionKey, lookupWsHandshake, [])
+}
+
+/**
+ * Record the wire of the page behind `session`. A popup is recorded from its creation on; `readers` are instrumented on
+ * it together with the recorder, before Chromium answers anything.
+ */
+export async function recordCrossSiteWire(
+  session: HostCdpSession,
+  browserContextId: string,
+  sessionKey: Buffer,
+  lookupWsHandshake: (secWebSocketKey: string) => ObservedWsHandshake | null,
+  readers: readonly CdpWitnessConsumer[],
+): Promise<CrossSiteWireRecorder> {
   const hmac = (v: string) => crossSiteCookieHmac(sessionKey, v)
   const ws = createCrossSiteWsRecorder({
     browserContextId,
@@ -453,15 +471,16 @@ export async function attachCrossSiteWireRecorder(
     hostNow: crossSiteHostNow,
   })
   // On the bus before it opens: a popup already running may open sockets while the attach is still in flight.
-  const bus = await attachCdpWitnessBus(context, page, browserContextId, hmac, [
+  const bus = await attachCdpWitnessBus(session, browserContextId, hmac, [
     {
       instrument: () => Promise.resolve(),
       // A frame's own sockets are not the page's: the recorder names the main document as every socket's initiator.
-      onEvent: (session, method, params, mainDocument) => {
-        if (session.target === 'page') ws.ingest(method, params, mainDocument)
+      onEvent: (source, method, params, mainDocument) => {
+        if (source.target === 'page') ws.ingest(method, params, mainDocument)
       },
       onDetached: () => undefined,
     },
+    ...readers,
   ])
   return {
     bus,

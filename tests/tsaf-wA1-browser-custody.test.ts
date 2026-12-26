@@ -132,7 +132,12 @@ describe('sign-in storage custody', () => {
     const crashed = pageOf(() => Promise.reject(new Error('Execution context destroyed')))
     const read = await readContextStorageState(context, crashed)
     assert.deepEqual(read.unread, [
-      { plane: 'session_storage', detail: 'Execution context destroyed' },
+      {
+        plane: 'session_storage',
+        scope: 'origin',
+        origin: APP,
+        detail: 'Execution context destroyed',
+      },
     ])
     const [own] = carryUnreadPlanes(read, prior, APP).origins
     assert.deepEqual(own?.sessionStorage, entry('held'))

@@ -3,6 +3,7 @@
  * hardened context, the context guards) never opens a page, never leaks the proxy / context / arm jar, and rejects with
  * the caller's abort reason. Hermetic fakes (no Chromium, no network), well under 5s.
  */
+import { createSubresourcePinStore } from '../src/server/boundary/browser/passive-subresource-gate.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -58,6 +59,7 @@ function abortingHost(
     options: {},
     helpers: { hasDestructiveInput: () => false },
     assetScopeFor: () => undefined,
+    subresourcePins: createSubresourcePinStore(),
     createVisitLoopbackProxy: async () => {
       if (abortAt === 'proxy') controller.abort(new Error('lease aborted'))
       return {
