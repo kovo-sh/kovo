@@ -3,7 +3,7 @@
  * cannot do with general tools: scope-checked wire custody and the facts that gate the run.
  *
  *   1. Declared surface (offline, every tier): project OpenAPI / Swagger references through the canonical
- *      `declaredSpecDocumentOperations` reader + mounted-repo GraphQL SDL operation routes.
+ *      `readDeclaredSpecDocument` reader + mounted-repo GraphQL SDL operation routes.
  *   2. Origin reachability (Tier >= 1): one raw anonymous `GET /` per origin (+ nonce calibration paths only when the
  *      root is not a self-served 2xx) -> the 2-variant `Phase0OriginReachability`; only `transport_dead` and
  *      `broker_denied` origins leave the active-discovery hand-off; a budget / circuit stop never drops an origin.
@@ -26,7 +26,7 @@ import { getOrBuildStaticWorkspaceSnapshot, type StaticWorkspaceSnapshot } from 
 import { finalizePhase0DiscoverySurface } from './index.ts'
 import { mapOriginsWithConcurrency } from './phase0-concurrency.ts'
 import { resolvePhase0RequestTimeoutMs } from './phase0-timeout.ts'
-import { ingestDeclaredSurface } from './phase0/declared-surface.ts'
+import { declaredReadWarnings, ingestDeclaredSurface } from './phase0/declared-surface.ts'
 import { phase0MountedRepos } from './phase0/repo-files.ts'
 import { isSdlSourcePath } from '../route-ir/graphql-sdl.ts'
 import { probeOriginLiveness, type Phase0ProbeLedger, type Phase0ProbeStopReason } from './phase0/root-probe.ts'
@@ -105,7 +105,8 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
       kind: 'declared_surface_loaded',
       result: {
         kind: 'ran', specCount: loaded.specs, unparsedSpecCount: loaded.unparsedSpecs, endpointCount: loaded.endpoints,
-        parameterCount: loaded.params, graphqlRouteCount: loaded.sdlRoutes, warnings: [],
+        parameterCount: loaded.params, graphqlRouteCount: loaded.sdlRoutes,
+        warnings: declaredReadWarnings(loaded.completeness),
       },
     }),
     failed: () => null,
@@ -116,7 +117,7 @@ export async function runPhase0Recon(params: Phase0ReconParams): Promise<Phase0R
     endpointsDiscovered: declared.endpoints + declared.sdlRoutes, paramsDiscovered: declared.params,
   })
   emitStage(params, 'static_ast', 'Ingested declared API references and repository GraphQL SDL routes.', counts(), { hostsDone: 0 })
-  if (declared.specs > 0 || declared.sdlRoutes > 0) {
+  if (declared.specs > 0 || declared.sdlRoutes > 0 || declared.completeness.kind === 'partial') {
     storage.event(runId, 'phase0.declared_surface', 'Phase-0 declared surface ingested.', declared)
   }
 

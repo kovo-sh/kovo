@@ -82,10 +82,10 @@ describe('extra-header scrub needles', () => {
 describe('resolveOpenApiServerMounts redaction placeholders', () => {
   it('never mounts a placeholder; a whole-origin placeholder keeps its clean /path', () => {
     assert.deepEqual(
-      resolveOpenApiServerMounts({ servers: [{ url: '[persona:u1:secret]/api/v2' }] }),
+      resolveOpenApiServerMounts({ servers: [{ url: '[persona:u1:secret]/api/v2' }] }).mounts,
       [{ origin: null, basePrefix: '/api/v2' }],
     )
-    assert.deepEqual(resolveOpenApiServerMounts({ servers: [{ url: 'https://[redacted]/api' }] }), [
+    assert.deepEqual(resolveOpenApiServerMounts({ servers: [{ url: 'https://[redacted]/api' }] }).mounts, [
       { origin: null, basePrefix: '/api' },
     ])
     for (const url of [
@@ -95,13 +95,13 @@ describe('resolveOpenApiServerMounts redaction placeholders', () => {
       '[persona:u1:secret]//evil.example/x',
       '[persona:u1:secret]/a/[redacted]/b',
     ]) {
-      const mounts = resolveOpenApiServerMounts({ servers: [{ url }] })
+      const mounts = resolveOpenApiServerMounts({ servers: [{ url }] }).mounts
       assert.deepEqual(mounts, [{ origin: null, basePrefix: '' }], url)
     }
   })
 
   it('a clean server URL is unchanged', () => {
-    assert.deepEqual(resolveOpenApiServerMounts({ servers: [{ url: `${TARGET}/api/v1/` }] }), [
+    assert.deepEqual(resolveOpenApiServerMounts({ servers: [{ url: `${TARGET}/api/v1/` }] }).mounts, [
       { origin: TARGET, basePrefix: '/api/v1' },
     ])
   })
