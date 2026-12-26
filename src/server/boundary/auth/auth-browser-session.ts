@@ -25,6 +25,7 @@ import type {
 import {
   authWsRelayOf,
   createAuthLoopbackProxy,
+  type AuthContainment,
   type AuthPolicyCell,
 } from './auth-loopback-proxy.ts'
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
@@ -183,6 +184,7 @@ const NO_PAGE_GUARD: AuthContextGuard = Object.freeze({
  */
 export function browserSessionPorts(p: {
   readonly cell: AuthPolicyCell
+  readonly containment: AuthContainment
   readonly launchBrowser:
     | ((opts: BrowserSessionChromiumLaunchOptions) => Promise<AuthBrowserDriver>)
     | undefined
@@ -199,6 +201,7 @@ export function browserSessionPorts(p: {
     resolveHost,
     openProxy: pins =>
       createAuthLoopbackProxy(cell, {
+        ...p.containment,
         egress: defaultEgressBoundary,
         timeoutMs: p.timeoutMs ?? BROWSER_REFRESH_BUDGET.navigationTimeoutMs,
         resolveHost: pinnedHostResolver(pins, resolveHost),

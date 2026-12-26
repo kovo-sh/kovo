@@ -315,6 +315,8 @@ export interface PersonaAuthStrategyDeps {
     policy: AuthOriginPolicy,
   ): Promise<{ safe: boolean; addresses: string[] }>
   createFormLoopbackProxy(params: {
+    /** The project's tenant: a trip of its kill switch severs the proxy. */
+    tenantId: string | null
     policy: AuthOriginPolicy
     pinnedHosts: ReadonlyMap<string, readonly string[]>
     /** The lab vendor relay's upstreams (`browser/lab-vendor-relay.ts`); empty outside a lab sign-in. */
