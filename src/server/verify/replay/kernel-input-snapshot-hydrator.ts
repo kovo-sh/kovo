@@ -36,6 +36,7 @@ import type {
   OracleExchange,
 } from './kernel-input-snapshot.ts'
 import { kisLosslessPathOf } from './kis-capsule-arms.ts'
+import { resolveExchangeClaims, type ResolvedFactId } from './kis-exchange-claims-codec.ts'
 import { queryRecordOfPairs } from './kis-query-plane.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
@@ -163,14 +164,19 @@ export function toOracleExchange(
   }
 }
 
-/** Shared tenancy / RBAC hydrate: claim id -> fresh oracle exchange, plus the control / anon / transcript lists. */
+/**
+ * Shared tenancy / RBAC hydrate: claim id -> fresh oracle exchange, plus the control / anon / transcript lists. A list id
+ * with no fact throws (the capsule reader already refuses one at rest): the replay never judges a shortened list.
+ */
 function exchangeResolver(s: KernelInputSnapshotV1) {
   const byId = factIndex(s),
-    c = s.claims
+    read = resolveExchangeClaims(s.facts, s.claims)
+  if (read.kind === 'dangling')
+    throw new TypeError(`KIS hydrate: claim cites unrecorded exchange ${read.exchangeId}`)
+  const c = read.claims
   const ex = (id: string | null | undefined) =>
     id && byId.has(id) ? toOracleExchange(byId.get(id)!) : undefined
-  const list = (ids: readonly string[]) =>
-    ids.flatMap(id => (byId.has(id) ? [toOracleExchange(byId.get(id)!)] : []))
+  const list = (ids: readonly ResolvedFactId[]) => ids.map(id => toOracleExchange(byId.get(id)!))
   return {
     ex,
     probe: ex(c.probe) ?? toOracleExchange(absentFact(c.probe)),
