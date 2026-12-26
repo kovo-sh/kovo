@@ -9,6 +9,8 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
+import type { StepAttempt } from '../../observability/run-timeline-tracer.ts'
+import { PLAIN_STEP } from '../../observability/turn0-timeline.ts'
 import { ROUTE_COVERAGE_FILE } from './root-finish-telemetry.ts'
 import { hostOnlyPlaneOf, type RunSharedPlane } from './run-artifacts.ts'
 
@@ -35,9 +37,17 @@ async function releaseTempRoot(root: string, plane: RunSharedPlane): Promise<voi
 export async function openEngineScratch(
   engineId: string,
   runScratchDir: string | null,
+  timeline: StepAttempt<'workspace'>,
 ): Promise<EngineScratch> {
-  const parent = runScratchDir === null ? tmpdir() : ensureRunScratchRoot(runScratchDir)
-  const root = await mkdtemp(join(parent, `${engineId}-`))
+  const root = await timeline.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'scratch_opened' },
+    run: () => {
+      const parent = runScratchDir === null ? tmpdir() : ensureRunScratchRoot(runScratchDir)
+      return mkdtemp(join(parent, `${engineId}-`))
+    },
+    succeeded: () => ({ kind: 'scratch_opened' }),
+  })
   const hostPlane = hostOnlyPlaneOf(root)
   return {
     root,

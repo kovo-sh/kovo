@@ -5,6 +5,7 @@
  */
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import type { RuntimeSandboxPort } from '../core/ports/kovo-scan-runtime.ts'
+import { UNRECORDED_TURN0 } from '../observability/turn0-timeline.ts'
 import { runKovoGraphBuiltin, stageCodeGraph } from '../engine/coding-swarm/code-graph-plane.ts'
 import type { RunSharedPlane } from '../engine/coding-swarm/run-artifacts.ts'
 import { awaitCodeGraphStage } from '../engine/coding-swarm/seam-surface.ts'
@@ -63,7 +64,7 @@ export function createPinnedCodeGraph(
   return {
     seed: async (planeDir, signal) => {
       const buildSignal = AbortSignal.any([signal, closing.signal])
-      const build = stageCodeGraph(treeDir, planeDir, bump, buildSignal)
+      const build = stageCodeGraph(treeDir, planeDir, bump, buildSignal, UNRECORDED_TURN0)
       builds.add(build)
       void build.finally(() => builds.delete(build))
       await awaitCodeGraphStage(runtime, build, signal, bump)

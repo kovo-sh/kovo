@@ -42,6 +42,7 @@ import {
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
+import { UNRECORDED_TURN0 } from '../../src/server/observability/turn0-timeline.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { REPO_TREE_DOC, renderRepoTree } from '../../src/server/discovery/repo-topology.ts'
 import { renderRootBrief } from '../../src/server/engine/coding-swarm/coordinator-prompts.ts'
@@ -281,7 +282,7 @@ function scenarioGraph(): Promise<string> {
     writeFileSync(join(repo, path), text)
   }
   const db = join(root, 'graph.sqlite')
-  graphDb = buildCodeGraph(repo, db, null).then(() => db)
+  graphDb = buildCodeGraph(repo, db, null, UNRECORDED_TURN0).then(() => db)
   return graphDb
 }
 

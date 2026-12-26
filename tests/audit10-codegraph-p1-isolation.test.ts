@@ -10,6 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { buildCodeGraph, runCodeGraphQuery } from '../src/server/discovery/code-graph/index.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { buildRepoSourceIndex } from '../src/server/discovery/repo-walk.ts'
@@ -51,7 +52,7 @@ const OPTS = {
 
 async function graph(files: Readonly<Record<string, string>>) {
   const db = join(tmp(), 'g.sqlite')
-  const stats = await buildCodeGraph(repo(files), db, null)
+  const stats = await buildCodeGraph(repo(files), db, null, UNRECORDED_TURN0)
   const ask = (argv: string[], without: string | null = null) =>
     runCodeGraphQuery(db, argv, { ...OPTS, without })
   return { stats, ask, stderr: async (argv: string[]) => (await ask(argv)).stderr.join('\n') }
@@ -218,6 +219,7 @@ describe('the plane states whether the graph is pending, failed or absent', () =
         counters[n] = (counters[n] ?? 0) + d
       },
       new AbortController().signal,
+      UNRECORDED_TURN0,
     )
     assert.match((await ask(shared)).text, /still building; use rg now and retry on a later turn/)
     assert.match(codeGraphOpeningLine(planeOf(shared)), /^Code graph: still building/)
@@ -231,7 +233,7 @@ describe('the plane states whether the graph is pending, failed or absent', () =
     const shared = tmp()
     const counters: Record<string, number> = {}
     const bump = (n: string, d = 1) => void (counters[n] = (counters[n] ?? 0) + d)
-    await stageCodeGraph(repo({ 'only.ts': POISON }), shared, bump, new AbortController().signal)
+    await stageCodeGraph(repo({ 'only.ts': POISON }), shared, bump, new AbortController().signal, UNRECORDED_TURN0)
     assert.equal(counters['surface.code_graph.build_failed'], 1)
     const r = await ask(shared)
     assert.equal(r.exitCode, 1)

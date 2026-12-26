@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { buildCodeGraph, runCodeGraphQuery } from '../src/server/discovery/code-graph/index.ts'
 import type { QueryOptions } from '../src/server/discovery/code-graph/types.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
@@ -79,7 +80,7 @@ describe('kovo-graph query completeness', () => {
       writeFileSync(join(root, rel), text)
     }
     db = join(base, 'app.sqlite')
-    await buildCodeGraph(root, db, null)
+    await buildCodeGraph(root, db, null, UNRECORDED_TURN0)
   })
   after(() => rmSync(base, { recursive: true, force: true }))
 

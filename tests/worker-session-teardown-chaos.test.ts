@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { describe, test, type TestContext } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { SHELL_EXEC_RPC_GRACE_MS } from '../src/server/core/budgets/run-safety-budgets-shell.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
@@ -87,6 +88,7 @@ function lab(t: TestContext, replies: readonly Reply[]) {
   })
   const counts: Record<string, number> = {}
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     pool,
     leaseMode: 'lazy_shared_pool',
     bump: (name, delta = 1) => void (counts[name] = (counts[name] ?? 0) + delta),

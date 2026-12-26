@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   buildStage1StructuralIndex,
@@ -72,6 +73,7 @@ describe('stage-1 structural index', () => {
   it('the live seam seeds route / spec rows from the one walk; black-box seeds nothing', async () => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
+      timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: writeRepo(),
       externalReport: null,
@@ -105,6 +107,7 @@ describe('stage-1 structural index', () => {
 
     const blackShared = tmp('kovo-stage1-bb-')
     createSeamSurface({
+      timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: null,
       externalReport: null,

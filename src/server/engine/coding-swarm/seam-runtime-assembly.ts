@@ -561,6 +561,7 @@ export function bindSeamWorkspace(
   },
   port: RunWorkspacePort,
   seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
+  timeline: SeamSandboxDeps['timeline'],
 ): SeamWorkspaceBinding {
   st.bump(runWorkspaceCounter(port))
   switch (port.kind) {
@@ -573,6 +574,7 @@ export function bindSeamWorkspace(
         ...(signal ? { runSignal: signal } : {}),
         bump: st.bump,
         seedSharedPlane,
+        timeline,
       })
       return { kind: 'docker_pool', sandbox }
     }

@@ -36,12 +36,13 @@ const text = <K extends string>(kind: K) =>
   z.strictObject({ kind: z.literal(kind), text: z.string() })
 const sentRequest = z.strictObject({
   method: z.string(),
-  /** Path only: query values are removed before recording. */
+  /** Path only, with ID and token segments folded: query values are removed before recording. */
   path: z.string(),
   /** Null when no response arrived. */
   status: z.number().int().nullable(),
   durationMs: z.number().nonnegative(),
 })
+export type SentRequest = z.infer<typeof sentRequest>
 /** Why a probe ended early; it says nothing about whether the origin is alive. */
 const probeStopReason = z.enum(['aborted', 'circuit_open', 'broker_denied', 'request_ceiling'])
 /** A surface-mapping step either ran, with its counts and warning text, or was skipped for a stated reason. */
@@ -128,6 +129,7 @@ const stepDetailSchema = z.discriminatedUnion('kind', [
   wrote('operator_report_staged'),
   wrote('seed_manifest_published'),
   bare('root_bound_to_shared'),
+  z.strictObject({ kind: z.literal('code_graph_not_run'), reason: z.enum(['no_repository']) }),
   z.strictObject({
     kind: z.literal('repo_files_read'),
     fileCount: count,
@@ -184,6 +186,7 @@ const ATOMIC_STEPS = {
   operator_report_staged: { step: 'workspace', name: 'stage the operator report' },
   seed_manifest_published: { step: 'workspace', name: 'publish the seed manifest' },
   root_bound_to_shared: { step: 'workspace', name: 'bind the Root to the shared folder' },
+  code_graph_not_run: { step: 'code_graph', name: 'not run' },
   repo_files_read: { step: 'code_graph', name: 'read the repository files' },
   repo_files_parsed: { step: 'code_graph', name: 'parse the repository files' },
   graph_database_written: { step: 'code_graph', name: 'write the graph database' },
@@ -402,6 +405,7 @@ interface StepRow {
     | RecordedSpan<SpanOutcome>
     | NotRecorded
     | { readonly kind: 'not_reached'; readonly label: 'not reached: a sign-in failed' }
+    | { readonly kind: 'not_run'; readonly label: 'not run: no repository' }
   readonly steps: readonly AtomicRow[]
 }
 
@@ -516,6 +520,15 @@ function signInNeverPassed(authRows: readonly AtomicRow[]): boolean {
   return attempts.size > 0 && failed.size === attempts.size
 }
 
+/** What a step says about itself: its span, or why it has none. */
+function stepState(children: readonly AtomicRow[], blocked: boolean): StepRow['state'] {
+  if (!children.length && blocked)
+    return { kind: 'not_reached', label: 'not reached: a sign-in failed' }
+  if (children.length > 0 && children.every(row => row.kind === 'code_graph_not_run'))
+    return { kind: 'not_run', label: 'not run: no repository' }
+  return spanOf(children)
+}
+
 /** The three-phase tree. `runIsExecuting` is false for a paused or finished run. */
 export function buildRunTimeline(
   events: readonly RunTimelineEvent[],
@@ -527,11 +540,8 @@ export function buildRunTimeline(
   const blocked = signInNeverPassed(rowsOf('persona_auth'))
   const steps = TURN0_STEPS.map(({ key, name }): StepRow => {
     const children = rowsOf(key)
-    const state =
-      !children.length && blocked
-        ? ({ kind: 'not_reached', label: 'not reached: a sign-in failed' } as const)
-        : spanOf(children)
-    return { key, name, state, steps: children }
+    const state = stepState(children, blocked)
+    return { key, name, state, steps: state.kind === 'recorded' ? children : [] }
   })
   const startOf = (step: StepRow) =>
     step.state.kind === 'recorded' ? step.state.startedAt : Infinity

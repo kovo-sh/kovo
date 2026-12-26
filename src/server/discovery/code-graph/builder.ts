@@ -7,12 +7,13 @@
  */
 import { mkdirSync, renameSync, rmSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { resolveDataAccessObligationScanBudgets } from '../../core/budgets/run-safety-budgets-whitebox.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import { buildRepoSourceIndex } from '../repo-walk.ts'
 import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
@@ -24,7 +25,6 @@ import type {
   ShardItem,
   ShardMessage,
   SkippedPath,
-  SkipReason,
 } from './types.ts'
 
 const WORKER_ENTRY = new URL('./worker-entry.ts', import.meta.url)
@@ -268,39 +268,19 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
   }
 }
 
-/**
- * Build the code graph for `repoRoot` and atomically publish it at `dbPath`. An aborted `signal` rejects with its
- * reason and publishes nothing (`null`: the caller never cancels).
- */
-export async function buildCodeGraph(
-  repoRoot: string,
-  dbPath: string,
-  signal: AbortSignal | null,
-): Promise<BuildStats> {
-  signal?.throwIfAborted()
-  const t0 = performance.now()
-  const absRoot = resolve(repoRoot)
-  const index = buildRepoSourceIndex(absRoot, resolveDataAccessObligationScanBudgets(), {
-    exts: new GrammarExtSet(),
-  })
-  const items: ShardItem[] = []
-  for (const f of index.files) {
-    const grammar = grammarForExt(f.ext)
-    if (grammar) items.push({ rel: f.rel, grammar, text: f.text })
-  }
-  const tWalk = performance.now()
-  const parse = await parseAll(items, signal)
-  signal?.throwIfAborted()
-  const parsed = parse.files
-  const skipped: SkippedPath[] = [
-    ...index.skipped.map(({ rel, reason, detail }) => ({ path: rel, reason, detail })),
-    ...parse.skipped,
-  ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  const skipCounts = new Map<SkipReason, number>()
-  for (const s of skipped) skipCounts.set(s.reason, (skipCounts.get(s.reason) ?? 0) + 1)
-  const tParse = performance.now()
+function countByReason<R extends string>(skipped: readonly { readonly reason: R }[]): Map<R, number> {
+  const counts = new Map<R, number>()
+  for (const { reason } of skipped) counts.set(reason, (counts.get(reason) ?? 0) + 1)
+  return counts
+}
 
-  const absDb = resolve(dbPath)
+/** Write the whole graph beside `absDb`, then rename it into place. */
+function writeGraphDatabase(
+  absRoot: string,
+  absDb: string,
+  parsed: readonly ExtractedFile[],
+  skipped: readonly SkippedPath[],
+): InsertCounts {
   mkdirSync(dirname(absDb), { recursive: true })
   const tmp = `${absDb}.${process.pid}.tmp`
   rmSync(tmp, { force: true })
@@ -323,13 +303,86 @@ export async function buildCodeGraph(
     throw err
   }
   renameSync(tmp, absDb)
+  return counts
+}
+
+/**
+ * Build the code graph for `repoRoot` and atomically publish it at `dbPath`. An aborted `signal` rejects with its
+ * reason and publishes nothing (`null`: the caller never cancels). `timeline` records what each stage did.
+ */
+export async function buildCodeGraph(
+  repoRoot: string,
+  dbPath: string,
+  signal: AbortSignal | null,
+  timeline: Pick<Turn0Timeline, 'codeGraph' | 'files'>,
+): Promise<BuildStats> {
+  signal?.throwIfAborted()
+  const t0 = performance.now()
+  const absRoot = resolve(repoRoot)
+  const index = timeline.codeGraph.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'repo_files_read' },
+    run: () =>
+      buildRepoSourceIndex(absRoot, resolveDataAccessObligationScanBudgets(), {
+        exts: new GrammarExtSet(),
+      }),
+    succeeded: read => ({
+      kind: 'repo_files_read',
+      fileCount: read.files.length,
+      skipped: [...countByReason(read.skipped)].map(([reason, fileCount]) => ({
+        reason,
+        fileCount,
+      })),
+    }),
+  })
+  const items: ShardItem[] = []
+  for (const f of index.files) {
+    const grammar = grammarForExt(f.ext)
+    if (grammar) items.push({ rel: f.rel, grammar, text: f.text })
+  }
+  const tWalk = performance.now()
+  const parse = await timeline.codeGraph.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'repo_files_parsed' },
+    run: () => parseAll(items, signal),
+    succeeded: ({ files, skipped: unparsed }) => ({
+      kind: 'repo_files_parsed',
+      definitionCount: files.reduce((n, f) => n + f.defs.length, 0),
+      callCount: files.reduce((n, f) => n + f.calls.length, 0),
+      parseErrorFiles: [
+        ...files.filter(f => f.parseErrors > 0).map(f => f.relPath),
+        ...unparsed.map(s => s.path),
+      ],
+    }),
+  })
+  const parsed = parse.files
+  const skipped: SkippedPath[] = [
+    ...index.skipped.map(({ rel, reason, detail }) => ({ path: rel, reason, detail })),
+    ...parse.skipped,
+  ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const tParse = performance.now()
+
+  const absDb = resolve(dbPath)
+  const counts = timeline.codeGraph.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'graph_database_written' },
+    run: () => {
+      signal?.throwIfAborted()
+      return writeGraphDatabase(absRoot, absDb, parsed, skipped)
+    },
+    succeeded: written => ({
+      kind: 'graph_database_written',
+      edgeCount: written.callEdges,
+      files: timeline.files(dirname(absDb), [basename(absDb)]),
+    }),
+  })
   const tEnd = performance.now()
   return {
     files: parsed.length,
     ...counts,
     walkTruncated: index.truncated,
     oversizeSkipped: index.oversizeSkipped,
-    skipped: Object.fromEntries(skipCounts),
+    skipped: Object.fromEntries(countByReason(skipped)),
     parseErrorFiles: parsed.filter(f => f.parseErrors > 0).length,
     walkMs: Math.round(tWalk - t0),
     parseMs: Math.round(tParse - tWalk),

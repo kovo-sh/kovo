@@ -27,6 +27,7 @@ import {
   type ShellExecRequest as HostShellExecRequest,
   type ShellExecResult as HostShellExecResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { SessionShell } from '../src/server/engine/coding-swarm/session-shell.ts'
@@ -183,6 +184,7 @@ describe('worker shell_exec session op', () => {
   /** The production shell path (session shell -> seam sandbox -> lease) over this real bridge session. */
   const sessionShell = (toolOutputMaxBytes: number) => {
     const sandbox = createSeamSandbox({
+      timeline: UNRECORDED_TURN0,
       leaseMode: 'sticky_workspace',
       pool: {
         acquire: async () => ({

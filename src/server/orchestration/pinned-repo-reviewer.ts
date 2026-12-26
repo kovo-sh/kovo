@@ -18,6 +18,7 @@
 import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycle/phase-signals.ts'
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
+import { UNRECORDED_TURN0 } from '../observability/turn0-timeline.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
@@ -292,6 +293,7 @@ export function bindPinnedRepoReviewer(
     bump: () => undefined,
     seedSharedPlane: codeGraph.seed,
     runScratchDir: null,
+    timeline: UNRECORDED_TURN0,
   })
   const metrics: V9LiveMetrics = {
     probesSent: 0,

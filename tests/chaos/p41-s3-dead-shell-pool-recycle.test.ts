@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import type { SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
+import { UNRECORDED_TURN0 } from '../../src/server/observability/turn0-timeline.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import {
   WorkerScratch,
@@ -112,6 +113,7 @@ function lab(fault: Fault, leaseMode: WorkspaceLeaseMode = 'lazy_shared_pool') {
     },
   })
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     pool,
     leaseMode,
     bump: (name, delta = 1) => void (counts[name] = (counts[name] ?? 0) + delta),

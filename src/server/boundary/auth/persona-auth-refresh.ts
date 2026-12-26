@@ -16,7 +16,9 @@ import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import { personaSecrets, resolveRunPersonas } from '../custody/vault.ts'
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import { redact } from '../../redact.ts'
-import { StepAttempt } from '../../observability/run-timeline-tracer.ts'
+import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { StepAttempt, type SentRequest } from '../../observability/run-timeline-tracer.ts'
+import { LoginRequestLog } from './login-request-log.ts'
 import { isPersonaRefreshCancellation, throwIfRefreshAborted } from './refresh-abort.ts'
 import {
   resolveStartupConcurrency,
@@ -39,6 +41,7 @@ export interface PersonaRunRefresherHost {
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
+    options?: { readonly requestLog: LoginRequestLog },
   ): Promise<AuthenticateResult>
   registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void
   stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void
@@ -49,15 +52,42 @@ const abortError = (signal: AbortSignal): Error =>
     ? signal.reason
     : new PersonaAuthError('AUTH_FAILED', 'Run authentication aborted.')
 
-/** The timeline's sign-in facts; the adapter's own requests are not observed here. */
-const loginDetail = (persona: ResolvedPersona, result: AuthenticateResult | null) => ({
+/** The timeline's sign-in facts. */
+const loginDetail = (
+  persona: ResolvedPersona,
+  result: AuthenticateResult | null,
+  requests: SentRequest[],
+) => ({
   kind: 'persona_login' as const,
   handle: persona.handle,
   adapter: result?.adapterUsed ?? persona.loginConfig?.adapter ?? null,
   signInOrigin: persona.originAllowlist[0] ?? null,
   refreshIntervalSec: result?.refreshIntervalSec ?? null,
-  requests: { kind: 'not_recorded' as const },
+  requests: { kind: 'recorded' as const, requests },
 })
+
+/** The run's approved personas, recorded as the timeline's "load configured test personas" step. */
+export function loadRunPersonas(
+  timeline: StepAttempt<'persona_auth'>,
+  storage: PersonaAuthStore,
+  projectId: string,
+  approvedPersonaIds: readonly string[],
+): Map<string, ResolvedPersona> {
+  return timeline.trace({
+    atom: { kind: 'personas_loaded' },
+    run: () => resolveRunPersonas(storage, projectId, approvedPersonaIds),
+    succeeded: personas => ({
+      kind: 'personas_loaded',
+      personas: [...personas.values()].map(({ handle, authKind }) => ({
+        handle,
+        authKind,
+        signsIn: authKind === 'login',
+      })),
+    }),
+    failed: () => null,
+    scrub: redact,
+  })
+}
 
 export async function startPersonaRunRefreshers(
   host: PersonaRunRefresherHost,
@@ -78,20 +108,7 @@ export async function startPersonaRunRefreshers(
   }
 
   const timeline = new StepAttempt(storage, runId, 'persona_auth')
-  const resolved = timeline.trace({
-    atom: { kind: 'personas_loaded' },
-    run: () => resolveRunPersonas(storage, projectId, approvedPersonaIds),
-    succeeded: personas => ({
-      kind: 'personas_loaded',
-      personas: [...personas.values()].map(({ handle, authKind }) => ({
-        handle,
-        authKind,
-        signsIn: authKind === 'login',
-      })),
-    }),
-    failed: () => null,
-    scrub: redact,
-  })
+  const resolved = loadRunPersonas(timeline, storage, projectId, approvedPersonaIds)
   const loginPersonas = [...resolved.values()].filter(p => p.authKind === 'login')
   if (!loginPersonas.length) return []
 
@@ -142,6 +159,10 @@ export async function startPersonaRunRefreshers(
             if (runController.signal.aborted) {
               throw abortError(runController.signal)
             }
+            const requestLog = new LoginRequestLog(liveHostRuntime)
+            const scrub = (text: string) => redact(text, personaSecrets(resolved))
+            const sentRequests = () =>
+              requestLog.close().map(sent => ({ ...sent, path: scrub(sent.path) }))
             const result = await timeline.trace({
               atom: { kind: 'persona_login', handle: persona.handle },
               run: () =>
@@ -151,10 +172,11 @@ export async function startPersonaRunRefreshers(
                   persona.id,
                   runController.signal,
                   runId,
+                  { requestLog },
                 ),
-              succeeded: signedIn => loginDetail(persona, signedIn),
-              failed: () => loginDetail(persona, null),
-              scrub: text => redact(text, personaSecrets(resolved)),
+              succeeded: signedIn => loginDetail(persona, signedIn, sentRequests()),
+              failed: () => loginDetail(persona, null, sentRequests()),
+              scrub,
             })
             // A login that ignored abort and resolved after supersession must not register over the successor.
             if (runController.signal.aborted) throw abortError(runController.signal)

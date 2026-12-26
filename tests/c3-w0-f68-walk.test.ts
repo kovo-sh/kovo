@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, test } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { REPO_TOPOLOGY_TREE_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import { buildCodeGraph } from '../src/server/discovery/code-graph/index.ts'
 import { renderOverview } from '../src/server/discovery/code-graph/overview.ts'
@@ -32,7 +33,7 @@ function repo(files: Readonly<Record<string, string>>): string {
 /** Build the real graph of `files` and read it back: indexed paths, `coverage_gaps` rows and the overview text. */
 async function graph(files: Readonly<Record<string, string>>) {
   const dbPath = join(repo({}), 'graph.sqlite')
-  await buildCodeGraph(repo(files), dbPath, null)
+  await buildCodeGraph(repo(files), dbPath, null, UNRECORDED_TURN0)
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     return {

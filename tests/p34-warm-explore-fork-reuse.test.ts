@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { MAX_SHELL_HOST_WAIT_MS } from '../src/server/core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { openBuiltinSandboxRelay } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
@@ -387,6 +388,7 @@ describe('P34: host-served time is not billed to the shell timeout', () => {
       },
     }
     const sandbox = createSeamSandbox({
+      timeline: UNRECORDED_TURN0,
       leaseMode: 'sticky_workspace',
       pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
       runSignal: run.signal,

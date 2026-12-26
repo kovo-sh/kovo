@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
@@ -457,6 +458,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
 
     it('every workspace shell reads $KOVO_SHARED/kovo-sdk/kovo.d.ts (read-only plane, host-written)', async () => {
       const sandbox = createSeamSandbox({
+        timeline: UNRECORDED_TURN0,
         leaseMode: 'sticky_workspace',
         // Loopback "container": a real bash with the shared plane where the worker backend mounts it (`KOVO_SHARED`).
         pool: {
