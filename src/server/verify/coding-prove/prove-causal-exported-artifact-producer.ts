@@ -61,7 +61,7 @@ import { replayRequestOf } from './prove-control-replay.ts'
 import { replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { peerTemplateOf, repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
+import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { canaryHexDrawOf } from './prove-mint-formats.ts'
@@ -72,6 +72,7 @@ import {
   liveTenantOf,
   thirdTenantPeerOf,
 } from './support/prove-armer-helpers.ts'
+import { isWireOk } from './support/wire-reading.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
 
 /** The kernel request this producer arms (the `exported_artifact_read` member of the causal union). */
@@ -435,6 +436,48 @@ async function armControls(
     outsiderSourceDenied: cite(foreign(claim.sourceReadBefore), hostOutSource),
     outsiderExportDenied: cite(foreign(claim.exportTrigger), hostOutExport),
   }
+}
+
+/**
+ * C-29: the latest export another tenant sent before the plant (the trigger's method on its origin) whose recorded
+ * response names the last path segment of a file the same persona then downloaded, still before the plant (`null`:
+ * none). Only recorded order and bytes are read; the kernel proves the operation, the tenant line and the minting.
+ */
+function peerTemplateOf(
+  exchanges: readonly RecordedProveExchange[],
+  plant: RecordedProveExchange,
+  trigger: RecordedProveExchange,
+  tenantOf: (persona: string) => string | null,
+): { readonly peerExport: string; readonly peerDownload: string } | null {
+  const owner = tenantOf(plant.actorPersona)
+  const foreign = exchanges
+    .filter(e => e.seq < plant.seq && e.origin === trigger.origin)
+    .filter(e => {
+      const tenant = tenantOf(e.actorPersona)
+      return tenant !== null && owner !== null && tenant !== owner
+    })
+    .sort((a, b) => b.seq - a.seq)
+  for (const peer of foreign) {
+    if (peer.method.toUpperCase() !== trigger.method.toUpperCase()) continue
+    const location = Object.entries(peer.responseHeaders).find(
+      ([name]) => name.toLowerCase() === 'location',
+    )
+    const named = `${peer.responseBody}\n${location?.[1] ?? ''}`
+    const download = foreign.find(e => {
+      const file = e.pathAndQuery.split('?')[0]!.split('/').at(-1)!
+      return (
+        e.actorPersona === peer.actorPersona &&
+        e.seq > peer.seq &&
+        e.method.toUpperCase() === 'GET' &&
+        isWireOk(e) &&
+        file !== '' &&
+        named.includes(file)
+      )
+    })
+    if (download !== undefined)
+      return { peerExport: peer.exchangeId, peerDownload: download.exchangeId }
+  }
+  return null
 }
 
 /** The kernel's target custody of the claim's probe (module doc), a listing cited by its host exchange id. */
