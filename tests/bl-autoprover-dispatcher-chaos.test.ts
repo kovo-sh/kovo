@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { coalescedWake } from '../src/server/engine/coding-swarm/worker-dispatch-queue.ts'
@@ -425,17 +426,21 @@ describe('gate 7: a host wire fact starts no prover', () => {
 
   for (const own of [0, 1])
     it(`10 wire facts and ${own} session-authored lead(s) start ${own} prover(s)`, async () => {
-      const s = await scan({
-        agents: 4,
-        kernel: { runExploreScript },
-        root: turn => {
-          if (turn === 0) return reply(explore)
-          if (turn === 1)
-            return reply(...(own === 1 ? [lead('no owner check')] : []), bash('kovo-board leads'))
-          return reply(turn === 2 ? WAIT : FINISH)
-        },
-        child: () => reply(),
-      })
+      const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+      const s = await withContractScope(scope, () =>
+        scan({
+          agents: 4,
+          kernel: { runExploreScript },
+          root: turn => {
+            if (turn === 0) return reply(explore)
+            if (turn === 1)
+              return reply(...(own === 1 ? [lead('no owner check')] : []), bash('kovo-board leads'))
+            return reply(turn === 2 ? WAIT : FINISH)
+          },
+          child: () => reply(),
+        }),
+      )
+      scope.assertClean()
       const listed = s.text(ROOT).match(/^.*\[open\].*\[wire_fact multi_persona_write\].*$/gm)
       assert.equal(new Set(listed).size, 10, s.text(ROOT))
       assert.equal(s.opened.length, own)
