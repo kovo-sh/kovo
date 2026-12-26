@@ -544,6 +544,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       lineage: new ExchangeJarLineage(),
       hopCookieLineage: null,
       jarSnapshot: null,
+      forkCookieGap: null,
       companionHeaders: new Map(),
       extraSecrets: [],
       defaultRps: (grant.tier ?? 1) === 3 ? 3 : defaultMaxRpsPerOrigin,

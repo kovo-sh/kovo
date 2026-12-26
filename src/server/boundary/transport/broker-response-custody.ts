@@ -10,6 +10,7 @@ import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
+  ForkHopSession,
   RuntimeJarSnapshotHandle,
   RuntimeResponseBinaryCustody,
   RuntimeResponseHeaderCustody,
@@ -140,6 +141,12 @@ export function responseCredentialAttestationOf(res: {
     ...cut,
   }
 }
+
+/** The session a fork-dialed exchange rode, forwarded on every fork hop (an anonymous one included). */
+export const responseForkSessionOf = (res: {
+  readonly forkSession?: ForkHopSession | undefined
+}): { readonly forkSession?: ForkHopSession } =>
+  res.forkSession === undefined ? {} : { forkSession: res.forkSession }
 
 /**
  * The ONE projection of an exchange's broker-observed egress socket address onto engine / prove responses (live seam,

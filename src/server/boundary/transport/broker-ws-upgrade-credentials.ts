@@ -94,7 +94,10 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     personaHandle: string | undefined,
     vaultHeaders: Record<string, string> | undefined,
   ): Promise<WsUpgradeCredentials> {
-    if (personaHandle === undefined || vaultHeaders === undefined) return NO_WS_CREDENTIALS
+    if (personaHandle === undefined || vaultHeaders === undefined) {
+      this.captureS0Vault(req.custody.kind === 'run' ? { runId: req.custody.runId } : {}, grant)
+      return NO_WS_CREDENTIALS
+    }
     const hop = upgradeRequestOf(req, url.origin, personaHandle)
     const secrets: NamedSecret[] = []
     const login = await this.resolveEffectivePersonaHeaders(

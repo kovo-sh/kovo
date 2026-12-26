@@ -392,6 +392,12 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     deny('persona_unresolved', `Persona "${personaHandle}" could not be resolved from run grant.`)
   }
 
+  /** Freeze the run's persona credentials at its first hop, an anonymous one included (`S0SessionVault`). */
+  protected captureS0Vault(req: Pick<BrokerHttpRequest, 'runId'>, grant: Grant): void {
+    const runKey = this.resolveScopeRunKey(req, grant)
+    if (runKey !== 'default') this.s0Vault.capture(runKey, grant.personas)
+  }
+
   /**
    * Shared or isolated persona headers of one exchange. A login freshly minted for an isolated session runs the
    * custody's one-GET `SessionConcurrencyMode` probe of the shared session (single-session eviction + cookie escrow).
@@ -406,6 +412,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     extraSecrets: NamedSecret[],
     raceBurst?: boolean,
   ) {
+    this.captureS0Vault(req, grant)
     const resolved = await resolveEffectiveBrokerPersonaHeaders({
       req,
       runId: this.resolveScopeRunKey(req, grant),
@@ -416,6 +423,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
       extraSecrets,
       isolatedSessions: req.forkDial === undefined ? this.isolatedSessions : this.forkSessions,
       forkLogins: this.forkLogins,
+      s0Vault: this.s0Vault,
       ...(this.mintIsolatedSessionHandler !== undefined
         ? { mintIsolatedSession: this.mintIsolatedSessionHandler }
         : {}),

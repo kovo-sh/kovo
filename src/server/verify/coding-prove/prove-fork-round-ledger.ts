@@ -15,7 +15,7 @@
  * A round once on a fork never dials the live target again (`fork_spent` is terminal for its wire).
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type {
@@ -110,6 +110,8 @@ export type RoundUniverseState =
       /** The grant epochs opened on this fork alone (dropped with it: its grants never touched another universe). */
       readonly epochs: OriginStateEpochLedger
       readonly dial: ForkHopDial
+      /** The round's last host tick before the fork was installed: every hop of the round is sent after it. */
+      readonly installedAt: number
     }
   | { readonly kind: 'fork_scope'; readonly dial: ForkHopDial | null }
   | { readonly kind: 'twins_live' }
@@ -121,7 +123,15 @@ export interface ForkScopedExchange {
   readonly exchangeId: string
   readonly forkId: string
   readonly role: ForkScopeRole
+  /** The session the broker says it rode. */
+  readonly session: ForkHopSession
 }
+
+/** The session of a fork exchange whose channel reports none (a WebSocket upgrade, a browser's own wire). */
+export const UNREAD_FORK_SESSION: ForkHopSession = Object.freeze({
+  kind: 'unattested',
+  reason: 'channel_unread',
+})
 
 /**
  * The round's fork ledger (`RoundState.fork`): the universe its wire is committed to, and which recorded exchanges

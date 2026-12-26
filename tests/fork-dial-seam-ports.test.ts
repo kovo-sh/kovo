@@ -183,7 +183,10 @@ describe('kovo.ws dials the universe its round is on', () => {
     assert.equal(ids.length, 2)
     assert.deepEqual(
       h.state.fork.scopes,
-      ids.map(exchangeId => ({ exchangeId, forkId: FORK_ID, role: 'probe' })),
+      ids.map(exchangeId => ({
+        ...{ exchangeId, forkId: FORK_ID, role: 'probe' },
+        session: { kind: 'unattested', reason: 'channel_unread' },
+      })),
     )
     for (const e of h.state.exchanges) assert.equal(e.origin, h.live.origin)
     const dialed = h.counters.filter(c => c === 'coding_prove.fork.ws_hop_dialed')

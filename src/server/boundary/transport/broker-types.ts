@@ -16,6 +16,7 @@ import type { WireFraming } from '../../core/ports/session-custody-port.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { WireBodyCaptureFlag } from '../../core/http/wire-contracts.ts'
 import type {
+  ForkHopSession,
   RuntimeForkDial,
   RuntimeHostCookieSlotSwap,
   RuntimeJarSnapshotHandle,
@@ -396,6 +397,8 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   readonly wireFraming?: Readonly<WireFraming>
   /** The jar entries this persona read presented, behind an opaque handle; absent = not a snapshotted hop. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
+  /** The session a fork-dialed exchange rode (`forkHopSessionOf`); absent = a live exchange. */
+  readonly forkSession?: ForkHopSession
   /** DJ-RCP S2 (CE-21): some hop's raw response `Set-Cookie` line exceeded the per-line header ceiling (`true` only). */
   readonly responseSetCookieHeaderTruncated?: boolean
 }
