@@ -3,10 +3,11 @@
  *   - `composeStartBase`: main plus the checked tips of the unlanded upstreams, the commit the job branches from;
  *   - `replayOwnChange`: once the upstreams landed, the job's own change as ONE commit on the current main. The merge
  *     base is the start base, so whatever the upstreams were when the job started never reads as the job's diff, also
- *     when a repair rewrote or dropped part of them, or when they never landed. A conflict changes nothing.
+ *     when a repair rewrote or dropped part of them, or when they never landed. A tip rebuilt without the start base is
+ *     refused: against it, everything the tip lacks would read as deleted by the job. A conflict changes nothing.
  */
 import { existsSync } from 'node:fs'
-import { commitOf } from './kovo-dispatch-dag-early-record.mts'
+import { commitOf, resolveCommand, startBaseInHistory } from './kovo-dispatch-dag-early-record.mts'
 import { mergedCommit } from './pre-enqueue-merged-commit.mts'
 
 export type Git = (
@@ -72,8 +73,19 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
   if (!tip) return { kind: 'replayed', base: main, tip: null }
   const mergedMain = landedMain === null ? false : tipContains(git, repoRoot, landedMain, tip)
   if (mergedMain === null) return fault('ancestry-unreadable')
+  let start = startBase
   let base = startBase
-  if (mergedMain) {
+  if (!mergedMain) {
+    const own = startInTip(git, { repoRoot, startBase, tip })
+    if (own.kind === 'unreadable') return fault('start-base-unreadable', own.why)
+    if (own.kind === 'absent') {
+      return fault(
+        `its history no longer holds the start base ${startBase}. Check that \`git diff main...${branch}\` is only ` +
+          `its own change, then run \`${resolveCommand(repoRoot, branch)} --resolved $(git rev-parse ${branch})\``,
+      )
+    }
+    base = start = own.sha
+  } else {
     const mb = git(repoRoot, ['merge-base', main, tip])
     if (mb.code !== 0 || !mb.stdout) return fault('no-merge-base', mb.stderr)
     base = mb.stdout.split('\n')[0]!
@@ -87,10 +99,36 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
   const [tree, ...files] = merge.stdout.split('\n').filter(Boolean)
   if (merge.code === 1) return { kind: 'conflict', base: main, files: [...new Set(files)] }
   if (!tree) return fault('merge-tree printed no tree')
-  const next = ownCommit(git, { repoRoot, main, tip, tree, startBase })
+  const next = ownCommit(git, { repoRoot, main, tip, tree, startBase: start })
   if (next === null) return fault('commit-tree')
   const moved = moveBranch(git, at, tip, next)
   return moved === null ? { kind: 'replayed', base: main, tip: next } : fault('branch-move', moved)
+}
+
+type StartInTip =
+  | { readonly kind: 'found'; readonly sha: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreadable'; readonly why: string }
+
+/**
+ * The commit of the tip's history its own change starts after: the start base, or the copy a rebase made of it. The
+ * start base is an empty commit, so a copy with content (an amend) also holds own work and marks no such point.
+ */
+function startInTip(
+  git: Git,
+  at: { repoRoot: string; startBase: string; tip: string },
+): StartInTip {
+  const { repoRoot, startBase, tip } = at
+  const contained = tipContains(git, repoRoot, startBase, tip)
+  if (contained === null) return { kind: 'unreadable', why: 'ancestry' }
+  if (contained) return { kind: 'found', sha: startBase }
+  const copy = startBaseInHistory(git, repoRoot, tip)
+  if (copy.kind === 'none') return { kind: 'absent' }
+  if (copy.kind === 'unreadable') return copy
+  const sha = copy.record.startBase
+  const { code, stderr } = git(repoRoot, ['diff', '--quiet', `${sha}^`, sha])
+  if (code === 0) return { kind: 'found', sha }
+  return code === 1 ? { kind: 'absent' } : { kind: 'unreadable', why: stderr }
 }
 
 /**
