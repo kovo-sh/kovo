@@ -4,7 +4,8 @@
  * (`../effects/observational-quotient-effect.ts`): the round is a ledger of sealed arms (host order stamp on the
  * round's one counter, the host's single-pass `QuotientRequest` decode `decoded | contradicted | truncated`, the
  * whole-or-truncated response) plus either one citation per six-arm name (`base_1 < base_2 < t1 < f1 < f2 < t2`, or
- * the mirror; an arm the host never recorded is `missing`) and the round's observation plane (`http_abba`), or a
+ * the mirror; an arm the host never recorded is `missing`) and the round's observation plane, a first-order
+ * host-randomized schedule citing its two baselines and `2K` injected arms (`RandomizedQuotientRound`), or a
  * `stored_trigger_abba` schedule citing every store and trigger read of its `2 + 2K` host-randomized steps from the
  * same ledger (`StoredQuotientRound`). Stored pairs are ADJACENT (Space 2, `O_K`; sync with the effect's module doc):
  * pair `k` is `[injected[2k], injected[2k + 1]]`, one true and one false step in the orientation the host drew by
@@ -20,7 +21,9 @@
  *    model-supplied one never controls the dimension (`operand_not_host_fresh`), whatever else the round shows.
  *
  * `settleQueryDifferentialRound` is the one authoritative `query_differential` settlement (`sqli_boolean` / `nosqli`;
- * `sqli_error` never confirms on this plane): the host's six recorded `http_abba` arms are sealed through one
+ * `sqli_error` never confirms on this plane; a six-arm round is the screen that never confirms, a `RandomizedQueryDiffRound`
+ * the first-order proof). The first-order plane is read off the sealed statuses (`firstOrderPlaneOf`), never claimed by the
+ * host. The host's recorded arms are sealed through one
  * `EvidenceView` (raw wire text wins over pre-parsed records), each decoded once into its `QuotientRequest` over the
  * whole request plane (`sealedQuotientRequest`: the recorded origin rides the route, so an arm sent to another origin is
  * `route_mismatch`; every path segment, sealed query pair, body leaf and slotted header is a leaf, so no request byte
@@ -31,6 +34,8 @@
  */
 import {
   evaluateObservationalQuotientEffect,
+  isLookupDenialStatus,
+  type FirstOrderPlaneKind,
   type ObservationPlane,
   type ObservationalQuotientInput,
   type ObservationalQuotientResult,
@@ -41,6 +46,8 @@ import {
   type QuotientLeaf,
   type QuotientRequest,
   type QuotientResponse,
+  type RandomizedPlane,
+  type RandomizedSchedule,
   type RoundCanaries,
   type StoredInjectedStep,
   type StoredPolarity,
@@ -52,16 +59,13 @@ import {
   type SqlBreakoutCanary,
   type SqlStatementJournal,
 } from '../effects/sql-containment.ts'
-import { parseDecodedFormUrlEncodedPlane } from '../../../core/http/decoded-param-plane.ts'
 import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
-import { decodeMultipartEnvelope } from '../../../protocol/multipart-envelope.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
 import type { EvidenceView } from '../../evidence-view/types.ts'
-import { asJson } from '../../support/json-leaves.ts'
 import { foldOutcome, outcomeIsOk, type OutcomeExchange } from '../../support/typed-outcome.ts'
-import { wireTextIdentity } from '../../support/wire-text-identity.ts'
-import { decodeComponentOrNull, walkJsonLeaves } from '../../wire-leaves.ts'
+import { requestBodyLeaves } from '../../support/wire-body-identity.ts'
+import { decodeComponentOrNull } from '../../wire-leaves.ts'
 
 /** A host exchange id of the round's sealed ledger (the adapter resolves it to the arm the host sealed). */
 type ArmId = string
@@ -105,9 +109,19 @@ export interface StoredQuotientRound {
   readonly slot: string
   readonly plane: QuotientRoundPlane
 }
-const isStoredRound = (
-  r: ObservationalQuotientRound | StoredQuotientRound,
-): r is StoredQuotientRound => r.plane.kind === 'stored_trigger_abba'
+/** One host-sealed first-order randomized schedule round; the probe is one injected arm. */
+export interface RandomizedQuotientRound {
+  readonly ledger: readonly SealedQuotientArm[]
+  readonly probe: ArmId
+  readonly slot: string
+  readonly plane: RandomizedPlane<CitedQuotientArm>
+}
+type SealedQuotientRound =
+  | ObservationalQuotientRound
+  | RandomizedQuotientRound
+  | StoredQuotientRound
+const isStoredRound = (r: SealedQuotientRound): r is StoredQuotientRound =>
+  r.plane.kind === 'stored_trigger_abba'
 
 const ARM_NAMES: readonly QuotientArmName[] = [
   'base_1',
@@ -143,11 +157,13 @@ const fail = (rejectCode: Code, reason: string): Fail =>
  * effect then rejects it `plane_unsupported`.
  */
 const planeCanaries = (p: ObservationPlane): readonly QuotientCanary[] =>
-  p.kind === 'http_abba' ? [p.operandCanaries.round_1, p.operandCanaries.round_2] : []
+  p.kind === 'http_abba' || p.kind === 'status_abba'
+    ? [p.operandCanaries.round_1, p.operandCanaries.round_2]
+    : []
 
-/** Resolves, custody-checks and settles one sealed six-arm or stored-schedule round (module doc); pure. */
+/** Resolves, custody-checks and settles one sealed six-arm, randomized or stored-schedule round (module doc); pure. */
 export function settleObservationalQuotientRound(
-  round: ObservationalQuotientRound | StoredQuotientRound,
+  round: SealedQuotientRound,
 ): ObservationalQuotientResult {
   const ledger = new Map<ArmId, SealedQuotientArm>()
   for (const arm of round.ledger) {
@@ -169,6 +185,7 @@ export function settleObservationalQuotientRound(
     }
   }
   if (isStoredRound(round)) return settleStoredRound(round, resolveArm)
+  if (!('arms' in round)) return settleRandomizedRound(round, resolveArm)
   const arms = new Map<QuotientArmName, QuotientArm>()
   for (const name of ARM_NAMES) {
     const arm = resolveArm(round.arms[name], name)
@@ -183,6 +200,26 @@ export function settleObservationalQuotientRound(
     plane: round.plane,
   }
   return evaluateObservationalQuotientEffect(round.probe, input)
+}
+
+/** The first-order randomized leg: both baselines, then every injected arm, resolved in host send order. */
+function settleRandomizedRound(
+  { probe, slot, plane: p }: RandomizedQuotientRound,
+  resolveArm: (c: CitedQuotientArm, label: string) => Fail | QuotientArm,
+): ObservationalQuotientResult {
+  const arms: QuotientArm[] = []
+  for (const [k, c] of [...p.baselines, ...p.injected.map(s => s.arm)].entries()) {
+    const arm = resolveArm(c, k < 2 ? `base_${k + 1}` : storedStepName(k - 2))
+    if ('ok' in arm) return arm
+    arms.push(arm)
+  }
+  if (p.pairCanaries.some(c => c.kind !== 'host_minted'))
+    return fail('causal_boundary_uncontrolled', 'operand_not_host_fresh')
+  const injected = p.injected.map((s, k) => ({ polarity: s.polarity, arm: arms[k + 2]! }))
+  return evaluateObservationalQuotientEffect(probe, {
+    slot,
+    plane: { ...p, baselines: [arms[0]!, arms[1]!], injected },
+  })
 }
 
 /** The stored-schedule leg: every step's store, then its trigger, resolved in host send order. */
@@ -231,12 +268,19 @@ export interface QueryDiffExchange extends OutcomeExchange {
   readonly pathAndQuery: string
   readonly stamp: QuotientArmStamp
 }
-/** One host-recorded six-arm first-order `query_differential` round (`false_2` is the claim's probe). */
+/** One six-arm first-order screen (`false_2` is the claim's probe): it names a defect, and never confirms. */
 export interface FirstOrderQueryDiffRound {
   readonly vulnClass: QueryDiffVulnClass
   readonly arms: Readonly<Record<QuotientArmName, QueryDiffExchange>>
   /** QA-C60-D6BF58B14D: the host-minted operand words of each ABBA round (`round_1` = `true_1 / false_1`). */
   readonly roundCanaries: RoundCanaries
+}
+/** One first-order host-randomized schedule in send order; the last injected false arm is the probe. */
+export interface RandomizedQueryDiffRound extends RandomizedSchedule<QueryDiffExchange> {
+  readonly vulnClass: QueryDiffVulnClass
+  readonly order: 'randomized_pairs'
+  /** Pair `k`'s host-minted operand words. */
+  readonly pairCanaries: readonly QuotientCanary[]
 }
 /**
  * A two-step stored round (`stored_trigger_abba`): `2 + 2K` host steps in send order, each a STORE request (the slot
@@ -263,7 +307,11 @@ export interface SqlContainmentRound {
   readonly canary: SqlBreakoutCanary
   readonly journal: SqlStatementJournal
 }
-export type QueryDiffRound = FirstOrderQueryDiffRound | StoredQueryDiffRound | SqlContainmentRound
+export type QueryDiffRound =
+  | FirstOrderQueryDiffRound
+  | RandomizedQueryDiffRound
+  | StoredQueryDiffRound
+  | SqlContainmentRound
 type QuotientQueryDiffRound = Exclude<QueryDiffRound, SqlContainmentRound>
 const isStored = (r: QueryDiffRound): r is StoredQueryDiffRound =>
   'order' in r && r.order === 'store_then_trigger'
@@ -278,6 +326,8 @@ export interface QueryDiffVerdict {
   readonly reason: string
   /** The offending arm of an arm-level reject (repeated response key, envelope error), else the probe (`false_2`). */
   readonly witnessExchangeId: string
+  /** A confirmed round's computed proof entropy in bits (schedule draw, or breakout canary); `0` when rejected. */
+  readonly entropyBits: number
 }
 
 const headerName = (k: string): string => k.trim().toLowerCase()
@@ -326,90 +376,6 @@ function unslottedHeaders(arms: readonly PolarExchange[]): Set<string> {
   return out
 }
 
-/** A parsed JSON body with every scalar folded to its type: keys, nesting, array arity, `null` slots and scalar types. */
-const jsonShape = (node: unknown): unknown =>
-  Array.isArray(node)
-    ? node.map(jsonShape)
-    : node !== null && typeof node === 'object'
-      ? Object.fromEntries(Object.entries(node).map(([k, v]) => [k, jsonShape(v)]))
-      : node === null
-        ? null
-        : typeof node
-
-/**
- * The body plane as leaves: a JSON body (any transport: a GraphQL document and its variables, a JSON-RPC method and
- * params) is every scalar leaf plus its `body#shape` (the null / empty-container structure and scalar types no
- * `String(value)` leaf carries), bound to its wire text (`wireTextIdentity`: a repeated key is `contradicted`, a number
- * lexeme the decode folds — `1.0`, an integer past 2^53 — is `truncated`); an `application/x-www-form-urlencoded` body
- * is its own lossless pairs (`form:` leaves; a repeated key or malformed escape is `contradicted`, as the query's); a
- * `multipart/*` body is `multipartLeaves`; any other body (opaque text / XML) is one whole-text `body:` leaf. `truncated`
- * past the walk bound.
- */
-function bodyLeaves(
-  e: QueryDiffExchange,
-  body: string | undefined,
-): readonly QuotientLeaf[] | 'contradicted' | 'truncated' {
-  if (body === undefined || body === '') return []
-  const json = asJson(body)
-  if (json !== undefined) {
-    const id = wireTextIdentity(body, json)
-    if (id.kind === 'unbound')
-      return id.reason === 'duplicate_json_key' ? 'contradicted' : 'truncated'
-    const w = walkJsonLeaves(json, { onOverflow: 'fail', prefix: 'body:' })
-    if (!w.ok) return 'truncated'
-    return [
-      ...w.leaves.map(l => ({ path: l.path, value: l.value })),
-      { path: 'body#shape', value: JSON.stringify(jsonShape(json)) },
-    ]
-  }
-  const mediaType = (headerValues(e).get('content-type') ?? '')
-    .split(';', 1)[0]!
-    .trim()
-    .toLowerCase()
-  if (mediaType === 'application/x-www-form-urlencoded') {
-    // As the query string's: a repeated key has two readings, a malformed escape none.
-    const form = parseDecodedFormUrlEncodedPlane(body)
-    if (form.kind !== 'unique') return 'contradicted'
-    return form.entries.map(([k, value]) => ({ path: `form:${k}`, value }))
-  }
-  if (mediaType.startsWith('multipart/')) return multipartLeaves(e, body)
-  return [{ path: 'body:', value: body }]
-}
-
-/**
- * A `multipart/*` body as one leaf per part content (`multipart:<i>`, the slot a part value carries), one per raw part
- * header block (`multipart:<i>#head`: name, filename, part content-type and separator bytes) and one `multipart#frame`
- * (boundary, EOL, preamble, epilogue). The leaves bind only when they re-encode the wire text byte for byte: an
- * envelope the shared RFC 2046 decoder rejects (ambiguous boundary, disposition or delimiter) is `contradicted`, and
- * one it decodes but cannot re-encode exactly (transport padding, mixed EOLs) is `truncated` — never a byte unbound.
- */
-function multipartLeaves(
-  e: QueryDiffExchange,
-  body: string,
-): readonly QuotientLeaf[] | 'contradicted' | 'truncated' {
-  const env = decodeMultipartEnvelope(headerValues(e).get('content-type'), body)
-  if (env === null) return 'contradicted'
-  const marker = `--${env.boundary}`
-  const encoded =
-    env.preamble +
-    marker +
-    env.parts
-      .map(p => `${env.eol}${p.rawHeaders}${p.headerSeparator}${p.rawBody}${env.eol}${marker}`)
-      .join('') +
-    `--${env.epilogue}`
-  if (encoded !== body) return 'truncated'
-  return [
-    {
-      path: 'multipart#frame',
-      value: JSON.stringify([env.boundary, env.eol, env.preamble, env.epilogue]),
-    },
-    ...env.parts.flatMap((p, k) => [
-      { path: `multipart:${k}#head`, value: `${p.rawHeaders}${p.headerSeparator}` },
-      { path: `multipart:${k}`, value: p.rawBody },
-    ]),
-  ]
-}
-
 const requestUrl = (e: QueryDiffExchange): URL => new URL(e.pathAndQuery, 'http://round.invalid')
 const pathSegments = (url: URL): readonly string[] => url.pathname.slice(1).split('/')
 
@@ -440,7 +406,7 @@ const pathSpelling = (e: QueryDiffExchange, slot: string | null): QuotientLeaf =
  * query or JSON key — or a lossy body never decodes). Every request byte outside the slot binds (C-BIND-2): the route
  * carries the recorded origin and the URL's own origin (an arm sent elsewhere on one path never matches), `path:<i>`
  * leaves are the decoded path segments (a malformed escape is `contradicted`), `query:` leaves are the sealed query pairs themselves (never a merged decode a body key could shadow, nor a non-REST decode
- * that drops a GraphQL document), then `bodyLeaves` and every slotted `header:` leaf.
+ * that drops a GraphQL document), then `requestBodyLeaves` and every slotted `header:` leaf.
  */
 function sealedQuotientRequest(
   view: EvidenceView,
@@ -462,7 +428,7 @@ function sealedQuotientRequest(
   const url = requestUrl(e)
   const path = pathLeaves(url)
   if (path === null) return { kind: 'contradicted' }
-  const bodyPlane = bodyLeaves(e, body)
+  const bodyPlane = requestBodyLeaves(headerValues(e).get('content-type'), body)
   if (typeof bodyPlane === 'string') return { kind: bodyPlane }
   const d = decodeProtocolRequest({ method: e.method, path: e.pathAndQuery, headers, body })
   return {
@@ -517,9 +483,21 @@ function polarExchanges(input: QuotientQueryDiffRound): {
   readonly stores: readonly PolarExchange[]
   readonly triggers: readonly PolarExchange[]
 } {
-  if (!isStored(input))
+  if ('arms' in input)
     return {
       stores: ARM_NAMES.map(name => ({ name, group: SIX_ARM_GROUP[name], ex: input.arms[name] })),
+      triggers: [],
+    }
+  if (!isStored(input))
+    return {
+      stores: [
+        ...input.baselines.map((ex, k) => ({ name: `base_${k + 1}`, group: 'base' as const, ex })),
+        ...input.injected.map((s, k) => ({
+          name: storedStepName(k),
+          group: s.polarity,
+          ex: s.arm,
+        })),
+      ],
       triggers: [],
     }
   const steps = [
@@ -532,9 +510,20 @@ function polarExchanges(input: QuotientQueryDiffRound): {
   }
 }
 
+/** The first-order plane the sealed statuses show: `status_abba` when every false arm is a lookup denial. */
+const firstOrderPlaneOf = (arms: readonly PolarExchange[]): FirstOrderPlaneKind =>
+  arms.every(a => a.group !== 'false' || isLookupDenialStatus(a.ex.status ?? 0))
+    ? 'status_abba'
+    : 'http_abba'
+
 /** The verdict / reject constructors of one round whose probe is `probe`. */
 function verdictsOf(vulnClass: QueryDiffVulnClass, probe: string) {
-  const verdict = (reasonCode: string, reason: string, witness = probe): QueryDiffVerdict =>
+  const verdict = (
+    reasonCode: string,
+    reason: string,
+    witness = probe,
+    entropyBits = 0,
+  ): QueryDiffVerdict =>
     Object.freeze({
       confirmed: reasonCode === 'confirmed',
       oracleId: 'query_differential',
@@ -542,6 +531,7 @@ function verdictsOf(vulnClass: QueryDiffVulnClass, probe: string) {
       reasonCode,
       reason,
       witnessExchangeId: witness,
+      entropyBits,
     })
   const reject = (r: Fail, witness = probe): QueryDiffVerdict =>
     verdict(r.unsat.reason.split(':', 1)[0]!, `${r.rejectCode}: ${r.unsat.reason}`, witness)
@@ -580,10 +570,12 @@ function settleSqlContainmentRound(input: SqlContainmentRound): QueryDiffVerdict
   return verdict(
     'confirmed',
     "the host canary's minted quote closed the application's SQL string literal in the server's own statement log",
+    probe.exchangeId,
+    result.entropyBits,
   )
 }
 
-/** Seals, decodes and settles one host-recorded six-arm, stored or SQL-containment round (module doc); pure. */
+/** Seals, decodes and settles one host-recorded six-arm, randomized, stored or SQL-containment round (module doc); pure. */
 export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVerdict {
   if (isContainment(input)) return settleSqlContainmentRound(input)
   const round: QuotientQueryDiffRound = input
@@ -662,6 +654,7 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     kind: 'observed',
     arm: e.exchangeId,
   })
+  const kind = firstOrderPlaneOf(stores)
   const settle = (arms: readonly SealedQuotientArm[]) =>
     isStored(round)
       ? settleObservationalQuotientRound({
@@ -693,10 +686,25 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
           ledger: arms,
           probe,
           slot,
-          arms: Object.fromEntries(
-            ARM_NAMES.map(n => [n, observed(round.arms[n])] as const),
-          ) as Record<QuotientArmName, CitedQuotientArm>,
-          plane: { kind: 'http_abba', operandCanaries: round.roundCanaries },
+          ...('arms' in round
+            ? {
+                arms: Object.fromEntries(
+                  ARM_NAMES.map(n => [n, observed(round.arms[n])] as const),
+                ) as Record<QuotientArmName, CitedQuotientArm>,
+                plane: { kind, operandCanaries: round.roundCanaries },
+              }
+            : {
+                plane: {
+                  kind,
+                  scheduleCustody: round.scheduleCustody,
+                  baselines: [observed(round.baselines[0]), observed(round.baselines[1])],
+                  injected: round.injected.map(s => ({
+                    polarity: s.polarity,
+                    arm: observed(s.arm),
+                  })),
+                  pairCanaries: round.pairCanaries,
+                },
+              }),
         })
   // Custody, order and the request plane judge before any response (the effect's own precedence): the round settled
   // with every response unread stops at its first earlier miss, else at `response_truncated`. A response-plane error
@@ -712,6 +720,8 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
       ['trigger:', triggers],
     ] as const)
       for (const [code, group] of OUTCOME_GROUPS) {
+        // The status plane's false arms are lookup denials by construction (`firstOrderPlaneOf`).
+        if (group === 'false' && !isStored(round) && kind === 'status_abba') continue
         const errored = arms.find(a => a.group === group && !outcomeIsOk(foldOutcome(a.ex)))
         if (errored !== undefined)
           return reject(
@@ -729,6 +739,9 @@ export function settleQueryDifferentialRound(input: QueryDiffRound): QueryDiffVe
     isStored(round)
       ? `stored base ≈ true ≠ false on the trigger reads outside repeat-drift noise across ${round.pairCanaries.length} ` +
           'host-fresh pairs in a host-randomized schedule'
-      : 'base ≈ true ≠ false outside repeat-drift noise across two host-fresh ABBA pairs',
+      : `base ≈ true ≠ false ${kind === 'status_abba' ? 'by lookup status' : 'outside repeat-drift noise'} across ` +
+          `${stores.length / 2 - 1} host-fresh pairs in a host-randomized schedule`,
+    probe,
+    result.entropyBits,
   )
 }

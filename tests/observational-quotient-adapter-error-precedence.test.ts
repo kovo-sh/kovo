@@ -16,6 +16,7 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import {
+  decidingRound,
   sixArmRound,
   withHostCanaries,
   type QueryDiffExchange,
@@ -85,7 +86,7 @@ const settle = (input: QueryDiffInput, edit: (arms: Arms) => void = () => {}) =>
   const round = sixArmRound(input)
   const arms = { ...round.arms } as Arms
   edit(arms)
-  return settleQueryDifferentialRound({ ...round, arms })
+  return settleQueryDifferentialRound(decidingRound({ ...round, arms }))
 }
 const serverError = <T extends OutcomeExchange>(e: T): T => ({
   ...e,

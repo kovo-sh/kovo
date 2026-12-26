@@ -72,7 +72,12 @@ import {
   type AlgebraicEvalRound,
 } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { buildAlgebraicRound } from './helpers/algebraic-eval-round-kit.ts'
-import { qdiffPinInput, sixArmRound, type QdiffPin } from './helpers/query-diff-canaries.ts'
+import {
+  decidingRound,
+  qdiffPinInput,
+  sixArmRound,
+  type QdiffPin,
+} from './helpers/query-diff-canaries.ts'
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -225,7 +230,7 @@ test('relayed custody facades: query-differential and protocol-state twins mint 
   const qd = pinsOf<QdiffPin>('qdiffPins')
   assert.ok(qd.some(p => p.side === 'tp'))
   for (const p of qd) {
-    const round = sixArmRound(qdiffPinInput(p))
+    const round = decidingRound(sixArmRound(qdiffPinInput(p)))
     const want = rawSettleQueryDifferentialRound(round)
     const got = settleQueryDifferentialRound(round)
     if (p.side === 'tp') assertMinted(got, want, p.id)

@@ -2,7 +2,7 @@
  * @kernel
  * P2-2D-4a2 prereq: the `observational_quotient` causal adapter (`kernel/causal/adapters/observational-quotient-
  * adapter.ts`) and its six-arm host producer (`preparations/query-differential.ts`). A host-minted six-arm round
- * (`base_1 < base_2 < t1 < f1 < f2 < t2`) confirms; the rejecting FP pin (an order-sensitive phrase lookup over
+ * (`base_1 < base_2 < t1 < f1 < f2 < t2`) screens clean (the host then sends the 16-pair randomized schedule); the rejecting FP pin (an order-sensitive phrase lookup over
  * model-supplied operand words) rejects `operand_not_host_fresh`, and so do an unstable baseline, a missing / uncited /
  * unstamped arm and a truncated / contradicted request with typed misses. The producer's settled round is the one
  * authoritative `query_differential` verdict (one telemetry tag per settlement); a round that never repeated its baseline is
@@ -124,6 +124,8 @@ function vulnerableTwin(): Round {
 const settle = (r: Round): ObservationalQuotientResult => settleObservationalQuotientRound(r)
 const reason = (r: ObservationalQuotientResult): string =>
   r.ok ? 'confirmed' : r.unsat.reason.split(':', 1)[0]!
+/** A six-arm round with no defect of its own: the screen's best outcome (only a randomized schedule confirms). */
+const CLEAN_SCREEN = 'schedule_entropy_too_low'
 const edit = (mutate: (r: Round) => void, from = vulnerableTwin): Round => {
   const r = from()
   mutate(r)
@@ -132,9 +134,9 @@ const edit = (mutate: (r: Round) => void, from = vulnerableTwin): Round => {
 const arm = (r: Round, id: string) => r.ledger.find(a => a.exchangeId === id)!
 
 describe('observational_quotient adapter: six-arm host round', () => {
-  it('a host-minted six-arm round confirms (vulnerable twin)', () => {
+  it('a host-minted six-arm round screens clean (vulnerable twin)', () => {
     const out = settle(vulnerableTwin())
-    assert.equal(reason(out), 'confirmed')
+    assert.equal(reason(out), CLEAN_SCREEN)
   })
 
   it('R3-05 FP pin: model-supplied operands reject operand_not_host_fresh (pin expects confirmed=false)', () => {
@@ -218,7 +220,7 @@ describe('observational_quotient adapter: six-arm host round', () => {
   })
 
   it('S6-003: a cast plane of any other kind (the retired db_snapshot_diff) rejects plane_unsupported', () => {
-    assert.equal(reason(settle(vulnerableTwin())), 'confirmed')
+    assert.equal(reason(settle(vulnerableTwin())), CLEAN_SCREEN)
     const retired = edit(x => {
       x.plane = { ...x.plane, kind: 'db_snapshot_diff' } as unknown as Round['plane']
     })
@@ -272,10 +274,10 @@ function booleanPairRound(rows: (id: string) => string, canaries?: RoundCanaries
 const FILTERED = (id: string) => (id.startsWith('f') ? '[]' : '[{"id":1,"label":"alpha"}]')
 
 describe('observational_quotient adapter: HTTP boolean-pair operands and repeat-drift Noise', () => {
-  it('(a) 64-bit-safe boolean-pair TP: request-id / timestamp drift is projected out, the round confirms', () => {
+  it('(a) 64-bit-safe boolean-pair TP: request-id / timestamp drift is projected out, the round screens clean', () => {
     const r = booleanPairRound(FILTERED)
     assert.ok(DRAW_BITS < 127 && Number.isSafeInteger(Number(DRAWS.round_2[1])))
-    assert.equal(reason(settle(r)), 'confirmed')
+    assert.equal(reason(settle(r)), CLEAN_SCREEN)
   })
 
   it('(b) volatile-only clean twin: every true / false difference lies in Noise, rejects ambiguous', () => {
@@ -395,6 +397,7 @@ describe('observational_quotient producer: query_differential round telemetry (l
       tags,
       settlements,
       windows: counters['coding_prove.query_diff.six_arm_replay'] ?? 0,
+      schedules: counters['coding_prove.query_diff.first_order_randomized_replay'] ?? 0,
     }
   }
 
@@ -410,7 +413,12 @@ describe('observational_quotient producer: query_differential round telemetry (l
       vuln.tags.map(([k]) => k),
       [`${PREFIX}confirmed`],
     )
-    const [b1, b2, t1, f1, f2, t2] = seen.slice(-6)
+    // Each settlement ends in the randomized schedule: two baselines and 16 fresh pairs sent right after the screen.
+    assert.equal(vuln.schedules, vuln.settlements)
+    const schedule = seen.slice(-34)
+    assert.equal(new Set(schedule).size, 33)
+    const screenAt = seen.length - 40
+    const [b1, b2, t1, f1, f2, t2] = seen.slice(screenAt, -34)
     assert.equal(b1, b2)
     const evaluates = (v: string) => {
       const eq = /(\d+)\s*=\s*(\d+)/.exec(v)
@@ -420,13 +428,14 @@ describe('observational_quotient producer: query_differential round telemetry (l
     // Freshly host-minted operands: four distinct arms, none ever sent before the window.
     const arms = [t1!, f1!, f2!, t2!]
     assert.equal(new Set([b1, ...arms]).size, 5)
-    for (const a of arms) assert.equal(seen.slice(0, -6).includes(a), false, a)
+    for (const a of arms) assert.equal(seen.slice(0, screenAt).includes(a), false, a)
   })
 
   it('clean twin never confirms (0 FP); a genuine filter stamped with a per-request nonce confirms modulo Noise', async () => {
     const clean = await proveOn('clean')
     assert.equal(clean.out.confirmed, false, JSON.stringify(clean.out))
     assert.equal(clean.windows, clean.settlements)
+    assert.equal(clean.schedules, 0, 'a target that fails the screen never costs the 34 requests')
     assert.deepEqual(
       clean.tags.map(([k]) => k),
       [`${PREFIX}false_arm_not_differs`],

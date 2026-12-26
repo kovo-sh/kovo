@@ -157,6 +157,11 @@ export function mapQueryDiffExchanges(
     }
   }
   if ('kind' in round) return { ...round, probe: f(round.probe), others: round.others.map(f) }
+  if (round.order === 'randomized_pairs') {
+    const [b1, b2] = round.baselines
+    const injected = round.injected.map(s => ({ ...s, arm: f(s.arm) }))
+    return { ...round, baselines: [f(b1), f(b2)], injected }
+  }
   const step = <S extends StoredStep<QueryDiffExchange>>(s: S): S => ({
     ...s,
     store: f(s.store),

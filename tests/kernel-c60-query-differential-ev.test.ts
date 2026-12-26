@@ -200,7 +200,9 @@ test('outcome-oracle seal: a pre-parsed-only record decodes to exactly its value
 test('query_differential on the view: the clean raw-text vulnerable shape confirms', () => {
   const v = settleQueryDiffFixture(cleanInput())
   assert.equal(v.reasonCode, 'confirmed')
-  assert.equal(v.witnessExchangeId, 'f2')
+  // The proof is the 16-pair randomized schedule: its probe is the last pair's false arm.
+  assert.equal(v.witnessExchangeId, 'f2#15')
+  assert.equal(v.entropyBits, 16)
 })
 
 test('query_differential on the view: ABBA nesting is read from host order (a seq tie never nests)', () => {

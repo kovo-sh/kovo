@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { settleQueryDifferentialRound } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import {
+  decidingRound,
   sixArmRound,
   withHostCanaries,
   type QueryDiffExchange,
@@ -55,7 +56,7 @@ const input = (body: (e: PinExchange) => string) => {
     pair2: { trueStep: ex.t2!, falseStep: ex.f2! },
   })
 }
-const settle = (i: QueryDiffInput) => settleQueryDifferentialRound(sixArmRound(i))
+const settle = (i: QueryDiffInput) => settleQueryDifferentialRound(decidingRound(sixArmRound(i)))
 
 describe('query_differential: an error envelope under 200 still rejects after the precedence reorder', () => {
   it('the corpus pin (false arms split only by a resolver error envelope) rejects false_arm_error at f1', () => {
