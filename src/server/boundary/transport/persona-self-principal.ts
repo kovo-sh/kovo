@@ -242,7 +242,10 @@ function collectionLocalId(id: WireIdSpelling): boolean {
  * so the shared session stays protected; row `1` of a refuted collection is another table's row and is admitted).
  */
 function targetsOwnRecord(
-  id: WireIdSpelling, own: OwnPrincipal, named: readonly string[]): boolean {
+  id: WireIdSpelling,
+  own: OwnPrincipal,
+  named: readonly string[],
+): boolean {
   if (!collectionLocalId(id)) return true
   const covered = [own.recordCollections, own.linkedCollections, own.selfReadParents]
   if (named.some(c => covered.some(scope => scope.has(c)))) return true

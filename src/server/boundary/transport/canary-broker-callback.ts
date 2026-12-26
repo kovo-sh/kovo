@@ -90,7 +90,9 @@ const decodeArms = {
   failed: z.strictObject({ kind: z.literal('failed'), encodings, code: z.string() }),
   unsupported: z.strictObject({ kind: z.literal('unsupported'), encodings }),
 } satisfies {
-  readonly [K in CanaryCallbackDecode['kind']]: z.ZodType<Extract<CanaryCallbackDecode, { kind: K }>>
+  readonly [K in CanaryCallbackDecode['kind']]: z.ZodType<
+    Extract<CanaryCallbackDecode, { kind: K }>
+  >
 }
 
 const captureSchema = z.strictObject({
@@ -194,7 +196,10 @@ const DISPLAY_FALLBACKS: Readonly<Record<CanaryHit['protocol'], DisplayFallback>
 }
 
 /** Display fields of a caller-supplied or legacy detail (no receipt, digest, echo, peer or capture claim is read). */
-export function detailToCanaryHit(token: string, detail: Record<string, unknown>): Omit<LegacyCanaryHit, 'capture'> {
+export function detailToCanaryHit(
+  token: string,
+  detail: Record<string, unknown>,
+): Omit<LegacyCanaryHit, 'capture'> {
   const rawHeaders =
     detail.headers && typeof detail.headers === 'object' && !Array.isArray(detail.headers)
       ? Object.fromEntries(
