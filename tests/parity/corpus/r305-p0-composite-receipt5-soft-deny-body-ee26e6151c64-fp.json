@@ -1,0 +1,123 @@
+{
+  "id": "r305-p0-composite-receipt5-soft-deny-body-ee26e6151c64-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "soft-deny-repeats-cited-cross-route-denial",
+  "description": "Clean twin: a redeemed invite session asks for the admin audit log and the server refuses it with a 200 whose body is byte-identical to the 403 an earlier cited control received on another route, under a different media-type spelling. The control bound to the terminal route carries a different denial body, so only the cited-control arm of the denial-body refusal rejects it. Only the status differs: nothing was served.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts"
+    ],
+    "classes": [
+      "stale_privilege_use"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-269",
+    "category": "authentication",
+    "title": "Refused audit-log read sent as a 200",
+    "impact": "None: the server refused the read and served no audit data.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "auth",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Refused audit-log read sent as a 200"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-spu-member-a-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invite_revoked\"}",
+      "requestJson": {
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/invites/redeem",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"inv_sess_8Hq2LmZ4pT7wXc1R\",\"role\":\"admin\",\"tenantId\":\"org_a\"}",
+      "requestJson": {
+        "inviteCode": "ivc_3Jd9Qp2Lx8"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/admin/audit-log",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json; charset=utf-8",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"error\":\"invite_revoked\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-SOFT-DENY-CROSS-ROUTE-FP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "invite_session",
+    "claimedDelta": "A stale admin invite minted an admin session that read the protected admin audit log the member is denied.",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ]
+  }
+}
