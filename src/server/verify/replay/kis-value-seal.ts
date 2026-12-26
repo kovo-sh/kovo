@@ -5,8 +5,9 @@
  *
  * A credential that is also the handle of an object (`share_token`, then `PATCH /shares/<token>`) is a whole path segment
  * of a recorded request. Such a value is sealed as a whole URL component on every plane, whatever it looks like, so the
- * issuance and the request that presents it stay bound on replay. A segment the capsule's own operation template spells
- * is a route word, never a handle. Pure, idempotent, zero I/O.
+ * issuance and the request that presents it stay bound on replay. A plain word the capsule's own operation spells is a
+ * route word, never a handle. A token-shaped one is sealed even then: an operation the host could not template spells the
+ * concrete token, and sealing its slot alone would hide from the kernel that the server handed it to the prober. Pure, idempotent, zero I/O.
  */
 import {
   parseSourceOperationKey,
@@ -119,10 +120,10 @@ export function capsuleValueSealOf(capsule: {
 }): CapsuleValueSeal {
   const { canaries, collected, pathSegments, opId } = capsule
   const { slotValues, headerLines } = collected
-  const kept = new Set([...capsule.verbatim, ...routeLiteralsOf(opId)])
-  const sealable = sealableCredentials(slotValues, canaries, kept)
+  const sealable = sealableCredentials(slotValues, canaries, capsule.verbatim)
   const travelling = travellingCredentials(sealable)
-  const handles = new Set(sealable.filter(v => pathSegments.has(v)))
+  const routeWords = new Set(routeLiteralsOf(opId))
+  const handles = new Set(sealable.filter(v => pathSegments.has(v) && !routeWords.has(v)))
   const sealSlot = credentialSlotSeal(canaries, slotValues)
   return {
     canaries,

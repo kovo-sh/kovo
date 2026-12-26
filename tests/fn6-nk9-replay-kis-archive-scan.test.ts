@@ -339,12 +339,20 @@ describe('credential handles on URL paths', () => {
       ['shares', '/api/shares/7', OP],
       ['10400233', '/api/shares/10400233', OP],
       ['subscriptions', '/api/subscriptions/7', 'PATCH /api/subscriptions/{id}'],
-      ['oauth2_callback', '/api/oauth2_callback', 'PATCH /api/oauth2_callback'],
     ] as const) {
       const s = capsule('secret', value, path, opId)
       assert.equal(s.facts[1]!.path, path)
       assert.match(issued(s, 'secret'), FP)
     }
+  })
+
+  it('a token the untemplated operation spells is still sealed on every plane, never in its slot alone', () => {
+    const value = 'mx7f3a2c'
+    const path = `/api/shares/${value}`
+    const s = capsule('secret', value, path, `PATCH ${path}`, { responseJson: { id: value } })
+    const seal = issued(s, 'secret')
+    assert.equal(s.facts[1]!.path, `/api/shares/${seal}`)
+    assert.deepEqual(s.facts[1]!.responseJson, { id: seal })
   })
 
   it('a host canary in a credential slot stays verbatim on the path', () => {

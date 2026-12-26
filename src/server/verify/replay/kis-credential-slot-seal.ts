@@ -144,7 +144,7 @@ export function credentialSlotSeal(
 /**
  * The credential values of a capsule that may be sealed outside their own slot. A short value or a bare decimal is as
  * likely an object id. `verbatim` holds the values kept as they are beside the wire planes (personas, claims, signed
- * database reads, the operation's own route words): sealing one on the wire alone would split them.
+ * database reads): sealing one on the wire alone would split them.
  */
 export const sealableCredentials = (
   values: Iterable<string>,
