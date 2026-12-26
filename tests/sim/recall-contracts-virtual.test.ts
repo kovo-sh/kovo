@@ -5,12 +5,12 @@
  * @recall-contracts-lane virtual
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
 import { runCell, SWARM } from './recall-contracts.ts'
@@ -131,12 +131,13 @@ describe('sim:foreign_async names stray real timers only', () => {
     const dir = mkdtempSync(join(STORE_SCRATCH_ROOT, 'kovo-sim-docker-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const env = { ...process.env, ...labEnv(dir) }
-    const child = spawn('docker', ['exec', '-i', 'none', 'sqlite3'], { env, signal: t.signal })
+    const host = { defer: (kill: () => Promise<void>) => t.after(kill) }
+    const { child } = spawnDisposable(host, 'docker', ['exec', '-i', 'none', 'sqlite3'], { env })
     const closed = once(child, 'close')
     // Long enough for one that fails unread to be gone.
     await delay(200)
     assert.equal(child.exitCode, null, 'it waits for its statement')
-    child.stdin.write('SELECT 1;\n')
+    child.stdin!.write('SELECT 1;\n')
     assert.deepEqual(await closed, [1, null])
   })
 })
