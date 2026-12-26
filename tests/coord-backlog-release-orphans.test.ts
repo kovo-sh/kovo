@@ -11,6 +11,7 @@ import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { type BacklogItem, readBacklog } from '../scripts/lib/coord-backlog.mts'
+import { runNode } from './helpers/drainer-fixture.ts'
 
 const CLI = fileURLToPath(new URL('../scripts/coord-backlog.mts', import.meta.url))
 const OLD = '2026-01-01T00:00:00.000Z'
@@ -64,11 +65,12 @@ function fixture(t: TestContext, items: readonly BacklogItem[]) {
     dagRun: (meta: string) =>
       put(join(state, 'dag-runs', `20260101T000000-${process.pid}-abcdef`, 'meta.json'), meta),
     run: (...args: string[]) =>
-      spawnSync(process.execPath, [CLI, ...args], {
-        cwd: repo,
-        encoding: 'utf8',
-        env: { ...process.env, HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state },
-      }),
+      runNode(
+        t,
+        [CLI, ...args],
+        { ...process.env, HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state },
+        repo,
+      ),
   }
 }
 
@@ -81,29 +83,33 @@ const liveDag = (stream: string): string =>
     nodes: [{ id: stream, stream, status: 'active', lease: [LIVE], dependsOn: [] }],
   })
 
-test('release reopens a claimed row for its claimer, or for anyone with --all-claimers', t => {
+test('release reopens a claimed row for its claimer, or for anyone with --all-claimers', async t => {
   const f = fixture(t, [claimed('a', [LIVE]), claimed('b', [LIVE])])
   const before = f.text()
   for (const args of [['a'], ['a', '--by', 'old-drainer', '--all-claimers'], ['a', '--by', 'x']])
-    assert.equal(f.run('release', ...args).status, 2, args.join(' '))
+    assert.equal((await f.run('release', ...args)).code, 2, args.join(' '))
   assert.equal(f.text(), before)
 
-  const r = f.run('release', 'a', '--by', 'old-drainer')
-  assert.equal(r.status, 0, r.stderr)
+  const r = await f.run('release', 'a', '--by', 'old-drainer')
+  assert.equal(r.code, 0, r.stderr)
   assert.equal(r.stdout, 'open a\n')
   assert.equal(f.row('a')?.status, 'open')
   assert.equal(f.row('a')?.claimedBy, undefined)
   assert.equal(f.row('b')?.status, 'claimed')
-  assert.equal(f.run('release', 'b', '--all-claimers').status, 0)
+  assert.equal((await f.run('release', 'b', '--all-claimers')).code, 0)
   assert.equal(f.row('b')?.status, 'open')
-  assert.equal(f.run('release', 'b', '--all-claimers').status, 2, 'an open row is not a claim')
+  assert.equal(
+    (await f.run('release', 'b', '--all-claimers')).code,
+    2,
+    'an open row is not a claim',
+  )
 })
 
-test('reconcile-orphans --dry-run prints the plan and writes nothing', t => {
+test('reconcile-orphans --dry-run prints the plan and writes nothing', async t => {
   const f = fixture(t, [claimed('gone', [GONE]), claimed('kept', [GONE, LIVE])])
   const before = f.text()
-  const r = f.run('reconcile-orphans', ...BEFORE, '--dry-run')
-  assert.equal(r.status, 0, r.stderr)
+  const r = await f.run('reconcile-orphans', ...BEFORE, '--dry-run')
+  assert.equal(r.code, 0, r.stderr)
   assert.equal(
     r.stdout,
     'would close 1 orphaned claims (reason: missing_files): gone\n' +
@@ -113,7 +119,7 @@ test('reconcile-orphans --dry-run prints the plan and writes nothing', t => {
   assert.equal(f.text(), before)
 })
 
-test('reconcile-orphans settles orphans and never touches an owned or newer claim', t => {
+test('reconcile-orphans settles orphans and never touches an owned or newer claim', async t => {
   const owned = ['branch', 'followup', 'remote', 'dag', 'ticket', 'landed']
   const f = fixture(t, [
     claimed('gone', [GONE]),
@@ -137,8 +143,8 @@ test('reconcile-orphans settles orphans and never touches an owned or newer clai
   const untouched = ['newer', 'open', ...owned]
   const before = untouched.map(f.row)
 
-  const r = f.run('reconcile-orphans', ...BEFORE, '--json')
-  assert.equal(r.status, 0, r.stderr)
+  const r = await f.run('reconcile-orphans', ...BEFORE, '--json')
+  assert.equal(r.code, 0, r.stderr)
   assert.deepEqual(JSON.parse(r.stdout), {
     dryRun: false,
     closed: ['gone'],
@@ -162,10 +168,10 @@ test('reconcile-orphans settles orphans and never touches an owned or newer clai
   assert.deepEqual(untouched.map(f.row), before)
 })
 
-test('--close-missing-only leaves claims with surviving files claimed', t => {
+test('--close-missing-only leaves claims with surviving files claimed', async t => {
   const f = fixture(t, [claimed('gone', [GONE]), claimed('kept', [LIVE])])
-  const r = f.run('reconcile-orphans', ...BEFORE, '--close-missing-only')
-  assert.equal(r.status, 0, r.stderr)
+  const r = await f.run('reconcile-orphans', ...BEFORE, '--close-missing-only')
+  assert.equal(r.code, 0, r.stderr)
   assert.match(
     r.stdout,
     /^closed 1 .*: gone\nreopened 0 .*\nkept 1 claimed\n {2}kept {2}files_present\n$/,
@@ -174,12 +180,16 @@ test('--close-missing-only leaves claims with surviving files claimed', t => {
   assert.equal(f.row('kept')?.status, 'claimed')
 })
 
-test('reconcile-orphans refuses a missing or bad cutoff and unreadable owner evidence', t => {
+test('reconcile-orphans refuses a missing or bad cutoff and unreadable owner evidence', async t => {
   const f = fixture(t, [claimed('gone', [GONE])])
   const before = f.text()
   for (const args of [[], ['--before', 'yesterday'], ['--before', '9999-01-01']])
-    assert.equal(f.run('reconcile-orphans', ...args).status, 2, args.join(' '))
+    assert.equal((await f.run('reconcile-orphans', ...args)).code, 2, args.join(' '))
   f.dagRun('{')
-  assert.equal(f.run('reconcile-orphans', ...BEFORE).status, 1, 'a live writer may own the claim')
+  assert.equal(
+    (await f.run('reconcile-orphans', ...BEFORE)).code,
+    1,
+    'a live writer may own the claim',
+  )
   assert.equal(f.text(), before)
 })
