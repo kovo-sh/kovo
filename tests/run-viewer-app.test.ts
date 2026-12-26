@@ -1,6 +1,6 @@
 /** The run viewer (`tools/run-viewer/`): its runs list, one run's pages, and that reading a run changes nothing. */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import {
@@ -37,6 +37,7 @@ import {
   type RunsList,
 } from '../tools/run-viewer/shared.ts'
 import type { AgentChat, RunTimeline } from '../src/actions/run-timeline.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const REPO = join(import.meta.dirname, '..')
@@ -551,17 +552,16 @@ test('3,000 runs list quickly: half copied, half read from their own folders', a
   )
   const machines = { 'worker-1': { lastDeliveryAt: '2026-01-01T00:00:00.000Z' } }
   write(join(dest, 'manifest.json'), JSON.stringify({ version: 1, runs, machines }))
-  for (let i = 0; i < half; i += 1) {
-    const dir = join(cells, `cell-${i}`)
-    mkdirSync(dir, { recursive: true })
-    copyFileSync(small, join(dir, 'kovo.sqlite'))
-  }
   {
-    // Each cell needs its own run ID; one statement per file keeps the fixture quick.
+    // Rename the run in one file before each copy, so no cell's own file is ever opened to make it.
+    using db = new DatabaseSync(small)
+    db.exec('PRAGMA synchronous = OFF; PRAGMA foreign_keys = OFF')
+    const rename = db.prepare('UPDATE runs SET id = ?')
     for (let i = 0; i < half; i += 1) {
-      using db = new DatabaseSync(join(cells, `cell-${i}`, 'kovo.sqlite'))
-      db.exec('PRAGMA synchronous = OFF; PRAGMA foreign_keys = OFF')
-      db.prepare('UPDATE runs SET id = ?').run(randomUUID())
+      rename.run(randomUUID())
+      const dir = join(cells, `cell-${i}`)
+      mkdirSync(dir, { recursive: true })
+      copyFileSync(small, join(dir, 'kovo.sqlite'))
     }
   }
   const viewer = await openViewer(t, [cells, dest])
@@ -596,8 +596,10 @@ test('the built pages hold no server code, and the command serves them until it 
   const env = { ...process.env, KOVO_TMPDIR: work, KOVO_RUN_VIEWER_TOKEN: undefined }
   const args = [cli, '--roots', dataDir, '--port', '0', '--pages', pages]
   assert.equal(spawnSync(process.execPath, [cli], { env }).status, 2)
-  const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'inherit'] })
-  t.after(() => child.kill('SIGKILL'))
+  const { child } = spawnDisposable(t, process.execPath, args, {
+    ...{ env, stdio: ['ignore', 'pipe', 'inherit'] },
+  })
+  assert.ok(child.stdout)
   let out = ''
   for await (const chunk of child.stdout) {
     out += String(chunk)
