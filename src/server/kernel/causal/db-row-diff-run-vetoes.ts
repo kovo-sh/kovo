@@ -34,7 +34,6 @@ import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import type { HostOrderArm } from '../support/host-order.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { decodeComponentOrNull } from '../wire-leaves.ts'
 import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
 import { isCreditedAnonDenial } from './cross-tenant-control.ts'
 import {
@@ -70,6 +69,7 @@ import {
   type ProbeAddressSlot,
   type ProbeRequestValues,
 } from './db-row-diff-request-values.ts'
+import { percentDecodedOnce } from './entity-slot-codec.ts'
 import type { WirePlaneValue } from './wire-value-planes.ts'
 
 export {
@@ -501,7 +501,11 @@ export function runQuietVeto(
   return null
 }
 
-/** The spellings of header value `v` that may address an object of the app at `origin` (`namesKey`). */
+/**
+ * The spellings of header `value` that may address an object of the app at `origin` (`namesKey`): raw and with every
+ * `%XX` run decoded. The field is no single URI reference: a literal `%` or an invalid escape elsewhere in it (an RFC 8288
+ * `title="50% off"`) never hides an encoded separator beside the key.
+ */
 function headerReference(value: string, origin: string): readonly string[] {
   const ref = value.trim()
   if (!ref.startsWith('<') && [...ref].some(c => c.trim() === '')) return []
@@ -512,7 +516,7 @@ function headerReference(value: string, origin: string): readonly string[] {
     absolute.origin !== URL.parse(origin)?.origin
   )
     return []
-  return [ref, decodeComponentOrNull(ref) ?? ref]
+  return [ref, percentDecodedOnce(ref)]
 }
 
 /**
@@ -529,7 +533,9 @@ function namesKey(x: CustodyArm, pk: string): boolean {
   const spellings = ({ plane, key, value }: WirePlaneValue): readonly string[] => {
     if (high) return [value]
     if (plane === 'cookie' || plane === 'set_cookie') return []
-    if (plane !== 'request_header' && plane !== 'response_header') return [value]
+    // A link a query or body value carries may encode its separators (`/login?next=%2Fboards%2F21`).
+    if (plane !== 'request_header' && plane !== 'response_header')
+      return [value, percentDecodedOnce(value)]
     // The whole field: the codec's second reading past a space (`Keep-Alive: timeout=1, max=11`) is no address.
     const fields = plane === 'request_header' ? requestHeaders : responseHeaders
     const field = fields && Object.hasOwn(fields, key) ? fields[key] : undefined
