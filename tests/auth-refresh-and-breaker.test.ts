@@ -18,8 +18,10 @@ import {
 import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.ts'
 import { refreshBrowserSessionForTest } from './helpers/browser-session-test-factory.ts'
 import { expiredAt, PERIODIC } from './helpers/refresh-trigger.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { observedOnRefresh } from './helpers/refresh-observed-headers.ts'
 
-const APP = 'https://app.example.test'
+const APP = requireCanonicalOrigin('https://app.example.test')
 const API = 'https://api.example.test'
 const NOW_MS = 1_800_000_000_000
 
@@ -114,8 +116,7 @@ test('refresh merge drops prior expired JWT bearers so the fresh storage token w
     targetOrigin: APP,
     nowMs: NOW_MS,
     priorObservedHeaders: { Authorization: `Bearer ${dead}`, 'x-access-token': live },
-    freshObservedHeaders: {},
-    freshObservedHeadersByOrigin: {},
+    freshByOrigin: new Map(),
     storageJwt: prior => {
       seen.push(prior)
       return fresh
@@ -139,8 +140,7 @@ test('refresh merge drops prior expired JWT bearers so the fresh storage token w
       [APP]: { Authorization: `Bearer ${dead}` },
       [API]: { Authorization: `Bearer ${live}` },
     },
-    freshObservedHeaders: {},
-    freshObservedHeadersByOrigin: {},
+    freshByOrigin: new Map(),
     storageJwt: prior => (prior && Object.keys(prior).length ? null : fresh),
   })
   assert.deepEqual(perOrigin.observedHeadersByOrigin, {
@@ -152,8 +152,7 @@ test('refresh merge drops prior expired JWT bearers so the fresh storage token w
     targetOrigin: APP,
     nowMs: NOW_MS,
     priorObservedHeaders: { Authorization: 'Bearer opaque_abcdef' },
-    freshObservedHeaders: {},
-    freshObservedHeadersByOrigin: {},
+    freshByOrigin: new Map(),
     storageJwt: () => null,
   })
   assert.deepEqual(opaque.observedHeaders, { Authorization: 'Bearer opaque_abcdef' })
@@ -168,8 +167,7 @@ test('refresh merge drops prior CSRF headers the refresh did not re-observe', ()
       [APP]: { 'X-CSRF-Token': 'csrf_old' },
       [API]: { 'x-xsrf-token': 'xsrf_old' },
     },
-    freshObservedHeaders: { 'x-csrf-token': 'csrf_new' },
-    freshObservedHeadersByOrigin: { [APP]: { 'x-csrf-token': 'csrf_new' } },
+    freshByOrigin: observedOnRefresh(APP, [`${APP}/home`, { 'x-csrf-token': 'csrf_new' }]),
     storageJwt: () => null,
   })
   // The re-observed CSRF header comes back fresh (no stale case-variant twin); the un-re-observed one is gone.

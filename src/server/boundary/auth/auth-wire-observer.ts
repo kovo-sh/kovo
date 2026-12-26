@@ -15,6 +15,7 @@ import type { LosslessHeaderList } from '../../core/http/header-planes.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
 import type { LabPublicHeader } from '../../../domain.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
+import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { earliestJwtExpMs } from './auth-credential-codec.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { mainFrameNavigationResponse } from './browser-session-auth-document.ts'
@@ -26,6 +27,19 @@ import { isLabPublicHeader } from './sign-in-write-surface.ts'
 
 type HeaderMap = Record<string, string>
 type HeadersByOrigin = Record<string, HeaderMap>
+
+declare const originHeadersBrand: unique symbol
+/** Session-capture headers seen on requests to one origin; a map flattened across origins is not one. */
+export type OriginHeaders<O extends CanonicalOrigin = CanonicalOrigin> = Readonly<HeaderMap> & {
+  readonly [originHeadersBrand]: O
+}
+
+/** `seen` plus the headers of one more request to `origin` (last value wins per name). */
+const withOriginHeaders = <O extends CanonicalOrigin>(
+  _origin: O,
+  seen: OriginHeaders<O> | undefined,
+  headers: HeaderMap,
+): OriginHeaders<O> => ({ ...seen, ...headers }) as OriginHeaders<O>
 
 /** The Playwright `Request` surface the observer reads (page events and routed requests alike). */
 export interface AuthPwRequest {
@@ -39,9 +53,7 @@ export interface AuthWireObservation {
   /** Every http(s) request origin seen (scope-normalized). */
   readonly requestOrigins: ReadonlySet<string>
   /** In-scope session-capture headers per scope-normalized origin (last value wins per name). */
-  readonly headersByOrigin: ReadonlyMap<string, Readonly<HeaderMap>>
-  /** In-scope session-capture headers flattened across origins in request order (last value wins per name). */
-  readonly flatHeaders: Readonly<HeaderMap>
+  readonly headersByOrigin: ReadonlyMap<CanonicalOrigin, OriginHeaders>
   /** In-scope wire `Authorization: Bearer` per request origin. */
   readonly wireBearers: ReadonlyMap<string, Readonly<HeaderMap>>
   /** Every wire bearer token seen on any origin (scrub material; scope never applies). */
@@ -106,8 +118,7 @@ export function createAuthWireObserver(p: {
     ? (origin: string) => policy.isExactAllowlisted(origin)
     : (origin: string) => policy.isInScope(origin)
   const requestOrigins = new Set<string>()
-  const headersByOrigin = new Map<string, HeaderMap>()
-  const flatHeaders: HeaderMap = {}
+  const headersByOrigin = new Map<CanonicalOrigin, OriginHeaders>()
   const wireBearers = new Map<string, HeaderMap>()
   const interceptedBearers = new Set<string>()
   const custody = p.recordCustody ? createCustodyExchangeRecorder() : null
@@ -141,10 +152,9 @@ export function createAuthWireObserver(p: {
       (typeof req.resourceType === 'function' && req.resourceType() === 'document')
     if (isDocNav) onNavigationOrigin?.(origin)
     if (!Object.keys(headers).length || !inCaptureScope(origin)) return
-    const bucket = headersByOrigin.get(origin) ?? {}
-    Object.assign(bucket, headers)
-    Object.assign(flatHeaders, headers)
-    headersByOrigin.set(origin, bucket)
+    const sentOrigin = requireCanonicalOrigin(origin)
+    const seen = headersByOrigin.get(sentOrigin)
+    headersByOrigin.set(sentOrigin, withOriginHeaders(sentOrigin, seen, headers))
   }
 
   return {
@@ -167,7 +177,6 @@ export function createAuthWireObserver(p: {
     snapshot: () => ({
       requestOrigins,
       headersByOrigin,
-      flatHeaders,
       wireBearers,
       interceptedBearers,
       latestDocument,
@@ -259,21 +268,23 @@ function pruneStalePriorHeaders(prior: HeaderMap, nowMs: number): HeaderMap {
 /**
  * Refresh-time merge: fresh headers win per origin over prior ones and prior per-origin buckets for
  * origins not re-observed are preserved (never dropped on refresh). A legacy single-map prior bundle
- * upgrades to a per-origin map only when the refresh observed 2+ origins, seeding the target origin
- * from the prior flat map so it keeps its credential. Prior bearers expired at `nowMs` and prior CSRF headers
+ * upgrades to a per-origin map only when the refresh observed an origin beside the target, seeding the target
+ * origin from the prior flat map so it keeps its credential. Only the target's own fresh bearer keeps the storage
+ * token out: a sibling origin's never stands in for it. Prior bearers expired at `nowMs` and prior CSRF headers
  * not re-observed are dropped first, so a dead wire bearer never shadows a fresh storage token
  * (`storageJwt` receives the pruned prior target headers).
  */
 export function mergeRefreshObservedHeaders(params: {
-  targetOrigin: string
+  targetOrigin: CanonicalOrigin
   nowMs: number
   priorObservedHeaders?: HeaderMap | undefined
   priorObservedHeadersByOrigin?: HeadersByOrigin | undefined
-  freshObservedHeaders: HeaderMap
-  freshObservedHeadersByOrigin: HeadersByOrigin
+  freshByOrigin: ReadonlyMap<CanonicalOrigin, OriginHeaders>
   storageJwt: (priorTargetHeaders: HeaderMap | undefined) => string | null
 }): { observedHeaders: HeaderMap; observedHeadersByOrigin?: HeadersByOrigin } {
-  const fresh = params.freshObservedHeadersByOrigin
+  const { freshByOrigin, targetOrigin } = params
+  const freshTarget = freshByOrigin.get(targetOrigin)
+  const freshSiblings = [...freshByOrigin].filter(([origin]) => origin !== targetOrigin)
   const priorFlat = params.priorObservedHeaders
     ? pruneStalePriorHeaders(params.priorObservedHeaders, params.nowMs)
     : undefined
@@ -281,28 +292,31 @@ export function mergeRefreshObservedHeaders(params: {
   for (const [origin, headers] of Object.entries(params.priorObservedHeadersByOrigin ?? {})) {
     prior.set(origin, pruneStalePriorHeaders(headers, params.nowMs))
   }
-  const freshByOrigin = new Map(Object.entries(fresh))
-  const observedHeaders: HeaderMap = { ...(priorFlat ?? {}), ...params.freshObservedHeaders }
+  // The flat view of every origin: the target's own headers win.
+  const observedHeaders: HeaderMap = Object.assign(
+    { ...priorFlat },
+    ...freshSiblings.map(([, headers]) => headers),
+    freshTarget,
+  )
   const hadPerOrigin = prior.size > 0
-  const perOrigin = hadPerOrigin || freshByOrigin.size >= 2
+  const perOrigin = hadPerOrigin || freshSiblings.length > 0
   const byOrigin = new Map<string, HeaderMap>()
   if (perOrigin) {
     if (!hadPerOrigin && Object.keys(priorFlat ?? {}).length) {
-      byOrigin.set(params.targetOrigin, { ...priorFlat })
+      byOrigin.set(targetOrigin, { ...priorFlat })
     }
     for (const [origin, headers] of prior) byOrigin.set(origin, { ...headers })
     for (const [origin, headers] of freshByOrigin) {
       byOrigin.set(origin, { ...(byOrigin.get(origin) ?? {}), ...headers })
     }
   }
-  const freshTargetAuth = hasAuthorization(params.freshObservedHeaders)
-  if (!freshTargetAuth) {
-    const jwt = params.storageJwt(prior.get(params.targetOrigin) ?? priorFlat)
+  if (!hasAuthorization(freshTarget)) {
+    const jwt = params.storageJwt(prior.get(targetOrigin) ?? priorFlat)
     if (jwt) {
       observedHeaders.Authorization = `Bearer ${jwt}`
-      if (perOrigin && !hasAuthorization(freshByOrigin.get(params.targetOrigin))) {
-        byOrigin.set(params.targetOrigin, {
-          ...(byOrigin.get(params.targetOrigin) ?? {}),
+      if (perOrigin) {
+        byOrigin.set(targetOrigin, {
+          ...(byOrigin.get(targetOrigin) ?? {}),
           Authorization: `Bearer ${jwt}`,
         })
       }

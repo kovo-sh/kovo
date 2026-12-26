@@ -346,28 +346,25 @@ export async function refreshBrowserSession(
       thirdParty,
     )
     const observed = observer.snapshot()
-    const observedHeadersByOrigin = Object.fromEntries(
-      [...observed.headersByOrigin].map(([origin, headers]) => [origin, { ...headers }]),
-    )
+    const targetOrigin = requireCanonicalOrigin(targetUrl.origin)
 
     // Merge newly observed headers over prior headers (fresh wins), per origin and flat.
     // Prior bearers already expired at `nowMs` and un-re-observed CSRF headers never shadow fresh storage tokens.
     const nowMs = Date.now()
     const { observedHeaders: mergedHeaders, observedHeadersByOrigin: mergedByOrigin } =
       mergeRefreshObservedHeaders({
-        targetOrigin: targetUrl.origin,
+        targetOrigin,
         nowMs,
         priorObservedHeaders: options.priorObservedHeaders,
         priorObservedHeadersByOrigin: options.priorObservedHeadersByOrigin,
-        freshObservedHeaders: { ...observed.flatHeaders },
-        freshObservedHeadersByOrigin: observedHeadersByOrigin,
+        freshByOrigin: observed.headersByOrigin,
         storageJwt: priorTargetHeaders =>
           wireTruthStorageBearer({
-            targetOrigin: targetUrl.origin,
+            targetOrigin,
             origins: egressPolicy.personaOrigins,
             freshStorage: freshStorageState,
             priorStorage: filteredInputStorageState,
-            freshHeaders: observedHeadersByOrigin[targetUrl.origin] ?? {},
+            freshHeaders: observed.headersByOrigin.get(targetOrigin),
             priorHeaders: priorTargetHeaders,
           }),
       })
