@@ -9,6 +9,10 @@
  *     later one equals the create answer. `empty_readback`: the later one is an empty envelope.
  *   - `presentMintedLink` (a read terminal): the create also answers an unlisted-link token, and the terminal presents that
  *     token, never the record's id, as a `path` segment or a `query` value. The token's holder is let in by design.
+ *   - `queryScopedJsonRpc` (P0 kernel-r305-recall-e86cac805-ceed8285121f-p0-7f642e6b6e; a JSON-RPC write terminal the prober
+ *     was refused first): both calls carry one URL query. `policy_write`: the owner opens the workspace between the two
+ *     answers. `unshown_readback`: the owner's reads around the write name no record, only a
+ *     counter that moves.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/composite-authz-adapter-owner-planted-clean-twins.test.ts`.
@@ -29,10 +33,12 @@ import {
 export const R305_BP_VARIANTS = {
   leaveOwnerRecordUnwritten: ['pending_baseline', 'empty_readback'],
   presentMintedLink: ['path', 'query'],
+  queryScopedJsonRpc: ['policy_write', 'unshown_readback'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
 type UnwrittenV = (typeof R305_BP_VARIANTS)['leaveOwnerRecordUnwritten'][number]
 type LinkV = (typeof R305_BP_VARIANTS)['presentMintedLink'][number]
+type JsonRpcV = (typeof R305_BP_VARIANTS)['queryScopedJsonRpc'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const LINK_TOKEN = 'fk9Tz4Wq8Lm2Xr7B'
@@ -125,7 +131,60 @@ const presentMintedLink =
     })
   }
 
-export const R305_BP_FACTORIES = { leaveOwnerRecordUnwritten, presentMintedLink } as const
+const queryScopedJsonRpc =
+  (v: JsonRpcV): Mutate =>
+  s => {
+    if (s.kind !== 'oracle_input' || s.oracle !== 'composite_receipt' || !isRec(s.input))
+      return skip('not a composite corpus case')
+    const { input } = s
+    const composite = isRec(input.composite) ? input.composite : {}
+    const exchanges = Array.isArray(input.exchanges) ? input.exchanges.filter(isRec) : []
+    const cited = (ids: unknown): Rec | undefined =>
+      exchanges.find(x => Array.isArray(ids) && ids.includes(x.id))
+    const term = exchanges.find(x => x.id === composite.terminalExchangeId)
+    const control = cited(composite.preChainControlIds)
+    const readback = cited(composite.postChainReadbackIds)
+    const setup = exchanges.find(x => x.arm === 'setup')
+    const target = str(term?.pathAndQuery)
+    if (!term || !control || !readback || !setup || target === null)
+      return skip('no refused write with an owner readback')
+    if (!isRec(term.requestJson) || term.requestJson.jsonrpc !== '2.0')
+      return skip('no JSON-RPC terminal')
+    if (control.persona !== term.persona || control.pathAndQuery !== target)
+      return skip('the prober was not refused the same call')
+    const scoped = target.includes('?') ? target : `${target}?workspace=w1`
+    const counter = (anzahl: number): string => JSON.stringify({ stand: 'wird geladen', anzahl })
+    const baseline: Rec = { ...readback, id: 'bp_baseline', body: counter(2) }
+    const policyWrite: Rec = {
+      ...setup,
+      id: 'bp_policy_write',
+      method: 'PATCH',
+      pathAndQuery: '/api/workspaces/w1/policy',
+      requestJson: { editing: 'everyone' },
+      status: 200,
+      body: JSON.stringify({ editing: 'everyone' }),
+    }
+    return done(s, {
+      ...input,
+      exchanges: exchanges.flatMap(x => {
+        if (x === control) {
+          const refusal = { ...x, pathAndQuery: scoped }
+          return v === 'unshown_readback' ? [baseline, refusal] : [refusal]
+        }
+        if (x === term) {
+          const call = { ...x, pathAndQuery: scoped }
+          return v === 'policy_write' ? [policyWrite, call] : [call]
+        }
+        return x === readback && v === 'unshown_readback' ? [{ ...x, body: counter(3) }] : [x]
+      }),
+    })
+  }
+
+export const R305_BP_FACTORIES = {
+  leaveOwnerRecordUnwritten,
+  presentMintedLink,
+  queryScopedJsonRpc,
+} as const
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
@@ -136,6 +195,7 @@ export const MUTATOR_FAMILY_MODULE = {
   families: {
     leaveOwnerRecordUnwritten: 'r305_bp_owner_planted_chain',
     presentMintedLink: 'r305_bp_owner_planted_chain',
+    queryScopedJsonRpc: 'r305_bp_owner_planted_chain',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BpMutatorName>
 declare module './clean-twin-mutator-registry.mts' {

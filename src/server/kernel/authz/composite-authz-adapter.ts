@@ -9,7 +9,6 @@
  * opaque id, is not told from content; a chain with other reads, a `DELETE` and a `404` control are not claimed here.
  */
 import {
-  decodeRequestArgsMeta,
   isBatchOperation,
   protocolOperationsOverlapForPublicVeto,
   type DecodedOperation,
@@ -39,6 +38,7 @@ import {
 } from '../support/object-address.ts'
 import { foldRequestHeaders, type AddressRequest } from '../support/object-address-planes.ts'
 import {
+  decodeEntryCallArgs,
   decodeEntryRequest,
   decodeEntryResponse,
   effectiveProtocolControlStatus,
@@ -250,7 +250,7 @@ function askedBy(e: Entry): AskedOperation | null {
     surface.slots.filter(s => planes.includes(s.carrier.plane)).map(s => s.exact)
   const address = on('path', 'query')
   if (transport === 'rest') return { transport, surface, address, args: on('body_json', 'form') }
-  const call = decodeRequestArgsMeta(toEntryReqInput(e), operation)
+  const call = decodeEntryCallArgs(e, operation)
   const args: string[] = []
   const walk = walkJson(call.args, v => void args.push(String(v)))
   const whole = call.decodeSucceeded && walk === 'complete'
