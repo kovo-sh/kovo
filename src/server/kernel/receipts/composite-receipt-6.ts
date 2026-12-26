@@ -425,6 +425,7 @@ export function verifyTerminalImpactGate(
       unrefusedWrites: {
         kind: 'naming_prober',
         handles: [planted.attackerActor, planted.attackerCanonKey],
+        isObjectId: isDynamicResourceIdSegment,
       },
       secrets: plantedContentOf(planted.setupEx),
       before: (a, b) =>

@@ -477,7 +477,12 @@ const refused = (reason: string) => ({ kind: 'refused', reason }) as const
 /** Which served writes may be the grant when the prober was never refused this very object. */
 type UnrefusedWrites =
   | { readonly kind: 'any' }
-  | { readonly kind: 'naming_prober'; readonly handles: readonly string[] }
+  | {
+      readonly kind: 'naming_prober'
+      readonly handles: readonly string[]
+      /** Whether a value names one object, never a static route or a named setting. */
+      readonly isObjectId: (value: string) => boolean
+    }
 
 interface PlantedClaim<E extends Entry> {
   /** Every exchange but the claim's own arms (the create and the terminal are skipped here). */
@@ -502,6 +507,32 @@ function isShareOrGrantCall(e: Entry): boolean {
   const res = { exchangeId: e.exchangeId, seq: 0, method, status, responseHeaders, responseBody }
   const { exchanges } = buildEvidenceFactGraph({ exchanges: [{ ...req, ...res, responseJson }] })
   return exchanges.length === 0 || exchanges.some(f => detectShareOrGrantSignals(f).length > 0)
+}
+
+/** The type tag a prefixed object id carries (`null`: a number, a UUID, a plain word). */
+const idTypeTag = (v: string, isObjectId: (value: string) => boolean): string | null =>
+  v.indexOf('_') > 0 && isObjectId(v) ? v.slice(0, v.indexOf('_')) : null
+
+/**
+ * Whether the write sends nothing but ids of other objects of the terminal's own type, none of which the create shows. It
+ * shares those objects: it names no member, and no container of this one. Any untyped or unread value leaves it suspect.
+ */
+function namesOnlySiblings(
+  e: Entry,
+  setup: Entry,
+  term: Entry,
+  isObjectId: (value: string) => boolean,
+): boolean {
+  const [asked, probed, planted] = [askedBy(e), askedBy(term), askedBy(setup)]
+  const answered = responseLeaves(setup)
+  if (!asked || !probed || !planted || !answered || entryRawPath(e).includes('?')) return false
+  const own = new Set(targetsOf(probed, [...answered]).flatMap(v => idTypeTag(v, isObjectId) ?? []))
+  const shown = [...answered, ...planted.args, ...planted.address]
+  const isSibling = (v: string): boolean => {
+    const tag = idTypeTag(v, isObjectId)
+    return tag !== null && own.has(tag) && !shown.some(x => x.includes(v))
+  }
+  return asked.args.length > 0 && asked.args.every(isSibling)
 }
 
 /**
@@ -531,7 +562,7 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
       requestBody: typeof body === 'string' ? body : null,
       extraBlockedTokens: writes.handles,
     })
-    return names || isShareOrGrantCall(e)
+    return names || (isShareOrGrantCall(e) && !namesOnlySiblings(e, setup, term, writes.isObjectId))
   }
   const mayGrant = (e: E): boolean =>
     isMutationPossiblyLanded(e) &&

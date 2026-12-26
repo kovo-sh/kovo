@@ -90,6 +90,30 @@ test('@kernel an anonymous control: a membership write by opaque id refuses, an 
   assert.equal(unrelated.confirmed, true, unrelated.reason)
 })
 
+test('@kernel an anonymous control: sharing only another object of the same type is no grant, anything more may be', () => {
+  const withShare = (requestJson: Record<string, unknown>, folder = 'northern') =>
+    verdictOf(([create, control, share, probe]) => [
+      { ...create, requestJson: { ...(create.requestJson as object), folder_id: folder } },
+      anon(control),
+      { ...share, pathAndQuery: '/api/shares', requestJson },
+      probe,
+    ])
+  const sibling = withShare({ invoice: 'inv_9Zx8Cv7b' })
+  assert.equal(sibling.confirmed, true, sibling.reason)
+  for (const body of [
+    { invoice: 'inv_9Zx8Cv7b', to: 42 },
+    { invoice: 'inv_9Zx8Cv7b', to: 'usr_4Tz8Wq1c' },
+    { folder: 'fold_4Tz8Wq1c' },
+    { folder: 'northern' },
+    {},
+  ])
+    assert.deepEqual(withShare(body), REJECTED, JSON.stringify(body))
+  // The object itself is refused earlier, by the arm's own check on writes that name it.
+  assert.equal(withShare({ invoice: 'inv_7Kq2Lm5x' }).confirmed, false)
+  // The create files the object under that sibling: sharing the parent may share the object.
+  assert.deepEqual(withShare({ invoice: 'inv_9Zx8Cv7b' }, 'inv_9Zx8Cv7b'), REJECTED)
+})
+
 test('@kernel FP: an anonymous page shows what the owner wrote, plain or JSON-escaped', () => {
   for (const body of [
     '{"t":"Settlement terms agreed with the northern office"}',
