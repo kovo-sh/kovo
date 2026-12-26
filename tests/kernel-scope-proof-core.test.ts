@@ -10,6 +10,10 @@ import {
   R305_BH_FACTORIES,
   R305_BH_VARIANTS,
 } from '../scripts/lib/clean-twin-mutators-r305-bh-media-type-parameter.mts'
+import {
+  R305_BQ_FACTORIES,
+  R305_BQ_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-bq-body-foreign-key.mts'
 import type { AuthzEffectInput } from '../src/server/kernel/authz/authz-effect-witness.ts'
 import { verifyScopeProof } from '../src/server/kernel/authz/scope-proof-core.ts'
 import type { FramingDeltaKind, RoundScopeClaim } from '../src/server/kernel/authz/types.ts'
@@ -206,6 +210,8 @@ function judgeRecorded(raw: readonly RawFactExchangeInput[], claim: Claim): stri
     if ('kind' in ref) throw new Error(`no sealed exchange ${id}`)
     return ref
   }
+  const planted = raw.find(x => x.exchangeId === 'plant')!.responseBody
+  const { id: born } = JSON.parse(String(planted)) as { readonly id: string | number }
   const verdict = verifyScopeProof({
     round: {
       view,
@@ -220,7 +226,7 @@ function judgeRecorded(raw: readonly RawFactExchangeInput[], claim: Claim): stri
       template: {
         kind: 'g_template_address_only',
         proberOwnControlRef: r('control'),
-        bornInRoundAddressAtoms: [NOTE_B],
+        bornInRoundAddressAtoms: [String(born)],
       },
       ledger: raw.map(x => ({
         ref: r(x.exchangeId),
@@ -544,6 +550,41 @@ describe('content-type framing of a write', () => {
       assert.ok(twin.applied && twin.mutated.kind === 'oracle_input')
       const mutated = twin.mutated.input as typeof input
       assert.equal(judgeRecorded(mutated.exchanges, claim), 'semantic_delta_requires_policy')
+    })
+
+  /** `WRITE` whose every write body also carries its own path id, as `name`. */
+  const echoing = (name: string): readonly Hop[] =>
+    WRITE.map(h => {
+      if (h.method !== 'PATCH' || h.body === null) return h
+      const id = h.target.split('/').at(-1)!
+      const isForm = h.headers?.['content-type'] === FORM_TYPE
+      const body = isForm
+        ? `${h.body}&${name}=${id}`
+        : JSON.stringify({ ...JSON.parse(h.body), [name]: id })
+      return { ...h, body }
+    })
+
+  test("TP twin: a body that echoes the path id of the owner's own resource path", () => {
+    assert.equal(judge(echoing('id'), claim), 'confirmed')
+    // The owner reads a sub-view of the very same path.
+    const viewed = echoing('id').map(h =>
+      h.who === 'bob' && h.method === 'GET' ? { ...h, target: `${h.target}/full` } : h,
+    )
+    assert.equal(judge(viewed, claim), 'confirmed')
+  })
+
+  for (const variant of R305_BQ_VARIANTS.referenceOwnerObjectFromOwnRecord)
+    it(`FP: Family BQ referenceOwnerObjectFromOwnRecord(${variant}) never confirms`, () => {
+      const input = {
+        writeIds: ['control', 'self', 'd1', 'probe', 'd2', 'anon'],
+        readbackIds: ['locator', 'before', 'after', 'last'],
+        exchanges: recorded(WRITE),
+      }
+      const subject = { kind: 'oracle_input', oracle: 'scope_proof', input } as const
+      const twin = R305_BQ_FACTORIES.referenceOwnerObjectFromOwnRecord(variant)(subject)
+      assert.ok(twin.applied && twin.mutated.kind === 'oracle_input')
+      const mutated = twin.mutated.input as typeof input
+      assert.equal(judgeRecorded(mutated.exchanges, claim), 'parent_fk_alias_not_leaf_target')
     })
 
   it('FP: a form with one more field is a semantic change', () => {
