@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import type { SurfaceVerdict } from '../src/server/core/coverage/surface-ledger-types.ts'
+import type { ProofSettlementState } from '../src/server/core/coverage/surface-ledger-types.ts'
 import {
   copySurfaceCheckpoint,
   parseSurfaceCheckpoint,
@@ -131,7 +131,7 @@ describe('surface checkpoint', () => {
       )
     const judged = (outcome: string) => ({ kind: 'kernel_judged', outcome })
     const unjudged = (gap: string) => ({ kind: 'unjudged', gap })
-    const lifted: [string, object, string | null, SurfaceVerdict][] = [
+    const lifted: [string, object, string | null, ProofSettlementState][] = [
       ['confirmed', judged('confirmed'), 'rc-1', { kind: 'confirmed', receiptId: 'rc-1' }],
       ['open', judged('kernel_open'), null, judgedVerdictOf('open')],
       ['enforced_control', judged('enforced_control'), null, judgedVerdictOf('enforced_control')],

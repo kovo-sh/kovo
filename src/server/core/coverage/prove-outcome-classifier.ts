@@ -23,7 +23,7 @@ import {
   type RolePremiseGap,
 } from '../ports/reject-reason-codes.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { SurfaceVerdict } from './surface-ledger-types.ts'
+import type { ProofSettlementState } from './surface-ledger-types.ts'
 
 /** Structural subset of `RuntimeProveResult` and `ProofScriptOutcome` the classifier reads. */
 export interface ProveOutcomeEvidence {
@@ -493,8 +493,8 @@ export function classifyProveSettlement(evidence: ProveOutcomeEvidence): ProveSe
   }
 }
 
-/** How the round ended on its operation, for the ledger's record of it (never a settlement input). */
-export function surfaceVerdictOf(evidence: ProveOutcomeEvidence): SurfaceVerdict {
+/** How the round ended on its operation: the ledger's record of a settled round, never a verdict or a settlement input. */
+export function proofSettlementStateOf(evidence: ProveOutcomeEvidence): ProofSettlementState {
   const { outcome, receiptId } = classifyProveSettlement(evidence)
   switch (outcome) {
     case 'confirmed':

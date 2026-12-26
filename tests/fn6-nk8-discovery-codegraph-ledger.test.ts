@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { resolveDataAccessObligationScanBudgets } from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
-import { surfaceVerdictOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
+import { proofSettlementStateOf } from '../src/server/core/coverage/prove-outcome-classifier.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import {
   isSecretWorkspaceDir,
@@ -176,11 +176,11 @@ describe('only a round a kernel judged proves an operation', () => {
   })
 
   test('a confirmation is judged only with its receipt', () => {
-    assert.deepEqual(surfaceVerdictOf({ confirmed: true, receiptId: 'rc-1' }), {
+    assert.deepEqual(proofSettlementStateOf({ confirmed: true, receiptId: 'rc-1' }), {
       kind: 'confirmed',
       receiptId: 'rc-1',
     })
-    assert.deepEqual(surfaceVerdictOf({ confirmed: true }), {
+    assert.deepEqual(proofSettlementStateOf({ confirmed: true }), {
       kind: 'host_unarmed',
       outcome: 'open',
     })

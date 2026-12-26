@@ -16,7 +16,7 @@ import {
   type ObservedMountFact,
   type RunSurfaceSnapshot,
   type SurfaceOperationRecord,
-  type SurfaceVerdict,
+  type ProofSettlementState,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -84,7 +84,7 @@ const legacySettlementSchema = z.discriminatedUnion('kind', [
 function legacyVerdictOf(
   s: z.infer<typeof legacySettlementSchema>,
   receiptId: string | null,
-): SurfaceVerdict | null {
+): ProofSettlementState | null {
   switch (s.kind) {
     case 'kernel_judged':
       if (s.outcome === 'confirmed')

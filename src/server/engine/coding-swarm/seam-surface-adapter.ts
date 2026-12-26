@@ -24,7 +24,7 @@ import type {
 import {
   classifyProveSettlement,
   reachedNoProveRound,
-  surfaceVerdictOf,
+  proofSettlementStateOf,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import {
@@ -761,7 +761,7 @@ export function recordProveVerdict(
   const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
   const operation = attestedOperationOf(outcome)
   if (fact === undefined || operation === null) return bump('surface.prove_outcomes_unkeyed')
-  const verdict = surfaceVerdictOf(outcome)
+  const verdict = proofSettlementStateOf(outcome)
   const recorded = ledger.recordProve({
     ...spelledOperation(operation),
     origin: fact.origin,

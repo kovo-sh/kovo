@@ -1,8 +1,11 @@
 /** The ledger verdict of an `outcome` when the kernel judged every `open` round (test fixtures). */
-import type { SurfaceVerdict } from '../../src/server/core/coverage/surface-ledger-types.ts'
+import type { ProofSettlementState } from '../../src/server/core/coverage/surface-ledger-types.ts'
 import type { ObligationOutcome } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 
-export function judgedVerdictOf(outcome: ObligationOutcome, receiptId = 'rc-1'): SurfaceVerdict {
+export function judgedVerdictOf(
+  outcome: ObligationOutcome,
+  receiptId = 'rc-1',
+): ProofSettlementState {
   switch (outcome) {
     case 'confirmed':
       return { kind: 'confirmed', receiptId }

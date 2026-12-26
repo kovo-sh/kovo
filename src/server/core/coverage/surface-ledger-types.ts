@@ -52,7 +52,7 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
  * the host could not arm or attest the round, it failed transiently, or a prerequisite was missing, so the operation stays
  * as unproved as it was.
  */
-export type SurfaceVerdict =
+export type ProofSettlementState =
   | { readonly kind: 'confirmed'; readonly receiptId: string }
   | {
       readonly kind: 'kernel_judged'
@@ -64,14 +64,14 @@ export type SurfaceVerdict =
     }
 
 /** The obligation outcome a verdict stands for (an `open` one was judged and left open, or never judged). */
-export const surfaceOutcomeOf = (v: SurfaceVerdict): ObligationOutcome =>
+export const surfaceOutcomeOf = (v: ProofSettlementState): ObligationOutcome =>
   v.kind === 'confirmed' ? 'confirmed' : v.outcome
 
 /** One settled kernel prove round on one operation, as the host classified its verdict. */
 export interface SurfaceProve extends OperationSpelling {
   readonly oracle: string
   readonly persona: string
-  readonly verdict: SurfaceVerdict
+  readonly verdict: ProofSettlementState
   readonly reasonCode: string | null
 }
 
