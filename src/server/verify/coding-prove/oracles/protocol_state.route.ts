@@ -97,7 +97,9 @@ export const spec: RouteRow = {
   summary: 'Sub-oracles: forged tokens, CSRF, races, mass assignment, skipped step-up.',
   note:
     'The sub-oracle is the alias (or mode); arms are the role tags of its mode spec (jwt args.tamperKind; ' +
-    "step-up args.effect, args.statePath; canary kovo.mint('mutationCanary')). race = TWO twins, each its own " +
+    "step-up args.effect, args.statePath; canary kovo.mint('mutationCanary')). mass assign: optional args.vulnClass = " +
+    'mass_assignment | prototype_pollution (omitted: a __proto__ / constructor / prototype segment in restrictedWritePath ' +
+    'means prototype_pollution); its write paths name scalar leaves (/roles/0, not /roles). race = TWO twins, each its own ' +
     'freshState < beforeRead < N >= 2 sends < afterRead: the serial twin awaits its N one by one FIRST, then the ' +
     'parallel twin releases the same N via ONE kovo.sync barrier (args.statePath). ' +
     'mixed_op_race = ONE kovo.sync run of `parallel` arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
