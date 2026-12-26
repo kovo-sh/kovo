@@ -1,7 +1,7 @@
 /**
  * One job validator for a launch and `--append`: the per-job dispatch checks (agent-docs leases, the sync-kernel-review
- * reason + its SYNC_KERNEL_REVIEW_OPT_IN audit lines, the Design-Jam sign-off origin) are called ONLY inside
- * `scripts/lib/kovo-dispatch-job-validate.mts` (`validateDispatchJobs`), which kovo-dispatch.mjs (launch) and
+ * reason + its SYNC_KERNEL_REVIEW_OPT_IN audit lines, the repeat-patch tripwire,
+ * the Design-Jam sign-off origin) are called ONLY inside `scripts/lib/kovo-dispatch-job-validate.mts` (`validateDispatchJobs`), which kovo-dispatch.mjs (launch) and
  * planAppend (appender + runner pickup) both run. A direct call anywhere else under `scripts/` is a per-path copy that
  * lets the two paths drift again (three QA cycles shipped a check that ran at launch but not on `--append`).
  */
@@ -15,6 +15,7 @@ const CHECKS: ReadonlySet<string> = new Set([
   'syncKernelReviewOptInLines',
   'assertJamSignoffOrigin',
   'admitAppendSignoffOrigin',
+  'assertRepeatPatchTripwire',
 ])
 const SOURCE = /\.(?:mts|mjs|ts|js)$/
 

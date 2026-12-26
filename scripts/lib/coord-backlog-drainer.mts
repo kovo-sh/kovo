@@ -43,6 +43,7 @@ import {
   type RecallSprintLock,
 } from './coord-backlog-drainer-sprint-lock.mts'
 import { briefItem, briefLintSkip, type BriefLintSkip } from './coord-backlog-drainer-brief.mts'
+import { repeatPatchSkipOf } from './coord-backlog-drainer-brief.mts'
 import { backlogLane, FEED_LANES, route, type FeedLane } from './coord-backlog-drainer-route.mts'
 import { missing, pathPresent, readLiveDag } from './coord-backlog-drainer-live-dag.mts'
 import type { BusyJob, Reservation, StartingWave } from './coord-backlog-drainer-live-dag.mts'
@@ -67,7 +68,7 @@ const { parseDispatchArgs } = (await import(
 )) as {
   parseDispatchArgs(
     argv: string[],
-    options: { env: Env; readFile: (path: string) => string },
+    options: { env: Env; cwd: string; readFile: (path: string) => string },
   ): { jobs: { promptFile: string; stream: string }[] }
 }
 type PoolLeaseRow = { id: string; node: string; expiresAt: number; pid: number }
@@ -366,6 +367,12 @@ export async function planWave(
     if (skip) skippedBriefLint.push(skip)
     return skip === null
   }
+  const repeatPatchSkip = repeatPatchSkipOf(repoDir)
+  const patchClear = (item: BacklogItem) => {
+    const skip = repeatPatchSkip(item)
+    if (skip) skippedBriefLint.push(skip)
+    return skip === null
+  }
   const p0Clear = (item: BacklogItem) => {
     const skip = p0YieldSkip(item, fleet.p0Streams, { meet: leasesMeet, kernelLease })
     if (skip) skippedBriefLint.push(skip)
@@ -403,7 +410,13 @@ export async function planWave(
   const byLane = new Map<FeedLane, BacklogItem[]>([['wave', []]])
   for (const ready of waves.values()) {
     const row = waveItem(ready, repoDir)
-    if (free(row) && kernelApproved(ready) && subsystemClear(row) && lintClean(row))
+    if (
+      free(row) &&
+      kernelApproved(ready) &&
+      subsystemClear(row) &&
+      patchClear(row) &&
+      lintClean(row)
+    )
       byLane.get('wave')!.push(row)
   }
   // Lint before ranking: a skipped item never displaces a file-overlapping healthy sibling from the wave.
@@ -416,6 +429,7 @@ export async function planWave(
       !free(item) ||
       !p0Clear(item) ||
       !subsystemClear(item) ||
+      !patchClear(item) ||
       !lintClean(item)
     )
       continue
@@ -547,9 +561,10 @@ export const lockWave = (wave: Wave): WaveSubsystemLock =>
   lockWaveItems(wave.items, wave.subsystemLocks)
 
 /** Reuse the dispatcher's admission parser before the backlog transition. */
-export function checkWave(wave: Wave, env: Env): void {
+export function checkWave(wave: Wave, env: Env, repoDir: string): void {
   const { jobs } = parseDispatchArgs(wave.command.slice(2), {
     env,
+    cwd: repoDir,
     readFile: path => {
       if (path !== wave.manifestPath) throw new Error(`unexpected dispatch manifest path ${path}`)
       return JSON.stringify(wave.manifest)
