@@ -253,7 +253,12 @@ describe('coordinator host summary survives every exit', () => {
       throw new Error('flush failed')
     }, runId)
     await assert.rejects(
-      codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1, deadlineMs: undefined, signal: undefined }),
+      codingSwarmEngine.run(rt, {
+        target: 'http://127.0.0.1:9',
+        budgetUsd: 1,
+        deadlineMs: undefined,
+        signal: undefined,
+      }),
       /flush failed/,
     )
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)
@@ -289,7 +294,12 @@ describe('coordinator host summary survives every exit', () => {
       complete: async () => assert.fail('a spent budget admits no turn'),
     }
     const engineRt: MinimalSwarmRuntime = { ...rt, llm }
-    await codingSwarmEngine.run(engineRt, { target: 'http://127.0.0.1:9', budgetUsd: 0, deadlineMs: undefined, signal: undefined })
+    await codingSwarmEngine.run(engineRt, {
+      target: 'http://127.0.0.1:9',
+      budgetUsd: 0,
+      deadlineMs: undefined,
+      signal: undefined,
+    })
     assert.equal(counters['coding_swarm.stop_gate.usd_budget'], 1)
     assert.equal(counters['coding_swarm.stop_gate.run_end'], undefined)
     assert.equal(counters['coding_swarm.stop.usd_budget'], 1)

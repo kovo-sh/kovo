@@ -278,7 +278,10 @@ describe('(a) an isolated render sweep renders on through Set-Cookie', () => {
     assert.ok(activations() > 0)
     assert.deepEqual(jarOf(broker, 'bob'), [], 'the sweep hop bound no session jar')
     // Control: the same page on an unguarded visit does rotate the persona's jar.
-    await tapped(broker, 'bob', 'GET', `${origin}/feed`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    await tapped(broker, 'bob', 'GET', `${origin}/feed`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.deepEqual(jarOf(broker, 'bob'), ['csrf'])
   })
 

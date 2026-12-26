@@ -217,7 +217,8 @@ function harness() {
       budgetUsd: 1,
       concurrencyTopology: { explicitOverride: 1 },
       signal: AbortSignal.timeout(20_000),
-      deadlineMs: undefined, ...cfg,
+      deadlineMs: undefined,
+      ...cfg,
     })
   return { run, requests, sends }
 }

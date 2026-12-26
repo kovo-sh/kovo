@@ -537,7 +537,12 @@ describe('coding-swarm engine fails fast when the target origin dies', () => {
     counters = f.counters
     const env = { KOVO_WORKER_CONCURRENCY: '1', KOVO_ORIGIN_RESTART_GRACE_MS: '200' }
     const err = await withEnv(env, () =>
-      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, deadlineMs: undefined, signal: undefined }),
+      codingSwarmEngine.run(f.rt, {
+        target: TARGET,
+        budgetUsd: 1,
+        deadlineMs: undefined,
+        signal: undefined,
+      }),
     ).then(
       () => assert.fail('the run must fail closed'),
       (e: unknown) => e,

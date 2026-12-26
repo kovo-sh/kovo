@@ -216,7 +216,11 @@ describe('declared document worker ceiling', () => {
       assert.deepEqual(pool.resourceLimits, DEFAULT_WORKER_RESOURCE_LIMITS)
       const text = `[${'{"a":{}},'.repeat(1_600_000)}{}]`
       assert.ok(Buffer.byteLength(text) < DECLARED_SPEC_MAX_FILE_BYTES)
-      const opts = { maxPayloadBytes: DECLARED_SPEC_MAX_FILE_BYTES, timeoutMs: 20, signal: undefined }
+      const opts = {
+        maxPayloadBytes: DECLARED_SPEC_MAX_FILE_BYTES,
+        timeoutMs: 20,
+        signal: undefined,
+      }
       await assert.rejects(
         pool.run('parse_json_or_yaml', { text }, opts),
         UntrustedComputeTimeoutError,

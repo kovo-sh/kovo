@@ -301,7 +301,12 @@ async function runSwarm(label: string, brain: RootBrain, fault: Fault) {
       },
     }
     const run = await codingSwarmEngine
-      .run(wired, { target: TARGET, budgetUsd: 1, signal: AbortSignal.timeout(8_000), deadlineMs: undefined })
+      .run(wired, {
+        target: TARGET,
+        budgetUsd: 1,
+        signal: AbortSignal.timeout(8_000),
+        deadlineMs: undefined,
+      })
       .then(
         result => ({ kind: 'completed' as const, result }),
         (error: unknown) => ({ kind: 'failed' as const, error }),

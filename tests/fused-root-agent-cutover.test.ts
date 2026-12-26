@@ -169,7 +169,13 @@ function runtime(llm: SwarmLlmPort) {
 }
 
 const run = (rt: MinimalSwarmRuntime, cfg: Partial<KovoEngineConfig>) =>
-  codingSwarmEngine.run(rt, { target: `${ORIGIN}/`, budgetUsd: 50, deadlineMs: undefined, signal: undefined, ...cfg })
+  codingSwarmEngine.run(rt, {
+    target: `${ORIGIN}/`,
+    budgetUsd: 50,
+    deadlineMs: undefined,
+    signal: undefined,
+    ...cfg,
+  })
 
 const toolNames = (req: SwarmLlmRequest): string[] => (req.tools ?? []).map(t => t.function.name)
 /** Every message appended to `list[i]` since the previous request of the same conversation, joined. */

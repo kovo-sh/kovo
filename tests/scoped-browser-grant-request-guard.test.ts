@@ -122,7 +122,10 @@ describe('scoped browser request guard is a required seam member', () => {
   test('the grant forwards the caller guard verbatim for both variants', async () => {
     const { runtime, seen } = recordingGrant()
     await runtime.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
-    await runtime.runSession('alice', `${APP}/`, [], { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    await runtime.runSession('alice', `${APP}/`, [], {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.equal(seen.length, 2)
     assert.equal(seen[0]!.requestGuard, GUARDED)
     assert.equal(seen[1]!.requestGuard, UNGUARDED_REQUESTS)

@@ -56,7 +56,9 @@ function gateRuntime(wallNow: () => number, spendUsd = 0) {
 const cfg = (over: Partial<KovoEngineConfig> = {}): KovoEngineConfig => ({
   target: 'http://127.0.0.1:9',
   budgetUsd: 1,
-  deadlineMs: undefined, signal: undefined, ...over,
+  deadlineMs: undefined,
+  signal: undefined,
+  ...over,
 })
 
 describe('RunStopGate (typed trips, OperatorBudget, dispose teardown)', () => {

@@ -258,7 +258,10 @@ describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
       'the refused POST never reached the target',
     )
     // Unguarded control: the same page's POST does land, so the guard (not policy) blocked it above.
-    await loopbackRuntime.visitPage('bob', `${origin}/inbox`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    await loopbackRuntime.visitPage('bob', `${origin}/inbox`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.equal(hits.get('POST /api/mark-read'), 1)
   })
 

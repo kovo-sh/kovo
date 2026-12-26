@@ -357,7 +357,10 @@ describe('kovo.browser archives every in-scope loaded script chunk into /kovo-sh
       allowedOrigins: [APP],
       maxConcurrent: 1,
     })
-    await runtime.visitPage('owner', `${APP}/dash`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    await runtime.visitPage('owner', `${APP}/dash`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.deepEqual(seen.onJsChunk, [false])
   })
 })

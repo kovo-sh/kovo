@@ -227,7 +227,8 @@ async function runEngine(cfg: Partial<KovoEngineConfig>): Promise<SwarmLlmReques
     budgetUsd: 1,
     concurrencyTopology: { explicitOverride: 1 },
     signal: AbortSignal.timeout(20_000),
-    deadlineMs: undefined, ...cfg,
+    deadlineMs: undefined,
+    ...cfg,
   })
   const opening = requests.find(
     r => r.conversation?.id === COORDINATOR_BOARD_ID && r.conversation.turn === 0,

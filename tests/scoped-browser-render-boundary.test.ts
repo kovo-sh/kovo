@@ -430,7 +430,10 @@ describe('scoped-browser grant projection', () => {
         hops: [{ url: secretUrl, status: 200 }],
       },
     })
-    const r = await runtime.visitPage('owner', `${APP}/doc/x`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
+    const r = await runtime.visitPage('owner', `${APP}/doc/x`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     const scrubbed = `${APP}/doc/[tok]`
     assert.deepEqual(r.documentLoad, {
       url: scrubbed,
