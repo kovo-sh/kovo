@@ -18,6 +18,7 @@
  * `kisCoverage` divides rejected snapshots by rejected `verify_result` events, or is null when the denominator is
  * zero or either scan is truncated. `runHealth` counts lifecycle, auth, KIS persistence, and lead settlement events
  * and reports structured details from the latest terminal, checkpoint, and lead settlement events in scope.
+ * `contractTrips` groups the run's `contract.violation` events by runtime contract, most severe first.
  * `unverifiedLeadsOracleGaps` joins live leads to their linked or latest matching KIS row and groups them by
  * `{ admitClass, oracle, rejectCode, missingFact }`.
  *
@@ -36,6 +37,7 @@ import {
 import { readKernelInputSnapshot, type KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers, type KisExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { readKisSnapshots } from '../src/server/session-query/run-db.ts'
+import { contractTripSummary, renderContractTrips, type ContractTripSummary } from './lib/kovo-why-contract-trips.mts'
 import { isCredentialShapedCode } from './lib/secret-code-sanitizer.mts'
 
 export const KOVO_WHY_SCHEMA = 'kovo.why/v1'
@@ -499,6 +501,7 @@ interface KovoWhyReportBase {
   readonly elapsedMs: number
   readonly kisCoverage: number | null
   readonly runHealth: ReturnType<typeof readRunHealth>
+  readonly contractTrips: ContractTripSummary
   readonly unverifiedLeadsOracleGaps: UnverifiedLeadsOracleGaps
 }
 
@@ -550,6 +553,7 @@ export async function kovoWhy(opts: KovoWhyOptions): Promise<KovoWhyReport> {
     const base = {
       schema: KOVO_WHY_SCHEMA, db: basename(opts.db), modeReason,
       runHealth: readRunHealth(db, opts.runId),
+      contractTrips: contractTripSummary(db, opts.runId),
       unverifiedLeadsOracleGaps: unverifiedLeadsOracleGaps(db, opts.top, opts.runId),
     } as const
     if (hasSnapshots) {
@@ -611,6 +615,7 @@ export function renderText(r: KovoWhyReport): string {
   if (h.terminal) out.push(`  latest terminal ${JSON.stringify(h.terminal)}`)
   if (h.lastCheckpoint) out.push(`  latest checkpoint ${JSON.stringify(h.lastCheckpoint)}`)
   if (h.lastLeadSettlement) out.push(`  latest lead settlement ${JSON.stringify(h.lastLeadSettlement)}`)
+  out.push('', ...renderContractTrips(r.contractTrips))
 
   const g = r.unverifiedLeadsOracleGaps
   if (g.present) {

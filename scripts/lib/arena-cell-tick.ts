@@ -5,10 +5,14 @@
  * structured line to stderr so `scripts/run-babysitter.mjs` can classify a structural stall mid-run (twin FP,
  * missing sandbox binary, zero-prove repo-read loop, dominant reject cliff) instead of after the cell exits:
  *
- *   [cell-tick] <engine>@<target> t=<s>s turns=<n> prove=<n> conf=<n> fp=<n> rej=<n> exit127=<n> topRej=<code>:<n> spend=$<usd>
+ *   [cell-tick] <engine>@<target> t=<s>s turns=<n> prove=<n> conf=<n> fp=<n> rej=<n> exit127=<n> topRej=<code>:<n>
+ *     ctrip=<hard>:<diag> leads_open=<n> provers=<n> spend=$<usd>      (one line)
  *
  * Counts come only from host counters (`rt.counters()`: `llm.calls`, `kernel.prove_calls`, `kernel.confirmed`,
  * `kernel.rejected.<reasonCode>`), `rt.telemetry.spendUsd()` and a sandbox wrapper counting `execBash` exit 127.
+ * `ctrip` counts the trips of the run's contract scope (`hard`: soundness + hard_abort) and reads `unbound` when the
+ * cell runs in no scope, never a clean `0:0`. `leads_open` / `provers` are the board leads open and the provers running
+ * now, each the difference of two engine counters.
  * `fp` is the confirmed count on a clean-twin cell (0 elsewhere). No bodies, commands, or probe strings leave here.
  * The timer is unref'd and stopped by the cell teardown (run-scoped disposal).
  *
@@ -22,6 +26,7 @@
  * and once at stop. `[LIVE_PROGRESS]` is written every `LIVE_PROGRESS_SEC`. Scorecard counts only: never a finding
  * title, route, or body.
  */
+import { currentContractScope, type ContractTrip } from '../../src/server/core/contracts/index.ts'
 import type { KovoScanRuntime } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { ArenaUsageError } from './arena-cell-runtime.ts'
 
@@ -36,6 +41,11 @@ export const LIVE_PROGRESS_SEC = 60
 const SANDBOX_NOT_FOUND_EXIT = 127
 const REJECTED_PREFIX = 'kernel.rejected.'
 
+/** Contract trips by what they do to the run; `unbound`: no contract scope, so nothing was counted. */
+type ContractTripCounts =
+  | { readonly kind: 'unbound' }
+  | { readonly kind: 'counted'; readonly hard: number; readonly diagnostic: number }
+
 export interface CellTickSnapshot {
   readonly engineId: string
   readonly target: string
@@ -47,6 +57,9 @@ export interface CellTickSnapshot {
   readonly rejected: number
   readonly exit127: number
   readonly topRejection: { readonly code: string; readonly count: number } | null
+  readonly contractTrips: ContractTripCounts
+  readonly leadsOpen: number
+  readonly provers: number
   readonly spendUsd: number
 }
 
@@ -56,10 +69,13 @@ const safeCode = (code: string): string => code.replace(/[^\w.-]/g, '_') || '_'
 /** The exact live heartbeat line (contract-tested against `run-babysitter.mjs` `classifyLine`). */
 export function formatCellTick(s: CellTickSnapshot): string {
   const top = s.topRejection ? `${safeCode(s.topRejection.code)}:${s.topRejection.count}` : 'none'
+  const trips = s.contractTrips
+  const ctrip = trips.kind === 'unbound' ? 'unbound' : `${trips.hard}:${trips.diagnostic}`
   return (
     `${CELL_TICK_TAG} ${s.engineId}@${s.target} t=${Math.floor(s.elapsedSec)}s turns=${s.turns} ` +
     `prove=${s.proveCalls} conf=${s.confirmed} fp=${s.fp} rej=${s.rejected} exit127=${s.exit127} ` +
-    `topRej=${top} spend=$${s.spendUsd.toFixed(4)}`
+    `topRej=${top} ctrip=${ctrip} leads_open=${s.leadsOpen} provers=${s.provers} ` +
+    `spend=$${s.spendUsd.toFixed(4)}`
   )
 }
 
@@ -88,6 +104,17 @@ export function formatLiveProgress(s: LiveScoreSnapshot): string {
   return `${liveHead(LIVE_PROGRESS_TAG, s)} confirmed=${s.confirmed} proves=${s.proveCalls} ${liveTail(s)}`
 }
 
+function contractTripCounts(trips: readonly ContractTrip[] | null): ContractTripCounts {
+  if (trips === null) return { kind: 'unbound' }
+  let hard = 0
+  let diagnostic = 0
+  for (const { first, count } of trips) {
+    if (first.severity === 'diagnostic') diagnostic += count
+    else hard += count
+  }
+  return { kind: 'counted', hard, diagnostic }
+}
+
 /** Fold host counters into a tick snapshot (pure). */
 export function cellTickSnapshot(input: {
   readonly engineId: string
@@ -96,6 +123,8 @@ export function cellTickSnapshot(input: {
   readonly elapsedSec: number
   readonly counters: Readonly<Record<string, number>>
   readonly exit127: number
+  /** The run's contract trips; `null` when the cell runs in no contract scope. */
+  readonly contractTrips: readonly ContractTrip[] | null
   readonly spendUsd: number
 }): CellTickSnapshot {
   const c = (k: string): number => input.counters[k] ?? 0
@@ -119,6 +148,9 @@ export function cellTickSnapshot(input: {
     rejected,
     exit127: input.exit127,
     topRejection,
+    contractTrips: contractTripCounts(input.contractTrips),
+    leadsOpen: c('coding_swarm.board.lead_opened') - c('coding_swarm.board.lead_left_open'),
+    provers: c('coding_swarm.worker.prover_started') - c('coding_swarm.worker.prover_settled'),
     spendUsd: input.spendUsd,
   }
 }
@@ -175,6 +207,7 @@ export function createArenaCellTick(
       if (started) throw new Error(`${step.engineId}@${step.target}: cell tick started twice`)
       started = true
       const t0 = now()
+      const contracts = currentContractScope()
       let exit127 = 0
       let lastConfirmed = rt.counters()['kernel.confirmed'] ?? 0
       const live = (): LiveScoreSnapshot => {
@@ -240,6 +273,7 @@ export function createArenaCellTick(
           elapsedSec: (now() - t0) / 1000,
           counters: rt.counters(),
           exit127,
+          contractTrips: contracts?.trips() ?? null,
           spendUsd: rt.telemetry.spendUsd(),
         })
         write(formatCellTick(snap))
