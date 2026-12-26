@@ -23,7 +23,7 @@
     "scripts/lib/test-impact-parity-routes.ts": 1,
     "scripts/lib/test-impact-routes.mts": 4,
     "scripts/lib/test-impact.ts": 8,
-    "scripts/merge-stream.sh": 1,
+    "scripts/merge-stream.sh": 2,
     "scripts/opus-diff-review.mjs": 1,
     "scripts/post-merge-kernel-fp-fuzz.mts": 2,
     "scripts/proof-gt-cassette-climb.mts": 1,

@@ -1283,7 +1283,8 @@ DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/d
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
 WARM_FORK_DOCKER_TEST="tests/ffr-warm-resets-pg-docker.test.ts"
-WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/(lab-fork-warm-pod|lab-fork-write-surface|lab-fork-shared-mounts|lab-fork-launch-pipeline)\.ts$'
+WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/(lab-fork-warm-pod|lab-fork-write-surface'
+WARM_FORK_DOCKER_PATHS_RE+='|lab-fork-shared-mounts|lab-fork-launch-pipeline)\.ts$'
 
 # run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, 75 (declared
 # infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
