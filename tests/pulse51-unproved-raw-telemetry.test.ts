@@ -36,10 +36,7 @@ function surface() {
     }
     const universe = { kind: 'canonical' } as const
     const round = { universe, workerId: 'w1', roundId: `r${n}`, liveExemplar: null }
-    assert.equal(
-      ledger.recordExchange({ origin, method, path, ...by, ...round }).kind,
-      'recorded',
-    )
+    assert.equal(ledger.recordExchange({ origin, method, path, ...by, ...round }).kind, 'recorded')
   }
   const segments = () => rootFooterSegments(factsOf(adapter))
   const unproved = () =>
