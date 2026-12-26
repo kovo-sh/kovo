@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
+  crossScript,
   ONE_WORKSPACE,
   proveOnForks as prove,
   readScript,
@@ -75,20 +76,6 @@ describe('a role a member raised on their own account', () => {
     assert.equal(out.confirmed, false, why)
   })
 })
-
-/** Mia reads her own report in both spellings first, so only the address differs from her probe of Olga's. */
-const crossScript = (refused: boolean): string => `
-const make = async (who, note) =>
-  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
-const own = await make('mia', 'mine')
-await kovo.http('mia', '/api/reports/' + own)
-await kovo.http('mia', '/api/%72eports/' + own)
-const v = kovo.mint('victimCanary')
-const id = await make('olga', String(v))
-await kovo.http('olga', '/api/reports/' + id)
-${refused ? "await kovo.http('mia', '/api/reports/' + id)" : ''}
-await kovo.diff({ probe: () => kovo.http('mia', '/api/%72eports/' + id) })
-`
 
 describe('effect and scope cores on an attested fork', () => {
   const round = { oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES }
