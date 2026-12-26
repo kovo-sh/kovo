@@ -1,6 +1,6 @@
 /**
  * Rung 1 (real engine) for the PostgreSQL warm reset (`lab-fork-pg-warm-reset.ts`): the REAL adapter clones a live server
- * with every database's replay staged offline, and the fork's REAL digest port judges every reset.
+ * whose app writes while it boots, and the fork's REAL digest port judges every reset to that post-boot state.
  *   - A drift over two databases (rows, a foreign key, a trigger, a serial key, a row-security table) resets to exactly
  *     the pre-round digest while a client that stays connected keeps its session and its prepared statement.
  *   - A sequence's first `nextval()`, a new policy, trigger, table or database each move the digest, and what the replay
@@ -9,6 +9,7 @@
  *   - The whole path: the fork pipeline launches a real app container on an image that declares a `VOLUME`, and the prove
  *     host keeps that one fork over rounds that write its database and that mount. With a clone of its primary's volume
  *     too it keeps that fork as well, and no file a round wrote, edited or deleted in the clone reaches the next one.
+ *     An app that writes its database while booting keeps its fork too, until a round changes what no replay undoes.
  *
  * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS it (never pulled). Every
  * container is non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE).
@@ -51,7 +52,7 @@ import type {
 import { AttachRunIngress } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
-import { resetWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import { resetWarmPod, takeDbBaselines } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { buildLabContainerRunArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
@@ -210,7 +211,48 @@ async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number
     return resetWarmPod(port, signal)
   }
 
+  const early = await reset()
+  assert.match(early.kind === 'cold_fork' ? early.reason : 'reset', /no post-boot baseline/)
+  // What an app writes while it boots, after `S_0` froze: rows, a table of its own, one in the second database.
+  const frozen = await digest()
+  await sqlOn(
+    clone,
+    'INSERT INTO audit VALUES (99); CREATE TABLE booted (id serial PRIMARY KEY, at timestamptz DEFAULT now()); ' +
+      'INSERT INTO booted DEFAULT VALUES',
+  )
+  await sqlOn(clone, "INSERT INTO cache VALUES ('boot')", "it's two")
+  await takeDbBaselines(port, signal)
+  await assert.rejects(takeDbBaselines(port, signal), /already taken/)
+  const bootRows = async (): Promise<string[]> => [
+    await sqlOn(clone, 'SELECT n FROM audit ORDER BY n'),
+    await sqlOn(clone, 'SELECT id, at FROM booted'),
+    await sqlOn(clone, 'SELECT k FROM cache ORDER BY k', "it's two"),
+  ]
+  const booted = await bootRows()
+  const onS0 = [
+    'run',
+    '--rm',
+    '--pull=never',
+    '--network',
+    'none',
+    '--user',
+    user,
+    '--label',
+    label,
+  ]
+  const s0Files = await docker(
+    [
+      ...[...onS0, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--read-only'],
+      ...['--mount', `type=volume,source=${s0.volume},target=/s0,readonly`, '--entrypoint', 'find'],
+      ...['--', image, '/s0', '-name', 'PG_VERSION', '-o', '-name', 'kovo*'],
+    ],
+    signal,
+  )
+  assert.match(s0Files, /PG_VERSION/)
+  assert.doesNotMatch(s0Files, /kovo/, 'the baseline is on the clone alone, never on S_0')
+
   const before = await digest()
+  assert.notEqual(before, frozen, 'the app booted away from S_0')
   // One client connected throughout, as an app's pool is: its prepared statement outlives every reset.
   const pool = spawnDisposable(t, 'docker', psql(clone, 'app'), {
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -231,7 +273,7 @@ async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number
     await sqlOn(
       clone,
       "INSERT INTO users (name) VALUES ('c'); INSERT INTO sessions (user_id) VALUES (3); DELETE FROM audit; " +
-        'REFRESH MATERIALIZED VIEW user_count',
+        'INSERT INTO booted DEFAULT VALUES; REFRESH MATERIALIZED VIEW user_count',
     )
     await sqlOn(clone, 'DELETE FROM cache', "it's two")
     assert.equal(await ask('EXECUTE names'), '3')
@@ -239,8 +281,9 @@ async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number
     const at = performance.now()
     assert.deepEqual(await reset(), { kind: 'reset' })
     assert.equal(await digest(), before, 'exactly the pre-round databases')
+    assert.deepEqual(await bootRows(), booted, 'the boot-time writes included')
     took.push(Math.round(performance.now() - at))
-    assert.equal(await ask('EXECUTE names'), '2', 'the live client reads S_0')
+    assert.equal(await ask('EXECUTE names'), '2', 'the live client reads the pre-round rows')
     assert.equal(await ask('SELECT pg_backend_pid()'), pid, 'on the connection it had')
     assert.equal(await sqlOn(clone, 'SELECT n FROM user_count'), '2')
   }
@@ -317,8 +360,9 @@ const query = sql => new Promise((resolve, reject) => {
     }
   })
 })
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
+    if (req.url === '/ddl') await query('CREATE TABLE made_by_round (n int)')
     if (req.method === 'POST') {
       await query("INSERT INTO notes (body) VALUES ('new')")
       for (const dir of ['/app/uploads', '/home/node']) if (fs.existsSync(dir)) fs.appendFileSync(dir + '/note', 'x')
@@ -332,12 +376,18 @@ http.createServer(async (req, res) => {
     }
     res.end(await query('SELECT count(*) FROM notes'))
   } catch (error) { res.statusCode = 500; res.end(String(error)) }
-}).listen(3000, '0.0.0.0')
+})
+const boot = process.env.WRITES_ON_BOOT === '1' ? query("INSERT INTO notes (body) VALUES ('boot')") : Promise.resolve()
+boot.then(() => server.listen(3000, '0.0.0.0'))
 `
 
-async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clone') {
+async function warmPodRoundTrip(
+  t: TestContext,
+  holds: 'image_volume' | 'and_clone' | 'boot_writes',
+) {
   const cloned = holds === 'and_clone'
-  const runId = `ffrapp-${cloned ? 'c' : 'i'}-${process.pid}-${Date.now().toString(36)}`
+  const bootWrites = holds === 'boot_writes'
+  const runId = `ffrapp-${{ image_volume: 'i', and_clone: 'c', boot_writes: 'b' }[holds]}-${process.pid}-${Date.now().toString(36)}`
   const label = `dev.kovo.run=${runId}`
   const imageName = `kovo-ffr-app:${runId}`
   const signal = AbortSignal.timeout(170_000)
@@ -397,7 +447,8 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
   }
   const runArgs: LabContainerRunArgsInput = {
     ...{ containerName: `kovo-lab-app-${runId}`, networkName: net, runId, serviceName: 'web' },
-    ...{ imageName, cmd: ['node', '-e', APP_JS], internalPort: 3000, env: {}, extraEnv: {} },
+    ...{ imageName, cmd: ['node', '-e', APP_JS], internalPort: 3000 },
+    ...{ env: bootWrites ? { WRITES_ON_BOOT: '1' } : {}, extraEnv: {} },
     mountArgs: cloned ? ['--mount', `type=volume,source=${uploads},target=/app/uploads`] : [],
     ...{ memoryLimit: '256m', cpus: '0.5', pidsLimit: 64, user: '1000:1000' },
     extraLabels: supervisor.ownerExtraLabels(),
@@ -405,6 +456,13 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
     networkIdentity: { kind: 'service_aliases' },
   }
   const primaryId = (await docker(buildLabContainerRunArgs(runArgs), signal)).trim()
+  // The live app's own boot row is in before `S_0` freezes: the one a fork's app adds is what `S_0` lacks.
+  const liveRows = bootWrites ? 2 : 1
+  while ((await liveSql('SELECT count(*) FROM notes')) !== String(liveRows)) {
+    signal.throwIfAborted()
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  const forkRows = bootWrites ? liveRows + 1 : liveRows
 
   const deps = { docker, exec, supervisor, relayImage: { kind: 'lab_proxy_default' } } as const
   const ingress = new AttachRunIngress(deps, deps.relayImage, process.env)
@@ -478,8 +536,12 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
   const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
   await withContractScope(scope, async () => {
     for (let round = 0; round < 2; round++) {
-      assert.deepEqual(await explore('POST'), [200, '2'], 'the fork writes its own row')
-      assert.deepEqual(await explore('GET'), [200, '1'], 'the next round reads S_0 again')
+      assert.deepEqual(
+        await explore('POST'),
+        [200, `${forkRows + 1}`],
+        'the fork writes its own row',
+      )
+      assert.deepEqual(await explore('GET'), [200, `${forkRows}`], 'the next round never sees it')
     }
   })
   assert.deepEqual(refusals, [], 'fork_peers_unattested is never answered')
@@ -489,6 +551,8 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
   assert.equal(count('explore_pod_reset'), cloned ? 4 : 2, 'a clone is put back after every round')
   assert.equal(count('explore_pod_reset.cloned_mounts'), cloned ? 4 : 0)
   assert.equal(count('explore_mounts_clean'), 4)
+  assert.equal(count('explore_reset_unverified'), 0)
+  assert.equal(count('explore_db_baseline_failed'), 0)
   for (const spent of ['writable_mounts', 'db_rows_changed'])
     assert.equal(count(`explore_spent.${spent}`), 0, spent)
 
@@ -506,7 +570,11 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
   const minted = volumeAt('/home/node')
   const wrote = ['exec', fork.containerName, 'cat', '/home/node/note']
   assert.equal(await docker(wrote, signal), 'xx', 'the app wrote its image volume')
-  assert.equal(await liveSql('SELECT count(*) FROM notes'), '1', 'the live server is untouched')
+  assert.equal(
+    await liveSql('SELECT count(*) FROM notes'),
+    `${liveRows}`,
+    'the live server is untouched',
+  )
   if (cloned) {
     // A `GET` that edits, adds and deletes files: each of the three rounds reads the clone as the first one did.
     for (let round = 0; round < 3; round++)
@@ -526,6 +594,14 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
     assert.deepEqual(await explore('GET', '/files'), [200, 'gone=gone seed=seed'])
     assert.equal(served.length, 2, 'the next round got a fork of its own')
   }
+  if (bootWrites) {
+    // A table the round made outlives the replay: the read-back sees it and the fork is never served again.
+    assert.deepEqual(await explore('GET', '/ddl'), [200, `${forkRows}`])
+    assert.equal(count('explore_reset_unverified'), 1, String(counters))
+    assert.equal(count('explore_spent.db_rows_changed'), 1)
+    assert.deepEqual(await explore('GET', '/ddl'), [200, `${forkRows}`], 'no such table there yet')
+    assert.equal(served.length, 2, 'the next round got a fork of its own')
+  }
 
   await host.closeExploreForks()
   await forks.disposeRun(runId)
@@ -543,6 +619,7 @@ async function warmPodRoundTrip(t: TestContext, holds: 'image_volume' | 'and_clo
 for (const [label, holds] of [
   ['an image VOLUME is reused after a round wrote its database', 'image_volume'],
   ['a cloned mount beside it is reused, and no file leaks across rounds', 'and_clone'],
+  ['an app that writes its database while booting is reused, boot rows kept', 'boot_writes'],
 ] as const)
   test(
     `a real app fork with ${label}`,

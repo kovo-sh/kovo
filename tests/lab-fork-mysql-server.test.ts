@@ -600,10 +600,9 @@ test('S_0 init container: hardened, offline, env-only values, read-only staged f
   assert.match(script, /--initialize-insecure/)
   assert.match(script, /--skip-networking \$X/)
   assert.match(script, /kill -TERM "\$PID"\nwait "\$PID"\nprintf /)
-  assert.match(script, /"\$KOVO_MYRUNNING" > "\$KOVO_MYDATA\/kovo-running\.sql"\ncp /)
   assert.ok(
-    script.endsWith('\ncp /kovo-my-dump.sql "$KOVO_MYDATA/kovo-s0-reset.sql"'),
-    'the dump a warm reset replays is staged offline',
+    script.endsWith('"$KOVO_MYRUNNING" > "$KOVO_MYDATA/kovo-running.sql"'),
+    "S_0 stages no warm reset: a baseline is the clone's own",
   )
   assert.doesNotMatch(script, /SHUTDOWN/i, 'no SQL shutdown privilege involved')
 })

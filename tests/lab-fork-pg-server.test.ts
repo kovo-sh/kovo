@@ -66,7 +66,6 @@ import {
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
-import { PG_STAGE_RESET_SCRIPT } from '../src/server/runtime/lab/lab-fork-pg-warm-reset.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   pgJournalRoleFenceSql,
@@ -291,7 +290,6 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
     'KOVO_PGPORT=5432',
     'KOVO_PGSU=postgres',
     "KOVO_PGOPTIONS='-c' 'default_transaction_read_only=off'",
-    `KOVO_PGRESET=${PG_STAGE_RESET_SCRIPT}`,
   ])
   assert.equal(init[init.indexOf('--') + 1], PG_FORK_ENGINE_IMAGE)
   const script = init.at(-1) ?? ''
@@ -303,6 +301,7 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
   assert.match(script, /cp \/kovo-pg-hba\.conf "\$KOVO_PGDATA\/pg_hba\.conf"/)
   assert.ok(script.indexOf('cp /kovo-pg-hba.conf') < script.indexOf('--mode=fast stop'))
   assert.match(script, /--set=ON_ERROR_STOP=1/)
+  assert.doesNotMatch(script, /reset/i, "S_0 stages no warm reset: a baseline is the clone's own")
   // The live pg_hba.conf verbatim; the dump keeps its own hashes (no attested password) minus the one roles-section
   // `CREATE ROLE postgres;` the clone's initdb already made (a same-text line past `\connect` is data: kept).
   assert.ok(staged)

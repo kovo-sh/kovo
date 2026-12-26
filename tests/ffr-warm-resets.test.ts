@@ -754,7 +754,7 @@ describe("M4: a Postgres replay's superuser session never passes for the app's s
     ])
   })
 
-  it('the reset is judged by the digest, and replays through the attested login of the clone', async () => {
+  it('the reset is judged by the digest, and runs through the attested login of the clone', async () => {
     const calls: string[][] = []
     const spec = {
       ...{ dataDirectory: '/pgdata', port: 5433 },
@@ -762,18 +762,22 @@ describe("M4: a Postgres replay's superuser session never passes for the app's s
         ...{ engine: 'postgres', container: 'live-db', user: 'app', database: 'app' },
         auth: { kind: 'password_env', password: 'pw' },
       },
-    } as unknown as Parameters<typeof PG_ADAPTER.warmReset.replay>[0]['spec']
+    } as unknown as Parameters<typeof PG_ADAPTER.warmReset.replayBaseline>[0]['spec']
     assert.deepEqual(PG_ADAPTER.warmReset.journalOf(spec, 'clone'), { kind: 'explore_digest_only' })
     const run = async (argv: readonly string[]): Promise<string> => {
       calls.push([...argv])
       return ''
     }
     const exec = { run, readSession: { kind: 'startup_one_shot' } } as const
-    await PG_ADAPTER.warmReset.replay({ exec, spec, container: 'clone', signal: live() })
-    const [argv = []] = calls
-    assert.ok(argv.includes('clone') && !argv.includes('live-db'))
-    for (const arg of ['--username=app', '--port=5433', '--single-transaction'])
-      assert.ok(argv.includes(arg), arg)
+    await PG_ADAPTER.warmReset.captureBaseline({ exec, spec, container: 'clone', signal: live() })
+    await PG_ADAPTER.warmReset.replayBaseline({ exec, spec, container: 'clone', signal: live() })
+    assert.equal(calls.length, 2)
+    for (const argv of calls) {
+      assert.ok(argv.includes('clone') && !argv.includes('live-db'))
+      for (const arg of ['--username=app', '--port=5433', '/pgdata/kovo-post-boot-reset'])
+        assert.ok(argv.includes(arg), arg)
+    }
+    assert.ok(calls[1]?.includes('--single-transaction'))
   })
 })
 
