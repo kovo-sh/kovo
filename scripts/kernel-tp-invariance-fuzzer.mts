@@ -12,16 +12,21 @@
  * gets its rewritten bodies' `Content-Length` recomputed (`scripts/lib/tp-invariance-conservation.mts`).
  *   - Mirror-decoy FP: any transformed clean twin that confirms fails the run immediately (strict 0.0% FP).
  *   - FP identity miss: an untransformed clean twin (corpus or cassette) that confirms fails the run the same way.
+ *   - Benign-noise lane: every `must_preserve` mutator (`scripts/lib/clean-twin-mutators-noise-*.mts`) over the corpus's causal
+ *     capsules must keep each verdict; its cells join the same baseline and decoy gate, and a mutant the kernel reaches no
+ *     verdict on (`INCOMPLETE`) or a mutator no capsule realizes exits 2.
  *   - FN death-map: every TP drop ranked by transform, oracle family and reject reason.
  *   - Shrink-only baseline (`scripts/tp-invariance-baseline.json`): a TP cell the baseline records as surviving that now
- *     drops fails closed; recorded FNs never block; `--update-baseline` refuses to record a regression.
+ *     drops, or whose fixture no longer confirms untransformed, fails closed; recorded FNs never block; `--update-baseline` refuses to record a regression.
  *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy (transformed or not) to a report.
  *   - `--exhaustive`: every single transform on every applicable fixture (off the merge train; never writes a baseline).
  *   - `--cassettes <path>`: fuzz real recorded Proof-GT cassettes (confirmed TPs + clean-twin decoys) instead of the
- *     corpus (`scripts/lib/tp-invariance-cassettes.mts`), same strict mirror-decoy gate; local data, never baselined.
+ *     corpus (`scripts/lib/tp-invariance-cassettes.mts`), same strict mirror-decoy gate; local data, never baselined. A case
+ *     id names its recorded app, so stderr prints a hashed alias (`--json` keeps the ids).
+ *   - `--seed <n>`: redraw the sampled fixtures (decimal or `0x` hex; default: the baseline's own draw).
  *
  *   node scripts/kernel-tp-invariance-fuzzer.mts [--json <path>] [--death-map <md>] [--no-combos]
- *       [--baseline <path>] [--update-baseline] [--fail-on-fp[=true|false]] [--exhaustive] [--cassettes <path>]
+ *       [--baseline <path>] [--update-baseline] [--fail-on-fp[=true|false]] [--exhaustive] [--cassettes <path>] [--seed <n>]
  * Exit 0 ok, 1 mirror-decoy FP, FP identity miss or baseline regression, 2 usage / unreadable baseline or cassettes / vacuous run.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -29,17 +34,24 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
-import { cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
+import { NOISE_PRESERVE_MUTATORS } from './lib/clean-twin-mutator.mts'
+import { observeCapsule } from './lib/clean-twin-obligation.mts'
+import { cassetteAlias, cassetteFixtures } from './lib/tp-invariance-cassettes.mts'
 import {
   diffBaseline,
   discoverFixtures,
+  GATE_SEED,
   kernelEvaluate,
   nextBaseline,
   parseBaseline,
   runFuzz,
+  runNoiseLane,
+  type CellResult,
   type Evaluate,
   type Fixture,
   type IdentityMiss,
+  type NoiseLane,
+  type NoiseSeed,
   type TpInvarianceBaseline,
 } from './lib/tp-invariance-engine.mts'
 import {
@@ -47,7 +59,7 @@ import {
   renderDeathMap,
   type TpInvarianceReport,
 } from './lib/tp-invariance-report.mts'
-import { loadCorpus } from './lib/tp-invariance-replay.mts'
+import { kisSeedsOf, loadCorpus } from './lib/tp-invariance-replay.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_BASELINE = resolve(ROOT, 'scripts/tp-invariance-baseline.json')
@@ -63,9 +75,18 @@ interface Args {
   readonly failOnFp: boolean
   readonly exhaustive: boolean
   readonly cassettes: string | null
+  readonly seed: number
 }
 
 class UsageError extends Error {}
+
+/** A uint32 sampler seed, decimal or `0x` hex (`0` is a seed like any other). */
+function parseSeed(text: string): number {
+  const n = /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(text) ? Number(text) : Number.NaN
+  if (!Number.isInteger(n) || n > 0xffff_ffff)
+    throw new UsageError(`--seed needs a uint32 (decimal or 0x hex), got ${text}`)
+  return n
+}
 
 function parseArgs(argv: readonly string[]): Args {
   let json: string | null = null
@@ -76,6 +97,7 @@ function parseArgs(argv: readonly string[]): Args {
   let failOnFp = true
   let exhaustive = false
   let cassettes: string | null = null
+  let seed = GATE_SEED
   const value = (i: number, flag: string): string => {
     const v = argv[i]
     if (v === undefined || v.startsWith('--')) throw new UsageError(`${flag} needs a value`)
@@ -92,6 +114,7 @@ function parseArgs(argv: readonly string[]): Args {
     else if (a === '--fail-on-fp=false') failOnFp = false
     else if (a === '--exhaustive') exhaustive = true
     else if (a === '--cassettes') cassettes = resolve(value(++i, a))
+    else if (a === '--seed') seed = parseSeed(value(++i, a))
     else throw new UsageError(`unknown argument ${a}`)
   }
   if (exhaustive && updateBaseline)
@@ -100,7 +123,19 @@ function parseArgs(argv: readonly string[]): Args {
     throw new UsageError(
       '--cassettes never writes the baseline (cassettes are local, unversioned data)',
     )
-  return { json, deathMap, combos, baseline, updateBaseline, failOnFp, exhaustive, cassettes }
+  if (seed !== GATE_SEED && updateBaseline)
+    throw new UsageError('--seed never writes the baseline (it is keyed to the gate draw)')
+  return {
+    json,
+    deathMap,
+    combos,
+    baseline,
+    updateBaseline,
+    failOnFp,
+    exhaustive,
+    cassettes,
+    seed,
+  }
 }
 
 function writeOut(path: string, text: string): void {
@@ -113,14 +148,23 @@ function readBaseline(path: string): TpInvarianceBaseline | null {
   return parseBaseline(JSON.parse(readFileSync(path, 'utf8')) as unknown)
 }
 
-function summaryLine(r: TpInvarianceReport, ms: number): string {
+function summaryLine(
+  r: TpInvarianceReport,
+  noise: NoiseLane,
+  source: FixtureSource,
+  seed: number,
+  ms: number,
+): string {
   return (
     `${TAG}: fixtures tp=${r.fixtures.tp} fp=${r.fixtures.fp} transforms=${r.transforms} combos=${r.comboPairs} ` +
     `stacks=${r.stacks} single_survival=${r.single.tpSurvived}/${r.single.tpEvaluated} ` +
     `combo_survival=${r.combo.tpSurvived}/${r.combo.tpEvaluated} stack_survival=${r.stack.tpSurvived}/${r.stack.tpEvaluated} ` +
-    `decoys=${r.single.fpEvaluated + r.combo.fpEvaluated + r.stack.fpEvaluated} mirrorDecoyFp=${r.mirrorDecoyFp} ` +
+    `noise_survival=${r.noise.tpSurvived}/${r.noise.tpEvaluated} ` +
+    `decoys=${r.single.fpEvaluated + r.combo.fpEvaluated + r.stack.fpEvaluated + r.noise.fpEvaluated} mirrorDecoyFp=${r.mirrorDecoyFp} ` +
     `regressions=${r.baseline.regressions.length} healed=${r.baseline.healed.length} ` +
-    `unbaselined=${r.baseline.unbaselined.length} fpIdentityMisses=${r.fpIdentityMisses} elapsedMs=${ms}`
+    `unbaselined=${r.baseline.unbaselined.length} fpIdentityMisses=${r.fpIdentityMisses} ` +
+    `lost=${r.baseline.lost.length} noise_unjudged=${noise.unjudged.length} noise_unreadable=${noise.unreadable.length} ` +
+    `causal_cassettes_evaluated=${source.causalCassettes} seed=0x${seed.toString(16)} elapsedMs=${ms}`
   )
 }
 
@@ -128,12 +172,28 @@ interface FixtureSource {
   readonly fixtures: readonly Fixture[]
   readonly evaluate: Evaluate
   readonly skipped: readonly IdentityMiss[]
+  readonly noiseSeeds: readonly NoiseSeed[]
+  /** Causal capsules fuzzed from `--cassettes` (0 on the corpus). */
+  readonly causalCassettes: number
+  /** A fixture's name on stderr. */
+  readonly nameOf: (fixtureId: string) => string
 }
 
 /** Corpus fixtures (the gate) or, with `--cassettes`, recorded Proof-GT cassettes; throws on unreadable cassettes. */
 function fixtureSource(args: Args): FixtureSource {
-  if (args.cassettes !== null) return cassetteFixtures(readProofGtCassettes(args.cassettes))
-  return { fixtures: discoverFixtures(loadCorpus(ROOT)), evaluate: kernelEvaluate, skipped: [] }
+  if (args.cassettes !== null) {
+    const { causal, ...source } = cassetteFixtures(readProofGtCassettes(args.cassettes))
+    return { ...source, causalCassettes: causal, nameOf: cassetteAlias }
+  }
+  const cases = loadCorpus(ROOT)
+  return {
+    fixtures: discoverFixtures(cases),
+    evaluate: kernelEvaluate,
+    skipped: [],
+    noiseSeeds: kisSeedsOf(cases),
+    causalCassettes: 0,
+    nameOf: id => id,
+  }
 }
 
 function main(): number {
@@ -156,8 +216,14 @@ function main(): number {
   const fuzzed = runFuzz(source.fixtures, source.evaluate, {
     combos: args.combos,
     exhaustive: args.exhaustive,
+    seed: args.seed,
   })
-  const run = { ...fuzzed, identityMisses: [...source.skipped, ...fuzzed.identityMisses] }
+  const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, args)
+  const run = {
+    ...fuzzed,
+    cells: [...fuzzed.cells, ...noise.cells],
+    identityMisses: [...source.skipped, ...fuzzed.identityMisses, ...noise.identityMisses],
+  }
   const diff = diffBaseline(run, baseline)
   const report = buildReport(run, diff)
   const ms = Math.round(performance.now() - started)
@@ -171,12 +237,21 @@ function main(): number {
   if (args.deathMap) writeOut(args.deathMap, deathMap)
   process.stdout.write(`${deathMap}\n`)
   for (const m of run.identityMisses)
-    process.stderr.write(`${TAG}: identity miss ${m.side} ${m.id} (${m.reason}); not fuzzed\n`)
+    process.stderr.write(
+      `${TAG}: identity miss ${m.side} ${source.nameOf(m.id)} (${m.reason}); not fuzzed\n`,
+    )
+  /** A cell as stderr prints it. */
+  const named = (c: CellResult): CellResult => {
+    const fixtureId = source.nameOf(c.fixtureId)
+    return { ...c, fixtureId, cell: `${c.transformKey}::${fixtureId}` }
+  }
   let failed = false
   if (report.fpIdentityMisses > 0) {
     for (const m of report.identityMisses)
       if (m.side === 'fp' && m.confirmed)
-        process.stderr.write(`FP_IDENTITY_MISS ${JSON.stringify(m)}\n`)
+        process.stderr.write(
+          `FP_IDENTITY_MISS ${JSON.stringify({ ...m, id: source.nameOf(m.id) })}\n`,
+        )
     process.stderr.write(
       `${TAG}: FAIL ${report.fpIdentityMisses} untransformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
@@ -190,7 +265,7 @@ function main(): number {
   }
   if (report.mirrorDecoyFp > 0) {
     for (const c of report.mirrorDecoyCounterexamples)
-      process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(c)}\n`)
+      process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(named(c))}\n`)
     process.stderr.write(
       `${TAG}: FAIL ${report.mirrorDecoyFp} transformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
@@ -201,6 +276,16 @@ function main(): number {
       process.stderr.write(`TP_INVARIANCE_REGRESSION ${JSON.stringify(c)}\n`)
     process.stderr.write(
       `${TAG}: FAIL ${diff.regressions.length} TP cell(s) the baseline records as surviving now drop\n`,
+    )
+    failed = true
+  }
+  if (diff.lost.length > 0) {
+    for (const cell of diff.lost)
+      process.stderr.write(
+        `TP_INVARIANCE_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
+      )
+    process.stderr.write(
+      `${TAG}: FAIL ${diff.lost.length} surviving TP cell(s) lost: their untransformed fixture no longer confirms\n`,
     )
     failed = true
   }
@@ -215,8 +300,24 @@ function main(): number {
       failed = true
     }
   }
-  process.stderr.write(`${summaryLine(report, ms)}\n`)
-  return failed ? 1 : 0
+  // A corpus mutator nothing realized is a dead lane; recorded cassettes need not reach every one.
+  const idle = args.cassettes === null ? noise.idle : []
+  for (const u of noise.unjudged) {
+    const [key, id] = [
+      u.cell.slice(0, u.cell.indexOf('::')),
+      u.cell.slice(u.cell.indexOf('::') + 2),
+    ]
+    process.stderr.write(
+      `INCOMPLETE ${JSON.stringify({ cell: `${key}::${source.nameOf(id)}`, why: u.why })}\n`,
+    )
+  }
+  if (idle.length > 0)
+    process.stderr.write(
+      `${TAG}: VACUOUS noise mutator(s) [${idle.join(',')}] realized no capsule\n`,
+    )
+  process.stderr.write(`${summaryLine(report, noise, source, args.seed, ms)}\n`)
+  if (failed) return 1
+  return noise.unjudged.length > 0 || idle.length > 0 ? 2 : 0
 }
 
 process.exitCode = main()

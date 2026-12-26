@@ -32,8 +32,8 @@ import {
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
   evaluateEither,
-  MODEL_EVALUATORS,
 } from './clean-twin-corpus-seeds.mts'
+import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
   CLEAN_TWIN_MUTATORS,
   type CleanTwinMutator,
@@ -55,9 +55,9 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
 /** The untouched kernel's verdict on one fuzz subject (every lane of the fuzzer's single-mutator fuzz). */
 export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
   // A causal capsule replays through BOTH kernel entrypoints (the facade request and the KIS replay); either
-  // one confirming a mutant is a clean-twin FP.
+  // one confirming a mutant is a clean-twin FP, and a throw in either is no verdict (it raises).
   if (subject.kind === 'kis' && isRec(subject.snapshot) && isRec(subject.snapshot.causal))
-    return evaluateEither(subject, MODEL_EVALUATORS)
+    return capsuleVerdict(subject)
   if (subject.kind === 'kis') {
     const v = evaluateSnapshot(subject.snapshot as KernelInputSnapshotV1)
     // A snapshot the replay cannot hydrate fails closed: it never confirms.
