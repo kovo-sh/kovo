@@ -396,5 +396,8 @@ test('the installer writes the units and an owner-only token, and keeps the toke
   const before = readdirSync(units).map(name => readFileSync(join(units, name), 'utf8'))
   assert.equal(install(m).status, 0)
   assert.equal(readFileSync(tokenFile, 'utf8'), token)
-  assert.deepEqual(readdirSync(units).map(name => readFileSync(join(units, name), 'utf8')), before)
+  assert.deepEqual(
+    readdirSync(units).map(name => readFileSync(join(units, name), 'utf8')),
+    before,
+  )
 })
