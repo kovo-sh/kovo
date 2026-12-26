@@ -9,7 +9,6 @@
  */
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
-import type { DatabaseSync } from 'node:sqlite'
 
 export const SOURCE_EVIDENCED_FINDINGS_TABLE = 'source_evidenced_findings'
 
@@ -73,7 +72,7 @@ export function defineSourceEvidencedFindingsTable(runsId: () => AnySQLiteColumn
  * wire witness, a `kernel_reject_unreviewed` row always carries its KIS snapshot, admit class and reject code, and an
  * `explore_wire` row names no kernel snapshot (its lead row and its `missing_runtime_proof_reason` name the exchanges).
  */
-const tableDdl = (table: string): string => `
+export const sourceEvidenceTableDdl = (table: string): string => `
         CREATE TABLE IF NOT EXISTS ${table} (
           id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -112,49 +111,11 @@ const tableDdl = (table: string): string => `
           )
         );`
 
-const INDEXES_DDL = `
+export const SOURCE_EVIDENCE_INDEXES_DDL = `
         CREATE UNIQUE INDEX IF NOT EXISTS source_evidenced_findings_identity
           ON ${SOURCE_EVIDENCED_FINDINGS_TABLE} (run_id, origin, operation_key, vuln_class);
         CREATE INDEX IF NOT EXISTS source_evidenced_findings_run
           ON ${SOURCE_EVIDENCED_FINDINGS_TABLE} (run_id, created_at);
       `
 
-export const SOURCE_EVIDENCED_FINDINGS_DDL =
-  tableDdl(SOURCE_EVIDENCED_FINDINGS_TABLE) + INDEXES_DDL
-
-/**
- * Rebuild a table created before `explore_wire` was an intake source: SQLite cannot widen a CHECK in place. Every row is
- * kept (both tables have the same columns), in one transaction; a table that already accepts the source is left alone.
- */
-export function widenSourceEvidenceIntake(client: DatabaseSync): void {
-  const accepts = (): boolean => {
-    const table = client
-      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get(SOURCE_EVIDENCED_FINDINGS_TABLE) as { sql: string } | undefined
-    return table === undefined || table.sql.includes("'explore_wire'")
-  }
-  if (accepts()) return
-  const widened = `${SOURCE_EVIDENCED_FINDINGS_TABLE}_widened`
-  client.exec('BEGIN IMMEDIATE')
-  try {
-    // Another process may have rebuilt it before this one held the write lock.
-    if (!accepts()) {
-      const columns = client
-        .prepare(`PRAGMA table_info(${SOURCE_EVIDENCED_FINDINGS_TABLE})`)
-        .all()
-        .map(({ name }) => String(name))
-        .join(', ')
-      client.exec(`
-        ${tableDdl(widened)}
-        INSERT INTO ${widened} (${columns}) SELECT ${columns} FROM ${SOURCE_EVIDENCED_FINDINGS_TABLE};
-        DROP TABLE ${SOURCE_EVIDENCED_FINDINGS_TABLE};
-        ALTER TABLE ${widened} RENAME TO ${SOURCE_EVIDENCED_FINDINGS_TABLE};
-        ${INDEXES_DDL}
-      `)
-    }
-    client.exec('COMMIT')
-  } catch (error) {
-    client.exec('ROLLBACK')
-    throw error
-  }
-}
+export const SOURCE_EVIDENCED_FINDINGS_DDL = sourceEvidenceTableDdl(SOURCE_EVIDENCED_FINDINGS_TABLE) + SOURCE_EVIDENCE_INDEXES_DDL

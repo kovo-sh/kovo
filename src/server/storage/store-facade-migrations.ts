@@ -7,10 +7,8 @@ import {
 } from '../../domain.ts'
 import { initCapabilityLedgerSchema } from '../capability-ledger.ts'
 import { FindingCodec } from '../core/dedup/finding-codec.ts'
-import {
-  SOURCE_EVIDENCED_FINDINGS_DDL,
-  widenSourceEvidenceIntake,
-} from './schema-source-evidence.ts'
+import { SOURCE_EVIDENCED_FINDINGS_DDL } from './schema-source-evidence.ts'
+import { widenSourceEvidenceIntake } from './store-facade-migrations-source-evidence.ts'
 import {
   BOARD_MESSAGE_SOURCE_LEAD_COLUMNS,
   CORE_SCHEMA_MIGRATION,

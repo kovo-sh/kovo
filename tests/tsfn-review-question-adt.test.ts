@@ -71,7 +71,11 @@ describe('the three arms', () => {
       )
       const classes = reviewClassesOf(c)
       assert.equal(classes[0], reviewLabelOf(c))
-      assert.deepEqual(classes.map(factScopeOf), ['access_control', 'not_access_control'], String(c))
+      assert.deepEqual(
+        classes.map(factScopeOf),
+        ['access_control', 'not_access_control'],
+        String(c),
+      )
       // The two never answer, dedupe or settle each other.
       assert.equal(settlesReviewOf(classes[0], classes[1]!), false)
       assert.equal(asksSameQuestion(classes[0], classes[1]!), false)

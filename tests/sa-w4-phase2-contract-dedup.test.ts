@@ -199,7 +199,10 @@ test('a claim the sealed live effect does not answer is argued, whichever post c
     })
   }
   // Clean twin: every post answered by the sealed review opens nothing.
-  const { argued } = await siblingRun(t, OPEN, 'bola', [post('a', 'auth_bypass'), post('b', 'bola')])
+  const { argued } = await siblingRun(t, OPEN, 'bola', [
+    post('a', 'auth_bypass'),
+    post('b', 'bola'),
+  ])
   assert.deepEqual(argued, ['sealed'])
 })
 

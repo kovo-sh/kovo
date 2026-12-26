@@ -481,7 +481,7 @@ function decideLead(
       return sibling === undefined
         ? refused(veto ?? thinWire)
         : unproved(
-            'The probe was served an object its actor was refused on that object\'s own route; nothing recorded shows ' +
+            "The probe was served an object its actor was refused on that object's own route; nothing recorded shows " +
               'that the probed operation restricts it too.',
             { kind: 'none' },
             sibling,
@@ -724,7 +724,9 @@ function sourceCasesOfPosts(
     }
   }
   // One group is one contract, so its posts have the same number of classes.
-  return reviewClassesOf(first.oracle).map((_, i) => caseOf(post => reviewClassesOf(post.oracle)[i]!))
+  return reviewClassesOf(first.oracle).map((_, i) =>
+    caseOf(post => reviewClassesOf(post.oracle)[i]!),
+  )
 }
 
 /**

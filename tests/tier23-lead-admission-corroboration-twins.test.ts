@@ -15,10 +15,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, test } from 'node:test'
 import { ownWitnessRefOf } from '../src/lead.ts'
-import {
-  SOURCE_EVIDENCED_FINDINGS_DDL,
-  widenSourceEvidenceIntake,
-} from '../src/server/storage/schema-source-evidence.ts'
+import { SOURCE_EVIDENCED_FINDINGS_DDL } from '../src/server/storage/schema-source-evidence.ts'
+import { widenSourceEvidenceIntake } from '../src/server/storage/store-facade-migrations-source-evidence.ts'
 import { selectUnprovedExploreLeads } from '../src/server/verify/leads/explore-lead-admission.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import type {

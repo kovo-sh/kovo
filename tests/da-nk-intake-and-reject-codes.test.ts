@@ -46,7 +46,8 @@ const boardWith = (vetoedAs: string, oracle: string | null) =>
   boardOf({ wireVetoes: vetoOf(vetoedAs), boardLeads: [{ ...post(ROUTE, DOC), oracle }] })
 const CLAIM = ['No role check (post-1).']
 /** The defect review of a post naming no known class is never settled by a fact about who was served. */
-const DEFECT_ARM = (oracle: string | null) => (oracle === 'bola' || oracle === 'intra_tenant_rbac' ? [] : [CLAIM])
+const DEFECT_ARM = (oracle: string | null) =>
+  oracle === 'bola' || oracle === 'intra_tenant_rbac' ? [] : [CLAIM]
 
 test('a narrow cross-tenant wire veto leaves a post naming no actors, or other actors, open', () => {
   assert.equal(vetoOf('cross_tenant_read').length, 1)

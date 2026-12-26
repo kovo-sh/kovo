@@ -227,7 +227,10 @@ function isRefusedOnSibling(
 }
 
 /** The object a REST exchange of `o` names (`null`: a protocol call, whose object its request line cannot tell). */
-function namedObjectOf({ operationKey }: ExploreOperation, { target }: ExploreHit): RequestObject | null {
+function namedObjectOf(
+  { operationKey }: ExploreOperation,
+  { target }: ExploreHit,
+): RequestObject | null {
   const { requestLine } = target
   if (requestLine === null) return null
   const { path } = splitLeadOperationKey(operationKey)

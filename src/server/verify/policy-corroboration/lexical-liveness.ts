@@ -63,8 +63,7 @@ function blankSpans(
   for (const { kind, from, to } of spans) {
     if (!hidden(kind)) continue
     out += text.slice(at, from)
-    for (let k = from; k < to; k += 1)
-      out += text[k] === '\n' || text[k] === '\r' ? text[k] : ' '
+    for (let k = from; k < to; k += 1) out += text[k] === '\n' || text[k] === '\r' ? text[k] : ' '
     at = to
   }
   return out + text.slice(at)
@@ -202,7 +201,8 @@ function lexicalSpansOf(text: string): readonly LexicalSpan[] {
     }
     if (c === '"' || c === "'") {
       const end = skipLineString(text, k)
-      if (lineHead && endsStatement(text, end)) spans.push({ kind: 'masked_prose', from: k, to: end })
+      if (lineHead && endsStatement(text, end))
+        spans.push({ kind: 'masked_prose', from: k, to: end })
       k = end
     } else if (c === '`') {
       const close = backtickClose(text, k)

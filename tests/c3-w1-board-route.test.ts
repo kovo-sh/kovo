@@ -264,7 +264,9 @@ describe('kovo-board lead --at', () => {
       assert.equal(out.exitCode, 0, out.text)
       assert.match(
         out.text,
-        new RegExp(`\\(${VIEW}:${line} verified\\); reviewed_as=access_control and not_access_control \\(no --oracle\\)$`),
+        new RegExp(
+          `\\(${VIEW}:${line} verified\\); reviewed_as=access_control and not_access_control \\(no --oracle\\)$`,
+        ),
       )
       assert.doesNotMatch(out.text, /cached/)
     }
