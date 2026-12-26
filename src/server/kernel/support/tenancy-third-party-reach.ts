@@ -9,11 +9,7 @@
  * `GET /roles/<id>/permissions` by an unrelated tenant reads, it grants nothing.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
-import {
-  parseWireJsonText,
-  readSpelledLeaf,
-  spelledJsonReading,
-} from '../../core/json/wire-json.ts'
+import { parseWireJsonText, spelledJsonReading } from '../../core/json/wire-json.ts'
 import {
   assessEnvelopeCompleteness,
   decodeRawWireJson,
@@ -25,7 +21,6 @@ import {
   detectShareOrGrantSignals,
   hasShareOrGrantInput,
   isHttp2xx,
-  isTransportHeaderKey,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -35,7 +30,6 @@ import {
   addLeaves,
   allDigits,
   CANON_SEG_RE,
-  headerTokens,
   idValue,
   keysOf,
   type Leaves,
@@ -62,6 +56,15 @@ import {
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
+import {
+  foldedTexts,
+  identityHeaders,
+  identityToken,
+  jsonStrings,
+  type JsonStrings,
+  sentPlanes,
+  shortItemId,
+} from './tenancy-handover-planes.ts'
 import { handsNoCredential, onForeignFork } from './tenancy-foreign-fork.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
@@ -142,55 +145,12 @@ function grantObjectReadShape(f: FactExchange, path: string, probePath: string):
   return true
 }
 
-/** An identity-shaped wire token: any run carrying a digit or `@` (short decimals included), or a long opaque run. */
-const identityToken = (v: string): boolean => idValue(v) || v.length >= 16
-
 /** Identity-shaped capability runs of `texts` (zero regexes; normalized). */
 function identityRuns(texts: readonly string[]): Set<string> {
   const out = new Set<string>()
   for (const t of texts)
     for (const v of capabilityTokens(t)) if (identityToken(normStr(v))) out.add(normStr(v))
   return out
-}
-
-interface JsonStrings {
-  vals: string[]
-  keys: string[]
-  /** Decoded number leaves whose `String(n)` may not be their wire spelling (not a safe integer). */
-  inexact: number[]
-  /** Values of the wire numerals the spelled wire reading holds (each one already counted by its wire spelling). */
-  wireNumbers: Set<number>
-  /** A spelled leaf that reads back as no wire leaf (fail closed). */
-  unread: boolean
-}
-/**
- * JSON leaf values (string / number) and object keys of one reading; depth already bounded by `addLeaves`. A `wire`
- * reading ({@link spelledJsonReading}) yields every leaf as it crossed the wire (`12345678901234567890123`, never the
- * double's `1.2345678901234568e+22`); a `decoded` reading's number past the safe-integer range is recorded `inexact`.
- */
-function jsonStrings(n: unknown, out: JsonStrings, reading: 'wire' | 'decoded'): void {
-  if (typeof n === 'string' && reading === 'wire') {
-    const leaf = readSpelledLeaf(n)
-    if (leaf === null) out.unread = true
-    else {
-      out.vals.push(leaf.spelling)
-      if (leaf.valueType === 'json_number') out.wireNumbers.add(Number(leaf.spelling))
-    }
-  } else if (typeof n === 'string') out.vals.push(n)
-  else if (typeof n === 'number') {
-    out.vals.push(String(n))
-    if (!Number.isSafeInteger(n)) out.inexact.push(n)
-  } else if (n !== null && typeof n === 'object')
-    for (const [k, v] of Object.entries(n)) {
-      if (!Array.isArray(n)) out.keys.push(k)
-      jsonStrings(v, out, reading)
-    }
-}
-
-/** Non-transport header values of one plane (`null`: malformed plane, fail closed). */
-function identityHeaders(h: Readonly<Record<string, string>>): string[] | null {
-  const kept = Object.fromEntries(Object.entries(h).filter(([k]) => !isTransportHeaderKey(k)))
-  return headerTokens(kept)
 }
 
 /**
@@ -278,8 +238,8 @@ export function identityOverlap(
   )
   const seeds = [ctx.prober, ctx.proberTenant, normStr(ctx.probe.credentialFingerprint)]
   const sides = [ctx.proofSide, sideOf(mine, ctx.cv, seeds)]
-  const reqHeads = identityHeaders(f.requestHeaders),
-    resHeads = identityHeaders(f.responseHeaders)
+  const reqHeads = identityHeaders(f.requestHeaders, 'request'),
+    resHeads = identityHeaders(f.responseHeaders, 'response')
   if (reqHeads === null || resHeads === null) return true
   const texts = [x.path, f.pathAndQuery, json, ...reqHeads, ...resHeads]
   const carried = identityRuns(texts)
@@ -338,8 +298,8 @@ function relHopOf(y: OracleExchangeLike, ctx: ScopeCtx, who: string | null) {
   const f = ctx.cv.fact(y),
     body = ctx.cv.request(y),
     response = ctx.cv.response(y)
-  const sent = identityHeaders(f.requestHeaders),
-    got = identityHeaders(f.responseHeaders)
+  const sent = identityHeaders(f.requestHeaders, 'request'),
+    got = identityHeaders(f.responseHeaders, 'response')
   const blindReq = sent === null || opaqueRequest(body)
   const reqText = body.kind === 'wire' ? body.text : ''
   return {
@@ -573,10 +533,6 @@ export function ambientEmptyListing(
   })
 }
 
-/** A canonical 1-3 digit id (`1`, `42`, never `042` / `1234`): enumerable in <= 1000 guesses, never an unguessable capability. */
-const shortItemId = (s: string): boolean =>
-  allDigits(s) && s.length <= 3 && (s.length === 1 || !s.startsWith('0'))
-
 /**
  * FIX-READONLY-GET-GRANT-VETO: run-wide / pre-anchor grant hop `g` (fact `f`) by a principal other than the prober is an
  * inert read of one grant OBJECT RECORD (`GET /api/v1/roles/1 -> 200`): no declared grant; a plain REST `GET` / `HEAD`
@@ -757,8 +713,8 @@ function victimRecordEcho(g: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<str
       req = requestJsonOf(y, ctx.cv),
       query = ctx.cv.query(y),
       response = ctx.cv.response(y)
-    const sent = identityHeaders(fy.requestHeaders),
-      got = identityHeaders(fy.responseHeaders)
+    const sent = identityHeaders(fy.requestHeaders, 'request'),
+      got = identityHeaders(fy.responseHeaders, 'response')
     if (sent === null || got === null || response === null || req === null || query === null)
       return new Set()
     const key = recordOf(y),
@@ -883,30 +839,18 @@ const landedForkWrite = (y: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx):
   onForeignFork(y, [ctx.probe, ...ctx.proof])
 
 /**
- * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value a `handoverCarriers` hop then carried on
- * ANY request plane (path, query, body, every non-transport header: credential headers and `Bearer` included). Every
- * identity run of `g`'s JSON leaf values (pre-parsed readings included; numbers by their exact wire spelling, never the
- * folded double; never raw JSON punctuation such as the `:1` of `"id":1`), object keys, non-transport headers, or a
- * non-JSON body counts except a canonical short decimal id
- * (the enumerable id the inert-read exemption rests on), so an opaque access token or long code a read hands over keeps
- * the veto whoever issued it, unless the prober side held that exact run before `g` (`heldBefore`) AND no hop that carried it
- * could have redeemed it (`mayRedeem`; a proof hop's query, headers and body may authorize that very hop, so only its path
- * counts as inert): holding a code first never proves its later redemption granted nothing. A cut response, a malformed
- * header plane or a lossy / unobserved request fails closed.
- *
- * `forkSent` (P48, `foreignForkStateOnly` only; else `null`): the values `g` itself sent count as handed over too, and
- * another foreign-fork write with an unread body is read by its visible planes: the run scan judges that write as a
- * grant of its own (`isShareOrGrantFact`: an unreadable body may carry one), so a value it relays on keeps its veto.
+ * Every value `g` displayed that a later hop may present, in its exact wire spelling (`null`: a cut response, a malformed
+ * header plane, a too-deep body or a number with no wire spelling: fail closed). `forkSent`: values `g` itself sent.
  */
-function handsOverValue(
+function shownValues(
   g: OracleExchangeLike,
   f: FactExchange,
-  ctx: ScopeCtx,
-  forkSent: readonly string[] | null = null,
-): boolean {
-  const body = ctx.cv.response(g),
-    shown = identityHeaders(f.responseHeaders)
-  if (body === null || shown === null) return true
+  cv: ScopeCustody,
+  forkSent: readonly string[] | null,
+): ReadonlySet<string> | null {
+  const body = cv.response(g),
+    shown = identityHeaders(f.responseHeaders, 'response')
+  if (body === null || shown === null) return null
   // A `lossy` body (kept only pre-parsed) reads as `''`: its pre-parsed JSON readings count too. A too-deep walk fails closed.
   const wj = parseWireJsonText(body)
   const readings: unknown[] = [g.responseJson, f.responseJson]
@@ -914,7 +858,7 @@ function handsOverValue(
   else if (wj.kind === 'duplicate_key') readings.push(wj.firstWins, wj.lastWins)
   const leaves: Leaves = { vals: new Set(), truncated: false }
   for (const j of readings) addLeaves(j, leaves)
-  if (leaves.truncated) return true
+  if (leaves.truncated) return null
   const json: JsonStrings = {
     vals: [],
     keys: [],
@@ -926,7 +870,7 @@ function handsOverValue(
   if (wj.kind === 'unique') jsonStrings(spelledJsonReading(wj), json, 'wire')
   // QA lossy-identity-keys: a decoded number the double may have folded (`12345678901234567890123`) counts only by its
   // wire spelling; with no wire numeral of that value (a lossy / duplicate-key body) it fails closed.
-  if (json.unread || json.inexact.some(n => !json.wireNumbers.has(n))) return true
+  if (json.unread || json.inexact.some(n => !json.wireNumbers.has(n))) return null
   // Exact wire spellings (matched case-folded below, compared exact-case with `heldBefore`).
   const handed = new Set(
     json.keys.flatMap(capabilityTokens).filter(v => {
@@ -944,49 +888,94 @@ function handsOverValue(
     }
   for (const v of (forkSent ?? []).flatMap(capabilityTokens))
     if (identityToken(normStr(v)) && !shortItemId(normStr(v))) handed.add(v)
-  if (handed.size === 0) return false
-  // `live`: planes a redemption may ride on; `inert`: planes a value held before `g` may repeat on.
+  return handed
+}
+
+/**
+ * FIX-INERT-READ-CAPABILITY-HANDOVER (R3-05 P0): read `g` displayed a value a `handoverCarriers` hop then carried on
+ * ANY request plane (path, query, body, every non-transport header: credential headers and `Bearer` included). Every
+ * identity run of `g`'s JSON leaf values (pre-parsed readings included; numbers by their exact wire spelling, never the
+ * folded double; never raw JSON punctuation such as the `:1` of `"id":1`), object keys, non-transport headers, or a
+ * non-JSON body counts except a canonical short decimal id
+ * (the enumerable id the inert-read exemption rests on), so an opaque access token or long code a read hands over keeps
+ * the veto whoever issued it, unless the prober side held that exact run before `g` (`heldBefore`) AND no hop that carried it
+ * could have redeemed it (`mayRedeem`; a proof hop's query, headers and body may authorize that very hop, so only its path
+ * counts as inert): holding a code first never proves its later redemption granted nothing. A cut response, a malformed
+ * header plane or a lossy / unobserved request fails closed.
+ *
+ * `forkSent` (P48, `foreignForkStateOnly` only; else `null`): the values `g` itself sent count as handed over too, and
+ * another foreign-fork write with an unread body is read by its visible planes: the run scan judges that write as a
+ * grant of its own (`isShareOrGrantFact`: an unreadable body may carry one), so a value it relays on keeps its veto.
+ *
+ * P49: a carrier that is a plain read on a foreign fork (`foreignForkRead`: `GET /transactions` beside a displayed word
+ * `Transactions`) changed nothing the proof reads, so it hands `g`'s value on only through what it was itself shown. The
+ * scan follows those displayed values, fork read by fork read, and vetoes once one rides any other carrier.
+ */
+function handsOverValue(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+  forkSent: readonly string[] | null = null,
+): boolean {
+  const first = shownValues(g, f, ctx.cv, forkSent)
+  if (first === null) return true
+  const seen = new Set([g]),
+    pending = [{ from: g, values: first }]
+  // An array iterates members added while it is walked; `seen` admits each hop once.
+  for (const { from, values } of pending) {
+    if (values.size === 0) continue
+    const carriers = handoverCarriers(from, ctx),
+      reads = carriers.filter(y => foreignForkRead(y, ctx))
+    const others = carriers.filter(y => !reads.includes(y))
+    if (rides(values, from, others, ctx, forkSent !== null)) return true
+    for (const y of reads) {
+      if (seen.has(y) || !rides(values, from, [y], ctx, false)) continue
+      seen.add(y)
+      const shown = shownValues(y, ctx.cv.fact(y), ctx.cv, null)
+      // A read the host cannot read back, or whose request it cannot enumerate, may have handed anything on.
+      if (shown === null || sentPlanes(y, ctx.cv.fact(y), ctx.cv, false) === null) return true
+      pending.push({ from: y, values: shown })
+    }
+  }
+  return false
+}
+
+/**
+ * P49: `y` only read, and only on a lab fork no proof hop touched: a plain non-grant safe read with no body whose response
+ * set no session, credential or redirect (`mayRedeem`). A write, a grant route or an unattested universe never is.
+ */
+const foreignForkRead = (y: OracleExchangeLike, ctx: ScopeCtx): boolean =>
+  onForeignFork(y, [ctx.probe, ...ctx.proof]) && !mayRedeem(y, ctx.cv.fact(y), ctx)
+
+/** One of `values`, displayed by `from`, rides a request plane of `carriers` (an unreadable carrier: yes, fail closed). */
+function rides(
+  values: ReadonlySet<string>,
+  from: OracleExchangeLike,
+  carriers: readonly OracleExchangeLike[],
+  ctx: ScopeCtx,
+  forkScan: boolean,
+): boolean {
+  // `live`: planes a redemption may ride on; `inert`: planes a value held before `from` may repeat on.
   const live: string[] = [],
     inert: string[] = []
   const proof = new Set([ctx.probe, ...ctx.proof])
-  for (const y of handoverCarriers(g, ctx)) {
+  for (const y of carriers) {
     const fy = ctx.cv.fact(y),
-      judged = forkSent !== null && landedForkWrite(y, fy, ctx),
-      req =
-        requestJsonOf(y, ctx.cv) ?? (judged ? { json: fy.args, form: undefined, text: '' } : null),
-      heads = identityHeaders(fy.requestHeaders)
-    if (heads === null || req === null) return true
-    // R3-05 review: every parsed body reading's leaves / keys and form pair too (a `\u`-escaped or duplicate-key value;
-    // an unparsed over-budget body fails closed).
-    const wj = parseWireJsonText(req.text),
-      parsed: Leaves = { vals: new Set(), truncated: false },
-      keys: string[] = []
-    const bodies = [req.json, ...(wj.kind === 'unique' ? [wj.value] : [])]
-    if (wj.kind === 'duplicate_key') bodies.push(wj.firstWins, wj.lastWins)
-    if (wj.kind === 'invalid_or_truncated' && wj.reason === 'budget_exceeded') return true
-    for (const j of bodies) if (keysOf(j, keys) === null) return true
-    for (const j of bodies) addLeaves(j, parsed)
-    if (parsed.truncated) return true
-    const targets = [y.path, fy.pathAndQuery],
-      rest = [req.text, ...heads, ...parsed.vals, ...keys, ...(req.form ?? []).flat()]
-    const add = (to: string[], ts: readonly string[]): void => {
-      for (const t of ts) if (t) to.push(t.toLowerCase(), percentDecode(t).toLowerCase())
-    }
-    if (mayRedeem(y, fy, ctx)) add(live, [...targets, ...rest])
+      planes = sentPlanes(y, fy, ctx.cv, forkScan && landedForkWrite(y, fy, ctx))
+    if (planes === null) return true
+    const { targets, rest } = planes
+    if (mayRedeem(y, fy, ctx)) live.push(...foldedTexts([...targets, ...rest]))
     else if (proof.has(y)) {
-      add(
-        inert,
-        targets.map(t => t.split('?', 1)[0]!),
-      )
-      add(live, [...targets.map(t => t.split('?').slice(1).join('?')), ...rest])
-    } else add(inert, [...targets, ...rest])
+      inert.push(...foldedTexts(targets.map(t => t.split('?', 1)[0]!)))
+      live.push(...foldedTexts([...targets.map(t => t.split('?').slice(1).join('?')), ...rest]))
+    } else inert.push(...foldedTexts([...targets, ...rest]))
   }
   const carriedOn = (ts: readonly string[], v: string): boolean =>
     ts.some(t => boundedContains(t, normStr(v)))
-  if ([...handed].some(v => carriedOn(live, v))) return true
-  const sent = [...handed].filter(v => carriedOn(inert, v))
+  if ([...values].some(v => carriedOn(live, v))) return true
+  const sent = [...values].filter(v => carriedOn(inert, v))
   if (sent.length === 0) return false
-  const held = heldBefore(g, ctx)
+  const held = heldBefore(from, ctx)
   return sent.some(v => !held.has(v))
 }
 
