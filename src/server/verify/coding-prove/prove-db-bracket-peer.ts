@@ -19,6 +19,7 @@ import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import type {
   DbPlantChoice,
+  DbReadContext,
   DbRowTarget,
   DbSnapshotOwnershipContext,
   DbSnapshotReadOutcome,
@@ -46,7 +47,7 @@ export function captureOn(
   port: NonNullable<ReturnType<typeof boundSnapshotPort>>,
   plant: DbPlantChoice,
   targets: readonly DbRowTarget[],
-  ownership: DbSnapshotOwnershipContext,
+  ownership: DbReadContext,
   signal: AbortSignal,
 ): Promise<DbSnapshotReadOutcome> {
   switch (plant.kind) {
