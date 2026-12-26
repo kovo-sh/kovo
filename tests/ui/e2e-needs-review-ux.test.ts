@@ -126,7 +126,10 @@ function seedRun(dataDir: string, runId: string): void {
   }
 }
 
-/** Rows as the run-close passes persist them: one judged lead, two Tier 3 rows, one internal lead. */
+/**
+ * Rows as the run-close passes persist them: one judged lead, two Tier 3 rows, one internal lead. A reviewed row stands
+ * only while its backing lead is stored, so both promoted leads are seeded too (never listed as internal).
+ */
 function seedLeadRows(db: DatabaseSync, runId: string): void {
   const insert = (table: string, row: Record<string, string | number>) => {
     const cols = Object.keys(row)
@@ -158,6 +161,8 @@ function seedLeadRows(db: DatabaseSync, runId: string): void {
   const lead = { vuln_class: 'explore', oracle: 'explore_unproved', updated_at: 1 }
   insert('verification_leads', { id: STORED_LEAD, ...op('GET', '/api/usage'), ...lead })
   insert('verification_leads', { id: 'vl-judged', ...op('GET', '/api/notes/{id}'), ...lead })
+  const promoted = op('DELETE', '/api/admin/workspaces/{id}')
+  insert('verification_leads', { id: 'vl-promoted', ...promoted, ...lead })
   insert('policy_corroborated_assessments', {
     id: 'pca-1',
     lead_id: 'vl-judged',
@@ -194,7 +199,7 @@ function seedLeadRows(db: DatabaseSync, runId: string): void {
     kis_snapshot_id: 'kis-1',
     admit_class: 'safety_blocked_destructive',
     reject_code: 'missing_victim_anchor',
-    ...op('DELETE', '/api/admin/workspaces/{id}'),
+    ...promoted,
     cited_spans_json: spans('src/routes/admin/workspaces/very/deeply/nested/handlers/delete.ts'),
     ...t3,
   })
