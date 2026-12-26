@@ -45,7 +45,6 @@ import {
 } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
-import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { isExactOperation } from '../../core/url/exact-operation.ts'
@@ -187,7 +186,6 @@ export type SourceReviewExclusion =
   /** An earlier close acquitted the same case on the same evidence (`acquittal-cache.ts`). */
   | 'already_acquitted'
   | 'class_not_in_scope'
-  | 'snapshot_unresolved'
   | 'no_approved_origin'
   | 'unrouted_board_lead'
 
@@ -254,12 +252,17 @@ export interface LeadWitness {
   readonly snapshot: KernelInputSnapshotV1
 }
 
-/** The sealed witnesses of one lead: its own first (`[]`: its own cannot be read back). */
-export interface LeadWitnesses {
-  readonly readable: readonly LeadWitness[]
-  /** Whether every witness was read back: an unreadable one may be tainted, so a source-only review fails closed. */
-  readonly complete: boolean
-}
+type NonEmpty<T> = readonly [T, ...T[]]
+
+/** One lead's sealed witnesses, its own first. An `unreadable` alternate may be tainted: `partial` can veto, never argue. */
+export type LeadWitnesses =
+  | { readonly kind: 'complete'; readonly witnesses: NonEmpty<LeadWitness> }
+  | {
+      readonly kind: 'partial'
+      readonly witnesses: NonEmpty<LeadWitness>
+      readonly unreadable: NonEmpty<StoredWitnessRef>
+    }
+  | { readonly kind: 'unreadable' }
 
 export interface UnifiedIntakeInput {
   readonly leads: readonly StoredVerificationLead[]
@@ -390,7 +393,6 @@ interface UnprovedLead {
   readonly lead: StoredVerificationLead
   readonly witness: SettledWitness
   readonly observedDenials: readonly ObservedDenialFact[]
-  readonly complete: boolean
   readonly unproved: string
   readonly interference: RunInterference
 }
@@ -410,9 +412,9 @@ function decideLead(
   lead: StoredVerificationLead,
   draw: HostDraw,
 ): LeadDecision {
-  const { readable, complete } = input.witnessesOf(lead)
-  const [own, ...alternates] = readable
-  if (own === undefined) return { kind: 'snapshot_unresolved', lead }
+  const read = input.witnessesOf(lead)
+  if (read.kind === 'unreadable') return { kind: 'snapshot_unresolved', lead }
+  const [own, ...alternates] = read.witnesses
   const observedDenials = input.observedDenialsOf(lead)
   const settle = (w: LeadWitness): SettledWitness => {
     const caseLead = routedCaseLeadOf(lead, w.snapshot, input.source.routes)
@@ -440,6 +442,8 @@ function decideLead(
         : []
     }),
   })
+  if (read.kind === 'partial')
+    return veto === undefined ? { kind: 'snapshot_unresolved', lead } : refused(veto)
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
   const unproved = (
@@ -453,7 +457,6 @@ function decideLead(
           lead,
           witness: argued,
           observedDenials,
-          complete,
           unproved: why,
           interference,
         }
@@ -616,7 +619,6 @@ function originOfLead(u: UnprovedLead): Pick<SourceOnlyCase, 'vulnClass' | 'orig
 
 function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): SourceDecision {
   const { id } = u.lead
-  if (!u.complete) return excluded(id, 'snapshot_unresolved')
   const started = originOfLead(u)
   if (started === null) return excluded(id, 'class_not_in_scope')
   const { vulnClass } = started
@@ -710,8 +712,7 @@ function sourceCasesOfPosts(
         vulnClass,
         premise: {
           scope: factScopeOf(vulnClass),
-          // A named route is a read only by a safe method; any other claim states nothing.
-          operation: isSafeMethod(subject.method) ? 'read' : 'unstated',
+          operation: { kind: 'method_only', method: subject.method },
         },
         unproved: 'No HTTP exchange was recorded for this claim.',
         origin: {

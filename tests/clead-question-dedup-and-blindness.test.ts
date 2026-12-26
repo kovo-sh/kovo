@@ -52,7 +52,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
-import { leadWitness, evidenceOf } from './helpers/lead-witness.ts'
+import { leadWitness, evidenceOf, leadWitnessesOf } from './helpers/lead-witness.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const ROUTE = 'GET /api/orders/{id}'
@@ -87,10 +87,7 @@ function decide(
   return selectUnifiedReviewCandidates(
     {
       leads: over.sealedClass === undefined ? [] : [sealed],
-      witnessesOf: () => ({
-        readable: [leadWitness(sealed, servedOnlyCapsule(live), 'kis')],
-        complete: true,
-      }),
+      witnessesOf: () => leadWitnessesOf([leadWitness(sealed, servedOnlyCapsule(live), 'kis')]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

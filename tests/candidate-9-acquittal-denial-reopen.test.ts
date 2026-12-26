@@ -69,7 +69,7 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
     const caseFiles: string[] = []
     const rows = exchanges.map(([personaHandle, pathAndQuery, status], i) => ({
       ...{ id: `x${i}`, origin, method: 'GET', personaHandle, pathAndQuery, status },
-      ...{ requestBody: null, responseBody: '{}', responseHeaders: {} },
+      ...{ requestBody: null, responseBody: '{}', responseHeaders: {}, forkId: null },
     }))
     const summary = await runTier2JudgedPass({
       onAbstain: () => undefined,

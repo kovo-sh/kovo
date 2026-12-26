@@ -89,13 +89,13 @@ const notSoleCall = (turnToolCalls: number): SubmitVerdictCall => ({
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (not_sole_tool_call): this turn made ${turnToolCalls} tool calls, so the ` +
     `verdict was written before their results. Read them, then call ${SUBMIT_VERDICT_TOOL_NAME} as the only tool ` +
     'call of a turn.',
-  invocation: { kind: 'failed', detail: 'verdict_not_sole_tool_call' },
+  invocation: { kind: 'no_verdict', detail: 'verdict_not_sole_tool_call' },
 })
 
 /** The conversation ends with no verdict: its conviction contradicts a fact it admitted earlier. */
 const stickyContradiction = (detail: string): SubmitVerdictCall => ({
   kind: 'accepted',
-  invocation: { kind: 'failed', detail: `sticky_contradiction: ${detail}` },
+  invocation: { kind: 'no_verdict', detail: `sticky_contradiction: ${detail}` },
 })
 
 /**
@@ -157,6 +157,6 @@ export function createVerdictSubmissions(
       return { kind: 'rejected', toolResult: retry, invocation: checked.invocation }
     },
     unfinished: () =>
-      lastRejected ?? { kind: 'failed', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` },
+      lastRejected ?? { kind: 'no_verdict', detail: `ended_without_${SUBMIT_VERDICT_TOOL_NAME}` },
   }
 }

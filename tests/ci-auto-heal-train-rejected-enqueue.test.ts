@@ -75,8 +75,8 @@ function sandbox(t: TestContext) {
   git('commit', '-q', '-m', 'base')
   const head = git('rev-parse', 'HEAD')
   // Each heal branch carries a real fix commit on top of the failed head.
-  const fixSha = (branch: string) => {
-    git('checkout', '-q', '-b', branch, head)
+  const fixSha = (branch: string, from = head) => {
+    git('checkout', '-q', '-b', branch, from)
     git('commit', '-q', '--allow-empty', '-m', `fix ${branch}`)
     const sha = git('rev-parse', 'HEAD')
     git('checkout', '-q', 'main')
@@ -110,8 +110,8 @@ function sandbox(t: TestContext) {
   const repliesFile = join(dir, 'gh-replies.json')
   const reply = (r: typeof replies) => writeFileSync(repliesFile, JSON.stringify(r))
   reply(replies)
-  /** A newer completed red run `id` on the same head whose shards failed on `shards` (test files), plus the aggregator. */
-  const redTests = (id: number, shards: readonly (readonly string[])[]) => {
+  /** A newer completed red run `id` on `headSha` whose shards failed on `shards` (test files), plus the aggregator. */
+  const redTests = (id: number, shards: readonly (readonly string[])[], headSha = head) => {
     const step = 'Run tests/ui Playwright tier'
     const aggregator = 'Require every verification job and matrix shard to succeed'
     const job = (name: string, s: string) => ({
@@ -121,7 +121,7 @@ function sandbox(t: TestContext) {
     })
     reply({
       list: JSON.stringify([
-        { ...run, databaseId: id, createdAt: `2026-12-23T09:00:0${id % 10}Z` },
+        { ...run, databaseId: id, headSha, createdAt: `2026-12-23T09:00:0${id % 10}Z` },
       ]),
       jobs: JSON.stringify({
         jobs: [...shards.map((_, i) => job(`e2e-ui (${i + 1})`, step)), job('verify', aggregator)],
@@ -136,7 +136,8 @@ function sandbox(t: TestContext) {
         `verify\t${aggregator}\t2026-12-23T09:02:00.000Z ##[error]Process completed with exit code 1.`,
       ].join('\n'),
     })
-    for (const b of [`agents/ci-heal-${id}`]) if (git('branch', '--list', b) === '') fixSha(b)
+    for (const b of [`agents/ci-heal-${id}`])
+      if (git('branch', '--list', b) === '') fixSha(b, headSha)
   }
   const gh = join(dir, 'fake-gh')
   writeFileSync(
@@ -297,3 +298,22 @@ it('a red whose failing tests have a fix in the train gets no second worker; a n
   assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
   assert.equal(sb.dispatches().length, 3)
 })
+
+for (const refGone of [false, true])
+  it(`a red on a head that already contains the landed fix is healed again (heal ref gone: ${refGone})`, t => {
+    const sb = sandbox(t)
+    const file = 'tests/ui/a-ux.test.ts'
+    sb.redTests(501, [[file]])
+    const first = sb.heal(5)
+    assert.equal(first.json.status, 'HEAL_ENQUEUED', JSON.stringify(first.json))
+    // The train lands the fix and keeps its ticket; the next run on that head fails on the same file.
+    sb.settle('agents/ci-heal-501', { state: 'landed', status: 'MERGED' })
+    sb.git('merge', '-q', '--ff-only', first.json.sha)
+    sb.git('update-ref', 'refs/remotes/origin/main', first.json.sha)
+    if (refGone) sb.git('branch', '-q', '-D', 'agents/ci-heal-501')
+    sb.redTests(502, [[file]], first.json.sha)
+    const again = sb.heal(5)
+    assert.equal(again.json.status, 'HEAL_ENQUEUED', JSON.stringify(again.json))
+    assert.equal(sb.dispatches().length, 2)
+    assert.ok(sb.prompt(502, again.json.attempt).includes(file))
+  })

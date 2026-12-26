@@ -6,7 +6,8 @@
  *   - an unreadable cycle on the same document is `unreadable`; a client-side navigation re-reveals the new document;
  *   - `xss_csp_blocked` counts ONLY enforced issues whose violating node itself carries the minted nonce (0 FP on
  *     report-only issues, node-less issues, ancestors of the payload, and nonce-free nodes); failed reads are counted;
- *   - unarmed visits never enable `Audits`; a page with no CDP channel reports `unavailable` / `network: 'unobserved'`.
+ *   - unarmed visits never enable `Audits`; a page with no CDP channel is `dom_idle_network_unobserved`;
+ *   - a refused `Audits.enable` costs the CSP telemetry only: in-flight requests still hold quiescence.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -23,12 +24,13 @@ const APP = 'https://app.fixture.test'
 type Listener = (params: unknown) => void
 
 /** Host CDP session double: records every `send`, dispatches events, answers `DOM.describeNode` from `nodes`. */
-function fakeCdp(nodes: Map<number, unknown | Error> = new Map()) {
+function fakeCdp(nodes: Map<number, unknown | Error> = new Map(), refused: string | null = null) {
   const listeners = new Map<string, Listener[]>()
   const sent: string[] = []
   const session = {
     send: async (method: string, params?: Record<string, unknown>) => {
       sent.push(method)
+      if (method === refused) throw new Error(`${method} refused`)
       if (method !== 'DOM.describeNode') return {}
       const node = nodes.get(Number(params?.['backendNodeId']))
       if (node instanceof Error) throw node
@@ -111,7 +113,6 @@ describe('structural hydration quiescence', () => {
     assert.ok(report.quiescence.kind === 'quiesced')
     assert.equal(report.quiescence.cycles, 3)
     assert.equal(report.quiescence.revealedDetails, 2)
-    assert.equal(report.quiescence.network, 'observed')
     assert.deepEqual(reveals, [true, false, false], 'the structural reveal runs once per document')
     assert.deepEqual(report.csp, { kind: 'unarmed' })
     assert.ok(cdp.sent.includes('Network.enable'))
@@ -199,14 +200,44 @@ describe('structural hydration quiescence', () => {
     assert.deepEqual(reveals, [true, false, true])
   })
 
-  test('no CDP channel: DOM-only quiescence, network unobserved, CSP unavailable', async () => {
+  test('no CDP channel: DOM idle with the network unobserved, never quiesced; CSP unavailable', async () => {
     const { page } = fakePage([{ revealed: 0, mutations: 0, complete: true }])
     const probe = await attachHydrationCspProbe({}, page, NONCE)
     const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
-    assert.ok(report.quiescence.kind === 'quiesced')
-    assert.equal(report.quiescence.network, 'unobserved')
+    assert.ok(report.quiescence.kind === 'dom_idle_network_unobserved')
+    assert.equal(report.quiescence.reason, 'cdp_session_unavailable')
     assert.deepEqual(report.csp, { kind: 'unavailable', reason: 'cdp_session_unavailable' })
   })
+
+  test('a refused Network.enable leaves the network unobserved', async () => {
+    const { page } = fakePage([])
+    const probe = await attachHydrationCspProbe(
+      fakeCdp(new Map(), 'Network.enable').context,
+      page,
+      null,
+    )
+    const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(30_000))
+    assert.ok(report.quiescence.kind === 'dom_idle_network_unobserved')
+    assert.match(report.quiescence.reason, /Network\.enable refused/)
+  })
+
+  for (const [name, settles, expected] of [
+    ['an XHR still in flight holds the page unsettled', false, 'budget_exhausted'],
+    ['a page whose XHR finished quiesces', true, 'quiesced'],
+  ] as const)
+    test(`a refused Audits.enable keeps the request tracking: ${name}`, async () => {
+      const cdp = fakeCdp(new Map(), 'Audits.enable')
+      const { page } = fakePage([])
+      const probe = await attachHydrationCspProbe(cdp.context, page, NONCE)
+      cdp.emit('Network.requestWillBeSent', { requestId: 'xhr', type: 'XHR' })
+      if (settles) cdp.emit('Network.loadingFinished', { requestId: 'xhr' })
+      const report = await awaitHydrationQuiesceAndCsp(page, probe, budget(1_040))
+      assert.equal(report.quiescence.kind, expected)
+      assert.deepEqual(report.csp, {
+        kind: 'unavailable',
+        reason: 'audits_enable_failed: Audits.enable refused',
+      })
+    })
 })
 
 describe('node-bound CDP CSP telemetry', () => {
@@ -298,7 +329,6 @@ describe('hydration telemetry counters', () => {
       kind: 'quiesced',
       cycles: 1,
       revealedDetails: 0,
-      network: 'observed',
       elapsedMs: 1,
     } as const
     emitHydrationTelemetry(

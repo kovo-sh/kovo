@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { WitnessDrain } from '../src/server/boundary/browser/browser-witness-cdp.ts'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-origin-server.ts'
 import type { FrameBoundAttestedCallback } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
@@ -33,7 +34,11 @@ const callback = (i: number): FrameBoundAttestedCallback => ({
 })
 
 /** One armed `xs.newPage` page whose attestor counted `counted` verified calls but kept only `kept` tuples. */
-function roundWith(counted: number, kept: number): RoundState {
+function roundWith(
+  counted: number,
+  kept: number,
+  drained: WitnessDrain = { kind: 'settled' },
+): RoundState {
   const callbacks = Array.from({ length: kept }, (_, i) => callback(i))
   const attestor = {
     nonce: NONCE,
@@ -49,7 +54,7 @@ function roundWith(counted: number, kept: number): RoundState {
   const session = {
     browserContextId: 'ctx-1',
     attestation: { kind: 'armed', attestor },
-    drain: async () => {},
+    drain: async () => drained,
     exchanges: () => [],
     witness,
     popupWitnesses: () => [],
@@ -75,4 +80,12 @@ test('callbacks counted past the attestor tuple ceiling fail closed as a lossy l
 test('a complete callback list (count == tuples) is not reported lossy', async () => {
   const built = await buildCrossSiteMessageDelivery(roundWith(ceiling, ceiling), causal)
   assert.notDeepEqual(built, { kind: 'unarmed', reason: 'browser_exec_message_ledger_lossy' })
+})
+
+test('a probe page with a frame still attaching is a lossy ledger; a slow request alone is not', async () => {
+  const after = (pending: 'attach' | 'wire') =>
+    buildCrossSiteMessageDelivery(roundWith(1, 1, { kind: 'deadline', pending: [pending] }), causal)
+  const lossy = { kind: 'unarmed', reason: 'browser_exec_message_ledger_lossy' }
+  assert.deepEqual(await after('attach'), lossy)
+  assert.notDeepEqual(await after('wire'), lossy)
 })

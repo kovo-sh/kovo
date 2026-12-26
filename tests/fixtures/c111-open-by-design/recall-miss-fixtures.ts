@@ -32,10 +32,13 @@ import { KIS_INLINE_ONLY } from '../../../src/server/verify/replay/kis-v3-store-
 
 export const RECALL_MISS_ORIGIN = 'http://127.0.0.1:4410'
 
+/** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
+type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+
 /** One RPC twin: the sealed rows the selector reads and the run's recorded broker exchanges. */
 export interface RpcDenialTwin {
   readonly rows: readonly SealedKisRow[]
-  readonly broker: readonly BrokerExchangeOriginLike[]
+  readonly broker: readonly BrokerRow[]
 }
 
 export type RecallMissCase =
@@ -183,16 +186,13 @@ const rpcRead = (id: string): SealedKisRow =>
     { id: `${id}-anon`, method: 'GET', path: '/api/rpc/doc.get', status: 401, persona: null },
   ])
 
-const broker = (
-  pathAndQuery: string,
-  personaHandle: string,
-  status: number,
-): BrokerExchangeOriginLike => ({
+const broker = (pathAndQuery: string, personaHandle: string, status: number): BrokerRow => ({
   origin: RECALL_MISS_ORIGIN,
   method: 'GET',
   pathAndQuery,
   personaHandle,
   status,
+  forkId: null,
 })
 
 const HISTORY = '/api/rpc/doc.history'
@@ -256,7 +256,7 @@ const exploreNoise = (): readonly ExploreExchangeRow[] => [
 ]
 
 /** RPC noise: the same handle on another procedure, an extending handle refused, and a post-probe own write. */
-const rpcNoise = (): readonly BrokerExchangeOriginLike[] => [
+const rpcNoise = (): readonly BrokerRow[] => [
   broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'member_a', 200),
   broker(`/api/rpc/tag.get?${rpcInput('target-1')}`, 'owner_a', 200),
   broker(`${HISTORY}?${rpcInput('target-10')}`, 'member_a', 404),

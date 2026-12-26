@@ -303,7 +303,8 @@ function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfCont
         : 'restriction_contradicts_executed_branch_policy'
     case 'restrictionBasis': {
       const basis = facts.restrictionBasis
-      return basis !== 'not_applicable' && basisConvicts(basis, 'write')
+      return basis !== 'not_applicable' &&
+        basisConvicts(basis, { kind: 'decoded', effect: 'write' })
         ? 'restriction_basis_operation_mismatch'
         : 'restriction_contradicts_restriction_basis'
     }
@@ -321,7 +322,10 @@ function contradictedBy(
   { operation }: ReviewPremise,
 ): StructuredFactRejection {
   const reason = contradictionOf(key, facts)
-  const on = reason === 'restriction_basis_operation_mismatch' ? ` on a ${operation} operation` : ''
+  const on =
+    reason === 'restriction_basis_operation_mismatch' && operation.kind === 'decoded'
+      ? ` on a ${operation.effect} operation`
+      : ''
   const detail = `EXPLICIT_RESTRICTION_VIOLATED with ${key} ${facts[key]}${on}`
   return { kind: 'fact_rejected', fault: 'self_contradiction', reason, detail }
 }

@@ -12,7 +12,10 @@ import {
 } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { LabelPermutation } from '../../src/server/verify/policy-corroboration/verdict.ts'
 
-export const WRITE_PREMISE: ReviewPremise = { scope: 'access_control', operation: 'write' }
+export const WRITE_PREMISE: ReviewPremise = {
+  scope: 'access_control',
+  operation: { kind: 'decoded', effect: 'write' },
+}
 
 export const offerOf = (
   labels: LabelPermutation,

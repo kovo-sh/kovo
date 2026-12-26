@@ -1,5 +1,5 @@
 /** Test inputs of the post-loop review: a lead's read-back witness, and a close's recorded evidence. */
-import { ownWitnessRefOf, type StoredLeadWitnesses } from '../../src/lead.ts'
+import { ownWitnessRefOf, type StoredLeadWitnesses, type StoredWitnessRef } from '../../src/lead.ts'
 import { createSeamTrace } from '../../src/server/core/ports/run-graph.ts'
 import {
   readRunEvidence,
@@ -12,7 +12,10 @@ import {
   settleWitnessEffect,
   type WitnessSettlement,
 } from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
-import type { LeadWitness } from '../../src/server/verify/policy-corroboration/unified-intake.ts'
+import type {
+  LeadWitness,
+  LeadWitnesses,
+} from '../../src/server/verify/policy-corroboration/unified-intake.ts'
 
 /** `snapshot` as the witness `kisSnapshotId` of `lead`, under the lead's own provenance. */
 export const leadWitness = (
@@ -53,4 +56,18 @@ export function reviewedWitness(
   const settled = settleWitnessEffect(snapshot, effects, evidence.authority)
   evidence.release()
   return { snapshot, ...settled }
+}
+
+/** The witness set `witnessesOf` reads back: the lead's own first, `unreadable` naming the alternates that were lost. */
+export function leadWitnessesOf(
+  readable: readonly LeadWitness[],
+  unreadable: readonly StoredWitnessRef[] = [],
+): LeadWitnesses {
+  const [own, ...alternates] = readable
+  if (own === undefined) return { kind: 'unreadable' }
+  const [lost, ...others] = unreadable
+  const witnesses = [own, ...alternates] as const
+  return lost === undefined
+    ? { kind: 'complete', witnesses }
+    : { kind: 'partial', witnesses, unreadable: [lost, ...others] }
 }

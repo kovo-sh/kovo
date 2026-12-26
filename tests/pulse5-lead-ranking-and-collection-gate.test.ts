@@ -117,11 +117,13 @@ const SIBLING_DENIAL: ObservedDenialFact = {
     persona: { handle: 'member_a', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
     status: 403,
+    universe: { kind: 'unattested' },
   },
   served: {
     persona: { handle: 'owner_a', tenantRef: 'tenant-a' },
     path: `/api/orgs/${RESTRICTED_OBJECT}/members`,
     status: 200,
+    universe: { kind: 'unattested' },
   },
 }
 
@@ -185,11 +187,11 @@ async function pass(
 describe('ranked alternate witnesses in the Judged pass', () => {
   it('the sibling-denied witness ranks #1 at $0; attempt order without a denial', async () => {
     const denied = await pass(
-      (_, b) => ({ kind: 'failed', detail: `stub ${b.leadId}` }),
+      (_, b) => ({ kind: 'no_verdict', detail: `stub ${b.leadId}` }),
       [SIBLING_DENIAL],
     )
     assert.deepEqual(denied.argued, ['restricted'])
-    const plain = await pass((_, b) => ({ kind: 'failed', detail: `stub ${b.leadId}` }), [])
+    const plain = await pass((_, b) => ({ kind: 'no_verdict', detail: `stub ${b.leadId}` }), [])
     assert.deepEqual(plain.argued, ['public'])
   })
 

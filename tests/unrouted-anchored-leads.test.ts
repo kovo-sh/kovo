@@ -28,6 +28,7 @@ import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corro
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const ORIGIN = 'https://app-a.example'
 const FILE = 'src/notes.ts'
@@ -113,7 +114,7 @@ async function harness(t: TestContext) {
       selectUnifiedReviewCandidates(
         {
           leads: [],
-          witnessesOf: () => ({ readable: [], complete: true }),
+          witnessesOf: () => leadWitnessesOf([]),
           observedDenialsOf: () => [],
           authority: NO_RUN_AUTHORITY,
           effects: WIRE_ONLY,

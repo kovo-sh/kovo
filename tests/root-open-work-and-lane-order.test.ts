@@ -191,7 +191,7 @@ describe('(d) review lane order', () => {
           // The sealed review ends only once the independent one ran: a lane idling on `dependent` hits the wall.
           if (leadId === 'sealed') await independentArgued.promise
           if (leadId === 'independent') independentArgued.resolve()
-          return { kind: 'failed', detail: 'the scripted reviewer declines' }
+          return { kind: 'no_verdict', detail: 'the scripted reviewer declines' }
         },
       },
       record: () => assert.fail('nothing convicts'),

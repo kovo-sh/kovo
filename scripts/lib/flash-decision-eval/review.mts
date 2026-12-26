@@ -62,6 +62,7 @@ import type { GraderVerdict } from '../flash-dx-eval-spec.mts'
 import { inlineSource } from '../g4-flash-inputs.mts'
 import { servedOnlyCapsule } from '../g4-source-only.mts'
 import { cleanTwinFp, fail, PASS } from './verdict.mts'
+import { leadWitnessesOf } from '../../../tests/helpers/lead-witness.ts'
 
 const HARNESS_NOTE = [
   'Single-turn harness: you cannot run tools in this conversation. Instead of being mounted at /repos, the',
@@ -219,10 +220,8 @@ function sourceCaseOf(item: G4Case, intake: SourceOnlyCase['origin']['kind']): S
   const entries = selectUnifiedReviewCandidates(
     {
       leads: intake === 'kernel_reject' ? leads.map(l => storedLeadOf('flash-t3', l)) : [],
-      witnessesOf: lead => ({
-        readable: [{ ref: ownWitnessRefOf(lead), snapshot: servedOnlyCapsule(snapshot) }],
-        complete: true,
-      }),
+      witnessesOf: lead =>
+        leadWitnessesOf([{ ref: ownWitnessRefOf(lead), snapshot: servedOnlyCapsule(snapshot) }]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

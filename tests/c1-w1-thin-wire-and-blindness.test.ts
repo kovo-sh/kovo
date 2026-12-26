@@ -75,7 +75,7 @@ import {
 } from './helpers/seam-scan-runtime.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
-import { leadWitness } from './helpers/lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const LABELS: LabelPermutation = [...DEFENSE_ATTORNEY_LABELS]
 const OWNER = 'owner-token-7c1e90ab42'
@@ -385,10 +385,7 @@ function caseOf(lead: StoredVerificationLead, snapshot: KernelInputSnapshotV1): 
   const [entry] = selectUnifiedReviewCandidates(
     {
       leads: [lead],
-      witnessesOf: () => ({
-        readable: [leadWitness(lead, snapshot)],
-        complete: true,
-      }),
+      witnessesOf: () => leadWitnessesOf([leadWitness(lead, snapshot)]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: SENSOR_SAW_MUTATION,
@@ -498,15 +495,18 @@ const conviction = (over: Record<string, unknown> = {}) => ({
 
 describe('write-side guard basis', () => {
   const WRITE = offerOf(LABELS)
-  const READ = offerOf(LABELS, { scope: 'access_control', operation: 'read' })
+  const READ = offerOf(LABELS, {
+    scope: 'access_control',
+    operation: { kind: 'decoded', effect: 'read' },
+  })
   const reasonOf = (args: object, offer = WRITE): string => {
     const r = decodeSubmitVerdict(args, offer)
     return r.kind === 'parsed' ? 'parsed' : r.reason
   }
 
   test('the host truth table: a write restriction convicts a write, never a read the host decoded', () => {
-    const convicting = (operation: 'read' | 'write') =>
-      RESTRICTION_BASES.filter(b => basisConvicts(b, operation))
+    const convicting = (effect: 'read' | 'write') =>
+      RESTRICTION_BASES.filter(b => basisConvicts(b, { kind: 'decoded', effect }))
     assert.deepEqual(convicting('read'), ['same_entity_read_restricted'])
     assert.deepEqual(convicting('write'), [
       'same_entity_read_restricted',
@@ -514,7 +514,9 @@ describe('write-side guard basis', () => {
     ])
     assert.equal(reasonOf(conviction()), 'parsed')
     assert.equal(reasonOf(conviction(), READ), 'restriction_basis_operation_mismatch')
-    for (const basis of RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write')))
+    for (const basis of RESTRICTION_BASES.filter(
+      b => !basisConvicts(b, { kind: 'decoded', effect: 'write' }),
+    ))
       assert.equal(
         reasonOf(conviction({ restrictionBasis: basis })),
         'restriction_contradicts_restriction_basis',
@@ -530,7 +532,10 @@ describe('write-side guard basis', () => {
       reasonOf(conviction({ requirementBasis: 'non_executable_text_only' })),
       'restriction_contradicts_requirement_basis',
     )
-    const sink = offerOf(LABELS, { scope: 'not_access_control', operation: 'read' })
+    const sink = offerOf(LABELS, {
+      scope: 'not_access_control',
+      operation: { kind: 'decoded', effect: 'read' },
+    })
     const na = {
       platformGlobalAuthority: 'not_applicable',
       executedBranchData: 'not_applicable',
@@ -559,7 +564,7 @@ describe('write-side guard basis', () => {
       assert.ok(first.kind === 'rejected', trap)
       assert.match(first.toolResult, /That fact stands for this review/)
       const second = submissions.submit(1, JSON.stringify(conviction()))
-      assert.ok(second.kind === 'accepted' && second.invocation.kind === 'failed', trap)
+      assert.ok(second.kind === 'accepted' && second.invocation.kind === 'no_verdict', trap)
       assert.match(second.invocation.detail, /^sticky_contradiction: /)
     }
   })

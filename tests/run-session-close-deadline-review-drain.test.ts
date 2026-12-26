@@ -109,7 +109,7 @@ test('stop-path drain on a deadline_stop review: review aborted and close teardo
     spanClaims: SCRIPTED_SPAN_CLAIMS,
     argue: (_brief, signal) =>
       new Promise(resolve => {
-        const done = () => resolve({ kind: 'failed', detail: 'aborted' })
+        const done = () => resolve({ kind: 'no_verdict', detail: 'aborted' })
         if (signal.aborted) return done()
         signal.addEventListener('abort', done, { once: true })
         release.signal.addEventListener('abort', done, { once: true })

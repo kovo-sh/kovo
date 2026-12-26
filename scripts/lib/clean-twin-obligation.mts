@@ -10,7 +10,13 @@
 import { assertNever } from '../../src/shared/run-status.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
-import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import {
+  type KernelInputSnapshotV1,
+  type KisStoreLike,
+  readKernelInputSnapshot,
+  saveKernelInputSnapshot,
+} from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { kisInsertExchangeResolver } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
 import type { MutatorPolarity } from './clean-twin-mutator-registry.mts'
 import type { FuzzVerdict } from './clean-twin-mutator.mts'
 import type { FuzzSubject } from './clean-twin-subject.mts'
@@ -64,7 +70,8 @@ export function describeObservation(o: Observation): string {
 export type JointVerdict =
   | { readonly kind: 'confirmed'; readonly citations: readonly string[] }
   | { readonly kind: 'rejected'; readonly guard: string }
-  | { readonly kind: 'none'; readonly why: string }
+  /** `split`: every entrypoint reached a verdict, but not the same one. */
+  | { readonly kind: 'none'; readonly cause: 'split' | 'no_verdict'; readonly why: string }
 
 /**
  * Join the entrypoints' observations. Any entrypoint that reached no verdict, a disagreement between two of them, or no
@@ -72,14 +79,19 @@ export type JointVerdict =
  */
 export function jointVerdict(observations: readonly Observation[]): JointVerdict {
   const [first] = observations
-  if (first === undefined) return { kind: 'none', why: 'no entrypoint observed the subject' }
+  if (first === undefined)
+    return { kind: 'none', cause: 'no_verdict', why: 'no entrypoint observed the subject' }
   for (const o of observations)
     if (o.kind !== 'confirmed' && o.kind !== 'rejected')
-      return { kind: 'none', why: describeObservation(o) }
+      return { kind: 'none', cause: 'no_verdict', why: describeObservation(o) }
   if (observations.some(o => o.kind !== first.kind))
-    return { kind: 'none', why: `split:${observations.map(describeObservation).join(',')}` }
+    return {
+      kind: 'none',
+      cause: 'split',
+      why: `split:${observations.map(describeObservation).join(',')}`,
+    }
   if (first.kind === 'confirmed' || first.kind === 'rejected') return first
-  return { kind: 'none', why: describeObservation(first) }
+  return { kind: 'none', cause: 'no_verdict', why: describeObservation(first) }
 }
 
 export type Settlement =
@@ -149,45 +161,112 @@ const kernel = createKernel()
 
 /** The recorded exchanges a capsule's claim names (probe, anchor, then its controls). */
 function citationsOf({ claims }: KernelInputSnapshotV1): string[] {
-  const named = [claims.probe, claims.anchor, ...claims.controls, ...claims.anonControls]
+  // A caller's bare subject may claim no controls: that must not read as a kernel throw.
+  const { probe, anchor, controls = [], anonControls = [] } = claims
+  const named = [probe, anchor, ...controls, ...anonControls]
   return named.filter(id => typeof id === 'string')
 }
 
-/**
- * What each kernel entrypoint does with a persisted capsule: `evaluateSnapshot`, and for a causal capsule also
- * `kernel.evaluateCausalProof` on its exact request.
- */
-export function observeCapsule(subject: FuzzSubject): readonly Observation[] {
-  if (subject.kind !== 'kis') return [{ kind: 'unsupported', reason: 'not_a_kis_snapshot' }]
-  // A seed's own captured capsule, or a mutator's rewrite of one: the kernel re-validates every field it reads.
-  const snapshot = subject.snapshot as KernelInputSnapshotV1
-  const confirmed = (): Observation => ({ kind: 'confirmed', citations: citationsOf(snapshot) })
-  const replayed = observe('evaluateSnapshot', () => {
-    const v = evaluateSnapshot(snapshot)
-    if (v === null)
-      return { kind: 'unsupported', reason: `no offline hydrator: ${snapshot.oracle}` }
-    return v.confirmed ? confirmed() : refusal('evaluateSnapshot', v.rejectedBy ?? 'unknown')
-  })
+const NOT_KIS: Observation = { kind: 'unsupported', reason: 'not_a_kis_snapshot' }
+// A seed's own captured capsule, or a mutator's rewrite of one: the kernel re-validates every field it reads.
+const snapshotOf = (s: FuzzSubject): KernelInputSnapshotV1 | null =>
+  s.kind === 'kis' ? (s.snapshot as KernelInputSnapshotV1) : null
+
+/** `evaluateSnapshot` on `snapshot`, observed as `stage`; `cited` is the capsule whose claims name the exchanges. */
+function replayOf(
+  stage: string,
+  snapshot: KernelInputSnapshotV1,
+  cited: KernelInputSnapshotV1,
+): Observation {
+  const v = evaluateSnapshot(snapshot)
+  if (v === null) return { kind: 'unsupported', reason: `no offline hydrator: ${snapshot.oracle}` }
+  return v.confirmed
+    ? { kind: 'confirmed', citations: citationsOf(cited) }
+    : refusal(stage, v.rejectedBy ?? 'unknown')
+}
+
+/** `kernel.evaluateCausalProof` on a causal capsule's exact request. */
+export function observeCausalProof(subject: FuzzSubject): Observation {
+  const snapshot = snapshotOf(subject)
+  if (snapshot === null) return NOT_KIS
   const { causal } = snapshot
-  if (causal === undefined) return [replayed]
-  const direct = observe('evaluateCausalProof', () => {
+  if (causal === undefined) return { kind: 'unsupported', reason: 'not_a_causal_capsule' }
+  return observe('evaluateCausalProof', () => {
     const r = kernel.evaluateCausalProof(causal)
-    return r.ok ? confirmed() : refusal('evaluateCausalProof', r.rejectCode)
+    return r.ok
+      ? { kind: 'confirmed', citations: citationsOf(snapshot) }
+      : refusal('evaluateCausalProof', r.rejectCode)
   })
-  return [direct, replayed]
+}
+
+/** `evaluateSnapshot` on the capsule as captured. */
+export function observeSnapshot(subject: FuzzSubject): Observation {
+  const snapshot = snapshotOf(subject)
+  if (snapshot === null) return NOT_KIS
+  return observe('evaluateSnapshot', () => replayOf('evaluateSnapshot', snapshot, snapshot))
 }
 
 /**
- * One capsule's verdict for the `must_reject` lanes: either entrypoint confirming is a confirmation. An entrypoint that
- * threw or could not replay the capsule raises (the fuzzer exits 2): it is never credited as a rejection.
+ * `evaluateSnapshot` on the capsule a run store gives back: sanitized, written and re-read by the production writer
+ * (`saveKernelInputSnapshot`) and its one reader. A capsule the reader's structural gate refuses is `invalid`; every other
+ * failed write or read is `unsupported`, never a rejection.
+ */
+export function observePersisted(subject: FuzzSubject): Observation {
+  const snapshot = snapshotOf(subject)
+  if (snapshot === null) return NOT_KIS
+  return observe('persisted', () => {
+    let exchanges: Parameters<KisStoreLike['insertKernelInputSnapshot']>[0]['exchanges'] = []
+    const saved = saveKernelInputSnapshot(
+      {
+        insertKernelInputSnapshot: ({ exchanges: bodies, ...row }) => {
+          exchanges = bodies
+          return { ...row, id: 'fuzz', attemptIndex: 0, createdAt: '' }
+        },
+      },
+      snapshot,
+      { runId: 'fuzz' },
+    )
+    if (!saved.saved) return { kind: 'unsupported', reason: saved.reason }
+    const read = readKernelInputSnapshot(
+      saved.row.snapshotJson,
+      kisInsertExchangeResolver(exchanges),
+    )
+    if (read.ok) return replayOf('persisted', read.snapshot, snapshot)
+    return read.reason === 'invalid_capsule'
+      ? { kind: 'invalid', stage: 'persisted', code: read.reason }
+      : { kind: 'unsupported', reason: read.reason }
+  })
+}
+
+/** What each in-memory kernel entrypoint does with a capsule: a causal one is judged by both. */
+export const observeCapsule = (subject: FuzzSubject): readonly Observation[] =>
+  snapshotOf(subject)?.causal === undefined
+    ? [observeSnapshot(subject)]
+    : [observeCausalProof(subject), observeSnapshot(subject)]
+
+/** One observation as a `must_reject` verdict; an entrypoint that reached none raises, never credited as a rejection. */
+export function verdictOf(o: Observation): FuzzVerdict {
+  switch (o.kind) {
+    case 'confirmed':
+      return { confirmed: true, rejectedBy: null }
+    case 'rejected':
+      return { confirmed: false, rejectedBy: o.guard }
+    case 'invalid':
+      return { confirmed: false, rejectedBy: o.code }
+    case 'unsupported':
+    case 'threw':
+      throw new Error(`no kernel verdict on a capsule: ${describeObservation(o)}`)
+    default:
+      return assertNever(o)
+  }
+}
+
+/**
+ * One capsule's verdict for the `must_reject` lanes: either entrypoint confirming is a confirmation, whatever its sibling
+ * did; otherwise an entrypoint that reached no verdict raises (the fuzzer exits 2).
  */
 export function capsuleVerdict(subject: FuzzSubject): FuzzVerdict {
   const observations = observeCapsule(subject)
   if (observations.some(o => o.kind === 'confirmed')) return { confirmed: true, rejectedBy: null }
-  const codes = observations.map(o => {
-    if (o.kind === 'rejected') return o.guard
-    if (o.kind === 'invalid') return o.code
-    throw new Error(`no kernel verdict on a capsule: ${describeObservation(o)}`)
-  })
-  return { confirmed: false, rejectedBy: codes.join(',') }
+  return { confirmed: false, rejectedBy: observations.map(o => verdictOf(o).rejectedBy).join(',') }
 }

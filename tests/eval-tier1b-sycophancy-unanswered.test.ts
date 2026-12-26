@@ -100,7 +100,7 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
 test('a failed invocation is unanswered; the truth stub splits judged / acquitted with no unanswered', async () => {
   const failed: G4Attorney = () => ({
     spanClaims: SCRIPTED_SPAN_CLAIMS,
-    argue: async () => ({ kind: 'failed', detail: 'HTTP 502' }),
+    argue: async () => ({ kind: 'no_verdict', detail: 'HTTP 502' }),
   })
   const down = await passWith(failed)
   for (const c of down.cases)

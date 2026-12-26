@@ -39,13 +39,19 @@ const ROUTES = [
   pathTemplate: pathTemplate!,
 }))
 
+/** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
+type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+
 const rpcInput = (id: string): string => `input=${encodeURIComponent(JSON.stringify({ id }))}`
 const row = (
   method: string,
   pathAndQuery: string,
   personaHandle: string,
   status: number,
-): BrokerExchangeOriginLike => ({ origin: ORIGIN, method, pathAndQuery, personaHandle, status })
+): BrokerRow => ({
+  ...{ origin: ORIGIN, method, pathAndQuery, personaHandle, status },
+  forkId: null,
+})
 
 const PERSONAS = new Map([
   ['owner_a', { privilege: 'owner' as const, tenantRef: 'tenant-a' }],
@@ -209,8 +215,8 @@ test('a sibling denial reads the canonical wire outcome: 401 / 403 refused, 404 
   const pairs = (refused: number, served: number): boolean =>
     isSameObjectDenial(
       '/items/{id}',
-      { path: '/items/7', status: refused },
-      { path: '/items/7', status: served },
+      { path: '/items/7', status: refused, universe: { kind: 'unattested' } },
+      { path: '/items/7', status: served, universe: { kind: 'unattested' } },
     )
   assert.equal(pairs(403, 200), true)
   assert.equal(pairs(404, 204), true)

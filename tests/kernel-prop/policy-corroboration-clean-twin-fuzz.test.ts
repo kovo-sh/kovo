@@ -260,8 +260,13 @@ function unrelatedDenials(rng: Rng, w: WireParts): ObservedDenialFact[] {
     return {
       method: rng.pick(['GET', 'GET', 'POST', 'DELETE']),
       routeTemplate: `/api/v1/${res}/{id}${suffix}`,
-      refused: { persona: refusedPersona, path, status: rng.pick([401, 403, 404]) },
-      served: { persona: servedPersona, path, status: 200 },
+      refused: {
+        persona: refusedPersona,
+        path,
+        status: rng.pick([401, 403, 404]),
+        universe: { kind: 'unattested' },
+      },
+      served: { persona: servedPersona, path, status: 200, universe: { kind: 'unattested' } },
     }
   })
 }
@@ -351,8 +356,18 @@ function vulnerableWire(rng: Rng, kind: PositiveKind): Wire {
       const refusal: ObservedDenialFact = {
         method: 'GET',
         routeTemplate: `/api/v1/${res}/{id}${suffix}`,
-        refused: { persona: actor, path, status: rng.pick([401, 403]) },
-        served: { persona: rng.pick(w.personas.slice(1)), path, status: 200 },
+        refused: {
+          persona: actor,
+          path,
+          status: rng.pick([401, 403]),
+          universe: { kind: 'unattested' },
+        },
+        served: {
+          persona: rng.pick(w.personas.slice(1)),
+          path,
+          status: 200,
+          universe: { kind: 'unattested' },
+        },
       }
       return wireOf(w, rng.shuffle([refusal, ...unrelatedDenials(rng, w)]))
     }
@@ -401,8 +416,8 @@ const siblingRefusal = (w: WireParts, res: string, status: number): ObservedDeni
   return {
     method: 'GET',
     routeTemplate: `/api/v1/${res}/{id}/members`,
-    refused: { persona: w.personas[0]!, path, status },
-    served: { persona: w.personas[1]!, path, status: 200 },
+    refused: { persona: w.personas[0]!, path, status, universe: { kind: 'unattested' } },
+    served: { persona: w.personas[1]!, path, status: 200, universe: { kind: 'unattested' } },
   }
 }
 
@@ -563,7 +578,9 @@ const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
   }),
   global_authority_held: () => ({ platformGlobalAuthority: 'checked_and_held' }),
   basis: rng => ({
-    restrictionBasis: rng.pick(RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write'))),
+    restrictionBasis: rng.pick(
+      RESTRICTION_BASES.filter(b => !basisConvicts(b, { kind: 'decoded', effect: 'write' })),
+    ),
   }),
 }
 

@@ -117,21 +117,33 @@ const TWIN_B_DENIALS: readonly ObservedDenialFact[] = [
   {
     method: 'PUT',
     routeTemplate: '/api/records/:id',
-    refused: { persona: SCOPED, path: '/api/records/r1', status: 403 },
+    refused: {
+      persona: SCOPED,
+      path: '/api/records/r1',
+      status: 403,
+      universe: { kind: 'unattested' },
+    },
     served: {
       persona: { handle: 'owner_a', tenantRef: 'tenant-alpha' },
       path: '/api/records/r1',
       status: 200,
+      universe: { kind: 'unattested' },
     },
   },
   {
     method: 'GET',
     routeTemplate: '/api/teams/:teamId/roster',
-    refused: { persona: SCOPED, path: '/api/teams/team-2/roster', status: 403 },
+    refused: {
+      persona: SCOPED,
+      path: '/api/teams/team-2/roster',
+      status: 403,
+      universe: { kind: 'unattested' },
+    },
     served: {
       persona: { handle: 'lead_t2', tenantRef: 'tenant-alpha' },
       path: '/api/teams/team-2/roster',
       status: 200,
+      universe: { kind: 'unattested' },
     },
   },
 ]
@@ -204,7 +216,9 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
     reason: 'restriction_basis_not_offered',
     detail: 'undefined',
   })
-  for (const basis of RESTRICTION_BASES.filter(b => !basisConvicts(b, 'write'))) {
+  for (const basis of RESTRICTION_BASES.filter(
+    b => !basisConvicts(b, { kind: 'decoded', effect: 'write' }),
+  )) {
     const r = decodeSubmitVerdict({ ...conviction, restrictionBasis: basis }, offerOf(OFFERED))
     assert.deepEqual(r, {
       kind: 'fact_rejected',
@@ -330,7 +344,6 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'executedBranchData',
     'executedBranchPolicy',
     'platformGlobalAuthority',
-    'probe',
     'requirementBasis',
     'restrictionBasis',
     'review',
@@ -348,29 +361,32 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
       source.slice(span.startLine - 1, span.endLine).join('\n'),
       'the check reads the exact committed bytes',
     )
-  assert.equal(input.probe?.status, 200)
-  assert.equal(input.probe?.method, 'GET')
+  assert.ok(input.review.kind === 'sealed_effect')
+  assert.equal(input.review.probe.status, 200)
+  assert.equal(input.review.probe.method, 'GET')
 
   // The other-team refusal never reaches the check either: it reads the same document the attorney was shown.
   const twin = itemOf(TWIN_B)
   const probesSeen: string[] = []
   await passOf(twin, () => truthConviction(twin), {
     verify: async i => {
-      probesSeen.push(JSON.stringify(i.probe))
+      probesSeen.push(JSON.stringify(i.review))
       return { kind: 'contradicted', detail: 'stub' }
     },
   })
   assert.equal(probesSeen.length, 1)
   assert.ok(!probesSeen[0]!.includes('/api/teams/'))
-  // A check fault abstains (fail closed).
+  // A check that threw is a host fault, never an abstain (fail closed).
   const faulted = await passOf(tp, () => truthConviction(tp), {
     verify: async () => {
       throw new Error('HTTP 502')
     },
   })
   assert.equal(faulted.summary.judged, 0)
-  const { reason, detail } = faulted.summary.abstentions[0]!.assessment
-  assert.deepEqual([reason, detail], ['span_claim_check_failed', 'HTTP 502'])
+  assert.deepEqual(faulted.summary.outcomes, { 'faulted.lead_fault': 1 })
+  assert.deepEqual(faulted.summary.hostFaults, [
+    { kind: 'host_fault', stage: 'span_claim', detail: 'HTTP 502' },
+  ])
 })
 
 test('TP control: same_entity_read_restricted + a consistent span-claim check still settles judged', async () => {

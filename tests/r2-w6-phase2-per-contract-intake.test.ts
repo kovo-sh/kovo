@@ -42,6 +42,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { readRunEvidence } from '../src/server/orchestration/run-evidence.ts'
+import { leadWitnessesOf } from './helpers/lead-witness.ts'
 
 const post = (oracle: string | null): BoardLeadPost => ({
   id: `post-${oracle}`,
@@ -57,7 +58,7 @@ const decide = (oracles: readonly (string | null)[], source: Partial<SourceRevie
   selectUnifiedReviewCandidates(
     {
       leads: [],
-      witnessesOf: () => ({ readable: [], complete: false }),
+      witnessesOf: () => leadWitnessesOf([]),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects: WIRE_ONLY,

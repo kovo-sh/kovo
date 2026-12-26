@@ -24,6 +24,7 @@ import { after, describe, type TestContext, test } from 'node:test'
 
 import {
   loadAllCorpusSeeds,
+  IN_MEMORY_EVALUATORS,
   MODEL_EVALUATORS,
   modelSeedsOf,
 } from '../scripts/lib/clean-twin-corpus-seeds.mts'
@@ -89,6 +90,11 @@ writeFileSync(
 const pool = createCleanTwinPool(2)
 after(() => pool.close())
 const { causal } = loadAllCorpusSeeds()
+const SAMPLED = { kind: 'sampled', seed: 1 } as const
+/** The fixtures of a one-fixture fuzz job: 1 while the pool still serves. */
+const servesOne = async (): Promise<number> =>
+  (await pool.submit({ kind: 'fuzz', fixtures: causal.slice(0, 1), persisted: SAMPLED })).fuzz
+    .fixtures
 
 test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same fixtures', async () => {
   // Subject 0 twice more (once as a copy), apart: a repeated subject is judged once, reported under each fixture.
@@ -98,7 +104,7 @@ test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same
   const copy = { fixture: 'copy', subject: structuredClone(first.subject) }
   const fixtures = [first, again, ...rest, copy]
   assert.deepEqual(
-    await runFuzzShards(pool, fixtures),
+    (await runFuzzShards(pool, fixtures, SAMPLED)).fuzz,
     fuzzCleanTwins(fixtures, evaluateFuzzSubject),
   )
   // A baseline that does not confirm keeps its own name under both fixtures too.
@@ -107,7 +113,7 @@ test('the fuzz lane on the pool is exactly one fuzzCleanTwins pass over the same
     { fixture: 'miss-1', subject: refused },
     { fixture: 'miss-2', subject: refused },
   ]
-  const report = await runFuzzShards(pool, misses)
+  const { fuzz: report } = await runFuzzShards(pool, misses, SAMPLED)
   assert.deepEqual(report, fuzzCleanTwins(misses, evaluateFuzzSubject))
   assert.deepEqual(
     report.skippedBaselines.map(b => b.fixture),
@@ -120,20 +126,28 @@ test('a job that throws rejects PoolJobThrew and its worker keeps serving', asyn
     fixture: 'bad',
     subject: { kind: 'oracle_input', oracle: 'nope', input: {} },
   } as const
-  await assert.rejects(pool.submit({ kind: 'fuzz', fixtures: [bad] }), (err: unknown) => {
-    assert.ok(err instanceof PoolJobThrew)
-    assert.match(err.message, /unsupported oracle-input oracle "nope"/)
-    return true
-  })
-  assert.equal((await pool.submit({ kind: 'fuzz', fixtures: causal.slice(0, 1) })).fixtures, 1)
+  await assert.rejects(
+    pool.submit({ kind: 'fuzz', fixtures: [bad], persisted: SAMPLED }),
+    (err: unknown) => {
+      assert.ok(err instanceof PoolJobThrew)
+      assert.match(err.message, /unsupported oracle-input oracle "nope"/)
+      return true
+    },
+  )
+  assert.equal(await servesOne(), 1)
 })
 
 test('the Tier-B check on the pool, one job per seed, equals one in-thread tierBCheck over the same seeds', async () => {
   const seeds = modelSeedsOf(causal).slice(0, 2)
-  const report = await runTierBShards(pool, seeds)
-  assert.deepEqual(report, tierBCheck(seeds, MODEL_EVALUATORS))
+  const report = await runTierBShards(pool, seeds, 'sampled')
+  assert.deepEqual(report, tierBCheck(seeds, IN_MEMORY_EVALUATORS))
   assert.ok(report.seeds === 2 && report.checked > 0)
-  assert.deepEqual(await runTierBShards(pool, []), tierBCheck([], MODEL_EVALUATORS))
+  // A full plan also judges the stored bytes.
+  assert.deepEqual(
+    await runTierBShards(pool, seeds.slice(0, 1), 'full'),
+    tierBCheck(seeds.slice(0, 1), MODEL_EVALUATORS),
+  )
+  assert.deepEqual(await runTierBShards(pool, [], 'full'), tierBCheck([], MODEL_EVALUATORS))
 })
 
 test('shard ranges tile [0, count) contiguously', () => {
@@ -155,9 +169,12 @@ test('shard ranges tile [0, count) contiguously', () => {
 
 test('a job that cannot be cloned to a worker rejects PoolJobThrew and leaves the pool serving', async () => {
   const unclonable = { fixture: 'fn', subject: { kind: 'kis', snapshot: () => null } } as const
-  await assert.rejects(pool.submit({ kind: 'fuzz', fixtures: [unclonable] }), PoolJobThrew)
-  await assert.rejects(runFuzzShards(pool, [unclonable]), PoolJobThrew)
-  assert.equal((await pool.submit({ kind: 'fuzz', fixtures: causal.slice(0, 1) })).fixtures, 1)
+  await assert.rejects(
+    pool.submit({ kind: 'fuzz', fixtures: [unclonable], persisted: SAMPLED }),
+    PoolJobThrew,
+  )
+  await assert.rejects(runFuzzShards(pool, [unclonable], SAMPLED), PoolJobThrew)
+  assert.equal(await servesOne(), 1)
 })
 
 // The three CLI runs (each with its own preload / log) run concurrently with each other.

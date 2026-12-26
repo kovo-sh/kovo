@@ -32,7 +32,7 @@ import type {
   KisFact,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { hostOnlyPlaneOf } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
-import { leadWitness } from './lead-witness.ts'
+import { leadWitness, leadWitnessesOf } from './lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './review-offer.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
 
@@ -101,10 +101,8 @@ export function boardOf(
   return selectUnifiedReviewCandidates(
     {
       leads: refusedLead.length === 0 ? [] : [lead],
-      witnessesOf: () => ({
-        readable: refusedLead.map((snapshot, i) => leadWitness(lead, snapshot, `kis-${i}`)),
-        complete: true,
-      }),
+      witnessesOf: () =>
+        leadWitnessesOf(refusedLead.map((snapshot, i) => leadWitness(lead, snapshot, `kis-${i}`))),
       observedDenialsOf: () => [],
       authority: NO_RUN_AUTHORITY,
       effects,

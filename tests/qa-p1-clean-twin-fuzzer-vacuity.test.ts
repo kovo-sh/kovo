@@ -85,6 +85,9 @@ const clean: FuzzerRun = {
   tierB,
   bmc: bmcSuiteReportOf([bmcFamily]),
   allowSealedKnownLive: false,
+  persisted: { capsules: 1, mutants: 1, uncapturable: [], drift: [], counterexamples: [] },
+  noise: null,
+  repro: ['--fast'],
   scenarioSeeds: [SCENARIO],
   elapsedMs: 1,
   json: false,
@@ -117,6 +120,19 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     const axiom = settle({ ...clean, tierB: { ...tierB, unrealizedAxioms: ['A4_exact_replay'] } })
     assert.equal(axiom.status, 2, axiom.stdout)
     assert.match(axiom.stderr, /VACUOUS tier-b check: .*\[A4_exact_replay\]/)
+  })
+
+  test('a run that stored no capsule or no mutant, or whose noise lane realized nothing, is VACUOUS', () => {
+    for (const gap of [{ capsules: 0 }, { mutants: 0 }]) {
+      const r = settle({ ...clean, persisted: { ...clean.persisted, ...gap } })
+      assert.equal(r.status, 2, r.stdout)
+      assert.match(r.stderr, /VACUOUS persisted replay/)
+    }
+    const lane = { cells: [], identityMisses: [], unreadable: [], unjudged: [], idle: ['hum'] }
+    const diff = { regressions: [], healed: [], unbaselined: [], lost: [] }
+    const r = settle({ ...clean, noise: { lane, diff } })
+    assert.equal(r.status, 2, r.stdout)
+    assert.match(r.stderr, /VACUOUS noise lane: 0 cell\(s\), idle mutator\(s\) \[hum\]/)
   })
 
   test('proof 2: a scoped seed lane with nothing to replay throws, naming its lane', () => {

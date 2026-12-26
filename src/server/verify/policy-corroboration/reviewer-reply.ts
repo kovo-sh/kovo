@@ -54,7 +54,10 @@ export type ParsedDefenseAttorneyReply =
   | { readonly kind: 'parsed'; readonly reply: DefenseAttorneyReply }
   | { readonly kind: 'malformed'; readonly reason: MalformedReplyReason; readonly detail: string }
 
-/** One finished conversation: the reviewer's outcome plus the intake-commit verification of every citation. */
+/**
+ * One finished conversation: the reviewer's outcome plus the intake-commit verification of every citation. `failed`: the
+ * model ended it without a verdict. A host error is a `HostReviewFault`, which neither mint accepts.
+ */
 export type AttorneyOutcome =
   | { readonly kind: 'failed'; readonly detail: string }
   | {

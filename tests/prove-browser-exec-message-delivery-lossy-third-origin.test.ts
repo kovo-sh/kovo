@@ -75,7 +75,7 @@ function deliveryAfter(events: readonly Event[]) {
   const session = {
     browserContextId: 'ctx-1',
     attestation: { kind: 'armed', attestor },
-    drain: async () => {},
+    drain: async () => ({ kind: 'settled' }),
     exchanges: () => ledger.hops(),
     witness: { omitted: () => 0, postMessages: () => [] },
     popupWitnesses: () => [],
