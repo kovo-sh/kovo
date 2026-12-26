@@ -207,12 +207,22 @@ export function writeDeltaState(
 }
 
 /**
- * Delta re-review plan for one shard: the prior P0s on its files and its delta diff (prior head..head). A shard
+ * Files with prior findings that no current shard lists (a tests/** file, an unchanged caller). Exactly one shard must
+ * inherit them (`carriedFiles` below), or their unresolved P0s would vanish from the next round.
+ */
+export function unshardedFindingFiles(delta, shardedFiles) {
+  const sharded = new Set(shardedFiles)
+  return [...new Set((delta?.findings ?? []).map(f => f.file))].filter(file => !sharded.has(file))
+}
+
+/**
+ * Delta re-review plan for one shard: the prior P0s on its files (plus the `carriedFiles` it inherits, see
+ * unshardedFindingFiles) and its delta diff (prior head..head). A shard
  * with an empty delta AND no prior un-overridden P0 was fully reviewed last round, so it reuses that round's raw
  * findings on its files (overrides are re-applied from the current trailers by the caller).
  */
-export function planDeltaShard({ shard, delta, deltaFileDiffs }) {
-  const inShard = new Set(shard.files)
+export function planDeltaShard({ shard, delta, deltaFileDiffs, carriedFiles }) {
+  const inShard = new Set([...shard.files, ...carriedFiles])
   const priorP0 = delta.p0.filter(f => inShard.has(f.file))
   const changed = deltaFileDiffs.filter(d => d.diff.trim())
   if (!changed.length && !priorP0.length) {

@@ -44,7 +44,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { CLAUDE_KILL_SWITCH_ENV, REVIEW_TOOLS, createStreamParser } from './dispatch-worker.mjs'
 import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
-  readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
+  readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, unshardedFindingFiles, writeDeltaState,
+  writeShardCache,
 } from './lib/opus-review-cache.mjs'
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
@@ -296,7 +297,8 @@ ${commitMessages}
 ${priorP0.length ? `
 PRIOR P0 FINDINGS (an earlier round of this review blocked on these; verify EACH against the current code):
 ${priorP0.map((f) => `- ${f.ruleId} ${f.file}${f.line ? `:${f.line}` : ''}: ${f.proof}`).join('\n')}
-Report a prior finding again (same ruleId + file) when it still holds; omit it only when you verified it is fixed.
+Report a prior finding again (same ruleId + file) when it still holds, even on a file outside this shard or diff; omit it
+only when you verified it is fixed.
 ` : ''}${deltaFrom ? `
 DELTA RE-REVIEW: the diff below is ONLY the delta ${deltaFrom}..${head} of this shard (${deltaFiles.length} changed file(s));
 the rest of the shard was reviewed last round and was clean apart from the prior findings above. Check every
@@ -582,10 +584,12 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
   // Commit-only evidence can change the R7 verdict even when the production diff stays the same.
   const contractVersion = commitMessages ? sha256(`${contract.contractVersion}\n${commitMessages}`) : contract.contractVersion
   const key = shardCacheKey({ fileDiffs: shard.fileDiffs, ...contract, contractVersion })
-  const cached = readShardCache(cacheDir, key)
+  // Shard 1 inherits the prior findings on files no shard lists; its cached verdict never covered them.
+  const carriedFiles = i === 0 ? unshardedFindingFiles(delta, files) : []
+  const cached = carriedFiles.length ? null : readShardCache(cacheDir, key)
   if (cached) return { shard, label, parsed: cached, reason: '', source: 'cache' }
   const plan = delta && !commitMessages
-    ? planDeltaShard({ shard, delta, deltaFileDiffs: collectFileDiffs(cwd, delta.priorHead, headSha, shard.files) })
+    ? planDeltaShard({ shard, delta, carriedFiles, deltaFileDiffs: collectFileDiffs(cwd, delta.priorHead, headSha, shard.files) })
     : null
   if (plan?.reuse) return { shard, label, parsed: plan.reuse, reason: '', source: 'delta-unchanged' }
   const useDelta = Boolean(plan) && plan.diffBytes <= MAX_PROMPT_DIFF_BYTES
@@ -599,7 +603,7 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
     shardIndex: i + 1,
     shardCount,
     ...shard,
-    priorP0: plan?.priorP0 ?? [],
+    priorP0: plan?.priorP0 ?? delta?.p0.filter((f) => carriedFiles.includes(f.file)) ?? [],
     ...(useDelta ? { diff: plan.diff, diffBytes: plan.diffBytes, totalDiffBytes: plan.diffBytes, truncatedFiles: [] } : {}),
     ...(useDelta ? { deltaFrom: delta.priorHead, deltaFiles: plan.deltaFiles } : {}),
   })
