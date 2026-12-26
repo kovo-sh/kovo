@@ -12,10 +12,9 @@
  */
 import { existsSync } from 'node:fs'
 import { commitOf, withoutStartMessage } from './kovo-dispatch-dag-early-record.mts'
-import { identityEnv } from './merge-batch-landing.mts'
 import {
   isGeneratedJsonOnlyConflict,
-  resolveManifestConflictDetached,
+  resolveGeneratedReplayDetached,
 } from './merge-train-manifest-conflict.mts'
 import { mergedCommit } from './pre-enqueue-merged-commit.mts'
 import { resolveCommand } from './unlanded-upstream-guard.mts'
@@ -168,44 +167,26 @@ function mergeOnto(git: Git, input: ReplayInput, at: MergeRefs): Merged {
   return tree ? { kind: 'merged', tree } : { kind: 'fault', why: 'printed no tree' }
 }
 
-/**
- * The shared generated-JSON resolution of the same merge. It runs `git merge`, which picks the merge base from history:
- * `head` (main's tree on main and `base`) and `own` (the tip's tree on `base`) have exactly `base` in common, so upstream
- * content never enters it. A resolution that named no verdict is a fault, never the branch's conflict.
- */
+/** The shared generated-JSON resolution of the same merge, the tip's own change as one commit on `base`. */
 function resolveGenerated(
   git: Git,
   input: ReplayInput,
   at: MergeRefs,
   files: readonly string[],
 ): Merged {
-  const { repoRoot, branch } = input
+  const { repoRoot: repo, branch, env } = input
   const { base, main, tip } = at
-  const env = { ...input.env, ...identityEnv(repoRoot, input.env) }
   const own = ownCommit(git, input, { ...at, tree: `${tip}^{tree}`, parent: base })
-  const ident = ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
-  const parents = ['-p', main, '-p', base]
-  const message = `main for the early-start replay of ${branch}`
-  const head = git(repoRoot, [...ident, 'commit-tree', `${main}^{tree}`, ...parents, '-m', message])
-  if (own === null || head.code !== 0 || !head.stdout)
-    return { kind: 'fault', why: `commit-tree: ${head.stderr}` }
-  const r = resolveManifestConflictDetached({
-    repo: repoRoot,
-    head: head.stdout,
-    branch: { name: branch, sha: own },
-    message: `Merge ${branch} (early-start replay)`,
-    env,
-  })
-  if (!r.ok) {
-    const why = `generated-JSON resolution failed: ${r.reason}`
-    return r.outcome.kind === 'violation'
-      ? { kind: 'conflict', files, unresolved: why }
-      : { kind: 'fault', why }
+  if (own === null) return { kind: 'fault', why: 'commit-tree of the own change failed' }
+  const r = resolveGeneratedReplayDetached({ repo, base, onto: main, own, branch, env })
+  switch (r.kind) {
+    case 'resolved':
+      return { kind: 'merged', tree: r.tree }
+    case 'violation':
+      return { kind: 'conflict', files, unresolved: r.why }
+    case 'fault':
+      return { kind: 'fault', why: r.why }
   }
-  const tree = git(repoRoot, ['rev-parse', '--verify', `${r.sha}^{tree}`])
-  return tree.code === 0 && tree.stdout
-    ? { kind: 'merged', tree: tree.stdout }
-    : { kind: 'fault', why: tree.stderr }
 }
 
 /**
