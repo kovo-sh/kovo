@@ -2,15 +2,17 @@
  * The runs found in the given root folders. A root may be Kovo's data folder (one database, many runs), a benchmark cell
  * holding `data/`, a folder of such folders, or the collect command's destination (`manifest.json` and `runs/<run ID>`).
  *
- * Listing reads the manifest and each run database's `runs` table, never a transcript or an event. What a database said is
- * kept until its files change.
+ * Listing reads the manifest, each run database's `runs` table and, for a copy listed without a result or version, its
+ * confirmed findings and `summary.json`; never a transcript or an event. What a database said is kept until its files change.
  */
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { id } from '../../../src/domain/primitives.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { type Manifest, type ManifestEntry, readManifest } from '../collect/manifest.ts'
+import { readRegularFile } from '../collect/redact-copy.ts'
 import type { DiskReserve, RunRow, RunsList, RunState } from '../shared.ts'
 import { databaseStamp, openUntouched } from './open-untouched.ts'
 
@@ -93,11 +95,98 @@ function readRuns(db: DatabaseSync, dataDir: string, folder: string): RunRow[] {
     })
 }
 
+/** What a run's own files say about it. Null: not recorded. */
+export interface RecordedFacts {
+  readonly result: string | null
+  readonly kovoVersion: string | null
+}
+const NO_FACTS: RecordedFacts = { result: null, kovoVersion: null }
+
+/** The parts of the benchmark runner's `summary.json` used here; one with another type counts as absent. */
+const summaryFacts = z.object({
+  runId: z.string().optional().catch(undefined),
+  tierCounts: z
+    .object({ tier1Proved: z.number(), tier2LiveVerified: z.number() })
+    .optional()
+    .catch(undefined),
+  kovoVersion: z.string().optional().catch(undefined),
+  gitSha: z.string().optional().catch(undefined),
+})
+const summaryPath = (dir: string): string => join(dir, 'summary.json')
+
+/** Null when there is no readable summary: it only adds to what the database says. A link is not followed. */
+function readSummary(dir: string): z.output<typeof summaryFacts> | null {
+  try {
+    return summaryFacts.parse(JSON.parse(readRegularFile(summaryPath(dir)).toString('utf8')))
+  } catch {
+    return null
+  }
+}
+
+/** A benchmark that could not ask git writes `unknown`. */
+const versionOrNull = (value: unknown): string | null =>
+  value === 'unknown' ? null : textOrNull(value)
+
+/** The commit in `benchmark_runs`, whose rows do not name their run: used only when there is one of each. */
+function benchmarkCommit(db: DatabaseSync, runCount: number): string | null {
+  if (runCount !== 1 || !columnsOf(db, 'benchmark_runs').has('git_sha')) return null
+  const rows = db.prepare('SELECT git_sha FROM benchmark_runs LIMIT 2').all()
+  return rows.length === 1 ? versionOrNull(rows[0]!.git_sha) : null
+}
+
+/**
+ * How the run ended, what it confirmed and which Kovo made it, as recorded in its database and in the `summary.json` in
+ * `resultDir`. A folder's name never counts as a record.
+ */
+export function recordedFacts(db: DatabaseSync, runId: string, resultDir: string): RecordedFacts {
+  const runCount = Number(db.prepare('SELECT count(*) AS n FROM runs').get()?.n)
+  const run = db.prepare('SELECT status FROM runs WHERE id = ?').get(runId)
+  if (run === undefined) return NO_FACTS
+  const found = readSummary(resultDir)
+  // A summary that names no run can only be about the folder's one run.
+  const isOwn = found?.runId === undefined ? runCount === 1 : found.runId === runId
+  const summary = isOwn ? found : null
+  const kovoVersion =
+    versionOrNull(summary?.kovoVersion) ??
+    versionOrNull(summary?.gitSha) ??
+    benchmarkCommit(db, runCount)
+
+  const status = textOrNull(run.status)
+  const findings = columnsOf(db, 'findings')
+  if (status === null || !findings.has('run_id') || !findings.has('status'))
+    return { result: status, kovoVersion }
+  const confirmed = Number(
+    db
+      .prepare("SELECT count(*) AS n FROM findings WHERE run_id = ? AND status = 'confirmed'")
+      .get(runId)?.n,
+  )
+  const { tier1Proved = 0, tier2LiveVerified = 0 } = summary?.tierCounts ?? {}
+  const parts = [status, `${confirmed} confirmed`]
+  // Tier 1 is the confirmed findings, so it says something new only when the report counted differently.
+  if (tier1Proved > 0 && tier1Proved !== confirmed) parts.push(`${tier1Proved} in Tier 1`)
+  if (tier2LiveVerified > 0) parts.push(`${tier2LiveVerified} in Tier 2`)
+  return { result: parts.join(' · '), kovoVersion }
+}
+
+/** {@link recordedFacts} of a collected copy, whose result files are next to its database. */
+export function readRecordedFacts(dataDir: string, runId: string, workRoot: string): RecordedFacts {
+  using opened = openUntouched(runDbOf(dataDir), workRoot)
+  return recordedFacts(opened.db, runId, dataDir)
+}
+
+/** `entry` with its gaps filled; the same object when `facts` fills none. */
+export function withFacts<Entry extends ManifestEntry>(entry: Entry, facts: RecordedFacts): Entry {
+  const result = entry.result ?? facts.result
+  const kovoVersion = entry.kovoVersion ?? facts.kovoVersion
+  if (result === entry.result && kovoVersion === entry.kovoVersion) return entry
+  return { ...entry, result, kovoVersion }
+}
+
 function manifestRow(root: string, entry: ManifestEntry, state: RunState): RunRow {
   const { runId, from, startedAt, benchmark, app, kovoVersion, result, costUsd } = entry
   return {
     ...{ key: `${root} ${runId}`, runId, folder: runId, from, startedAt, benchmark, app },
-    ...{ kovoVersion, result, costUsd, state },
+    ...{ kovoVersion, result, costUsd, state, plantedFlawFound: entry.plantedFlawFound ?? null },
   }
 }
 
@@ -140,6 +229,7 @@ export class RunIndex {
   private readonly roots: readonly string[]
   private readonly workRoot: string
   private scanned = new Map<string, { readonly stamp: string; readonly rows: readonly RunRow[] }>()
+  private recorded = new Map<string, { readonly stamp: string; readonly facts: RecordedFacts }>()
   private found: ReadonlyMap<string, FoundRun> = new Map()
 
   constructor(roots: readonly string[], workRoot: string) {
@@ -153,9 +243,10 @@ export class RunIndex {
     const reserves: DiskReserve[] = []
     const best = new Map<string, FoundRun>()
     const scanned: typeof this.scanned = new Map()
+    const recorded: typeof this.recorded = new Map()
     for (const root of this.roots) {
       try {
-        for (const run of this.runsIn(root, scanned, machines, reserves, problems)) {
+        for (const run of this.runsIn(root, scanned, recorded, machines, reserves, problems)) {
           const key = run.row.runId ?? run.row.key
           const other = best.get(key)
           if (!other || preference(run) > preference(other)) best.set(key, run)
@@ -165,6 +256,7 @@ export class RunIndex {
       }
     }
     this.scanned = scanned
+    this.recorded = recorded
     this.found = best
     return {
       runs: [...best.values()]
@@ -186,6 +278,7 @@ export class RunIndex {
   private *runsIn(
     root: string,
     scanned: typeof this.scanned,
+    recorded: typeof this.recorded,
     machines: Map<string, string>,
     reserves: DiskReserve[],
     problems: string[],
@@ -216,7 +309,11 @@ export class RunIndex {
       if (entry?.status === 'collected') {
         listed.delete(name)
         const { omittedFiles } = entry
-        const row = manifestRow(root, entry, { kind: 'open', running: false })
+        const facts =
+          entry.result === null || entry.kovoVersion === null
+            ? this.factsOf(dataDir, entry.runId, recorded)
+            : NO_FACTS
+        const row = manifestRow(root, withFacts(entry, facts), { kind: 'open', running: false })
         yield { row, dataDir, omittedFiles }
       } else
         for (const row of this.scan(dataDir, name, scanned))
@@ -229,6 +326,23 @@ export class RunIndex {
           : { kind: 'damaged', reason: 'its copy is missing' }
       yield { row: manifestRow(root, entry, state), dataDir: null, omittedFiles: [] }
     }
+  }
+
+  /** What a copy listed without a result or version says itself; read again only when its files change. */
+  private factsOf(dataDir: string, runId: string, recorded: typeof this.recorded): RecordedFacts {
+    const summary = statSync(summaryPath(dataDir), { throwIfNoEntry: false })
+    const stamp = `${databaseStamp(runDbOf(dataDir))} ${summary?.size}:${summary?.mtimeMs}`
+    const known = this.recorded.get(dataDir)
+    let facts = NO_FACTS
+    if (known?.stamp === stamp) facts = known.facts
+    else
+      try {
+        facts = readRecordedFacts(dataDir, runId, this.workRoot)
+      } catch {
+        // A copy that cannot be read says nothing; its own page tells why.
+      }
+    recorded.set(dataDir, { stamp, facts })
+    return facts
   }
 
   private scan(dataDir: string, folder: string, scanned: typeof this.scanned): readonly RunRow[] {

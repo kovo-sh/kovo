@@ -69,6 +69,8 @@ export interface SweepRequest {
   readonly from: string
   /** Folder for private work copies; outside every root. */
   readonly workRoot: string
+  /** The Kovo that made these runs; default: `KOVO_VERSION`. Never taken from a folder name. */
+  readonly kovoVersion?: string | null
   /** Asked before each copy, see {@link checkDiskReserve}. */
   readonly checkReserve: () => DiskReserve
 }
@@ -147,7 +149,8 @@ function sweepRun(
   if (status !== null && !hasEnded(source, status)) return { status: 'unfinished', runId }
   const labels = {
     ...labelsFromPath(root, source),
-    ...{ kovoVersion: null, result: null, costUsd: null },
+    kovoVersion: setting(request.kovoVersion ?? undefined, 'KOVO_VERSION') ?? null,
+    ...{ result: null, costUsd: null },
   }
   const { dest, from, workRoot, checkReserve } = request
   const reserve = reserveReached(dest, checkReserve)
