@@ -5,25 +5,33 @@
  * refusal after the owner changed the audience. A route that never refused the prober has no wire proof of privacy, so
  * the round claims `policy_open`: an owner's object on a single route, or one the prober's own list leaves out, is
  * argued in Tier 2.
+ *
+ * The effect is what the round shows: a read that served the owner's canary, a write the owner's own read shows (a
+ * secondary-FK write included), or a write or delete the host's signed DB bracket shows.
  */
-import type { AuthzEffectInput } from '../../../kernel/authz/authz-effect-witness.ts'
+import type {
+  AuthzEffectClaim,
+  AuthzEffectInput,
+} from '../../../kernel/authz/authz-effect-witness.ts'
 import type { FramingDeltaKind, RoundScopeClaim } from '../../../kernel/authz/types.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
-import type { HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
+import type { DbRowDiffBracket, HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
 import type { ProberIdentityAttestation } from '../../../kernel/causal/run-grant-custody-input.ts'
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
+import { carriesToken } from '../../../kernel/support/carries-token.ts'
 import { extractRequestAddressSurface } from '../../../kernel/support/object-address.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
 import {
   around,
   isAnon,
+  isRedirect,
   sameActor,
   sameAddress,
   sameWire,
   served,
-  type AttestedRound,
-  type AuthzCoreBuild,
-} from './attested-round.ts'
+  sharedSpelling,
+} from './round-hops.ts'
+import type { AttestedRound, AuthzCoreBuild } from './attested-round.ts'
 
 type Build = AuthzCoreBuild<AuthzEffectInput>
 const none = (reason: string): Build => ({ kind: 'not_applicable', reason })
@@ -33,12 +41,15 @@ const sends = ({ ex }: SealedSighting, canary: string): boolean =>
 const shows = ({ ex }: SealedSighting, canary: string): boolean =>
   carriesCanaryBytes(ex.responseBody, canary)
 
-/** The owner's first write of each canary the probe was served, in host order. */
-function plantsOf({ hops, probe, canaries, isRead }: AttestedRound) {
+/** The owner's first write of each canary `shownIn` shows (`null`: of every canary), in host order. */
+function plantsOf(
+  { hops, probe, canaries, isRead }: AttestedRound,
+  shownIn: SealedSighting | null,
+) {
   return canaries.flatMap((canary: HostCanary) => {
     const plant = hops.find(h => sends(h, canary))
     const owned = plant && !isAnon(plant) && !sameActor(plant, probe) && !isRead(plant)
-    return owned && shows(probe, canary) ? [{ canary, plant }] : []
+    return owned && (shownIn === null || shows(shownIn, canary)) ? [{ canary, plant }] : []
   })
 }
 
@@ -46,15 +57,6 @@ function plantsOf({ hops, probe, canaries, isRead }: AttestedRound) {
 const slotsOf = ({ at }: SealedSighting): readonly string[] => {
   const surface = extractRequestAddressSurface(at.request)
   return surface.kind === 'decoded' ? surface.slots.map(s => s.exact) : []
-}
-/** How far two requests spell alike from their first byte: a request in another framing departs before the object id. */
-function sharedSpelling(a: SealedSighting, b: SealedSighting): number {
-  const [x, y] = [a, b].map(({ ex }) => ex.pathAndQuery + (ex.requestBody ?? '')) as [
-    string,
-    string,
-  ]
-  const departs = [...x].findIndex((ch, i) => ch !== y[i])
-  return departs === -1 ? x.length : departs
 }
 /**
  * The prober's own-object request in the probe's framing: the served one that differs from it in the fewest values, and
@@ -125,48 +127,170 @@ function scopeOf(
   }
 }
 
+type Refs = Pick<AuthzEffectInput['round'], 'ownerPlantRef' | 'ownerLocatorRef' | 'probeRef'>
+/** The arms every effect needs: the owner's plant and read of the object, and the prober's own control. */
+interface EffectArms {
+  readonly plant: SealedSighting
+  readonly locator: SealedSighting
+  readonly control: NonNullable<ReturnType<typeof ownControlOf>>
+}
+const refsOf = ({ probe }: AttestedRound, { plant, locator }: EffectArms): Refs => ({
+  ownerPlantRef: plant.at.ref,
+  ownerLocatorRef: locator.at.ref,
+  probeRef: probe.at.ref,
+})
+
+/** The round as the cores read it around one claimed effect. */
+function inputOf(
+  round: AttestedRound,
+  identity: ProberIdentityAttestation,
+  arms: EffectArms,
+  scope: RoundScopeClaim,
+  claim: AuthzEffectClaim,
+): Build {
+  const { view, universe, ledger, probe } = round
+  const template = {
+    kind: 'g_template_address_only',
+    proberOwnControlRef: arms.control.own.at.ref,
+    bornInRoundAddressAtoms: arms.control.atoms,
+  } as const
+  return {
+    kind: 'input',
+    input: {
+      round: { view, universe, ledger, ...refsOf(round, arms), scope, template },
+      claim,
+      identity: { ...identity, persona: probe.at.principal! },
+    },
+  }
+}
+
+/** The probe served what the owner planted. */
+function readEffect(round: AttestedRound, identity: ProberIdentityAttestation): Build {
+  const { hops, probe, isRead } = round
+  if (!served(probe)) return none('probe_not_served')
+  const plants = plantsOf(round, probe)
+  const [first] = plants
+  if (first === undefined) return none('no_owner_canary_in_probe')
+  const { plant, canary } = first
+  const seen = around(hops, probe, h => sameActor(h, plant) && isRead(h) && shows(h, canary))
+  const locator = seen.before ?? seen.after
+  const control = ownControlOf(round)
+  const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
+  if (!locator || !control || !anon) return none('effect_controls_incomplete')
+  const arms = { plant, locator, control }
+  const victimMint = { canary, plantedAtRef: plant.at.ref }
+  const effect = { kind: 'canary_disclosure', victimMint, ...refsOf(round, arms) } as const
+  const scope = scopeOf(round, anon, control.own, plants)
+  return inputOf(round, identity, arms, scope, { kind: 'canary_disclosure', effect })
+}
+
+/** The owner's write whose answer first named every address value the probe swapped in. */
+const birthOf = (
+  { hops, probe, isRead }: AttestedRound,
+  atoms: readonly string[],
+): SealedSighting | undefined =>
+  hops.slice(0, hops.indexOf(probe)).find(h => {
+    const answer = [h.ex.responseBody, ...Object.values(h.ex.responseHeaders)]
+    const named = atoms.every(atom => answer.some(text => carriesToken(text, atom)))
+    return !isAnon(h) && !sameActor(h, probe) && !isRead(h) && named
+  })
+
+/**
+ * The wire arms of a write the owner sees: the same owner read just before and just after it, only the second showing
+ * the prober's canary, then the credential-free copy of the probe under a canary of its own and that read once more. The
+ * read may be of the object, or of what hangs off it (a secondary-FK write files a child under the owner's parent).
+ */
+function readbackArmsOf(round: AttestedRound, plant: SealedSighting) {
+  const { hops, probe, canaries, isRead } = round
+  const at = hops.indexOf(probe)
+  const written = canaries.find(c => {
+    const first = hops.find(h => sends(h, c))
+    return first !== undefined && sameActor(first, probe) && sends(probe, c)
+  })
+  if (written === undefined) return null
+  const isOwnerRead = (h: SealedSighting): boolean => sameActor(h, plant) && isRead(h) && served(h)
+  const after = hops.slice(at + 1).find(h => isOwnerRead(h) && shows(h, written))
+  if (after === undefined) return null
+  const again = (h: SealedSighting): boolean => isOwnerRead(h) && sameWire(h.ex, after.ex)
+  const before = around(hops, probe, again).before
+  const replays = canaries.flatMap(canary => {
+    const respelled = (text: string): string => text.replaceAll(written, canary)
+    const pathAndQuery = respelled(probe.ex.pathAndQuery)
+    const copy = { ...probe.ex, pathAndQuery, requestBody: respelled(probe.ex.requestBody ?? '') }
+    const replay = hops
+      .slice(hops.indexOf(after) + 1)
+      .find(
+        h =>
+          isAnon(h) &&
+          canary !== written &&
+          sameWire({ ...h.ex, requestBody: h.ex.requestBody ?? '' }, copy),
+      )
+    const last = replay && around(hops, replay, again).after
+    return replay && last ? [{ canary, replay, last }] : []
+  })
+  const [anon] = replays
+  return before && anon ? { written, before, after, anon } : null
+}
+
+/** The probe changed the owner's object: seen in the owner's own read, else in the host's signed DB bracket. */
+function writeEffect(round: AttestedRound, identity: ProberIdentityAttestation): Build {
+  const { hops, probe, isRead, dbWrite } = round
+  // A form write may answer with a redirect: the readback, not the reply, shows the effect.
+  if (!served(probe) && !isRedirect(probe)) return none('probe_not_served')
+  const control = ownControlOf(round)
+  const plant = control && birthOf(round, control.atoms)
+  if (!control || !plant) return none('no_owner_object_in_probe')
+  const plants = plantsOf(round, null).filter(p => sameActor(p.plant, plant))
+  const wire = readbackArmsOf(round, plant)
+  if (wire !== null) {
+    const { written, before, after, anon } = wire
+    const refs = { beforeRef: before.at.ref, probeRef: probe.at.ref, afterRef: after.at.ref }
+    return inputOf(
+      round,
+      identity,
+      { plant, locator: before, control },
+      scopeOf(round, anon.replay, control.own, plants),
+      {
+        kind: 'wire_readback_delta',
+        effect: { kind: 'wire_readback_delta', ...refs, churn: { kind: 'exact' } },
+        writeCanary: written,
+        anon: {
+          canary: anon.canary,
+          replayRef: anon.replay.at.ref,
+          readbackRef: anon.last.at.ref,
+        },
+      },
+    )
+  }
+  if (dbWrite === null) return none('no_write_readback_or_db_bracket')
+  const { bracket, stage } = dbWrite
+  const names = (h: SealedSighting): boolean => control.atoms.every(v => slotsOf(h).includes(v))
+  const seen = around(hops, probe, h => sameActor(h, plant) && isRead(h) && served(h) && names(h))
+  const locator = seen.before
+  const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
+  if (!locator || !anon) return none('effect_controls_incomplete')
+  const mode = isRowGone(bracket) ? 'delete' : 'write'
+  return inputOf(
+    round,
+    identity,
+    { plant, locator, control },
+    scopeOf(round, anon, control.own, plants),
+    { kind: 'db_row_diff', effect: { kind: 'db_row_diff', bracket, mode }, stage },
+  )
+}
+const isRowGone = ({ s3Persist, targetTable, targetPk }: DbRowDiffBracket): boolean =>
+  s3Persist.capture.kind === 'complete' &&
+  !s3Persist.capture.rows.some(
+    r => r.table === targetTable && r.pk === targetPk && r.presence === 'present',
+  )
+
 /** `identity`: what the host attests of the prober's persona (re-keyed here to the very principal that probed). */
 export function buildAuthzEffectInput(
   round: AttestedRound,
   identity: ProberIdentityAttestation,
 ): Build {
-  const { view, universe, ledger, hops, probe, isRead } = round
-  if (isAnon(probe) || !served(probe)) return none('probe_not_served')
-  if (!isRead(probe)) return none('write_effect_unprojected')
-  const plants = plantsOf(round)
-  const [first] = plants
-  if (first === undefined) return none('no_owner_canary_in_probe')
-  const { plant, canary } = first
-  const locator = around(hops, probe, h => sameActor(h, plant) && isRead(h) && shows(h, canary))
-  const owner = locator.before ?? locator.after
-  const control = ownControlOf(round)
-  const anon = hops.find(h => isAnon(h) && sameWire(h.ex, probe.ex))
-  if (!owner || !control || !anon) return none('effect_controls_incomplete')
-  const [ownerPlantRef, ownerLocatorRef, probeRef] = [plant, owner, probe].map(h => h.at.ref) as [
-    typeof plant.at.ref,
-    typeof plant.at.ref,
-    typeof plant.at.ref,
-  ]
-  const arms = { ownerPlantRef, ownerLocatorRef, probeRef }
-  const victimMint = { canary, plantedAtRef: ownerPlantRef }
-  return {
-    kind: 'input',
-    input: {
-      round: {
-        ...{ view, universe, ledger, ...arms, scope: scopeOf(round, anon, control.own, plants) },
-        template: {
-          kind: 'g_template_address_only',
-          proberOwnControlRef: control.own.at.ref,
-          bornInRoundAddressAtoms: control.atoms,
-        },
-      },
-      claim: {
-        kind: 'canary_disclosure',
-        effect: { kind: 'canary_disclosure', victimMint, ...arms },
-      },
-      identity: { ...identity, persona: probe.at.principal! },
-    },
-  }
+  if (isAnon(round.probe)) return none('probe_not_served')
+  return round.isRead(round.probe) ? readEffect(round, identity) : writeEffect(round, identity)
 }
 
 /** Whether the only privacy the round shows is the prober's own served list leaving the object out. */

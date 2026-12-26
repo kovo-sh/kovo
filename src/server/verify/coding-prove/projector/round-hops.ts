@@ -1,0 +1,51 @@
+/** The hop readings the AuthZ projectors share (`layer: verify`, pure): who sent a hop, what it asked, how it ended. */
+import type { SealedSighting } from '../prove-auto-infer.ts'
+import { isHttp2xx } from '../prove-request-targets.ts'
+
+type Requested = Pick<SealedSighting['ex'], 'method' | 'pathAndQuery' | 'requestBody'>
+
+/** The address with every escape and empty / `.` segment read out: two spellings of one path agree on it. */
+function plainAddress(pathAndQuery: string): string {
+  const [path = '', ...query] = pathAndQuery.split('?')
+  const segments = path.split('/').map(s => {
+    try {
+      return decodeURIComponent(s)
+    } catch (err) {
+      if (err instanceof URIError) return s
+      throw err
+    }
+  })
+  return JSON.stringify([segments.filter(s => s !== '' && s !== '.'), query])
+}
+/** One method on one address, whatever the spelling and the body. */
+export const sameAddress = (a: Requested, b: Requested): boolean =>
+  a.method === b.method && plainAddress(a.pathAndQuery) === plainAddress(b.pathAndQuery)
+export const sameWire = (a: Requested, b: Requested): boolean =>
+  a.method === b.method &&
+  a.pathAndQuery === b.pathAndQuery &&
+  (a.requestBody ?? null) === (b.requestBody ?? null)
+
+export const served = ({ ex }: SealedSighting): boolean => isHttp2xx(ex.status)
+export const isRedirect = ({ ex }: SealedSighting): boolean => ex.status >= 300 && ex.status < 400
+export const isAnon = ({ at }: SealedSighting): boolean => at.principal === null
+export const sameActor = (a: SealedSighting, b: SealedSighting): boolean =>
+  a.at.principal !== null && a.at.principal === b.at.principal
+
+/** The last hop before, and the first after, `pivot` that `test` picks. */
+export function around(
+  hops: readonly SealedSighting[],
+  pivot: SealedSighting,
+  test: (h: SealedSighting) => boolean,
+): { readonly before: SealedSighting | undefined; readonly after: SealedSighting | undefined } {
+  const at = hops.indexOf(pivot)
+  return { before: hops.slice(0, at).findLast(test), after: hops.slice(at + 1).find(test) }
+}
+/** How far two requests spell alike from their first byte: a request in another framing departs before the object id. */
+export function sharedSpelling(a: SealedSighting, b: SealedSighting): number {
+  const [x, y] = [a, b].map(({ ex }) => ex.pathAndQuery + (ex.requestBody ?? '')) as [
+    string,
+    string,
+  ]
+  const departs = [...x].findIndex((ch, i) => ch !== y[i])
+  return departs === -1 ? x.length : departs
+}

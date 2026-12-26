@@ -9,14 +9,18 @@ import {
   canonicalTenantOf,
   collectCitedReceiptExchanges,
   evaluateExchangeTenantPrivilege,
+  isDynamicResourceIdSegment,
   parsePersonaPrivilegeProfile as parsePrivProf,
 } from '../../composite-terminal.ts'
 import {
   canAllowCredentiallessRootWithoutAuthHop,
+  hasBracketingBaselineDelta,
   isCredentiallessEntry,
+  isZeroDeltaPostMutationReadback,
   isSyntheticSentinelCredentiallessEntry,
   sha256Hex,
 } from '../invariants/index.ts'
+import { evaluateCompositeAuthzTerminal } from '../authz/composite-authz-adapter.ts'
 import {
   findVictimSetupCandidate,
   isProtocolSucceedingEntry as isSuccProbe,
@@ -354,7 +358,7 @@ export function verifyAttackerProvenance(
     collectEntryDigests: (e, side) => collectEntryDigests(e, side, undefined, 'exclude'),
     sha256Hex,
   }
-  const victimSetup = findVictimSetupCandidate({
+  const ownerChain = {
     receipt: c.r,
     entriesById: c.exMap,
     verifiedEdges: c.ves,
@@ -363,7 +367,16 @@ export function verifyAttackerProvenance(
     isPrivEscCls: c.isPrivEsc,
     ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
     helpers: victimSetupHelpers,
+  }
+  const owned = evaluateCompositeAuthzTerminal({
+    ...ownerChain,
+    isObjectId: isDynamicResourceIdSegment,
+    movedSinceBaseline: (rb, t) =>
+      hasBracketingBaselineDelta(rb, t, c.exMap) &&
+      !isZeroDeltaPostMutationReadback(rb, t, c.exMap),
   })
+  const legacySetup = owned.kind === 'qualified' ? null : findVictimSetupCandidate(ownerChain)
+  const victimSetup = owned.kind === 'qualified' ? owned : legacySetup
   const rootSet = new Set(c.dag.roots),
     dagCaps = new Set<string>(),
     probeTenants = new Set<string>(),
@@ -689,7 +702,8 @@ export function verifyAttackerProvenance(
       ...OK,
       derivedCapabilities: [...dagCaps],
       attackerTenants: acctSpan ? admPT : probeTenants,
-      victimSetup,
+      owned,
+      victimSetup: legacySetup,
       victimSetupHelpers,
     }
   )

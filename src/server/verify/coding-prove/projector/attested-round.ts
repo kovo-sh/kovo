@@ -1,30 +1,42 @@
 /**
  * A proof round as the AuthZ cores read it (`layer: verify`, sync, zero sends): every recorded hop on one attested fork
- * of the frozen `S_0`, as one sighting ledger over one sealed view. A round that ran live, or whose fork the host cannot
- * attest whole, has no such reading (`null`): the cores never see it and the round keeps its own settlement.
+ * of the frozen `S_0`, or on a live target that can never fork (`live-universe.ts`), as one sighting ledger over one
+ * sealed view. A round whose universe the host cannot attest whole has no such reading (`null`): the cores never see it
+ * and the round keeps its own settlement.
  */
 import { attestedForkIds } from '../../../core/ids/state-plane.ts'
 import type { StateUniverse } from '../../../kernel/authz/types.ts'
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
-import type { HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
+import type {
+  DbRowDiffBracket,
+  DbRowDiffStageInput,
+  HostCanary,
+} from '../../../kernel/causal/db-row-diff-types.ts'
 import { sealLiveEvidenceView } from '../../../kernel/evidence-view/seal.ts'
 import type { EvidenceView } from '../../../kernel/evidence-view/types.ts'
 import { buildEvidenceFactGraph } from '../../../kernel/fact-graph/builder.ts'
 import type { SightingExchange } from '../../../kernel/support/first-sight.ts'
-import { projectFactEvidence } from '../../../kernel/support/typed-outcome.ts'
+import {
+  projectFactEvidence,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../../kernel/support/typed-outcome.ts'
 import { sealRoundSightings, type SealedSighting } from '../prove-auto-infer.ts'
 import { hostCanaryLeafOf, hostCanaryOf } from '../prove-db-bracket-scope.ts'
+import { buildDbRowDiffBracket } from '../prove-db-row-bracket.ts'
 import { sealForkIsolationAttestation } from '../prove-fork-isolation.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { probeSlotOf } from '../prove-probe-tag.ts'
-import { isHttp2xx } from '../prove-request-targets.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { authzRoundFacts, sealRoundEnvelope } from '../prove-round-envelope.ts'
 import type { RoundState } from '../prove-round-state.ts'
+import { canonicalLiveUniverseOf, liveWitnessOf } from './live-universe.ts'
 
 /** Live counter: rounds whose whole wire is one attested fork's (`sealForkIsolationAttestation` -> the AuthZ cores). */
 export const AUTHZ_UNIVERSE_ATTESTED = 'coding_prove.authz.hermetic_universe_sealed'
+/** Live counter: live rounds of a target that can never fork, sealed with their sibling control and quiet window. */
+export const AUTHZ_LIVE_UNIVERSE_ATTESTED = 'coding_prove.authz.canonical_live_universe_sealed'
 
 export interface AttestedRound {
   readonly view: EvidenceView
@@ -39,6 +51,14 @@ export interface AttestedRound {
   readonly canaries: readonly HostCanary[]
   /** The same canaries as an app stores them, whole. */
   readonly canaryLeaves: readonly HostCanary[]
+  /** The signed DB bracket the host closed around this probe, on the arms this very view seals (`null`: none). */
+  readonly dbWrite: DbWriteStage | null
+}
+
+/** A DB bracket as the row-diff stage judges it. */
+export interface DbWriteStage {
+  readonly bracket: DbRowDiffBracket
+  readonly stage: Omit<DbRowDiffStageInput, 'bracket'>
 }
 
 /** What a builder made of the round: a core's input, a policy no wire control settles, or no claim of that core. */
@@ -48,11 +68,11 @@ export type AuthzCoreBuild<I> =
   | { readonly kind: 'not_applicable'; readonly reason: string }
 
 /** The round sealed as every authz kernel reads it: its credentials are the broker's attested fingerprints. */
-function roundViewOf(
+function roundProjectionOf(
   core: ProveHostCore,
   state: RoundState,
   exchanges: readonly RecordedProveExchange[],
-): EvidenceView | null {
+): FactEvidenceProjection | null {
   // A reading of its own, not a settlement: it counts no sealed envelope.
   const envelope = sealRoundEnvelope({ ...core, onCounter: () => {} }, state)
   const { mintedCanaries } = envelope
@@ -60,73 +80,68 @@ function roundViewOf(
     exchanges: authzRoundFacts(envelope, exchanges),
     mintedCanaries,
   })
-  return projectFactEvidence(graph.exchanges, sealLiveEvidenceView)?.view ?? null
+  return projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
+}
+
+/** The round's armed DB write bracket on the arms `p` seals (`null`: none, or one of its arms is not sealed here). */
+function dbWriteOf(
+  state: RoundState,
+  p: FactEvidenceProjection,
+  hops: readonly SealedSighting[],
+  probe: SealedSighting,
+): DbWriteStage | null {
+  const { armed, signingKey } = state.dbRowSnapshots
+  if (armed === null || armed.bracket.probeId !== probe.ex.exchangeId) return null
+  const bracket = buildDbRowDiffBracket(state, armed.bracket)
+  const byId = new Map(p.facts.map(f => [f.exchangeId, p.arm(f)]))
+  const armsOf = (ids: readonly string[]): readonly CustodyArm[] | null => {
+    const arms = ids.flatMap(id => byId.get(id) ?? [])
+    return arms.length === ids.length ? arms : null
+  }
+  const round = armsOf(hops.map(h => h.ex.exchangeId))
+  const cited = armsOf([probe.ex.exchangeId, ...armed.bracket.controlIds])
+  if (bracket === null || round === null || cited === null) return null
+  const [probed, ...controls] = cited
+  const { victimTenancy } = armed
+  // The universe served nothing but this round, so the round is the whole run the bracket is judged beside.
+  const stage = { p, probe: probed!, controls, round, run: round, victimTenancy, signingKey }
+  return { bracket, stage }
 }
 
 export function sealAttestedRound(core: ProveHostCore, state: RoundState): AttestedRound | null {
   const fork = sealForkIsolationAttestation(state)
   const slot = probeSlotOf(state.exchanges)
-  if (fork.kind === 'refused' || slot.kind !== 'one') return null
+  if (fork.kind === 'refused' && liveWitnessOf(state) === null) return null
+  if (slot.kind !== 'one') return null
   const sentAt = (id: string): number => state.hostClock.byId.get(id)?.sentOrder ?? 0
   const inOrder = [...state.exchanges].sort((a, b) => sentAt(a.exchangeId) - sentAt(b.exchangeId))
-  const view = roundViewOf(core, state, inOrder)
-  const hops = view && sealRoundSightings(evidenceFactLog(core.evidence) ?? null, inOrder, view)
+  const p = roundProjectionOf(core, state, inOrder)
+  const hops = p && sealRoundSightings(evidenceFactLog(core.evidence) ?? null, inOrder, p.view)
   const probe = hops?.find(h => h.ex === slot.probe)
-  if (!view || !hops || !probe) return null
-  core.onCounter?.(AUTHZ_UNIVERSE_ATTESTED)
+  if (!p || !hops || !probe) return null
+  const { view } = p
+  const isRead = (h: SealedSighting): boolean => {
+    const operation = view.decodedOperation(h.at.ref)
+    return operation.ok && operation.value.isReadOperation
+  }
   const ledger = hops.map(h => h.at)
-  const { heapEpoch, sessionCustody } = fork
+  const universe: StateUniverse | null =
+    fork.kind === 'attested'
+      ? {
+          kind: 'hermetic_s0_fork',
+          ...attestedForkIds(fork),
+          ...{ heapEpoch: fork.heapEpoch, sessionCustody: fork.sessionCustody },
+          ledgerDispatches: ledger.map(x => x.ref),
+        }
+      : canonicalLiveUniverseOf(core, state, hops, probe, isRead)
+  if (universe === null) return null
+  core.onCounter?.(
+    universe.kind === 'canonical_live' ? AUTHZ_LIVE_UNIVERSE_ATTESTED : AUTHZ_UNIVERSE_ATTESTED,
+  )
   return {
-    view,
-    isRead: h => {
-      const operation = view.decodedOperation(h.at.ref)
-      return operation.ok && operation.value.isReadOperation
-    },
-    universe: {
-      kind: 'hermetic_s0_fork',
-      ...attestedForkIds(fork),
-      ...{ heapEpoch, sessionCustody, ledgerDispatches: ledger.map(x => x.ref) },
-    },
-    ...{ hops, ledger, probe },
+    ...{ view, isRead, universe, hops, ledger, probe },
     canaries: state.canaries.flatMap(c => hostCanaryOf(c.plaintext) ?? []),
     canaryLeaves: state.canaries.flatMap(c => hostCanaryLeafOf(c.plaintext) ?? []),
+    dbWrite: dbWriteOf(state, p, hops, probe),
   }
-}
-
-type Requested = Pick<SealedSighting['ex'], 'method' | 'pathAndQuery' | 'requestBody'>
-
-/** The address with every escape and empty / `.` segment read out: two spellings of one path agree on it. */
-function plainAddress(pathAndQuery: string): string {
-  const [path = '', ...query] = pathAndQuery.split('?')
-  const segments = path.split('/').map(s => {
-    try {
-      return decodeURIComponent(s)
-    } catch (err) {
-      if (err instanceof URIError) return s
-      throw err
-    }
-  })
-  return JSON.stringify([segments.filter(s => s !== '' && s !== '.'), query])
-}
-/** One method on one address, whatever the spelling and the body. */
-export const sameAddress = (a: Requested, b: Requested): boolean =>
-  a.method === b.method && plainAddress(a.pathAndQuery) === plainAddress(b.pathAndQuery)
-export const sameWire = (a: Requested, b: Requested): boolean =>
-  a.method === b.method &&
-  a.pathAndQuery === b.pathAndQuery &&
-  (a.requestBody ?? null) === (b.requestBody ?? null)
-
-export const served = ({ ex }: SealedSighting): boolean => isHttp2xx(ex.status)
-export const isAnon = ({ at }: SealedSighting): boolean => at.principal === null
-export const sameActor = (a: SealedSighting, b: SealedSighting): boolean =>
-  a.at.principal !== null && a.at.principal === b.at.principal
-
-/** The last hop before, and the first after, `pivot` that `test` picks. */
-export function around(
-  hops: readonly SealedSighting[],
-  pivot: SealedSighting,
-  test: (h: SealedSighting) => boolean,
-): { readonly before: SealedSighting | undefined; readonly after: SealedSighting | undefined } {
-  const at = hops.indexOf(pivot)
-  return { before: hops.slice(0, at).findLast(test), after: hops.slice(at + 1).find(test) }
 }

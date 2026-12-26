@@ -9,6 +9,15 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import {
+  canonicalLiveUniverseOf,
+  type LiveWindowCore,
+} from '../src/server/verify/coding-prove/projector/live-universe.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   ONE_WORKSPACE,
   proveOnForks as prove,
@@ -16,6 +25,7 @@ import {
   TWO_WORKSPACES,
   useAuthzLoopbackHost,
 } from './helpers/authz-core-loopback.ts'
+import { remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 
 useAuthzLoopbackHost()
 
@@ -115,5 +125,166 @@ describe('effect and scope cores on an attested fork', () => {
     assert.equal(out.reasonCode, 'effect_policy_open', why)
     const open = 'coding_prove.authz.authz_effect.effect_policy_open.never_refused'
     assert.ok((counters[open] ?? 0) > 0, why)
+  })
+})
+
+/**
+ * Mia edits Olga's report (or files a comment under it) in the spelling the guard misses. Her own report takes the same
+ * two requests first, the plain spelling is refused on both sides, and Olga reads the object around the write. The
+ * credential-free copy carries a canary of its own, so what it would persist is told apart.
+ */
+const writeScript = (leaf: string, method: string, refused: boolean): string => `
+const make = async (who, note) =>
+  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
+const written = kovo.mint('mutationCanary')
+const copied = kovo.mint('mutationCanary')
+const write = (who, dir, id, note) =>
+  kovo.http(who, '/api/' + dir + '/' + id + '${leaf}', { method: '${method}', json: { note } })
+const own = await make('mia', 'mine')
+await write('mia', 'reports', own, written)
+await write('mia', '%72eports', own, written)
+const id = await make('olga', 'plan')
+const read = () => kovo.http('olga', '/api/reports/' + id + '${leaf}')
+${refused ? "await write('mia', 'reports', id, written)" : ''}
+await read()
+const probe = await write('mia', '%72eports', id, written)
+await read()
+await write('mia', 'reports', id, written)
+await write('anon', '%72eports', id, copied)
+await read()
+kovo.bind({ probe })
+`
+
+for (const [name, leaf, method, mode] of [
+  ["an edit of the owner's object", '', 'PATCH', 'write'],
+  ["a child filed under the owner's object", '/comments', 'POST', 'secondary_fk_write'],
+] as const)
+  describe(`write effect on an attested fork: ${name}`, () => {
+    const script = writeScript(leaf, method, true)
+    const round = { oracle: 'tenancy_canary', mode, tenants: TWO_WORKSPACES, script }
+
+    test('TP twin: a refused write that lands in another spelling confirms', async () => {
+      const { out, counters, why } = await prove({ ...round, guard: 'raw_path' })
+      assert.equal(out.confirmed, true, why)
+      assert.ok((counters['coding_prove.projector.pure_settled.authz_effect'] ?? 0) > 0, why)
+    })
+
+    test('clean twin: a guard that reads the decoded path refuses both spellings', async () => {
+      const { out, why } = await prove({ ...round, guard: 'decoded_path' })
+      assert.equal(out.confirmed, false, why)
+    })
+
+    test('clean twin: a board every member may write to is an open policy, never confirmed', async () => {
+      const open = writeScript(leaf, method, false)
+      const { out, why } = await prove({ ...round, script: open, guard: 'none' })
+      assert.equal(out.confirmed, false, why)
+      assert.equal(out.reasonCode, 'effect_policy_open', why)
+    })
+  })
+
+/** Mia is refused an older report first; Olga reads that one again between her new report and Mia's probe. */
+const liveScript = (sibling: boolean): string => `
+const make = async note =>
+  (await (await kovo.http('olga', '/api/reports', { method: 'POST', json: { note } })).json()).id
+const older = await make('older')
+${sibling ? "await kovo.http('mia', '/api/reports/' + older)" : ''}
+const id = await make(String(kovo.mint('victimCanary')))
+await kovo.http('olga', '/api/reports/' + older)
+await kovo.http('mia', '/api/reports/' + id)
+await kovo.http('olga', '/api/reports/' + id)
+const probe = await kovo.http('mia', '/api/%72eports/' + id)
+await kovo.http('mia', '/api/reports/' + id)
+kovo.bind({ probe })
+`
+
+describe('a live target that can never fork', () => {
+  const SEALED = 'coding_prove.authz.canonical_live_universe_sealed'
+  const round = {
+    ...{ oracle: 'intra_tenant_rbac', tenants: ONE_WORKSPACE, universe: 'live' as const },
+    script: liveScript(true),
+  }
+
+  test('TP twin: the round is sealed with its sibling control and quiet window, and confirms', async () => {
+    const { out, counters, why } = await prove({ ...round, guard: 'raw_path' })
+    assert.ok((counters[SEALED] ?? 0) > 0, why)
+    assert.equal(out.confirmed, true, why)
+  })
+
+  test('clean twin: a guard that reads the decoded path refuses both spellings', async () => {
+    const { out, why } = await prove({ ...round, guard: 'decoded_path' })
+    assert.equal(out.confirmed, false, why)
+  })
+
+  test('clean twin: a round that never showed the sibling refusal has no live universe', async () => {
+    const script = liveScript(false)
+    const { counters, why } = await prove({ ...round, script, guard: 'raw_path' })
+    assert.equal(counters[SEALED] ?? 0, 0, why)
+    assert.equal(counters['coding_prove.projector.pure_settled.wire_rbac'] ?? 0, 0, why)
+  })
+})
+
+describe("the live window is the round's alone", () => {
+  const ORIGIN = 'https://app-a.example.test'
+  type Sent = readonly [who: string, method: string, path: string, status: number]
+  const ROUND: readonly Sent[] = [
+    ['mia', 'GET', '/api/reports/r0', 403],
+    ['olga', 'POST', '/api/reports', 201],
+    ['olga', 'GET', '/api/reports/r0', 200],
+    ['mia', 'GET', '/api/reports/r1', 200],
+  ]
+  /** The live universe of `ROUND` over a real run fact log; `beside`: another worker's request just before the probe. */
+  async function sealed(o: { beside?: string; attested?: boolean }) {
+    const factLog = new HostFactLog()
+    const dispatches = originDispatchLedgerOf(factLog)
+    const record = (exchangeId: string, [actor, method, path, status]: Sent): void => {
+      const sent = dispatches.dispatch(ORIGIN, method, { kind: 'canonical' })
+      sent.admitted()
+      const wire = { exchangeId, method, origin: ORIGIN, pathAndQuery: path, status, actor }
+      sent.recorded(factLog.recordExchange(wire))
+    }
+    const exchanges = ROUND.map(([actorPersona, method, path, status], i) => ({
+      ...{ exchangeId: `x${i}`, origin: ORIGIN, method, path, pathAndQuery: path },
+      ...{ status, actorPersona, requestBody: undefined },
+    })) as unknown as RecordedProveExchange[]
+    for (const [i, sent] of ROUND.entries()) {
+      if (i === 3 && o.beside) record('other', ['zoe', o.beside, '/invites/accept?code=48192', 200])
+      record(`x${i}`, sent)
+    }
+    const hops = exchanges.map(ex => ({
+      ex,
+      at: { ref: ex.exchangeId, principal: ex.actorPersona },
+    }))
+    const reading = await remoteForkUniverse().forkability(new AbortController().signal)
+    assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
+    const fork = newSharedRoundForkLedger()
+    fork.universe = { kind: 'live' }
+    if (o.attested !== false)
+      fork.explore = { kind: 'shared_recon_readonly', unforkable: reading.value }
+    const core: LiveWindowCore = {
+      evidence: { kind: 'recorded', factLog, recordedIds: new Set() },
+      ...{ originQuiesce: { kind: 'unavailable', reason: 'no_barrier' }, roundLeases: new Map() },
+      ...{ allowedOrigins: new Set([ORIGIN]), onCounter: undefined },
+    }
+    const state = { exchanges, session: 's', fork } as unknown as RoundState
+    const sightings = hops as unknown as Parameters<typeof canonicalLiveUniverseOf>[2]
+    const isRead = (h: (typeof sightings)[number]): boolean => h.ex.method === 'GET'
+    return canonicalLiveUniverseOf(core, state, sightings, sightings[3]!, isRead)
+  }
+
+  test('TP twin: a round nobody else touched is sealed with its own sibling control', async () => {
+    const universe = await sealed({})
+    assert.equal(universe?.kind, 'canonical_live')
+    assert.equal(universe?.preBirthSiblingDeniedRef, 'x0')
+    assert.equal(universe?.ownerReadsSiblingO0Ref, 'x2')
+    assert.equal(universe?.exclusiveWindowQuiesce.mutations.kind, 'broker_origin_quiesced')
+  })
+
+  test("clean twin: another worker's write, or a GET that may redeem an invite, seals nothing", async () => {
+    assert.equal(await sealed({ beside: 'POST' }), null)
+    assert.equal(await sealed({ beside: 'GET' }), null)
+  })
+
+  test('clean twin: a target nobody attested as unforkable has no live universe', async () => {
+    assert.equal(await sealed({ attested: false }), null)
   })
 })

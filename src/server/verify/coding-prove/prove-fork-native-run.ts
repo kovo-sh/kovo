@@ -18,10 +18,10 @@ import { universeStampOf } from './prove-prior-run-grants.ts'
 /** Live counter (delta = hops): prior-run hops on foreign forks a DB bracket was not judged beside. */
 export const DB_FOREIGN_FORK_SET_ASIDE = 'coding_prove.db_bracket.foreign_fork_set_aside'
 
-type Fact = Readonly<HostExchangeFact>
+export type Fact = Readonly<HostExchangeFact>
 
 /** Every value `f` sent in a slot of its request, credentials aside (`null`: a plane the host cannot read). */
-function sentValues(f: Fact): ReadonlySet<string> | null {
+export function sentValues(f: Fact): ReadonlySet<string> | null {
   const surface = extractRequestAddressSurface({
     method: f.method,
     target: f.pathAndQuery,
@@ -33,7 +33,7 @@ function sentValues(f: Fact): ReadonlySet<string> | null {
   return new Set(surface.slots.map(s => s.exact).filter(v => v !== ''))
 }
 
-const answered = (f: Fact): string =>
+export const answered = (f: Fact): string =>
   [f.rawResponseBody ?? '', ...Object.values(f.responseHeaders ?? {})].join('\n')
 const handsCredential = (f: Fact): boolean =>
   Object.keys(f.responseHeaders ?? {}).some(h =>
