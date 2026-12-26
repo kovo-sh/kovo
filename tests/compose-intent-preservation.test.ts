@@ -6,7 +6,12 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ComposeParseError, parseComposeDocument } from '../src/server/compose-parse.ts'
+import {
+  ComposeParseError,
+  parseComposeDocument,
+  parseComposeEnvFile,
+  synthesizeComposeEnv,
+} from '../src/server/compose-parse.ts'
 import type { ComposeServiceSource } from '../src/server/compose-parse.ts'
 import { MAX_COLLECTION_ITEMS } from '../src/server/core/compose/compose-parse-limits.ts'
 import { validateComposeServiceSource } from '../src/server/runtime/lab/lab-proxy-compose.ts'
@@ -252,4 +257,15 @@ test('preserved fields fail closed with field-path errors', () => {
     `${base}    bogus: true\n`,
     /unsupported compose service key "bogus" on service "app" \(services\.app\.bogus\)/,
   )
+})
+
+test('env keys that collide with Object.prototype round-trip and are synthesized like any other key', () => {
+  assert.deepEqual(Object.entries(parseComposeEnvFile('__proto__=a\nconstructor=b\n')), [['__proto__', 'a'], ['constructor', 'b']])
+  const composeYaml = 'services:\n  web:\n    image: ${constructor}-${__proto__}-${toString}\n'
+  const result = synthesizeComposeEnv({ composeYaml, envExample: '__proto__=example\n', seed: 's' })
+  assert.deepEqual(result.fromExample, ['__proto__'])
+  assert.deepEqual(result.synthesized, ['constructor', 'toString'])
+  const env = new Map(Object.entries(result.env))
+  assert.equal(env.get('__proto__'), 'example')
+  assert.match(env.get('constructor') ?? '', /^[0-9a-f]{64}$/)
 })

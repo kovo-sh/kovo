@@ -230,18 +230,18 @@ const STATUS_TO_CODE: Readonly<Record<CoverageClosureStatus, string>> = {
   not_applicable: 'a',
 }
 
-const CODE_TO_STATUS: Readonly<Record<string, CoverageClosureStatus>> = {
-  r: 'reported',
-  reported: 'reported',
-  f: 'needs_follow_up',
-  needs_follow_up: 'needs_follow_up',
-  n: 'no_issue_found',
-  no_issue_found: 'no_issue_found',
-  x: 'ruled_out',
-  ruled_out: 'ruled_out',
-  a: 'not_applicable',
-  not_applicable: 'not_applicable',
-}
+const CODE_TO_STATUS: ReadonlyMap<string, CoverageClosureStatus> = new Map([
+  ['r', 'reported'],
+  ['reported', 'reported'],
+  ['f', 'needs_follow_up'],
+  ['needs_follow_up', 'needs_follow_up'],
+  ['n', 'no_issue_found'],
+  ['no_issue_found', 'no_issue_found'],
+  ['x', 'ruled_out'],
+  ['ruled_out', 'ruled_out'],
+  ['a', 'not_applicable'],
+  ['not_applicable', 'not_applicable'],
+])
 
 function sanitizeTagValue(value: string): string {
   return value.replace(/[\]\r\n]+/g, '').trim()
@@ -271,7 +271,7 @@ export function extractCoverageEvidenceMetadata(row: {
 }): CoverageEvidenceMetadata {
   const routes: string[] = []
   const routeSeen = new Set<string>()
-  const routeStatuses: Record<string, CoverageClosureStatus> = {}
+  const routeStatuses = new Map<string, CoverageClosureStatus>()
   const addRoute = (raw: string): string[] => {
     const parsed: string[] = []
     for (const part of raw.split(',')) {
@@ -312,12 +312,12 @@ export function extractCoverageEvidenceMetadata(row: {
         const eqIdx = tok.lastIndexOf('=')
         if (eqIdx > 0) {
           const r = normalizeRouteForCoverage(tok.slice(0, eqIdx))
-          const st = CODE_TO_STATUS[tok.slice(eqIdx + 1).trim()]
-          if (r && st) routeStatuses[r] = st
+          const st = CODE_TO_STATUS.get(tok.slice(eqIdx + 1).trim())
+          if (r && st) routeStatuses.set(r, st)
         } else {
-          const st = CODE_TO_STATUS[tok]
+          const st = CODE_TO_STATUS.get(tok)
           const r = fieldRoutes[i]
-          if (r && st) routeStatuses[r] = st
+          if (r && st) routeStatuses.set(r, st)
         }
       }
     }
@@ -335,7 +335,7 @@ export function extractCoverageEvidenceMetadata(row: {
   return {
     route: routes[0] ?? null,
     routes,
-    routeStatuses,
+    routeStatuses: Object.fromEntries(routeStatuses),
     branchKey,
     exchangeIds,
   }
@@ -360,34 +360,34 @@ export function mergeRouteCoverageStatuses(input: {
   derivedStatus: CoverageClosureStatus
   preservedExistingGap: boolean
 } {
-  const routeStatuses: Record<string, CoverageClosureStatus> = {}
+  const routeStatuses = new Map<string, CoverageClosureStatus>()
   for (const [rawRoute, st] of Object.entries(input.existingRouteStatuses ?? {})) {
     const key = normalizeRouteForCoverage(rawRoute)
-    if (key) routeStatuses[key] = st
+    if (key) routeStatuses.set(key, st)
   }
   if (input.existingStatus) {
     for (const rawRoute of input.existingRoutes ?? []) {
       const key = normalizeRouteForCoverage(rawRoute)
-      if (key && !(key in routeStatuses)) {
-        routeStatuses[key] = input.existingStatus
+      if (key && !routeStatuses.has(key)) {
+        routeStatuses.set(key, input.existingStatus)
       }
     }
   }
 
   const incomingKey = input.incomingRoute ? normalizeRouteForCoverage(input.incomingRoute) : ''
   if (input.allowDemotionFromReported) {
-    for (const [k, st] of Object.entries(routeStatuses)) {
-      if (st === 'reported') delete routeStatuses[k]
+    for (const [k, st] of routeStatuses) {
+      if (st === 'reported') routeStatuses.delete(k)
     }
   }
   if (incomingKey) {
-    const prevForRoute = routeStatuses[incomingKey]
+    const prevForRoute = routeStatuses.get(incomingKey)
     if (prevForRoute !== 'reported' || input.allowDemotionFromReported) {
-      routeStatuses[incomingKey] = input.incomingStatus
+      routeStatuses.set(incomingKey, input.incomingStatus)
     }
   }
 
-  const trackedValues = Object.values(routeStatuses)
+  const trackedValues = [...routeStatuses.values()]
   const existingHadNoRoutes = (input.existingRoutes?.length ?? 0) === 0
     && Object.keys(input.existingRouteStatuses ?? {}).length === 0
 
@@ -413,7 +413,7 @@ export function mergeRouteCoverageStatuses(input: {
   }
 
   return {
-    routeStatuses,
+    routeStatuses: Object.fromEntries(routeStatuses),
     derivedStatus,
     preservedExistingGap: derivedStatus === 'needs_follow_up' && input.incomingStatus !== 'needs_follow_up',
   }
@@ -438,15 +438,15 @@ export function appendCoverageEvidenceMetadata(
   },
 ): string {
   const base = summary.replace(ALL_META_TRAILERS_RE, '').trim()
-  const normStatuses: Record<string, CoverageClosureStatus> = {}
+  const normStatuses = new Map<string, CoverageClosureStatus>()
   for (const [k, v] of Object.entries(meta.routeStatuses ?? {})) {
     const nk = normalizeRouteForCoverage(k)
-    if (nk) normStatuses[nk] = v
+    if (nk) normStatuses.set(nk, v)
   }
   const routes = [...new Set([
     ...(meta.routes ?? []),
     ...(meta.route ? [meta.route] : []),
-    ...Object.keys(normStatuses),
+    ...normStatuses.keys(),
   ].map(normalizeRouteForCoverage).filter(Boolean))]
   const branch = meta.branchKey ? sanitizeTagValue(meta.branchKey).slice(0, 120) : ''
   const exchanges = [...new Set((meta.exchangeIds ?? []).map(sanitizeTagValue).filter(Boolean))].slice(0, 8)
@@ -455,7 +455,7 @@ export function appendCoverageEvidenceMetadata(
   if (routes.length > 0) {
     parts.push(`[route=${routes.join(',')}]`)
     const pairs = routes.flatMap(r => {
-      const status = normStatuses[r]
+      const status = normStatuses.get(r)
       return status ? [`${r}=${STATUS_TO_CODE[status]}`] : []
     })
     if (pairs.length > 0) parts.push(`[route_status=${pairs.join(',')}]`)

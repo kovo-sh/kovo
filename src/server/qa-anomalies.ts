@@ -156,17 +156,15 @@ function sanitizeDetailValue(value: unknown, depth: number, seen: WeakSet<object
       return out
     }
 
-    const out: Record<string, unknown> = {}
-    let kept = 0
+    const out = new Map<string, unknown>()
     for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-      if (kept >= MAX_DETAIL_KEYS) break
+      if (out.size >= MAX_DETAIL_KEYS) break
       if (isDisallowedKey(k)) continue
       const sanitizedVal = sanitizeDetailValue(v, depth + 1, seen)
       if (sanitizedVal === undefined) continue
-      out[k] = sanitizedVal
-      kept += 1
+      out.set(k, sanitizedVal)
     }
-    return out
+    return Object.fromEntries(out)
   } finally {
     seen.delete(obj)
   }

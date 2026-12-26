@@ -103,17 +103,17 @@ function bindCloneCustody(
   const effectiveRunId = runId ?? clone.runId
   const custody = effectiveRunId ? getPrincipalCustodyStore(effectiveRunId) : undefined
   if (!custody) return clone
-  const headersByOrigin: Record<string, Record<string, string>> = {}
+  const headersByOrigin = new Map<string, Record<string, string>>()
   for (const origin of clonedPersona.originAllowlist) {
     const h = clone.headersFor(origin)
-    if (h && Object.keys(h).length) headersByOrigin[origin] = h
+    if (h && Object.keys(h).length) headersByOrigin.set(origin, h)
   }
   custody.registerClonedPersona({
     assignmentId,
     persona: clonedPersona,
     cloneId: clone.id,
     generation: clone.servedGeneration ?? clone.generation,
-    headersByOrigin,
+    headersByOrigin: Object.fromEntries(headersByOrigin),
   })
   return {
     get id() { return clone.id },
@@ -253,11 +253,11 @@ export function cloneWorkerPersona(
         const originCookies = clone.cookiesFor(origin)
         const storage = clone.storageFor(origin)
         if (!headers && !originCookies.length && !storage) continue
-        const nonCookieHeaders: Record<string, string> = {}
+        const nonCookieHeaders = new Map<string, string>()
         if (headers) {
           for (const [k, v] of Object.entries(headers)) {
             if (k.toLowerCase() === 'cookie') continue
-            nonCookieHeaders[k] = v
+            nonCookieHeaders.set(k, v)
             hasNonCookieHeaders = true
           }
         }
@@ -266,7 +266,7 @@ export function cloneWorkerPersona(
         attachments.push({
           origin,
           ...(cookieNames.length ? { cookies: cookieNames } : {}),
-          ...(Object.keys(nonCookieHeaders).length ? { headers: nonCookieHeaders } : {}),
+          ...(nonCookieHeaders.size ? { headers: Object.fromEntries(nonCookieHeaders) } : {}),
           ...(storage ? {} : { storage: false as const }),
         })
       }
