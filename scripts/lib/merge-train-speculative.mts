@@ -51,8 +51,8 @@
  * `CRITICAL_LANE regate reason=<why> on=<C_N> main=<sha>` (one solo gate on the actual main).
  *
  * Expected-value speculation (c89 M3, `SpeculationDecision`): no hold, no static lane freeze. Claimable tickets gate
- * speculatively as soon as they appear, strictly while P(pass) * gain > P(fail) * rework. The speculative candidate is
- * reused only when the head batch passes its gate first try: P(pass) is the measured share of recent batches that did
+ * speculatively as soon as two of them wait (or a critical one), strictly while P(pass) * gain > P(fail) * rework. The
+ * speculative candidate is reused only when the head batch passes its gate first try: P(pass) is the measured share of recent batches that did
  * (merge-train-batch-size.mts `batchPassRate` over the queue's rolling window; no batch in the window: speculate).
  * A pass lands the next batch one gate sooner (gain = 1 gate run); a red head discards the speculative gate beside its
  * own bisect / solo fan-out (rework = 1 gate run):
@@ -63,6 +63,11 @@
  * unverified head discards its candidate as any red head does. So is a head
  * re-armed after two gate failures in a row (it gates solo too): most re-armed heads pass their next gate, while holding
  * the queue behind them cost each waiting ticket a whole gate.
+ *
+ * One waiting branch: a lone non-critical ticket does not gate beside the head's running gate (`SPECULATIVE_DEFER
+ * reason=one_branch_waiting`): two gates on the same nodes each ran about 95 s slower, a lone branch rarely repays that,
+ * and a red head throws its gate away. Once the head's gate settled green it gates, with whatever is waiting by then; a
+ * second waiting ticket or a critical one ends the wait at once (2026-12-26).
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a
@@ -434,17 +439,17 @@ type SpecOutcome =
 
 /**
  * Where a dependent gate (speculative batch, stacked critical ticket) builds: on the head's candidate `tip` while
- * its gate is pending or green; once that gate settled anything but a PASS (`red`), never on `tip` again: on `green`,
- * the base the head gated on (the last green tip). Set from the head gate's own settled verdict.
+ * its gate is `running` or `passed`; once that gate settled anything but a PASS (`red`), never on `tip` again: on
+ * `green`, the base the head gated on (the last green tip). `gate` is set from the head gate's own settled verdict.
  */
 interface StackBase {
   readonly tip: string
   readonly green: string
-  red: boolean
+  gate: 'running' | 'passed' | 'red'
 }
 /** The commit a dependent gate starts on now (logs `STACK_REBASE` when the candidate is known red). */
 const stackOn = (b: StackBase, gate: string, log: (line: string) => void): string => {
-  if (!b.red) return b.tip
+  if (b.gate !== 'red') return b.tip
   log(`STACK_REBASE reason=candidate_red ${gate} red=${b.tip} on=${b.green}`)
   return b.green
 }
@@ -521,7 +526,7 @@ export async function runSpeculativeBatches(
     const halted = () =>
       done
         ? 'head_settled'
-        : on.red
+        : on.gate === 'red'
           ? 'head_gate_red'
           : existsSync(io.redLockPath)
             ? 'main_red_lock'
@@ -533,12 +538,14 @@ export async function runSpeculativeBatches(
       await Promise.race([sleep(pollMs), ended])
       if (halted()) return null
       if (fastLaneWaits(`SPECULATIVE_YIELD_FAST_LANE gate=${k} on=${onSha}`)) return null
-      if (claimable().length === 0) continue
+      const waiting = claimable().length
+      if (waiting === 0) continue
       // The critical lane claims (and preempts with) only an emergency; any other critical ticket chains here: it
       // rides THIS speculation's wave, or (once a speculative gate is in flight) the next one, on that landing.
       if (laneOwnsCritical && io.queue.criticalClaimable(queueOpts.file, 'emergency')) continue
       const criticalReady = io.queue.criticalClaimable(queueOpts.file, 'any')
-      const blocker = placementBlocker()
+      const lone = waiting === 1 && !criticalReady && on.gate === 'running'
+      const blocker = placementBlocker() ?? (lone ? 'one_branch_waiting' : null)
       if (blocker) {
         if (blocker !== deferred) log(`SPECULATIVE_DEFER reason=${blocker} gate=${k} on=${onSha}`)
         deferred = blocker
@@ -841,7 +848,7 @@ export async function runSpeculativeBatches(
       let claims: readonly QueueClaim[] = []
       try {
         // Only a red head gate ends the speculation by itself: behind any other one `next` settles after this pass.
-        if (headOn?.red) {
+        if (headOn?.gate === 'red') {
           const stacked = await consume(next)
           const dead = stacked !== null && stacked.onSha === headOn.tip
           next = Promise.resolve({ ok: true, spec: dead ? null : stacked })
@@ -878,13 +885,13 @@ export async function runSpeculativeBatches(
           const on: StackBase = {
             tip: hit ? hit.spec.tip : req.tipSha,
             green: req.baseSha,
-            red: false,
+            gate: 'running',
           }
           // A failed / unavailable / thrown head gate: dependents rebase on the last green tip from here on.
-          const settle = (red: boolean) => void (on.red = red)
+          const settle = (gate: StackBase['gate']) => void (on.gate = gate)
           void run.then(
-            r => settle(!r.ok),
-            () => settle(true),
+            r => settle(r.ok ? 'passed' : 'red'),
+            () => settle('red'),
           )
           headGateBase = req.baseSha
           headOn = on

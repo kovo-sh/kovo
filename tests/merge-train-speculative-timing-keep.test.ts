@@ -174,7 +174,11 @@ async function pipeline(t: TestContext, sc: Scenario) {
     queue: {
       dequeueReadyBatch: o =>
         q.dequeueReadyBatch({ ...o, file, env, soloSlots: 4, max: 1 }) as QueueClaim[],
-      claimableTickets: () => q.claimableTickets(file),
+      // A second ticket waits that no claim takes yet: a lone one never gates beside a running head.
+      claimableTickets: () => {
+        const waiting = q.claimableTickets(file) as { sha: string }[]
+        return waiting.length ? [...waiting, { sha: sha(9) }] : waiting
+      },
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
       batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
