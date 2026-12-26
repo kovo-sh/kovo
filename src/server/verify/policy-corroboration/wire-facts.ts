@@ -32,7 +32,6 @@ import type { HostCanaryPurpose } from '../../kernel/support/formatted-canary-cu
 import { HOST_CSRF_PLACEHOLDER_OPEN } from '../../kernel/support/host-csrf-placeholder.ts'
 import { stableCanonicalJson } from '../../kernel/support/json-leaves.ts'
 import {
-  jsonPathLeaves,
   responseLeaves,
   selfIdNorm,
   type ResponseLeaves,
@@ -47,7 +46,7 @@ import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { DecodedRequest, ProtocolRequestInput } from '../../protocol/operation-types.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
 import { readRequestArgs } from '../../protocol/request-args-reading.ts'
-import { exactObjectArgs } from './exact-object-args.ts'
+import { argumentReadingsOf, exactObjectArgs, exactReplyLeaves } from './exact-object-args.ts'
 import {
   foldOutcome,
   foldStatus,
@@ -434,25 +433,32 @@ function servedAnotherObject(snapshot: KernelInputSnapshotV1, f: KisFact, probe:
   const [mine, theirs] = [argumentSlotsOf(snapshot, f), argumentSlotsOf(snapshot, probe)]
   if (mine === null || theirs === null || mine.size !== theirs.size) return false
   if ([...theirs.keys()].some(slot => !mine.has(slot))) return false
-  const [answer, record] = [responseLeavesOf(f), responseLeavesOf(probe)]
-  if (answer.kind !== 'json' || record.kind !== 'json') return false
-  if (mintedValuesOf(snapshot).some(mint => leafCarries(answer.leaves, mint))) return false
-  const args = [...theirs.values()]
+  const [answer, record] = [jsonReplyLeavesOf(f), jsonReplyLeavesOf(probe)]
+  if (answer === null || record === null) return false
+  if (mintedValuesOf(snapshot).some(mint => leafCarries(answer, mint))) return false
+  const args = [...theirs.values()].flat()
   return readsAnotherRecord(
-    recordNamingOf(snapshot, args, record.leaves),
+    recordNamingOf(snapshot, args, record),
     args,
-    new Set(mine.values()),
-    new Set(answer.leaves.values()),
+    new Set([...mine.values()].flat()),
+    new Set(answer.values()),
   )
+}
+
+/** The leaves of a JSON reply, ids spelled as {@link argumentSlotsOf} spells them; `null`: no JSON, or not exact. */
+function jsonReplyLeavesOf(f: KisFact): ReadonlyMap<string, string> | null {
+  const folded = responseLeavesOf(f)
+  if (folded.kind !== 'json') return null
+  return exactReplyLeaves(f.responseJson, f.responseBody)
 }
 
 /** The decoded protocol arguments of `f` by slot path, case-folded; `null`: a path-named or unreadable object. */
 function argumentSlotsOf(
   snapshot: KernelInputSnapshotV1,
   f: KisFact,
-): ReadonlyMap<string, string> | null {
+): ReadonlyMap<string, readonly string[]> | null {
   const object = probedObjectOf(snapshot, f)
-  return object.kind === 'args' ? jsonPathLeaves(JSON.parse(object.key)) : null
+  return object.kind === 'args' ? argumentReadingsOf(JSON.parse(object.key)) : null
 }
 
 /**

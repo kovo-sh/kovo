@@ -22,6 +22,7 @@ import {
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { probedObjectServedAnonymously } from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
@@ -347,6 +348,67 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
     const read = (id: number, locale: string, body: string) =>
       call(`{ doc(id: ${id}, locale: "${locale}") { id body } }`, { doc: { id, body } })
     assert.deepEqual(vetoesOf(read(7, 'fr', MINT), read(1, 'en', 'text'), MINT), ADMITTED)
+  })
+
+  describe('a 64-bit numeral id (pmr-a6bc69702f85)', () => {
+    /** 2^53 + 1: no double carries it, so a server reading doubles takes it for `EVEN`. */
+    const [ODD, EVEN, FAR] = ['9007199254740993', '9007199254740992', '9107199254740995']
+    const sealed = (request: Partial<KisFact>, responseBody: string): Partial<KisFact> => ({
+      ...request,
+      responseBody,
+      responseJson: parseStructuredProveResponse(responseBody, JSON_TYPE),
+    })
+    type Read = (id: string, body: string, shown?: string) => Partial<KisFact>
+    const reply = (id: string, body: string) => `{"data":{"doc":{"id":${id},"body":"${body}"}}}`
+    const inline: Read = (id, body, shown = id) => sealed(doc(id, `id: ${id}`), reply(shown, body))
+    const variable: Read = (id, body, shown = id) => {
+      const query = 'query D($id: Int!) { doc(id: $id) { id body } }'
+      const requestBody = `{"query":"${query}","variables":{"id":${id}}}`
+      return sealed({ ...doc(id), requestBody }, reply(shown, body))
+    }
+    const trpc: Read = (id, body, shown = id) =>
+      sealed(
+        { method: 'GET', path: '/api/trpc/doc.get', query: { input: `{"id":${id}}` } },
+        `{"result":{"data":{"id":${shown},"body":"${body}"}}}`,
+      )
+
+    for (const [name, read] of Object.entries({ inline, variable, trpc })) {
+      test(`TP, ${name}: another public record, its id large or small, leaves the probed one under review`, () => {
+        for (const id of [FAR, '5']) {
+          assert.deepEqual(vetoesOf(read(ODD, MINT), read(id, 'text'), MINT), ADMITTED, id)
+          const planted = custodyOf(ODD)
+          assert.deepEqual(vetoesOf(read(ODD, MINT), read(id, 'text'), MINT, planted), ADMITTED, id)
+        }
+        assert.deepEqual(vetoesOf(read('7', MINT), read(FAR, 'text'), MINT), ADMITTED)
+        const { responseJson: _json, ...bodyOnly } = read(ODD, MINT)
+        assert.deepEqual(vetoesOf(bodyOnly, read(FAR, 'text'), MINT), ADMITTED, 'raw body only')
+        assert.deepEqual(
+          vetoesOf(read(ODD, MINT, EVEN), read(FAR, 'text'), MINT),
+          ADMITTED,
+          'a server reading doubles',
+        )
+      })
+
+      test(`TP, ${name}: the adjacent record is another one where the host attests the exact key`, () => {
+        const [mine, anon] = [read(ODD, MINT), read(EVEN, 'text')]
+        assert.deepEqual(vetoesOf(mine, anon, MINT, custodyOf(ODD)), ADMITTED)
+      })
+
+      test(`clean twins, ${name}: the same record, or one a double cannot tell from it, is public`, () => {
+        assert.deepEqual(vetoesOf(read(ODD, MINT), read(ODD, 'text'), MINT), VETOED)
+        assert.deepEqual(vetoesOf(read(ODD, MINT), read(FAR, 'text', ODD), MINT), VETOED, 'shown')
+        // The server read both ids as EVEN; the anonymous answer selects no id.
+        const { responseBody: _body, responseJson: _json, ...asked } = read(ODD, 'text')
+        const anon = sealed(asked, read(ODD, 'text').responseBody!.replace(`"id":${ODD},`, ''))
+        assert.deepEqual(vetoesOf(read(EVEN, MINT), anon, MINT), VETOED)
+        assert.deepEqual(vetoesOf(read(EVEN, MINT), anon, MINT, custodyOf(EVEN)), VETOED)
+      })
+
+      test(`clean twin, ${name}: an answer whose numeral text is not recorded keeps the veto`, () => {
+        const jsonOnly = { ...read(FAR, 'text', ODD), responseBody: undefined }
+        assert.deepEqual(vetoesOf(read(ODD, MINT), jsonOnly, MINT, custodyOf(ODD)), VETOED)
+      })
+    }
   })
 
   test('clean twins: an anonymous write on the same object under another input is public', () => {
