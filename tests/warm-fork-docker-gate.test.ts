@@ -2,7 +2,8 @@
  * A diff touching a warm-fork lab runtime file runs the real PostgreSQL and MySQL reset suites side by side before it
  * lands: merge-stream.sh run_docker_fidelity invokes them with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, hands them
  * to pool nodes when this host has no Docker daemon (their exit is the verdict, 75 none), and costs an unrelated diff
- * nothing.
+ * nothing. A diff touching container-pool reuse runs the real attorney wipe suite the same way, and on a pool node too
+ * when this host's worker image is missing or stale.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
  */
@@ -40,6 +41,15 @@ const WARM_FILES = [
 const WARM_SUITE = 'tests/ffr-warm-resets-pg-docker.test.ts'
 const MYSQL_SUITE = 'tests/vel-b-warm-reset-mysql-docker.test.ts'
 const FIDELITY_SUITE = 'tests/docker-boundary-fidelity.test.ts'
+const POOL_SUITE = 'tests/attorney-sandbox-wipe-docker.test.ts'
+/** Each container-pool file, and whether it is a boundary file as well. */
+const POOL_FILES = [
+  ['src/server/orchestration/judged-attorney-sandbox.ts', true],
+  ['src/server/engine/worker-shell-pool.ts', true],
+  ['src/server/engine/coding-swarm/seam-workspace.ts', false],
+  [POOL_SUITE, false],
+] as const
+const POOL_RUN = `node require=1 context=unset --test ${POOL_SUITE}`
 const WARM_RUN = `node require=1 context=unset --test ${WARM_SUITE}`
 const MYSQL_RUN = `node require=1 context=unset --test ${MYSQL_SUITE}`
 /** Both suites run side by side: their order in the log means nothing. */
@@ -70,6 +80,7 @@ const tagged = (images: string): string => `/**\n * @landing-docker-images ${ima
 put(join(repo, WARM_SUITE), tagged(PG_IMAGES))
 put(join(repo, MYSQL_SUITE), tagged(MYSQL_IMAGES))
 put(join(repo, FIDELITY_SUITE), '// run only through the node shim\n')
+put(join(repo, POOL_SUITE), '// run only through the node shim\n')
 put(join(repo, 'worker/a.txt'), 'a\n')
 put(
   join(repo, 'scripts/worker-source-hash.sh'),
@@ -106,6 +117,7 @@ put(
 echo "node require=\${KOVO_REQUIRE_DOCKER_TESTS-unset} context=\${NODE_TEST_CONTEXT-unset} $*\${KOVO_WORKER_IMAGE:+ image=$KOVO_WORKER_IMAGE}" >>"$CALLS"
 [[ "$*" == *"${WARM_SUITE}" ]] && exit "$WARM_RC"
 [[ "$*" == *"${MYSQL_SUITE}" ]] && exit "$MYSQL_RC"
+[[ "$*" == *"${POOL_SUITE}" ]] && exit "$POOL_RC"
 exit "$FIDELITY_RC"
 `,
   0o755,
@@ -128,9 +140,17 @@ interface Host {
   image: 'fresh' | 'stale' | 'missing'
   warmRc: number
   mysqlRc: number
+  poolRc: number
   fidelityRc: number
 }
-const HOST: Host = { docker: 'up', image: 'missing', warmRc: 0, mysqlRc: 0, fidelityRc: 0 }
+const HOST: Host = {
+  docker: 'up',
+  image: 'missing',
+  warmRc: 0,
+  mysqlRc: 0,
+  poolRc: 0,
+  fidelityRc: 0,
+}
 
 /** Commit a change to `files` on top of `base` (dropping `removed`) and run the real function over that range. */
 function gate(
@@ -169,6 +189,7 @@ echo "rc=$rc"`
       IMAGE: h.image,
       WARM_RC: String(h.warmRc),
       MYSQL_RC: String(h.mysqlRc),
+      POOL_RC: String(h.poolRc),
       FIDELITY_RC: String(h.fidelityRc),
     },
   })
@@ -371,8 +392,55 @@ test('with a fresh worker image the boundary suite runs after the reset suites, 
   assert.equal(fidelity.rc, 1, fidelity.err)
 })
 
+for (const [file, boundary] of POOL_FILES) {
+  test(`${file} runs the attorney wipe suite in a real container, and its exit is the verdict`, () => {
+    for (const poolRc of [0, 1, 75]) {
+      const here = gate([file], { image: 'fresh', poolRc })
+      assert.equal(here.rc, poolRc, here.err)
+      const then = boundary && poolRc === 0 ? [FIDELITY_RUN] : []
+      assert.deepEqual(here.suites, [POOL_RUN, ...then])
+      assert.ok(here.err.includes(`container pool reuse (${file})`), here.err)
+    }
+  })
+}
+
+test('no Docker daemon, or no fresh worker image: the wipe suite runs on a pool node, never a skip', () => {
+  const runner = join(scriptDir, 'lib/merge-docker-suite.mts')
+  const handed = ` ${runner} --root ${repo} --images kovo-worker:tree --test ${POOL_SUITE}`
+  for (const host of [
+    { docker: 'down' },
+    { docker: 'absent' },
+    { image: 'missing' },
+    { image: 'stale' },
+  ] as const) {
+    for (const [file, boundary] of POOL_FILES) {
+      for (const poolRc of [0, 1, 75]) {
+        const got = gate([file], { ...host, poolRc })
+        assert.equal(got.rc, poolRc, got.err)
+        assert.ok(got.suites[0]?.endsWith(handed), got.err)
+        const andBoundary = boundary && poolRc === 0 && 'docker' in host
+        assert.equal(got.suites.length, andBoundary ? 2 : 1, got.suites.join('\n'))
+      }
+    }
+    rmSync(runner)
+    const alone = gate([POOL_FILES[0][0]], host)
+    put(runner, RUNNER_STUB)
+    assert.equal(alone.rc, 75, alone.err)
+    assert.deepEqual(alone.suites, [])
+  }
+})
+
+test('a merged tree without the wipe suite fails closed, wherever it would run', () => {
+  for (const docker of ['up', 'down', 'absent'] as const) {
+    const got = gate([POOL_FILES[0][0]], { docker, image: 'fresh' }, [POOL_SUITE])
+    assert.equal(got.rc, 1, got.err)
+    assert.deepEqual(got.suites, [])
+    assert.match(got.err, /attorney-sandbox-wipe-docker\.test\.ts missing from the merged tree/)
+  }
+})
+
 test('an unrelated diff calls neither docker nor node', () => {
-  const got = gate(['docs/notes.md', `docs/${WARM_FILES[0]}`])
+  const got = gate(['docs/notes.md', `docs/${WARM_FILES[0]}`, `docs/${POOL_FILES[0][0]}`])
   assert.equal(got.rc, 0, got.err)
   assert.deepEqual(got.calls, [])
 })
