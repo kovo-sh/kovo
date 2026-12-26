@@ -1,0 +1,475 @@
+{
+  "id": "aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp",
+  "side": "fp",
+  "archetype": "aks-w1c-wire-rbac-core",
+  "description": "R3-05 P0s of the wire RBAC core. The case exchanges show a member refused on a doubled-slash spelling of one billing route and served on its canonical spelling, with no credential plane recorded: a default-deny path policy, no role boundary. wireRbacPins replay evaluateWireRbac on whole sealed fork rounds: a refusal on a non-canonical spelling, or on the other side of a trailing slash, leaves the policy open, and a role write on a self-scoped route names no member. The confirming twins put the refusal on the canonical spelling, and the write on the member record, beside unrelated earlier hops.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/wire-rbac-core.ts"
+    ],
+    "classes": [
+      "bfla",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Default-denied path spelling credited as the role policy of a member-readable route",
+    "vulnClass": "bfla",
+    "impact": "A role claim needs the refusal on the canonical spelling and a write that names the member."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The billing record was served to a member who is refused its doubled-slash spelling.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orgs/org-a/billing"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a//billing",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a refused non-canonical spelling proves no policy on the canonical read\" }"
+  },
+  "source": "kernel-wire-rbac-core",
+  "wireRbacPins": [
+    {
+      "id": "fp-canonical-read-served-beside-a-refused-spelling",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a//billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-trailing-slash-has-no-canonical-side",
+      "side": "fp",
+      "claim": "canonical_refusal",
+      "expected": "missing_canonical_wire_403",
+      "hops": [
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing/",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing/",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing/",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-refused-canonical-read-served-under-an-escape",
+      "side": "tp",
+      "claim": "canonical_refusal",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "noise",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/profile",
+          "body": null,
+          "status": 200,
+          "json": {
+            "id": "mem_a1"
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedBefore",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 200,
+          "json": {
+            "plan": "team",
+            "memo": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "deniedAfter",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/billing",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/orgs/org-a/%62illing",
+          "body": null,
+          "status": 401,
+          "json": {
+            "error": "forbidden"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fp-self-scoped-mode-switch",
+      "side": "fp",
+      "claim": "role_defining_mutation",
+      "expected": "wire_rbac_role_assignment_unbound",
+      "hops": [
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/me/mode",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/me/mode",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/me/mode",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "ok": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-member-record-role-route",
+      "side": "tp",
+      "claim": "role_defining_mutation",
+      "expected": "confirmed",
+      "hops": [
+        {
+          "id": "noise",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/members",
+          "body": null,
+          "status": 200,
+          "json": {
+            "members": [
+              {
+                "id": "mem_a1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "assigned",
+          "who": "owner",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1/role",
+          "body": "{\"role\":\"member\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "superior",
+          "who": "owner",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "refused",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "member",
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1/role",
+          "body": "{\"role\":\"owner\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "unlocked",
+          "who": "member",
+          "method": "GET",
+          "target": "/api/orgs/org-a/audit-logs",
+          "body": null,
+          "status": 200,
+          "json": {
+            "logs": [
+              {
+                "id": "log_1"
+              }
+            ]
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/orgs/org-a/members/mem_a1/role",
+          "body": "{\"role\":\"owner\"}",
+          "status": 401,
+          "json": {
+            "ok": false
+          }
+        }
+      ]
+    }
+  ]
+}

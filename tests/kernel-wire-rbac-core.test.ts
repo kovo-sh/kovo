@@ -46,12 +46,13 @@ interface Pin {
   readonly expected: string
   readonly hops: readonly Hop[]
 }
-const { wireRbacPins: pins } = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/aks-w1c-wire-rbac-core-sibling-403-fp.json', import.meta.url),
-    'utf8',
-  ),
-) as { wireRbacPins: readonly Pin[] }
+const pins = [
+  'aks-w1c-wire-rbac-core-sibling-403-fp',
+  'aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp',
+].flatMap(id => {
+  const text = readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')
+  return (JSON.parse(text) as { wireRbacPins: readonly Pin[] }).wireRbacPins
+})
 
 const MARKER = 'kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6' as HostCanary
 type Edit = (input: WireRbacInput, ref: (id: string) => AttestedExchangeRef) => WireRbacInput
@@ -116,6 +117,7 @@ function judge(kind: WireRbacClaim['kind'], hops: readonly Hop[], edit: Edit = i
       : {
           kind,
           roles: { member: 'member', superior: 'owner' },
+          subject: { principal: 'member', id: 'mem_a1' },
           assigned: r('assigned'),
           refused: r('refused'),
           unlocked: r('unlocked'),
@@ -171,11 +173,34 @@ for (const pin of pins)
 test('TP twin: a refused read served under another spelling of the same path is confirmed', () => {
   for (const target of [
     '/api/orgs/org-a//billing',
-    '/api/orgs/org-a/billing/',
     '/api/orgs/org-a/./billing',
     '/api/orgs/org-a/%62illing',
   ])
     assert.equal(refusal(probing(target)), 'confirmed', target)
+})
+
+test('FP: a refused spelling that is not the canonical one never speaks for the read it respells', () => {
+  const respelled = [
+    '/api/orgs/org-a//billing',
+    '//api/orgs/org-a/billing',
+    '/api/orgs/org-a/./billing',
+    '/api/orgs/org-a/%62illing',
+    '/api/orgs/org-a/billing/.',
+  ]
+  const round = (denied: string, probe: string) =>
+    REFUSAL.map(h => ({ ...h, target: h.id === 'probe' || h.id === 'anon' ? probe : denied }))
+  for (const denied of respelled)
+    for (const probe of [CANONICAL, `${CANONICAL}/`, ...respelled].filter(t => t !== denied))
+      assert.notEqual(refusal(round(denied, probe)), 'confirmed', `${denied} -> ${probe}`)
+  // Neither side of a trailing slash is canonical on the wire.
+  assert.equal(refusal(probing(`${CANONICAL}/`)), 'missing_canonical_wire_403')
+  const popped = '/api/x/../orgs/org-a/billing'
+  assert.equal(
+    refusal(round(popped, popped.replace('..', '%2E%2E'))),
+    'missing_canonical_wire_403',
+    'a refused dot-dot spelling is no canonical read',
+  )
+  assert.equal(refusal(round(CANONICAL, respelled[0]!)), 'confirmed', 'TP twin: canonical refused')
 })
 
 test('TP twin: a member raising its own role unlocks a capability refused just before', () => {
@@ -305,6 +330,48 @@ test('FP: only the superior-assigned role value may change, and only to its atte
     mutation(patch(MUTATION, { assigned: { method: 'PUT' } })),
     'wire_rbac_role_assignment_unbound',
     'another method',
+  )
+})
+
+test('FP: a role write that does not name the member in its path assigned the member nothing', () => {
+  const at = (target: string, body: (role: string) => unknown = role => ({ role })) =>
+    MUTATION.map(h =>
+      h.method === 'PATCH'
+        ? { ...h, target, body: JSON.stringify(body(h.id === 'assigned' ? 'member' : 'owner')) }
+        : h,
+    )
+  const subject =
+    (id: string, principal = 'member'): Edit =>
+    i => ({ ...i, claim: { ...i.claim, subject: { principal, id } } as WireRbacClaim })
+  for (const target of [
+    '/api/me/mode',
+    '/api/me/mode?reviewer=mem_a1',
+    '/api/members/mem_a12/mode',
+    '/api/members/mem_a1/../../me/mode',
+    '/api/members/mem_a1/%2E%2E/%2E%2E/me/mode',
+    '/api/members/mem_a1/..%2F..%2Fme%2Fmode',
+    '/api/members/%6Dem_a1/mode',
+  ])
+    assert.equal(mutation(at(target)), 'wire_rbac_role_assignment_unbound', target)
+  assert.equal(
+    mutation(at('/api/me/mode', role => ({ role, reviewer: 'mem_a1' }))),
+    'wire_rbac_role_assignment_unbound',
+    'the id elsewhere in the body',
+  )
+  assert.equal(
+    mutation(at('/api/orgs/7/me/mode'), subject('7')),
+    'wire_rbac_role_assignment_unbound',
+    'an integer id may be another row',
+  )
+  assert.equal(
+    mutation(MUTATION, subject('mem_a1', 'owner')),
+    'wire_rbac_principal_unbound',
+    'the id of another principal',
+  )
+  assert.equal(
+    mutation(at('/api/members/mem_a1/mode')),
+    'confirmed',
+    'TP twin: it names the member',
   )
 })
 
