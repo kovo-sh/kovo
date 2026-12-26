@@ -336,12 +336,18 @@ test('the oracle-agnostic guard catches an injected per-oracle branch and accept
   const branches: readonly (readonly [string, readonly string[]])[] = [
     [`switch (scope) { case 'access_control': break; case 'not_access_control': break }`, []],
     [`if (scope === 'access_control') review()`, []],
-    [`// cross_tenant_read is only named in this comment\nreview('another cross-tenant record')`, []],
+    [
+      `// cross_tenant_read is only named in this comment\nreview('another cross-tenant record')`,
+      [],
+    ],
     [`switch (oracle) { case 'cross_tenant_read': break }`, ['cross_tenant_read']],
     [`if (method === 'DELETE' && oracle === 'bfla') review()`, ['DELETE', 'bfla']],
     [`if (vulnClass === 'path-traversal') review()`, ['path-traversal']],
     [`const extra = { ssrf: 1, massAssignment: 2 }`, ['ssrf', 'massAssignment']],
-    ['const rule = `${head} For cross_tenant_write, also check the owner.`', ['cross_tenant_write']],
+    [
+      'const rule = `${head} For cross_tenant_write, also check the owner.`',
+      ['cross_tenant_write'],
+    ],
     [`if (/^intra_tenant_rbac/.test(oracle)) review()`, ['intra_tenant_rbac']],
   ]
   for (const { name, source } of TIER3_SOURCES)
