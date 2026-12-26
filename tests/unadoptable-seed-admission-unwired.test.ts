@@ -82,6 +82,9 @@ test('a fully sealed cross-principal 2xx + anon 401 capsule on a producer-less s
     }
     const { leads, drops } = selectWireLeads({ rows: [row], confirmed: [] })
     assert.equal(leads.length, 0, reasonCode)
-    assert.equal(drops.get('reject_code_unregistered'), 1, reasonCode)
+    // The one code a registry still names (as `inconclusive`) drops by its class; the others are unregistered.
+    const registered = reasonCode === 'unattested_seed_lacks_non_entitlement'
+    const drop = registered ? 'reject_class_not_admissible' : 'reject_code_unregistered'
+    assert.deepEqual(Object.fromEntries(drops), { [drop]: 1 }, reasonCode)
   }
 })

@@ -5,10 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  selectWireLeads,
-  type SealedKisRow,
-} from '../src/server/verify/leads/lead-admission.ts'
+import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
 import {
   classifyKernelRejectCode,
   readRejectCode,
@@ -28,7 +25,13 @@ function row(id: string, reasonCode: string, path: string): SealedKisRow {
     ...{ failedStage: null, personas: [], canaries: [], policyPremise: null },
     facts: [fact(`${id}-prb`, 1, 'member_a', 200), fact(`${id}-anon`, 2, null, 401)],
     claims: { probe: `${id}-prb`, anonControls: [`${id}-anon`], controls: [], transcript: null },
-    verdict: { confirmed: false, reasonCode, rejectedBy: reasonCode, reason: '', missingFact: null },
+    verdict: {
+      confirmed: false,
+      reasonCode,
+      rejectedBy: reasonCode,
+      reason: '',
+      missingFact: null,
+    },
   } as unknown as KernelInputSnapshotV1
   return { id, snapshot }
 }

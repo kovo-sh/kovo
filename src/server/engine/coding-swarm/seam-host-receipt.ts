@@ -461,9 +461,7 @@ function plantingWriteAnchorOf(
 }
 
 /** The test for the host-minted value a stamped arm mutated its request with; `null`: a baseline or an unstamped hop. */
-function mintedValueTestOf(
-  fact: Readonly<HostExchangeFact>,
-): ((value: string) => boolean) | null {
+function mintedValueTestOf(fact: Readonly<HostExchangeFact>): ((value: string) => boolean) | null {
   const { hostBooleanPair: pair, hostExpressionChallenge: expression } = fact
   if (pair && pair.arm !== 'baseline') return value => value === pair.mintedValue
   if (expression) return value => value.includes(expression.expressionSyntax)
