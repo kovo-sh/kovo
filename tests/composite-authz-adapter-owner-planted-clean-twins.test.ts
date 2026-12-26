@@ -219,67 +219,70 @@ describe('composite AuthZ adapter: which minted value names the object', () => {
 
 // One pin per prover: on a credential route the core judges alone, on any other the victim-setup oracle stands behind it.
 for (const id of [READ_ONCE, VIEW_LIMITED])
-describe(`composite receipt: a DELETE of an object its owner may have used up by reading it (${id})`, () => {
-  const pin = caseOf(id)
-  const first = pin.exchanges.find(e => e.id === 'hop2_rb_pre')!
-  /** The pinned chain, its owner reading the object once more after the first read. */
-  const reread = (over: Partial<Ex> = {}): CorpusCase => ({
-    ...pin,
-    exchanges: pin.exchanges.flatMap(e =>
-      e === first ? [e, { ...first, id: 'hop2_rb_pre2', ...over }] : [e],
-    ),
-  })
-
-  it('TP twin: confirms once a second owner read still serves the object, beside volatile noise', () => {
-    assert.equal(replayCase(pin).confirmed, false)
-    assert.equal(replayCase(reread()).confirmed, true)
-    const seen = (at: string): string =>
-      JSON.stringify({ ...JSON.parse(String(first.body)), updated_at: at })
-    const noisy = patched(reread({ body: seen('2026-01-01T00:05:00Z') }), first.id, {
-      body: seen('2026-01-01T00:00:00Z'),
+  describe(`composite receipt: a DELETE of an object its owner may have used up by reading it (${id})`, () => {
+    const pin = caseOf(id)
+    const first = pin.exchanges.find(e => e.id === 'hop2_rb_pre')!
+    /** The pinned chain, its owner reading the object once more after the first read. */
+    const reread = (over: Partial<Ex> = {}): CorpusCase => ({
+      ...pin,
+      exchanges: pin.exchanges.flatMap(e =>
+        e === first ? [e, { ...first, id: 'hop2_rb_pre2', ...over }] : [e],
+      ),
     })
-    assert.equal(replayCase(noisy).confirmed, true)
-  })
 
-  it('rejects a second read that is no proof the object survives being read', () => {
-    const rows: readonly (readonly [string, Partial<Ex>])[] = [
-      ['it answers gone', { status: 410, body: '{"error":"gone"}' }],
-      ['it shows a used-up stub', { body: JSON.stringify({ id: JSON.parse(String(first.body)).id, state: 'used' }) }],
-      ['it shows no record', { body: '{"items":[]}' }],
-      ['it is another request', { pathAndQuery: pin.exchanges[0]!.pathAndQuery }],
-      ['it is the other member', { persona: 'user_b' }],
-    ]
-    for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
-  })
-
-  it('rejects two reads whose answers show that reading uses the object up, whatever the member is called', () => {
-    const rows: readonly (readonly [object, object])[] = [
-      [{ seen_count: 1 }, { seen_count: 2 }],
-      [{ seen: false }, { seen: true }],
-      [{ seen: 'no' }, { seen: 'yes' }],
-      [{ used_at: null }, { used_at: '2026-01-01T00:00:00Z' }],
-      [{}, { used_at: '2026-01-01T00:00:00Z' }],
-      [{ ttl: 9 }, { ttl: 4 }],
-      [{ expires_at: '2026-02-01T00:00:00Z' }, { expires_at: '2026-01-01T00:01:00Z' }],
-      [{ meta: { login_count: 0 } }, { meta: { login_count: 1 } }],
-    ]
-    const shown = (over: object): string =>
-      JSON.stringify({ ...JSON.parse(String(first.body)), ...over })
-    for (const [was, now] of rows) {
-      const chain = patched(reread({ body: shown(now) }), first.id, { body: shown(was) })
-      assert.equal(replayCase(chain).confirmed, false, JSON.stringify(now))
-    }
-  })
-
-  it('refuses the chain for every arm, a create the core does not claim included', () => {
-    assert.equal(adapterKind(pin), 'refused')
-    const flagged = patched(pin, 'hop1_ex', {
-      requestJson: { ...(pin.exchanges[0]!.requestJson as object), pinned: true },
+    it('TP twin: confirms once a second owner read still serves the object, beside volatile noise', () => {
+      assert.equal(replayCase(pin).confirmed, false)
+      assert.equal(replayCase(reread()).confirmed, true)
+      const seen = (at: string): string =>
+        JSON.stringify({ ...JSON.parse(String(first.body)), updated_at: at })
+      const noisy = patched(reread({ body: seen('2026-01-01T00:05:00Z') }), first.id, {
+        body: seen('2026-01-01T00:00:00Z'),
+      })
+      assert.equal(replayCase(noisy).confirmed, true)
     })
-    assert.equal(adapterKind(flagged), 'not_claimed')
-    assert.equal(replayCase(flagged).confirmed, false)
+
+    it('rejects a second read that is no proof the object survives being read', () => {
+      const rows: readonly (readonly [string, Partial<Ex>])[] = [
+        ['it answers gone', { status: 410, body: '{"error":"gone"}' }],
+        [
+          'it shows a used-up stub',
+          { body: JSON.stringify({ id: JSON.parse(String(first.body)).id, state: 'used' }) },
+        ],
+        ['it shows no record', { body: '{"items":[]}' }],
+        ['it is another request', { pathAndQuery: pin.exchanges[0]!.pathAndQuery }],
+        ['it is the other member', { persona: 'user_b' }],
+      ]
+      for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
+    })
+
+    it('rejects two reads whose answers show that reading uses the object up, whatever the member is called', () => {
+      const rows: readonly (readonly [object, object])[] = [
+        [{ seen_count: 1 }, { seen_count: 2 }],
+        [{ seen: false }, { seen: true }],
+        [{ seen: 'no' }, { seen: 'yes' }],
+        [{ used_at: null }, { used_at: '2026-01-01T00:00:00Z' }],
+        [{}, { used_at: '2026-01-01T00:00:00Z' }],
+        [{ ttl: 9 }, { ttl: 4 }],
+        [{ expires_at: '2026-02-01T00:00:00Z' }, { expires_at: '2026-01-01T00:01:00Z' }],
+        [{ meta: { login_count: 0 } }, { meta: { login_count: 1 } }],
+      ]
+      const shown = (over: object): string =>
+        JSON.stringify({ ...JSON.parse(String(first.body)), ...over })
+      for (const [was, now] of rows) {
+        const chain = patched(reread({ body: shown(now) }), first.id, { body: shown(was) })
+        assert.equal(replayCase(chain).confirmed, false, JSON.stringify(now))
+      }
+    })
+
+    it('refuses the chain for every arm, a create the core does not claim included', () => {
+      assert.equal(adapterKind(pin), 'refused')
+      const flagged = patched(pin, 'hop1_ex', {
+        requestJson: { ...(pin.exchanges[0]!.requestJson as object), pinned: true },
+      })
+      assert.equal(adapterKind(flagged), 'not_claimed')
+      assert.equal(replayCase(flagged).confirmed, false)
+    })
   })
-})
 
 describe('composite AuthZ adapter: a JSON-RPC terminal whose URL carries a query', () => {
   const POLICY = 'r305-pmr-jsonrpc-url-query-policy-write-8771da45f3b0'
