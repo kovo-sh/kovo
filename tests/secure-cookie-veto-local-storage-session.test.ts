@@ -28,6 +28,7 @@ const meta: InteractiveCaptureMetadata = {
 
 const droppedSecure: CapturedExchange[] = [
   {
+    requestBody: { kind: 'empty' },
     method: 'GET',
     url: `${APP}/`,
     requestHeaders: {},

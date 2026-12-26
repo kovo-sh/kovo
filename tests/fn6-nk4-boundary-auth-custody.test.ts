@@ -178,10 +178,12 @@ test('clean twin: a redirect on a template never seen allowed is not probed at a
 
 const cookieLogin = (value: string): CapturedExchange[] => [
   {
+    requestBody: { kind: 'empty' },
     ...{ method: 'POST', url: `${APP}/login`, requestHeaders: {}, status: 200 },
     responseHeaders: { 'set-cookie': `sid=${value}; Path=/; HttpOnly` },
   },
   {
+    requestBody: { kind: 'empty' },
     ...{ method: 'GET', url: `${APP}/me`, requestHeaders: { cookie: `sid=${value}` } },
     ...{ status: 200, responseHeaders: {} },
   },
@@ -476,15 +478,18 @@ test('a pasted Cookie header reaches every allowlisted origin and no other', asy
 /** What a page did when a person signed in: the app answered `token` and `workspace`, and the page sent both back. */
 const handSignIn = (token: string, workspace = 'ws-77'): CapturedExchange[] => [
   {
+    requestBody: { kind: 'empty' },
     ...{ method: 'GET', url: `${APP}/login`, requestHeaders: { 'x-build': 'b-1' }, status: 200 },
     responseHeaders: {},
   },
   {
+    requestBody: { kind: 'empty' },
     ...{ method: 'POST', url: `${APP}/api/session`, requestHeaders: { 'x-build': 'b-1' } },
     ...{ status: 200, responseHeaders: {} },
     responseBody: JSON.stringify({ token, workspace, build: 'b-1' }),
   },
   {
+    requestBody: { kind: 'empty' },
     ...{ method: 'GET', url: `${APP}/api/me`, status: 200, responseHeaders: {} },
     requestHeaders: { 'x-app-session': token, 'x-workspace': workspace, 'x-build': 'b-1' },
   },

@@ -170,6 +170,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
         ? { 'set-cookie': 'sid=sess_9fK2mQ7xL4vN8rT3wZ6p; HttpOnly' }
         : {}
       exchanges.push({
+        requestBody: { kind: 'empty' },
         method: 'POST',
         url,
         requestHeaders,
@@ -180,6 +181,7 @@ test('browser_session: French login page logs in structurally; cookie provenance
       return res.end()
     }
     exchanges.push({
+      requestBody: { kind: 'empty' },
       method: req.method ?? 'GET',
       url,
       requestHeaders,

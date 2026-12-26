@@ -232,11 +232,15 @@ test('a check page somebody named is never replaced, and only paths the page ask
 test('only documents and data the page asked for after the sign-in can be a check page', () => {
   const APP = requireCanonicalOrigin('http://app-a.test:3000')
   const get = (path: string, over: Partial<CapturedExchange> = {}): CapturedExchange => ({
+    requestBody: { kind: 'empty' },
     ...{ method: 'GET', url: APP + path, requestHeaders: {}, responseHeaders: {}, status: 200 },
     ...over,
   })
   const signIn = (status: number) =>
-    get('/login', { method: 'POST', status, requestBody: JSON.stringify({ password: PASSWORD }) })
+    get('/login', {
+      ...{ method: 'POST', status },
+      requestBody: { kind: 'text', text: JSON.stringify({ password: PASSWORD }) },
+    })
   const urls = signedInPageGets(
     [
       get('/api/visitor'),

@@ -53,7 +53,11 @@ function makeGrant(personas: ReadonlyArray<ResolvedPersona>): Grant {
   }
 }
 
-async function runPersonas(cookies: Readonly<Record<string, string>>) {
+/** `persona` presents `pairs` on {@link origin}. */
+const note = (ledger: PersonaCookieLedger, persona: string, pairs: ReadonlyArray<readonly [string, string]>) =>
+  notePersonaCookieJar(ledger, { origin, persona, cookies: new Map(pairs) })
+
+async function runPersonas(cookies: Readonly<Record<string, string>>, refusal = /Persona scope mismatch/) {
   const transport = async (): Promise<RawHttpResponse> => ({
     status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}', bodyBytes: 11,
   })
@@ -69,7 +73,7 @@ async function runPersonas(cookies: Readonly<Record<string, string>>) {
         origin, method: 'GET', pathAndQuery: '/api/v1/me', persona: handle }, grant, signal)
       outcomes[handle] = 'ok'
     } catch (err) {
-      assert.match(String(err), /Persona scope mismatch/)
+      assert.match(String(err), refusal)
       outcomes[handle] = 'quarantined'
     }
   }
@@ -154,20 +158,60 @@ describe('shared session cookies quarantine fail-closed, whatever their name', (
 
   test('weak shared handles with no distinct witness still quarantine', () => {
     const ledger: PersonaCookieLedger = new Map()
-    assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'a', cookies: new Map([['k', 'session_b']]) }), [])
-    assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'b', cookies: new Map([['k', 'session_b']]) }), [{ observed: 'a', cookie: 'k' }])
+    assert.deepEqual(note(ledger, 'a', [['k', 'session_b']]), { kind: 'distinct' })
+    assert.deepEqual(note(ledger, 'b', [['k', 'session_b']]), { kind: 'shared', shares: [{ observed: 'a', cookie: 'k' }] })
+  })
+})
+
+describe('a jar past the fingerprint ceiling', () => {
+  const filler = (persona: string, count: number) =>
+    Array.from({ length: count }, (_, i) => `pref_${i}=${persona}-preference-value-${i}`)
+
+  test('a shared session past the ceiling is refused as unproven, not served as distinct', async () => {
+    const { outcomes } = await runPersonas({
+      org_a_owner: [...filler('a', 200), `sid=${tokenA}`].join('; '),
+      org_b_owner: 'theme=dark',
+    }, /Persona session unproven: 21 cookies/)
+    assert.deepEqual(outcomes, { org_a_owner: 'ok', org_b_owner: 'quarantined' })
+  })
+
+  test('a share among the compared cookies is still named, and a lone clipped persona is served', () => {
+    const ledger: PersonaCookieLedger = new Map()
+    const jar = (persona: string): [string, string][] => [
+      ['sid', jwtFor('same-user')],
+      ...filler(persona, 200).map(p => p.split('=') as [string, string]),
+    ]
+    assert.deepEqual(note(ledger, 'a', jar('a')), { kind: 'distinct' })
+    assert.deepEqual(note(ledger, 'b', jar('b')), { kind: 'shared', shares: [{ observed: 'a', cookie: 'sid' }] })
+  })
+
+  test('clean twin: personas with as many cookies as a browser keeps, and their own sessions, are all served', async () => {
+    const { outcomes, mismatches } = await runPersonas({
+      org_a_owner: [...filler('a', 179), `sid=${tokenA}`].join('; '),
+      org_b_owner: [...filler('b', 179), `sid=${tokenB}`].join('; '),
+    })
+    assert.deepEqual(outcomes, { org_a_owner: 'ok', org_b_owner: 'ok' })
+    assert.deepEqual(mismatches, [])
+  })
+
+  test('a shared session behind 64 other cookies is found', async () => {
+    const { outcomes } = await runPersonas({
+      org_a_owner: [...filler('a', 100), `sid=${jwtFor('same-user')}`].join('; '),
+      org_b_owner: [...filler('b', 100), `sid=${jwtFor('same-user')}`].join('; '),
+    })
+    assert.deepEqual(outcomes, { org_a_owner: 'ok', org_b_owner: 'quarantined' })
   })
 })
 
 describe('ledger hygiene', () => {
   test('raw cookie values are never retained and eviction forgets the persona', () => {
     const ledger: PersonaCookieLedger = new Map()
-    notePersonaCookieJar(ledger, { origin, persona: 'a', cookies: new Map([['c_9f2a', tokenA]]) })
-    const dump = JSON.stringify([...ledger].map(([o, jars]) => [o, [...jars].map(([p, j]) => [p, [...j]])]))
+    note(ledger, 'a', [['c_9f2a', tokenA]])
+    const dump = JSON.stringify([...ledger].map(([o, jars]) => [o, [...jars].map(([p, j]) => [p, [...j.cookies]])]))
     assert.equal(dump.includes(tokenA), false)
-    assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'b', cookies: new Map([['c_9f2a', tokenA]]) }), [{ observed: 'a', cookie: 'c_9f2a' }])
+    assert.deepEqual(note(ledger, 'b', [['c_9f2a', tokenA]]), { kind: 'shared', shares: [{ observed: 'a', cookie: 'c_9f2a' }] })
     forgetPersonaCookieJars(ledger, 'a')
     assert.equal(ledger.size, 0)
-    assert.deepEqual(notePersonaCookieJar(ledger, { origin, persona: 'b', cookies: new Map([['c_9f2a', tokenA]]) }), [], 're-minted owner')
+    assert.deepEqual(note(ledger, 'b', [['c_9f2a', tokenA]]), { kind: 'distinct' }, 're-minted owner')
   })
 })

@@ -71,10 +71,12 @@ function personaOf(t: TestContext, stored: Stored, signInPath = '/graphql'): Res
   const custodyManifest = captureCustodyManifest({
     exchanges: [
       {
+        requestBody: { kind: 'empty' },
         ...{ ...seen, method: 'POST', url: origin + signInPath, requestHeaders: {} },
         responseBody: JSON.stringify({ data: { login: { access: ACCESS, refresh: REFRESH } } }),
       },
       {
+        requestBody: { kind: 'empty' },
         ...{ ...seen, method: 'POST', url: `${origin}/graphql` },
         requestHeaders: { authorization: `Bearer ${ACCESS}` },
       },

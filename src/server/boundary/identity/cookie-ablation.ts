@@ -24,6 +24,7 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import { shannonEntropyBitsPerChar } from '../../core/text/entropy.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 
 export type CookieStrength = 0 | 1 | 2 | 3
 
@@ -34,8 +35,13 @@ export interface CookieFingerprint {
 
 export type JarFingerprint = ReadonlyMap<string, CookieFingerprint>
 
+/** A fingerprinted jar; `clipped` = `omitted` cookies past the ceiling were never compared, so absence proves nothing. */
+export type JarReading =
+  | { readonly kind: 'complete'; readonly cookies: JarFingerprint }
+  | { readonly kind: 'clipped'; readonly cookies: JarFingerprint; readonly omitted: number }
+
 /** Per-run ledger: origin → persona handle → fingerprinted jar (values never stored). */
-export type PersonaCookieLedger = Map<string, Map<string, JarFingerprint>>
+export type PersonaCookieLedger = Map<string, Map<string, JarReading>>
 
 export type AuxiliaryCookieReason = 'trivial_value' | 'uniform_with_distinct_witness'
 
@@ -53,9 +59,17 @@ export interface PersonaSessionShare {
   readonly cookie: string
 }
 
+/** Whether a persona rides another persona's server session. */
+export type SessionShareReading =
+  | { readonly kind: 'distinct' }
+  | { readonly kind: 'shared'; readonly shares: readonly PersonaSessionShare[] }
+  /** No share among the compared cookies, but `omitted` were not compared: never read as distinct. */
+  | { readonly kind: 'unproven_clipped'; readonly omitted: number }
+
 const MIN_IDENTITY_ENTROPY_BITS = 48
 const MAX_TRIVIAL_VALUE_LENGTH = 8
-const MAX_COOKIES_PER_JAR = 64
+/** What Chromium and Firefox keep per registrable domain, so no jar a browser filled is ever clipped. */
+const MAX_COOKIES_PER_JAR = 180
 const MAX_PERSONAS_PER_ORIGIN = 64
 const MAX_ORIGINS_PER_LEDGER = 256
 const jwtShape = /^[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*$/
@@ -94,15 +108,20 @@ export function isBehavioralIdentityCookie(value: string): boolean {
   return cookieValueStrength(value) >= 2
 }
 
-/** Fingerprint a raw cookie jar (`a=1; b=2` or name→value map). Raw values are dropped. */
-export function fingerprintCookieJar(cookies: ReadonlyMap<string, string> | string): Map<string, CookieFingerprint> {
-  const entries = typeof cookies === 'string' ? parseCookiePairs(cookies) : cookies
-  const out = new Map<string, CookieFingerprint>()
-  for (const [name, value] of entries) {
-    if (out.size >= MAX_COOKIES_PER_JAR) break
-    out.set(name, { digest: createHash('sha256').update(value).digest('hex').slice(0, 16), strength: cookieValueStrength(value) })
+const fingerprintOf = (value: string): CookieFingerprint => ({
+  digest: createHash('sha256').update(value).digest('hex').slice(0, 16),
+  strength: cookieValueStrength(value),
+})
+
+/** Fingerprint a raw name→value cookie jar for the ledger. Raw values are dropped. */
+function fingerprintCookieJar(jar: ReadonlyMap<string, string>): JarReading {
+  const cookies = new Map<string, CookieFingerprint>()
+  let omitted = 0
+  for (const [name, value] of jar) {
+    if (cookies.size < MAX_COOKIES_PER_JAR) cookies.set(name, fingerprintOf(value))
+    else omitted += 1
   }
-  return out
+  return omitted === 0 ? { kind: 'complete', cookies } : { kind: 'clipped', cookies, omitted }
 }
 
 function parseCookiePairs(header: string): Map<string, string> {
@@ -119,9 +138,10 @@ function parseCookiePairs(header: string): Map<string, string> {
 export type CookieJarInput = string | ReadonlyMap<string, string> | JarFingerprint
 
 function toJarFingerprint(jar: CookieJarInput): JarFingerprint {
-  if (typeof jar === 'string') return fingerprintCookieJar(jar)
-  for (const value of jar.values()) if (typeof value === 'string') return fingerprintCookieJar(jar as ReadonlyMap<string, string>)
-  return jar as JarFingerprint
+  const out = new Map<string, CookieFingerprint>()
+  for (const [name, value] of typeof jar === 'string' ? parseCookiePairs(jar) : jar)
+    out.set(name, typeof value === 'string' ? fingerprintOf(value) : value)
+  return out
 }
 
 /**
@@ -180,50 +200,73 @@ export function classifyIdentityCookies(
  * Personas on `origin` that present the same identity-carrier value as `persona` (sharing one server
  * session). The carrier set is re-derived over the registered jars plus this candidate jar.
  */
-export function findPersonaSessionShares(
-  jars: ReadonlyMap<string, JarFingerprint>,
+function findPersonaSessionShares(
+  jars: ReadonlyMap<string, JarReading>,
   persona: string,
-  candidate: JarFingerprint,
-): PersonaSessionShare[] {
-  const view = new Map(jars)
-  view.set(persona, candidate)
+  candidate: JarReading,
+): SessionShareReading {
+  const others = [...jars].filter(([other]) => other !== persona)
+  if (others.length === 0) return { kind: 'distinct' }
+  const view = new Map(others.map(([other, jar]) => [other, jar.cookies]))
+  view.set(persona, candidate.cookies)
   const { carriers } = classifyIdentityCookies(view)
   const shares: PersonaSessionShare[] = []
-  for (const [other, jar] of jars) {
-    if (other === persona) continue
+  for (const [other, { cookies }] of others) {
     let best: { name: string; strength: number } | null = null
-    for (const [name, fp] of candidate) {
-      if (fp.strength === 0 || jar.get(name)?.digest !== fp.digest || !carriers.has(name)) continue
+    for (const [name, fp] of candidate.cookies) {
+      if (fp.strength === 0 || cookies.get(name)?.digest !== fp.digest || !carriers.has(name)) continue
       if (!best || fp.strength > best.strength) best = { name, strength: fp.strength }
     }
     if (best) shares.push({ observed: other, cookie: best.name })
   }
-  return shares
+  if (shares.length > 0) return { kind: 'shared', shares }
+  const omitted = [candidate, ...others.map(([, jar]) => jar)].reduce((sum, jar) => sum + (jar.kind === 'clipped' ? jar.omitted : 0), 0)
+  return omitted > 0 ? { kind: 'unproven_clipped', omitted } : { kind: 'distinct' }
+}
+
+/** Why `persona`'s request must not be sent under this reading; `null` when its session is its own. */
+export function sessionShareRefusal(reading: SessionShareReading, persona: string): string | null {
+  switch (reading.kind) {
+    case 'distinct':
+      return null
+    case 'shared':
+      return (
+        `Persona scope mismatch: the credential for "${persona}" is the session of another persona; no request was sent. ` +
+        `Re-mint this persona's login before scanning.`
+      )
+    case 'unproven_clipped':
+      return (
+        `Persona session unproven: ${reading.omitted} cookies past the ${MAX_COOKIES_PER_JAR} Kovo compares per persona were not ` +
+        `compared, so "${persona}" may ride another persona's session; no request was sent. Sign this persona in again with fewer cookies.`
+      )
+    default:
+      return assertNever(reading, 'SessionShareReading')
+  }
 }
 
 /**
- * Broker hook: note `persona` presenting `cookies` on `origin`. Returns the personas it shares an
- * identity-carrier session with. A sharing persona is not registered, so the first presenter keeps
- * the session and every later presenter of the same session stays quarantined.
+ * Broker hook: note `persona` presenting `cookies` on `origin`. Only a `distinct` persona is
+ * registered, so the first presenter keeps the session and every later presenter of the same (or a
+ * not fully compared) session stays quarantined.
  */
 export function notePersonaCookieJar(
   ledger: PersonaCookieLedger,
   input: { origin: CanonicalOrigin; persona: string; cookies: ReadonlyMap<string, string> },
-): PersonaSessionShare[] {
+): SessionShareReading {
   const registered = ledger.get(input.origin)
   const candidate = fingerprintCookieJar(input.cookies)
-  const shares = registered ? findPersonaSessionShares(registered, input.persona, candidate) : []
-  if (shares.length > 0) return shares
+  const reading = findPersonaSessionShares(registered ?? new Map(), input.persona, candidate)
+  if (reading.kind !== 'distinct') return reading
   const jars = registered ?? registerOrigin(ledger, input.origin)
   jars.delete(input.persona)
   if (jars.size >= MAX_PERSONAS_PER_ORIGIN) jars.delete(jars.keys().next().value!)
   jars.set(input.persona, candidate)
-  return []
+  return reading
 }
 
-function registerOrigin(ledger: PersonaCookieLedger, origin: string): Map<string, JarFingerprint> {
+function registerOrigin(ledger: PersonaCookieLedger, origin: string): Map<string, JarReading> {
   if (ledger.size >= MAX_ORIGINS_PER_LEDGER) ledger.delete(ledger.keys().next().value!)
-  const jars = new Map<string, JarFingerprint>()
+  const jars = new Map<string, JarReading>()
   ledger.set(origin, jars)
   return jars
 }
