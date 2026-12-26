@@ -11,6 +11,11 @@ import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-i
 import { authzCoreOf } from '../src/server/verify/replay/kis-authz-core-shape.ts'
 import { evaluateSnapshot } from '../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
+  NO_RUN_AUTHORITY,
+  SEALED_GRANT_BEFORE_PROBE,
+  statePollutionOf,
+} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import {
   crossScript,
   ONE_WORKSPACE,
   proveOnForks,
@@ -63,6 +68,33 @@ await kovo.http('olga', '/api/reports/' + id)
 await kovo.http('mia', '/api/reports/' + own)
 await kovo.diff({ probe: () => kovo.http('mia', '/api/reports/' + id) })
 `
+
+/** A live round with its sibling control: Mia asks for a report Olga has yet to write; nothing refuses her the probed one. */
+const LIVE_OPEN = `
+const make = async (who, note, slug) =>
+  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note, slug } })).json()).id
+await kovo.http('mia', '/api/reports/rep_first')
+const older = await make('olga', 'older', 'rep_first')
+const own = await make('mia', 'mine')
+await kovo.http('mia', '/api/reports/' + own)
+const id = await make('olga', String(kovo.mint('victimCanary')))
+await kovo.http('olga', '/api/reports/' + older)
+await kovo.http('olga', '/api/reports/' + id)
+const probe = await kovo.http('mia', '/api/reports/' + id)
+kovo.bind({ probe })
+`
+
+/** An earlier proof longer than the round, so its last exchanges carry later run-wide stamps than any round tick. */
+const earlierProof = (last: string): string => `
+for (let i = 0; i < 12; i += 1) await kovo.http('olga', '/api/settings')
+${last}
+await kovo.diff({ probe: () => kovo.http('mia', '/api/settings') })
+`
+/** Olga raises Mia's role: the authority change that may explain what Mia reads later in the run. */
+const GRANT = `await kovo.http('olga', '/api/members/usr_mia_41c7/role', {
+  method: 'PUT',
+  json: { role: 'admin', user_id: 'mia' },
+})`
 
 /** Reports any user reads; a visitor gets a `200` error beside a login link, so the host sends absent-object controls. */
 async function serveSoftErrors(): Promise<AppCopy> {
@@ -125,6 +157,22 @@ describe('the AuthZ core lane seals replayable capsules', () => {
     for (const s of coreCapsulesOf(r, 'authz_effect'))
       assert.equal(evaluateSnapshot(s)?.reasonCode, 'in_fork_intervening_mutation', r.why)
   })
+
+  const EARLIER = [
+    ['a grant', earlierProof(GRANT), SEALED_GRANT_BEFORE_PROBE],
+    ['no grant', earlierProof(''), null],
+  ] as const
+  for (const [name, earlier, code] of EARLIER)
+    test(`pmr-426a271a4041: an earlier proof with ${name} on the live target rides in the capsule`, async () => {
+      const live = { ...cross, guard: 'none', universe: 'live' } as const
+      const r = await proveOnForks({ ...live, script: LIVE_OPEN, earlier })
+      const own = coreCapsulesOf(r, 'authz_effect').at(-1)!
+      assert.equal(own.verdict.reasonCode, 'effect_policy_open', r.why)
+      const prior = own.claims.priorRunGrants ?? []
+      const paths = own.facts.filter(f => prior.includes(f.exchangeId)).map(f => f.path)
+      assert.ok(paths.includes('/api/settings'), r.why)
+      assert.equal(statePollutionOf(own, NO_RUN_AUTHORITY)?.code ?? null, code, r.why)
+    })
 
   test('a round with absent-object controls is captured, not thrown away', async () => {
     const script = crossScript(false)

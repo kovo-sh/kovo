@@ -19,12 +19,14 @@ import { assertNever } from '../../../run-status.ts'
 import {
   captureAuthzEffectSnapshot,
   captureWireRbacSnapshot,
+  kisFactOf,
   type KernelInputSnapshotV1,
 } from '../../replay/kernel-input-snapshot.ts'
 import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
+import type { PriorRunGrant } from '../prove-prior-run-grants.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
@@ -35,6 +37,12 @@ import type { JudgeBuffer } from './judge-buffer.ts'
 import { judgeKernelWithKis } from './kernel-kis-judge.ts'
 
 export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
+
+/**
+ * The run's exchanges outside the round, read when its capsule is sealed. The core reads its round alone, so an earlier
+ * grant that explains the access reaches the state-pollution scan only through these.
+ */
+type PriorRunReader = () => readonly PriorRunGrant[]
 
 /** The reject code of a round whose effect is real and whose policy only the source can settle. */
 export const EFFECT_POLICY_OPEN = 'effect_policy_open'
@@ -51,6 +59,7 @@ function readingOf(
   core: ProveHostCore,
   round: AttestedRound,
   family: AuthzCoreFamily,
+  priorRun: PriorRunReader,
 ): AuthzCoreBuild<CoreJudge> {
   const { actorPersona } = round.probe.ex
   const identity = proberIdentityAttestationOf(evidenceFactLog(core.evidence), actorPersona)
@@ -61,10 +70,16 @@ function readingOf(
   ): AuthzCoreBuild<CoreJudge> => {
     if (build.kind !== 'input') return build
     const { input } = build
-    const meta = { exchanges: round.rawExchanges }
     return {
       kind: 'input',
-      input: { evaluate: k => judge(k, input), capture: outcome => snapshot(input, outcome, meta) },
+      input: {
+        evaluate: k => judge(k, input),
+        capture: outcome =>
+          snapshot(input, outcome, {
+            exchanges: round.rawExchanges,
+            priorRunGrants: priorRun().map(kisFactOf),
+          }),
+      },
     }
   }
   switch (family) {
@@ -122,6 +137,7 @@ export function settleOnAuthzCore(
   family: AuthzCoreFamily,
   pass: JudgeBuffer,
   standing: RoundExecutionResult,
+  priorRun: PriorRunReader,
 ): RoundExecutionResult {
   const prepared = pass.seal(standing)
   /** Joins the preparation's evaluations to the round's own pass, with every effect they hold. */
@@ -131,7 +147,7 @@ export function settleOnAuthzCore(
   const round = sealAttestedRound(core, state)
   if (round === null) return keep()
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
-  const reading = readingOf(core, round, family)
+  const reading = readingOf(core, round, family, priorRun)
   const opened = (reason: PolicyOpenReason): RoundExecutionResult => {
     const named = openReasonOf(round, reason)
     count(`${EFFECT_POLICY_OPEN}.${named}`)
