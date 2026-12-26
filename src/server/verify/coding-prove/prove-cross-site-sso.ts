@@ -33,6 +33,7 @@ import type {
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { callbackMessagesOf } from './cross-site-callback-messages.ts'
 import { unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -252,17 +253,6 @@ function foreignRedirectLocationFor(
   return null
 }
 
-/** The messages of every witnessed page of the context, each with the kind of page that received it. */
-function witnessedMessagesOf(session: CrossSiteOriginPageSession) {
-  return session.witnesses().flatMap(page =>
-    // An unwitnessed popup shows no message, and a `partial` log is read too: each message is a positive fact, so a lost
-    // one can only lose a finding.
-    page.kind === 'witnessed'
-      ? page.witness.messageLog().messages.map(msg => ({ page: page.target, msg }))
-      : [],
-  )
-}
-
 function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCallbackReceipt[] {
   const receipts: SsoCallbackReceipt[] = []
   const push = (
@@ -284,20 +274,14 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
     }
   }
   for (const page of pages) {
-    for (const { page: receiving, msg } of witnessedMessagesOf(page.session)) {
-      // Both witness targets carry Chromium's own `isTrusted`: the root page and every instrumented cross-site OOPIF
-      // (an app posting a token into an embedded cross-site frame). The receiver is the reporting frame's own URL.
-      if ((msg.target !== 'page' && msg.target !== 'oopif') || msg.data === null) continue
-      const receiverOrigin = URL.parse(msg.frameUrl)?.origin ?? page.origin
-      // A popup may be the relying party's own window, whose embedded partner frames get its tokens by design: only the
-      // cross-site origin itself counts as a receiver there.
-      if (receiving === 'popup' && receiverOrigin !== page.origin) continue
-      // Reject self-origin postMessage (a cross-site page messaging itself is never a cross-site callback).
-      if (msg.origin === receiverOrigin) continue
+    for (const { msg, receiverOrigin } of callbackMessagesOf(page)) {
+      // A payload the host never read carries no artifact; the settlement names it (`unreadCallbacksOf`).
+      if (msg.data.kind !== 'text') continue
+      const { text } = msg.data
       const artifacts = new Set<string>()
-      collectStructuredText(msg.data, artifacts)
-      if (artifacts.size === 0 && msg.data.trim().length >= MIN_ARTIFACT_CHARS) {
-        artifacts.add(msg.data.trim())
+      collectStructuredText(text, artifacts)
+      if (artifacts.size === 0 && text.trim().length >= MIN_ARTIFACT_CHARS) {
+        artifacts.add(text.trim())
       }
       push(msg.isTrusted, receiverOrigin, msg.origin, artifacts, msg.receivedAt)
     }

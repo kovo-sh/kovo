@@ -20,9 +20,13 @@ import {
   type UnauthFramedTwin,
 } from '../../kernel/oracles/browser-clickjacking.ts'
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteDispatchedClick } from '../../boundary/browser/cross-site-cdp-witness.ts'
+import type {
+  ControlRendering,
+  CrossSiteDispatchedClick,
+} from '../../boundary/browser/cross-site-cdp-witness.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
+import { assertNever } from '../../run-status.ts'
 import { completeExchangesOf, unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 
 /** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
@@ -213,6 +217,18 @@ function unauthFramedTwinOf(
   }
 }
 
+/** The kernel's opacity number: a rendering the host could not read is `NaN`, which the kernel rejects. */
+function opacityOf(rendering: ControlRendering): number {
+  switch (rendering.kind) {
+    case 'computed':
+      return rendering.opacity
+    case 'unreadable':
+      return Number.NaN
+    default:
+      return assertNever(rendering, 'ControlRendering')
+  }
+}
+
 /** Assemble the host-sealed `BrowserClickjackingInput` and judge it through `evaluateBrowserClickjacking`. */
 export function judgeCrossSiteClickjacking(
   record: CrossSiteClickjackingRecord,
@@ -223,7 +239,11 @@ export function judgeCrossSiteClickjacking(
   const hit = click?.hitTest
   const hitTest: OopifHitTest =
     hit?.kind === 'hit'
-      ? { top: hit.top, child: hit.child, controlComputed: { opacity: hit.controlOpacity } }
+      ? {
+          top: hit.top,
+          child: hit.child,
+          controlComputed: { opacity: opacityOf(hit.controlRendering) },
+        }
       : {
           top: { hitNodeId: 0, iframeOwnerNodeId: -1, contentFrameId: '' },
           child: { frameId: '', hitNodeId: 0, controlNodeId: -1 },
@@ -257,11 +277,16 @@ export function judgeCrossSiteClickjacking(
         : unauthFramedTwinOf(record.twin, record.targetOrigin, framedDoc?.url ?? null),
   }
   const v = evaluateBrowserClickjacking(input)
+  // The kernel words every unrendered control as opacity 0: say when the host never read one.
+  const unread =
+    hit?.kind === 'hit' && hit.controlRendering.kind === 'unreadable'
+      ? ` (the host could not read the control's rendering: ${hit.controlRendering.why})`
+      : ''
   return {
     oracle: v.oracle,
     ...(v.confirmed ? { confirmed: v.confirmed, witness: v } : { confirmed: v.confirmed }),
     reasonCode: v.reasonCode,
-    reason: v.reason,
+    reason: `${v.reason}${unread}`,
     framedUrl: framedDoc?.url ?? null,
     actionSite: actionSite.sealed
       ? {

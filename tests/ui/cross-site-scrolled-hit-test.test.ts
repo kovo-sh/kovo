@@ -29,6 +29,13 @@ describe('a framed control is hit where it is clicked, on scrolled pages too (N-
     const { port } = server.address() as AddressInfo
     const frame = `<iframe style="border:0;width:300px;height:200px;margin-left:30px" src="http://localhost:${port}/framed"></iframe>`
     res.writeHead(200, { 'content-type': 'text/html' })
+    if (req.url === '/shadow-framed')
+      return void res.end(
+        doc(
+          `<div id="host" style="opacity:0.5"></div><script>host.attachShadow({ mode: 'open' }).innerHTML = '${button}'</script>`,
+        ),
+      )
+    if (req.url === '/shadow') return void res.end(doc(frame.replace('/framed', '/shadow-framed')))
     if (req.url === '/framed')
       return void res.end(doc(`${tall}${button}${tall}<script>scrollTo(0, 1450)</script>`))
     res.end(doc(tall + frame + tall + (req.url === '/covered' ? cover : '')))
@@ -78,6 +85,14 @@ describe('a framed control is hit where it is clicked, on scrolled pages too (N-
     assert.equal(hit.kind, 'hit', JSON.stringify(hit))
     if (hit.kind === 'hit')
       assert.deepEqual(hit.iframeComputed, { nodeName: 'BUTTON', elementId: 'go' })
+  })
+
+  test('TP: a control inside an open shadow root renders at its host`s opacity', async t => {
+    if (gap !== null) return t.skip(gap)
+    const hit = await hitTest('/shadow')
+    assert.ok(hit.kind === 'hit', JSON.stringify(hit))
+    assert.deepEqual(hit.iframeComputed, { nodeName: 'BUTTON', elementId: 'go' })
+    assert.deepEqual(hit.controlRendering, { kind: 'computed', opacity: 0.5 })
   })
 
   test('0 FP: the same point under an opaque overlay of the page is a miss', async t => {

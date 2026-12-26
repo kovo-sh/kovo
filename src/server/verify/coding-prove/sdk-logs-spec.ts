@@ -5,6 +5,7 @@
  * surface never drifts per run.
  */
 import type {
+  SqlLogUnavailableReason,
   TargetLogSource,
   TargetLogUnavailableReason,
 } from '../../core/ports/kovo-scan-runtime-logs.ts'
@@ -12,14 +13,27 @@ import type { SdkMemberSpec } from './sdk-surface-types.ts'
 
 // Exhaustive key tables: a new port source / reason is a compile error here until the d.ts renders it.
 const SOURCES: Record<TargetLogSource, 1> = { server: 1, sql: 1, all: 1 }
-const UNAVAILABLE: Record<TargetLogUnavailableReason, 1> = {
+const UNAVAILABLE: Record<Exclude<TargetLogUnavailableReason, 'sql_log_unavailable'>, 1> = {
   proof_round: 1,
   no_lab_target: 1,
   sanitizer_unavailable: 1,
   log_driver_none: 1,
-  sql_log_unavailable: 1,
   read_timeout: 1,
   read_error: 1,
+}
+const SQL_UNAVAILABLE: Record<SqlLogUnavailableReason, 1> = {
+  sqlite_no_server_query_log: 1,
+  no_lab_db_connection: 1,
+  db_admin_login_refused: 1,
+  postgres_logging_collector_on: 1,
+  postgres_log_settings_unreadable: 1,
+  mysql_log_settings_unreadable: 1,
+  query_log_armed_elsewhere: 1,
+  query_log_arm_failed: 1,
+  query_log_recovery_failed: 1,
+  query_log_ledger_untrusted: 1,
+  query_log_ledger_unwritable: 1,
+  target_log_reader_disposed: 1,
 }
 const literalUnion = (keys: object): string =>
   Object.keys(keys)
@@ -46,6 +60,7 @@ interface KovoTargetLogsOptions {
   /** Case-insensitive literal substring (not a regex). */
   grep?: string
 }
+type KovoSqlLogUnavailableReason = ${literalUnion(SQL_UNAVAILABLE)}
 type KovoTargetLogsResult =
   | {
       readonly available: true
@@ -54,11 +69,17 @@ type KovoTargetLogsResult =
       readonly cursor: string
       readonly truncated: boolean
       readonly sqlStatus?: 'live' | 'armed_now' | 'unavailable'
-      readonly sqlUnavailableReason?: string
+      readonly sqlUnavailableReason?: KovoSqlLogUnavailableReason
     }
   | {
       readonly available: false
       readonly source: KovoTargetLogSource
       readonly reason: ${literalUnion(UNAVAILABLE)}
+    }
+  | {
+      readonly available: false
+      readonly source: KovoTargetLogSource
+      readonly reason: 'sql_log_unavailable'
+      readonly sqlUnavailableReason: KovoSqlLogUnavailableReason
     }
 `

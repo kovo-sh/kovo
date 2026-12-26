@@ -92,7 +92,10 @@ describe('LabRunner.targetLogReaderFor', () => {
     assert.match(text, /boot failed: value \[redacted:lab_env\] user=\[persona:alice:password\]/)
     for (const secret of [ENV_SECRET, RUN_PASSWORD]) assert.ok(!text.includes(secret), text)
     const sql = await reader.read({ source: 'sql' })
-    assert.deepEqual(sql, { available: false, source: 'sql', reason: 'sql_log_unavailable' })
+    assert.deepEqual(sql, {
+      ...{ available: false, source: 'sql', reason: 'sql_log_unavailable' },
+      sqlUnavailableReason: 'no_lab_db_connection',
+    })
 
     writeFileSync(join(dir, 'env-fail'), '')
     const fresh = runner.targetLogReaderFor('run-attach', {

@@ -67,7 +67,7 @@ const postMessage = (
   origin,
   frameUrl,
   dataType: 'string',
-  data,
+  data: { kind: 'text', text: data },
   receivedAt: at,
   target,
   receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },

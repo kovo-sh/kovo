@@ -668,6 +668,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       available: false,
       source: 'sql',
       reason: 'sql_log_unavailable',
+      sqlUnavailableReason: 'sqlite_no_server_query_log',
     })
     const all = await reader.read({ source: 'all' })
     assert.ok(all.available)

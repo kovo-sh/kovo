@@ -77,7 +77,7 @@ async function deliveryAfter(twinDrain: WitnessDrain) {
     origin: ORIGIN,
     frameUrl: `${TARGET}/embed`,
     dataType: 'string',
-    data: NONCE,
+    data: { kind: 'text', text: NONCE },
     receivedAt: T0 + 2,
     target: 'page',
     receiver: {

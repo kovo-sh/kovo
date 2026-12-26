@@ -224,12 +224,12 @@ test('a round with cross-site pages but no kovo.diff recording never guesses its
 })
 
 /** Drain, then settle, a `browser_sso` round over one evidence-free page whose own drain ended as `outcome`. */
-async function ssoRoundAfter(outcome: WitnessDrain) {
+async function ssoRoundAfter(outcome: WitnessDrain, messages: readonly unknown[] = []) {
   const { state } = round()
   const base = page('ctx-sso', true, 1)
   const witness = {
     requests: () => [],
-    messageLog: () => ({ kind: 'complete', messages: [] }),
+    messageLog: () => ({ kind: 'complete', messages }),
     omitted: () => 0,
   }
   const session = {
@@ -260,4 +260,23 @@ test('a settled SSO round without evidence still reads as missing evidence', asy
   const { counters, result } = await ssoRoundAfter({ kind: 'settled' })
   assert.equal(result.reasonCode, 'cross_site_sso_missing_evidence')
   assert.ok(!counters.includes('coding_prove.browser_sso.drain_deadline'))
+  assert.ok(!counters.includes('coding_prove.browser_sso.callback_unreadable'))
+})
+
+test('an over-ceiling callback of the target is named; a forged, foreign or empty one is not', async () => {
+  const message = (over: Record<string, unknown>) => ({
+    ...{ isTrusted: true, origin: TARGET, frameUrl: `${CANARY}/cb`, target: 'page' },
+    ...{ data: { kind: 'over_ceiling', chars: 70_000 }, ...over },
+  })
+  const named = await ssoRoundAfter({ kind: 'settled' }, [message({})])
+  assert.equal(named.result.reasonCode, 'cross_site_sso_missing_evidence')
+  assert.match(named.result.hint ?? '', /over_ceiling, 70000 chars/)
+  assert.ok(named.counters.includes('coding_prove.browser_sso.callback_unreadable'))
+  const silent = await ssoRoundAfter({ kind: 'settled' }, [
+    message({ isTrusted: false }),
+    message({ origin: 'https://other.example.test' }),
+    message({ data: { kind: 'empty' } }),
+  ])
+  assert.doesNotMatch(silent.result.hint ?? '', /could not read/)
+  assert.ok(!silent.counters.includes('coding_prove.browser_sso.callback_unreadable'))
 })

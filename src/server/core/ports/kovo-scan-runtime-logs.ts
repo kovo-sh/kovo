@@ -20,6 +20,29 @@ export type TargetLogUnavailableReason =
   | 'read_timeout'
   | 'read_error'
 
+/** Why the lab DB's own statement log cannot be read. */
+export type SqlLogUnavailableReason =
+  | 'sqlite_no_server_query_log'
+  | 'no_lab_db_connection'
+  | 'db_admin_login_refused'
+  | 'postgres_logging_collector_on'
+  | 'postgres_log_settings_unreadable'
+  | 'mysql_log_settings_unreadable'
+  | 'query_log_armed_elsewhere'
+  | 'query_log_arm_failed'
+  | 'query_log_recovery_failed'
+  | 'query_log_ledger_untrusted'
+  | 'query_log_ledger_unwritable'
+  | 'target_log_reader_disposed'
+
+/** Why no line was read; an unreadable SQL log always says which of its own reasons held. */
+export type TargetLogUnavailability =
+  | { readonly reason: Exclude<TargetLogUnavailableReason, 'sql_log_unavailable'> }
+  | {
+      readonly reason: 'sql_log_unavailable'
+      readonly sqlUnavailableReason: SqlLogUnavailableReason
+    }
+
 export interface TargetLogQuery {
   readonly source?: TargetLogSource
   /** Only lines stamped at or after this epoch (ms). */
@@ -41,13 +64,9 @@ export type TargetLogReadResult =
       /** Lines or bytes were dropped (`tail` or the engine tail-keep ring). */
       readonly truncated: boolean
       readonly sqlStatus?: 'live' | 'armed_now' | 'unavailable'
-      readonly sqlUnavailableReason?: string
+      readonly sqlUnavailableReason?: SqlLogUnavailableReason
     }
-  | {
-      readonly available: false
-      readonly source: TargetLogSource
-      readonly reason: TargetLogUnavailableReason
-    }
+  | ({ readonly available: false; readonly source: TargetLogSource } & TargetLogUnavailability)
 
 export interface LogSanitizerPort {
   /** Redacts one server-log chunk; `headTruncated` drops its partial first line, `tailTruncated` masks a cut secret. */

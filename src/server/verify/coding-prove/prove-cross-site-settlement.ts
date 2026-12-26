@@ -24,6 +24,7 @@ import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacki
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
 import { spec as BROWSER_CSWSH_ROUTE } from './oracles/browser_cswsh.route.ts'
 import { spec as BROWSER_SSO_ROUTE } from './oracles/browser_sso.route.ts'
+import { unreadCallbacksOf } from './cross-site-callback-messages.ts'
 import { judgeCrossSiteClickjacking } from './prove-cross-site-clickjacking.ts'
 import { cswshRoundTraffic, judgeCrossSiteCswsh } from './prove-cross-site-cswsh.ts'
 import {
@@ -258,6 +259,12 @@ function settleSsoRound(
   const requested = input.mode ?? (input.oracle === BROWSER_SSO_ORACLE ? undefined : input.oracle)
   const want3A = requested !== 'sso_login_csrf'
   const want3B = requested !== 'sso_credential_leak'
+  const unread = want3A ? unreadCallbacksOf(pages) : []
+  if (unread.length > 0) count('callback_unreadable')
+  const unreadNote =
+    unread.length === 0
+      ? ''
+      : ` The target posted cross-site message(s) whose payload the host could not read: ${unread.join('; ')}.`
   const outcomes: SsoJudgedOutcome[] = []
   if (want3A) {
     const o = judgeCrossSiteSso3A(core, state, pages, exchangeHostSpanOf)
@@ -286,7 +293,7 @@ function settleSsoRound(
     return rejectedSettlement(
       path,
       'cross_site_sso_missing_evidence',
-      `No SSO callback / redemption or login-CSRF evidence recorded in the round.`,
+      `No SSO callback / redemption or login-CSRF evidence recorded in the round.${unreadNote}`,
       stage,
     )
   }
@@ -295,7 +302,7 @@ function settleSsoRound(
   if (!judgement.confirmed) {
     count(`rejected.${judgement.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judgement.reasonCode)
-    return rejectedSettlement(path, code, judgement.reason, stage)
+    return rejectedSettlement(path, code, `${judgement.reason}${unreadNote}`, stage)
   }
   // The kernel names the confirmed class (each a registered taxonomy / CVSS class); an unnamed one never borrows 3A's.
   const vulnClass = judgement.vulnClass
