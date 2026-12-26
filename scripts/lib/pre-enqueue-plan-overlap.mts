@@ -14,8 +14,9 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pipedChildExit } from './exit-settled-spawn.mts'
 import { parseShardTestList } from './gate-batch-dispatch.mts'
-import { type ChildExit, closeExit, exitStatus } from './merge-infra-verdict.mts'
+import { type ChildExit, exitStatus } from './merge-infra-verdict.mts'
 import { gateFailureArgs, type GateFailureSource } from './pre-enqueue-gate-failures.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 
@@ -80,12 +81,9 @@ export const overlapSpawn =
       partial = parts.pop() ?? ''
       parts.forEach(onLine)
     })
-    const done = new Promise<ChildExit>(resolveP => {
-      child.once('error', err => resolveP({ kind: 'spawn_error', message: err.message }))
-      child.once('close', (code, signal) => {
-        if (partial) onLine(partial)
-        resolveP(closeExit(code, signal, ''))
-      })
+    const done = pipedChildExit(child).then(exit => {
+      if (partial) onLine(partial)
+      return exit
     })
     const kill = () =>
       void (child.exitCode === null && child.signalCode === null && child.kill('SIGTERM'))

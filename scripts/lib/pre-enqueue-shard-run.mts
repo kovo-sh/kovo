@@ -30,6 +30,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pipedChildExit } from './exit-settled-spawn.mts'
 import {
   BATCH_POLL_MS,
   createBatchDispatch,
@@ -49,7 +50,6 @@ import {
 import {
   assertNever,
   type ChildExit,
-  closeExit,
   exitStatus,
   inconclusive,
   type InfraVerdict,
@@ -581,14 +581,9 @@ function treeChild(
     partial = parts.pop() ?? ''
     parts.forEach(take)
   })
-  const done = new Promise<TreeLine>(resolveP => {
-    child.once('error', err =>
-      resolveP({ exit: { kind: 'spawn_error', message: err.message }, lines }),
-    )
-    child.once('close', (code, signal) => {
-      if (partial) take(partial)
-      resolveP({ exit: closeExit(code, signal, ''), lines })
-    })
+  const done = pipedChildExit(child).then((exit): TreeLine => {
+    if (partial) take(partial)
+    return { exit, lines }
   })
   return {
     done,
