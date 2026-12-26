@@ -521,7 +521,7 @@ export async function runJobDone(argv, deps = {}) {
       repoRoot: ctx.repoRoot,
       git,
       say,
-      env: withPlacementLane(env, job.mergePriority),
+      env: withPlacementLane(env, job.placementLane),
     }
     // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR. One
     // verdict per failed result: the R3-05 overlap's pre-review recheck and failPre never re-run the same files.
