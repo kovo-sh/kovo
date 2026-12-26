@@ -114,6 +114,16 @@ export const SHARED_SPINE_RULE_TEXT = `R5 scope extension: engine-local surface 
   verify/coding-prove/**, and engine/coding-swarm/seam-runtime-bridge.ts; engines differ ONLY in coordination
   topology. Allowlist: mapping the shared OperationProtocol onto an engine enum, comparing an already-classified
   protocol value, and comments/docs.`
+/** Blocking R6 scope extension: a PR must not make a failing contract pass by diluting its test (reported as R6 / P0). */
+export const TEST_ASSERTION_DILUTION_RULE_TEXT = `R6 scope extension: test-assertion dilution (P0, report as ruleId "R6"):
+  a diff that deletes, weakens, narrows, or flips an existing assertion in any tests/** file: relaxing a positive floor
+  (>= 1 down to 0 or >= 0), dropping an invariant check, widening an accepted error/fallback branch so a failing contract
+  passes silently, or rewriting a regression test to expect degraded behavior. Applies equally to all of tests/**. The
+  inline diff shows production files only, so read every changed tests/** file in the diff stat directly and report on
+  the test file even when it is outside this shard's file list. Allowlist, only when verified against the diff/code
+  (never from an unsupported assertion): the PR explicitly deletes or retires the tested feature/contract itself (verify
+  the corresponding production code removal in the diff), or it carries explicit sign-off (a concrete
+  "Review-override: R6 <reason>" commit trailer or documented explicit approval for the contract change).`
 const FRAMEWORK_HEURISTIC_PREFIXES = ['src/server/discovery/', 'src/server/app/']
 const inFrameworkHeuristicScope = (file) => {
   const normalized = posix.normalize(file)
@@ -263,6 +273,7 @@ Rules (report a finding only when the rule is clearly violated AND not covered b
 ${REVIEWER_RULES_TEXT}
 ${HARNESS_REAL_PROCESS_RULE_TEXT}
 ${SHARED_SPINE_RULE_TEXT}
+${TEST_ASSERTION_DILUTION_RULE_TEXT}
 ${FRAMEWORK_HEURISTIC_RULE_TEXT}
 ${files.some((f) => TRAIN_PRODUCTION_RE.test(f)) ? `${TRAIN_ADVERSARIAL_RULE_TEXT}\n` : ''}${GOLDEN_ARCH_REVIEWER_TEXT}
 Reply with STRICT JSON ONLY (no prose, no markdown fences), exactly this shape:
@@ -304,8 +315,8 @@ ${diff}
 /** Review-contract version for the verdict cache: any prompt/contract edit invalidates every cached verdict. */
 export const REVIEW_CONTRACT_VERSION = sha256(
   [buildPrompt.toString(), SEAM_SEVERITY_CONTRACT_TEXT, REVIEWER_RULES_TEXT, HARNESS_REAL_PROCESS_RULE_TEXT, SHARED_SPINE_RULE_TEXT,
-    FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, GOLDEN_ARCH_REVIEWER_TEXT, VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES,
-    REVIEW_MODEL]
+    TEST_ASSERTION_DILUTION_RULE_TEXT, FRAMEWORK_HEURISTIC_RULE_TEXT, TRAIN_ADVERSARIAL_RULE_TEXT, GOLDEN_ARCH_REVIEWER_TEXT,
+    VERDICT_SHAPE, MAX_PROMPT_DIFF_BYTES, REVIEW_MODEL]
     .join('\n'),
 ).slice(0, 16)
 
