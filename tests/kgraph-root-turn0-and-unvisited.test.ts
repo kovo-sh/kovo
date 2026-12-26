@@ -110,7 +110,13 @@ describe('the graph the unvisited lists start from', () => {
     const plane = tmp()
     const adapter = adapterOver(plane)
     // The build marks the plane `pending` before its first await.
-    const build = stageCodeGraph(corpus(), plane, () => {}, new AbortController().signal, UNRECORDED_TURN0)
+    const build = stageCodeGraph(
+      corpus(),
+      plane,
+      () => {},
+      new AbortController().signal,
+      UNRECORDED_TURN0,
+    )
     assert.equal(adapter.tally().codeGraph, null)
     assert.equal(adapter.coverage().unvisited_graph_files, null)
     await build

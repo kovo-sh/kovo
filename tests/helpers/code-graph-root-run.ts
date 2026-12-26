@@ -5,7 +5,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { UNRECORDED_TURN0, type Turn0Timeline } from '../../src/server/observability/turn0-timeline.ts'
+import {
+  UNRECORDED_TURN0,
+  type Turn0Timeline,
+} from '../../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { RouteCoverageFacts } from '../../src/server/engine/coding-swarm/root-finish-telemetry.ts'

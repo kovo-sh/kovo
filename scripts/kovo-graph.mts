@@ -33,7 +33,12 @@ async function main(argv: readonly string[]): Promise<number> {
       process.stderr.write(`kovo-graph: ${parsed.message}\n`)
       return 2
     case 'build': {
-      const stats = await buildCodeGraph(parsed.repoDir, parsed.dbPath ?? defaultDb, null, UNRECORDED_TURN0)
+      const stats = await buildCodeGraph(
+        parsed.repoDir,
+        parsed.dbPath ?? defaultDb,
+        null,
+        UNRECORDED_TURN0,
+      )
       process.stdout.write(`${JSON.stringify(stats)}\n`)
       return 0
     }

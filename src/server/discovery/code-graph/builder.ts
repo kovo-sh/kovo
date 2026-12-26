@@ -19,13 +19,7 @@ import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
 import { CallResolver, ImportPathResolver, type IndexedCall } from './resolve.ts'
 import { CODE_GRAPH_INDEX_SQL, CODE_GRAPH_SCHEMA_SQL } from './schema.ts'
-import type {
-  BuildStats,
-  ExtractedFile,
-  ShardItem,
-  ShardMessage,
-  SkippedPath,
-} from './types.ts'
+import type { BuildStats, ExtractedFile, ShardItem, ShardMessage, SkippedPath } from './types.ts'
 
 const WORKER_ENTRY = new URL('./worker-entry.ts', import.meta.url)
 
@@ -268,7 +262,9 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
   }
 }
 
-function countByReason<R extends string>(skipped: readonly { readonly reason: R }[]): Map<R, number> {
+function countByReason<R extends string>(
+  skipped: readonly { readonly reason: R }[],
+): Map<R, number> {
   const counts = new Map<R, number>()
   for (const { reason } of skipped) counts.set(reason, (counts.get(reason) ?? 0) + 1)
   return counts

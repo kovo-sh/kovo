@@ -233,7 +233,13 @@ describe('the plane states whether the graph is pending, failed or absent', () =
     const shared = tmp()
     const counters: Record<string, number> = {}
     const bump = (n: string, d = 1) => void (counters[n] = (counters[n] ?? 0) + d)
-    await stageCodeGraph(repo({ 'only.ts': POISON }), shared, bump, new AbortController().signal, UNRECORDED_TURN0)
+    await stageCodeGraph(
+      repo({ 'only.ts': POISON }),
+      shared,
+      bump,
+      new AbortController().signal,
+      UNRECORDED_TURN0,
+    )
     assert.equal(counters['surface.code_graph.build_failed'], 1)
     const r = await ask(shared)
     assert.equal(r.exitCode, 1)
