@@ -3,15 +3,16 @@
  * velocity-gate.mjs — `$0` 5-tripwire developer-velocity gate (zero LLM, zero network unless gh is used).
  *
  * Reads ONLY structured local telemetry over a trailing window and never prints raw log bodies:
- *   1. merge_median_sec      median seconds per landing (>= 3 samples, > 75s): merge-train claim->land for settled
- *                            queue tickets, `elapsed=<n>s` for legacy `merge-stream:` PASS lines
+ *   1. merge_overhead_median_sec  median non-gate seconds per merge-train landing (>= 3 samples, > 60s): claim->land
+ *                            minus every gate run, from the `LANDING_TIMING` lines of the landing groups' gate logs
+ *                            (gate time has its own target; with it included this tripped on every run)
  *   2. merge_bounce_rate     BOUNCE_STATUSES / (those + landings) over decided attempts (>= 4 samples, > 0.20), with a
  *                            `byStatus` breakdown and, for GATE_FAILED, a `byReason` from classifyGatePhases on its log
  *   3. red_lock_stall_min    minutes main-red.lock has been held (+ GHA timed_out minutes unless --skip-gh) (> 10)
  *   4. pool_saturation_rate  worker logs showing POOL_WAIT|POOL_FLOOR / worker logs (>= 4 samples, > 0.30)
  *   5. slow_fast_test_sec    max per-file seconds in fast-test-timings.json, minus `// @isolated` files,
  *                            the always-isolated `tests/ui/` tier, and any `allowSlow` list (> 15)
- * Merge samples come from the merge-train queue (merge-train-queue.json: one settled verdict per ticket, the train's
+ * Bounce samples come from the merge-train queue (merge-train-queue.json: one settled verdict per ticket, the train's
  * authoritative record) plus any legacy `merge-stream: <STATUS> ... elapsed=` lines; a legacy line for a stream the
  * queue already settled with the same outcome is a duplicate and counts once. The queue keeps only a ticket's LAST
  * verdict: retried attempts behind a landing are reported as `retriedAttempts` (their statuses are not recorded).
@@ -22,31 +23,32 @@
  * Always exits 0 (callers branch on `action`); exits 2 only on a malformed CLI flag. */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
+import { landingOverheads } from './lib/merge-batch-landing-timing.mts'
 import { classifyGatePhases } from './lib/merge-gate-phases.mts'
 import { BOUNCE_STATUSES, isMergeStatus, MERGE_STATUS } from './lib/merge-status.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
 
 export const THRESHOLDS = Object.freeze({
-  merge_median_sec: 75,
+  merge_overhead_median_sec: 60,
   merge_bounce_rate: 0.2,
   red_lock_stall_min: 10,
   pool_saturation_rate: 0.3,
   slow_fast_test_sec: 15,
 })
 const MIN_SAMPLES = Object.freeze({
-  merge_median_sec: 3,
+  merge_overhead_median_sec: 3,
   merge_bounce_rate: 4,
   pool_saturation_rate: 4,
 })
-const STATUS_RE = /^merge-stream: ([A-Z_]+)\b.*\belapsed=(\d+)s/
+const STATUS_RE = /^merge-stream: ([A-Z_]+)\b.*\belapsed=\d+s/
 const STREAM_RE = /\bstream=([^,)\s]+)/
 /** Statuses that land a branch through a gate (NOOP lands nothing new, so it is not a decided gate attempt). */
 const PASS_STATUSES = Object.freeze([MERGE_STATUS.PASS, MERGE_STATUS.MERGED])
-const MEDIAN_DEFINITION =
-  'seconds per landing: merge-train claim->land (queue claimedAt->updatedAt); legacy merge-stream elapsed='
+const OVERHEAD_DEFINITION =
+  'non-gate seconds per landing: LANDING_TIMING total minus gate, spec_gate, split_gate and regate'
 const POOL_RE = /\bPOOL_(?:WAIT|FLOOR)\b/
 const ISOLATED_RE = /^\s*\/\/\s*@isolated\b/m
 
@@ -109,7 +111,6 @@ function mergeStreamSamples(dir, since) {
         source: 'merge-stream',
         stream: streamKey(STREAM_RE.exec(line)?.[1]),
         status: m[1],
-        elapsedSec: Number(m[2]),
         retried: 0,
         logPath: file,
       })
@@ -117,7 +118,18 @@ function mergeStreamSamples(dir, since) {
   return samples
 }
 
-/** One sample per merge-train ticket settled (landed | failed) inside the window; claim->land seconds for landings. */
+/**
+ * Non-gate seconds of every landing in the window. The line carries no clock, so its landing group's own gate log dates
+ * it (appended as it lands); the daemon's standing log, which echoes every line, is never read.
+ */
+function landingOverheadSec(dir, since) {
+  const bySha = new Map()
+  for (const file of recentFiles(dir, since).filter(f => basename(f).startsWith('merge-batch-')))
+    for (const l of landingOverheads(readText(file))) bySha.set(l.sha, l.overheadSec)
+  return [...bySha.values()]
+}
+
+/** One sample per merge-train ticket settled (landed | failed) inside the window. */
 function trainSamples(file, since) {
   let queue
   try {
@@ -129,13 +141,10 @@ function trainSamples(file, since) {
   for (const e of queue.entries) {
     const settledAt = Date.parse(e.updatedAt)
     if ((e.state !== 'landed' && e.state !== 'failed') || !(settledAt >= since)) continue
-    const claimedAt = Date.parse(e.claimedAt)
-    const landed = e.state === 'landed' && claimedAt <= settledAt
     samples.push({
       source: 'train',
       stream: streamKey(e.stream || e.branch),
       status: String(e.status),
-      elapsedSec: landed ? round((settledAt - claimedAt) / 1000, 1) : null,
       retried: e.state === 'landed' ? Math.max(0, (e.attempts || 0) - 1) : 0,
       logPath: e.failure?.logPath || e.logPath || null,
     })
@@ -261,7 +270,7 @@ export function computeVelocity(opts = {}) {
 
   const merges = mergeSamples(mergeDir, queuePath(env), since)
   const passes = merges.samples.filter(s => outcomeOf(s.status) === 'pass')
-  const elapsed = passes.map(s => s.elapsedSec).filter(sec => sec !== null)
+  const overheads = landingOverheadSec(mergeDir, since)
   const decided = merges.samples.filter(s => outcomeOf(s.status) !== 'other')
   const bounced = decided.filter(s => outcomeOf(s.status) === 'bounce')
   const bounces = bounced.length
@@ -291,15 +300,15 @@ export function computeVelocity(opts = {}) {
   const tests = slowTests(timingsFile, repoRoot)
 
   const metrics = {
-    merge_median_sec: {
-      value: median(elapsed),
-      sampleCount: elapsed.length,
-      definition: MEDIAN_DEFINITION,
-      sources: merges.sources,
+    merge_overhead_median_sec: {
+      value: round(median(overheads), 1),
+      sampleCount: overheads.length,
+      definition: OVERHEAD_DEFINITION,
     },
     merge_bounce_rate: {
       value: decided.length ? round(bounces / decided.length) : 0,
       sampleCount: decided.length,
+      sources: merges.sources,
       bounces,
       byStatus: countBy(merges.samples, s => s.status),
       byReason,
@@ -322,9 +331,8 @@ export function computeVelocity(opts = {}) {
   }
 
   const details = {
-    merge_median_sec: () =>
-      `median claim->land over ${elapsed.length} landings (train=${merges.sources.train}, ` +
-      `merge-stream=${merges.sources.mergeStream})`,
+    merge_overhead_median_sec: () =>
+      `median non-gate claim->land over ${overheads.length} landings`,
     merge_bounce_rate: () =>
       `${bounces}/${decided.length} merges bounced (${breakdown(countBy(bounced, s => s.status))}` +
       `${Object.keys(byReason).length ? `; GATE_FAILED by reason: ${breakdown(byReason)}` : ''})`,
