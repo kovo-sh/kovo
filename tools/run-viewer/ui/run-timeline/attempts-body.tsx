@@ -95,8 +95,10 @@ export function AttemptsBody({
                     text={rejectSentence(about.rejectClasses[attempt.reasonCode])}
                     code={attempt.reasonCode || 'none given'}
                   />,
-                  (attempt.probeExchangeId && about.agents[attempt.probeExchangeId]?.name) ||
-                    NOT_RECORDED,
+                  <span key="agent" className="[overflow-wrap:normal]">
+                    {(attempt.probeExchangeId && about.agents[attempt.probeExchangeId]?.name) ||
+                      NOT_RECORDED}
+                  </span>,
                   attempt.operationKey === null
                     ? NOT_RECORDED
                     : `${attempt.operationKey} at ${attempt.origin ?? NOT_RECORDED}`,

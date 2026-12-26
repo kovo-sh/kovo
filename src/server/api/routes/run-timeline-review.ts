@@ -53,7 +53,8 @@ interface ReviewedLeadOrigin {
 
 /** What surrounds a reviewer's turns. */
 export interface ReviewOutline
-  extends Pick<PostLoopReviewPage, 'opening' | 'verdict' | 'factCheck'>,
+  extends
+    Pick<PostLoopReviewPage, 'opening' | 'verdict' | 'factCheck'>,
     Pick<LeadReviewRow, 'result' | 'advisoryFlaw'> {
   /** Verdicts sent back are in the turns that gave them. False: an older run did not record them. */
   readonly sentBackRecorded: boolean
@@ -78,10 +79,7 @@ type StepDetail = Extract<
 >['detail']
 
 /** Empty for a step that checked no attempt. */
-export function aboutAttempts(
-  { loop }: ReviewContext,
-  detail: StepDetail,
-): AttemptContext {
+export function aboutAttempts({ loop }: ReviewContext, detail: StepDetail): AttemptContext {
   if (detail?.kind !== 'attempts_checked') return { agents: {}, rejectClasses: {} }
   const senders = loop().senders()
   const attempts = attemptsOf(detail)
@@ -175,7 +173,10 @@ function chatTurnOf(
     if (detail.kind !== 'tool_called' || step.detail.kind !== 'tool_called') return step
     const back = returned.find(({ callId }) => callId === detail.toolCallId)
     return back
-      ? { row, detail: { kind: 'verdict_sent_back', reason: back.reason, saved: step.detail.saved } }
+      ? {
+          row,
+          detail: { kind: 'verdict_sent_back', reason: back.reason, saved: step.detail.saved },
+        }
       : step
   })
   const shown = new Set(

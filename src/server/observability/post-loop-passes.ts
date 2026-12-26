@@ -217,11 +217,7 @@ export function leadRows(attemptId: string, bodies: Bodies, live: boolean): Lead
 const isFailure = ({ result: { kind } }: LeadReviewRow): boolean =>
   kind.startsWith('failed_') || kind === 'interrupted' || kind === 'did_not_finish'
 
-function reviewState(
-  bodies: Bodies,
-  leads: readonly LeadReviewRow[],
-  live: boolean,
-): StepState {
+function reviewState(bodies: Bodies, leads: readonly LeadReviewRow[], live: boolean): StepState {
   const skipped = lastOf(bodies, 'review_skipped')
   if (skipped) return { kind: 'not_run', why: skipped.reason }
   const ended = lastOf(bodies, 'review_ended')

@@ -150,9 +150,7 @@ assert.ok(CONVICTS.kind === 'submitted' && ACQUITS.kind === 'submitted')
 const CONVICTING = CONVICTS.args as Record<string, unknown>
 const CONSISTENT = {
   text: '',
-  calls: [
-    { name: 'report_span_check', arguments: { contradictions: [], verdict: 'consistent' } },
-  ],
+  calls: [{ name: 'report_span_check', arguments: { contradictions: [], verdict: 'consistent' } }],
 }
 
 test('a finished close shows its five steps, and every recorded one opens a page', async t => {
@@ -163,14 +161,12 @@ test('a finished close shows its five steps, and every recorded one opens a page
     scripted(async () => CONVICTS),
   )
   const { phases } = await get<RunTimeline>(s)
-  assert.deepEqual(says(phases, 1), [
-    ['Post-loop review', 'ok', '1 flaw reported (advisory)'],
-  ])
+  assert.deepEqual(says(phases, 1), [['Post-loop review', 'ok', '1 advisory flaw']])
   assert.deepEqual(says(phases), [
     ['Choose the leads to review', 'ok', null],
     ['Disconnect from the target', 'ok', null],
     ['Prepare the review', 'ok', '1 lead'],
-    ['Review the leads', 'ok', '1 flaw (advisory)'],
+    ['Review the leads', 'ok', '1 advisory flaw'],
     ['Write the results', 'ok', null],
   ])
   const pages = new Map<string, string>()
@@ -183,7 +179,10 @@ test('a finished close shows its five steps, and every recorded one opens a page
   assert.match(pages.get('write the case files')!, /Case file 1 of 1/)
   assert.match(pages.get("set the run's final status")!, /Run statuscomplete/)
   assert.match(pages.get('write the report')!, /Reviewed leads \(advisory\)1/)
-  assert.equal(says(phases, 3).find(([name]) => name === "build the reviewers' code graph")![1], 'not run')
+  assert.equal(
+    says(phases, 3).find(([name]) => name === "build the reviewers' code graph")![1],
+    'not run',
+  )
 })
 
 test('each settled lead says what came of it', async t => {
@@ -237,7 +236,10 @@ test('failed, cut off and skipped leads are rows, and one failure marks the step
   const s = await closeScan(t)
   const { review, plan } = recorded(s)
   const skipped = plannedLead('d', { kind: 'skipped', reason: 'already_acquitted', detail: null })
-  const [a, b, c] = plan(['a', 'b', 'c'], [skipped, plannedLead('e', { kind: 'merged', into: 'c' })])
+  const [a, b, c] = plan(
+    ['a', 'b', 'c'],
+    [skipped, plannedLead('e', { kind: 'merged', into: 'c' })],
+  )
   for (const packet of [a!, b!, c!]) review.opened(packet)
   const refused = new SwarmTurnRefusedError('the run refused another LLM turn')
   review.threw(a!, withRefusalCause(refused, 'budget_exhausted'))
@@ -260,7 +262,7 @@ test('failed, cut off and skipped leads are rows, and one failure marks the step
   )
   const step = says(phases).find(([name]) => name === 'Review the leads')
   assert.deepEqual(step, [
-    ...['Review the leads', 'has failure', '1 flaw (advisory), 2 failed, 2 skipped'],
+    ...['Review the leads', 'has failure', '1 advisory flaw, 2 failed, 2 skipped'],
   ])
   assert.equal(says(phases, 1)[0]![1], 'has failure')
 })
@@ -282,9 +284,11 @@ test('the time limit reads "time ran out", and every other result has its own wo
   const error = { name: 'Error', code: null, message: 'x' }
   const unusable: SettledReview = { kind: 'failed_unusable_reply', reason: 'r', detail: null }
   assert.deepEqual(
-    [unusable, { kind: 'failed_model', error } as const, { kind: 'failed_host', error } as const].map(
-      result => [leadStatus(result).label, leadResult(result, String)],
-    ),
+    [
+      unusable,
+      { kind: 'failed_model', error } as const,
+      { kind: 'failed_host', error } as const,
+    ].map(result => [leadStatus(result).label, leadResult(result, String)]),
     [
       ['failed', 'unusable reply'],
       ['failed', 'model error'],
@@ -397,7 +401,11 @@ test('the side chat shows the case file, turns, a corrected verdict, its fact ch
   const text = html.replace(/<[^>]*>/g, '')
   assert.ok(text.includes(REVOKE), 'the case file')
   for (const expected of [
-    ...['Verdict sent back for correction', 'flaw, source only', 'Kovo did not prove it in the loop'],
+    ...[
+      'Verdict sent back for correction',
+      'flaw, source only',
+      'Kovo did not prove it in the loop',
+    ],
     ...['Nothing checks the role.', 'src/keys.js:1', 'src/keys.js:2', 'The best defence'],
     ...['The cited lines support the claims.', 'For the team only', 'The reviewer never saw this.'],
     ...['Agent: w1 (root)', 'Posted on the leads board.'],
@@ -457,7 +465,11 @@ test('an older review without these records says "not recorded"', async t => {
 
 const DROPS = {
   ...{ probe_operation_unbound: 1, probe_not_live_2xx: 1, probe_anonymous_on_access_control: 1 },
-  ...{ reject_class_not_admissible: 1, reject_code_unregistered: 1, operation_already_confirmed: 1 },
+  ...{
+    reject_class_not_admissible: 1,
+    reject_code_unregistered: 1,
+    operation_already_confirmed: 1,
+  },
   ...{ operation_kernel_refuted: 1, operation_anon_2xx: 1, duplicate_operation: 1 },
 } satisfies Record<DropReason, 1>
 

@@ -52,7 +52,7 @@ function Labelled({ label, text }: { label: string; text: string }) {
 }
 
 export function ReviewOpening({
-  review: { opening },
+  review: { opening, verdict },
   turnCount,
 }: {
   review: ReviewOutline
@@ -70,7 +70,14 @@ export function ReviewOpening({
       ) : (
         <p className={SUBTLE}>Case file: not recorded</p>
       )}
-      {turnCount === 0 && <p className={SUBTLE}>The reviewer’s conversation: not recorded</p>}
+      {turnCount === 0 && (
+        // A review without a verdict may have ended before its first turn, as one refused by the budget does.
+        <p className={SUBTLE}>
+          {verdict === null
+            ? 'No turn of the reviewer was recorded.'
+            : 'The reviewer’s conversation: not recorded'}
+        </p>
+      )}
     </div>
   )
 }

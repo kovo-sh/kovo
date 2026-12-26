@@ -459,7 +459,11 @@ export class LoopReader {
   }
 
   /** Attempts whose records name the Root alone, each with the transcript that holds every agent of it. */
-  rootOnlyAttempts(): { readonly attempt: number; readonly isOnly: boolean; readonly file: string }[] {
+  rootOnlyAttempts(): {
+    readonly attempt: number
+    readonly isOnly: boolean
+    readonly file: string
+  }[] {
     const files = new Map<string, string>()
     const withWorkers = new Set<string>()
     for (const { stored } of this.steps.values()) {

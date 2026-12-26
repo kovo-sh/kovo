@@ -220,7 +220,7 @@ function reviewResult({ skipped, leads }: Pass): string | null {
   const flaws = flawsIn(leads)
   return (
     [
-      ...(flaws ? [`${plural(flaws, 'flaw')} (advisory)`] : []),
+      ...(flaws ? [plural(flaws, 'advisory flaw')] : []),
       ...countOf('cleared', ({ result }) => result.kind === 'no_violation'),
       ...countOf('undecided', ({ result }) => result.kind === 'not_enough_evidence'),
       ...countOf('dropped', ({ result }) => result.kind === 'verdict_dropped'),
@@ -332,7 +332,7 @@ export function postLoopRows(phase: PostLoopPhase, open: ReadonlySet<string>): T
   const flaws = flawsIn(passes.flatMap(({ leads }) => leads))
   const phaseRow: TimelineRow = {
     ...{ id: key, level: 1, parentId: null, name, status: spanStatus(state) },
-    result: flaws ? `${plural(flaws, 'flaw')} reported (advisory)` : null,
+    result: flaws ? plural(flaws, 'advisory flaw') : null,
     ...{ time: spanTime(state), action: toggle(key, groups.length) },
   }
   if (!open.has(key)) return [phaseRow]

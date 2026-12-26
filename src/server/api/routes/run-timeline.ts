@@ -3,10 +3,11 @@
  *   GET /api/runs/$runId/timeline                    the phase tree; the continuous loop lists its agents only
  *   GET /api/runs/$runId/timeline/agents/$agentId    one agent's chat: its turns with their texts, replies and tool calls;
  *                                                    `?start=&end=` picks turns as `Array.prototype.slice` does
+ *                                                    An `$agentId` may also be the `reviewId` of a post-loop review
  *   GET /api/runs/$runId/timeline/$stepId            one atomic step with its full detail
  *
- * A run without loop records (it is older than they are) shows its agents from the saved transcript alone. That says what
- * was done and when each turn was saved, but not when anything started: such rows are `from_transcript`.
+ * An agent without loop records (its run, or its attempt, is older than they are) is read from the saved transcript alone.
+ * That says what was done and when each turn was saved, but not when anything started: such rows are `from_transcript`.
  *
  * What a call did (`result`, `facts`) is redacted again with the run's current keyring, as its transcript texts are.
  *
@@ -277,9 +278,7 @@ function stepPageOf(
       : null) ??
     reviewCallPage(context, stepId) ??
     savedStepPage(
-      hasLoopRecords
-        ? readUnrecordedAgents(store, runId, loop)
-        : readSavedAgents(store, runId),
+      hasLoopRecords ? readUnrecordedAgents(store, runId, loop) : readSavedAgents(store, runId),
       stepId,
       secretsOf,
     )
