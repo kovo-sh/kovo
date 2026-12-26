@@ -95,7 +95,7 @@ Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count the
 
 Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--window-hours 24` in daily retro) in Playbook A and in the 6h Velocity Kaizen cron (`0 */6 * * *`). Reads only structured telemetry (the script reports missing telemetry as `sampleCount: 0` and green; log that tripwire as `NO_DATA`):
 
-- `merge_median_sec`: `>= 3` landings and median claim→land (settled merge-train tickets; legacy `merge-stream` `elapsed=` lines) `> 75s`.
+- `merge_overhead_median_sec`: `>= 3` landings and median claim→land time outside gate runs (`LANDING_TIMING` total minus gate, spec_gate, split_gate and regate) `> 60s`.
 - `merge_bounce_rate`: `>= 4` decided attempts and `BOUNCE_STATUSES` share (`scripts/lib/merge-status.mts`) `> 0.20`.
 - `red_lock_stall_min`: `main-red.lock` held (+ GHA `timed_out` minutes unless `--skip-gh`) `> 10m`.
 - `pool_saturation_rate`: `>= 4` worker logs and `POOL_WAIT`/`POOL_FLOOR` share `> 0.30`.
