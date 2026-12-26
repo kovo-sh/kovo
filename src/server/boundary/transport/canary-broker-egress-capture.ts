@@ -22,6 +22,7 @@ import {
 } from 'node:zlib'
 import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { compileSecretMatcher, redactWithMatcher, type NamedSecret } from '../../redact.ts'
+import { mintWireHeaderValue, wireHeaderText } from '../egress/wire-header-value.ts'
 import { normalizeIncomingHeaders } from './canary-broker-callback.ts'
 import { sha256Hex, type CanaryResponsePlan } from './canary-broker-internal-sentinel.ts'
 import type {
@@ -445,7 +446,11 @@ export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackE
   const headers = normalizeIncomingHeaders(input.headers)
   // The preamble's verdict is the stored record; its MAC'd value never lands in the hit's headers.
   delete headers[EGRESS_PREAMBLE_HEADER]
-  for (const [name, value] of Object.entries(headers)) headers[name] = matcher.redact(value)
+  for (const [name, value] of Object.entries(headers)) {
+    const kept = mintWireHeaderValue(matcher.redact(value), budgets.maxHeaderValueChars)
+    if (kept.kind === 'clipped' && !clipped.includes('header')) clipped.push('header')
+    headers[name] = wireHeaderText(kept)
+  }
   const evidence: CallbackEvidence = {
     path: display('path', input.url.pathname, budgets.maxPathChars),
     query: display('query', input.url.search, budgets.maxQueryChars),

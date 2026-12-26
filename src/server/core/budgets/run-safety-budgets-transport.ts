@@ -141,8 +141,8 @@ export const CSRF_SURFACE_WARM_BUDGETS = Object.freeze({
  * Canary-broker HTTP callback capture (`boundary/transport/canary-broker-egress-capture.ts`). `maxWireBytes`: request
  * body bytes retained per callback (later bytes are drained and counted, never buffered); `maxDecodedBytes`: output
  * ceiling of EACH `Content-Encoding` layer (zlib `maxOutputLength`, so a decompression bomb is rejected before it can
- * allocate); `maxBodyPreviewChars` / `maxPathChars` / `maxQueryChars` / `maxUserAgentChars`: redacted display windows
- * kept on the stored hit. The served-secret echo scan runs pre-redaction over every retained byte, never only the
+ * allocate); `maxBodyPreviewChars` / `maxPathChars` / `maxQueryChars` / `maxUserAgentChars` /
+ * `maxHeaderValueChars` (each header value): redacted display windows kept on the stored hit. The served-secret echo scan runs pre-redaction over every retained byte, never only the
  * display windows. Never silent: every clipped wire body, clipped display field and rejected / failed decode is listed
  * on the hit's `capture` record and reported as a `canary.callback_capture_bounded` run event.
  */
@@ -154,6 +154,7 @@ export const CANARY_CALLBACK_CAPTURE_BUDGETS = Object.freeze({
   maxPathChars: 512,
   maxQueryChars: 512,
   maxUserAgentChars: 200,
+  maxHeaderValueChars: 1024,
 } as const)
 
 /**
