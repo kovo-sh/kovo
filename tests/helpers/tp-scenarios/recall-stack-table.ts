@@ -599,7 +599,10 @@ function assertLeftFamily(
     const at = `${c.seed} ${c.mutation} ${c.mode}: ${JSON.stringify(c.verdict)}`
     const frontier = isSoft200WriteFrontier(parseMutation(c.mutation), entry)
     if (c.mode === 'clean') {
-      assert.ok(c.verdict.kind === 'rejected' || (frontier && isFrontierCoVacuousClean(c, entry)), at)
+      assert.ok(
+        c.verdict.kind === 'rejected' || (frontier && isFrontierCoVacuousClean(c, entry)),
+        at,
+      )
       assert.equal(c.confirmedKis, 0, at)
     } else if (frontier) assert.deepEqual(c.verdict, soft200WriteFrontierVerdict(entry), at)
     else assert.ok(!(c.verdict.kind === 'rejected' && c.verdict.rejectCode === rejectCode), at)
