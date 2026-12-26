@@ -1288,6 +1288,10 @@ DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-
 WARM_FORK_SUITE_TAG=' * @landing-docker-images '
 WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(warm-pod|warm-reset|write-surface|shared-mounts'
 WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|pg-warm-reset|mysql-server)\.ts$'
+# Container reuse: a wipe that refuses every container only shows up in a real one.
+CONTAINER_POOL_TEST="tests/attorney-sandbox-wipe-docker.test.ts"
+CONTAINER_POOL_PATHS_RE='^(src/server/orchestration/judged-attorney-sandbox\.ts|src/server/engine/worker-shell-pool\.ts'
+CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${CONTAINER_POOL_TEST//./\\.})$"
 
 # run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff, 75 (declared infra fault, no verdict) on
 # a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
@@ -1295,9 +1299,11 @@ WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|pg-warm-res
 # A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the tagged real-database suites,
 # whatever the state of the kovo-worker image, on pool nodes when this host has no Docker daemon
 # (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary suite.
+# A container-pool diff (CONTAINER_POOL_PATHS_RE) then runs CONTAINER_POOL_TEST the same way, on a pool node too when
+# this host's kovo-worker image is missing or stale.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
-  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched
+  local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched pool_touched
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
     return 75
@@ -1327,27 +1333,44 @@ run_docker_fidelity() {
     set -e
     return "$rc"
   }
+  # worker_image_gap: why this host's worker image cannot attest the merged tree, empty when it can. A stale image speaks
+  # an older worker wire envelope. Same identity as scripts/worker-source-hash.sh (git tree hash of worker/) vs the
+  # image's build-time label.
+  worker_image_gap() {
+    local want have
+    if ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
+      echo "no ${DOCKER_FIDELITY_IMAGE} on this host"
+      return 0
+    fi
+    want="$(git -C "$dir" rev-parse --verify "${tip_sha}:worker" 2>/dev/null || true)"
+    have="$(docker image inspect -f '{{ index .Config.Labels "kovo.worker.source_hash" }}' "$DOCKER_FIDELITY_IMAGE" \
+      2>/dev/null || true)"
+    [[ -n "$want" && "$have" == "$want" ]] ||
+      echo "${DOCKER_FIDELITY_IMAGE} is stale (source_hash ${have:-<none>} != merged worker/ ${want:-<none>})"
+  }
   local has_docker=0
-  # run_docker_suite <suite> <images>: its exit code, here or on a pool node when this host has no Docker daemon.
+  # run_docker_suite <suite> <images>: its exit code, here or on a pool node when this host has no Docker daemon or, for
+  # `kovo-worker:tree` (the node's image of this very worker/ tree, built there when it has none), no such image.
   run_docker_suite() {
     if [[ ! -f "${dir}/$1" ]]; then
       echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
       return 1
     fi
-    if (( has_docker == 1 )); then
+    if (( has_docker == 1 )) && [[ "$2" != kovo-worker:tree || -z "$(worker_image_gap)" ]]; then
       run_pinned_docker_suite "$1"
     elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
       node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" --test "$1" >&2
     else
-      echo "merge-stream: no Docker daemon here and no merge-docker-suite.mts beside this script; no verdict" \
-        "(infra fault)" >&2
+      echo "merge-stream: no Docker daemon or worker image for $1 here and no merge-docker-suite.mts beside this script;" \
+        "no verdict (infra fault)" >&2
       return 75
     fi
   }
   wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | paste -sd, - || true)"
   # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
   touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
-  [[ -n "$wf_touched$touched" ]] || return 0
+  pool_touched="$(printf '%s\n' "$files" | grep -E "$CONTAINER_POOL_PATHS_RE" | paste -sd, - || true)"
+  [[ -n "$wf_touched$pool_touched$touched" ]] || return 0
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
   if [[ -n "$wf_touched" ]]; then
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
@@ -1389,27 +1412,24 @@ run_docker_fidelity() {
     done
     (( rc == 0 )) || return "$rc"
   fi
+  if [[ -n "$pool_touched" ]]; then
+    echo "== merge-stream: container pool reuse (${pool_touched})" >&2
+    run_docker_suite "$CONTAINER_POOL_TEST" kovo-worker:tree || rc=$?
+    if (( rc != 0 )); then
+      echo "merge-stream: container pool reuse (${CONTAINER_POOL_TEST}) exited ${rc}" >&2
+      return "$rc"
+    fi
+  fi
   [[ -n "$touched" ]] || return 0
   if (( has_docker == 0 )); then
     echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
-    # `kovo-worker:tree`: the node's image of this very worker/ tree, built there when it has none.
     run_docker_suite "$DOCKER_FIDELITY_TEST" kovo-worker:tree
     return
   fi
-  if ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
-    echo "merge-stream: notice — boundary diff (${touched}) but no ${DOCKER_FIDELITY_IMAGE}" \
-      "on this host; docker boundary fidelity skipped" >&2
-    return 0
-  fi
-  # A stale image speaks an older worker wire envelope; its results attest nothing about the merged tree. Same
-  # identity as scripts/worker-source-hash.sh (git tree hash of worker/) vs the image's build-time label.
-  local want have
-  want="$(git -C "$dir" rev-parse --verify "${tip_sha}:worker" 2>/dev/null || true)"
-  have="$(docker image inspect -f '{{ index .Config.Labels "kovo.worker.source_hash" }}' "$DOCKER_FIDELITY_IMAGE" \
-    2>/dev/null || true)"
-  if [[ -z "$want" || "$have" != "$want" ]]; then
-    echo "merge-stream: notice — boundary diff (${touched}) but ${DOCKER_FIDELITY_IMAGE} is stale" \
-      "(source_hash ${have:-<none>} != merged worker/ ${want:-<none>}); docker boundary fidelity skipped" >&2
+  local gap
+  gap="$(worker_image_gap)"
+  if [[ -n "$gap" ]]; then
+    echo "merge-stream: notice — boundary diff (${touched}) but ${gap}; docker boundary fidelity skipped" >&2
     return 0
   fi
   if [[ ! -f "${dir}/${DOCKER_FIDELITY_TEST}" ]]; then
