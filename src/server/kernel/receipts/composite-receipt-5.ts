@@ -415,10 +415,12 @@ export function dispatchDefaultV8Oracle(
         'single_host_surface_not_cross_surface_pivot — hop.surface labels lack host-evidenced distinct surfaces.'
       return failF(msg, ['host_evidenced_distinct_surfaces'])
     }
-    if (!postMutRb && (ctx.isStub || ctx.ownTenantOnly)) return unprovenFam()
-    return ctx.hasTermEdge
-      ? { ...OK, family: 'cross_surface_pivot' as const, explicit: false }
-      : failF('missing_verified_causal_edge', ['verified_causal_edge'])
+    // c60-ed3e973280: the family claim proves the chain's shape, never foreign data. A readback alone leaves another class
+    // to its own cross-tenant and own-scope vetoes (`null`: a truthy result switches them off).
+    const foreign = ctx.foreignData || ctx.vsiOk
+    if (!postMutRb && (ctx.isStub || ctx.ownTenantOnly || !foreign)) return unprovenFam()
+    if (!ctx.hasTermEdge) return failF('missing_verified_causal_edge', ['verified_causal_edge'])
+    return foreign || c.cls === family ? { ...OK, family, explicit: false } : null
   }
   if (family === 'dual_tenant_abac' && c.r.hops.length < 2)
     return failF('multi_hop_causal_chain_required', ['upstream_causal_hop_or_oracle_input'])
