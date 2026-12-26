@@ -3,7 +3,7 @@
  * - the soak classifier names every breach line, and a soak without a verdict is never a failure;
  * - the real CLI drives the real pool-scheduler pick + remote-exec over loopback ssh / scp shims (the "node" is a clone
  *   under a fake HOME): the property suites and the clean-twin soak both run at the landed commit, and either one failing
- *   fails the receipt and files the row.
+ *   fails the receipt and files the row, also when the other run's result line is lost with the connection.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -69,12 +69,27 @@ const NODE = 'kovo-worker-1'
 const STRIP =
   'while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done'
 
+/** Soak stand-in tail: SIGKILL the node shell (the parent of `timeout`), so the soak's result line is never printed. */
+const KILL_NODE_SHELL =
+  "import { execFileSync } from 'node:child_process'\n" +
+  "const ppid = execFileSync('ps', ['-o', 'ppid=', '-p', String(process.ppid)], { encoding: 'utf8' })\n" +
+  "process.kill(Number(ppid), 'SIGKILL')\n"
+
+interface Landed {
+  readonly probe: string | null
+  readonly soak: string
+  readonly parity?: 'green' | 'red'
+  /** The soak loses its result line: the node shell dies, or the whole node goes away (ssh 255 from then on). */
+  readonly lose?: 'soak_line' | 'node'
+}
+
 /** A landed repo whose suites and soak are stand-ins that log their cwd, its clone as the node's checkout, and shims. */
-function landed(t: TestContext, o: { readonly probe: string | null; readonly soak: string }) {
+function landed(t: TestContext, o: Landed) {
   const dir = mkdtempSync(join(tmpdir(), 'kfz-e2e-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
   const ranLog = join(dir, 'ran.log')
+  const nodeGone = join(dir, 'node-gone')
   const put = (path: string, text: string, mode = 0o644): void => {
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, text, { mode })
@@ -87,11 +102,14 @@ function landed(t: TestContext, o: { readonly probe: string | null; readonly soa
   const log =
     "import { appendFileSync } from 'node:fs'\n" +
     `appendFileSync(${JSON.stringify(ranLog)}, process.cwd() + ' ' + process.argv.slice(2).join(' ') + '\\n')\n`
-  const suite = (name: string): string =>
-    `${log}import { it } from 'node:test'\nit(${JSON.stringify(name)}, () => {})\n`
+  const suite = (name: string, body = ''): string =>
+    `${log}import { it } from 'node:test'\nit(${JSON.stringify(name)}, () => {${body}})\n`
+  const red = o.parity === 'red' ? "throw new Error('flipped')" : ''
+  const goneSoon = o.lose === 'node' ? `appendFileSync(${JSON.stringify(nodeGone)}, '')\n` : ''
+  const lose = o.lose === undefined ? '' : `${goneSoon}${KILL_NODE_SHELL}`
   put(join(repo, KERNEL_FP_FUZZ_SUITES[0]), suite('oracle_a: 3 clean twins x 20 seeds'))
-  put(join(repo, KERNEL_FP_FUZZ_SUITES[1]), suite('parity pin'))
-  put(join(repo, KERNEL_FP_FUZZ_SOAK[0]), `${log}${o.soak}`)
+  put(join(repo, KERNEL_FP_FUZZ_SUITES[1]), suite('parity pin', red))
+  put(join(repo, KERNEL_FP_FUZZ_SOAK[0]), `${log}${o.soak}${lose}`)
   git(dir, 'init', '-q', '-b', 'main', repo)
   git(repo, 'add', '-A')
   git(repo, 'commit', '-q', '-m', 'landed')
@@ -101,7 +119,8 @@ function landed(t: TestContext, o: { readonly probe: string | null; readonly soa
   const bin = join(dir, 'bin')
   put(
     join(bin, 'ssh'),
-    `#!/bin/sh\nset -eu\n${STRIP}\nshift\nHOME='${home}' exec /bin/sh -c "$*"\n`,
+    `#!/bin/sh\nset -u\n${STRIP}\nshift\ngone() { [ ! -e '${nodeGone}' ] || exit 255; }\n` +
+      `gone\nHOME='${home}' /bin/sh -c "$*"\nrc=$?\ngone\nexit $rc\n`,
     0o755,
   )
   put(join(bin, 'scp'), `#!/usr/bin/env bash\nset -eu\n${STRIP}\ncp "\${1#*:}" "\${2#*:}"\n`, 0o755)
@@ -172,6 +191,37 @@ describe('real process over loopback ssh / scp shims', { concurrency: true }, ()
       ['p0'],
     )
     assert.ok(rows[0]!.files.includes(KERNEL_FP_FUZZ_SOAK[0]))
+  })
+
+  for (const lose of ['soak_line', 'node'] as const) {
+    test(`a suites counterexample survives a lost soak (${lose}): fail, one p0 row`, async t => {
+      const s = landed(t, { probe: IDLE_PROBE, soak: '', parity: 'red', lose })
+      const { r } = await s.run()
+      assert.equal(r.status, 1, r.stderr)
+      const got = s.receipt()
+      assert.deepEqual([got.verdict, got.failedNames], ['fail', ['parity pin']])
+      assert.match(got.detail, /returned no soak result line/)
+      assert.deepEqual(
+        s.rows().map(x => x.priority),
+        ['p0'],
+      )
+    })
+  }
+
+  test('clean twin: green suites with a lost soak line are inconclusive, no row', async t => {
+    const s = landed(t, { probe: IDLE_PROBE, soak: '', lose: 'soak_line' })
+    const { r } = await s.run()
+    assert.equal(r.status, 75, r.stderr)
+    assert.equal(s.receipt().verdict, 'inconclusive')
+    assert.deepEqual(s.rows(), [])
+  })
+
+  test('clean twin: green suites on a node lost mid-soak are deferred, no row', async t => {
+    const s = landed(t, { probe: IDLE_PROBE, soak: '', lose: 'node' })
+    const { r, out } = await s.run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.ok(out.action === 'deferred' && out.reason === 'remote_unreachable', r.stdout)
+    assert.deepEqual(s.rows(), [])
   })
 
   test('no admissible node: deferred, nothing ran anywhere', async t => {
