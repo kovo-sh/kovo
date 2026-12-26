@@ -48,7 +48,7 @@ export interface JudgedAssessmentFacts extends SourceReviewFacts {
   /** The reply's argued violation and the branch facts it convicted on (every conviction is auditable post-run). */
   readonly violationCase: string
   readonly steelmanDefense: string
-  readonly citedSpans: readonly CitedSpan[]
+  readonly citedSpans: readonly [CitedSpan, ...CitedSpan[]]
   /** The host-sealed effect the conviction is about. */
   readonly effect: LiveEffectWitness
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */

@@ -159,7 +159,7 @@ export function settleRunSessionLeads(
   graph.trace.count('seam.lead.refuted', selection.refutingCapsules)
   graph.trace.count('seam.lead.explore_admitted', explore.leads.length)
   const admitted = [...selection.leads, ...explore.leads].map(lead => leadRowInput(run.id, lead))
-  let reconciled: ReconciledRunLeads = { leads: [], retracted: 0 }
+  let reconciled: ReconciledRunLeads = { leads: [], retracted: 0, malformedExisting: [] }
   let failed = 0
   if (unreadable === 0) {
     try {
@@ -172,7 +172,7 @@ export function settleRunSessionLeads(
       })
     }
   }
-  const { leads, retracted } = reconciled
+  const { leads, retracted, malformedExisting } = reconciled
   const persisted = admitted.length - failed
   graph.trace.count('seam.lead.persisted', persisted)
   graph.trace.count('seam.lead.retracted', retracted)
@@ -194,6 +194,8 @@ export function settleRunSessionLeads(
     `Review leads settled: ${evaluated} evaluated, ${counts.admitted} admitted, ${persisted} persisted, ${retracted} retracted.`,
     {
       ...counts,
+      // Admitted leads whose stored row was corrupt and is now rewritten (row id and column only).
+      malformedExisting,
       refutingCapsules: selection.refutingCapsules,
       dropReasons: sortedCounts(selection.drops),
       exploreDropReasons: sortedCounts(explore.drops),

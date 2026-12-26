@@ -9,7 +9,8 @@
  *     touched (zero deletions).
  *  4. The GC liveness scans run in a read transaction: they succeed while another connection holds the
  *     write lock; only the short pin-sync phase needs it.
- *  5. A GC walk that hits its registered entry ceiling reports `walkTruncated` and degrades completeness.
+ *  5. A liveness reference column holding valid JSON of the wrong shape faults the snapshot (`corrupt_reference`).
+ *  6. A GC walk that hits its registered entry ceiling reports `walkTruncated` and degrades completeness.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -210,6 +211,56 @@ test('GC liveness scans run in a read transaction while another connection holds
     'read phase sees committed pins',
   )
   assert.ok(snapshot.value.pins.pinned >= 1)
+})
+
+test('GC liveness: valid reference JSON of the wrong shape faults; the declared shape protects its ids', t => {
+  const { store } = makeTempStore(t)
+  seedRun(store, Date.now())
+  const snapshotWith = (table: 'findings' | 'facts' | 'retest_runs', raw: string) => {
+    const column = table === 'findings' ? 'finding' : 'evidence_ids'
+    const client = store.client
+    const prepare = client.prepare.bind(client)
+    // `retest_runs` needs a replay spec to hold a row, so each table's stored text is served at the read itself.
+    client.prepare = (sql =>
+      sql === `SELECT ${column} AS raw FROM ${table}`
+        ? prepare(`SELECT '${raw}' AS raw`)
+        : prepare(sql)) as typeof client.prepare
+    try {
+      return collectGcLivenessSnapshot(client, {
+        isRunEligibleForGc: isEligibleForArtifactTtlPurge,
+        tenantSegment: tenantBlobSegment,
+        inWriteTransaction: fn => store.transaction(fn, { behavior: 'immediate' }),
+        inReadTransaction: fn => store.transaction(fn, { behavior: 'deferred' }),
+        maxBusyAttempts: 1,
+      })
+    } finally {
+      client.prepare = prepare
+    }
+  }
+  for (const [table, raw] of [
+    ['findings', '["ev-1"]'],
+    ['findings', '{"evidenceIds":"ev-1"}'],
+    ['findings', '{"evidenceIds":["ev-1",7]}'],
+    ['facts', '"ev-1"'],
+    ['facts', '{"evidenceIds":["ev-1"]}'],
+    ['retest_runs', '{}'],
+    ['retest_runs', '[null]'],
+  ] as const) {
+    const out = snapshotWith(table, raw)
+    assert.equal(out.status, 'fault', `${table} ${raw}`)
+    if (out.status === 'fault') assert.equal(out.failure.code, 'corrupt_reference')
+  }
+  for (const [table, raw, cited] of [
+    ['findings', '{"id":"f","evidenceIds":[" ev-1 "]}', true],
+    ['findings', '{"id":"legacy"}', false],
+    ['facts', '["ev-1"]', true],
+    ['retest_runs', '["ev-1"]', true],
+    ['retest_runs', '[]', false],
+  ] as const) {
+    const out = snapshotWith(table, raw)
+    assert.equal(out.status, 'ok', `${table} ${raw}`)
+    if (out.status === 'ok') assert.equal(out.value.referencedArtifacts.has('ev-1'), cited)
+  }
 })
 
 test('GC walks that hit their registered ceiling report walkTruncated and degrade completeness', t => {

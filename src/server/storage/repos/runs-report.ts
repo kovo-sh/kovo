@@ -220,7 +220,53 @@ export function buildReportCoverage(
   })
 }
 
-/** Current-goal findings restricted to approved scope, allowed provenance, and live evidence. */
+/** Why a stored current-goal finding is left out of a report. */
+export type ReportExclusionReason =
+  | 'inactive'
+  | 'scope_unapproved'
+  | 'provenance_disallowed'
+  | 'tainted_chain_fact'
+  | 'no_evidence'
+  | 'evidence_not_current'
+  | 'access_receipt_mismatch'
+
+type ReportFinding = Finding & FindingProvenanceFields
+
+/** One stored finding's place in a report: carried, or left out for a named reason. */
+export type ReportFindingSelection =
+  | { readonly kind: 'included'; readonly finding: ReportFinding }
+  | {
+      readonly kind: 'excluded'
+      readonly findingId: string
+      readonly status: Finding['status']
+      readonly reason: ReportExclusionReason
+    }
+
+/** Gap wording per exclusion; a superseded (`inactive`) finding is no gap, its successor is reported. */
+const EXCLUSION_GAP = {
+  scope_unapproved: 'its host is no longer in the approved scope.',
+  provenance_disallowed: 'a source origin it relies on is no longer approved.',
+  tainted_chain_fact: 'a fact in its chain was invalidated by a scope change.',
+  no_evidence: 'it cites no recorded evidence.',
+  evidence_not_current: 'its evidence is not current for this goal and scope revision.',
+  access_receipt_mismatch: 'its evidence does not match the retained access verification.',
+} as const satisfies Record<Exclude<ReportExclusionReason, 'inactive'>, string>
+
+/** The findings a report carries; every confirmed finding left out (never a superseded one) is pushed onto `gaps`. */
+export function includedReportFindings(
+  selections: readonly ReportFindingSelection[],
+  gaps: string[],
+): ReportFinding[] {
+  return selections.flatMap(selection => {
+    if (selection.kind === 'included') return [selection.finding]
+    const { findingId, status, reason } = selection
+    if (status === 'confirmed' && reason !== 'inactive')
+      gaps.push(`Confirmed finding ${findingId} was omitted: ${EXCLUSION_GAP[reason]}`)
+    return []
+  })
+}
+
+/** Current-goal findings, each selected by approved scope, allowed provenance, and live evidence. */
 export function selectReportFindings(
   host: RunsFacadeHost,
   run: Run,
@@ -229,7 +275,7 @@ export function selectReportFindings(
   taintedFactIds: ReadonlySet<string>,
   currentEvidence: ReadonlySet<string>,
   retainedAccess: ReadonlyMap<string, RetainedAccessVerification>,
-) {
+): ReportFindingSelection[] {
   return host.session.db
     .select()
     .from(tables.findings)
@@ -237,7 +283,7 @@ export function selectReportFindings(
       and(eq(tables.findings.runId, run.id), eq(tables.findings.goalRevision, run.goalRevision)),
     )
     .all()
-    .flatMap(row => {
+    .map((row): ReportFindingSelection => {
       const { assetId, checkId, caseId, findingKind, sourceOrigins, replaySpecId } = row
       // Row columns win over the embedded finding; a field absent on both sides stays absent.
       const verificationTier = row.verificationTier ?? row.finding.verificationTier
@@ -247,7 +293,7 @@ export function selectReportFindings(
       const confidenceRationale = row.confidenceRationale ?? row.finding.confidenceRationale
       const severityChangeConditions =
         row.severityChangeConditions ?? row.finding.severityChangeConditions
-      const finding: Finding & FindingProvenanceFields = {
+      const finding: ReportFinding = {
         ...row.finding,
         ...(verificationTier !== undefined ? { verificationTier } : {}),
         ...(fingerprintHash !== undefined ? { fingerprintHash } : {}),
@@ -264,35 +310,46 @@ export function selectReportFindings(
         ...(row.parentFindingIds?.length ? { parentFindingIds: row.parentFindingIds } : {}),
         verificationStatus: row.verificationClass,
       }
-      if (!isActiveFinding(finding)) return []
+      const included = (reported: ReportFinding): ReportFindingSelection => ({
+        kind: 'included',
+        finding: reported,
+      })
+      const excluded = (reason: ReportExclusionReason): ReportFindingSelection => ({
+        kind: 'excluded',
+        findingId: row.id,
+        status: finding.status,
+        reason,
+      })
+      if (!isActiveFinding(finding)) return excluded('inactive')
       const isStaticVerified =
         finding.status === 'static_verified' || finding.verificationTier === 'static_verified'
       if (!isStaticVerified) {
-        if (!run.approved.includes(assetId) || !approvedOrigins.has(finding.origin)) return []
-        if (sourceOrigins.some(o => !provenanceAllowed(o))) return []
+        if (!run.approved.includes(assetId) || !approvedOrigins.has(finding.origin))
+          return excluded('scope_unapproved')
+        if (sourceOrigins.some(o => !provenanceAllowed(o))) return excluded('provenance_disallowed')
       } else {
         // Static-verified findings may reference approved origins or synthetic 'https://static-analysis.invalid'
         const nonSynthetic = sourceOrigins.filter(o => o !== 'https://static-analysis.invalid')
-        if (nonSynthetic.some(o => !provenanceAllowed(o))) return []
+        if (nonSynthetic.some(o => !provenanceAllowed(o))) return excluded('provenance_disallowed')
       }
-      if (finding.chainFactIds?.some(fid => taintedFactIds.has(fid))) return []
-      if (!finding.evidenceIds.length && !finding.exchangeIds?.length) return []
+      if (finding.chainFactIds?.some(fid => taintedFactIds.has(fid)))
+        return excluded('tainted_chain_fact')
+      if (!finding.evidenceIds.length && !finding.exchangeIds?.length)
+        return excluded('no_evidence')
       if (findingKind === 'multi_step_chain') {
         const chainSpecId = replaySpecId ?? finding.replaySpecId
-        return [
-          {
-            ...finding,
-            findingKind,
-            ...(chainSpecId !== undefined ? { replaySpecId: chainSpecId } : {}),
-          },
-        ]
+        return included({
+          ...finding,
+          findingKind,
+          ...(chainSpecId !== undefined ? { replaySpecId: chainSpecId } : {}),
+        })
       }
-      if (finding.evidenceIds.every(eid => currentEvidence.has(eid))) return [finding]
+      if (finding.evidenceIds.every(eid => currentEvidence.has(eid))) return included(finding)
       const retained = retainedAccess.get(assetId)
       const check = finding.check
+      // Only an access-policy finding can rest on a retained verification instead of current evidence.
+      if (!retained || checkId !== 'access-policy') return excluded('evidence_not_current')
       if (
-        !retained ||
-        checkId !== 'access-policy' ||
         finding.status !== 'confirmed' ||
         finding.origin !== retained.origin ||
         check?.id !== 'access-policy' ||
@@ -301,11 +358,11 @@ export function selectReportFindings(
         !finding.evidenceIds.includes(retained.sourceId) ||
         !finding.evidenceIds.includes(retained.receiptId)
       )
-        return []
+        return excluded('access_receipt_mismatch')
       const verified = retained.checks.find(item => item.caseId === caseId && item.status === 'gap')
       if (!verified || verified.observed !== check.observed || verified.expected !== check.expected)
-        return []
-      return [{ ...finding, evidenceIds: [retained.sourceId, retained.evidenceId] }]
+        return excluded('access_receipt_mismatch')
+      return included({ ...finding, evidenceIds: [retained.sourceId, retained.evidenceId] })
     })
 }
 
