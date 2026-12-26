@@ -4,8 +4,8 @@
  * aliases `identity_binding` / `password_recovery`) settles first, explicitly, through its own projector. A legacy
  * single-hop `control` + `probe` round never reaches this builder: the host routes it to the terminal settlement first
  * ({@link isMultiStepAuthRound}, `preparations/auth-state-machine.ts`). Arms are read by role tag with the registry's role
- * synonyms (`roleAliases`, canonical tag first); settlement params are the round's effective args (`--args` overlaid
- * with `kovo.bind({ params })`).
+ * synonyms (`roleAliases`; a step bound to several exchanges is an `ambiguous_role_slot` gap); settlement params are
+ * the round's effective args (`--args` overlaid with `kovo.bind({ params })`).
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
@@ -21,7 +21,7 @@ import {
   isIdentityBindingCall,
   settleIdentityBindingCall,
 } from '../../prove-identity-binding-settlement.ts'
-import { firstRoleArm, oracleModeContractsOf } from '../../prove-oracle-routing.ts'
+import { oracleModeContractsOf, roleArmOf, soleRoleArms } from '../../prove-oracle-routing.ts'
 import { readbackShapeRejectFactsOf } from '../../prove-readback-shape-diff.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
@@ -41,19 +41,6 @@ export const settle = (ctx: AuthRoundContext): RoundExecutionResult =>
     ? settleIdentityBindingCall(ctx.core, ctx.state, ctx.input)
     : settleStateMachine(ctx)
 
-/** The round's state-machine arms by role and its declared flawed parameter. */
-function stepsOf({ state, input }: Pick<ProjectorSettlementContext, 'state' | 'input'>) {
-  const contracts = oracleModeContractsOf(input.oracle, input.mode)
-  const roleArmOf = (role: string) => firstRoleArm(state.exchanges, contracts, role)
-  return {
-    baseline: roleArmOf('baseline'),
-    control: roleArmOf('control'),
-    transition: roleArmOf('probe'),
-    readback: roleArmOf('afterRead'),
-    declared: effectiveProveArgs(state.bindings)['flawedParameter'],
-  }
-}
-
 /**
  * Whether the round carries multi-step state-machine signals (`baseline` / `afterRead` tags, the `state_transition` /
  * `denied_transition_readback` mode, or `flawedParameter`) or names the `identity_binding` mode; any other round is a
@@ -65,8 +52,13 @@ export function isMultiStepAuthRound(
   if (isIdentityBindingCall(ctx.input)) return true
   const { mode } = ctx.input
   if (mode === 'state_transition' || mode === 'denied_transition_readback') return true
-  const { baseline, readback, declared } = stepsOf(ctx)
-  return typeof declared === 'string' || baseline !== undefined || readback !== undefined
+  const contracts = oracleModeContractsOf(ctx.input.oracle, mode)
+  const bound = (role: string) => roleArmOf(ctx.state.exchanges, contracts, role).kind !== 'none'
+  return (
+    typeof effectiveProveArgs(ctx.state.bindings)['flawedParameter'] === 'string' ||
+    bound('baseline') ||
+    bound('afterRead')
+  )
 }
 
 /** The kernel input over the four recorded steps -> the untouched kernel -> its verdict, relayed. */
@@ -77,7 +69,16 @@ function settleStateMachine({
   envelope,
 }: AuthRoundContext): RoundExecutionResult {
   const pathTemplate = inferPathTemplate(input, state)
-  const { baseline, control, transition, readback, declared } = stepsOf({ state, input })
+  const steps = soleRoleArms(state.exchanges, oracleModeContractsOf(input.oracle, input.mode), [
+    'baseline',
+    'control',
+    'probe',
+    'afterRead',
+  ])
+  if (steps.kind === 'ambiguous')
+    return rejectedSettlement(pathTemplate, steps.code, steps.why, 'auth_state_machine')
+  const { baseline, control, probe: transition, afterRead: readback } = steps.arms
+  const declared = effectiveProveArgs(state.bindings)['flawedParameter']
   if (
     !baseline ||
     !control ||

@@ -38,8 +38,8 @@ import {
 } from '../../prove-round-state.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import {
-  firstRoleArm,
   oracleModeContractsOf,
+  soleRoleArms,
   type OracleCapabilityStatus,
 } from '../../prove-oracle-routing.ts'
 import {
@@ -63,6 +63,14 @@ const FILE_BOUNDARY_MODES: Readonly<Record<FileBoundaryMode, true>> = {
   out_of_root_write: true,
   archive_slip: true,
   archive_entry_traversal: true,
+}
+type FileBoundaryRole = 'upload' | 'baseline' | 'benignControl' | 'variant'
+/** The single-exchange roles each mode reads (`afterRead` is a series: {@link asyncReadbackOf}). */
+const FILE_BOUNDARY_ROLES: Readonly<Record<FileBoundaryMode, readonly FileBoundaryRole[]>> = {
+  out_of_root_read: ['baseline', 'benignControl', 'variant'],
+  out_of_root_write: ['benignControl', 'variant'],
+  archive_slip: ['benignControl', 'variant'],
+  archive_entry_traversal: ['upload', 'benignControl', 'variant'],
 }
 /** A call's mode: absent = the route default `out_of_root_read`; an unknown name is `null` (never coerced). */
 function fileBoundaryModeOf(mode: string | undefined): FileBoundaryMode | null {
@@ -215,10 +223,10 @@ function fileBoundaryCustodyOf({
   const refusal = modeRefusal(mode, core.fsSentinels)
   if (refusal) return reject(refusal.code, `${mode} cannot settle here: ${refusal.detail}`)
   const contracts = oracleModeContractsOf(input.oracle, input.mode)
-  const arm = (role: string) => firstRoleArm(state.exchanges, contracts, role)
-  const [benignControl, variant] = [arm('benignControl'), arm('variant')]
+  const read = soleRoleArms(state.exchanges, contracts, FILE_BOUNDARY_ROLES[mode])
+  if (read.kind === 'ambiguous') return reject(read.code, read.why)
+  const { upload, baseline, benignControl, variant } = read.arms
   if (mode === 'archive_entry_traversal') {
-    const upload = arm('upload')
     if (
       !upload ||
       !benignControl ||
@@ -239,7 +247,6 @@ function fileBoundaryCustodyOf({
   }
   switch (mode) {
     case 'out_of_root_read': {
-      const baseline = arm('baseline')
       const distinct = new Set([baseline, benignControl, variant]).size === 3
       if (!baseline || !benignControl || !variant || !distinct) {
         const why = `${mode} needs 3 distinct exchanges: baseline, benignControl, variant (${ORACLE_DOC} shows the runnable round).`

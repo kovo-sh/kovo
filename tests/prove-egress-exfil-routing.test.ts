@@ -355,6 +355,17 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
     assert.equal(outcome.reasonCode, 'missing_egress_exfil_arms', JSON.stringify(outcome))
   })
 
+  it('a re-bound seed is refused before draining, never judged on its first exchange', async () => {
+    const script = `${CROSS_TENANT_SCRIPT}
+const again = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: 'x' } })
+kovo.bind({ victimSetup: again })`
+    const { outcome, judged } = await proveEgress('egress-rebound', 'vulnerable', script)
+    assert.deepEqual(judged, [], 'refused before the kernel: nothing to account for')
+    assert.equal(outcome.confirmed, false)
+    assert.equal(outcome.reasonCode, 'ambiguous_role_slot', JSON.stringify(outcome))
+    assert.match(outcome.hint ?? '', /victimSetup holds 2 exchanges/)
+  })
+
   it('an owner-checking clean twin never confirms (0 FP)', async () => {
     const { outcome, counters, judged } = await proveEgress(
       'egress-clean',

@@ -42,9 +42,9 @@ import {
   roundMintedCanaries,
 } from '../../prove-fact-exchange-views.ts'
 import {
-  firstRoleArm,
   oracleModeContractsOf,
   resolveOracleRoute,
+  soleRoleArms,
 } from '../../prove-oracle-routing.ts'
 import {
   inferPathTemplate,
@@ -194,8 +194,9 @@ function membershipRoundOf(
   pathTemplate: string | undefined,
 ): FieldScopeRound {
   const open = (code: string, hint: string) => settled(gap(pathTemplate, code, hint))
-  const tagged = MEMBERSHIP_ARMS.map(role => firstRoleArm(state.exchanges, modes, role))
-  const [b0, t1, f1, f2, t2, b1] = tagged
+  const reads = soleRoleArms(state.exchanges, modes, MEMBERSHIP_ARMS)
+  if (reads.kind === 'ambiguous') return open(reads.code, reads.why)
+  const { b0, t1, f1, f2, t2, b1 } = reads.arms
   if (!b0 || !t1 || !f1 || !f2 || !t2 || !b1)
     return open(
       'missing_witness_role',
@@ -374,8 +375,9 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
   const pathTemplate = inferPathTemplate(input, state)
   if (modes.length === 1 && modes[0]!.mode === MEMBERSHIP_MODE)
     return membershipRoundOf(core, state, modes, pathTemplate)
-  const priv = firstRoleArm(state.exchanges, modes, 'baseline')
-  const probe = firstRoleArm(state.exchanges, modes, 'probe')
+  const reads = soleRoleArms(state.exchanges, modes, ['baseline', 'probe'])
+  if (reads.kind === 'ambiguous') return settled(gap(pathTemplate, reads.code, reads.why))
+  const { baseline: priv, probe } = reads.arms
   // The registry contract's two required slots (its other roles are optional: the kernel derives every p_low mask).
   if (!priv || !probe || priv === probe)
     return settled(
