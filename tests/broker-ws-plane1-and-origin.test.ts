@@ -41,6 +41,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
+import { wsResolver } from './helpers/ws-handle-resolver.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
@@ -318,11 +319,11 @@ test('kovo.ws origin: only a round-minted canary origin is admitted (fail closed
     { kind: 'corsCanaryOrigin', plaintext: CANARY_ORIGIN },
     { kind: 'redirectCanary', plaintext: 'https://kovo-redirect-00.invalid' },
   ])
-  const same = planProveWebsocket({ url: '/socket' }, scope, t => t)
+  const same = planProveWebsocket({ url: '/socket' }, scope, wsResolver())
   assert.equal(same.originHeader, ORIGIN)
   assert.deepEqual(same.originAttestation, { kind: 'same_origin' })
 
-  const minted = planProveWebsocket({ url: '/socket', origin: CANARY_ORIGIN }, scope, t => t)
+  const minted = planProveWebsocket({ url: '/socket', origin: CANARY_ORIGIN }, scope, wsResolver())
   assert.equal(minted.originHeader, CANARY_ORIGIN)
   assert.deepEqual(minted.originAttestation, {
     kind: 'host_minted_cross_site',
@@ -331,7 +332,7 @@ test('kovo.ws origin: only a round-minted canary origin is admitted (fail closed
 
   for (const origin of ['https://third-party.invalid', 'https://kovo-redirect-00.invalid']) {
     assert.throws(
-      () => planProveWebsocket({ url: '/socket', origin }, scope, t => t),
+      () => planProveWebsocket({ url: '/socket', origin }, scope, wsResolver()),
       (err: unknown) => err instanceof ProveWsRequestError && err.code === 'unminted_origin',
     )
   }
