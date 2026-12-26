@@ -151,6 +151,29 @@ function logProof(persona: string, origin: string, names: string[], proof: Prove
   console.info(JSON.stringify({ ...event, persona, origin }))
 }
 
+/**
+ * Whether the cookies stand because nothing speaks against them: only answers after the sign-in issued the candidates (a
+ * workspace id of a data call), and no replay decided anything. A header the sign-in itself issued, a private page that
+ * answered to the headers, or a second sign-in (asked for only after such a page) still needs the cookies proven.
+ */
+function cookiesUncontested(
+  {
+    candidates,
+    cookies,
+    pass,
+  }: Pick<ProofInput, 'candidates' | 'pass'> & {
+    readonly cookies: readonly PersonaCookieRecord[]
+  },
+  unproven: readonly UnprovenReason[],
+): boolean {
+  return (
+    pass.kind === 'first' &&
+    cookies.length > 0 &&
+    [...candidates.values()].every(({ issuedBySignIn }) => !issuedBySignIn) &&
+    unproven.every(reason => reason === 'no_private_witness' || reason === 'replay_failed')
+  )
+}
+
 /** Prove and settle the candidates of one completed sign-in. */
 export async function settleSessionHeaders(
   input: Omit<ProofInput, 'cookieFor'> & {
@@ -220,14 +243,16 @@ export async function settleSessionHeaders(
     provenValues.push(...proof.credential.map(({ value }) => value))
   }
   const settled = [...proofs.byOrigin.values()]
+  const unproven = [...new Set(settled.flatMap(p => (p.kind === 'unproven' ? [p.reason] : [])))]
   return {
     headersByOrigin,
     provenOrigins,
     provenValues,
     custody: custodyOf(minted, companions),
     scrub,
-    unproven: [...new Set(settled.flatMap(p => (p.kind === 'unproven' ? [p.reason] : [])))],
-    cookieStands: settled.some(proof => proof.kind === 'cookie_session'),
+    unproven,
+    cookieStands:
+      settled.some(proof => proof.kind === 'cookie_session') || cookiesUncontested(input, unproven),
     needsSecondSignIn: false,
   }
 }
