@@ -696,6 +696,7 @@ if (( active < 3 && ready_count > 0 )); then
 fi
 
 printf '%s' "$pulse_cluster_json" | node "$PULSE_CLUSTER" render || printf 'cluster: unavailable (render failed)\n'
+node "$(dirname "$PULSE_CLUSTER")/pulse-proof-gt-bundle.mts" || printf 'ACTION PROOF-GT BUNDLE: broken or unreadable on this host\n'
 
 node -e '
   let f = {};

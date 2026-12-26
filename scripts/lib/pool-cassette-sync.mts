@@ -4,12 +4,19 @@
  * land in the same dir on each non-`local` pool node, so a worker replays them with `scripts/proof-gt-replay.mts`
  * (the remote prelude exports `KOVO_PROOF_GT_CASSETTES_DIR`) and the prove-flip gate finds them.
  *
- * Skip: a sha256 signature over each bundle's name + size + mtime is written to a per-host sentinel after a clean
- * rsync. One `ssh` probe reads it back (and checks each bundle file still exists); a match skips the host with no
- * rsync, so an unchanged bundle set costs one round trip per host, in parallel.
+ * Host layout: each alias (`latest.jsonl.gz`) is a symlink to an immutable `bundles/<sha256-16>.jsonl.gz`;
+ * `manifest.json` records every alias of the last sync with its full content sha256.
+ *
+ * Per host: one `ssh` probe hashes the published manifest and bundles and reads the alias links; when all of them match
+ * the local manifest the host is `unchanged` (no transfer). Otherwise the bundles the host lacks are rsynced to a private
+ * `.incoming-<uuid>/`, then one publish script, under the host's `flock`, checks every staged file against the manifest
+ * and only then swaps each alias (`ln -s` + `mv -T`, i.e. rename(2)), writing the manifest last. A digest mismatch swaps
+ * nothing. The bundles of the previous two manifests stay on disk, so a reader that resolved an alias before the swap
+ * (scripts/lib/proof-gt-bundle-pin.mts) finishes on the bytes it started with.
  *
  * CLI (`scripts/sync-proof-gt-cassettes.sh` execs it): `node scripts/lib/pool-cassette-sync.mts [<file>...]`
- * (default: the bundle set above). One `SYNC_OK <host>[ (unchanged)]` / `SYNC_FAIL <host> step=<s> exit=<n>` line
+ * (default: the bundle set above). One `SYNC_OK <host> manifest=<sha256-16>[ (unchanged)]` or
+ * `SYNC_FAIL <host> step=<s> exit=<n>` line
  * per host, then `SYNC_SUMMARY ok=<n> fail=<n>`. Exit 0 all ok, 1 any host failed, 2 usage / missing file /
  * registry error. Env: KOVO_POOL_CONFIG (explicit compute-pool.json), KOVO_SSH_BIN, KOVO_RSYNC_BIN,
  * KOVO_SSH_CONNECT_TIMEOUT (default 10).
@@ -20,20 +27,23 @@
  * worker never hangs the dispatch or the prove-flip gate.
  */
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PROOF_GT_CASSETTES_REL } from './kovo-paths.mts'
 import { loadPoolConfig } from './pool-registry.mts'
+import { bundleFileName, PROOF_GT_BUNDLES_DIR, sha256Hex } from './proof-gt-bundle-pin.mts'
+import { shellQuote } from './shell-quote.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
-/** The per-host sentinel holding the last cleanly synced bundle-set signature. */
-const CASSETTE_SYNC_SENTINEL = '.kovo-cassette-sync'
-const SIGNATURE_RE = /^[0-9a-f]{64}$/
+/** Serialises publishes on one host. The kernel drops an flock with its holder, so a dead publisher never blocks. */
+const HOST_LOCK = '.kovo-cassette-sync.lock'
+/** How long a publish waits for another coordinator's publish (below the ssh call's own wall clock). */
+const HOST_LOCK_WAIT_SEC = 30
 const SYNC_BUFFER = 4 << 20
-/** Wall-clock kill for one ssh probe / sentinel write. */
+/** Wall-clock kill for one ssh probe / publish. */
 const SSH_CALL_TIMEOUT_MS = 60_000
 /** Wall-clock kill for one rsync of the bundle set (the `--timeout` idle bound catches a stalled stream sooner). */
 const RSYNC_WALL_TIMEOUT_MS = 600_000
@@ -64,20 +74,50 @@ function proofGtBundleFiles(dir: string): string[] {
     .filter(f => statSync(f).isFile())
 }
 
-/** sha256 over each file's basename, size and mtime: the bundle-set identity the sentinel stores. */
-function cassetteSignature(files: readonly string[]): string {
-  const h = createHash('sha256')
-  for (const f of files) {
-    const st = statSync(f)
-    h.update(`${basename(f)}\0${st.size}\0${Math.trunc(st.mtimeMs)}\n`)
-  }
-  return h.digest('hex')
+/** One alias of the bundle set: the local file it resolves to now, and the immutable bundle it publishes. */
+interface BundleEntry {
+  readonly alias: string
+  readonly source: string
+  readonly sha256: string
+  readonly bundle: string
+}
+interface BundleSet {
+  readonly entries: readonly BundleEntry[]
+  /** The exact `manifest.json` text, and its sha256 (the identity of the set). */
+  readonly manifest: string
+  readonly manifestSha256: string
 }
 
-type SyncStep = 'probe' | 'rsync' | 'sentinel'
+/** Aliases are spliced into remote shell text, so only a plain file name is accepted. */
+const ALIAS_RE = /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.jsonl(?:\.gz)?$/
+
+/** Hash the content of `files` into the set to publish; throws on an unreadable file, bad name or duplicate alias. */
+function describeBundles(files: readonly string[]): BundleSet {
+  const entries = files.map((file): BundleEntry => {
+    const alias = basename(file)
+    if (!ALIAS_RE.test(alias)) throw new Error(`${file}: not a .jsonl[.gz] cassette bundle name`)
+    // Resolve first: a local alias swapped after this line still transfers the bytes hashed here.
+    const source = realpathSync(file)
+    const sha256 = sha256Hex(readFileSync(source))
+    return { alias, source, sha256, bundle: bundleFileName(sha256, alias) }
+  })
+  if (new Set(entries.map(e => e.alias)).size !== entries.length)
+    throw new Error('two cassette files share one name')
+  const manifest = `${JSON.stringify(
+    {
+      schema: 'proof_gt_bundle_manifest_v1',
+      bundles: entries.map(({ alias, bundle, sha256 }) => ({ alias, bundle, sha256 })),
+    },
+    null,
+    2,
+  )}\n`
+  return { entries, manifest, manifestSha256: sha256Hex(manifest) }
+}
+
+type SyncStep = 'probe' | 'rsync' | 'publish'
 export type HostSyncOutcome =
-  | { readonly kind: 'unchanged'; readonly host: string }
-  | { readonly kind: 'synced'; readonly host: string }
+  | { readonly kind: 'unchanged'; readonly host: string; readonly manifestSha256: string }
+  | { readonly kind: 'synced'; readonly host: string; readonly manifestSha256: string }
   | {
       readonly kind: 'failed'
       readonly host: string
@@ -127,7 +167,7 @@ const defaultSyncRun: SyncRun = (cmd, args, timeoutMs) =>
     )
   })
 
-/** The bounded ssh argv every probe / rsync transport / sentinel write uses. */
+/** The bounded ssh argv every probe / rsync transport / publish uses. */
 const sshArgv = (tools: SyncTools): string[] => [
   tools.ssh,
   '-o',
@@ -140,20 +180,82 @@ const sshArgv = (tools: SyncTools): string[] => [
   'ServerAliveCountMax=2',
 ]
 
-const shSingleQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
+const REMOTE_DIR = `~/${PROOF_GT_CASSETTES_REL}`
 
-/** One host: probe the sentinel; on a mismatch rsync every bundle, then record the signature. */
+/** The state lines a host prints when it already serves `set`; the probe prints its actual ones. */
+const manifestLine = (set: BundleSet): string => `manifest ${set.manifestSha256}`
+const bundleLine = (e: BundleEntry): string => `bundle ${e.bundle} ${e.sha256}`
+const aliasLine = (e: BundleEntry): string => `alias ${e.alias} ${PROOF_GT_BUNDLES_DIR}/${e.bundle}`
+
+/** Print the host's manifest digest, the digest of each expected bundle it holds, and each alias's link target. */
+function probeScript(set: BundleSet): string {
+  const bundles = [...new Set(set.entries.map(e => e.bundle))].join(' ')
+  const aliases = set.entries.map(e => e.alias).join(' ')
+  return [
+    `mkdir -p ${REMOTE_DIR} && cd ${REMOTE_DIR} || exit 1`,
+    'if [ -f manifest.json ]; then echo "manifest $(sha256sum < manifest.json | cut -c1-64)"; fi',
+    `for b in ${bundles}; do if [ -f "${PROOF_GT_BUNDLES_DIR}/$b" ]; then ` +
+      `echo "bundle $b $(sha256sum < "${PROOF_GT_BUNDLES_DIR}/$b" | cut -c1-64)"; fi; done`,
+    `for a in ${aliases}; do if [ -L "$a" ]; then echo "alias $a $(readlink "$a")"; fi; done`,
+    'exit 0',
+  ].join('; ')
+}
+
+/** Verify every bundle, then swap the aliases, then commit the manifest; prints `published <sha>` only at the end. */
+function publishScript(set: BundleSet, incoming: string): string {
+  const staleMinutes = Math.ceil((2 * RSYNC_WALL_TIMEOUT_MS) / 60_000)
+  const lines = [
+    'set -eu',
+    'umask 077',
+    `cd ${REMOTE_DIR}`,
+    `incoming=${incoming}`,
+    `trap 'rm -rf -- "$incoming"' EXIT`,
+    `exec 9>${HOST_LOCK}`,
+    `flock -w ${HOST_LOCK_WAIT_SEC} 9 || { echo "another publish holds ${HOST_LOCK}" >&2; exit 75; }`,
+    `mkdir -p ${PROOF_GT_BUNDLES_DIR}`,
+    'verify() {',
+    '  [ -f "$2" ] && [ "$(sha256sum < "$2" | cut -c1-64)" = "$1" ] && return 0',
+    '  echo "manifest mismatch: $2 is not sha256=$1" >&2; exit 65',
+    '}',
+    // stage <sha256> <bundle> <incoming name>: a bundle the host already held was never sent.
+    'stage() {',
+    `  if [ -f "$incoming/$3" ]; then verify "$1" "$incoming/$3"; mv -f -- "$incoming/$3" "${PROOF_GT_BUNDLES_DIR}/$2"`,
+    `  else verify "$1" "${PROOF_GT_BUNDLES_DIR}/$2"; fi`,
+    '}',
+    `swap() { ln -sfn "${PROOF_GT_BUNDLES_DIR}/$2" ".swap.$1"; mv -Tf -- ".swap.$1" "$1"; }`,
+    ...set.entries.map(e => `stage ${e.sha256} ${e.bundle} ${shellQuote(basename(e.source))}`),
+    ...set.entries.map(e => `swap ${e.alias} ${e.bundle}`),
+    `printf '%s' ${shellQuote(set.manifest)} > .swap.manifest.json`,
+    'if ! cmp -s .swap.manifest.json manifest.json; then',
+    '  if [ -f manifest.1.json ]; then mv -f manifest.1.json manifest.2.json; fi',
+    '  if [ -f manifest.json ]; then cp -f manifest.json manifest.1.json; fi',
+    'fi',
+    'mv -f .swap.manifest.json manifest.json',
+    // Keep what a live alias or one of the last three manifests names.
+    'live=$(for a in *.jsonl *.jsonl.gz; do if [ -L "$a" ]; then readlink "$a"; fi; done)',
+    `for b in ${PROOF_GT_BUNDLES_DIR}/*; do`,
+    '  if printf "%s\\n" "$live" | grep -qxF -- "$b"; then continue; fi',
+    '  if cat manifest.json manifest.[12].json 2>/dev/null | grep -F -- "\\"${b##*/}\\"" >/dev/null; then continue; fi',
+    '  rm -f -- "$b"',
+    'done',
+    'rm -f .kovo-cassette-sync', // the retired size+mtime sentinel
+    // A staging dir older than any live rsync can be belongs to a dead coordinator.
+    `find . -maxdepth 1 -name '.incoming-*' -mmin +${staleMinutes} -exec rm -rf -- {} +`,
+    `echo ${shellQuote(`published ${set.manifestSha256}`)}`,
+  ]
+  return `sh -c ${shellQuote(lines.join('\n'))}`
+}
+
+/** One host: probe; on any difference stage the bundles it lacks, then verify and publish them. */
 async function syncHost(
   host: string,
-  files: readonly string[],
-  signature: string,
+  set: BundleSet,
   tools: SyncTools,
   run: SyncRun,
 ): Promise<HostSyncOutcome> {
-  if (!SIGNATURE_RE.test(signature)) throw new Error(`cassette sync: bad signature ${signature}`)
   const ssh = sshArgv(tools)
-  const names = files.map(f => shSingleQuote(basename(f))).join(' ')
-  const dir = `~/${PROOF_GT_CASSETTES_REL}`
+  const onHost = (script: string) =>
+    run(ssh[0]!, [...ssh.slice(1), host, script], SSH_CALL_TIMEOUT_MS)
   const fail = (step: SyncStep, r: RunResult): HostSyncOutcome => ({
     kind: 'failed',
     host,
@@ -161,27 +263,44 @@ async function syncHost(
     exit: r.exit,
     stderr: r.stderr.trim(),
   })
-  // A missing bundle file prints no signature, so the host re-syncs.
-  const probe = `mkdir -p ${dir} && cd ${dir} && for f in ${names}; do [ -f "$f" ] || exit 0; done; cat ${CASSETTE_SYNC_SENTINEL} 2>/dev/null; exit 0`
-  const seen = await run(ssh[0]!, [...ssh.slice(1), host, probe], SSH_CALL_TIMEOUT_MS)
+  const { manifestSha256 } = set
+  const seen = await onHost(probeScript(set))
   if (seen.exit !== '0') return fail('probe', seen)
-  if (seen.stdout.trim() === signature) return { kind: 'unchanged', host }
-  const copied = await run(
-    tools.rsync,
-    [
-      '-az',
-      `--timeout=${RSYNC_IO_TIMEOUT_SEC}`,
-      '-e',
-      ssh.join(' '),
-      ...files,
-      `${host}:${PROOF_GT_CASSETTES_REL}/`,
-    ],
-    RSYNC_WALL_TIMEOUT_MS,
+  const state = new Set(seen.stdout.split('\n'))
+  const missing = set.entries.filter(e => !state.has(bundleLine(e)))
+  if (
+    missing.length === 0 &&
+    state.has(manifestLine(set)) &&
+    set.entries.every(e => state.has(aliasLine(e)))
   )
-  if (copied.exit !== '0') return fail('rsync', copied)
-  const mark = `printf '%s\\n' ${signature} > ${dir}/${CASSETTE_SYNC_SENTINEL}`
-  const marked = await run(ssh[0]!, [...ssh.slice(1), host, mark], SSH_CALL_TIMEOUT_MS)
-  return marked.exit === '0' ? { kind: 'synced', host } : fail('sentinel', marked)
+    return { kind: 'unchanged', host, manifestSha256 }
+
+  const incoming = `.incoming-${randomUUID()}`
+  if (missing.length > 0) {
+    const copied = await run(
+      tools.rsync,
+      [
+        '-az',
+        `--timeout=${RSYNC_IO_TIMEOUT_SEC}`,
+        '-e',
+        ssh.join(' '),
+        ...new Set(missing.map(e => e.source)),
+        `${host}:${PROOF_GT_CASSETTES_REL}/${incoming}/`,
+      ],
+      RSYNC_WALL_TIMEOUT_MS,
+    )
+    if (copied.exit !== '0') {
+      const swept = await onHost(`rm -rf ${REMOTE_DIR}/${incoming}`)
+      const left = swept.exit === '0' ? '' : `\nleft ${incoming} behind (exit ${swept.exit})`
+      return fail('rsync', { ...copied, stderr: `${copied.stderr.trim()}${left}` })
+    }
+  }
+  const published = await onHost(publishScript(set, incoming))
+  if (published.exit !== '0') return fail('publish', published)
+  // Exit 0 alone proves nothing (a login shell can swallow the script): the host must name the manifest it serves.
+  return published.stdout.split('\n').includes(`published ${manifestSha256}`)
+    ? { kind: 'synced', host, manifestSha256 }
+    : fail('publish', { ...published, exit: 'unconfirmed' })
 }
 
 /** Every non-`local` pool node's ssh target (KOVO_POOL_CONFIG names an explicit registry file). */
@@ -197,23 +316,22 @@ function poolSyncHosts(env: Env): string[] {
   return nodes.filter(n => !n.local).map(n => n.host ?? n.name)
 }
 
-/** Sync `files` to every host in parallel; one outcome per host, in host order. */
+/** Sync `set` to every host in parallel; one outcome per host, in host order. */
 function syncCassettesToHosts(
   hosts: readonly string[],
-  files: readonly string[],
+  set: BundleSet,
   deps: { tools: SyncTools; run?: SyncRun },
 ): Promise<HostSyncOutcome[]> {
-  const signature = cassetteSignature(files)
   const run = deps.run ?? defaultSyncRun
-  return Promise.all(hosts.map(h => syncHost(h, files, signature, deps.tools, run)))
+  return Promise.all(hosts.map(h => syncHost(h, set, deps.tools, run)))
 }
 
 function formatHostSync(o: HostSyncOutcome): string {
   switch (o.kind) {
     case 'synced':
-      return `SYNC_OK ${o.host}`
+      return `SYNC_OK ${o.host} manifest=${o.manifestSha256.slice(0, 16)}`
     case 'unchanged':
-      return `SYNC_OK ${o.host} (unchanged)`
+      return `SYNC_OK ${o.host} manifest=${o.manifestSha256.slice(0, 16)} (unchanged)`
     case 'failed':
       return `SYNC_FAIL ${o.host} step=${o.step} exit=${o.exit}`
     default:
@@ -242,6 +360,13 @@ export async function syncProofGtCassettesForJobs(
     deps.say(`[kovo-dispatch] PROOF_GT_CASSETTE_SYNC skipped=no-local-bundle jobs=${wanted}`)
     return []
   }
+  let set: BundleSet
+  try {
+    set = describeBundles(files)
+  } catch (err) {
+    deps.say(`[kovo-dispatch] PROOF_GT_CASSETTE_SYNC fail=local-bundle ${(err as Error).message}`)
+    return []
+  }
   let hosts: readonly string[]
   try {
     hosts = deps.hosts ?? poolSyncHosts(deps.env)
@@ -250,7 +375,7 @@ export async function syncProofGtCassettesForJobs(
     return []
   }
   const started = Date.now()
-  const out = await syncCassettesToHosts(hosts, files, {
+  const out = await syncCassettesToHosts(hosts, set, {
     tools: syncToolsOf(deps.env),
     run: deps.run,
   })
@@ -264,7 +389,7 @@ export async function syncProofGtCassettesForJobs(
   return out
 }
 
-/** CLI body (testable): exit 0 all ok, 1 any host failed, 2 usage / missing file / registry error. */
+/** CLI body (testable): exit 0 all ok, 1 any host failed, 2 usage / missing or invalid file / registry error. */
 async function runCassetteSyncCli(
   argv: readonly string[],
   io: { env: Env; out: (l: string) => void; err: (l: string) => void; run?: SyncRun },
@@ -281,6 +406,13 @@ async function runCassetteSyncCli(
     io.err(`pool-cassette-sync: no cassette file at ${missing[0] ?? localCassetteDir(io.env)}`)
     return 2
   }
+  let set: BundleSet
+  try {
+    set = describeBundles(files)
+  } catch (err) {
+    io.err(`pool-cassette-sync: ${(err as Error).message}`)
+    return 2
+  }
   let hosts: string[]
   try {
     hosts = poolSyncHosts(io.env)
@@ -294,7 +426,7 @@ async function runCassetteSyncCli(
     io.out('SYNC_SUMMARY ok=0 fail=0 (no LAN workers in the pool registry)')
     return 0
   }
-  const out = await syncCassettesToHosts(hosts, files, { tools: syncToolsOf(io.env), run: io.run })
+  const out = await syncCassettesToHosts(hosts, set, { tools: syncToolsOf(io.env), run: io.run })
   for (const o of out) {
     io.out(formatHostSync(o))
     if (o.kind === 'failed' && o.stderr) io.err(`  ${o.host}: ${o.stderr}`)
