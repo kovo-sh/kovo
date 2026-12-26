@@ -64,11 +64,30 @@ next sweep checks them and moves them in. By default they go to `~/.local/share/
 machine uses another `--dest`, give the others `--remote-dest <user@host:path>`. Without that option, `sweep.mts` run by
 hand sends nothing.
 
+## The devbox, with Tailscale accounts
+
+On a machine that also holds private logins:
+
+```sh
+tools/run-viewer/deploy/install-devbox.sh --roots '~/runs/nightly' --allowed-domains team.example
+```
+
+People open the viewer with the account they use for Tailscale; there is no token to share or change. `--allowed-domains`
+lets in every account of a domain, and `--allowed-accounts` single ones. A domain where anyone can get an account, such as a
+public mail service, is refused: list those people one by one. Tagged machines are never let in.
+
+The server listens on a Unix socket only its user and root can open, and `tailscale serve` passes requests on to it with the
+account's name. On a network address anyone could send that name, so `--auth tailscale` refuses `--host` and `--port`, and a
+viewer with a token ignores the name. Each opened run is logged with the account (`journalctl -u kovo-run-viewer-devbox`),
+never with its contents.
+
+`--auth token` installs the viewer with a shared token instead, on `127.0.0.1`.
+
 ## Who can read the copies
 
 - Copies are owner-only (folders `0700`, files `0600`). `sweep.mts` refuses a destination inside a checkout, a benchmark
   root, Kovo's data folder or its temporary folder, so no scan or sandbox can read them.
-- The viewer always asks for the token. The installer accepts only a loopback or private network address (`--bind-host`,
+- The viewer always asks for the token, or on the devbox for a Tailscale account. `install.sh` accepts only a loopback or private network address (`--bind-host`,
   default `127.0.0.1`), never `0.0.0.0`, `::` or a public one.
 - Test logins, sensitive headers, cookies, private keys, passwords in URLs and known token shapes are taken out of the text.
   A random token with no label and no known shape stays in it. That is an accepted risk on a private network where everyone
@@ -85,12 +104,13 @@ hand sends nothing.
 ## Links
 
 `/runs/<run>`, `/runs/<run>?agent=<agent>`, `/runs/<run>?agent=<agent>&turn=<turn>`, `/runs/<run>/steps/<step>` and
-`/runs/<run>?view=files&file=<path>` can be shared with anyone who has the token. So can a filtered list.
+`/runs/<run>?view=files&file=<path>` can be shared with anyone who can sign in. So can a filtered list.
 
 ## Checks
 
 ```sh
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
+node --test tests/run-viewer-pull-and-reserve.test.ts tests/run-viewer-tailscale-signin.test.ts
 node --test tests/ui/run-viewer.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

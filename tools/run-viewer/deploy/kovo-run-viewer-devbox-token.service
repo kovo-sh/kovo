@@ -1,0 +1,46 @@
+# Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
+#
+# Installed as kovo-run-viewer-devbox.service, in place of the Tailscale one, when --auth token is asked for.
+#
+# A SYSTEM unit, for a machine that also holds logins the viewer must never read: the address filter below needs the
+# system manager. It serves this machine only; `tailscale serve` puts it on the private network.
+[Unit]
+Description=Kovo run viewer (sandboxed)
+
+[Service]
+User=@USER@
+Group=@GROUP@
+WorkingDirectory=@REPO@
+# Holds KOVO_RUN_VIEWER_TOKEN, readable by its owner only. Without it the service does not start.
+EnvironmentFile=@TOKEN_FILE@
+# Private work copies; the usual folder for them is in the home folder, which is hidden here.
+CacheDirectory=kovo-run-viewer
+CacheDirectoryMode=0700
+Environment=KOVO_TMPDIR=%C/kovo-run-viewer
+ExecStart="@NODE@" tools/run-viewer/server.mts --roots "@DEST@" --host 127.0.0.1 --port 4180
+UMask=0077
+
+# Every home folder is empty but for these: the viewer's code, Node, the token and the collected runs.
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=@REPO@
+BindReadOnlyPaths=@NODE@
+BindReadOnlyPaths=@TOKEN_FILE@
+BindReadOnlyPaths=@DEST@
+ReadOnlyPaths=@DEST@
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+# Nothing but this machine can be reached. The filter does not see local sockets such as Docker's, which would lead
+# around all of the above, so those are ruled out as well.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6
+
+Restart=on-failure
+RestartSec=5
+# 2 is wrong usage, such as pages that were never built: starting again would not help.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

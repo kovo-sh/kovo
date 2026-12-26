@@ -1,5 +1,18 @@
-/** Sign-in: one shared token, given as a bearer header or exchanged on the sign-in page for a cookie. */
+/**
+ * Sign-in, one way per server: a shared token, given as a bearer header or exchanged on the sign-in page for a cookie; or the
+ * Tailscale account `tailscale serve` names in a header, which only a server on a private Unix socket may believe.
+ */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+
+export type ViewerAuth =
+  | { readonly kind: 'token'; readonly token: string }
+  | ({ readonly kind: 'tailscale' } & Allowlist)
+
+/** An account is let in when it is listed itself or its whole domain is. */
+interface Allowlist {
+  readonly allowedDomains: readonly string[]
+  readonly allowedAccounts: readonly string[]
+}
 
 const COOKIE = 'kovo_run_viewer'
 
@@ -7,7 +20,8 @@ const digest = (value: string): Buffer => createHash('sha256').update(value).dig
 /** Constant time, whatever the lengths. */
 const isSame = (a: string, b: string): boolean => timingSafeEqual(digest(a), digest(b))
 
-export class SignIn {
+export class TokenSignIn {
+  readonly kind = 'token'
   private readonly token: string
   /** Derived from the token, so it outlives a restart and says nothing about the token. */
   private readonly session: string
@@ -84,6 +98,117 @@ ${problem === null ? '' : `<p role="alert">${problem}</p>`}
 `
   return new Response(html, {
     status: 401,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+  })
+}
+
+/** Anyone can get an account at these, so allowing the whole domain would let in everyone. */
+const PUBLIC_MAIL_DOMAINS: ReadonlySet<string> = new Set([
+  ...['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com'],
+  ...['msn.com', 'icloud.com', 'me.com', 'mac.com', 'proton.me', 'protonmail.com', 'aol.com'],
+  ...['fastmail.com', 'hey.com', 'ymail.com', 'gmx.com', 'mail.com'],
+])
+const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
+
+/** The domain of a lowercased account name; null when it is not one plain `name@domain`. */
+function domainOf(account: string): string | null {
+  const [local, domain, ...more] = account.split('@')
+  if (!local || domain === undefined || more.length > 0) return null
+  return /[\s\p{Cc},<>]/u.test(local) || !DOMAIN.test(domain) ? null : domain
+}
+
+/** The lists in the form they are compared in. Throws, with a message for the operator, rather than pass over an entry. */
+function checkAllowlist({ allowedDomains, allowedAccounts }: Allowlist): Allowlist {
+  const domains = allowedDomains.map(entry => entry.trim().toLowerCase().replace(/^@/, ''))
+  const accounts = allowedAccounts.map(entry => entry.trim().toLowerCase())
+  if (domains.length + accounts.length === 0)
+    throw new Error(
+      'Tailscale sign-in needs at least one entry in --allowed-domains or --allowed-accounts.',
+    )
+  for (const domain of domains) {
+    if (!DOMAIN.test(domain))
+      throw new Error(`--allowed-domains: ${JSON.stringify(domain)} is not a domain.`)
+    if (PUBLIC_MAIL_DOMAINS.has(domain))
+      throw new Error(
+        `--allowed-domains: anyone can get an account at ${domain}; list each person in --allowed-accounts instead.`,
+      )
+  }
+  for (const account of accounts)
+    if (/[*/]/.test(account) || domainOf(account) === null)
+      throw new Error(`--allowed-accounts: ${JSON.stringify(account)} is not an account.`)
+  return { allowedDomains: domains, allowedAccounts: accounts }
+}
+
+/** The same from comma-separated text, where empty text is an empty list. */
+export function parseAllowlist(domains: string, accounts: string): Allowlist {
+  const split = (text: string): string[] => (text === '' ? [] : text.split(','))
+  return checkAllowlist({ allowedDomains: split(domains), allowedAccounts: split(accounts) })
+}
+
+type AccountCheck =
+  | { readonly kind: 'allowed'; readonly user: string }
+  /** The reason is fixed text, never what the request sent. */
+  | { readonly kind: 'refused'; readonly reason: string }
+
+export class TailscaleSignIn {
+  readonly kind = 'tailscale'
+  private readonly domains: ReadonlySet<string>
+  private readonly accounts: ReadonlySet<string>
+
+  constructor(allowlist: Allowlist) {
+    const { allowedDomains, allowedAccounts } = checkAllowlist(allowlist)
+    this.domains = new Set(allowedDomains)
+    this.accounts = new Set(allowedAccounts)
+  }
+
+  /** Takes Node's `rawHeaders`: `headers` joins a repeated header into one value, which would hide the repeat. */
+  check(rawHeaders: readonly string[]): AccountCheck {
+    const refused = (reason: string): AccountCheck => ({ kind: 'refused', reason })
+    const names = rawHeaders.filter(
+      (_, i) => i % 2 === 1 && rawHeaders[i - 1]?.toLowerCase() === 'tailscale-user-login',
+    )
+    const [name] = names
+    if (name === undefined) return refused('No Tailscale account was sent with this request.')
+    if (names.length > 1) return refused('Multiple Tailscale accounts were sent with this request.')
+    if (name.trim() === '') return refused('Empty Tailscale account name.')
+    const user = name.toLowerCase()
+    if (user === 'tagged-devices' || user.startsWith('tagged-devices@'))
+      return refused('Tagged machines cannot open the run viewer.')
+    const domain = domainOf(user)
+    if (domain === null) return refused('Malformed Tailscale account name.')
+    if (!this.accounts.has(user) && !this.domains.has(domain))
+      return refused('This account is not allowed to open the run viewer.')
+    return { kind: 'allowed', user }
+  }
+}
+
+export function refusalPage(reason: string): Response {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Not allowed · Kovo runs</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme: light dark; font: 14px/20px system-ui, sans-serif }
+body { min-height: 100vh; margin: 0; display: grid; place-items: center }
+main { display: grid; gap: 12px; width: 300px }
+h1 { margin: 0; font-size: 18px }
+p { margin: 0 }
+</style>
+</head>
+<body>
+<main>
+<h1>Kovo runs</h1>
+<p role="alert">${reason}</p>
+<p>The run viewer opens for team accounts signed in to Tailscale.</p>
+</main>
+</body>
+</html>
+`
+  return new Response(html, {
+    status: 403,
     headers: { 'content-type': 'text/html; charset=utf-8' },
   })
 }
