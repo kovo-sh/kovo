@@ -48,6 +48,8 @@ import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
+import { causalEvalExecPinVerdict, causalEvalExecSampleCases, hasCausalEvalExecPins, type CausalEvalExecPin } from './helpers/parity-causal-eval-exec-pin.ts'
+import { fileBoundaryPinVerdict, fileBoundarySampleCases, hasFileBoundaryPins, type FileBoundaryPin } from './helpers/parity-file-boundary-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
@@ -63,7 +65,11 @@ const CORPUS_DIR = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 
 const SIGNING_KEY = 'mk-c0-parity-pin-signing-key-24680'
 const ORIGIN = 'http://127.0.0.1:4410'
 
-interface Persona { handle: string; roleLabel: string; role: RoleName; tenant: string; auth: string; headerName: string; headerValue: string }
+interface Persona {
+  handle: string; roleLabel: string; role: RoleName; tenant: string; auth: string; headerName: string; headerValue: string
+  /** Host-attested `SameSite` of the persona's session cookie (omitted: unattested, `null`). */
+  sameSite?: 'Strict' | 'Lax' | 'None'
+}
 interface Exchange {
   id: string; arm: 'control' | 'probe' | 'setup' | 'cleanup'; op?: string; method: string; pathAndQuery: string; persona: string | null
   status: number; mediaType: string; responseHeaders: Record<string, string>; body: string; requestJson?: unknown
@@ -118,6 +124,10 @@ interface Case {
   intraRbacPin?: unknown
   /** Self-describing universal-impact variants (`paths.universalImpact: true`; `parity-universal-impact-pin.ts`). */
   c23Pins?: UniversalImpactPin[]
+  /** Self-describing `algebraic_eval` / `blind_exec` variants (`paths.causalEvalExec: true`; `parity-causal-eval-exec-pin.ts`). */
+  causalEvalExecPins?: CausalEvalExecPin[]
+  /** Self-describing file-boundary variants (replayed here under `paths.fileBoundary: true`; `parity-file-boundary-pin.ts`). */
+  fileBoundaryPins?: FileBoundaryPin[]
   /** Self-describing field-scope membership witness (auto-discovered; never listed in FIELD_SCOPE_PINS). */
   fieldScopeMembership?: { mints: { exchange: string; objectId: string }[] } & FieldScopeMembershipClaim['witness']
 }
@@ -186,7 +196,7 @@ function compositeVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy
       id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
       status: ex.status,
       actor: { handle: p?.handle ?? capActor, role: p?.role ?? null, tenant: p?.tenant ?? null,
-        auth: (p?.auth ?? (capActor ? 'bearer' : 'unknown')) as never, sameSite: null },
+        auth: (p?.auth ?? (capActor ? 'bearer' : 'unknown')) as never, sameSite: p?.sameSite ?? null },
       ...(json !== undefined ? { json } : {}),
       body: ex.body,
       ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
@@ -644,7 +654,7 @@ function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): 
       step: {
         id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
         status: ex.status, actor: { handle: p?.handle ?? null, role: p?.role ?? null, tenant: p?.tenant ?? null,
-          auth: (p?.auth ?? 'unknown') as never, sameSite: null },
+          auth: (p?.auth ?? 'unknown') as never, sameSite: p?.sameSite ?? null },
         ...(json !== undefined ? { json } : {}), body: ex.body,
         ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
         requestHeaders: { ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
@@ -698,6 +708,8 @@ function caseVerdict(c: Case): Verdict & { failedStage?: string; rejectedBy?: st
   if (isFieldScopeCase(c.id)) return fieldScopeVerdict(c)
   if (c.fieldScopeMembership) return fieldScopeMembershipVerdict(c)
   if (hasUniversalImpactPins(c)) return universalImpactPinVerdict(c)
+  if (hasCausalEvalExecPins(c)) return causalEvalExecPinVerdict(c)
+  if (hasFileBoundaryPins(c)) return fileBoundaryPinVerdict(c)
   if (c.paths.composite) return compositeVerdict(c)
   return proofReceiptVerdict(c)
 }
@@ -712,7 +724,7 @@ const needsHostMintedOracle = (c: Case): boolean => {
 const isPinnable = (c: Case): boolean =>
   c.side !== 'retest' && !needsHostMintedOracle(c) && Boolean(c.paths.composite || (c.paths.proofReceipt && c.proofReceipt))
     || isTenancyCase(c) || isIntraRbacCase(c.id) || hasIntraRbacPin(c) || isFieldScopeCase(c.id) || c.fieldScopeMembership !== undefined
-    || hasUniversalImpactPins(c)
+    || hasUniversalImpactPins(c) || hasCausalEvalExecPins(c) || hasFileBoundaryPins(c)
 
 /**
  * Stage/rejecter signature per FP case: `<failedStage>/<rejectedBy|->` for composite receipts,
@@ -834,6 +846,37 @@ export const tenancyTpReplays = (): readonly { readonly id: string; readonly rep
   replayCases
     .filter(c => c.side === 'tp' && (TENANCY_CASE_RE.test(c.id) || hasTenancyPin(c)))
     .map(c => ({ id: c.id, replay: () => tenancyVerdict(c).confirmed }))
+
+test('mk-c0 parity pin: causal eval/exec, file-boundary and universal-impact cases route on both sides', () => {
+  // A recorded two-sided universal-impact case, re-sided: its own `tp` variants confirm it.
+  const recorded = replayCases.find(c => hasUniversalImpactPins(c) && c.c23Pins?.some(p => p.side === 'tp')
+    && c.c23Pins.some(p => p.request.oracle === 'header_contract'))!
+  const universal = { ...recorded, side: 'tp' as const, expected: { confirmed: true } }
+  const envelope = { archetype: 'route-sample', canonicalLabel: {}, personas: [], exchanges: [] }
+  const samples = [...causalEvalExecSampleCases(), ...fileBoundarySampleCases()].map((c): Case => ({ ...envelope, ...c }))
+  for (const c of [recorded, universal, ...samples]) {
+    assert.ok(isPinnable(c), `${c.id}: unroutable`)
+    const v = caseVerdict(c)
+    assert.equal(v.confirmed, c.side === 'tp', `${c.side} ${c.id}: ${v.signature} (${v.reason})`)
+    if (c.side === 'fp') assert.match(v.signature, /^(?:causal_eval_exec|file_boundary|universal_impact)\/[a-z]/, c.id)
+  }
+  // A re-sided case never confirms on its FP variants alone, and an FP variant expected to confirm still fails the case.
+  const fpOnly = { ...universal, c23Pins: universal.c23Pins!.filter(p => p.side === 'fp') }
+  assert.throws(() => caseVerdict(fpOnly), /no TP universal-impact pin/)
+  const pins = universal.c23Pins!
+  const mislabeled = { ...pins.find(p => p.side === 'tp')!, id: 'mislabeled', side: 'fp' as const }
+  assert.throws(() => caseVerdict({ ...universal, c23Pins: [...pins, mislabeled] }), /FP universal-impact pins confirmed/)
+})
+
+test('mk-c0 parity pin: an explicit persona sameSite reaches the receipt kernel; an omitted one stays null', () => {
+  const base = replayCases.find(c => c.id === 'cso-w1-csrf-form-post-omitted-samesite-fp')!
+  const withSameSite = (sameSite: NonNullable<Persona['sameSite']>): Verdict =>
+    caseVerdict({ ...base, personas: base.personas.map(p => ({ ...p, sameSite })) })
+  assert.match(caseVerdict(base).reason, /SameSite=Lax \(default\)/)
+  assert.match(withSameSite('Strict').reason, /SameSite=Strict/)
+  // This FP's only missing fact is the attested cross-site cookie: declaring it reaches the kernel's confirming path.
+  assert.equal(withSameSite('None').confirmed, true)
+})
 
 test('mk-c0 parity pin: every FP signature pin names a pinned FP corpus case', () => {
   const fpIds = new Set(replayCases.filter(c => c.side === 'fp').map(c => c.id))
