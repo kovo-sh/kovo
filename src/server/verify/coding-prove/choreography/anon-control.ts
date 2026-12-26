@@ -10,8 +10,8 @@
  *     re-requested, so a consent / locale wall reads as public and a login bounce as a denial;
  *   - server-error anchor read: an unsafe control answered `500` is followed by an anonymous `GET` of the owner's read
  *     anchor (a crash may precede any auth check);
- *   - leaf swap: exactly one occurrence of `M` across target, headers and body becomes `V`; zero or several send no
- *     control. A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
+ *   - leaf swap: every body leaf carrying `M` becomes `V`; no such leaf, or an `M` in the target or a header (it would
+ *     re-address the request), sends no control ({@link CanarySwapOutcome}). A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
  */
 import {
   attestedCsrfDigestOf,
@@ -255,6 +255,11 @@ export type AnonControlSend = (
 const occurrencesOf = (text: string, needle: string): number =>
   needle === '' ? 0 : text.split(needle).length - 1
 
+/** What swapping the write canary `M` for `V` in the replay did: `M` may sit in body leaves only. */
+type CanarySwapOutcome =
+  | { readonly kind: 'swapped'; readonly bodyLeaves: number }
+  | { readonly kind: 'refused'; readonly reason: 'leaf_absent' | 'non_body_occurrence' }
+
 /** What closing a control's redirect did (telemetry; the kernel judges the recorded reprobe itself). */
 type RedirectClosure =
   | { readonly kind: 'not_redirect' }
@@ -335,28 +340,32 @@ export async function runIsolatedAnonControl(
   // checks still pass on a public endpoint.
   const replay = probeAnonReplayHeaders(core, probe)
   count(`coding_prove.anon_control.${replay.attested ? 'attested' : 'unattested'}_replay`)
-  // The single write-canary leaf `M` becomes `V` wherever it sits; every occurrence is counted (one leaf exactly).
-  let leaves = 0
+  // Every write-canary body leaf `M` becomes `V`; the target and the headers address the request and are never rewritten.
+  let bodyLeaves = 0
   const swapped = (t: string): string => {
     if (swap === null) return t
-    leaves += occurrencesOf(t, swap.from)
+    bodyLeaves += occurrencesOf(t, swap.from)
     return t.replaceAll(swap.from, swap.to)
   }
-  const pathAndQuery = swapped(probe.pathAndQuery)
-  const headers = asRawCallerHeaders(
-    Object.fromEntries(Object.entries(replay.headers).map(([k, v]) => [k, swapped(v)])),
-  )
+  const headers = asRawCallerHeaders(replay.headers)
   // The probe's structured wire body (multipart parts / base64 bytes) is replayed as such, never its text transcript.
   const { body: text, ...wire } = read
     ? {}
     : anonReplayBodyOf(replayProveWireBody(probe), probe.requestBody, t => swapped(blank(t)), count)
-  if (swap !== null && leaves !== 1) {
-    count(
-      `coding_prove.anon_control.write_canary_swap_refused.${leaves === 0 ? 'leaf_absent' : 'leaf_repeated'}`,
-    )
-    return
+  if (swap !== null) {
+    const addressing = [probe.pathAndQuery, ...Object.values(replay.headers)]
+    const outcome: CanarySwapOutcome = addressing.some(t => occurrencesOf(t, swap.from) > 0)
+      ? { kind: 'refused', reason: 'non_body_occurrence' }
+      : bodyLeaves === 0
+        ? { kind: 'refused', reason: 'leaf_absent' }
+        : { kind: 'swapped', bodyLeaves }
+    if (outcome.kind === 'refused') {
+      count(`coding_prove.anon_control.write_canary_swap_refused.${outcome.reason}`)
+      return
+    }
+    count('coding_prove.anon_control.write_canary_swapped')
+    count('coding_prove.anon_control.write_canary_body_leaves', outcome.bodyLeaves)
   }
-  if (swap !== null) count('coding_prove.anon_control.write_canary_swapped')
   const plane = read
     ? { headers, body: text }
     : await withoutForeignAntiForgery(
@@ -366,7 +375,7 @@ export async function runIsolatedAnonControl(
         { headers, body: text },
         count,
       )
-  const url = `${probe.origin}${pathAndQuery}`
+  const url = `${probe.origin}${probe.pathAndQuery}`
   const body = plane.body === undefined ? {} : { body: plane.body }
   const req: ProveHttpRequest = {
     method: targetMethod,

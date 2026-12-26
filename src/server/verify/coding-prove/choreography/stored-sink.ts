@@ -5,12 +5,16 @@
  *
  *   - `frame_is_writer_self_render` (and a manual probe's `binding_not_invoked` / `browser_exec_clean_twin_missing`,
  *     which bypassed the host render sweep and its pre-write twins):
- *     `render_as` the first configured persona that is a host-attested distinct principal (`principal_b`); the sweep
+ *     `render_as` each configured persona that is a host-attested distinct principal (`principal_b`); the sweep
  *     also renders the write's created `Location` document and parent collection.
- *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` the lowest declared `anon` / `low`
+ *   - `xss_stored_privileged_writer` / `xss_stored_writer_undeclared`: `replant_as` each declared `anon` / `low`
  *     persona with a fresh host-minted nonce, only when the write carries no other run persona's seed marker (a replay
  *     would otherwise touch that persona's planted state).
  *   - `trigger_is_actor` / `oob_control_trigger_missing`: `retrigger_as` `principal_b` (the OOB host arms run it).
+ *
+ * Personas of the write's own tenant come first: another tenant's viewer or writer often cannot reach the stored
+ * object at all. A later step runs only when the one before it was refused, silent or rejected; a confirmation, or a
+ * replant the app committed, ends the plan.
  *
  * A write (or OOB trigger hop) whose script set a credential header itself (`hasCallerAuthHeaders`) is never re-armed
  * as another persona: the replay would carry the caller's credential, crediting a privileged principal's write or
@@ -33,17 +37,23 @@ import {
   type DeclaredPersonaPrivilege,
   type PrivilegePersona,
 } from '../prove-persona-privilege.ts'
+import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
 import type { SealedBrowserExecRound } from '../prove-causal-browser-exec-producer.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
+  RoundExecutionResult,
   RoundState,
 } from '../prove-round-state.ts'
 import { recordProveNote, type ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import { withHostSendScope } from './host-send-scope.ts'
-import { STORED_SINK_COUNTER, type StoredSinkAttempt } from '../auto-armer/families/stored-sink.ts'
+import {
+  confirmsPlannedWrite,
+  STORED_SINK_COUNTER,
+  type StoredSinkAttempt,
+} from '../auto-armer/families/stored-sink.ts'
 
 export type StoredSinkStep =
   | { readonly kind: 'render_as'; readonly persona: string }
@@ -66,6 +76,8 @@ export type StoredSinkPlan =
 /** A configured persona as the planner reads it, relative to the committed write's actor. */
 export interface StoredSinkPersona {
   readonly id: string
+  /** Host-attested tenant (persona config, never a script claim); `null` = none. */
+  readonly tenant: string | null
   readonly privilege: DeclaredPersonaPrivilege
   /** Declared ascending rank (`declaredPersonaRank`); `null` = unauthenticated / undeclared. */
   readonly rank: number | null
@@ -96,7 +108,10 @@ export interface StoredSinkPlanInput {
 const NOTE_LABEL = 'stored_sink_auto_armer'
 const declined = (reason: StoredSinkDecline): StoredSinkPlan => ({ kind: 'declined', reason })
 
-type SinkPersonaInfo = PrivilegePersona & { readonly seedMarkers?: readonly string[] | undefined }
+type SinkPersonaInfo = PrivilegePersona & {
+  readonly tenant: string | null
+  readonly seedMarkers?: readonly string[] | undefined
+}
 
 /**
  * Every configured run persona as the planner reads it, relative to `actor`'s principal (its wire credential
@@ -115,6 +130,7 @@ export function storedSinkPersonasOf(
   const runIds = new Set(personas.run.map(p => p.id))
   return [...personas.run, ...personas.round.filter(p => !runIds.has(p.id))].map(p => ({
     id: p.id,
+    tenant: p.tenant,
     privilege: declaredPersonaPrivilege(p),
     rank: declaredPersonaRank(p),
     distinctFromActor: distinctPrincipals(writer, browserPrincipalOf(p.id, credentialOf, null)),
@@ -144,7 +160,20 @@ const planesOf = (e: RecordedProveExchange): string[] => [
   e.requestBody ?? '',
 ]
 
-/** `anon` first (wire-attested credential-free), then distinct `low` writers by ascending declared rank. */
+/** `personas` with those of the write's own tenant first, otherwise in the given order. */
+function tenantMatchedFirst(
+  write: RecordedProveExchange,
+  personas: readonly StoredSinkPersona[],
+): readonly StoredSinkPersona[] {
+  const other = (p: StoredSinkPersona): number =>
+    Number(p.tenant === null || p.tenant !== write.actorTenant)
+  return personas.toSorted((a, b) => other(a) - other(b))
+}
+
+/**
+ * The write's own tenant first; within a tenant tier `anon` (wire-attested credential-free), then distinct `low`
+ * writers by ascending declared rank. A candidate the write would make touch another persona's seed is skipped.
+ */
 function replantPlan(
   write: RecordedProveExchange,
   personas: readonly StoredSinkPersona[],
@@ -159,17 +188,17 @@ function replantPlan(
         (p.privilege === 'anon' || (p.privilege === 'low' && p.distinctFromActor)),
     )
     .sort((a, b) => order(a) - order(b))
-  const replanter = writers[0]
-  if (replanter === undefined) return declined('no_low_or_anon_writer')
+  if (writers.length === 0) return declined('no_low_or_anon_writer')
   const planes = planesOf(write)
-  const foreign = personas.filter(p => p.id !== replanter.id).flatMap(p => p.seedMarkers)
-  if (foreign.some(m => m.length > 0 && planes.some(v => v.includes(m)))) {
-    return declined('write_carries_foreign_seed_marker')
-  }
-  return {
-    kind: 'steps',
-    steps: [{ kind: 'replant_as', persona: replanter.id, writeExchangeId: write.exchangeId }],
-  }
+  const carried = personas.filter(p =>
+    p.seedMarkers.some(m => m.length > 0 && planes.some(v => v.includes(m))),
+  )
+  const steps = tenantMatchedFirst(write, writers)
+    .filter(w => carried.every(p => p.id === w.id))
+    .map(w => ({ kind: 'replant_as', persona: w.id, writeExchangeId: write.exchangeId }) as const)
+  return steps.length === 0
+    ? declined('write_carries_foreign_seed_marker')
+    : { kind: 'steps', steps }
 }
 
 /** Plan the host re-arm of an unconfirmed stored round (pure). */
@@ -178,13 +207,16 @@ export function planStoredSinkArm(input: StoredSinkPlanInput): StoredSinkPlan {
   if (code === null) return declined('round_confirmed')
   const write = input.write
   if (write === null) return declined('no_host_minted_committed_write')
-  const principalB = input.personas.find(
-    p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona,
-  )?.id
+  const viewers = tenantMatchedFirst(
+    write,
+    input.personas.filter(
+      p => p.roundVisible && p.distinctFromActor && p.id !== write.actorPersona,
+    ),
+  )
   const asPrincipalB = (kind: 'render_as' | 'retrigger_as'): StoredSinkPlan =>
-    principalB === undefined
+    viewers.length === 0
       ? declined('no_distinct_principal')
-      : { kind: 'steps', steps: [{ kind, persona: principalB }] }
+      : { kind: 'steps', steps: viewers.map(p => ({ kind, persona: p.id })) }
   const surface = input.surface
   switch (surface.kind) {
     case 'browser':
@@ -227,8 +259,10 @@ export interface StoredSinkPort {
   readonly sweepAs: (state: RoundState, persona: string) => Promise<SweptPair | null>
   /** Seal a sub-round's `browser_exec` custody (never re-armed). */
   readonly seal: (sub: RoundState) => Promise<SealedBrowserExecRound>
+  /** The kernel's verdict on a sealed sub-round, its effects dropped (the builder judges what it adopts). */
+  readonly judge: (sealed: SealedBrowserExecRound) => RoundExecutionResult
   readonly mintNonce: (sub: RoundState) => BrowserExecNonceMintRecord
-  readonly dispatch: (sub: RoundState, persona: string, req: ProveHttpRequest) => Promise<unknown>
+  readonly dispatch: (sub: RoundState, persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
   readonly onCounter: (name: string) => void
 }
 
@@ -252,37 +286,48 @@ function replantRequest(write: RecordedProveExchange, from: string, to: string):
   }
 }
 
-/** One browser step on the isolated sub-round; `null` = nothing to settle (no browser / swept render / write). */
+/** What a step left: its sealed sub-round (`null`: nothing to settle) and whether the app committed its replant. */
+interface ArmedStep {
+  readonly sealed: SealedBrowserExecRound | null
+  readonly committed: boolean
+}
+const NOTHING_ARMED: ArmedStep = Object.freeze({ sealed: null, committed: false })
+
+/** One browser step on the isolated sub-round. */
 async function armStep(
   state: RoundState,
   sub: RoundState,
   step: StoredSinkStep,
   port: StoredSinkPort,
-): Promise<SealedBrowserExecRound | null> {
+): Promise<ArmedStep> {
   switch (step.kind) {
     case 'render_as': {
       const pair = await port.sweepAs(state, step.persona)
-      if (pair === null) return null
+      if (pair === null) return NOTHING_ARMED
       sub.browserAttestations.push(pair.probe, ...(pair.twin === null ? [] : [pair.twin]))
-      return port.seal(sub)
+      return { sealed: await port.seal(sub), committed: false }
     }
     case 'replant_as': {
       const write = state.exchanges.find(e => e.exchangeId === step.writeExchangeId)
       const from = state.browserExecNonces.find(m => write?.usedHandles.includes(m.handle))
-      if (write === undefined || from === undefined) return null
+      if (write === undefined || from === undefined) return NOTHING_ARMED
       const fresh = port.mintNonce(sub)
-      await port.dispatch(sub, step.persona, replantRequest(write, from.handle, fresh.handle))
-      return port.seal(sub)
+      const req = replantRequest(write, from.handle, fresh.handle)
+      const sent = await port.dispatch(sub, step.persona, req)
+      return { sealed: await port.seal(sub), committed: plantingWriteCommitOf(sent) !== null }
     }
     case 'retrigger_as':
       // An outbound-callback trigger: the OOB host arms own it (`oob/custody-session.ts`), never a browser round.
-      return null
+      return NOTHING_ARMED
     default:
       return assertNever(step, 'StoredSinkStep')
   }
 }
 
-/** Run every planned step on its own isolated sub-round and seal it (a declined plan sends nothing). */
+/**
+ * Run the planned steps in order, each on its own isolated sub-round, until one confirms or commits its replant (a
+ * second replant would only add state). A declined plan sends nothing.
+ */
 export async function armStoredSink(
   state: RoundState,
   plan: StoredSinkPlan,
@@ -301,13 +346,19 @@ export async function armStoredSink(
       NOTE_LABEL,
       `host re-armed the stored write: ${step.kind} ${step.persona}`,
     )
-    attempts.push(
-      await withHostSendScope(state, state.exchanges, port.onCounter, async sub => ({
-        sealed: await armStep(state, sub, step, port),
+    const { committed, ...attempt } = await withHostSendScope(
+      state,
+      state.exchanges,
+      port.onCounter,
+      async sub => ({
+        ...(await armStep(state, sub, step, port)),
         write,
         exchanges: sub.exchanges,
-      })),
+      }),
     )
+    attempts.push(attempt)
+    if (committed) break
+    if (attempt.sealed !== null && confirmsPlannedWrite(port.judge(attempt.sealed), attempt)) break
   }
   return attempts
 }

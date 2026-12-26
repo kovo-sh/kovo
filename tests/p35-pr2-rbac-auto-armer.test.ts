@@ -124,6 +124,7 @@ const ensureParent = (run: Run, probe: RecordedProveExchange, attempts = run.att
     unresolved: 'no_denial_witnesses',
     witnesses: [],
     ownerCredKey: 'owner',
+    observedIdsOf: () => new Set(),
     attempts,
     port: run.roundPort(),
     onCounter: () => {},
@@ -256,6 +257,7 @@ describe('(c) run-scoped attempts', () => {
       brokerPreProbeParentWitness({
         probe,
         ownerCredKeyOf: () => 'owner',
+        observedIdsOf: () => new Set(),
         attempts: run.attempts,
         port,
         roundPairs,
@@ -293,7 +295,7 @@ describe('(c) run-scoped attempts', () => {
       await completeRbacCausalArms(deps, probe, [probe], TENANT, () => outranks, null)
       const settled = counters.filter(c => c.includes('rbac_parent_witness'))
       counters.length = 0
-      await brokerPreProbeRoleRestriction(deps, probe, new Set())
+      await brokerPreProbeRoleRestriction(deps, probe, new Set(), [])
       return [...settled, ...counters.filter(c => c.includes('rbac_parent_witness'))]
     }
     const PARENT = 'coding_prove.auto_armer.rbac_parent_witness'

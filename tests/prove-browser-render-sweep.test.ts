@@ -12,6 +12,7 @@ import { describe, it } from 'node:test'
 import {
   capturePrewriteTwins,
   sweepCrossPrincipalRenders,
+  type FailedManualNavigationMap,
   type RenderSweepBrowserPort,
   type RenderSweepHost,
   type RenderSweepVisit,
@@ -37,7 +38,7 @@ const NOT_ATTESTED: ArmedVisitFacts = {
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const HANDLE = '__KOVO_MINT_sweep__'
-const NO_FAILED_NAVS: ReadonlySet<string> = new Set()
+const NO_FAILED_NAVS: FailedManualNavigationMap = new Map()
 let seq = 0
 
 function exchange(
@@ -148,7 +149,7 @@ describe('cross-principal render sweep', () => {
     )
     assert.equal(res.kind, 'swept')
     if (res.kind !== 'swept') return
-    assert.equal(res.principalB, 'bob')
+    assert.deepEqual(res.viewers, ['bob'])
     assert.equal(res.halt, 'complete')
     assert.ok(visits.every(v => v.persona === 'bob'))
     const [paired, unpaired] = res.candidates
@@ -250,7 +251,7 @@ describe('cross-principal render sweep', () => {
     // A genuine second principal after the alias is chosen instead.
     const chosen = await sweep(['alice', 'bob', 'carol'], p => (p === 'bob' ? 'alice' : p))
     assert.equal(chosen.kind, 'swept')
-    if (chosen.kind === 'swept') assert.equal(chosen.principalB, 'carol')
+    if (chosen.kind === 'swept') assert.deepEqual(chosen.viewers, ['carol'])
   })
 
   it('(b) a non-safe wire method aborts fail-closed to inconclusive; a sibling safe page still renders', async () => {

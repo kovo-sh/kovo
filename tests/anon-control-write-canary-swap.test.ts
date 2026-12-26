@@ -1,10 +1,11 @@
 /**
  * Gen10 P1-1 host half (hermetic, <5s): the isolated anonymous control of a write probe never echoes the probe's own
- * mutation canary `M` when the body cannot address the object. It swaps exactly that one leaf for a host-minted
+ * mutation canary `M` when the body cannot address the object. It swaps every such body leaf for a host-minted
  * distinct same-shape value `V !== M` (a round mint); the paired owner readback is the round's existing post-probe
  * `after_read_replay` arm, never a second host send here.
  *  - TP shape: one `M` leaf (JSON or form) -> one control carrying `V` (never `M`), no owner send.
- *  - Fail closed: `M` twice (no single leaf) -> no control (the kernel judges the missing control).
+ *  - Repeated: `M` in several body leaves -> every one carries `V`.
+ *  - Fail closed: `M` in the target or a header (it addresses the request), or in no body leaf -> no control.
  *  - Body-addressed: a second body leaf (the victim id in the body) keeps the `M`-bearing body verbatim, because the
  *    kernel's same-object parity compares such a control's body byte-for-byte with the probe's.
  *  - Preserved: a read probe, or a write with no kept mutation canary, sends the unchanged control.
@@ -161,14 +162,48 @@ describe('isolated anonymous write control: V !== M single-leaf swap', () => {
     assert.deepEqual(r.wire, [])
   })
 
-  test('fail closed: M in two leaves sends no control', async () => {
-    const probe = writeProbe(JSON.stringify({ note: M, title: M }))
+  for (const [shape, body, type] of [
+    ['JSON', JSON.stringify({ note: M, meta: { title: M } }), 'application/json'],
+    ['form', `note=${M}&title=${M}`, 'application/x-www-form-urlencoded'],
+  ] as const)
+    test(`M in two ${shape} body leaves: every leaf carries V, the target stays byte-identical`, async () => {
+      const probe = writeProbe(body, type)
+      const r = round(probe)
+      await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.send)
+      assert.equal(r.wire.length, 1)
+      const { body: sent, url } = r.wire[0]!.req
+      const v = [...r.state.mints.values()].find(m => m.plaintext !== M)?.plaintext
+      assert.ok(v !== undefined && v.length === M.length)
+      assert.equal(sent, body.replaceAll(M, v))
+      assert.equal(url, `${ORIGIN}${ITEM}`)
+      assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_swapped'))
+    })
+
+  test('fail closed: M in the target or a header is never rewritten and sends no control', async () => {
+    const body = JSON.stringify({ note: M, title: M })
+    const probes = [
+      { ...writeProbe(body), pathAndQuery: `${ITEM}?note=${M}` },
+      { ...writeProbe(body), requestHeaders: { 'content-type': 'application/json', 'x-ref': M } },
+      { ...writeProbe(''), pathAndQuery: `${ITEM}?note=${M}` },
+    ]
+    for (const probe of probes) {
+      const r = round(probe)
+      await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.send)
+      assert.deepEqual(r.wire, [])
+      assert.ok(
+        r.counters.includes(
+          'coding_prove.anon_control.write_canary_swap_refused.non_body_occurrence',
+        ),
+      )
+    }
+  })
+
+  test('fail closed: M nowhere in the replay sends no control', async () => {
+    const probe = writeProbe('')
     const r = round(probe)
     await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.send)
     assert.deepEqual(r.wire, [])
-    assert.ok(
-      r.counters.includes('coding_prove.anon_control.write_canary_swap_refused.leaf_repeated'),
-    )
+    assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_swap_refused.leaf_absent'))
   })
 
   test('a script M-bearing anonymous call after the probe never stands in for the swapped control', async () => {

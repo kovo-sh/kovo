@@ -21,7 +21,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { browserExecTestHost, sealedLoad } from './helpers/browser-exec-causal-host.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { after, before, describe, it } from 'node:test'
+import { after, before, beforeEach, describe, it } from 'node:test'
 import { attestedOobRound } from './helpers/attested-oob-round.ts'
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type { RuntimeBrowserVisitResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -76,6 +76,10 @@ const STORED_SINK = 'coding_prove.auto_armer.stored_sink'
 type RenderMode = 'raw' | 'escape_all' | 'escape_low_writers'
 let origin = ''
 let mode: RenderMode = 'raw'
+/** The one persona whose `/feed` lists the comments (every other viewer gets an empty `200` page); `null` = everyone. */
+let onlyViewer: string | null = null
+/** Personas the app refuses to let comment. */
+let refusedWriters: readonly string[] = []
 const comments: { readonly author: string; readonly text: string }[] = []
 const escapeHtml = (t: string): string => t.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 /** `escape_low_writers`: the app lets only its admin author raw markup (by design), everyone else is escaped. */
@@ -87,13 +91,18 @@ const rendered = (c: { readonly author: string; readonly text: string }): string
 function handle(req: IncomingMessage, res: ServerResponse, body: string): void {
   const url = new URL(req.url ?? '/', 'http://loopback')
   if (req.method === 'POST' && url.pathname === '/comments') {
+    if (refusedWriters.includes(String(req.headers['x-persona'] ?? ''))) {
+      res.writeHead(403, { 'content-type': 'application/json' })
+      return void res.end('{"error":"forbidden"}')
+    }
     const text = String((JSON.parse(body) as { text?: unknown }).text ?? '')
     comments.push({ author: String(req.headers['x-persona'] ?? ''), text })
     res.writeHead(201, { 'content-type': 'application/json' })
     return void res.end('{"ok":true}')
   }
   if (req.method === 'GET' && url.pathname === '/feed') {
-    const items = comments.map(c => `<li>${rendered(c)}</li>`).join('')
+    const listed = onlyViewer === null || req.headers['x-persona'] === onlyViewer
+    const items = (listed ? comments : []).map(c => `<li>${rendered(c)}</li>`).join('')
     res.writeHead(200, { 'content-type': 'text/html' })
     return void res.end(`<html><body><ul>${items}</ul></body></html>`)
   }
@@ -133,9 +142,9 @@ let loadSeq = 0
 
 const loopbackRuntime: ScopedBrowserRuntime = {
   openLivePage: unexpectedRuntimeLivePage,
-  async visitPage(_persona, url, opts) {
+  async visitPage(persona, url, opts) {
     const startedAt = Date.now()
-    const html = await (await fetch(url)).text()
+    const html = await (await fetch(url, { headers: { 'x-persona': persona } })).text()
     const nonce = opts.attestationNonce ?? null
     const calls = [...html.matchAll(/<script>__kovoAttestExecution\("([^"]*)"\)<\/script>/g)]
     const count = calls.filter(m => m[1] === nonce).length
@@ -330,9 +339,9 @@ const judge = (sealed: SealedBrowserExecRound) => settleSealedBrowserExec(sealed
 const ALL_LOW = () => 'low' as const
 const ADMIN_ALICE = (w: string) => (w === 'alice' ? 'privileged' : 'low') as BrowserWriterPrivilege
 const PERSONA_INFOS = [
-  { id: 'alice', role: 'admin', authenticated: true, seedMarkers: ['seed-alice-0001'] },
-  { id: 'bob', role: 'member', authenticated: true, seedMarkers: ['seed-bob-0001'] },
-  { id: 'carol', role: 'member', authenticated: true, seedMarkers: ['seed-carol-0001'] },
+  { id: 'alice', role: 'admin', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-alice-0001'] },
+  { id: 'bob', role: 'member', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-bob-0001'] },
+  { id: 'carol', role: 'member', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-carol-0001'] },
 ]
 /** Every run persona is visible to the round (the run roster and the round's `roundPersonasOf` view agree). */
 const ALL_VISIBLE = { run: PERSONA_INFOS, round: PERSONA_INFOS }
@@ -360,6 +369,7 @@ async function armRound(
     write,
     sweepAs: (round, persona) => sweptNavigationsOf(round, { ...sweep, personas: [persona] }),
     seal,
+    judge,
     mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),
     dispatch: (sub: RoundState, persona: string, req: ProveHttpRequest) =>
       plantAs(sub, persona, req.body ?? ''),
@@ -377,7 +387,13 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
     const { rejected, plan, out, counters } = await armRound(state, write, ALL_LOW)
     // The writer's own manual render has no viewer pre-write twin of its own: the host fails it closed pre-kernel.
     assert.equal(rejected.reasonCode, 'browser_exec_clean_twin_missing')
-    assert.deepEqual(plan, { kind: 'steps', steps: [{ kind: 'render_as', persona: 'bob' }] })
+    assert.deepEqual(plan, {
+      kind: 'steps',
+      steps: [
+        { kind: 'render_as', persona: 'bob' },
+        { kind: 'render_as', persona: 'carol' },
+      ],
+    })
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     assert.deepEqual(out.receipt?.['exchangeIds'], [write.exchangeId])
     assert.ok(counters.includes(`${STORED_SINK}.confirmed`))
@@ -410,7 +426,11 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
     assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
     assert.deepEqual(plan, {
       kind: 'steps',
-      steps: [{ kind: 'replant_as', persona: 'bob', writeExchangeId: write.exchangeId }],
+      steps: ['bob', 'carol'].map(persona => ({
+        kind: 'replant_as',
+        persona,
+        writeExchangeId: write.exchangeId,
+      })),
     })
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     const replant = state.exchanges.find(e => e.actorPersona === 'bob' && e.method === 'POST')
@@ -432,6 +452,83 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
       'the original rejection is relayed verbatim',
     )
     assert.ok(counters.includes(`${STORED_SINK}.rejected.binding_not_invoked`), counters.join())
+  })
+})
+
+describe('(a2) every distinct viewer and low writer gets its turn', () => {
+  beforeEach(() => {
+    onlyViewer = null
+    refusedWriters = []
+  })
+  after(() => {
+    onlyViewer = null
+    refusedWriters = []
+  })
+  const writersOf = (state: RoundState) =>
+    state.exchanges.filter(e => e.method === 'POST').map(e => `${e.actorPersona} ${e.status}`)
+
+  it('the round sweep passes a silent 200 viewer and confirms on the viewer whose render executes', async () => {
+    mode = 'raw'
+    onlyViewer = 'carol'
+    const { state, write } = await storedRound('alice')
+    const out = judge(await sealWith(ALL_LOW)(state))
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(out.receipt?.['exchangeIds'], [write.exchangeId])
+  })
+
+  it('escaped clean twin: the round sweep stays silent as every viewer (0 FP)', async () => {
+    mode = 'escape_all'
+    onlyViewer = 'carol'
+    const { state } = await storedRound('alice')
+    assert.equal(judge(await sealWith(ALL_LOW)(state)).confirmed, false)
+  })
+
+  it('render_as moves on from a silent viewer to the one that executes', async () => {
+    mode = 'raw'
+    onlyViewer = 'carol'
+    const { state, mint, write } = await storedRound('alice')
+    await manualSelfProbe(state, 'alice', mint.nonce)
+    const { out, counters } = await armRound(state, write, ALL_LOW)
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.equal(counters.at(-1), `${STORED_SINK}.confirmed`)
+    assert.equal(counters.filter(c => c.startsWith(`${STORED_SINK}.rejected.`)).length, 1)
+  })
+
+  it('a refused replant moves on to the next low writer, which confirms', async () => {
+    mode = 'raw'
+    refusedWriters = ['bob']
+    const { state, write } = await storedRound('alice')
+    const { out } = await armRound(state, write, ADMIN_ALICE)
+    assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
+    assert.deepEqual(writersOf(state), ['alice 201', 'bob 403', 'carol 201'])
+  })
+
+  it('clean twin: a committed but escaped replant ends the plan, no further writer adds state (0 FP)', async () => {
+    mode = 'escape_low_writers'
+    const { state, write } = await storedRound('alice')
+    const { out } = await armRound(state, write, ADMIN_ALICE)
+    assert.equal(out.confirmed, false)
+    assert.deepEqual(writersOf(state), ['alice 201', 'bob 201'])
+  })
+
+  it("plans the write's own tenant first, and skips only the writers a carried seed is foreign to", async () => {
+    const write = oobExchange('w', '', 'alice')
+    const roster = PERSONA_INFOS.map(p => ({ ...p, tenant: p.id === 'bob' ? 't-b' : 't-a' }))
+    const planned = (rejectCode: string, w: RecordedProveExchange) => {
+      const plan = planStoredSinkArm({
+        rejectCode,
+        write: w,
+        personas: storedSinkPersonasOf({ run: roster, round: roster }, w, credentialOf),
+        surface: { kind: 'browser', manualProbe: false },
+      })
+      return plan.kind === 'steps' ? plan.steps.map(s => s.persona) : plan.reason
+    }
+    assert.deepEqual(planned('frame_is_writer_self_render', write), ['carol', 'bob'])
+    assert.deepEqual(planned('xss_stored_privileged_writer', write), ['carol', 'bob'])
+    const bobs = oobExchange('w', '{"ref":"seed-bob-0001"}', 'alice')
+    assert.deepEqual(planned('xss_stored_privileged_writer', bobs), ['bob'])
+    const both = oobExchange('w', '{"a":"seed-bob-0001","b":"seed-carol-0001"}', 'alice')
+    assert.equal(planned('xss_stored_privileged_writer', both), 'write_carries_foreign_seed_marker')
   })
 })
 
@@ -569,11 +666,37 @@ describe('(b) stored outbound callback: control-first re-trigger as principal_b'
   })
 
   it('non-fetched clean twin: the re-armed flow settles the kernel oob_no_hit (0 FP)', async () => {
-    const f = oobPort([oobRejected('trigger_is_actor'), oobRejected('oob_no_hit')])
+    const f = oobPort([
+      oobRejected('trigger_is_actor'),
+      ...['bob', 'carol'].map(() => oobRejected('oob_no_hit')),
+    ])
     const out = await attestOobRoundWithHostArms(f.port)
     assert.equal(out.kind, 'rejected')
     assert.equal(out.kind === 'rejected' && out.reasonCode, 'oob_no_hit')
     assert.ok(f.counters.includes(`${STORED_SINK}.rejected.oob_no_hit`))
+  })
+})
+
+describe('(b2) a rejected re-trigger moves on to the next principal', () => {
+  const triggerersOf = (f: ReturnType<typeof oobPort>) =>
+    f.sent.filter(s => s.role === 'afterRead').map(s => s.persona)
+
+  it('confirms once the second principal triggers the stored flow', async () => {
+    const attested = attestedOobRound('h7')
+    const f = oobPort([oobRejected('trigger_is_actor'), oobRejected('oob_no_hit'), attested])
+    assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
+    assert.deepEqual(triggerersOf(f), ['bob', 'bob', 'carol', 'carol'])
+    assert.ok(f.counters.includes(`${STORED_SINK}.rejected.oob_no_hit`))
+    assert.ok(f.counters.includes(`${STORED_SINK}.confirmed`))
+  })
+
+  it('an external-only callback keeps its flow for the escalation ladder', async () => {
+    const attested = attestedOobRound('h5')
+    const blind = oobRejected('oob_external_blind_webhook_only')
+    const f = oobPort([oobRejected('trigger_is_actor'), blind, attested])
+    assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
+    assert.ok(!triggerersOf(f).includes('carol'))
+    assert.ok(f.counters.includes('coding_prove.auto_armer.oob_escalation_sent'))
   })
 })
 
@@ -585,7 +708,11 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
     const write = await plantAs(
       state,
       'alice',
-      JSON.stringify({ text: payload(mint.handle), owner: 'seed-carol-0001' }),
+      JSON.stringify({
+        text: payload(mint.handle),
+        // Foreign to every candidate: bob's seed bars carol, carol's bars bob.
+        refs: ['seed-bob-0001', 'seed-carol-0001'],
+      }),
     )
     const rejected = judge(await sealWith(ADMIN_ALICE)(state))
     assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
@@ -602,6 +729,7 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
       write,
       sweepAs: () => assert.fail('a declined plan never renders'),
       seal: () => assert.fail('a declined plan never seals a sub-round'),
+      judge: () => assert.fail('a declined plan never judges'),
       mintNonce: () => assert.fail('a declined plan never mints'),
       dispatch: () => assert.fail('a declined plan never sends'),
       onCounter: name => counters.push(name),
@@ -620,7 +748,7 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
 describe('(c2) state safety: a cross-round run persona seed marker is never replanted', () => {
   // `dave` is a run persona the round cannot send as (another round holds it): never planned as an actor, yet its
   // seed marker still vetoes a replant that would touch its planted state.
-  const DAVE = { id: 'dave', role: 'member', authenticated: true, seedMarkers: ['seed-dave-0001'] }
+  const DAVE = { id: 'dave', role: 'member', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-dave-0001'] }
   const CROSS_ROUND = { run: [...PERSONA_INFOS, DAVE], round: PERSONA_INFOS }
 
   it('declines write_carries_foreign_seed_marker on a marker of a persona outside the round', async () => {
@@ -714,6 +842,7 @@ describe('(d) caller-supplied credential headers: never re-armed as another pers
         write,
         sweepAs: () => assert.fail('a replant never renders as principal_b'),
         seal: sealWith(ADMIN_ALICE),
+        judge,
         mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),
         dispatch: (sub, persona, req) => {
           sentHeaders.push(req.headers ?? {})
@@ -777,7 +906,13 @@ describe('(e) oob_control_trigger_missing on a 303 Post-Redirect-Get create', ()
   })
 
   it('non-fetched clean twin: the re-armed PRG flow settles the kernel oob_no_hit (0 FP)', async () => {
-    const f = oobPort([oobRejected('oob_control_trigger_missing'), oobRejected('oob_no_hit')], PRG)
+    const f = oobPort(
+      [
+        oobRejected('oob_control_trigger_missing'),
+        ...['bob', 'carol'].map(() => oobRejected('oob_no_hit')),
+      ],
+      PRG,
+    )
     const out = await attestOobRoundWithHostArms(f.port)
     assert.equal(out.kind, 'rejected')
     assert.equal(out.kind === 'rejected' && out.reasonCode, 'oob_no_hit')

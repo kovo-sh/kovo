@@ -262,7 +262,7 @@ const sweepAfterWrite = async (
   const write = exchange('alice', 'POST', '/comments')
   host.exchanges.push(write)
   const at = { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: Date.now() }
-  const out = await sweepCrossPrincipalRenders(host, at, twins, new Set())
+  const out = await sweepCrossPrincipalRenders(host, at, twins, new Map())
   assert.equal(out.kind, 'swept')
   return out.kind === 'swept' ? out.candidates : []
 }
@@ -406,10 +406,13 @@ describe('(c) pre-write twins are keyed by (viewer, url)', () => {
     assert.equal(twins?.of('bob').size, 0)
     const exchanges = [...host.exchanges]
     const candidates = await sweepAfterWrite({ ...host, exchanges }, twins)
-    assert.ok(
-      candidates.every(c => c.kind !== 'paired'),
+    const paired = candidates.flatMap(c => (c.kind === 'paired' ? [c] : []))
+    assert.deepEqual(
+      paired.map(c => [c.probe.persona, c.twin.persona]),
+      [['carol', 'carol']],
       'bob is never paired with the twin of carol',
     )
+    assert.ok(candidates.some(c => c.kind === 'probe_only' && c.probe.persona === 'bob'))
   })
 })
 

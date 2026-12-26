@@ -156,10 +156,10 @@ describe('PRG planting writes', () => {
         h,
         { exchangeId: write.exchangeId, handle: HANDLE, completedAtMs: 1_000 },
         null,
-        new Set(),
+        new Map(),
       )
       assert.equal(res.kind, 'swept')
-      assert.equal(res.kind === 'swept' && res.principalB, 'bob')
+      assert.equal(res.kind === 'swept' && res.viewers.join(), 'bob')
       assert.deepEqual(visits, [`${ORIGIN}/comments`])
       assert.ok(counters.filter(c => c === PRG_COUNTER).length > 0)
     })
@@ -204,7 +204,7 @@ describe('PRG planting writes', () => {
       host(ledger, port).h,
       { exchangeId: ledger[0]!.exchangeId, handle: HANDLE, completedAtMs: 0 },
       null,
-      new Set(),
+      new Map(),
     )
     assert.equal(res.kind, 'write_not_observed')
     assert.deepEqual(visits, [])
@@ -218,7 +218,7 @@ describe('PRG planting writes', () => {
       manualNav(`${ORIGIN}/posts`, 200),
       manualNav(`${ORIGIN}/unrecorded`, null),
     ])
-    assert.deepEqual([...failed], [`${ORIGIN}/broken`])
+    assert.deepEqual(failed, new Map([['bob', new Set([`${ORIGIN}/broken`])]]))
     const { port, visits } = fakePort({ now: 1_000 })
     const { h, counters } = host(ledger, port)
     const res = await sweepCrossPrincipalRenders(

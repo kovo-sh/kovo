@@ -2,9 +2,9 @@
  * Cross-principal `browser_exec` render-settlement sweep (`layer: verify`, C94 M1).
  *
  * After a host-observed planting write by `writer`, the host re-renders every wire-observed read template of the round
- * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as a configured persona that is a DIFFERENT
- * principal (`principal_b`: a host-attested credential sharing no fingerprint with the attested writer), so a stored
- * variant input rendered on a page the script never visited still reaches settlement as a writer / viewer-separated
+ * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as each configured persona that is a
+ * DIFFERENT principal (`principal_b`: a host-attested credential sharing no fingerprint with the attested writer) until
+ * one render executes, so a stored variant input rendered on a page the script never visited still reaches settlement as a writer / viewer-separated
  * navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
  * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
  *
@@ -156,7 +156,7 @@ export type RenderSweepCandidate =
       readonly drift: StoredTwinParityDrift | null
     }
   | { readonly kind: 'not_visited'; readonly url: string }
-  /** A manual navigation of the round already loaded this URL as a non-2xx document: the sweep does not re-render it. */
+  /** The viewer's own manual navigation already loaded this URL as a non-2xx document: not re-rendered as that viewer. */
   | { readonly kind: 'failed_manual_navigation'; readonly url: string }
 
 export type RenderSweepHalt = 'complete' | 'budget_exhausted' | 'round_clock_unarmed'
@@ -164,7 +164,8 @@ export type RenderSweepHalt = 'complete' | 'budget_exhausted' | 'round_clock_una
 export type RenderSweepResult =
   | {
       readonly kind: 'swept'
-      readonly principalB: string
+      /** The viewers swept, in roster order; the last one produced the executing render when any did. */
+      readonly viewers: readonly string[]
       readonly halt: RenderSweepHalt
       readonly candidates: readonly RenderSweepCandidate[]
     }
@@ -273,7 +274,7 @@ const sweepTargetsOf = (host: RenderSweepHost, write: RecordedProveExchange): st
 /**
  * The configured personas that are a DIFFERENT principal than the writer (roster order): both host-attested with no
  * shared credential fingerprint, so a second label riding the writer's credential (or an unattested label) is never a
- * viewer. The first one is the sweep's `principal_b`.
+ * viewer. The sweep renders as each in turn until one executes.
  */
 const distinctViewersOf = (writer: BrowserPrincipal, host: RenderSweepHost): readonly string[] =>
   host.personas.filter(p =>
@@ -340,8 +341,8 @@ export interface RenderSweepHost {
 }
 
 /**
- * Capture every distinct viewer's clean twins before the write (the sweep's `principal_b` first; a live page may judge
- * any other), only on read templates whose exact URL (so the same route template) the ledger shows that viewer fetched
+ * Capture every distinct viewer's clean twins before the write (the sweep renders as each, and a live page may judge
+ * any), only on read templates whose exact URL (so the same route template) the ledger shows that viewer fetched
  * 2xx before the write: the twin renders a page that viewer already renders, whatever its path parameters. A template
  * whose twin visit is unsafe, failed, or out of budget gets none.
  */
@@ -380,39 +381,53 @@ export interface RenderSweepWrite {
   readonly completedAtMs: number
 }
 
-const withoutFragment = (href: string): string => {
+type PersonaId = SweptRender['persona']
+declare const normalizedUrl: unique symbol
+/** An absolute URL without its fragment. */
+type NormalizedUrl = string & { readonly [normalizedUrl]: true }
+
+/** The URLs each persona's own manual navigations loaded non-2xx: a refusal of one persona says nothing of another. */
+export type FailedManualNavigationMap = ReadonlyMap<PersonaId, ReadonlySet<NormalizedUrl>>
+
+const withoutFragment = (href: string): NormalizedUrl => {
   const u = new URL(href)
   u.hash = ''
-  return u.href
+  return u.href as NormalizedUrl
 }
 
 /**
- * Start URLs of the round's manual navigations whose WireTap document load answered non-2xx (fragment dropped). A
- * navigation with no recorded document load is not judged failed.
+ * Start URLs of the round's manual navigations whose WireTap document load answered non-2xx (fragment dropped), by the
+ * persona that navigated. A navigation with no recorded document load is not judged failed.
  */
 export function failedManualNavigationUrls(
   navigations: readonly BrowserAttestationRecord[],
-): ReadonlySet<string> {
-  const failed = new Set<string>()
+): FailedManualNavigationMap {
+  const failed = new Map<PersonaId, Set<NormalizedUrl>>()
   for (const nav of navigations) {
     const load = nav.documentLoad
     if (load === undefined || load === null || isHttp2xx(load.status)) continue
-    if (URL.canParse(nav.navigatedUrls[0])) failed.add(withoutFragment(nav.navigatedUrls[0]))
+    if (!URL.canParse(nav.navigatedUrls[0])) continue
+    const urls = failed.get(nav.persona) ?? new Set()
+    failed.set(nav.persona, urls.add(withoutFragment(nav.navigatedUrls[0])))
   }
   return failed
 }
 
+/** The candidate's render executed: its armed binding fired (a silent `200` page never ends the sweep). */
+const bindingInvoked = (c: RenderSweepCandidate): boolean =>
+  (c.kind === 'paired' || c.kind === 'probe_only') && c.probe.attestation.callbackCount > 0
+
 /**
- * Re-render every wire-observed read template (plus the write's created document and parent collection) as a
- * `principal_b` distinct from the writer's principal after the write, pairing each with its pre-write clean twin when
- * one was captured (same document `finalUrl` required). A template a manual navigation of
- * the round already loaded non-2xx (`failedManualUrls`, from `failedManualNavigationUrls`) is not re-rendered.
+ * Re-render every wire-observed read template (plus the write's created document and parent collection) after the write
+ * as each principal distinct from the writer's, in roster order, until one viewer's render executes. Each render pairs
+ * only with that viewer's own pre-write clean twin (same document `finalUrl` required). A template a viewer's own manual
+ * navigation already loaded non-2xx (`failedManualNavigationUrls`) is not re-rendered as that viewer.
  */
 export async function sweepCrossPrincipalRenders(
   host: RenderSweepHost,
   write: RenderSweepWrite,
   prewrite: PrewriteTwinSet | null,
-  failedManualUrls: ReadonlySet<string>,
+  failedManual: FailedManualNavigationMap,
 ): Promise<RenderSweepResult> {
   const writeIndex = host.exchanges.findIndex(e => e.exchangeId === write.exchangeId)
   const planted = findHandlePlantingWrites(
@@ -428,45 +443,76 @@ export async function sweepCrossPrincipalRenders(
     host.credentialOf,
     planted.exchange.credentialFingerprint,
   )
-  const [principalB] = distinctViewersOf(writerPrincipal, host)
-  if (principalB === undefined) return { kind: 'no_distinct_principal' }
   // A PRG write binds only a distinct-principal render (its commit witness; a self-render may be a validation flash).
-  if (bindPlantingWriteViewer(planted, principalB, host.emitCounter).kind !== 'bound') {
-    return { kind: 'no_distinct_principal' }
-  }
-  // Twins only count when captured for this writer / viewer pair, before the write reached the ledger.
-  const twins =
+  const viewers = distinctViewersOf(writerPrincipal, host).filter(
+    v => bindPlantingWriteViewer(planted, v, host.emitCounter).kind === 'bound',
+  )
+  if (viewers.length === 0) return { kind: 'no_distinct_principal' }
+  // Twins only count when captured for this writer, before the write reached the ledger.
+  const captured =
     prewrite !== null &&
     PrewriteTwins.isCaptured(prewrite) &&
     prewrite.writer === writer &&
     writeIndex >= prewrite.ledgerLength
-      ? prewrite.of(principalB)
-      : new Map<string, SweptRender>()
+      ? prewrite
+      : null
+  const targets = sweepTargetsOf(host, planted.exchange)
+  const candidates: RenderSweepCandidate[] = []
+  const swept: string[] = []
+  for (const viewer of viewers) {
+    const twins = captured?.of(viewer) ?? new Map<string, SweptRender>()
+    const own = await sweepAsViewer(host, viewer, targets, {
+      write,
+      twins,
+      failed: failedManual.get(viewer) ?? new Set(),
+    })
+    swept.push(viewer)
+    candidates.push(...own.candidates)
+    if (own.halt !== 'complete' || own.candidates.some(bindingInvoked))
+      return { kind: 'swept', viewers: swept, halt: own.halt, candidates }
+  }
+  return { kind: 'swept', viewers: swept, halt: 'complete', candidates }
+}
+
+/** One viewer's renders of every target, each settled against that viewer's own twins and failed navigations. */
+async function sweepAsViewer(
+  host: RenderSweepHost,
+  viewer: string,
+  targets: readonly string[],
+  own: {
+    readonly write: RenderSweepWrite
+    readonly twins: ReadonlyMap<string, SweptRender>
+    readonly failed: ReadonlySet<NormalizedUrl>
+  },
+): Promise<{
+  readonly halt: RenderSweepHalt
+  readonly candidates: readonly RenderSweepCandidate[]
+}> {
   const candidates: RenderSweepCandidate[] = []
   let halt: RenderSweepHalt = 'complete'
-  for (const url of sweepTargetsOf(host, planted.exchange)) {
+  for (const url of targets) {
     if (halt !== 'complete') {
       candidates.push({ kind: 'not_visited', url })
       continue
     }
-    if (failedManualUrls.has(withoutFragment(url))) {
+    if (own.failed.has(withoutFragment(url))) {
       host.emitCounter('coding_prove.browser_render_sweep.failed_manual_navigation_skipped')
       candidates.push({ kind: 'failed_manual_navigation', url })
       continue
     }
-    const settled = await visitSafely(host, principalB, url)
+    const settled = await visitSafely(host, viewer, url)
     if (settled.kind === 'halted') {
       halt = settled.halt
       candidates.push({ kind: 'not_visited', url })
       continue
     }
     host.emitCounter('coding_prove.browser_render_sweep.candidates_visited')
-    candidates.push(settleCandidate(url, settled, twins.get(url), write))
-    const last = candidates.at(-1)!
-    if (last.kind === 'paired')
+    const candidate = settleCandidate(url, settled, own.twins.get(url), own.write)
+    candidates.push(candidate)
+    if (candidate.kind === 'paired')
       host.emitCounter('coding_prove.browser_render_sweep.prewrite_twin_settled')
   }
-  return { kind: 'swept', principalB, halt, candidates }
+  return { halt, candidates }
 }
 
 const navigationOf = (r: SweptRender) =>
