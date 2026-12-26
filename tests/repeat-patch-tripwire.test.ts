@@ -453,7 +453,7 @@ describe('kovo-dispatch wiring', () => {
 
   it('the automated post-merge P0 fix-forward of a hot file is admitted, first attempt and widened retry', () => {
     const id = 'pmr-0123456789ab'
-    const plan = p0FindingLease([{ id, file: f('hot') }], () => false)
+    const plan = p0FindingLease([{ id, file: f('hot') }], () => false, dir)
     assert.ok(plan.kind === 'leased')
     for (const stream of [`fix-p0-${id}`, `fix-p0-${id}-w`]) {
       const dagFile = join(dir, `${stream}.dag.json`)
