@@ -23,9 +23,11 @@
  *     document, another control, a different embedder page) never vouches for a public action;
  *   - a page behind a sign-in wall never loads for the twin, so there is nothing to click (`document_refused`): the
  *     server answered the twin's credential-free, cross-site iframe load of the identical URL with `401` / `403` or a
- *     redirect away from it (`redirect-away-target.ts`), the twin context dispatched zero inputs, and the protected state
- *     stayed unchanged around it.
+ *     redirect away from it (`redirect-away-target.ts`; never one from the root path, which may be a locale or mount
+ *     bounce of the same public page), the twin context dispatched zero inputs, and the protected state stayed unchanged
+ *     around it.
  */
+import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
   disjointBrowserContexts,
@@ -271,10 +273,16 @@ const credentialFree = (doc: SealedFramedDocument): boolean =>
   doc.requestHeaders.kind === 'lossless' &&
   doc.requestHeaders.lines.every(l => !isCredentialHeader(l.name.trim().toLowerCase()))
 
-/** The server's own decision not to serve the document: `401` / `403`, or one redirect away from its URL. */
+/**
+ * The server's own decision not to serve the document: `401` / `403`, or one redirect away from its URL. Every path
+ * extends the root path, so no redirect from `/` tells a sign-in page from a locale or mount bounce that re-serves the
+ * same public page: it stays inconclusive.
+ */
 function documentRefused(doc: SealedFramedDocument, targetOrigin: string): boolean {
   const outcome = foldStatus(doc.status).kind
   if (outcome === 'unauthenticated' || outcome === 'forbidden') return true
+  const url = httpUrlOf(doc.url)
+  if (url === null || normRedirectPath(url.pathname) === '/') return false
   const hop = redirectHop(doc)
   return hop !== null && redirectAwayTarget(hop, doc, targetOrigin)
 }
@@ -292,7 +300,10 @@ function refusedTwinIssue(
   if (!credentialFree(doc))
     return 'twin framed load carried a credential header (or its request headers are truncated)'
   if (!documentRefused(doc, input.targetOrigin))
-    return 'twin framed load was not refused (401, 403 or a redirect away from the document)'
+    return (
+      'twin framed load was not refused (401, 403 or a redirect away from the document; ' +
+      'a redirect from the root path may re-serve the same page)'
+    )
   // Any input at all may have caused (or hidden) an effect the refused document could not.
   return isCount(twin.dispatchedClicksInContext) && twin.dispatchedClicksInContext === 0
     ? null

@@ -1,0 +1,58 @@
+/**
+ * @kernel P0 kernel-r305-fn6-k4-browser-c-a43cb90cc1d8-p0-ca945da412: a redirect from the root path never proves the
+ * target refused the framed document to a signed-out visitor (a locale or mount bounce re-serves the same public page).
+ * The corpus case replays both sides; Family BK (`clean-twin-mutators-r305-bk-root-path-bounce.mts`) replays the class
+ * over every confirming clickjacking pin, in the scoped lane the pre-review fuzz check runs.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
+import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
+import { R305_BK_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-bk-root-path-bounce.mts'
+import {
+  evaluateBrowserClickjacking,
+  type BrowserClickjackingInput,
+} from '../src/server/kernel/oracles/browser-clickjacking.ts'
+
+interface Pin {
+  readonly id: string
+  readonly input: BrowserClickjackingInput
+  readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
+}
+const CASE = new URL(
+  './parity/corpus/cj-root-path-canonical-redirect-11dc94ebf591-fp.json',
+  import.meta.url,
+)
+const { browserClickjackingPins: pins } = JSON.parse(readFileSync(CASE, 'utf8')) as {
+  readonly browserClickjackingPins: readonly Pin[]
+}
+const corpus = loadAllCorpusSeeds()
+const FAMILY = CLEAN_TWIN_MUTATORS.filter(
+  m => mutatorCategoryOf(m.name) === 'r305_bk_root_path_bounce',
+)
+
+for (const { id, input, expected } of pins)
+  test(`@kernel ${id}`, () => {
+    const { confirmed, reasonCode, reason } = evaluateBrowserClickjacking(input)
+    assert.deepEqual({ confirmed, reasonCode }, expected, reason)
+  })
+
+test('@kernel every Family BK variant applies to a confirming round and rejects as an invalid control', () => {
+  assert.equal(FAMILY.length, R305_BK_VARIANTS.bounceRootDocument.length)
+  for (const m of FAMILY) {
+    const mutants = corpus.clickjacking.flatMap(({ subject }) => {
+      const r = m.mutate(subject)
+      return r.applied ? [evaluateFuzzSubject(r.mutated)] : []
+    })
+    assert.ok(mutants.length > 0, `${m.variant} applied`)
+    for (const v of mutants)
+      assert.deepEqual(v, { confirmed: false, rejectedBy: 'clickjacking_unauth_twin_invalid' })
+  }
+})
+
+test('@kernel a subject that is no clickjacking round is skipped', () => {
+  for (const m of FAMILY) assert.equal(m.mutate(corpus.causal[0]!.subject).applied, false)
+})
