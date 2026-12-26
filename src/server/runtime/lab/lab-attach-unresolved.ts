@@ -10,6 +10,7 @@
 import { connectTcp } from '../../boundary/egress/wire-stream.ts'
 import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import { engineItems, readEngineList } from './lab-engine-list.ts'
 import { unsettled } from './lab-s0-forkability.ts'
 import type { UnsettledFinding } from './lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -31,7 +32,7 @@ function coversPort(hostPort: unknown, port: string): boolean {
 function bindsOrigin(portMap: unknown, origin: string): boolean {
   const port = attachOriginPort(origin)
   return Object.values(asRecord(portMap))
-    .flatMap(bindings => (Array.isArray(bindings) ? (bindings as unknown[]) : []))
+    .flatMap(bindings => engineItems(readEngineList(bindings, 'a port binding')))
     .map(asRecord)
     .some(
       ({ HostPort, HostIp }) =>

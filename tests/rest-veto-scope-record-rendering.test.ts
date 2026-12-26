@@ -125,7 +125,7 @@ const judge = (
 const vetoed = (mutate: Mutate, label: string): void => {
   const v = judge(mutate)
   assert.equal(v.confirmed, false, label)
-  assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak', label)
+  assert.equal(v.rejectedBy, 'anon_refusal_differs_from_absent', label)
 }
 
 test('@kernel P0 9d364fe007 FP: a record leaf rendered beside an anonymous error keeps the veto', () => {
@@ -185,7 +185,7 @@ test('@kernel P0 9d364fe007 FP: units, zoneless times, joined names and 0/1 flag
     const v = judge(softReplyBeside(reply), extra)
     const label = JSON.stringify([extra, reply])
     assert.equal(v.confirmed, false, label)
-    assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak', label)
+    assert.equal(v.rejectedBy, 'anon_refusal_differs_from_absent', label)
   }
 })
 
@@ -217,7 +217,7 @@ test('@kernel P0 edc5bfe33e28: a target id left beside the swapped slot of both 
       assert.ok(twin.applied, `${fixture} ${v}`)
       const verdict = evaluateFuzzSubject(twin.mutated)
       assert.equal(verdict.confirmed, false, `${fixture} ${v}`)
-      assert.equal(verdict.rejectedBy, 'public_route_or_anon_canary_leak', `${fixture} ${v}`)
+      assert.equal(verdict.rejectedBy, 'absent_control_custody_invalid', `${fixture} ${v}`)
     }
   }
   assert.ok(confirmed.length > 0, 'some seed still confirms with controls that name no object')

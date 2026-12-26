@@ -51,6 +51,12 @@ for (const p of PINS)
     assert.deepEqual(judge(p.input), expected)
   })
 
+/** Mutants whose expired bystander read still serves data: only the served anonymous replay shows that it is public. */
+const STILL_SERVED: ReadonlySet<string> = new Set([
+  'nested_public_root',
+  'aliased_typename_root',
+  'public_data_root',
+])
 for (const variant of R305_BL_VARIANTS.expireBystanderBesidePublicRoot)
   test(`FP: Family BL expireBystanderBesidePublicRoot(${variant}) never confirms`, () => {
     const tp = PINS.find(p => p.id === 'viewer-only-bystander-survives')
@@ -58,7 +64,8 @@ for (const variant of R305_BL_VARIANTS.expireBystanderBesidePublicRoot)
     const subject = { kind: 'oracle_input', oracle: FSI, input: tp.input } as const
     const twin = R305_BL_FACTORIES.expireBystanderBesidePublicRoot(variant)(subject)
     assert.ok(twin.applied && twin.mutated.kind === 'oracle_input')
-    assert.equal(judge(twin.mutated.input).rejectedBy, `${FSI}_control_session_ended`)
+    const code = STILL_SERVED.has(variant) ? 'bystander_read_unproven' : 'control_session_ended'
+    assert.equal(judge(twin.mutated.input).rejectedBy, `${FSI}_${code}`)
   })
 
 test('an RPC read serves only when every selected root holds data', () => {

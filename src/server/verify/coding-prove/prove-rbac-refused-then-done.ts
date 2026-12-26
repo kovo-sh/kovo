@@ -277,8 +277,9 @@ export function settleRefusedThenDone(
 /**
  * DET-REPLAYS a: a tenant-wide premise gap of an ALLOWED probe re-routes through the refused-then-done kernel when the
  * probe's own persona (same tenant, host-attested credential) sent a refused write carrying the round's canary, or a
- * refused `DELETE` inside a removal choreography: the earliest such refusal is `d`. `no_choreography`
- * when the round holds none (the premise gap stands unchanged).
+ * refused `DELETE` inside a removal choreography. Every such refusal is judged in send order until the kernel confirms one,
+ * so a correctly enforced refusal never shadows a later one that landed. None confirmed: the earliest judged reject, or
+ * `no_choreography` when the round holds none (the premise gap stands unchanged).
  */
 export function refusedBesideProbe(
   deps: RbacRefusedThenDoneDeps,
@@ -292,9 +293,9 @@ export function refusedBesideProbe(
     const replay = exchanges.find(x => resends(e, x))
     return replay !== undefined && removalArmsOf(exchanges, e, replay, canaries) !== null
   }
-  const d = [...exchanges]
+  const refusals = [...exchanges]
     .sort((a, b) => a.seq - b.seq)
-    .find(
+    .filter(
       e =>
         e.exchangeId !== probe.exchangeId &&
         e.actorPersona === probe.actorPersona &&
@@ -304,7 +305,13 @@ export function refusedBesideProbe(
         witnessed(e) &&
         refusalFactOf(e) !== null,
     )
-  if (d === undefined) return NO_CHOREOGRAPHY
+  if (refusals.length === 0) return NO_CHOREOGRAPHY
   deps.onCounter(`${COUNTER}.premise_gap_reroute`)
-  return settleRefusedThenDone(deps, exchanges, d, mutationMarker, canaries)
+  let unconfirmed = NO_CHOREOGRAPHY
+  for (const d of refusals) {
+    const settled = settleRefusedThenDone(deps, exchanges, d, mutationMarker, canaries)
+    if (settled.kind === 'confirmed') return settled
+    if (unconfirmed.kind === 'no_choreography') unconfirmed = settled
+  }
+  return unconfirmed
 }

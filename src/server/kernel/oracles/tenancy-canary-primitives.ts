@@ -7,7 +7,11 @@ import {
 } from '../../protocol/operation-ir.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
 import { isSubstantiveSuccess } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import type {
+  AbsentRefusalUndecidableReason,
+  EvidenceFactGraph,
+  FactExchange,
+} from '../fact-graph/types.ts'
 import {
   emptyEvidence,
   hasEmptyQuery,
@@ -62,6 +66,7 @@ import type {
 
 /** Type-only: the reject codes `leads/reject-codes/tenancy.ts` must classify (it fails `tsc` on a gap). */
 export type TenancyCanaryRejectCode =
+  | AbsentRefusalUndecidableReason
   | 'after_readback_precedes_probe'
   | 'after_readback_session_unverified'
   | 'baseline_id_invalid'

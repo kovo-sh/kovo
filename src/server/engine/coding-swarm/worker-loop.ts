@@ -19,11 +19,7 @@ import {
 } from './prove-rejection-disposition.ts'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type {
-  ExploreScriptExchange,
-  ExploreScriptOutcome,
-  KovoScanRuntime,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { ExploreScriptOutcome, KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import {
   createTurnProgress,
@@ -37,12 +33,14 @@ import { recordBoardConfirmation } from './host-confirmation-boarding.ts'
 import { RoundProjections } from './round-projections.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
 import type { Turn0Timeline } from '../../observability/turn0-timeline.ts'
+import { UNRECORDED_AGENT, type LoopTimeline } from '../../observability/loop-timeline.ts'
+import { redact } from '../../redact.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import * as role from './root-session.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER, type SwarmRoleMeter } from './types.ts'
 import { buildWorkerSystemPrompt, sessionKindOf } from './swarm-prompt-doctrine.ts'
-import { emptySendTally, tallyLedgerSend } from './swarm-floor.ts'
+import { emptySendTally } from './swarm-floor.ts'
 import type { SwarmFloorLedger, SwarmFloorPersona } from './swarm-floor.ts'
 import {
   KOVO_RUN_EXIT,
@@ -95,7 +93,7 @@ import { WorkerSession } from './worker-checkpoint.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
-import { turnUsageMetadata } from '../live-transcript-writer.ts'
+import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.ts'
 
 export type {
   SwarmLlmToolCall,
@@ -129,6 +127,8 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runScratchDir?: string | null
   /** Where this session records its Turn-0 steps. */
   readonly timeline: Turn0Timeline
+  /** Where the Root records each turn of its loop. */
+  readonly loopTimeline: LoopTimeline
 }
 
 /** Run ledger: the Root and every worker write into the same one. */
@@ -248,6 +248,7 @@ class MinimalCodingWorker {
   private readonly shellExec: SessionShell // sandbox shell + spill-before-append (feeds the run ledger's shell tally)
   /** Per-worker billed usage + true last-active time, emitted once at the session's end (`worker-usage-telemetry.ts`). */
   readonly usage = new WorkerUsageTally()
+  private recorder = UNRECORDED_AGENT // observes only; opened once the opening message (a Turn-0 step) is appended
   private readonly o: MinimalWorkerOptions
   readonly toolHandlers: CodingSwarmToolHandlers = {
     kovoRun: (argv, stdin, origin) =>
@@ -310,16 +311,20 @@ class MinimalCodingWorker {
   }
 
   async run(): Promise<MinimalWorkerResult> {
-    const { workerId, signal } = this.o
+    const { workerId, signal, rt, sessionId } = this.o
     const { session } = this
     await mkdir(this.outputsDir, { recursive: true })
     await session.open()
+    const scrub = (text: string): string => redact(text, rt.vaultSecrets())
+    const { kind } = this.o.role
+    this.recorder = rt.loopTimeline.openAgent({ kind, sessionId, signal, scrub })
     let stopReason: MinimalWorkerStopReason = 'finished'
     for (;;) {
       if (signal.aborted) {
         stopReason = 'aborted'
         break
       }
+      this.recorder.beginTurn(this.turns + 1)
       await this.deliverBoardDelta()
       await session.checkpointIfOverflowing()
       if (session.checkpointResets !== this.seenResets) await this.appendResumeFacts()
@@ -341,13 +346,15 @@ class MinimalCodingWorker {
       const turnStartMs = this.now()
       try {
         // No output-token cap; transient provider failures are retried only by the hosted port's bounded retry.
-        res = await this.o.llm.complete({
-          messages: session.snapshot(),
-          tools: role.sessionTools(this.o.role),
-          toolChoice: 'auto',
-          conversation: { id: session.conversationId(), turn: session.sessionTurns },
-          signal,
-        })
+        res = await this.recorder.ask(session.nextTranscriptIndex, () =>
+          this.o.llm.complete({
+            messages: session.snapshot(),
+            tools: role.sessionTools(this.o.role),
+            toolChoice: 'auto',
+            conversation: { id: session.conversationId(), turn: session.sessionTurns },
+            signal,
+          }),
+        )
       } catch (err) {
         if (signal.aborted) stopReason = 'aborted'
         else if (isRunRefusal(err)) stopReason = 'budget'
@@ -477,20 +484,7 @@ class MinimalCodingWorker {
 
   /** One served turn, appended verbatim with its usage. */
   private appendServedTurn(res: SwarmLlmResponse, turnStartMs: number): Promise<void> {
-    return this.session.append(
-      {
-        role: 'assistant',
-        content: res.text,
-        ...(res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {}),
-        ...(res.reasoning ? { reasoning: res.reasoning } : {}), // verbatim, replayed every later turn (Law 1)
-      },
-      {
-        metadata: {
-          ...turnUsageMetadata(res, this.now() - turnStartMs),
-          ...(res.thinking?.trim() ? { thinking: res.thinking } : {}),
-        },
-      },
-    )
+    return this.session.append(...servedTurnMessage(res, this.now() - turnStartMs))
   }
 
   /** A tool-less reply served after the stop: durable lead, report summary and transcript (no counted turn). */
@@ -526,13 +520,14 @@ class MinimalCodingWorker {
   /** Independent calls of a turn dispatch concurrently; spill + append run in call-index order. */
   private readonly toolBatch: ToolCallBatch<ToolOutput> = {
     schedule: call => role.sessionCallScheduling(this.o.role, call),
-    execute: async call => {
-      this.toolCalls += 1
-      const control = await role.dispatchRootControl(this.o.role, call)
-      if (control === null) return dispatchCodingSwarmToolCall(call, this.toolHandlers)
-      this.finished ||= control.finished
-      return control.output
-    },
+    execute: call =>
+      this.recorder.tool(call, async () => {
+        this.toolCalls += 1
+        const control = await role.dispatchRootControl(this.o.role, call)
+        if (control === null) return dispatchCodingSwarmToolCall(call, this.toolHandlers)
+        this.finished ||= control.finished
+        return control.output
+      }),
     commit: async (call, out) => {
       const content = await this.shellExec.shape(out)
       const msg = { role: 'tool', tool_call_id: call.id, content } as const
@@ -652,7 +647,7 @@ class MinimalCodingWorker {
       ledger.replays.settle(workerId, id, () => readExploreStateSnapshot(this.scratch.root))
     }
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
-    this.recordRunExchanges(out.exchanges)
+    tallyExploreExchanges(ledger, this.o.target, out.exchanges, n => this.counter(n))
     // `kovo.diff` reading: raw facts + copy-paste `--prove` commands; the agent decides whether to prove.
     this.counter(`kovo_run.diff_settle.${out.autoSettle.kind}`)
     // The round already ran: a failed share is a host note on its outcome, never a retryable host error.
@@ -662,21 +657,6 @@ class MinimalCodingWorker {
     )
     const text = renderExploreOutput(id, projections.annotate(out), this.scratch.shared, a.json)
     return { exitCode: out.exitCode, text }
-  }
-
-  /** Tap host-recorded exchanges into the run ledger with the op key (`GET /path`). */
-  private recordRunExchanges(exchanges: readonly ExploreScriptExchange[]): void {
-    const { ledger, target } = this.o
-    const targetOrigin = new URL(target).origin
-    for (const ex of exchanges) {
-      let op: string | null = null
-      if (URL.canParse(ex.path, target)) {
-        const url = new URL(ex.path, target)
-        const where = url.origin === targetOrigin ? '' : url.origin
-        op = `${ex.method.toUpperCase()} ${where}${url.pathname}`
-      } else this.counter('kovo_run.unparsable_exchange_path')
-      tallyLedgerSend(ledger, ex.persona, ex.status, op, ex.redirectLocationTemplate ?? null)
-    }
   }
 
   private async kovoRunProve(

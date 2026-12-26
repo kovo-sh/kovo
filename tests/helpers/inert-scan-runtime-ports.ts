@@ -4,6 +4,10 @@
  * (`seam-runtime-bridge.ts`); doubles spread this first and override.
  */
 import { randomUUID } from 'node:crypto'
+import {
+  UNRECORDED_AGENT,
+  type LoopTimeline,
+} from '../../src/server/observability/loop-timeline.ts'
 import { UNRECORDED_TURN0 } from '../../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
@@ -14,6 +18,12 @@ import type { MinimalSwarmRuntime } from '../../src/server/engine/coding-swarm/w
 export const HOST_ONLY_TEST_WORKSPACES: MinimalSwarmRuntime['workspaces'] = {
   kind: 'host_only',
   reason: 'unit_test',
+}
+
+/** A loop timeline that records nothing. */
+export const UNRECORDED_LOOP: LoopTimeline = {
+  openAgent: () => UNRECORDED_AGENT,
+  hostMessage: () => {},
 }
 
 export function inertScanRuntimePorts(): Pick<
@@ -28,6 +38,7 @@ export function inertScanRuntimePorts(): Pick<
   | 'hostMemory'
   | 'phase0SpecDocuments'
   | 'timeline'
+  | 'loopTimeline'
 > {
   return {
     runId: `inert-run-${randomUUID()}`,
@@ -39,6 +50,7 @@ export function inertScanRuntimePorts(): Pick<
     hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     phase0SpecDocuments: [],
     timeline: UNRECORDED_TURN0,
+    loopTimeline: UNRECORDED_LOOP,
     transcript: { recordTurn: () => {}, flush: async () => {} },
   }
 }

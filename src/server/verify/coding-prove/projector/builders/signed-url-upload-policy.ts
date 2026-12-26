@@ -23,9 +23,9 @@ import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import {
-  firstRoleArm,
   oracleModeContractsOf,
   resolveOracleRoute,
+  soleRoleArms,
 } from '../../prove-oracle-routing.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import { signedUrlMintPrivilege } from '../../prove-persona-privilege.ts'
@@ -198,11 +198,11 @@ export const settle = ({
   input,
 }: ProjectorSettlementContext): RoundExecutionResult => {
   const pathTemplate = inferPathTemplate(input, state)
-  const probe = firstRoleArm(
-    state.exchanges,
-    oracleModeContractsOf(input.oracle, input.mode),
-    'probe',
-  )
+  const contracts = oracleModeContractsOf(input.oracle, input.mode)
+  const slot = soleRoleArms(state.exchanges, contracts, ['probe'])
+  if (slot.kind === 'ambiguous')
+    return rejectedSettlement(pathTemplate, slot.code, slot.why, 'signed_url_upload_policy')
+  const { probe } = slot.arms
   if (!probe) {
     return withRejectFacts(
       rejectedSettlement(

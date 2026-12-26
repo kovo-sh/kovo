@@ -14,7 +14,7 @@ import {
   whyForRun,
 } from './joins.ts'
 import { readExchange, withRunDb } from './run-db.ts'
-import { readSessionDb } from './session-db.ts'
+import { readSessionDb, type SessionTurnRef } from './session-db.ts'
 import type {
   ExchangeDiff,
   ExchangeJoin,
@@ -32,6 +32,8 @@ export { SessionDbUnreadableError } from './session-db.ts'
 export interface SessionQuery {
   /** Every turn of one worker session, unclipped. */
   session(sessionId: SessionId): SessionRead
+  /** The rows of one turn of one agent session, unclipped. */
+  turn(sessionId: SessionId, ref: SessionTurnRef): SessionRead
   /**
    * One tool call joined to its turn, the explore rounds its `r<N>.call.json` sidecars attribute to it, and the browser
    * visits sharing an exchange id with those rounds.
@@ -52,6 +54,7 @@ export function createSessionQuery(dataDir: string): SessionQuery {
   const session = (sessionId: SessionId): SessionRead => readSessionDb(dataDir, sessionId)
   return {
     session,
+    turn: (sessionId, ref) => readSessionDb(dataDir, sessionId, ref),
     toolCall: (sessionId, scratch, toolCallId) =>
       joinToolCall(session(sessionId), readScratchJoins(scratch), toolCallId),
     exchange(runId, exchangeId, scratch) {

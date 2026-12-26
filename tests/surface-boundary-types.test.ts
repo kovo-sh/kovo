@@ -90,7 +90,8 @@ describe('AuthenticatedPersona boundary (fail-closed)', () => {
 
   test('canary mint attribution refuses an anonymous sender even when flagged authenticated', () => {
     const canaries: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'c1' }]
-    const sender = { authenticated: true, tenant: 'org_a', exchangeId: 'x1', seq: 1 }
+    const settled = { kind: 'http', status: 201 } as const
+    const sender = { authenticated: true, tenant: 'org_a', exchangeId: 'x1', seq: 1, settled }
     attributeCanaryMints(canaries, ['h1'], { ...sender, persona: 'anon' })
     assert.equal(canaries[0]!.ownerPersona, undefined)
     attributeCanaryMints(canaries, ['h1'], { ...sender, persona: 'org_a_owner' })

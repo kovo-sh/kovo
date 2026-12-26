@@ -104,8 +104,7 @@ function bindExpr(value: string): string {
 
 /** Owner-setup (`victimSetup`) JSON object body with host-minted `victimCanary` appended to its first string field (`null` if N/A). */
 function canaryBodyExpr(body: string): string | null {
-  if (CAPTURE_RE.test(body)) return null
-  CAPTURE_RE.lastIndex = 0
+  if (body.search(CAPTURE_RE) !== -1) return null
   let parsed: unknown
   try {
     parsed = JSON.parse(body)

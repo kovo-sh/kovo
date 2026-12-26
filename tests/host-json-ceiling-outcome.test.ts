@@ -96,7 +96,7 @@ describe('a JSON reply past the host ceiling', () => {
   })
 })
 
-test('no-silent-truncation-or-clip flags each of its four shapes', () => {
+test('no-silent-truncation-or-clip flags each of its shapes', () => {
   const root = mkdtempSync(join(tmpdir(), 'no-silent-clip-'))
   try {
     for (const [rel, text] of Object.entries(invariant.fixtures.violating)) {
@@ -112,8 +112,15 @@ test('no-silent-truncation-or-clip flags each of its four shapes', () => {
       'clipped-header:',
       'clipped-header:',
       'clipped-loop:',
+      'route-collision-dropped:',
+      'silent-depth-clip:',
+      'silent-depth-clip:',
       'silent-json-walk:',
       'silent-json-walk:',
+      'unread-as-data-free:',
+      'unread-as-data-free:',
+      'unread-as-data-free:',
+      'unread-as-data-free:',
     ])
   } finally {
     rmSync(root, { recursive: true, force: true })

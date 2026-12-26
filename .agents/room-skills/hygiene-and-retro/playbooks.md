@@ -95,7 +95,7 @@ Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count the
 
 Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--window-hours 24` in daily retro) in Playbook A and in the 6h Velocity Kaizen cron (`0 */6 * * *`). Reads only structured telemetry (the script reports missing telemetry as `sampleCount: 0` and green; log that tripwire as `NO_DATA`):
 
-- `merge_median_sec`: `>= 3` landings and median claim→land (settled merge-train tickets; legacy `merge-stream` `elapsed=` lines) `> 75s`.
+- `merge_overhead_median_sec`: `>= 3` landings and median claim→land time outside gate runs (`LANDING_TIMING` total minus gate, spec_gate, split_gate and regate) `> 60s`.
 - `merge_bounce_rate`: `>= 4` decided attempts and `BOUNCE_STATUSES` share (`scripts/lib/merge-status.mts`) `> 0.20`.
 - `red_lock_stall_min`: `main-red.lock` held (+ GHA `timed_out` minutes unless `--skip-gh`) `> 10m`.
 - `pool_saturation_rate`: `>= 4` worker logs and `POOL_WAIT`/`POOL_FLOOR` share `> 0.30`.
@@ -145,7 +145,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, last merge-gate PASS).
 
 1. **Dispatch 8–16 parallel read-only Opus slices** (`--mode research`, one `kovo-dispatch.mjs --dag`; split large slices; add `foundry` slice via `"targetMirror"`):
-   - `engine`: `src/server/engine*/`, planners, hunters
+   - `engine`: `src/server/engine/`, `src/server/runtime/`
    - `verify`: `src/server/verify/`, oracles, choreography (kernel files **report-only**)
    - `core/discovery`: discovery, surface / route enrichment, protocol codecs
    - `orchestration/ui`: `src/server/orchestration/` (telemetry **excluded**), `src/components/`, RPC

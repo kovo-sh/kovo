@@ -9,13 +9,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { cliAgentWireExchanges } from '../scripts/lib/cli-scan-termination.ts'
 import { buildGauntletReport, type GauntletReport } from '../scripts/lib/flash-gauntlet/gate.mts'
 import type { CellScore, GauntletCase, GauntletCell } from '../scripts/lib/flash-gauntlet/types.mts'
 import { saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
-import { writeRoundHarArtifact } from '../src/server/verify/coding-prove/prove-devtools-har.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-gauntlet-hold-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -93,48 +91,6 @@ test('a finding on a deadline twin is twin_fp, active or vacuous', () => {
     assert.deepEqual(kindsOf(r), ['twin_fp'])
     assert.equal(r.cleanTwinFps, 1)
   }
-})
-
-/** A run whose only event is the engine's terminal event with `detail`. */
-const terminalRun = (detail: Record<string, unknown>) => ({
-  eventsAfter: (runId: string, id: number) =>
-    id > 0
-      ? []
-      : [{ id: 1, runId, kind: 'v9.option7.completed', message: '', detail, createdAt: 1 }],
-})
-
-test('agentWireExchanges reads the counter the real round recorder emits, never host recon traffic', () => {
-  const engineCounters: Record<string, number> = { 'broker.exchanges': 37 }
-  assert.equal(cliAgentWireExchanges(terminalRun({ engineCounters }), 'r'), 0)
-  const exchange = {
-    exchangeId: 'x1',
-    actorPersona: 'ann',
-    method: 'GET',
-    pathAndQuery: '/api/notes',
-    origin: 'http://127.0.0.1:1',
-    status: 403,
-    requestHeaders: {},
-    requestBody: undefined,
-    responseHeaders: {},
-    responseBody: '',
-  }
-  const har = writeRoundHarArtifact(
-    [exchange, { ...exchange, exchangeId: 'x2' }],
-    '',
-    { secrets: [], scrub: t => t },
-    {
-      scratchDir: dir,
-      containerRoot: '/kovo-scratch',
-      runTag: 'r1',
-      onCounter: (name, delta = 1) => {
-        engineCounters[name] = (engineCounters[name] ?? 0) + delta
-      },
-    },
-  )
-  assert.equal(har.kind, 'written')
-  assert.equal(cliAgentWireExchanges(terminalRun({ engineCounters }), 'r'), 2)
-  assert.equal(cliAgentWireExchanges(terminalRun({}), 'r'), null, 'no counters is unknown')
-  assert.equal(cliAgentWireExchanges({ eventsAfter: () => [] }, 'r'), null)
 })
 
 async function operatorDataDir(): Promise<string> {

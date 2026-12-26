@@ -1,5 +1,5 @@
 /**
- * Run timeline, Turn-0: records when each atomic host step started, how it ended and what it did, and reads those
+ * Run timeline, Turn-0 (the continuous loop is `loop-timeline.ts`): records when each atomic host step started, how it ended and what it did, and reads those
  * records back as the timeline tree.
  *
  * Records are ordinary run events (`storage.event`), so they are redacted, streamed and deleted with the run. The
@@ -12,10 +12,26 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { liveHostRuntime, type HostRuntime } from '../core/fx/host-runtime.ts'
+import { buildLoopPhase, LOOP_EVENT_KINDS, type LoopPhase } from './loop-timeline.ts'
+import {
+  describeError,
+  NOT_RECORDED,
+  stepErrorSchema,
+  type AtomicState,
+  type NotRecorded,
+  type RunTimelineEvent,
+  type RunTimelineSink,
+} from './step-record.ts'
+
+export type { RunTimelineEvent } from './step-record.ts'
 
 const STARTED_EVENT = 'timeline.step_started'
 const ENDED_EVENT = 'timeline.step_ended'
-export const RUN_TIMELINE_EVENT_KINDS: readonly string[] = [STARTED_EVENT, ENDED_EVENT]
+export const RUN_TIMELINE_EVENT_KINDS: readonly string[] = [
+  STARTED_EVENT,
+  ENDED_EVENT,
+  ...LOOP_EVENT_KINDS,
+]
 
 /** Turn-0's steps, in the order used for steps without a recorded start time. */
 const TURN0_STEPS = [
@@ -252,11 +268,6 @@ function rowName(atom: AtomicRef<AtomicKind>): string {
   return name
 }
 
-const stepErrorSchema = z.strictObject({
-  name: z.string(),
-  code: z.string().nullable(),
-  message: z.string(),
-})
 const stepOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('succeeded'), detail: stepDetailSchema }),
   z.strictObject({
@@ -265,7 +276,6 @@ const stepOutcomeSchema = z.discriminatedUnion('kind', [
     detail: stepDetailSchema.nullable(),
   }),
 ])
-type StepError = z.infer<typeof stepErrorSchema>
 type StepOutcome = z.infer<typeof stepOutcomeSchema>
 
 const startedSchema = z.strictObject({
@@ -287,10 +297,6 @@ const endedSchema = startedSchema.extend({
 })
 type StartedRecord = z.infer<typeof startedSchema>
 type EndedRecord = z.infer<typeof endedSchema>
-
-interface RunTimelineSink {
-  event(runId: string, kind: string, message: string, detail: Record<string, unknown>): unknown
-}
 
 interface TracedCall<T, K extends AtomicKind> {
   readonly atom: AtomicRef<K>
@@ -378,34 +384,7 @@ export class StepAttempt<S extends Turn0StepKey> {
   }
 }
 
-function describeError(error: unknown, scrub: (text: string) => string): StepError {
-  const code = error instanceof Error && 'code' in error ? error.code : null
-  let message: string
-  try {
-    message = scrub(error instanceof Error ? error.message : String(error))
-  } catch {
-    message = '[error text withheld: it could not be redacted]'
-  }
-  return {
-    name: error instanceof Error ? error.name : 'NonErrorThrown',
-    code: typeof code === 'string' ? code : null,
-    message,
-  }
-}
-
 // --- Reading -----------------------------------------------------------------------------------------------------
-
-/** One stored run event, as the store returns it. */
-export interface RunTimelineEvent {
-  readonly kind: string
-  readonly detail: unknown
-}
-
-type AtomicState =
-  | { readonly kind: 'running' }
-  | { readonly kind: 'succeeded'; readonly durationMs: number }
-  | { readonly kind: 'failed'; readonly durationMs: number; readonly error: StepError }
-  | { readonly kind: 'did_not_finish'; readonly label: 'did not finish' }
 
 interface AtomicRow {
   readonly stepId: string
@@ -417,7 +396,6 @@ interface AtomicRow {
 }
 
 type SpanOutcome = 'running' | 'succeeded' | 'failed'
-type NotRecorded = { readonly kind: 'not_recorded'; readonly label: 'not recorded for this run' }
 /** `endedAt` is null while a child is running or when one never finished. */
 interface RecordedSpan<Outcome> {
   readonly kind: 'recorded'
@@ -446,9 +424,10 @@ type PhaseRow =
       readonly state: RecordedSpan<SpanOutcome | 'partially_recorded'> | NotRecorded
       readonly steps: readonly StepRow[]
     }
+  | LoopPhase
   | {
       readonly kind: 'not_built'
-      readonly key: 'continuous_loop' | 'post_loop_review'
+      readonly key: 'post_loop_review'
       readonly name: string
       readonly label: 'not built'
     }
@@ -466,8 +445,6 @@ export interface TimelineStepPage {
   /** Null while the step runs, when it never finished, or when it failed with nothing more to show. */
   readonly detail: StepDetail | null
 }
-
-const NOT_RECORDED: NotRecorded = { kind: 'not_recorded', label: 'not recorded for this run' }
 
 type StoredStep =
   | { readonly kind: 'open'; readonly record: StartedRecord }
@@ -563,6 +540,7 @@ export function buildRunTimeline(
   runIsExecuting: boolean,
 ): RunTimeline {
   const { steps: stored, lostWrites, unreadableRecords } = readRecords(events)
+  const loop = buildLoopPhase(events, runIsExecuting)
   const rows = atomicRows(stored, runIsExecuting)
   const rowsOf = (key: Turn0StepKey) => rows.filter(row => ATOMIC_STEPS[row.kind].step === key)
   const blocked = signInNeverPassed(rowsOf('persona_auth'))
@@ -585,11 +563,11 @@ export function buildRunTimeline(
   return {
     phases: [
       { kind: 'built', key: 'turn0', name: 'Turn-0', state, steps },
-      { kind: 'not_built', key: 'continuous_loop', name: 'Continuous loop', label: 'not built' },
+      loop.phase,
       { kind: 'not_built', key: 'post_loop_review', name: 'Post-loop review', label: 'not built' },
     ],
-    lostWrites,
-    unreadableRecords,
+    lostWrites: lostWrites + loop.lostWrites,
+    unreadableRecords: unreadableRecords + loop.unreadableRecords,
   }
 }
 

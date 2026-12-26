@@ -34,7 +34,7 @@ import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
+import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -152,6 +152,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
       surface: { read: () => null },
       transcript: { recordTurn: () => {}, flush: async () => {} },
+      loopTimeline: UNRECORDED_LOOP,
       telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
       workspaces: HOST_ONLY_TEST_WORKSPACES,
     } as unknown as MinimalSwarmRuntime

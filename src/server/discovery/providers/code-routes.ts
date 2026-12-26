@@ -92,7 +92,8 @@ function routeIRDelta(
   }))
   const endpoints: EndpointObservation[] = []
   const params: DiscoveredParamCandidate[] = []
-  const slotsByOperation = new Map<string, Set<string>>()
+  /** The parameters (`location name`) held per route: colliding records share one endpoint row. */
+  const held = new Map<string, Set<string>>()
   let unattributed = 0
   for (const r of http) {
     const { routes } = placeDeclaredRoute(r, origins, inScope)
@@ -102,18 +103,17 @@ function routeIRDelta(
       // Multiplexed siblings share one endpoint row (persistence folds it) and each contributes its own parameters.
       const { method, routeTemplate } = projected.endpoint
       const key = `${origin} ${method} ${routeTemplate}${multiplexSuffixOf(r.multiplex)}`
-      const held = slotsByOperation.get(key)
-      const slots = held ?? new Set<string>()
-      if (held === undefined) {
-        slotsByOperation.set(key, slots)
-        endpoints.push(projected.endpoint)
-      }
-      // Documents declaring one operation union their slots; the first already named every path position (`{id}` / `{userId}`).
-      for (const p of projected.params) {
-        const slot = `${p.location}:${p.name}`
-        if (slots.has(slot) || (held !== undefined && p.location === 'path')) continue
+      const slots = held.get(key) ?? new Set<string>()
+      const first = !held.has(key)
+      if (first) endpoints.push(projected.endpoint)
+      held.set(key, slots)
+      // A second declaration of the route (another document or server) adds the parameters the first did not name; a renamed
+      // path parameter (`{id}` / `{userId}`) is the position the first already named.
+      for (const param of projected.params) {
+        if (!first && param.location === 'path') continue
+        const slot = `${param.location} ${param.name}`
+        if (!slots.has(slot)) params.push(param)
         slots.add(slot)
-        params.push(p)
       }
     }
   }

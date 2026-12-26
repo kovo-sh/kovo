@@ -56,7 +56,7 @@ Classify the **failure class** before fixing any bug, benchmark drop, or audit f
 1. **Fix shared primitives across callers** — eliminate micro-caps, dual paths, prompt/runtime drift, and silent error/JSON erasure at the source.
 2. **One authoritative path** — route callers through the universal primitive (`kovo-run --prove`, shared classifiers), delete predecessors, and add a static guard.
 3. **Contract-test cross-layer boundaries** — RPC/SDK/receipt/tool schema edits update prompts and skills together (`tests/sys-contract-canary.test.ts`).
-4. **Scale ceilings, surface failures, reject invented caps** — truncation telemetry and fail fast; allowed limits per [`.agents/rules/runtime-caps.md`](.agents/rules/runtime-caps.md) item 1.
+4. **Scale ceilings, surface failures** — truncation telemetry and fail fast.
 5. **Guard the failure class** — add a `<5s` `worker-gate` test before rerunning long benchmarks.
 6. **Escalate repeat patches** — a second point patch in the same file/subsystem requires a systemic refactor ticket + reviewer sign-off (`scripts/parallel-pulse.sh`).
 7. **Broker repeated verification choreography on the host** — build a fail-closed primitive feeding the untouched kernel, verified with vulnerable + clean-twin (`0` FP) loopback tests.

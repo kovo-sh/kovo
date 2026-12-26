@@ -46,11 +46,36 @@ interface ToolCallSlotKey {
 }
 const NO_SLOT_KEY: ToolCallSlotKey = { callId: undefined, itemId: undefined }
 
-/** The frame names another call than the slot holds: a gateway reused the index for a parallel call. */
+/** What a frame does to its call: `item` carries the whole call's identity, `fragment` only adds argument bytes. */
+type ToolCallFrameRole = 'item' | 'fragment'
+
+/** The frame carries another id than the slot: a parallel call reusing the index, or one call whose id drifted. */
 const namesAnotherCall = (slot: TrackedToolCallSlot, key: ToolCallSlotKey): boolean =>
   key.callId !== undefined && slot.callId !== undefined
     ? key.callId !== slot.callId
     : key.itemId !== undefined && slot.itemId !== undefined && key.itemId !== slot.itemId
+
+/** The argument text a slot settled on: the final text the wire sent, else its accumulated deltas. */
+function slotArgumentText({ doneText, itemDoneText, deltaText }: TrackedToolCallSlot): string {
+  const final = [doneText, itemDoneText].find(text => text?.trim())
+  if (final === undefined) return deltaText
+  return final.trim() === '{}' && deltaText.trim().length > 2 ? deltaText : final
+}
+
+/** Why `raw` is not a JSON object (`undefined` = it is one). */
+function jsonObjectParseFailure(raw: string): string | undefined {
+  try {
+    return fields(JSON.parse(raw)) ? undefined : 'Tool arguments must be a JSON object'
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+/** No proper prefix of a JSON object is itself one, so a call whose arguments already parse cannot be extended. */
+function hasCompleteArguments(slot: TrackedToolCallSlot): boolean {
+  const raw = slotArgumentText(slot).trimEnd()
+  return raw.endsWith('}') && jsonObjectParseFailure(raw) === undefined
+}
 
 function sanitizeJsonParseErrorMessage(rawMessage: string): string {
   // Strip any quoted token echo from V8 SyntaxError messages (e.g. `"..." is not valid JSON`)
@@ -88,8 +113,12 @@ export class SseToolCallArgTracker {
   }
 
   /** The slot of the call a frame extends, which becomes the open call. */
-  private touchSlot(index: WireSlotIndex | null, key: ToolCallSlotKey): TrackedToolCallSlot {
-    const slot = this.findSlot(index, key) ?? this.openSlot()
+  private touchSlot(
+    index: WireSlotIndex | null,
+    key: ToolCallSlotKey,
+    role: ToolCallFrameRole,
+  ): TrackedToolCallSlot {
+    const slot = this.findSlot(index, key, role) ?? this.openSlot()
     if (index !== null) {
       slot.outputIndex ??= index
       this.slotsByIndex.set(index, slot)
@@ -99,17 +128,22 @@ export class SseToolCallArgTracker {
     return slot
   }
 
-  /** The call a frame names by id, else the one at its wire index unless the frame names another call. */
+  /**
+   * The call a frame names by id, else the one at its wire index. A fragment with another id still extends the
+   * indexed call while that call's arguments are incomplete: some gateways mint a new id for every chunk.
+   */
   private findSlot(
     index: WireSlotIndex | null,
     key: ToolCallSlotKey,
+    role: ToolCallFrameRole,
   ): TrackedToolCallSlot | undefined {
     for (const id of [key.callId, key.itemId]) {
       const named = id === undefined ? undefined : this.slotsByKey.get(id)
       if (named && !namesAnotherCall(named, key)) return named
     }
     const indexed = index === null ? undefined : this.slotsByIndex.get(index)
-    return indexed && !namesAnotherCall(indexed, key) ? indexed : undefined
+    if (!indexed || !namesAnotherCall(indexed, key)) return indexed
+    return role === 'fragment' && !hasCompleteArguments(indexed) ? indexed : undefined
   }
 
   private openSlot(): TrackedToolCallSlot {
@@ -118,9 +152,12 @@ export class SseToolCallArgTracker {
     return slot
   }
 
+  /** A slot keeps its first ids (the ones pi-ai emits the call under); every later id still resolves to it. */
   private registerKey(slot: TrackedToolCallSlot, { callId, itemId }: ToolCallSlotKey): void {
-    if (callId) this.slotsByKey.set((slot.callId = callId), slot)
-    if (itemId) this.slotsByKey.set((slot.itemId = itemId), slot)
+    slot.callId ??= callId
+    slot.itemId ??= itemId
+    if (callId) this.slotsByKey.set(callId, slot)
+    if (itemId) this.slotsByKey.set(itemId, slot)
     if (slot.callId && slot.itemId) this.slotsByKey.set(`${slot.callId}|${slot.itemId}`, slot)
   }
 
@@ -132,7 +169,7 @@ export class SseToolCallArgTracker {
     }
     const callId = nonEmptyText(item.call_id)
     const itemId = nonEmptyText(item.id)
-    const slot = this.touchSlot(index, { callId, itemId })
+    const slot = this.touchSlot(index, { callId, itemId }, 'item')
     slot.name = nonEmptyText(item.name) ?? slot.name
     const args = nonEmptyText(item.arguments)
     if (args && isDone) slot.itemDoneText = args
@@ -149,7 +186,8 @@ export class SseToolCallArgTracker {
       if (!call) continue
       const fn = fields(call.function)
       const callId = nonEmptyText(call.id)
-      const slot = this.touchSlot(wireSlotIndex(call.index), { callId, itemId: undefined })
+      const key = { callId, itemId: undefined }
+      const slot = this.touchSlot(wireSlotIndex(call.index), key, 'fragment')
       slot.name = nonEmptyText(fn?.name) ?? slot.name
       slot.deltaText += nonEmptyText(fn?.arguments) ?? ''
     }
@@ -173,7 +211,7 @@ export class SseToolCallArgTracker {
       case 'response.function_call_arguments.done': {
         const itemId = nonEmptyText(data.item_id)
         const index = wireSlotIndex(data.output_index)
-        const slot = this.touchSlot(index, { callId: undefined, itemId })
+        const slot = this.touchSlot(index, { callId: undefined, itemId }, 'fragment')
         slot.name = nonEmptyText(data.name) ?? slot.name
         if (typeof data.delta === 'string') slot.deltaText += data.delta
         if (typeof data.arguments === 'string') slot.doneText = data.arguments
@@ -201,14 +239,16 @@ export class SseToolCallArgTracker {
           return
         }
         const callId = nonEmptyText(block.id)
-        const slot = this.touchSlot(wireSlotIndex(data.index), { callId, itemId: undefined })
+        const key = { callId, itemId: undefined }
+        const slot = this.touchSlot(wireSlotIndex(data.index), key, 'item')
         slot.name = nonEmptyText(block.name) ?? slot.name
         return
       }
       case 'content_block_delta': {
         const delta = fields(data.delta)
         if (delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string')
-          this.touchSlot(wireSlotIndex(data.index), NO_SLOT_KEY).deltaText += delta.partial_json
+          this.touchSlot(wireSlotIndex(data.index), NO_SLOT_KEY, 'fragment').deltaText +=
+            delta.partial_json
         return
       }
       case 'message_delta':
@@ -252,31 +292,11 @@ export class SseToolCallArgTracker {
     slot: TrackedToolCallSlot,
     redactError?: (text: string) => string,
   ): ToolCallArgParseDiagnostic | undefined {
-    const deltaTrimmed = slot.deltaText.trim()
-    let raw = ''
-    if (slot.doneText !== undefined && slot.doneText.trim()) {
-      raw =
-        slot.doneText.trim() === '{}' && deltaTrimmed.length > 2 ? slot.deltaText : slot.doneText
-    } else if (slot.itemDoneText !== undefined && slot.itemDoneText.trim()) {
-      raw =
-        slot.itemDoneText.trim() === '{}' && deltaTrimmed.length > 2
-          ? slot.deltaText
-          : slot.itemDoneText
-    } else {
-      raw = slot.deltaText
-    }
+    const raw = slotArgumentText(slot)
     // No argument bytes is a genuine no-argument call, unless the token limit cut the call off before its first byte.
     if (!raw.trim() && !(this.truncatedByMaxTokens && slot === this.openCall)) return undefined
 
-    let parseFailure: string | undefined
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        parseFailure = 'Tool arguments must be a JSON object'
-      }
-    } catch (error) {
-      parseFailure = error instanceof Error ? error.message : String(error)
-    }
+    const parseFailure = jsonObjectParseFailure(raw)
     if (!parseFailure) return undefined
 
     const rawBytes = Buffer.byteLength(raw, 'utf8')

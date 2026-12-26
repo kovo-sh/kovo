@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { GLOBAL_TIMERS } from '../retry-backoff.ts'
 import { createSseRefreshCoalescer } from '../run/data.tsx'
+import type { AgentTurns, RunTimeline, TurnSteps } from '../../actions/run-timeline.ts'
 import { watchRunEvents } from './feed.ts'
+import { loopRequests, NO_LOOP_ROWS, type Fetched, type LoopRows } from './model.ts'
 
 export type LiveJson<T> =
   | { readonly kind: 'loading' }
@@ -54,6 +56,53 @@ export function useLiveJson<T>(runId: string, path: string, since: number): Live
     }
   }, [runId, path, since])
   return state
+}
+
+async function fetchRows<T>(url: string, signal: AbortSignal): Promise<Fetched<T>> {
+  try {
+    const response = await fetch(url, { signal })
+    if (!response.ok) throw new Error(`The server answered ${response.status}.`)
+    return { kind: 'ready', data: (await response.json()) as T }
+  } catch (error) {
+    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+async function fetchAll<T>(
+  ids: readonly string[],
+  urlOf: (id: string) => string,
+  signal: AbortSignal,
+) {
+  const load = async (id: string) => [id, await fetchRows<T>(urlOf(id), signal)] as const
+  return new Map(await Promise.all(ids.map(load)))
+}
+
+/** The rows under the open agents and turns, fetched when one is opened and again whenever `timeline` is refreshed. */
+export function useLoopRows(
+  runId: string,
+  timeline: RunTimeline,
+  open: ReadonlySet<string>,
+): LoopRows {
+  const [rows, setRows] = useState(NO_LOOP_ROWS)
+  const openKey = [...open].sort().join('.')
+  useEffect(() => {
+    const abort = new AbortController()
+    const { signal } = abort
+    const base = `/api/runs/${runId}/timeline`
+    const load = async () => {
+      const { agentIds } = loopRequests(timeline.phases, open, NO_LOOP_ROWS)
+      const turnsOf = await fetchAll<AgentTurns>(agentIds, id => `${base}/agents/${id}`, signal)
+      if (signal.aborted) return
+      // Rows already on screen stay until their own refresh arrives.
+      setRows(({ stepsOf }) => ({ turnsOf, stepsOf }))
+      const { turnIds } = loopRequests(timeline.phases, open, { ...NO_LOOP_ROWS, turnsOf })
+      const stepsOf = await fetchAll<TurnSteps>(turnIds, id => `${base}/turns/${id}`, signal)
+      if (!signal.aborted) setRows({ turnsOf, stepsOf })
+    }
+    void load()
+    return () => abort.abort()
+  }, [runId, timeline, openKey])
+  return rows
 }
 
 /** The current time, ticking only while something is running. */

@@ -13,7 +13,15 @@
  *  3. `instanceof BrokerDenied` (import aliases included) outside `broker-denial.ts`: ask `isBrokerDenied` or
  *     `classifyBrokerFailure`.
  *
- * A closed module is any file of the kernel or the replay decoders, or one tagged `// @closed-union` in its header comment.
+ *  4. In the projector builders, `firstRoleArm` (it drops every later bound exchange), and a `RoleArm` told apart by
+ *     comparing its `kind` with `one` or `several` instead of a `switch` over its three arms.
+ *  5. In the prove host, `param === 'a' ? 'a' : 'b'` over a raw param read: a misspelled value passes as `'b'`.
+ *  6. In a persisted-capsule gate (`kis-*.ts`), one function that compares an `unknown` value's tag with several literals
+ *     which are some, not all, arms of a closed union: a capsule citing an unnamed arm is refused in silence. Read the tag
+ *     with `closedTagOf` and end with `assertNever`. A comparison naming every arm passes until the union grows.
+ *
+ * A closed module is any file of the kernel or the replay decoders, one tagged `// @closed-union` in its header comment, or one of
+ * {@link CLOSED_MODULES}.
  * A tag below the first statement is flagged, as it would close nothing.
  *
  * Kernel files declare the unions but are not judged here (the kernel has its own review lane).
@@ -29,8 +37,24 @@ const CLASSIFIER = 'src/server/boundary/transport/broker-denial.ts'
 const DENIED = 'BrokerDenied'
 /** Directories whose exported unions are all closed vocabularies. Any other module declares itself with {@link TAG}. */
 const CLOSED_SCOPES = [KERNEL, REPLAY] as const
-/** The file tag: alone on a comment line above the first statement (`// @closed-union`). Never list files here. */
+/** The file tag: alone on a comment line above the first statement (`// @closed-union`). Prefer it to a list entry. */
 const TAG = '@closed-union'
+/**
+ * Shrink-only: closed vocabularies whose module carries no {@link TAG} yet. A module that gains the tag leaves this list
+ * (`tests/tsaf-wA2-disc-orch-engine.test.ts`); a new closed module takes the tag.
+ */
+export const CLOSED_MODULES: readonly string[] = [
+  'src/server/boundary/browser/cross-site-cdp-witness.ts', // CrossSiteMessageLog, WitnessFrameGap
+  'src/server/boundary/browser/scoped-browser-types.ts', // AttestedCalls
+  'src/server/boundary/transport/persona-principal-vetoes.ts', // CustodyDenialCode
+  'src/server/core/coverage/surface-ledger-types.ts', // ProofSettlementState
+  'src/server/core/ports/browser-witness.ts', // CrossSiteWireLog
+  'src/server/runtime/lab/lab-db-anchor.ts', // AdminDbLogin
+  'src/server/runtime/llm/provider-core-errors.ts', // FrameFailure
+  'src/server/verify/coding-prove/prove-oracle-routing.ts', // RoleArm
+]
+const PROVE_HOST = 'src/server/verify/coding-prove/'
+const BUILDERS = `${PROVE_HOST}projector/builders/`
 
 /** A closed union: the property its arms are told apart by (`null`: a union of string literals) and every tag. */
 interface ClosedUnion {
@@ -55,7 +79,28 @@ function literalTags(type: ts.TypeNode | undefined): readonly string[] | null {
   return tags.length === arms.length ? tags : null
 }
 
+/** The strings of same-file `const X = [...] as const` behind `(typeof X)[number]`. */
+function constListTags(type: ts.TypeNode): readonly string[] | null {
+  if (!ts.isIndexedAccessTypeNode(type) || type.indexType.kind !== ts.SyntaxKind.NumberKeyword)
+    return null
+  const of = ts.isParenthesizedTypeNode(type.objectType) ? type.objectType.type : type.objectType
+  if (!ts.isTypeQueryNode(of) || !ts.isIdentifier(of.exprName)) return null
+  const { text } = of.exprName
+  for (const s of type.getSourceFile().statements) {
+    if (!ts.isVariableStatement(s)) continue
+    const list = s.declarationList.declarations.find(
+      d => ts.isIdentifier(d.name) && d.name.text === text,
+    )?.initializer
+    const items = list && unwrapExpression(list)
+    if (items && ts.isArrayLiteralExpression(items) && items.elements.every(ts.isStringLiteral))
+      return items.elements.map(e => (e as ts.StringLiteral).text)
+  }
+  return null
+}
+
 function closedUnionOf(type: ts.TypeNode): ClosedUnion | null {
+  const listed = constListTags(type)
+  if (listed !== null) return { discriminant: null, tags: new Set(listed) }
   if (!ts.isUnionTypeNode(type)) return null
   const literals = literalTags(type)
   if (literals !== null) return { discriminant: null, tags: new Set(literals) }
@@ -237,11 +282,125 @@ function deniedNames(sf: ts.SourceFile): ReadonlySet<string> {
   return names
 }
 
+const stringOf = (e: ts.Expression): string | null => {
+  const x = unwrapExpression(e)
+  return ts.isStringLiteralLike(x) ? x.text : null
+}
+const isEquality = (n: ts.Node): n is ts.BinaryExpression =>
+  ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+const calls = (e: ts.Expression, name: string): boolean => {
+  const x = unwrapExpression(e)
+  return ts.isCallExpression(x) && ts.isIdentifier(x.expression) && x.expression.text === name
+}
+
+/** Rule 4, one builder file. */
+function roleArmReads(sf: ts.SourceFile, flag: (n: ts.Node, why: string) => void): void {
+  const arms = new Set<string>()
+  const index = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name))
+      if (calls(n.initializer, 'roleArmOf')) arms.add(n.name.text)
+    ts.forEachChild(n, index)
+  }
+  index(sf)
+  const readsArmKind = (e: ts.Expression): boolean => {
+    const x = unwrapExpression(e)
+    if (!ts.isPropertyAccessExpression(x) || x.name.text !== 'kind') return false
+    const on = unwrapExpression(x.expression)
+    return calls(on, 'roleArmOf') || (ts.isIdentifier(on) && arms.has(on.text))
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && calls(n, 'firstRoleArm'))
+      flag(n, '`firstRoleArm` drops every later bound exchange: read the slot through soleRoleArms')
+    // `kind !== 'none'` asks only whether the slot is bound; naming `one` or `several` alone loses the other.
+    const arm = ts.isBinaryExpression(n) && readsArmKind(n.left) ? stringOf(n.right) : null
+    if (arm !== null && arm !== 'none')
+      flag(n, 'partial read of a `RoleArm`: switch on its three arms and assertNever')
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+}
+
+/** `paramsOf(state)['x']`, `params.x`, `args['x']`: a param as the script spelled it. */
+function isRawParam(e: ts.Expression): boolean {
+  const x = unwrapExpression(e)
+  if (!ts.isPropertyAccessExpression(x) && !ts.isElementAccessExpression(x)) return false
+  const on = unwrapExpression(x.expression)
+  if (calls(on, 'paramsOf')) return true
+  const name = ts.isIdentifier(on) ? on.text : ts.isPropertyAccessExpression(on) ? on.name.text : ''
+  return name === 'params' || name === 'args'
+}
+/** Rule 5: `raw === 'a' ? 'a' : 'b'`. */
+function coercesParam(n: ts.Node): boolean {
+  if (!ts.isConditionalExpression(n)) return false
+  const test = unwrapExpression(n.condition)
+  if (!isEquality(test) || !isRawParam(test.left)) return false
+  const [asked, yes, no] = [test.right, n.whenTrue, n.whenFalse].map(stringOf)
+  return asked !== null && asked === yes && no !== null
+}
+
+/** Rule 6, one gate file: every (function, value) whose compared tags are a strict part of some closed union. */
+function partialTagGates(
+  sf: ts.SourceFile,
+  index: UnionIndex,
+  flag: (n: ts.Node, why: string) => void,
+): void {
+  const unions = [...index.values()].flat()
+  const judge = (fn: ts.SignatureDeclaration): void => {
+    const unknowns = new Set(
+      fn.parameters.flatMap(p =>
+        p.type?.kind === ts.SyntaxKind.UnknownKeyword && ts.isIdentifier(p.name)
+          ? [p.name.text]
+          : [],
+      ),
+    )
+    if (unknowns.size === 0) return
+    const compared = new Map<string, { readonly at: ts.Node; readonly tags: Set<string> }>()
+    const visit = (n: ts.Node): void => {
+      const read = isEquality(n) ? unwrapExpression(n.left) : null
+      const tag = isEquality(n) ? stringOf(n.right) : null
+      if (read !== null && tag !== null && ts.isPropertyAccessExpression(read)) {
+        let root: ts.Expression = read
+        while (ts.isPropertyAccessExpression(root)) root = unwrapExpression(root.expression)
+        const isTag = (DISCRIMINANTS as readonly string[]).includes(read.name.text)
+        if (isTag && ts.isIdentifier(root) && unknowns.has(root.text)) {
+          const slot = compared.get(read.getText(sf)) ?? { at: n, tags: new Set<string>() }
+          slot.tags.add(tag)
+          compared.set(read.getText(sf), slot)
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(fn)
+    for (const [read, { at, tags }] of compared) {
+      if (tags.size < 2) continue
+      const holding = unions.filter(
+        u => u.discriminant !== null && [...tags].every(t => u.tags.has(t)),
+      )
+      if (holding.length === 0 || holding.some(u => u.tags.size === tags.size)) continue
+      const missing = [...holding[0]!.tags].filter(t => !tags.has(t))
+      flag(
+        at,
+        `\`${read}\` compared with some arms of a closed union (unnamed: ${missing.join(', ')}): use closedTagOf + assertNever`,
+      )
+    }
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isFunctionLike(n)) judge(n)
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+}
+
 function check(ctx: RepoInvariantContext): readonly string[] {
   const files = ctx.files('src').filter(f => f.startsWith(SERVER) && /\.[cm]?tsx?$/.test(f))
   const tags = new Map(files.map(f => [f, tagPlace(ctx.read(f))]))
   const closed = new Set(
-    files.filter(f => CLOSED_SCOPES.some(d => f.startsWith(d)) || tags.get(f) === 'header'),
+    files.filter(
+      f =>
+        CLOSED_SCOPES.some(d => f.startsWith(d)) ||
+        tags.get(f) === 'header' ||
+        CLOSED_MODULES.includes(f),
+    ),
   )
   const index = closedUnions(ctx, closed)
   if (index.size === 0) return [`no closed union found under ${KERNEL}`]
@@ -252,10 +411,15 @@ function check(ctx: RepoInvariantContext): readonly string[] {
     if (rel.startsWith(KERNEL)) continue
     const text = ctx.read(rel)
     const judgesDenied = rel !== CLASSIFIER && text.includes(DENIED) && text.includes('instanceof')
-    if (!judgesDenied && !text.includes('switch')) continue
+    const inProveHost = rel.startsWith(PROVE_HOST)
+    const isGate = rel.startsWith(`${REPLAY}kis-`)
+    if (!judgesDenied && !inProveHost && !isGate && !text.includes('switch')) continue
     const sf = ctx.sourceFile(rel)
     const at = (n: ts.Node): string =>
       `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
+    const flag = (n: ts.Node, why: string): void => void out.push(`${at(n)} ${why}`)
+    if (rel.startsWith(BUILDERS)) roleArmReads(sf, flag)
+    if (isGate) partialTagGates(sf, index, flag)
     const names = closedNames(ctx, rel, closed)
     const neverFns = neverFunctions(sf)
     const denied = deniedNames(sf)
@@ -282,6 +446,8 @@ function check(ctx: RepoInvariantContext): readonly string[] {
     }
     const visit = (n: ts.Node): void => {
       if (ts.isSwitchStatement(n)) judgeSwitch(n)
+      if (inProveHost && coercesParam(n))
+        flag(n, 'coerces a raw param onto a closed union: a misspelled value must be refused')
       if (
         judgesDenied &&
         ts.isBinaryExpression(n) &&
@@ -311,6 +477,11 @@ const UNIONS = {
   'src/server/engine/untagged.ts':
     "export type Loose = { readonly kind: 'ended' } | { readonly kind: 'lost' }\n",
   'src/server/boundary/transport/broker-types.ts': 'export class BrokerDenied extends Error {}\n',
+  'src/server/kernel/standing.ts':
+    "export type Standing<A> = { readonly kind: 'never' } | { readonly kind: 'revoked'; readonly by: A } | " +
+    "{ readonly kind: 'expired' }\n",
+  'src/server/boundary/transport/persona-principal-vetoes.ts':
+    "const CODES = ['quarantined', 'degraded'] as const\nexport type CustodyDenialCode = (typeof CODES)[number]\n",
 }
 
 export const invariant: RepoInvariant = {
@@ -344,6 +515,24 @@ export const invariant: RepoInvariant = {
         "  switch (c.kind) { case 'ended': return 1\n case 'lost': return 2\n default: return assertNever(c) }\n}\n" +
         'export function loose(c: Loose): boolean {\n' +
         "  switch (c.kind) { case 'ended': return true\n default: return false }\n}\n",
+      'src/server/verify/replay/kis-standing.ts':
+        'export const isStanding = (v: unknown): boolean =>\n' +
+        "  isRec(v) && (v.kind === 'never' || v.kind === 'revoked' || v.kind === 'expired')\n" +
+        "export const isNever = (v: unknown): boolean => isRec(v) && v.kind === 'never'\n",
+      [`${BUILDERS}file.ts`]:
+        'export function settle(state, modes) {\n' +
+        "  const read = roleArmOf(state.exchanges, modes, 'probe')\n" +
+        "  switch (read.kind) { case 'none': return gap()\n case 'one': return judge(read.arm)\n" +
+        "    case 'several': return ambiguous(read)\n default: return assertNever(read) }\n}\n",
+      [`${PROVE_HOST}variant.ts`]:
+        "export const cls = (state) => declaredClassOf(paramsOf(state)['cls'])\n" +
+        "export const op = (mode) => (mode === 'delete' ? 'delete' : 'read')\n",
+      'src/server/engine/veto-reader.ts':
+        "import type { CustodyDenialCode } from '../boundary/transport/persona-principal-vetoes.ts'\n" +
+        'export function total(c: CustodyDenialCode): number {\n' +
+        "  switch (c) { case 'quarantined': return 1\n case 'degraded': return 2 }\n}\n",
+      [`${BUILDERS}bound.ts`]:
+        "export const bound = (state, modes) => roleArmOf(state.exchanges, modes, 'probe').kind !== 'none'\n",
     },
     violating: {
       ...UNIONS,
@@ -355,6 +544,21 @@ export const invariant: RepoInvariant = {
         "import type { StopCause } from './stop-cause.ts'\n" +
         'export function partial(c: StopCause): boolean {\n' +
         "  switch (c.kind) { case 'ended': return true\n default: return false }\n}\n",
+      'src/server/verify/replay/kis-standing.ts':
+        'export const isStanding = (v: unknown): boolean =>\n' +
+        "  isRec(v) && (v.kind === 'never' || (v.kind === 'revoked' && isStr(v.by)))\n",
+      [`${BUILDERS}file.ts`]:
+        "export const probeOf = (state, modes) => firstRoleArm(state.exchanges, modes, 'probe')\n",
+      [`${BUILDERS}terminal.ts`]:
+        'export function armOf(state, modes) {\n' +
+        "  const read = roleArmOf(state.exchanges, modes, 'probe')\n" +
+        "  return read.kind === 'one' ? read.arm : undefined\n}\n",
+      [`${PROVE_HOST}variant.ts`]:
+        "export const cls = (state) => (paramsOf(state)['cls'] === 'pollution' ? 'pollution' : 'assignment')\n",
+      'src/server/engine/veto-reader.ts':
+        "import type { CustodyDenialCode } from '../boundary/transport/persona-principal-vetoes.ts'\n" +
+        'export function partial(c: CustodyDenialCode): boolean {\n' +
+        "  switch (c) { case 'degraded': return true\n default: return false }\n}\n",
     },
   },
 }

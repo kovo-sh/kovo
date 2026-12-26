@@ -1,10 +1,18 @@
 /** Pure model of the run timeline page: which rows show, what each one says, and where the keyboard goes next. */
-import type { RunTimeline, TimelineStepPage } from '../../actions/run-timeline.ts'
+import type {
+  AgentTurns,
+  LoopSpan,
+  LoopStepRow,
+  RunTimeline,
+  TimelineStepPage,
+  TurnSteps,
+} from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 
 type Phase = RunTimeline['phases'][number]
 type Step = Extract<Phase, { kind: 'built' }>['steps'][number]
 type Atom = TimelineStepPage['row']
+type LoopPhase = Extract<Phase, { kind: 'loop' }>
 type GroupState = Step['state'] | Extract<Phase, { kind: 'built' }>['state']
 
 /** Rows open when the URL does not say. Empty: every phase and step starts collapsed. */
@@ -47,7 +55,7 @@ export type RowTime =
 
 export interface TimelineRow {
   readonly id: string
-  readonly level: 1 | 2 | 3
+  readonly level: 1 | 2 | 3 | 4
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
@@ -58,7 +66,7 @@ export interface TimelineRow {
     | { readonly kind: 'none' }
 }
 
-export function atomStatus({ state }: Atom): RowStatus {
+export function atomStatus({ state }: Pick<Atom | LoopStepRow, 'state'>): RowStatus {
   switch (state.kind) {
     case 'running':
       return { tone: 'running', label: 'running' }
@@ -68,12 +76,19 @@ export function atomStatus({ state }: Atom): RowStatus {
       return { tone: 'failed', label: 'failed' }
     case 'did_not_finish':
       return { tone: 'failed', label: state.label }
+    case 'stopped':
+      return { tone: 'partial', label: STOPS[state.reason] }
     default:
       return assertNever(state)
   }
 }
 
-function groupStatus(state: GroupState): RowStatus {
+const STOPS = {
+  run_stopped: 'stopped with the run',
+  budget_spent: 'stopped: budget spent',
+} as const
+
+function groupStatus(state: GroupState | LoopSpan): RowStatus {
   if (state.kind !== 'recorded') return { tone: 'none', label: state.label }
   const { outcome } = state
   switch (outcome) {
@@ -85,17 +100,23 @@ function groupStatus(state: GroupState): RowStatus {
       return { tone: 'failed', label: 'has failure' }
     case 'partially_recorded':
       return { tone: 'partial', label: 'partly recorded' }
+    case 'stopped':
+      return { tone: 'partial', label: 'stopped' }
     default:
       return assertNever(outcome)
   }
 }
 
-export function atomTime({ startedAt, state }: Atom): RowTime {
+export function atomTime({
+  startedAt,
+  state,
+}: Pick<Atom | LoopStepRow, 'startedAt' | 'state'>): RowTime {
   switch (state.kind) {
     case 'running':
       return { kind: 'recorded', startedAt, end: { kind: 'running' } }
     case 'succeeded':
     case 'failed':
+    case 'stopped':
       return { kind: 'recorded', startedAt, end: { kind: 'at', at: startedAt + state.durationMs } }
     case 'did_not_finish':
       return { kind: 'recorded', startedAt, end: { kind: 'unknown', lastSeenAt: startedAt } }
@@ -149,12 +170,100 @@ function atomRows(step: Step): TimelineRow[] {
   }))
 }
 
+/** Rows fetched when their parent is opened, by the parent's ID. */
+export type Fetched<T> =
+  | { readonly kind: 'ready'; readonly data: T }
+  | { readonly kind: 'failed'; readonly message: string }
+export interface LoopRows {
+  readonly turnsOf: ReadonlyMap<string, Fetched<AgentTurns>>
+  readonly stepsOf: ReadonlyMap<string, Fetched<TurnSteps>>
+}
+export const NO_LOOP_ROWS: LoopRows = { turnsOf: new Map(), stepsOf: new Map() }
+
+/** What to fetch for the open loop rows: the turns of each open agent, then the steps of each of its open turns. */
+export function loopRequests(
+  phases: RunTimeline['phases'],
+  open: ReadonlySet<string>,
+  { turnsOf }: LoopRows,
+): { readonly agentIds: readonly string[]; readonly turnIds: readonly string[] } {
+  const agentIds = phases.flatMap(phase =>
+    phase.kind === 'loop' && open.has(phase.key)
+      ? phase.agents.map(agent => agent.id).filter(id => open.has(id))
+      : [],
+  )
+  const turnIds = agentIds.flatMap(id => {
+    const turns = turnsOf.get(id)
+    return turns?.kind === 'ready'
+      ? turns.data.turns.map(turn => turn.id).filter(turnId => open.has(turnId))
+      : []
+  })
+  return { agentIds, turnIds }
+}
+
+const spanTime = (state: LoopPhase['state']): RowTime =>
+  state.kind === 'recorded'
+    ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
+    : { kind: 'none' }
+
+function loopRows(phase: LoopPhase, open: ReadonlySet<string>, fetched: LoopRows): TimelineRow[] {
+  const group = (
+    row: { readonly id: string; readonly name: string; readonly state: LoopPhase['state'] },
+    level: 1 | 2 | 3,
+    parentId: string | null,
+  ): TimelineRow => ({
+    ...{ id: row.id, level, parentId, name: row.name },
+    ...{ status: groupStatus(row.state), time: spanTime(row.state) },
+    action: toggleOf(row.id, row.state.kind === 'recorded' ? 1 : 0, open),
+  })
+  /** The children of an open row, or one row saying why they are not here. */
+  const under = <T>(
+    parentId: string,
+    level: 3 | 4,
+    children: Fetched<T> | undefined,
+    rowsOf: (data: T) => TimelineRow[],
+  ): TimelineRow[] => {
+    if (children?.kind === 'ready') return rowsOf(children.data)
+    const status: RowStatus = children
+      ? { tone: 'failed', label: 'could not load' }
+      : { tone: 'none', label: 'loading' }
+    const name = children ? children.message : 'Loading…'
+    const none = { time: { kind: 'none' }, action: { kind: 'none' } } as const
+    return [{ id: `${parentId}-pending`, level, parentId, name, status, ...none }]
+  }
+  const stepRow = (turnId: string, step: LoopStepRow): TimelineRow => ({
+    ...{ id: step.stepId, level: 4, parentId: turnId, name: step.name },
+    ...{ status: atomStatus(step), time: atomTime(step) },
+    action: { kind: 'open_step', stepId: step.stepId },
+  })
+  const { key, name, state, agents } = phase
+  const phaseRow = group({ id: key, name, state }, 1, null)
+  if (!open.has(key)) return [phaseRow]
+  const agentRows = agents.flatMap(agent => [
+    group(agent, 2, key),
+    ...(open.has(agent.id)
+      ? under(agent.id, 3, fetched.turnsOf.get(agent.id), ({ turns }) =>
+          turns.flatMap(turn => [
+            group(turn, 3, agent.id),
+            ...(open.has(turn.id)
+              ? under(turn.id, 4, fetched.stepsOf.get(turn.id), ({ steps }) =>
+                  steps.map(step => stepRow(turn.id, step)),
+                )
+              : []),
+          ]),
+        )
+      : []),
+  ])
+  return [phaseRow, ...agentRows]
+}
+
 /** The visible rows, top to bottom. */
 export function timelineRows(
   phases: RunTimeline['phases'],
   open: ReadonlySet<string>,
+  fetched: LoopRows = NO_LOOP_ROWS,
 ): TimelineRow[] {
   return phases.flatMap((phase): TimelineRow[] => {
+    if (phase.kind === 'loop') return loopRows(phase, open, fetched)
     if (phase.kind === 'not_built')
       return [
         {
@@ -207,7 +316,10 @@ export interface TimeAxis {
 
 /** Null when the run recorded no step. */
 export function timeAxis(phases: RunTimeline['phases'], now: number): TimeAxis | null {
-  const times = phases.flatMap(phase => (phase.kind === 'built' ? [phaseTime(phase)] : []))
+  const times = phases.flatMap(phase => {
+    if (phase.kind === 'not_built') return []
+    return [phase.kind === 'loop' ? spanTime(phase.state) : phaseTime(phase)]
+  })
   const recorded = times.flatMap(time => (time.kind === 'recorded' ? [time] : []))
   if (!recorded.length) return null
   const from = Math.min(...recorded.map(time => time.startedAt))
@@ -235,11 +347,14 @@ export function durationOf(time: RowTime, now: number): number | null {
 }
 
 export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
-  phases.some(
-    phase =>
+  phases.some(phase => {
+    if (phase.kind === 'loop')
+      return phase.state.kind === 'recorded' && phase.state.end.kind === 'running'
+    return (
       phase.kind === 'built' &&
-      phase.steps.some(step => step.steps.some(atom => atom.state.kind === 'running')),
-  )
+      phase.steps.some(step => step.steps.some(atom => atom.state.kind === 'running'))
+    )
+  })
 
 export type KeyAction =
   | { readonly kind: 'focus'; readonly id: string }

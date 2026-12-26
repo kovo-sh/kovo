@@ -144,6 +144,8 @@ function seamProveSend(
       rawResponseBody: res.body,
       actor: wire.principalId ?? null,
       durationMs: res.durationMs,
+      // The broker's sealed egress identity, as live egress records it: a denied control binds only on it.
+      ...(res.armIdentity ? { armIdentity: res.armIdentity } : {}),
     })
     return {
       exchangeId,

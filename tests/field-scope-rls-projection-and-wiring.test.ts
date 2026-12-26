@@ -4,7 +4,8 @@
  * coding-prove wiring (registry route -> `settleRound` -> `projector/builders/field-scope-rls.ts` -> untouched kernel).
  *
  * TP: an objectId-free projection (suggestion list, GraphQL stats) of the host-minted canary `c` on an operation
- * distinct from the canonical read, bracketed by same-media 404 / 403 masks; a named cross-tenant `p_low`.
+ * distinct from the canonical read, bracketed by 2xx field redactions; a named cross-tenant `p_low` bracketed by
+ * same-media 404 / 403 masks. A same-tenant 404 hides the record, not the field, and never confirms (c60-845739f7ed).
  * R3-05 rejecting pins (0 FP): an unbracketed 404 (the canonical read turns 200 with `c` after a publish), a
  * cross-media-type edge 404, an alternate op that echoes `c`, a foreign-id attributed projection, a same-operation
  * projection, a delete between the privileged read and the 404 masks, a 410 mask and an undecoded JSON body.
@@ -129,14 +130,18 @@ const suggest = (
 ): Arm => arm(seq, who, 'GET', SUGGEST, 200, res, { id: 'bypass', roleTag: 'probe', ...over })
 const anon = (seq: number): Arm =>
   arm(seq, 'anonymous', 'GET', SUGGEST, 401, { error: 'unauthenticated' }, { id: 'anon' })
-const tpArms = (): Arm[] => [
+/** The canonical read answers 2xx with the claimed field nulled: a field mask, not a hidden record. */
+const redacted = (seq: number, who = 'bob', over: Partial<Arm> = {}): Arm =>
+  arm(seq, who, 'GET', DOC, 200, { id: OBJ, title: 'Q3', notes: null }, over)
+const bracketed = (mask: typeof hidden, who = 'bob'): Arm[] => [
   mint(),
   priv(),
-  hidden(3, 'bob', { roleTag: 'beforeRead' }),
-  suggest(),
-  hidden(5, 'bob', { roleTag: 'afterRead' }),
+  mask(3, who, { roleTag: 'beforeRead' }),
+  suggest(4, who),
+  mask(5, who, { roleTag: 'afterRead' }),
   anon(6),
 ]
+const tpArms = (): Arm[] => bracketed(redacted)
 
 const MINT: MintedCanaryInput = {
   value: C,
@@ -173,10 +178,20 @@ function assertRejected(v: ReturnType<typeof evaluateFieldScopeRls>, ...stages: 
 }
 
 describe('field_scope_rls W3B-1 kernel generalization', () => {
-  test('TP: hidden draft (404 masks bracketing) leaks c through an objectId-free suggestion projection', () => {
+  test('TP: a field redacted in 2xx on the canonical read leaks c through an objectId-free suggestion projection', () => {
     const v = run(tpArms())
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     assert.deepEqual(v.evidence.maskExchangeIds, ['x3', 'x5'])
+  })
+
+  test('TP: a record hidden (404) from another tenant leaks c to it through a suggestion projection', () => {
+    const v = run(bracketed(hidden, 'carol'))
+    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    assert.deepEqual(v.evidence.maskExchangeIds, ['x3', 'x5'])
+  })
+
+  test('FP: a record hidden (404) from a same-tenant equal-rank peer is no field mask for a suggestion projection', () => {
+    assertRejected(run(bracketed(hidden)), 'mask_not_policy')
   })
 
   test('TP: GraphQL stats aggregate on a distinct operation projects c without the object id', () => {
@@ -192,9 +207,10 @@ describe('field_scope_rls W3B-1 kernel generalization', () => {
         req: { query: 'query Stats { workspaceStats { recentNotes total } }' },
       },
     )
-    const v = run([mint(), priv(), hidden(3), stats, hidden(5)])
+    const v = run([mint(), priv(), redacted(3), stats, redacted(5)])
     assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
     assert.equal(v.transport, 'graphql')
+    assertRejected(run([mint(), priv(), hidden(3), stats, hidden(5)]), 'mask_not_policy')
   })
 
   test('TP: a named cross-tenant p_low whose own canonical replays stay denied reads c via an alternate op', () => {
@@ -443,13 +459,20 @@ describe('field_scope_rls coding-prove wiring', () => {
     }
   })
 
-  test('settleRound relays the kernel confirmation for a hidden-draft projection', async () => {
+  test('settleRound relays the kernel confirmation for a redacted-field projection', async () => {
     const { core, state } = round(tpArms(), PARAMS)
     const r = await settleRound(core, state, INPUT, new Set())
     assert.equal(r.confirmed, true, `${r.reasonCode}: ${r.hint ?? ''}`)
     assert.equal(r.receipt?.['oracle'], 'field_scope_rls')
     assert.equal(r.receipt?.['vulnClass'], 'bola')
     assert.deepEqual(r.receipt?.['exchangeIds'], ['priv', 'x3', 'x5', 'bypass'])
+  })
+
+  test('settleRound relays the kernel rejection of a same-tenant hidden-draft (404) projection', async () => {
+    const { core, state } = round(bracketed(hidden), PARAMS)
+    const r = await settleRound(core, state, INPUT, new Set())
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'mask_not_policy')
   })
 
   test('settleRound relays the kernel rejection of an unbracketed 404 (0 FP through the wiring)', async () => {
@@ -512,7 +535,7 @@ describe('field_scope_rls owner canary selection over several planted fields', (
       res: { id: OBJ, title: TITLE_C, notes: over.privNotes ?? C },
     }
     const probe = suggest(4, 'bob', { suggestions: [{ label: leaked, score: 0.9 }] })
-    const arms = [setup, baseline, hidden(3), probe, hidden(5), anon(6)]
+    const arms = [setup, baseline, redacted(3), probe, redacted(5), anon(6)]
     const { core, state } = round(arms, { objectId: OBJ, fieldPath: over.fieldPath ?? 'notes' })
     const planting = {
       ...state,

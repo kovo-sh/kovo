@@ -18,7 +18,9 @@
  *    window, carrying no canary); `jwt_oauth_bypass` `unauthControl` = the isolated anonymous replay of the tampered
  *    probe (its forged credential stripped); `forced_session_invalidation` `controlAfter` = the bystander's
  *    `controlAliveBefore` re-sent verbatim on its own jar with broker auto re-auth disabled (a re-minted session never
- *    answers it), strictly after `victimAfter`.
+ *    answers it), strictly after `victimAfter`, then `anonControl` = the isolated anonymous replay of that same read (the
+ *    kernel credits the bystander only on a read denied `401` / `403` without credentials). Both cover replay-safe
+ *    methods only: a script reading over `POST` (GraphQL) binds its own `controlAfter` and anonymous read.
  *
  * Every leg is planned and sent by the ONE negative-control planner (`choreography/neg-controls.ts`, family
  * `protocol_state_diff`): it arms only a role its mode row declares a host role (`hostRoles`, the registry contract the
@@ -137,6 +139,22 @@ export async function armOrderedControlAfter(
     anchor: src,
     disableAutoReauth: true,
   })
+}
+
+/**
+ * Hook 2 of `forced_session_invalidation`, after `controlAfter`: the isolated anonymous replay of the bystander's
+ * `controlAliveBefore` as `anonControl`. A read over an unsafe method (`POST` GraphQL) is never replayed: the script
+ * sends that anonymous read itself, else the kernel rejects `bystander_read_unproven`.
+ */
+export async function armBystanderAnonRead(
+  core: ProveHostCore,
+  state: RoundState,
+  contract: OracleModeSpec,
+): Promise<void> {
+  const read = receiptOf(state, contract, 'controlAliveBefore')
+  if (read === undefined || !isReplaySafeReadMethod(read.method)) return
+  if (receiptOf(state, contract, 'victimAfter') === undefined) return
+  await armRoleAnonReplay(core, state, contract, read, 'anonControl')
 }
 
 /** A host-random value of `secret`'s length that differs from it (hex; never a value the target served). */
