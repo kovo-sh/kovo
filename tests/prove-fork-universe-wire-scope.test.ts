@@ -62,7 +62,7 @@ function harness(round: 0 | 1 = 1) {
         kind: 'forked',
         fork: pooledFork(
           {
-            ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connections: [connection] },
+            ...{ forkId, backend: 'sqlite_s0', origin: FORK_ORIGIN, connections: [connection] },
             ...{ containerName: connection.container, fsSentinel: { kind: 'not_mounted' } },
           },
           async () => {},

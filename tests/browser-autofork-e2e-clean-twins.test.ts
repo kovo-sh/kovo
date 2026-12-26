@@ -21,7 +21,7 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-h
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -84,7 +84,7 @@ async function startLab(t: TestContext, twin: Twin) {
         return {
           kind: 'forked',
           fork: {
-            ...{ forkId, origin: copy.origin, dbSnapshots: NO_FORK_DB, isAlive: FORK_ALIVE },
+            ...{ forkId, origin: copy.origin, dbSnapshots: NO_FORK_DB, ...FORK_IDLE },
             ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_mounted' } },
             dispose: async () => void disposed.push(forkId),
           },

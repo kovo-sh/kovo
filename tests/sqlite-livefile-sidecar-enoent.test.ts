@@ -45,7 +45,6 @@ import {
   LabVolumeCloneError,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import {
   CANNED_OK,
   serveForkSocket,
@@ -98,10 +97,11 @@ const signal = (): AbortSignal => AbortSignal.timeout(10_000)
 const SHIM = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), { spawnSync } = require('node:child_process')
 const dir = path.dirname(process.argv[1]), a = process.argv.slice(2)
-const [, dst] = a.flatMap((v, i) => a[i - 1] === '--mount' ? [Object.fromEntries(v.split(',').map(kv => kv.split('=')))] : [])
-const from = path.join(dir, 'live'), to = path.join(dir, 'clones', dst.source)
+const [src, dst] = a.flatMap((v, i) => a[i - 1] === '--mount' ? [Object.fromEntries(v.split(',').map(kv => kv.split('=')))] : [])
+const filled = path.join(dir, 'clones', src.source)
+const from = fs.existsSync(filled) ? filled : path.join(dir, 'live'), to = path.join(dir, 'clones', dst.source)
 const listed = fs.readdirSync(from, { recursive: true, withFileTypes: true })
-for (const f of JSON.parse(fs.readFileSync(path.join(dir, 'gone'), 'utf8'))) fs.rmSync(path.join(from, f))
+for (const f of JSON.parse(fs.readFileSync(path.join(dir, 'gone'), 'utf8'))) if (from !== filled) fs.rmSync(path.join(from, f))
 fs.mkdirSync(to, { recursive: true })
 for (const d of listed) if (d.isDirectory()) fs.mkdirSync(path.join(to, path.relative(from, d.parentPath), d.name), { recursive: true })
 let status = 0
@@ -139,8 +139,10 @@ function bench(t: TestContext, gone: readonly string[]) {
         : rest(argv)
   const cloned = (): string[] => {
     const root = join(dir, 'clones')
-    const [name, ...more] = existsSync(root) ? readdirSync(root) : []
-    assert.ok(name !== undefined && more.length === 0, 'exactly one clone was filled')
+    const names = existsSync(root) ? readdirSync(root) : []
+    const [name, ...more] = names.filter(volume => !volume.includes('-sqlites0-'))
+    assert.ok(name !== undefined && more.length === 0, 'exactly one fork clone was filled')
+    assert.equal(names.length, 2, 'from the one S_0 volume')
     return readdirSync(join(root, name), { recursive: true, withFileTypes: true })
       .filter(d => d.isFile())
       .map(d => join(d.parentPath, d.name).slice(join(root, name).length + 1))
@@ -178,8 +180,6 @@ async function attached(t: TestContext, gone: readonly string[]) {
     return ''
   })
   const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
@@ -187,7 +187,6 @@ async function attached(t: TestContext, gone: readonly string[]) {
     exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor: new ContainerSupervisor({ docker, stateDir: b.dir, ownerPid: process.pid }),
-    universe,
     healthTimeoutMs: 3_000,
     fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
@@ -250,8 +249,6 @@ async function booted(t: TestContext, gone: readonly string[]) {
     healthPath: '/health',
     healthTimeoutMs: 3_000,
   }
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   const router = bootedLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
@@ -259,7 +256,6 @@ async function booted(t: TestContext, gone: readonly string[]) {
     exec: { run: (argv, s) => docker([...argv], s), readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_SQLITE] }),
     supervisor,
-    universe,
     templateFor: () => template,
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },

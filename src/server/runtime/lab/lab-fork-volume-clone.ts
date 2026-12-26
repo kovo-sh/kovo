@@ -1,9 +1,10 @@
 /**
- * Per-fork data volumes for a booted lab primary's volume-backed SQLite (`layer: runtime`, `lab-fork-coordinator.ts`
- * sibling). The fork never mounts the live data volume: it mounts its own clone (`LabPrimaryVolumePort.clone`), in
- * which the fork's `S_0` snapshot file (a `VACUUM INTO` sibling of the live file, so it rode the clone) is copied over
- * the live file path (it stays beside it: what a warm reset goes back to, `lab-fork-sqlite-reset.ts`) and the live file's `-wal` / `-shm` / `-journal` are removed, so the primary opens `S_0` at its
- * own (env- or code-configured) path and every journal it writes lands in the fork's volume.
+ * Data volumes copied for lab forks (`layer: runtime`, `lab-fork-coordinator.ts` sibling). No fork mounts the live data
+ * volume of a volume-backed SQLite: the run's `S_0` freeze (`lab-fork-sqlite-s0.ts`) clones it once with the `S_0`
+ * snapshot (a `VACUUM INTO` sibling of the live file, so it rode the clone) copied over the live file path and the live
+ * file's `-wal` / `-shm` / `-journal` removed, and every fork mounts its own whole clone of that. The primary opens `S_0`
+ * at its own (env- or code-configured) path, every journal it writes lands in the fork's volume, and the snapshot stays
+ * beside it: what a warm reset goes back to (`lab-fork-sqlite-reset.ts`).
  *
  *   - The mount swap is exact: the live data-volume `--mount` must appear exactly once in the primary's mount argv and
  *     no other argument may name the live volume, else it throws (the fork must never reach the live volume).
@@ -16,11 +17,10 @@
  *   - Every helper is unprivileged (`--cap-drop ALL`, non-root, `--network none`, `--read-only`), and this module admits
  *     its argv through `assertSandboxRuleArgv` (role `lab`) before the engine sees it. A clone helper is named after the
  *     volume it fills, so one whose engine CLI was cut off (timeout or abort) is force-removed, never left holding it.
- *   - The live volume also holds the run's other `S_0` / fork files, which the warm pool mints and drops while `cp` walks
- *     it. `cp` copies everything else and exits 1 naming each one that vanished; that exact outcome is a whole clone
- *     ({@link onlyTolerableVanished}). A vanished app file, any other complaint or any other exit status still fails.
- *   - A SQLite fork's clone (`sqlite_fork` {@link LabVolumeCloneContent}) installs `S_0` in the same helper that copies,
- *     and also outlives its own live file's journals ({@link rebasedSqliteSidecarPaths}): the app unlinks them as it
+ *   - A SQLite `S_0` clone (`sqlite_fork` {@link LabVolumeCloneContent}) installs `S_0` in the same helper that copies,
+ *     and outlives its own live file's journals ({@link rebasedSqliteSidecarPaths}): `cp` then copies everything else and
+ *     exits 1 naming each one that vanished ({@link onlyTolerableVanished}). Any other vanished file, any other complaint
+ *     or any other exit status fails the clone. The app unlinks its journals as it
  *     commits, and the helper drops them anyway. A server engine's or a patch-swap's `whole` clone tolerates no journal.
  *   - One helper fills one volume: only mounting it at the data dir of its own image (or at `/tmp`) seeds an empty volume
  *     writable for a non-root user. Several volumes are filled by helpers side by side ({@link settleForkSteps}).
@@ -39,7 +39,6 @@ import { EngineArgvExitError } from './container-engine-runner.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSafeLabImageReference, LAB_LABELS } from './lab-proxy-spec.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
-import { isLabUniverseScratchFile } from './lab-universe-scratch-file.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -113,7 +112,7 @@ export async function createLabVolumeClone(
  * Copies `fromVolume` into the clone `into` (`cp -a` in an unprivileged `--network none` `--read-only` helper on
  * `imageName`, run as `into.user`, the source mounted read-only) and leaves `content` there. Mounting the fresh clone at
  * the primary's data dir seeds the image's ownership first. Never removes the clone: the caller owns its cleanup. A
- * source file that vanishes mid-copy fails it, unless it is a warm-pool file or a journal `content` drops anyway.
+ * source file that vanishes mid-copy fails it, unless it is a journal `content` drops anyway.
  */
 export async function copyIntoLabVolumeClone(
   docker: DockerRunner,
@@ -196,9 +195,8 @@ const CP_SOURCE_GONE =
   /^cp: (?:cannot|can't) (?:stat|open) '([^']+)'(?: for reading)?: No such file or directory\r?$/
 
 /**
- * Whether a failed copy is whole but for the warm pool's own files and the caller's exact `tolerable` paths, unlinked
- * between `cp`'s directory read and its stat / open of them: `cp` ran to its end, and every line it printed is an
- * ENOENT on such a file under the source. `cp -a <source>/.` names an entry `<source>/./<entry>`, hence the normalize.
+ * Whether a failed copy is whole but for the caller's exact `tolerable` paths, unlinked between `cp`'s directory read
+ * and its stat / open of them: `cp` ran to its end, and every line it printed is an ENOENT on such a file. `cp -a <source>/.` names an entry `<source>/./<entry>`, hence the normalize.
  */
 function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): boolean {
   if (!(err instanceof EngineArgvExitError) || err.exitCode !== CP_PARTIAL_EXIT_CODE) return false
@@ -207,7 +205,7 @@ function onlyTolerableVanished(err: unknown, tolerable: readonly string[]): bool
     return (
       path !== undefined &&
       path.startsWith(`${LAB_VOLUME_CLONE_SOURCE}/`) &&
-      (isLabUniverseScratchFile(path) || tolerable.includes(posix.normalize(path)))
+      tolerable.includes(posix.normalize(path))
     )
   })
 }
@@ -292,17 +290,15 @@ async function removeCloneHelper(
  * failed volume clones stay a {@link LabVolumeCloneError}. The caller's own abort stays that abort, unless a cut-off
  * helper was not removed ({@link removeCloneHelper}).
  */
-export async function settleForkSteps<T>(
-  steps: readonly Promise<T>[],
+export async function settleForkSteps<T extends readonly unknown[] | []>(
+  steps: T,
   context: string,
   signal: AbortSignal,
-): Promise<T[]> {
-  const values: T[] = []
+): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
   const failures: unknown[] = []
   for (const step of await Promise.allSettled(steps))
-    if (step.status === 'fulfilled') values.push(step.value)
-    else failures.push(step.reason)
-  if (failures.length === 0) return values
+    if (step.status === 'rejected') failures.push(step.reason)
+  if (failures.length === 0) return Promise.all(steps) // every one settled above
   const unreaped = failures.some(err => err instanceof AggregateError)
   if (failures.length === 1 || (signal.aborted && !unreaped)) throw failures[0]
   const texts = failures.map(err => (err instanceof Error ? err.message : String(err)))

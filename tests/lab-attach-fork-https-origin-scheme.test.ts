@@ -18,7 +18,6 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { trustedLoopbackCert } from './helpers/loopback-tls-cert.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { withForkIngress } from './helpers/fork-ingress-engine.ts'
@@ -105,8 +104,6 @@ async function forksOverTls(
     port: forkPort,
   })
   const { docker } = ingress
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
@@ -122,7 +119,6 @@ async function forksOverTls(
       ],
     }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-    universe,
     healthTimeoutMs: 1_200,
     fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },

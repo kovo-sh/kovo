@@ -352,9 +352,9 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
     'Turn 1 took the hot standby',
   )
   assert.deepEqual(
-    turn.during.filter(c => isForkRun(c) || isFreeze(c)),
+    turn.during.filter(isFreeze),
     [],
-    'no cold launch on checkout',
+    'no freeze on checkout (its claim may already boot the replacement)',
   )
 
   // Teardown on session close: the checked-out fork and the S_0 are gone.

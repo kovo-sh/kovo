@@ -32,7 +32,7 @@ export function forkUniverseOf(
   return pooledFork(
     {
       forkId,
-      backend: 'sqlite_tmpfs',
+      backend: 'sqlite_s0',
       origin,
       containerName: connection.container,
       fsSentinel: { kind: 'not_mounted' },

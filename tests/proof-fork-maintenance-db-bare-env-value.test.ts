@@ -12,7 +12,7 @@
  * `hostaddr`, a socket dir) needs no env check: the fork launches with that env verbatim and still only sees its
  * bridge. Negative: a primary mounting a PostgreSQL socket dir (or a live server's mount source) could reach the live
  * server over a unix socket, so the fork refuses (`live_mount_shared`) before any launch. The run's ONE `S_0` is the
- * frozen server: the warm DB pool is never started nor checked out.
+ * frozen server.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -27,7 +27,6 @@ import { expandServerSiblingDatabases } from '../src/server/runtime/lab/lab-db-a
 import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { selectForkDbConnections } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
@@ -115,11 +114,6 @@ async function bootedRun(
     pid: process.pid,
   })
   const ingress = await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
-  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
-    disposeRun: async () => {},
-    start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
-    checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
-  }
   const template: LabForkTemplate = {
     runArgs: {
       containerName: PRIMARY.name,
@@ -160,7 +154,6 @@ async function bootedRun(
       return { kind: 'discovered', conns: expanded.conns }
     },
     supervisor,
-    universe,
     templateFor: runId => (runId === 'run-pf' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },

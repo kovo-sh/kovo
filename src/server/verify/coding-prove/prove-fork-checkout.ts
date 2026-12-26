@@ -164,13 +164,11 @@ function refusalMayPass(reason: ProveForkRefusal): boolean {
     case 'template_retargeting':
     case 'fork_peers_unattested':
     case 'fork_volume_clone_failed':
-    case 'pool_exhausted':
     case 'db_discovery_incomplete':
     case 'db_sibling_discovery_gap':
     case 'not_started':
       return true
     case 'run_disposed':
-    case 'disposed':
     case 'run_has_no_lab':
     case 'engine_unforkable':
     case 'no_lab_db':

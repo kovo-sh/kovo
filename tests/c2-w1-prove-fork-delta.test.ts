@@ -55,7 +55,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -195,7 +195,7 @@ async function proveInFork(
           origin,
           fsSentinel: { kind: 'not_mounted' },
           ...FRESH_FORK_POD,
-          isAlive: FORK_ALIVE,
+          ...FORK_IDLE,
           dbSnapshots,
           dispose: async () => undefined,
         }
@@ -391,7 +391,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     origin: 'http://127.0.0.1:4202',
     fsSentinel: { kind: 'not_mounted' },
     ...FRESH_FORK_POD,
-    isAlive: FORK_ALIVE,
+    ...FORK_IDLE,
     dbSnapshots: NO_FORK_DB,
     dispose: async () => undefined,
   }
@@ -455,7 +455,7 @@ describe('warm pods serve explore rounds only', () => {
       fsSentinel: { kind: 'not_mounted' },
       ...FRESH_FORK_POD,
       heap,
-      isAlive: FORK_ALIVE,
+      ...FORK_IDLE,
       dbSnapshots: NO_FORK_DB,
       dispose: async () => undefined,
     }

@@ -31,7 +31,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 
 const WEB_ROOT = '/app/public'
 const disposers: Array<() => unknown> = []
@@ -194,7 +194,7 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
                   : { kind: 'not_mounted' },
                 dbSnapshots: NO_FORK_DB,
                 ...FRESH_FORK_POD,
-                isAlive: FORK_ALIVE,
+                ...FORK_IDLE,
                 dispose: async () => rmSync(hostDir, { recursive: true, force: true }),
               },
             }

@@ -13,7 +13,7 @@ import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runt
 import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-credential-vault.ts'
 import type { V9ProveRoundBroker } from '../src/server/engine/index.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { NO_FORK_DB, FRESH_FORK_POD, FORK_ALIVE } from './helpers/fork-db-ports.ts'
+import { NO_FORK_DB, FRESH_FORK_POD, FORK_IDLE } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -84,7 +84,7 @@ function lab(loginConfig: LoginConfig, target: 'forkable' | 'unforkable' = 'fork
           const fork = {
             forkId: `kovo_fork_${String(++forks).padStart(16, '0')}`,
             ...{ origin: FORK_ORIGIN, dbSnapshots: NO_FORK_DB, ...FRESH_FORK_POD },
-            ...{ isAlive: FORK_ALIVE, fsSentinel: { kind: 'not_mounted' } as const },
+            ...{ ...FORK_IDLE, fsSentinel: { kind: 'not_mounted' } as const },
             dispose: async () => {},
           }
           return { kind: 'forked', fork }

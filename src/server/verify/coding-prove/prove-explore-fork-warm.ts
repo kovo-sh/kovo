@@ -379,6 +379,7 @@ export class WarmExploreForks {
     )
   }
 
+  /** Keep the fork in its worker's slot, on offer to a checkout that waits for its memory. */
   #keep(
     { workerId, ends }: WarmForkOwner,
     fork: ProveForkUniverse,
@@ -389,10 +390,20 @@ export class WarmExploreForks {
       return false
     const onEnd = (): void => this.#end(workerId)
     for (const s of ends) s.addEventListener('abort', onEnd, { once: true })
+    let withdraw = (): void => {} // the offer below may be taken up before it returned
     const unwatch = (): void => {
+      withdraw()
       for (const s of ends) s.removeEventListener('abort', onEnd)
     }
-    this.#idle.set(workerId, { fork: { ...fork, heap }, db, unwatch })
+    const idle: IdleFork = { fork: { ...fork, heap }, db, unwatch }
+    this.#idle.set(workerId, idle)
+    withdraw = fork.markReclaimable(() => {
+      if (this.#idle.get(workerId) !== idle) return false
+      this.#idle.delete(workerId)
+      unwatch()
+      this.#onCounter?.('coding_prove.fork.explore_idle_reclaimed')
+      return true
+    })
     return true
   }
 

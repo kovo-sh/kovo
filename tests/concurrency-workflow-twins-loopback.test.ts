@@ -84,7 +84,7 @@ function appForkPort(t: Pick<TestContext, 'after'>, app: () => Handler) {
         fork: pooledFork(
           {
             forkId,
-            backend: 'sqlite_tmpfs',
+            backend: 'sqlite_s0',
             origin: server.origin,
             containerName: connection.container,
             fsSentinel: { kind: 'not_mounted' },

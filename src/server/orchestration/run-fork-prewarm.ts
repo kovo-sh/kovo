@@ -1,7 +1,7 @@
 /**
  * Post-seed `t=0` fork prewarm for one run session (`runRunSession`): once preflight and the attach boot facts have
- * settled, the run's fork universe freezes its `S_0` and boots ONE hot standby fork in the background, so Turn 1's
- * `kovo.fork()` checks out a warm fork instead of paying the freeze + boot. The standby lives while the run signal is
+ * settled, the run's fork universe freezes its `S_0` and keeps a stock of hot forks in the background, so Turn 1's
+ * `kovo.fork()` checks out a warm fork instead of paying the freeze + boot. The stock lives while the run signal is
  * live and until `stop()` (session close, before the Tier 2 Judged pass); a prewarm failure or `unavailable` outcome
  * is an event, never a run failure (an explicit `fork()` still surfaces the real error). The same start attests whether
  * the target can be forked at all (`LabForkPort.forkability`), reported once as `lab.fork.s0_forkability_attested`

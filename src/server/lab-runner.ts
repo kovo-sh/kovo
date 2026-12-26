@@ -253,7 +253,7 @@ export class LabRunner extends LabRunnerBase {
   /** Each boot's one frozen `S_0`, whichever of the two fork engines attests it. */
   private readonly s0 = new S0Ledger()
   private readonly forkDeps: LabForkCoordinatorDeps = {
-    docker: this.docker, exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort, s0: this.s0,
+    docker: this.docker, exec: this.forkExec, supervisor: this.supervisor, s0: this.s0,
     relayImage: labForkRelayImage(this.env), fsSentinelFor: id => this.fsSentinelMountFor(id),
     watchForkSensors: (runId, container, signal) => this.extServices.watchFork(runId, container, signal),
   }
@@ -287,7 +287,7 @@ export class LabRunner extends LabRunnerBase {
   attestAttachBridgePeers(runId: string, ids: ReadonlySet<string>): void { this.attachForks.attestBridgePeers(runId, ids) }
   /** Those attested sidecars (none attested: empty): no DB discovery of the attached stack may anchor one. */
   attachBridgePeersOf(runId: string): ReadonlySet<string> { return this.attachForks.bridgePeersOf(runId) }
-  /** Session close: tear down the run's attach-mode / booted-lab forks + DB universe (the run id may start again). */
+  /** Session close: tear down the run's attach-mode / booted-lab forks + frozen `S_0` (the run id may start again). */
   disposeAttachForks(runId: string): Promise<void> { return this.attachForks.disposeRun(runId) }
   disposeBootedForks(runId: string): Promise<void> { return this.forks.disposeRun(runId) }
 

@@ -23,7 +23,6 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -129,8 +128,6 @@ function fakeEngine(t: TestContext, forkHostPort: number, opts: EngineOptions = 
 function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTimeoutMs: number) {
   const stateDir = mkdtempSync(join(tmpdir(), 'krw-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   const supervisor = new ContainerSupervisor({
     docker: engine.docker,
     stateDir,
@@ -143,7 +140,6 @@ function harness(t: TestContext, engine: ReturnType<typeof fakeEngine>, healthTi
     exec: { run: (argv, signal) => engine.docker([...argv], signal), readSession: HERMETIC_READS },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,
-    universe,
     healthTimeoutMs,
     fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },

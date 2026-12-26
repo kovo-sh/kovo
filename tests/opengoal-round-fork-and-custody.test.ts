@@ -39,7 +39,7 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 
 // The loopback grant's lab opt-in: the broker admits the round's own writes to its 127.0.0.1 app.
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -109,7 +109,7 @@ async function forkedRead(t: TestContext, enforced: boolean) {
             origin: fork.origin,
             fsSentinel: { kind: 'not_mounted' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,
             dispose,
           },

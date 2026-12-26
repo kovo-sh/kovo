@@ -9,7 +9,7 @@
  *     a stack no database is found in (a label the target's own files stamp never lists an attached stack whole). That
  *     last answer is kept for the run while the stack's running topology (`lab-attach-topology.ts`) stays the same.
  *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
- *     bind or the rootfs is streamed out into a private host dir the fork mounts (`lab-attach-sqlite-stage.ts`); one of
+ *     bind or the rootfs is streamed out once, and copied into a private host dir each fork mounts (`lab-attach-sqlite-stage.ts`); one of
  *     another container stays `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
  *   - Container: ONLY the fork's own `--internal` bridge, never the stack's network; no live alias, no compose label, no
  *     published port. The run's attach proxy (`lab-fork-ingress-proxy.ts`) carries its ingress.
@@ -27,9 +27,8 @@ import {
   ATTACH_SQLITE_FORK_MOUNT,
   attachDbPlacement,
   attachSqliteForkFile,
-  attachSqliteS0File,
+  cloneAttachSqliteFork,
   removeAttachSqliteFork,
-  stageAttachSqliteFork,
 } from './lab-attach-sqlite-stage.ts'
 import { readAttachTopology } from './lab-attach-topology.ts'
 import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
@@ -170,6 +169,7 @@ export class AttachLabForks {
         targetOf: (runId, facts) => this.#target(runId, facts),
         memoryLimitOf: ({ template }) =>
           mirrorContainerQuotas(template.quotas, deps.env).memoryLimit,
+        cpuLimitOf: ({ template }) => mirrorContainerQuotas(template.quotas, deps.env).cpus,
         ingress: (runId, _key, signal) => ingress.open(runId, signal),
         drop: runId => ingress.drop(runId),
       },
@@ -320,8 +320,8 @@ export class AttachLabForks {
   }
 
   /**
-   * How a fork reaches its own copy of the live SQLite DB: one decision for a checkout and for the `S_0` survey, which
-   * asks it about a fork file that does not exist yet, so a target attested forkable is one every checkout can rewrite.
+   * How a fork reaches its own copy of the live SQLite DB: one decision for the `S_0` freeze, its survey and every
+   * checkout, so a target attested forkable is one every checkout can rewrite.
    */
   #planDb(
     facts: AttachFacts,
@@ -334,7 +334,7 @@ export class AttachLabForks {
     const [{ live, fork }] = pairs
     const placement = attachDbPlacement(facts, pairs, this.#deps.supervisor.stateDir, forkId)
     if (placement.kind === 'host_staged' && fork.engine === 'sqlite') {
-      const { hostDir, snapshotFile } = placement
+      const { hostDir, s0HostFile } = placement
       const stagedFile = attachSqliteForkFile(fork.file)
       const rewrite = rewriteForkDbEnv({
         ...base,
@@ -351,12 +351,9 @@ export class AttachLabForks {
       // The staged file at the exact live path, or its dir at `/kovo-sqlite-fork` with the env rewritten to it.
       const exact = rewrite.kind === 'exact_file_mount' ? rewrite.targetFile : null
       const staging: ForkDbStaging = {
-        ...{ kind: 'host_staged', rewrite },
-        stage: async (container, signal) => {
-          const { exec } = this.#deps
-          const primaryId = primaryContainer.id
-          const input = { exec, primaryId, snapshotFile, hostDir, signal }
-          const hostFile = await stageAttachSqliteFork(input)
+        ...{ kind: 'host_staged', rewrite, s0HostFile },
+        stage: async container => {
+          const hostFile = await cloneAttachSqliteFork(s0HostFile, hostDir)
           return {
             mount:
               exact === null
@@ -364,7 +361,7 @@ export class AttachLabForks {
                 : { kind: 'file', hostFile, targetFile: exact },
             connection: { engine: 'sqlite', container, file: exact ?? stagedFile },
             store: {
-              ...{ kind: 'host_staged', hostFile, s0File: attachSqliteS0File(hostDir) },
+              ...{ kind: 'host_staged', hostFile, s0File: s0HostFile },
               journals: exact === null ? 'beside_file' : 'container_rootfs',
             },
           }
@@ -383,7 +380,7 @@ export class AttachLabForks {
         return { kind: 'launch', staging: { kind: 'in_place', rewrite } }
       case 'refused':
         return rewrite
-      // The pool never forks a server, and an unstaged file has nothing to mount: refuse them all the same.
+      // A server is cloned whole, never staged, and an unstaged file has nothing to mount: refuse them all the same.
       case 'rewritten':
       case 'cloned_server':
       case 'exact_file_mount':

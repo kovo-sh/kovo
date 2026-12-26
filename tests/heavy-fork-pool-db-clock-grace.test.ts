@@ -50,18 +50,21 @@ function sizings(t: TestContext): LabForkStandbySized[] {
 
 describe('1. standby depth of a heavy fork set', () => {
   const heavy = async (): Promise<LabForkRssLedger> => {
-    const ledger = new LabForkRssLedger()
+    const ledger = new LabForkRssLedger(() => {})
     await ledger.sample('run-a', async () => ({ kind: 'measured', bytes: 4.5 * GIB }))
     return ledger
   }
-  const slow = { observedBootMs: BOOT_MS, demand: 2, readyStandbys: 0 }
+  const busy = {
+    ...{ armed: true, waiting: 0, activeNonIdle: 2, arrivalsInFastestBootWindow: 1 },
+    ...{ stocked: 0, launching: 0, hostCpus: 8, forkCpus: 1 },
+  }
 
   it('keeps more than one standby when the host has the memory, and reports what it was sized from', async t => {
     const seen = sizings(t)
     const ledger = await heavy()
-    const load = { ...slow, hostAvailableBytes: 48 * GIB }
-    assert.equal(ledger.standbyDepth('run-a', '8g', NO_SERVERS, load), 3)
-    assert.equal(ledger.standbyDepth('run-a', '8g', NO_SERVERS, load), 3)
+    const load = { ...busy, hostAvailableBytes: 48 * GIB }
+    assert.equal(ledger.sizing('run-a', '8g', NO_SERVERS, load).depth, 3)
+    assert.equal(ledger.sizing('run-a', '8g', NO_SERVERS, load).depth, 3)
     assert.equal(seen.length, 1, 'an unchanged sizing is reported once')
     const { runId, forkMemory, forkMemoryBytes, depth, wanted, poolBytes } = seen[0]!
     assert.deepEqual(
@@ -77,11 +80,11 @@ describe('1. standby depth of a heavy fork set', () => {
     const warned: string[] = []
     t.mock.method(console, 'warn', (line: string) => void warned.push(line))
     const ledger = await heavy()
-    const depthAt = (hostGib: number, readyStandbys = 0): number =>
-      ledger.standbyDepth('run-a', '8g', NO_SERVERS, {
-        ...{ ...slow, readyStandbys },
+    const depthAt = (hostGib: number, stocked = 0): number =>
+      ledger.sizing('run-a', '8g', NO_SERVERS, {
+        ...{ ...busy, stocked },
         hostAvailableBytes: hostGib * GIB,
-      })
+      }).depth
     assert.equal(depthAt(20), 2)
     assert.equal(depthAt(6), 1)
     assert.equal(depthAt(0), 1)
