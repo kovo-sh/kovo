@@ -150,6 +150,33 @@ const sightingOf = (w: Witness): SightingExchange => ({
   },
 })
 
+/** One recorded exchange of a round beside the ledger row the kernel reads it as. */
+export interface SealedSighting {
+  readonly ex: RecordedProveExchange
+  readonly at: SightingExchange
+}
+
+/**
+ * A whole round as the kernel's sighting ledger over `view`, the caller's own seal of the same hops (`null`: the host log
+ * does not attest and credit every hop, or `view` misses one).
+ */
+export function sealRoundSightings(
+  factLog: HostFactLog | null,
+  exchanges: readonly RecordedProveExchange[],
+  view: EvidenceView,
+): readonly SealedSighting[] | null {
+  if (factLog === null) return null
+  const agreed = exchanges.map(ex => ({ ex, fact: agreeingFact(factLog, ex) }))
+  if (agreed.some(({ fact }) => fact === null)) return null
+  const logged = sealHostFactEvidence(factLog, null)
+  const hops = agreed.flatMap(({ ex, fact }) => {
+    const ref = view.ref(ex.exchangeId)
+    const credited = fact !== null && attest(logged, ex, fact) !== null
+    return credited && !('kind' in ref) ? [{ ex, at: sightingOf({ ex, fact, ref }) }] : []
+  })
+  return hops.length === exchanges.length ? hops : null
+}
+
 /** Exact JSON leaves of the sealed response equal to the folded `needle` (`0` on any unreadable or unbounded body). */
 function exactJsonLeaves(view: EvidenceView, ref: AttestedExchangeRef, needle: string): number {
   const json = view.responseJson(ref)

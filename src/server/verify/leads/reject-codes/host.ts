@@ -36,6 +36,8 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     universal_no_candidate: 'flash_suppliable',
     // Several exchanges fill the ONE probe slot (e.g. two kovo.prove calls): the script marks exactly one.
     ambiguous_probe_tag: 'flash_suppliable',
+    // The effect is real on the wire and nothing there refused the operation: only the source settles who may do it.
+    effect_policy_open: 'premise_gap',
   },
   refuted: {},
 }

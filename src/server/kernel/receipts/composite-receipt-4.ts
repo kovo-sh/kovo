@@ -17,8 +17,8 @@ import {
   isSyntheticSentinelCredentiallessEntry,
   sha256Hex,
 } from '../invariants/index.ts'
+import { compositeAuthzCandidate } from '../authz/composite-authz-adapter.ts'
 import {
-  findVictimSetupCandidate,
   isProtocolSucceedingEntry as isSuccProbe,
   type VictimSetupActorHelpers,
 } from '../invariants/victim-setup-idor.ts'
@@ -354,7 +354,7 @@ export function verifyAttackerProvenance(
     collectEntryDigests: (e, side) => collectEntryDigests(e, side, undefined, 'exclude'),
     sha256Hex,
   }
-  const victimSetup = findVictimSetupCandidate({
+  const victimSetup = compositeAuthzCandidate({
     receipt: c.r,
     entriesById: c.exMap,
     verifiedEdges: c.ves,

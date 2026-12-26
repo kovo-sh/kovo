@@ -478,6 +478,10 @@ export const hostCanaryOf = (plaintext: string): HostCanary | null => {
   return token === null ? null : (token as HostCanary)
 }
 
+/** The whole minted value as an app stores it, for a reader that wants the exact leaf; `null` when it holds no host draw. */
+export const hostCanaryLeafOf = (plaintext: string): HostCanary | null =>
+  hostCanaryOf(plaintext) === null ? null : (plaintext as HostCanary)
+
 const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({ kind: 'unquiesced' })
 
 /**

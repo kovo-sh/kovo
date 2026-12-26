@@ -10,11 +10,13 @@
  *     frozen `S_0`), so no write on the live target or on another fork reaches it. Minted only from the host's own fork
  *     dial (`forkIsolatedPlaneOf`); a dial that attests no separate universe stays `unattested_shared_plane`.
  *
- * Type-only (the kernel-side `HostFactLog.statePlane()` holds the frozen binding value).
+ * The kernel-side `HostFactLog.statePlane()` holds the frozen binding value.
  *
  * Independent of `ExchangeOriginKind` (`evidence-provenance.ts`): origin kind is per-exchange telemetry of which
  * host surface sent a hop; the state-plane binding is per-log custody of where every hop landed.
  */
+
+import type { ForkId, S0EpochId } from '../../../shared/brands.ts'
 
 /** The state plane a host fact log is bound to (discriminated by `kind`; exhaustive switches use `assertNever`). */
 export type HostStatePlaneBinding =
@@ -33,3 +35,12 @@ export interface ForkIsolatedPlane {
   /** The fork's own loopback forwarder: the quiesce lane its hops enter, which no hop off this fork ever does. */
   readonly laneOrigin: string
 }
+
+/** The two ids of the lab fork an attested proof round ran on, as the AuthZ kernel's universe names them. */
+export const attestedForkIds = (fork: {
+  readonly forkId: string
+  readonly s0Epoch: string
+}): { readonly forkId: ForkId; readonly s0Epoch: S0EpochId } => ({
+  forkId: fork.forkId as ForkId,
+  s0Epoch: fork.s0Epoch as S0EpochId,
+})
