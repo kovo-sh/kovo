@@ -12,6 +12,12 @@
 type Env = Readonly<Record<string, string | undefined>>
 
 export const ANY_ROOM_FLAG = '--any-room'
+/**
+ * argv of a `--dag` run the host starts by itself (a post-merge P0 fix, an orphan repair): it takes no appended jobs.
+ * Its supervisor acts once the run exits, and a caller with no room id shares its `default` room, so an unrelated job
+ * appended through `latest` held back a failed P0's retry for as long as that job ran.
+ */
+export const NO_APPEND_ARGV = ['--append-window-sec', '0'] as const
 
 /** The room a `--dag` run / `--append` caller belongs to: KOVO_ROOM_ID, then PINO_ROOM, else `default`. */
 export function dagOwnerRoom(env: Env): string {

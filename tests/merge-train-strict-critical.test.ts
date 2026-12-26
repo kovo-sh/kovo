@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { admissionUrgency } from '../scripts/lib/merge-train-critical-scope.mts'
+import { orphanDispatchArgs } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import { admitTicketLane, laneAdmissionLine } from '../scripts/lib/merge-train-priority.mts'
 import { isKernelFile, p0DispatchArgv } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
@@ -181,6 +182,16 @@ test('the P0 dispatcher rides the high merge lane', () => {
     const i = argv.indexOf('--merge-priority')
     assert.equal(argv[i + 1], 'high')
     assert.ok(!argv.includes('critical'))
+  }
+})
+
+test('a run the host starts by itself takes no appended jobs: its exit is the P0 supervisor cue to retry', () => {
+  const noAppend = (argv: readonly string[]) => argv[argv.indexOf('--append-window-sec') + 1]
+  for (const kernel of [false, true]) {
+    assert.equal(noAppend(p0DispatchArgv('dag.json', { kernel, rawEvidence: false })), '0')
+    const brief = { text: '', allowRawSecurityTerms: false }
+    const o = { manifestFile: 'dag.json', kernel, bounded: false, brief }
+    assert.equal(noAppend(orphanDispatchArgs(o)), '0')
   }
 })
 

@@ -768,7 +768,7 @@ class MinimalCodingWorker {
     return { exitCode: r.exitCode, text: r.text }
   }
 
-  /** Board one kernel receipt: deduplicated by receipt id AND oracle + subject (one evidence set never scores twice). */
+  /** Board one kernel receipt: deduplicated by receipt id AND `confirmationDedupKey` (one evidence set never scores twice). */
   private boardConfirmation(
     c: MinimalConfirmation,
     settles: readonly OracleRef[],

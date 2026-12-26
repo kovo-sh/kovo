@@ -369,10 +369,13 @@ jobs:
           KOVO_REQUIRE_DOCKER_TESTS: '1'
         run: |
           docker pull postgres:16-alpine
+          docker pull postgres:11-alpine
+          docker pull postgres:12-alpine
           docker pull mysql:8.0
           docker pull mariadb:11.4
           node --test tests/container-db-contracts-docker.test.ts
           node --test tests/lab-db-stream-kill-docker.test.ts
+          node --test tests/lab-db-digest-postgres-11-docker.test.ts
       - name: Build production kovo image (Dockerfile with Buildx GHA cache)
         uses: docker/build-push-action@v6
         with:
