@@ -3,7 +3,7 @@
  * (persona vault header injection) -> production hop recorder (`sendBrokerProveHop`) -> real `CodingProveHost` -> untouched
  * kernel (`proveHostTestPorts`). Hermetic, `$0`; every listener and broker is disposed by the test that opened it.
  */
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import type { TestContext } from 'node:test'
 import { brokerBodyFields } from '../../src/server/boundary/transport/broker-wire-body.ts'
 import type { HttpMethod } from '../../src/domain.ts'
@@ -49,11 +49,12 @@ export interface LoopbackPersona {
   readonly seedRows?: readonly PersonaPlantedRow[]
 }
 
-/** One parsed fixture request: the session's persona handle (`null`: anonymous), method, URL and JSON body. */
+/** One parsed fixture request: the session's persona handle (`null`: anonymous), method, URL, headers and JSON body. */
 export interface FixtureRequest {
   readonly actor: string | null
   readonly method: string
   readonly url: URL
+  readonly headers: IncomingHttpHeaders
   readonly json: Record<string, unknown>
 }
 
@@ -78,7 +79,7 @@ export async function startJsonFixture(
     const actor = personas.find(p => p.token === session)?.handle ?? null
     const json = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
     const url = new URL(req.url ?? '/', 'http://localhost')
-    const reply = route({ actor, method: req.method ?? 'GET', url, json })
+    const reply = route({ actor, method: req.method ?? 'GET', url, headers: req.headers, json })
     if (reply === 'drop_connection') return void req.socket.destroy()
     const [status, body, headers = {}] = reply
     res.writeHead(status, { 'content-type': 'application/json', ...headers })
