@@ -355,11 +355,11 @@ export interface KisCaptureMeta {
 // ------------------------------------------------------------------------------------------------
 
 export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
-/** Tenancy window stamps (fact-log seq for the `priorRunGrants` handle veto, stale tag, custody header names); absent stays absent. */
+/** Tenancy window stamps (fact-log seq for the `priorRunGrants` handle veto, stale tag, custody header names, absent-object controls); absent stays absent. */
 // DJ-RCP S3: + the hop's sealed `jarLineage` (absent on legacy snapshots stays absent -> `legacy_absent`, never bridged).
 export type KisWindowStamps = Pick<
   TenancyCanaryExchange,
-  'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders'
+  'factLogSeq' | 'evidenceInvalid' | 'attestedAuthHeaders' | 'absentAnonControls'
 > & { readonly jarLineage?: JarLineage } & Partial<HostUniverseStamp> // P46: absent only at rest; hydrate states `unattested`
 /** The sealed fact of one kernel exchange view (every capture's one projection). */
 export function kisFactOf(ex: OracleExchange): KisFact {

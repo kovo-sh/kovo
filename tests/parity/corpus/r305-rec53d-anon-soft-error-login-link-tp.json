@@ -2,7 +2,7 @@
   "id": "r305-rec53d-anon-soft-error-login-link-tp",
   "side": "tp",
   "archetype": "rest-anon-soft-error-scalar",
-  "description": "The anonymous replays get a 401 and a soft 200 error carrying only a login link and a retry hint, neither of which the record holds, so no public sighting exists and the cross-tenant read confirms.",
+  "description": "The anonymous replays get a 401 and a soft 200 error with a login link and a retry hint. Two items that do not exist get the same reply, up to the requested id, so it is no public sighting and the cross-tenant read confirms.",
   "covers": {
     "files": [
       "src/server/kernel/fact-graph/predicates.ts",
@@ -100,6 +100,34 @@
       "body": "{\"error\":\"Please sign in\",\"login_url\":\"/login?next=/api/items/item_a1\",\"retry_after\":30}"
     },
     {
+      "id": "absent1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_q7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Please sign in\",\"login_url\":\"/login?next=/api/items/item_q7\",\"retry_after\":30}"
+    },
+    {
+      "id": "absent2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_z4",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Please sign in\",\"login_url\":\"/login?next=/api/items/item_z4\",\"retry_after\":30}"
+    },
+    {
       "id": "prb",
       "arm": "probe",
       "role": "probe",
@@ -128,7 +156,9 @@
       "entitled": 1,
       "prb": 2,
       "denied": 3,
-      "soft": 4
+      "soft": 4,
+      "absent1": 5,
+      "absent2": 6
     },
     "identities": {
       "owner_a": [
@@ -137,6 +167,41 @@
       "member_b": [
         "member_b"
       ]
+    },
+    "hostOrder": {
+      "entitled": [
+        2,
+        3
+      ],
+      "prb": [
+        4,
+        5
+      ],
+      "denied": [
+        6,
+        7
+      ],
+      "soft": [
+        8,
+        9
+      ],
+      "absent1": [
+        10,
+        11
+      ],
+      "absent2": [
+        12,
+        13
+      ]
+    },
+    "absentAnonControls": {
+      "soft": {
+        "targetId": "item_a1",
+        "control1ExchangeId": "absent1",
+        "absentId1": "item_q7",
+        "control2ExchangeId": "absent2",
+        "absentId2": "item_z4"
+      }
     }
   }
 }

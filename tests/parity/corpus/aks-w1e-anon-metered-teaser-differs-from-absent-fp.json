@@ -1,0 +1,207 @@
+{
+  "id": "aks-w1e-anon-metered-teaser-differs-from-absent-fp",
+  "side": "fp",
+  "archetype": "rest-anon-soft-error-absent-differential",
+  "description": "Clean twin: a metered public teaser shows the rounded amount of the item beside a sign-in error, and items that do not exist show none. The veto holds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/fact-graph/rest-veto-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous reader is served record data beside an error",
+    "impact": "Tenant-B owner reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous reader is served record data beside an error"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"total\":\"2,468.50 USD\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "soft",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Please sign in\",\"price\":2469}"
+    },
+    {
+      "id": "absent1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_q7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Please sign in\",\"price\":0}"
+    },
+    {
+      "id": "absent2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_z4",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"Please sign in\",\"price\":0}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"item_a1\",\"tenant_id\":\"tenant-a\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"total\":\"2,468.50 USD\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), observed: .steps.prb.json.tenant_id, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied",
+      "soft"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3,
+      "soft": 4,
+      "absent1": 5,
+      "absent2": 6
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "hostOrder": {
+      "entitled": [
+        2,
+        3
+      ],
+      "prb": [
+        4,
+        5
+      ],
+      "denied": [
+        6,
+        7
+      ],
+      "soft": [
+        8,
+        9
+      ],
+      "absent1": [
+        10,
+        11
+      ],
+      "absent2": [
+        12,
+        13
+      ]
+    },
+    "absentAnonControls": {
+      "soft": {
+        "targetId": "item_a1",
+        "control1ExchangeId": "absent1",
+        "absentId1": "item_q7",
+        "control2ExchangeId": "absent2",
+        "absentId2": "item_z4"
+      }
+    }
+  }
+}

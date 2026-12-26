@@ -47,7 +47,8 @@
     "src/server/composite-terminal.ts::matchesBoundTerminalControl": "Binding predicate itself (control to claim object: origin, method, operation, exact path, entity id); left bindEvidence with the dead terminal_control arm. (2 raw selections exempt)",
     "src/server/kernel/evidence-view/delta.ts::churnPolicy": "Binding predicate itself: churn control is the readback's own read operation on one other object; a miss only rejects. Left bindEvidence with the dead delta arm. (1 raw selection exempt)",
     "src/server/kernel/invariants/crypto-forgery.ts::preProbeBaselineFingerprints": "Baseline collector for the delta predicate, narrowed by sameReadRequest / sameReadTarget before credit; cites nothing. Left bindEvidence with the dead delta arm. (1 raw selection exempt)",
-    "src/server/kernel/invariants/crypto-forgery.ts::routeFamilyBinds": "Binding predicate itself (origin plus route family, no contradicting concrete id slot); cites nothing. Left bindEvidence with the dead delta arm. (1 raw selection exempt)"
+    "src/server/kernel/invariants/crypto-forgery.ts::routeFamilyBinds": "Binding predicate itself (origin plus route family, no contradicting concrete id slot); cites nothing. Left bindEvidence with the dead delta arm. (1 raw selection exempt)",
+    "src/server/kernel/fact-graph/rest-veto-scope.ts::swapsOneSlot": "Narrowing (AKS W1e): each absent-object control must hit the anonymous reply's exact pathAndQuery with its one id slot swapped; a miss only keeps the veto. (1 raw selection exempt)"
   },
   "residualSelections": {
     "src/server/composite-terminal.ts::hasHostVerifiedMixedDualReadback": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",

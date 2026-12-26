@@ -9,6 +9,7 @@
  */
 import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { RunGrantCustodyInput } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
+import type { AbsentAnonControls } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 import type { PlantedRowRef } from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
 import {
@@ -94,6 +95,8 @@ export interface TenancyPin {
    * body or header; a pin without an entry for the probe persona replays `{ kind: 'unattested' }` (fail closed).
    */
   identities?: Readonly<Record<string, readonly string[]>>
+  /** AKS W1e: the host's two absent-object controls (`absentAnonControls`) per anonymous soft-error exchange id. */
+  absentAnonControls?: Readonly<Record<string, AbsentAnonControls>>
 }
 
 /** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
@@ -181,6 +184,7 @@ type FieldKind =
   | 'canaryFormat'
   | 'bindingLedger'
   | 'identityRecord'
+  | 'absentControlsRecord'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
 const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
@@ -220,6 +224,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   mutationDraw: 'canaryFormat',
   bindingLedger: 'bindingLedger',
   identities: 'identityRecord',
+  absentAnonControls: 'absentControlsRecord',
 }
 
 const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
@@ -459,6 +464,20 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
           Array.isArray(x) &&
           x.length > 0 &&
           x.every(i => typeof i === 'string' && i.trim() !== ''),
+      )
+    case 'absentControlsRecord':
+      return isRecordOf(
+        v,
+        x =>
+          isPlainObject(x) &&
+          hasExactKeys(x, [
+            'targetId',
+            'control1ExchangeId',
+            'absentId1',
+            'control2ExchangeId',
+            'absentId2',
+          ]) &&
+          Object.values(x).every(s => typeof s === 'string' && s !== ''),
       )
     default: {
       const never: never = kind

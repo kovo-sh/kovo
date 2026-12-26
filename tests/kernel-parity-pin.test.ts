@@ -384,7 +384,8 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     const ta = cfg.credentialFree?.includes(ex.id) && credName
       ? { ...ta0, requestHeaders: Object.fromEntries(Object.entries(ta0.requestHeaders ?? {}).filter(([k]) => k !== credName)) }
       : ta0
-    const bin = cfg.responseBinary?.[ex.id], tb = bin === undefined ? ta : { ...ta, responseBinary: bin }
+    const bin = cfg.responseBinary?.[ex.id], tb0 = bin === undefined ? ta : { ...ta, responseBinary: bin }
+    const absent = cfg.absentAnonControls?.[ex.id], tb = absent === undefined ? tb0 : { ...tb0, absentAnonControls: absent }
     return fl === undefined ? tb : { ...tb, factLogSeq: fl }
   })
   const byId = new Map(exchanges.map(ex => [ex.exchangeId, ex]))

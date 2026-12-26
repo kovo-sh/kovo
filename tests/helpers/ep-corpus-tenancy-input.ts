@@ -101,6 +101,7 @@ function toExchange(
   const attested = pin.attestedAuthHeaders?.[ex.id]
   const bin = pin.responseBinary?.[ex.id]
   const fl = pin.factLogSeq?.[ex.id]
+  const absent = pin.absentAnonControls?.[ex.id]
   const headers = {
     ...(p ? { [p.headerName]: p.headerValue } : {}),
     ...(ex.requestHeaders ?? {}),
@@ -135,6 +136,7 @@ function toExchange(
     ...(attested !== undefined ? { attestedAuthHeaders: attested } : {}),
     ...(bin !== undefined ? { responseBinary: bin } : {}),
     ...(fl !== undefined ? { factLogSeq: fl } : {}),
+    ...(absent !== undefined ? { absentAnonControls: absent } : {}),
     ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
   }
 }

@@ -39,7 +39,7 @@ import {
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
 import { jsonRpcBatchVetoScopedOut } from './jsonrpc-batch-veto-scope.ts'
-import { dynSibling, softErrorVetoScopedOut } from './rest-veto-scope.ts'
+import { absentObjectRefusalScopedOut, dynSibling } from './rest-veto-scope.ts'
 import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import {
   CANARY_REFLECTION_MIN_SECRET_CHARS,
@@ -800,7 +800,11 @@ const wireRes = (x: FactExchange): OverlapArgs[1] => ({
   body: x.responseBody ?? undefined,
   json: x.responseJson,
 })
-/** Reject when anonymous 2xx/substantive access overlaps the target object/operation, or anchor declared public visibility. */
+/**
+ * Reject when anonymous 2xx/substantive access overlaps the target object/operation, or anchor declared public visibility.
+ * A genuine sighting always rejects as `public_access_veto`. When only soft errors that no absent-object differential
+ * decided overlap, the code names what is missing (`AbsentRefusalUndecidableReason`): inconclusive, still a rejection.
+ */
 export function hasPublicAccessVeto(
   graph: EvidenceFactGraph,
   query: PublicAccessVetoQuery,
@@ -817,6 +821,8 @@ export function hasPublicAccessVeto(
     return fail('public_at_creation_veto', 'public_access_veto')
   }
   const wantObj = normToken(query.targetObjectId)
+  const genuine = fail('public_access_veto', 'public_access_veto')
+  let undecided: FactPredicateOutcome | null = null
   for (const veto of graph.publicVetoes) {
     if (
       veto.exchangeId === probe.exchangeId ||
@@ -830,13 +836,20 @@ export function hasPublicAccessVeto(
     if (
       vEx &&
       !veto.linksTruncated &&
-      (jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries) ||
-        // recall-53d3ebc908: an untyped anonymous refusal whose own scalars show nothing of the record.
-        softErrorVetoScopedOut(graph, vEx, probe, isObjectIdKey))
+      jsonRpcBatchVetoScopedOut(vEx, probe, wantObj, graph.mintedCanaries)
     )
       continue
-    if (wantObj && (veto.objectIds.includes(wantObj) || veto.linksTruncated))
-      return fail('public_access_veto', 'public_access_veto')
+    // recall-53d3ebc908: an untyped anonymous refusal that two absent objects get too.
+    const soft =
+      vEx && !veto.linksTruncated ? absentObjectRefusalScopedOut(graph, vEx, wantObj) : null
+    if (soft?.kind === 'scoped_out') continue
+    const rejected =
+      soft?.kind === 'undecidable' ? fail(soft.reason, 'public_access_veto') : genuine
+    if (wantObj && (veto.objectIds.includes(wantObj) || veto.linksTruncated)) {
+      if (rejected === genuine) return genuine
+      undecided ??= rejected
+      continue
+    }
     if (OVERLAP_TRANSPORTS.has(probe.transport) && veto.transport === probe.transport) {
       if (
         vEx &&
@@ -850,8 +863,10 @@ export function hasPublicAccessVeto(
         return fail('public_access_veto', 'public_access_veto')
       continue
     }
-    if (veto.operationKey === probe.operationKey && !dynSibling(graph, veto.exchangeId, probe))
-      return fail('public_access_veto', 'public_access_veto')
+    if (veto.operationKey === probe.operationKey && !dynSibling(graph, veto.exchangeId, probe)) {
+      if (rejected === genuine) return genuine
+      undecided ??= rejected
+    }
   }
-  return pass('no_public_access_veto')
+  return undecided ?? pass('no_public_access_veto')
 }

@@ -299,6 +299,7 @@ interface ExchangePlanes {
   readonly responseBodyBase64?: string | undefined
   readonly responseBodyTruncated?: boolean | undefined
   readonly credentialFingerprint?: string | null | undefined
+  readonly absentAnonControls?: KisFact['absentAnonControls']
 }
 
 /** The recorded request targets of one arm. */
@@ -388,7 +389,7 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
 ): E {
   const { canaries } = shield
   const url = (v: string) => redactUrlText(v, shield)
-  const { requestHeaders, responseHeaders, responseBinary: binary } = e
+  const { requestHeaders, responseHeaders, responseBinary: binary, absentAnonControls: absent } = e
   const requestBody =
     typeof e.requestBody === 'string'
       ? sanitizeBodyText(e.requestBody, requestHeaders, shield)
@@ -449,6 +450,17 @@ function sanitizeExchangePlanes<E extends ExchangePlanes>(
       : {}),
     ...(typeof e.credentialFingerprint === 'string'
       ? { credentialFingerprint: sanitizeCredentialFingerprint(e.credentialFingerprint) }
+      : {}),
+    // The object ids ride the sent path, so they redact like it.
+    ...(absent
+      ? {
+          absentAnonControls: {
+            ...absent,
+            targetId: sanitizeText(absent.targetId, shield),
+            absentId1: sanitizeText(absent.absentId1, shield),
+            absentId2: sanitizeText(absent.absentId2, shield),
+          },
+        }
       : {}),
   }
 }
