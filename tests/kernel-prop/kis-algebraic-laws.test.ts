@@ -8,6 +8,7 @@
  *   KOVO_ALGEBRAIC_SOAK=1 KOVO_PROP_SEED=20261225 node --test tests/kernel-prop/kis-algebraic-laws.test.ts
  */
 import assert from 'node:assert/strict'
+import { relative } from 'node:path'
 import { describe, it } from 'node:test'
 import { parseArgs } from 'node:util'
 import {
@@ -23,6 +24,7 @@ import {
 } from '../../scripts/lib/algebraic-laws/runner.mts'
 import { parsePrngSeed } from '../../scripts/lib/seeded-rng.mts'
 
+const SUITE = relative(process.cwd(), import.meta.filename)
 const { values } = parseArgs({
   options: { seed: { type: 'string' }, law: { type: 'string' }, case: { type: 'string' } },
 })
@@ -50,7 +52,7 @@ describe('KIS algebraic laws', () => {
 
   for (const law of selected) {
     it(`${law.id}: ${law.statement}`, () => {
-      const r = runLaw(law, SEED, INDEXES)
+      const r = runLaw(SUITE, law, SEED, INDEXES)
       assert.ok(
         r.counterexample === null,
         r.counterexample === null ? '' : renderCounterexample(law, r.counterexample),
@@ -61,7 +63,8 @@ describe('KIS algebraic laws', () => {
           assert.ok((r.strata.get(s) ?? 0) > 0, `${law.id} never exercised '${s}'`)
     })
     it(`${law.id}: a broken seam is refuted and shrinks deterministically`, () => {
-      const run = () => runLaw(law, SEED, range(CASES_PER_LAW), law.brokenSeam).counterexample
+      const run = () =>
+        runLaw(SUITE, law, SEED, range(CASES_PER_LAW), law.brokenSeam).counterexample
       const found = run()
       assert.ok(found, 'the law cannot tell a broken seam from a sound one')
       assert.notEqual(found.code, 'threw', found.detail)
@@ -81,14 +84,14 @@ describe('law runner', () => {
 
   it('shrinks to the 1-minimal parts and prints a one-case repro', () => {
     const law = toy(k => (k.includes(2) && k.includes(5) ? violated('pair', 'c+f') : holds('ok')))
-    const r = runLaw(law, seed, [7])
+    const r = runLaw(SUITE, law, seed, [7])
     assert.deepEqual(r.counterexample?.parts, ['c', 'f'])
     assert.match(r.counterexample.repro, /--seed 0x0000002a --law toy --case 7$/)
   })
 
   it('keeps the violated equation while shrinking', () => {
     const law = toy(k => (k.length < 4 ? violated('short', '') : violated('long', '')))
-    const r = runLaw(law, seed, [0])
+    const r = runLaw(SUITE, law, seed, [0])
     assert.deepEqual([r.counterexample?.code, r.counterexample?.parts.length], ['long', 4])
   })
 
@@ -96,7 +99,7 @@ describe('law runner', () => {
     const law = toy(() => {
       throw new TypeError('boom')
     })
-    const r = runLaw(law, seed, [0])
+    const r = runLaw(SUITE, law, seed, [0])
     assert.deepEqual([r.counterexample?.code, r.counterexample?.parts], ['threw', []])
   })
 })

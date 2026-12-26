@@ -17,7 +17,6 @@ import {
 
 const LAWS_DIR = fileURLToPath(new URL('./', import.meta.url))
 const SUFFIX = '.law.mts'
-const SUITE = 'tests/kernel-prop/kis-algebraic-laws.test.ts'
 
 export async function discoverLaws(): Promise<AlgebraicLaw[]> {
   const out: AlgebraicLaw[] = []
@@ -58,12 +57,13 @@ function judged(c: LawCase, kept: readonly number[]): LawOutcome {
   }
 }
 
-const reproOf = (law: string, seed: PrngSeed32, index: number): ShrinkRepro => {
+/** `suite`: the script that parses these flags. */
+const reproOf = (suite: string, law: string, seed: PrngSeed32, index: number): ShrinkRepro => {
   const s = formatPrngSeed(seed)
   return {
     kind: 'seeded',
     seed: s,
-    command: `node ${SUITE} --seed ${s} --law ${law} --case ${index}`,
+    command: `node ${suite} --seed ${s} --law ${law} --case ${index}`,
   }
 }
 
@@ -85,8 +85,9 @@ function shrink(c: LawCase, code: string, repro: ShrinkRepro, index: number): Co
   }
 }
 
-/** Judge `law`'s cases at `indexes`, drawn by `draw` (the law itself, or its broken seam), up to the first violation. */
+/** Judge `law`'s cases at `indexes` for `suite` (named by the repro), drawn by `draw` (the law itself, or its broken seam), up to the first violation. */
 export function runLaw(
+  suite: string,
   law: AlgebraicLaw,
   seed: PrngSeed32,
   indexes: Iterable<number>,
@@ -99,7 +100,7 @@ export function runLaw(
     const outcome = judged(c, [...c.parts.keys()])
     cases += 1
     if (outcome.kind === 'violated') {
-      const counterexample = shrink(c, outcome.code, reproOf(law.id, seed, index), index)
+      const counterexample = shrink(c, outcome.code, reproOf(suite, law.id, seed, index), index)
       return { law: law.id, cases, strata, counterexample }
     }
     for (const s of new Set(outcome.strata)) strata.set(s, (strata.get(s) ?? 0) + 1)
