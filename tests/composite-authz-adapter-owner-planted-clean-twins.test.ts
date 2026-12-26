@@ -228,11 +228,9 @@ describe('composite receipt: a DELETE of an object its owner may have used up by
     assert.equal(replayCase(reread()).confirmed, true)
     const seen = (at: string): string =>
       JSON.stringify({ ...JSON.parse(String(first.body)), updated_at: at })
-    const noisy = patched(
-      reread({ body: seen('2026-01-01T00:05:00Z') }),
-      first.id,
-      { body: seen('2026-01-01T00:00:00Z') },
-    )
+    const noisy = patched(reread({ body: seen('2026-01-01T00:05:00Z') }), first.id, {
+      body: seen('2026-01-01T00:00:00Z'),
+    })
     assert.equal(replayCase(noisy).confirmed, true)
   })
 
@@ -244,7 +242,6 @@ describe('composite receipt: a DELETE of an object its owner may have used up by
       ['it is another request', { pathAndQuery: '/api/credentials' }],
       ['it is the other member', { persona: 'user_b' }],
     ]
-    for (const [name, over] of rows)
-      assert.equal(replayCase(reread(over)).confirmed, false, name)
+    for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
   })
 })

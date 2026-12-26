@@ -148,7 +148,13 @@ const useUpByReading =
     const moved = (path: unknown): string => String(path).replace(collection, '/api/credentials')
     const ownerRead = (id: string, status: number, answer: Rec): Rec => ({
       ...setup,
-      ...{ id, arm: 'control', role: 'control', method: 'GET', pathAndQuery: moved(term.pathAndQuery) },
+      ...{
+        id,
+        arm: 'control',
+        role: 'control',
+        method: 'GET',
+        pathAndQuery: moved(term.pathAndQuery),
+      },
       ...{ requestJson: undefined, status, body: JSON.stringify(answer) },
     })
     const reads = answers[v].map((a, i) => ownerRead(`${String(term.id)}_pre${i}`, 200, a))
