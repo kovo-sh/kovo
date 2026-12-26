@@ -17,8 +17,8 @@ const KERNEL = {
   db_row_diff_order_violation: 'integrity',
   db_row_diff_probe_is_read: 'integrity',
   db_row_diff_target_unobserved: 'integrity',
-  // Several rows answer to the probe's key: a create binding's standing same-key row of another table, or a fresh one
-  // that is no witnessed companion of the create (`db-row-create-binding.ts`). A fresh create re-witnesses it.
+  // Several rows answer to the probe's key: a create binding's same-key row of another table, fresh or standing
+  // (`db-row-create-binding.ts`). A fresh create whose key no other table shares re-witnesses it.
   db_row_diff_target_ambiguous: 'flash_suppliable',
   db_row_diff_origin_not_quiesced: 'flash_suppliable',
   db_row_diff_window_intruded: 'flash_suppliable',

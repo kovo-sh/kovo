@@ -82,6 +82,7 @@ const EXPECTED: Readonly<Record<string, readonly [string, string]>> = {
   ],
   'dbRowSideTableSameKey(unowned_side_row)': ['db_row_diff_target_ambiguous', MISSING],
   'dbRowSideTableSameKey(owner_side_row)': ['db_row_diff_target_ambiguous', MISSING],
+  'dbRowSideTableSameKey(owner_audience_row)': ['db_row_diff_target_ambiguous', MISSING],
   'attachDbCreateSpanToWireRejectedPin(owner_share_after_span)': [
     'attested',
     'intervening_share_or_grant',

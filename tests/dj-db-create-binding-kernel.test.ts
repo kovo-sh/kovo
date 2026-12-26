@@ -618,23 +618,23 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
     })
   const AUDIT = row('audit_log', '4821', owned(OWNER), { detail: 'note created' })
 
-  it('TP: a fresh audit row the create sender owns hides nothing from a served canary', () => {
-    const r = withCompanion(TP1, AUDIT)
-    assert.ok(typeof attest(r) !== 'string', String(attest(r)))
-    assert.equal(verdict(r), 'confirmed')
+  /** A 1:1 access row the same create wrote: it opens note 4821 to every signed-in member and names no principal. */
+  const ACCESS = row('items', '4821', owned(OWNER), { audience: 'all_members' })
+  const AUDIT_OWN_KEY = row('audit_log', '9001', owned(OWNER), { detail: 'note created' })
+
+  it('a fresh same-key access row of the create sender opens the note to an audience: no confirm', () => {
+    const r = withCompanion(TP1, ACCESS)
+    assert.equal(attest(r), 'db_row_diff_target_ambiguous')
+    assert.equal(verdict(r), MISSING)
   })
 
-  it('a fresh same-key row of no owner, the actor or a stranger is no companion', () => {
-    for (const owner of [{ kind: 'no_owner_fk' } as const, owned(MEMBER_B), owned(STRANGER)]) {
+  it('a fresh same-key row is a veto whoever owns it', () => {
+    const owners = [OWNER, MEMBER_B, STRANGER].map(owned)
+    for (const owner of [{ kind: 'no_owner_fk' } as const, ...owners]) {
       const r = withCompanion(TP1, row('audit_log', '4821', owner, { detail: 'x' }))
       assert.equal(attest(r), 'db_row_diff_target_ambiguous', JSON.stringify(owner))
       assert.equal(verdict(r), MISSING)
     }
-  })
-
-  it('a companion naming the actor is linked to it', () => {
-    const r = withCompanion(TP1, row('audit_log', '4821', owned(OWNER), { by: 'member_b' }))
-    assert.equal(attest(r), 'db_row_diff_target_ambiguous')
   })
 
   it('a standing same-key row, even one the sender owns, is a collision (bracket row or frontier)', () => {
@@ -645,32 +645,25 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
     assert.equal(verdict(linked), MISSING)
   })
 
-  it('a read whose response serves no canary witnesses no bound row beside a companion', () => {
-    const r = withEx(withCompanion(TP1, AUDIT), 'prb', { response: html('<h1>audit 4821</h1>') })
-    assert.equal(attest(r), 'db_row_diff_target_ambiguous')
+  it('TP: an audit row the same create wrote under its own key hides nothing', () => {
+    const r = withCompanion(TP1, AUDIT_OWN_KEY)
+    assert.ok(typeof attest(r) !== 'string', String(attest(r)))
+    assert.equal(verdict(r), 'confirmed')
   })
 
-  it('a write beside a companion needs its draw in the bound row of `sPostProbe`', () => {
-    const o = { boundary: 'peer', mut: MUT } as const
-    const landed = attest(withCompanion(TP3, AUDIT), o)
-    assert.ok(typeof landed !== 'string', String(landed))
-    assert.equal(landed.mutatedInBoundRow, true)
-    const missed = withCompanion(edit(TP3, { postProbe: TP3.preProbe }), AUDIT)
-    assert.equal(attest(missed, o), 'db_row_diff_target_ambiguous')
-    const unread = withCompanion(edit(TP3, { postProbe: null }), AUDIT)
-    assert.equal(attest(unread, o), 'db_row_diff_target_ambiguous')
-  })
-
-  it('a delete beside a companion needs the bound row gone in `sPostProbe`', () => {
-    const gone = [OLD, row('notes', '4821', 'absent')]
-    const o = { boundary: 'peer' } as const
-    const landed = attest(withCompanion(edit(TP3, { postProbe: gone }), AUDIT), o)
-    assert.ok(typeof landed !== 'string', String(landed))
-    // The delete took the audit row instead: the bound note still stands.
-    const other = edit(withCompanion(TP3, AUDIT), {
-      postProbe: [...TP3.preProbe, row('audit_log', '4821', 'absent')],
-    })
-    assert.equal(attest(other, o), 'db_row_diff_target_ambiguous')
+  it('a landed write or delete is vetoed beside a same-key row, attested beside an own-key row', () => {
+    const gone = edit(TP3, { postProbe: [OLD, row('notes', '4821', 'absent')] })
+    for (const [r, mut] of [
+      [TP3, MUT],
+      [gone, null],
+    ] as const) {
+      const o = { boundary: 'peer', mut } as const
+      for (const c of [AUDIT, ACCESS])
+        assert.equal(attest(withCompanion(r, c), o), 'db_row_diff_target_ambiguous')
+      const landed = attest(withCompanion(r, AUDIT_OWN_KEY), o)
+      assert.ok(typeof landed !== 'string', String(landed))
+      assert.equal(landed.mutatedInBoundRow, mut !== null)
+    }
   })
 })
 

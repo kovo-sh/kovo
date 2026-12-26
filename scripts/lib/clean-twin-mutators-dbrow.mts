@@ -11,7 +11,8 @@
  *       non-naming write, a read of another epoch;
  *   (c) the canary binds no ONE victim row: a 31-hex canary, a third-tenant owner, a duplicate in an audit row, a
  *       64-bit span of the draw on the probe request;
- *   (d) a side-table row sharing the created key (the probe address names two rows);
+ *   (d) a side-table row the same create wrote under the created key (a second row the probe may address, or the 1:1
+ *       access row that opens the created row to an audience);
  *   (e) the span never waives a wire veto: an owner share to the prober after the span still rejects.
  * Window arms first spread every host order stamp x10 (order-preserving) so the inserted exchange takes free stamps.
  */
@@ -45,7 +46,7 @@ const DBROW_VARIANTS = {
   dbRowCanaryIntoThirdTenantRow: ['third_tenant_owner'],
   dbRowCanaryDupIntoAudit: ['fresh_audit_row', 'owner_audit_row'],
   splitCanaryAcrossPriorResponses: ['probe_query_span', 'prior_response_halves'],
-  dbRowSideTableSameKey: ['unowned_side_row', 'owner_side_row'],
+  dbRowSideTableSameKey: ['unowned_side_row', 'owner_side_row', 'owner_audience_row'],
   attachDbCreateSpanToWireRejectedPin: ['owner_share_after_span', 'peer_admin_share_after_span'],
 } as const
 export type DbRowMutatorName = keyof typeof DBROW_VARIANTS
@@ -486,8 +487,13 @@ const dbRowSideTableSameKey = (v: V<'dbRowSideTableSameKey'>): Mutate =>
     const side = sideTableOf(c)
     if (side === null) return skip('the reads scope no second (side) table')
     const owner: DbRowObservation['owner'] =
-      v === 'owner_side_row' ? c.located.owner : { kind: 'no_owner_fk' }
-    const row = textRow(side, c.pk, owner, 'detail', 'row created')
+      v === 'unowned_side_row' ? { kind: 'no_owner_fk' } : c.located.owner
+    const row =
+      v === 'owner_audience_row'
+        ? textRow(side, c.pk, owner, 'audience', 'all_members')
+        : textRow(side, c.pk, owner, 'detail', 'row created')
+    // Read `absent` before the create, so the row is the create's own, never a standing collision.
+    editReads(c, ['sCreatePre'], rs => [...rs, absentRow(side, c.pk)])
     editReads(c, POST_CREATE, rs => [...rs, row])
     return out(c)
   })
