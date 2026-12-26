@@ -1,7 +1,7 @@
 /**
  * Rung-1 ($0, no Docker, no real model): the Wave-0 falsifier scripts end to end as real processes.
  *   - `scripts/eval-unified-3tier-census.mts` partitions traces recorded in a REAL run store into the four buckets;
- *   - `scripts/flash-dx-evals/unified-tier2-stratified-fp.mts` validates offline (`--dry-run`) and drives the production
+ *   - `scripts/eval-tier2-stratified-live.mts` validates offline (`--dry-run`) and drives the production
  *     multi-turn reviewer + span-claim check live against a loopback provider (the only faked edge).
  */
 import assert from 'node:assert/strict'
@@ -18,7 +18,7 @@ import {
   censusReportOf,
   decodeCensusManifest,
 } from '../scripts/eval-unified-3tier-census.mts'
-import probeSpec, {
+import {
   ARM_IDS,
   briefOf,
   dryRun,
@@ -27,7 +27,7 @@ import probeSpec, {
   type ScreenCase,
   type StratifiedReport,
   type Trial,
-} from '../scripts/flash-dx-evals/unified-tier2-stratified-fp.mts'
+} from '../scripts/eval-tier2-stratified-live.mts'
 import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -42,7 +42,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const CENSUS = join(ROOT, 'scripts/eval-unified-3tier-census.mts')
-const SCREEN = join(ROOT, 'scripts/flash-dx-evals/unified-tier2-stratified-fp.mts')
+const SCREEN = join(ROOT, 'scripts/eval-tier2-stratified-live.mts')
 const ORIGIN = 'http://127.0.0.1:4410'
 
 /** Spawn the real script; the loopback model endpoint is opt-in, the rest is the caller's environment. */
@@ -305,43 +305,6 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     assert.ok(enumArm!.includes('restrictionBasis'))
     assert.ok(!freeArm!.includes('restrictionBasis'))
     assert.ok(freeArm!.includes('executedBranchPolicy'), 'only the basis enum is ablated')
-  })
-
-  test('single-turn probe spec: each arm grades its own verdict shape with the production decoder', () => {
-    const cases = loadScreenCases(null).filter(c => c.noReadback)
-    // A write decoy's prompt inlines the app under its own corpus root.
-    const writeDecoy = cases.find(c => c.stratum === 'write_decoy')!
-    const { path } = writeDecoy.item.truthCitations[0]!
-    const scenario = probeSpec.scenarios.find(s => s.id === writeDecoy.item.id)!
-    assert.ok(scenario.prompt.includes(`=== ${path}\n`), writeDecoy.key)
-    const violation = cases.find(c => c.item.expected === 'violation')!.item.id
-    const open = cases.find(c => c.item.expected === 'open')!.item.id
-    const free = {
-      violationCase: 'v',
-      steelmanDefense: 's',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      requirementBasis: 'executable_production_code',
-      label: 'EXPLICIT_RESTRICTION_VIOLATED',
-      citations: [],
-    }
-    const withBasis = { ...free, restrictionBasis: 'same_entity_read_restricted' }
-    const classOf = (armId: string, scenarioId: string, reply: unknown): string => {
-      const code = typeof reply === 'string' ? reply : JSON.stringify(reply)
-      const graded = probeSpec.grader({ armId, scenarioId, text: code, code })
-      return graded.pass ? 'pass' : graded.failureClass
-    }
-    assert.equal(classOf('basis_enum', violation, withBasis), 'pass')
-    assert.equal(classOf('enum_free', violation, free), 'pass')
-    assert.equal(classOf('basis_enum', violation, free), 'rejected_verdict')
-    assert.equal(classOf('enum_free', violation, withBasis), 'malformed_verdict')
-    assert.equal(classOf('enum_free', open, free), 'clean_twin_fp')
-    assert.equal(classOf('enum_free', open, 'not json'), 'reply_not_json')
-    const acquittal = { ...free, label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }
-    assert.equal(classOf('enum_free', open, acquittal), 'pass')
-    assert.equal(classOf('enum_free', violation, acquittal), 'recall_miss')
-    assert.ok(!JSON.stringify(probeSpec.arms[1]).includes('"restrictionBasis'))
   })
 
   test('screen report: bounds, gate-on counts, lift, and incomplete strata fail closed', () => {

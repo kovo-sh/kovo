@@ -25,7 +25,7 @@
  * An authenticated-open READ is refused without a host witness that its data is another principal's
  * (`counterparty-witness.ts`). NOT covered here: one whose same record another tenant was served too. The host hands it
  * to the reviewer, and whether the source intends it is the reviewer's judgment: that false-positive rate is measured on
- * the live reviewer (`scripts/flash-dx-evals/unified-tier2-stratified-fp.mts`), never claimed by this fuzzer.
+ * the live reviewer (`scripts/eval-tier2-stratified-live.mts`), never claimed by this fuzzer.
  *
  * Strict 0.0% FP on what the host decides: no clean-twin world above may settle `judged`. Positive controls (same-object denial of a wire-ranked
  * same-tenant peer, probed-object sibling refusal, host-minted counterparty canary, each with a consistent verdict) MUST settle `judged`,
