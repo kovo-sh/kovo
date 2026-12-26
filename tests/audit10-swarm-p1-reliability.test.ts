@@ -502,7 +502,7 @@ describe('A10-13: wait_for_workers wakes only on what the Root has not read', ()
   it('sleeps through a lead a Root turn already had in context, and wakes on the next one', async () => {
     const f = poolOf({ complete: parked })
     f.launch('w1')
-    f.board.postLead('w1', 'w1', 'lead one')
+    f.board.postLead('w1', 'w1', 'lead one', { kind: 'model_authored' })
     f.board.reads.acknowledge(COORDINATOR_BOARD_ID, f.board.head)
     const stale = await f.pool.wait(f.run.signal, 0.02)
     assert.deepEqual(stale.wokeOn, ['heartbeat'])
@@ -513,7 +513,7 @@ describe('A10-13: wait_for_workers wakes only on what the Root has not read', ()
     )
     assert.equal(stale.openLeadCount, 1)
 
-    f.board.postLead('w1', 'w1', 'lead two')
+    f.board.postLead('w1', 'w1', 'lead two', { kind: 'model_authored' })
     const fresh = await f.pool.wait(f.run.signal, 5)
     assert.deepEqual(fresh.wokeOn, ['board_post'])
     assert.deepEqual(

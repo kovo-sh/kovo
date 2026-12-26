@@ -163,8 +163,11 @@ export interface HostOobBrokerView {
       readonly redirectSentinelTokenSha256?: string
       readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
       readonly peerAttestation?: HostOobPeerAttestation
-      /** Broker capture bounds of an HTTP callback (`CanaryHit.capture`; absent: nothing was captured or cut). */
-      readonly capture?: CanaryCallbackCapture
+      /**
+       * Broker capture bounds of an HTTP callback (`CanaryHit.capture`; absent: nothing was captured or cut), or
+       * `legacy_lossy`: a stored hit read back without them (`LegacyCanaryHit`), whose echo scan is unknown.
+       */
+      readonly capture?: CanaryCallbackCapture | 'legacy_lossy'
     }[]
   }
   /** Mint-time carrier role of a token `runId` minted (`CanaryBroker.carrierRoleOf`), else null. */
@@ -311,12 +314,15 @@ const carries = (f: Readonly<HostExchangeFact>, token: string): boolean | null =
 
 /**
  * A broker hit's digest-only echo + egress preamble verdict, carried as recorded (absent stays absent), and whether a
- * capture bound cut its echo scan (`echoScan`).
+ * capture bound cut its echo scan (`echoScan`; a `legacy_lossy` stored hit lost its bounds, so it is never `whole`).
  */
 export const oobEchoFields = (h: ReturnType<HostOobBrokerView['checkCanary']>['hits'][number]) => ({
   ...(h.watchedSecretEchoes ? { watchedSecretEchoes: h.watchedSecretEchoes } : {}),
   ...(h.peerAttestation ? { peerAttestation: h.peerAttestation } : {}),
-  echoScan: callbackEchoScanCut(h.capture) ? ('cut' as const) : ('whole' as const),
+  echoScan:
+    h.capture === 'legacy_lossy' || callbackEchoScanCut(h.capture)
+      ? ('cut' as const)
+      : ('whole' as const),
 })
 
 type BrokerHits = ReturnType<HostOobBrokerView['checkCanary']>['hits']

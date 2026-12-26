@@ -8,6 +8,7 @@
  * kernel views; only the Chromium process edge is a double (its `goto` issues one document request into the installed
  * context route).
  */
+import { createSubresourcePinStore } from '../src/server/boundary/browser/passive-subresource-gate.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer, type OutgoingHttpHeaders } from 'node:http'
@@ -198,6 +199,7 @@ function roundLab() {
     options: {},
     helpers: { hasDestructiveInput: () => false },
     assetScopeFor: () => undefined,
+    subresourcePins: createSubresourcePinStore(),
     createVisitLoopbackProxy: async () => ({
       proxyConfig: { server: 'http://127.0.0.1:9', username: 'u', password: 'p' },
       close: async () => undefined,

@@ -82,7 +82,7 @@ test('a plain spawn opens on the Explorer brief: leads are the deliverable, no p
 
 test('a prover opens on the Verifier brief: source triage, then a live proof', () => {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
-  board.postLead('w9', 'src/items', 'owner check skipped')
+  board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' })
   const { lead } = board.leads.proverQueue()[0]!
   const focus = { mode: 'prover', attempt: null, lead, packet: null } as const
   assert.ok(

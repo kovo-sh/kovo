@@ -239,9 +239,7 @@ describe('auth_state_machine settlement (evaluateAuthStateMachineOracle)', () =>
       script: buildScript('/vuln'),
       args: { flawedParameter: 'grantAdmin' },
     })
-    // Pinned production-seam gap (the seam records the readback credential redacted, below the kernel strong-atom floor); a fix flips this pin: restore `assertConfirmed`.
-    assert.equal(vuln.confirmed, false, 'gap fixed: restore assertConfirmed')
-    assert.equal(vuln.reasonCode, 'credential_weak')
+    assertConfirmed(vuln, 'auth_state_machine vuln')
 
     const clean = await rt.kernel.runProofScript({
       oracle: 'auth_state_machine',

@@ -4,6 +4,7 @@
  * the host settled over pinned source spans are user-facing:
  *   - Tier 2 Live Verified (`policy_corroborated_assessments`);
  *   - Tier 3 Source-Evidenced (`source_evidenced_findings`, operator-dismissed rows excluded), explicitly not wire-proven.
+ * A row whose backing lead was retracted or superseded by a Tier 1 finding no longer stands and is never exported.
  * Neither is ever a confirmed finding, a confirmed count, an exit code or a receipt. Every other live
  * `verification_leads` row is an internal investigation lead: only its count is exported here, and its record
  * (`buildStoredLeadRecord`) ships solely on the opt-in debug RPC (`app/rpc/leads.ts`).
@@ -23,10 +24,11 @@ import type {
   StoredCitedSpan,
   StoredPolicyCorroboratedAssessment,
 } from '../../storage/repos/policy-corroborated-assessments.ts'
-import type {
-  StoredSourceEvidencedFinding,
-  StoredSourceEvidenceWireWitness,
-  StoredSourceSpan,
+import {
+  isStandingSourceEvidence,
+  type StoredSourceEvidencedFinding,
+  type StoredSourceEvidenceWireWitness,
+  type StoredSourceSpan,
 } from '../../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
@@ -237,8 +239,10 @@ export function loadRunReviewedLeads(
 ): RunReviewedLeads {
   const judged = stores
     .listPolicyCorroboratedAssessmentsForRun(runId)
-    .filter(a => inScope(a.origin))
-  const reviewed = stores.listSourceEvidencedFindingsForRun(runId).filter(f => inScope(f.origin))
+    .filter(a => a.standing.kind === 'standing' && inScope(a.origin))
+  const reviewed = stores
+    .listSourceEvidencedFindingsForRun(runId)
+    .filter(f => isStandingSourceEvidence(f) && inScope(f.origin))
   const stored = stores.listVerificationLeadsForRun(runId).filter(l => inScope(l.origin))
   return {
     judged,

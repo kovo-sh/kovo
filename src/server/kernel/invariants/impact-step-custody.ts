@@ -10,7 +10,7 @@
 import type { HostOrderRelation, OutcomeOracleSealExchange } from '../evidence-view/types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 
 /** The request planes of one impact step, as custody recorded them (read only through `stepRequestBody`). */
 export interface StepBody {

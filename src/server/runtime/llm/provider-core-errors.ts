@@ -5,6 +5,7 @@
  */
 import type { ProviderFailureKind, UsageCallback, UsageEvent } from '../../core/ports/llm-judge.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import {
   FAILURE_POLICY,
   failureKindPolicy,
@@ -194,15 +195,15 @@ function isRequestSchemaRejection(body: string): boolean {
   const parsed = asRecord(parseJsonBody(body))
   const nested = asRecord(parsed?.error)
   if (typeof nested?.param === 'string' && nested.param) return true
-  return structuredRecordTokens(parsed).some(token =>
-    Object.hasOwn(REQUEST_SCHEMA_WIRE_CODES, token),
-  )
+  return structuredRecordTokens(parsed).some(isRequestSchemaWireCode)
 }
-const REQUEST_SCHEMA_WIRE_CODES: Readonly<Record<'invalid_request_error' | 'invalid_value', true>> =
-  {
-    invalid_request_error: true,
-    invalid_value: true,
-  }
+type RequestSchemaWireCode = 'invalid_request_error' | 'invalid_value'
+const REQUEST_SCHEMA_WIRE_CODES: Readonly<Record<RequestSchemaWireCode, true>> = {
+  invalid_request_error: true,
+  invalid_value: true,
+}
+const isRequestSchemaWireCode = (token: string): token is RequestSchemaWireCode =>
+  Object.hasOwn(REQUEST_SCHEMA_WIRE_CODES, token)
 
 /**
  * Provider wire error codes (OpenAI-compatible `error.code` / `error.type`, Anthropic `error.type`) -> the HTTP status
@@ -240,21 +241,68 @@ function wireStatusOf(tokens: readonly string[]): number | undefined {
 }
 
 /**
- * A streamed provider error frame (`error` / `response.failed` / a Chat Completions top-level `error`): its display
- * message, plus the HTTP status and structured body its machine-readable `code` / `type` fields stand for. The
- * `message` prose never decides the status; a frame without a known code carries neither.
+ * What a streamed provider error frame (`error` / `response.failed` / a Chat Completions top-level `error`) says, read
+ * from its machine-readable `code` / `type` fields; the `message` prose never decides the arm.
  */
-export function structuredFrameFailure(frame: Record<string, unknown>): {
-  message: string
-  status?: number
-  body?: string
-} {
+type FrameFailure =
+  /** The fields stand for an HTTP status; `body` is the structured error the status rules read. */
+  | {
+      readonly kind: 'status'
+      readonly message: string
+      readonly status: number
+      readonly body: string
+    }
+  /** The provider refused the request's shape: sending the same request again is refused again. */
+  | {
+      readonly kind: 'request_rejected'
+      readonly message: string
+      readonly code: RequestSchemaWireCode
+    }
+  /** No known code. */
+  | { readonly kind: 'unmapped'; readonly message: string }
+
+function structuredFrameFailure(frame: Record<string, unknown>): FrameFailure {
   const response = asRecord(frame.response)
   const holder = response && asRecord(response.error) ? response : frame
   const text = asRecord(holder.error)?.message
   const message = typeof text === 'string' ? text : KOVO_PROVIDER_FAILURE_MESSAGES.streamFailed
-  const status = wireStatusOf(structuredRecordTokens(holder))
-  return status === undefined ? { message } : { message, status, body: JSON.stringify(holder) }
+  const tokens = structuredRecordTokens(holder)
+  const status = wireStatusOf(tokens)
+  const code = tokens.find(isRequestSchemaWireCode)
+  // A bare 400 next to a schema code adds nothing to it; an overflow code still types the 400 as `context_overflow`.
+  const rejected = status === undefined || (status === 400 && !tokens.some(isContextOverflowCode))
+  if (code !== undefined && rejected) return { kind: 'request_rejected', message, code }
+  if (status === undefined) return { kind: 'unmapped', message }
+  return { kind: 'status', message, status, body: JSON.stringify(holder) }
+}
+
+/** Typed failure of a streamed provider error frame; one no rule types is a retryable `stream_drop`. */
+export function failureFromFrame(
+  frame: Record<string, unknown>,
+  ctx: FailureContext,
+): ProviderFailureError {
+  const failure = structuredFrameFailure(frame)
+  const { message } = failure
+  switch (failure.kind) {
+    case 'status':
+      return (
+        failureFromHttpStatus(failure.status, failure.body, message.trim(), ctx) ??
+        failureFromKind('stream_drop', message, ctx)
+      )
+    case 'request_rejected':
+      return failureFromKind(
+        'request_rejected',
+        `The model provider rejected the request (${failure.code}): ${message}`,
+        ctx,
+      )
+    case 'unmapped':
+      return (
+        classifyUntypedProviderError(message, message.trim(), ctx) ??
+        failureFromKind('stream_drop', message, ctx)
+      )
+    default:
+      return assertNever(failure, 'Unknown provider frame failure')
+  }
 }
 
 /** Delivers one usage record; an observer throw is reported (error name only) and never breaks the stream. */
@@ -376,6 +424,8 @@ const CONTEXT_OVERFLOW_WIRE_CODES: Readonly<
   context_length_exceeded: true,
   request_too_large: true,
 }
+const isContextOverflowCode = (token: string): boolean =>
+  Object.hasOwn(CONTEXT_OVERFLOW_WIRE_CODES, token)
 
 /** Typed failure for an upstream HTTP status (+ optional structured error body), or `null` for an untyped status. */
 export function failureFromHttpStatus(
@@ -393,8 +443,7 @@ export function failureFromHttpStatus(
   const effectiveStatus = status === 429 && body && isQuotaResponseBody(body) ? 402 : status
   const overflow =
     (effectiveStatus === 400 || effectiveStatus === 413) &&
-    (effectiveStatus === 413 ||
-      structuredErrorTokens(body ?? '').some(t => Object.hasOwn(CONTEXT_OVERFLOW_WIRE_CODES, t)))
+    (effectiveStatus === 413 || structuredErrorTokens(body ?? '').some(isContextOverflowCode))
   if (overflow) {
     const message = msg || 'The model provider rejected the request due to context length.'
     return failureFromKind('context_overflow', message, ctx, { status: effectiveStatus })

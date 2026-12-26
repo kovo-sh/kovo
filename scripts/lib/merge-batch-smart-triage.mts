@@ -365,6 +365,8 @@ export interface SmartTriageIo<M extends TriageMember, R> {
   /** The batch id (the red batch's gated tip) for the ledger + telemetry. */
   readonly batch: string
   readonly triage: (group: readonly M[]) => Promise<TriageReply>
+  /** Waiting tickets that join the rest's one re-gate (merge-batch-top-up.mts); never the culprits' own gate. */
+  readonly topUp: (rest: readonly M[]) => Promise<readonly M[]>
   /** Gate `members` together, once, on the current base (the rest, then the model-named culprits). */
   readonly regate: (members: readonly M[]) => Promise<R>
   /** Did the re-gate pass with >= 1 gated member? */
@@ -382,7 +384,7 @@ export interface SmartTriageIo<M extends TriageMember, R> {
 
 /**
  * Red batch triage: ledger every verdict, then take the culprits out and re-gate the rest once (land on PASS, today's
- * path on the re-gate's result when red), or take today's path on the original batch. Never lands without a pass and
+ * path on the re-gate's result when red; waiting tickets may join it), or take today's path on the original batch. Never lands without a pass and
  * never fails a ticket on the model's word: the culprits always gate on their own next and settle on that gate.
  */
 export async function runSmartTriage<M extends TriageMember, R>(
@@ -424,7 +426,7 @@ export async function runSmartTriage<M extends TriageMember, R>(
           evidence: c.verdict.evidence,
         })
       }
-      await gateAndSettle(plan.rest, io)
+      await gateAndSettle([...plan.rest, ...(await io.topUp(plan.rest))], io)
       // A red rest re-gate proves nothing against the culprits and a green one only that the set holds the cause (or
       // the first red was a flake): each culprit's verdict comes from a gate it actually rode in.
       return gateAndSettle(

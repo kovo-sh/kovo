@@ -27,6 +27,21 @@ export function tryParseJson(text: string | undefined): unknown {
   }
 }
 
+declare const jsonText: unique symbol
+/** One complete serialized JSON document: a plaintext spliced into it must be JSON-escaped ({@link replaceHandlesJson}). */
+export type JsonText = string & { readonly [jsonText]: true }
+
+/** `value` serialized as one JSON document. */
+export const jsonTextOf = (value: unknown): JsonText => JSON.stringify(value) as JsonText
+
+/** `text` itself when it is one JSON container or string document, else `null`; its bytes are never re-serialized. */
+export const asJsonText = (text: string): JsonText | null =>
+  tryParseJson(text) === undefined ? null : (text as JsonText)
+
+/** The spelling of `plaintext` inside a JSON string literal (without the surrounding quotes). */
+export const jsonStringSpelling = (plaintext: string): string =>
+  JSON.stringify(plaintext).slice(1, -1)
+
 type MintLookup = ReadonlyMap<string, { readonly plaintext: string }>
 
 /** One wire occurrence of a mint plaintext: `[start, end)` and whether it is the percent-encoded spelling. */
@@ -153,6 +168,18 @@ export function replaceHandlesRaw(text: string, mints: MintLookup): string {
   return text.replace(MINT_HANDLE_RE, token => mints.get(token)?.plaintext ?? token)
 }
 
+/**
+ * Every opaque handle of a JSON document as its JSON-escaped plaintext. A handle can only sit inside a string literal, so
+ * the raw-text swap keeps every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as written.
+ */
+export function replaceHandlesJson(text: JsonText, mints: MintLookup): JsonText {
+  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
+  return text.replace(MINT_HANDLE_RE, token => {
+    const plaintext = mints.get(token)?.plaintext
+    return plaintext === undefined ? token : jsonStringSpelling(plaintext)
+  }) as JsonText
+}
+
 /** Every opaque handle as its `encodeURIComponent` plaintext: one path segment, query value or form value on the wire. */
 const replaceHandlesPercentEncoded = (text: string, mints: MintLookup): string =>
   // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
@@ -192,12 +219,6 @@ export function substituteBodyHandles(
   // handle is, so a space/tab/`&`/`=` in it stays one field value instead of breaking the form grammar.
   if (hasMediaType(headers, 'application/x-www-form-urlencoded'))
     return replaceHandlesPercentEncoded(rawBody, mints)
-  // Valid JSON: a handle can only sit inside a string literal, so a raw-text swap of the JSON-escaped plaintext keeps
-  // every other byte (2^53+ integers, signed/HMAC whitespace, key order) exactly as the script wrote it.
-  if (tryParseJson(rawBody) === undefined) return replaceHandlesRaw(rawBody, mints)
-  // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
-  return rawBody.replace(MINT_HANDLE_RE, token => {
-    const plaintext = mints.get(token)?.plaintext
-    return plaintext === undefined ? token : JSON.stringify(plaintext).slice(1, -1)
-  })
+  const json = asJsonText(rawBody)
+  return json === null ? replaceHandlesRaw(rawBody, mints) : replaceHandlesJson(json, mints)
 }

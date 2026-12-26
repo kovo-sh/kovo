@@ -36,6 +36,7 @@ import { createHostVerifiedExchangeWitness } from '../src/server/kernel/index.ts
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import type { ProveBrowserPort } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { settleCorsRead } from './helpers/cors-read-settlement.ts'
+import { fetchProbe } from './helpers/cookie-login-probe.ts'
 
 const CANARY = 'https://kovo-cors-10095ba7c0de.invalid'
 const PERSONA = 'principal_b'
@@ -183,7 +184,7 @@ async function loginPersona(origin: string): Promise<MintedPersonaSession> {
     tokenCarrier: undefined,
     refreshToken: null,
     submittedSecrets: [],
-    probe: null,
+    probe: fetchProbe(new URL('/api/me', origin)),
   })
   return session
 }

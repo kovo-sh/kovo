@@ -644,13 +644,14 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     )
   })
 
-  it('resolveAdminDbConnection keeps the app login when no root secret exists (negative control)', async () => {
+  it('resolveAdminDbConnection never labels the app login admin when no root secret exists (negative control)', async () => {
     const exec = {
       run: async () => JSON.stringify(['/db-my', ['MYSQL_DATABASE=app'], '/', [], {}]),
       readSession: HERMETIC_READS,
     }
     const admin = await resolveAdminDbConnection(mysqlConn, exec, AbortSignal.timeout(1_000))
-    assert.deepEqual(admin, { kind: 'admin', conn: mysqlConn })
+    const why = 'root_password_unattested'
+    assert.deepEqual(admin, { kind: 'app_login_only', conn: mysqlConn, why })
   })
 
   it('sqlite: sql_log_unavailable for source sql, typed sqlite_no_server_query_log for source all', async () => {

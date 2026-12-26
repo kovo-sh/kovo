@@ -46,7 +46,7 @@ import { Store } from '../../src/server/store.ts'
 import { readWorkerSession } from '../../src/server/worker-session-reader.ts'
 import { createApp } from '../app.ts'
 import { coordinatorScriptReply } from '../helpers/option7-live-harness.ts'
-import { createStubWorkerBackend } from '../sim/flight-sim.ts'
+import { simWorkerBackend } from '../sim/sim-engine-exec.ts'
 import { promptAwarePolicy } from '../../scripts/lib/synth-llm/policies.ts'
 import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../../scripts/lib/synth-llm/server.ts'
 import { setupApprovedRun, stopExecution } from '../v4-tier-helpers.ts'
@@ -328,7 +328,7 @@ test('Layer 1: hostile multi-origin black-box v9 run -> durable transcript -> Wo
   assert.equal(new Set(approvedOrigins.map(o => new URL(o).origin)).size, 4, '4 distinct approved origins')
 
   const runStart = Date.now()
-  execution = new Execution(storage, { backend: createStubWorkerBackend(), runtime })
+  execution = new Execution(storage, { backend: simWorkerBackend(), runtime })
   // Execution.stop() leaves its ScopedBrowser to the process owner; close it here.
   phase0Browser = (execution as unknown as { browser?: { close(): Promise<void> } }).browser
   execution.start()

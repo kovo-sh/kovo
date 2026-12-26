@@ -15,9 +15,9 @@
 import { decodeRawWireJson } from '../kernel/evidence-view/wire-completeness.ts'
 import { hasSubstantiveJson } from '../kernel/fact-graph/predicates.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
-import { stepRequestBody } from '../kernel/support/v8-family-evidence.ts'
+import { stepRequestBody } from '../core/receipts/recorded-request-body.ts'
 import type { ActorIdentity, ImpactStep } from '../kernel/ir/oracle-invariants-types.ts'
-import { flattenJson } from './reflection.ts'
+import { flattenJson } from '../kernel/support/origin-and-body-primitives.ts'
 
 /** Scalar wire leaves that never bind an owner: the empty string, `0`, and the JSON / JS literal names. */
 // @syntactic-regex: wire-grammar RFC 8259 §3 literal names (`null` / `true` / `false`) plus `''`, `0`, `undefined`

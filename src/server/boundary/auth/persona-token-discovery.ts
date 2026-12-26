@@ -194,7 +194,7 @@ type ReplayControlMatch =
   | { readonly kind: 'unstable'; readonly reason: string }
 
 /** A `4xx` that refuses the credential: `429` and `431` (RFC 6585) say nothing about it. */
-const isRefusal = (status: number): boolean =>
+export const isRefusal = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 429 && status !== 431
 
 /**
@@ -268,7 +268,7 @@ async function replaySandwich(
 }
 
 /** The same body once per-response nonces, anti-forgery tokens and opaque ids are left out. */
-const sameDocument = (a: { readonly body: string }, b: { readonly body: string }): boolean =>
+export const sameDocument = (a: { readonly body: string }, b: { readonly body: string }): boolean =>
   stableAuthDocument(a.body, 'diff') === stableAuthDocument(b.body, 'diff')
 
 const randomDigits = (length: number): string =>

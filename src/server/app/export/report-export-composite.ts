@@ -1,6 +1,7 @@
 import type {
   PortableCompositeEdgeBinding,
   PortableCompositeReceiptRecord,
+  UndecodableCompositeProof,
 } from '../../receipt-export.ts'
 import { type RedactionPolicy, redactExportText } from '../../redact.ts'
 import { codeSpan, inline } from './report-export-markdown.ts'
@@ -137,4 +138,22 @@ export function renderCompositeChainMarkdown(
 
   const raw = lines.join('\n')
   return redactExportText(raw, policy)
+}
+
+/** Name every confirmed finding whose stored composite proof failed to decode, so its missing chain is never silent. */
+export function renderUndecodableCompositesMarkdown(
+  items: readonly UndecodableCompositeProof[],
+  policy: RedactionPolicy,
+): string {
+  return [
+    '## Undecodable Composite Receipts',
+    '',
+    'These stored multi-hop proofs failed schema decoding, so their causal chains are missing from this report.',
+    '',
+    ...items.flatMap(item => [
+      `- Finding ${codeSpan(item.findingId, policy)} · replay spec ${codeSpan(item.replaySpecId, policy)}`,
+      ...item.issues.map(issue => `  - ${inline(issue, policy)}`),
+    ]),
+    '',
+  ].join('\n')
 }

@@ -45,6 +45,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve as resolvePath } from 'node:path'
 import { REVERT_OF_TRAILER_KEY } from './merge-train-red-revert-record.mts'
+import { statCached } from './stat-cached-read.mts'
 
 export type GitRun = (args: string[]) => { status: number | null; stdout: string; stderr: string }
 
@@ -721,19 +722,20 @@ export function readTrainTickets(queueFile: string): { branch: string; state: st
 /**
  * MERGED landing records from the merge-train queue file (`merge-train-queue.mjs` queuePath()): every ticket settled
  * `state: landed` / `status: MERGED` keyed by (branch, ticket sha). A missing file is no records; an unreadable one
- * throws (the caller reports it, never treats it as a landing).
+ * throws (the caller reports it, never treats it as a landing). Parsed again only when the file changed.
  */
-export function readTrainLandingRecords(queueFile: string): LandingRecord[] {
-  return readTrainEntries(queueFile).flatMap(e =>
-    e?.state === 'landed' &&
-    e.status === 'MERGED' &&
-    typeof e.branch === 'string' &&
-    typeof e.sha === 'string' &&
-    SHA_RE.test(e.sha)
-      ? [{ branch: e.branch, sha: e.sha }]
-      : [],
-  )
-}
+export const readTrainLandingRecords: (queueFile: string) => readonly LandingRecord[] = statCached(
+  queueFile =>
+    readTrainEntries(queueFile).flatMap(e =>
+      e?.state === 'landed' &&
+      e.status === 'MERGED' &&
+      typeof e.branch === 'string' &&
+      typeof e.sha === 'string' &&
+      SHA_RE.test(e.sha)
+        ? [{ branch: e.branch, sha: e.sha }]
+        : [],
+    ),
+)
 
 /** The merge-train queue path for `env` (lazy: merge-train-queue.mjs is a heavy module graph). */
 export async function trainQueueFile(env: NodeJS.ProcessEnv = process.env): Promise<string> {

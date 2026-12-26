@@ -1332,6 +1332,11 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         res.end('{}')
         return
       }
+      if (req.url === '/') {
+        res.writeHead(req.headers.cookie?.includes('sid=fixture-expired') ? 200 : 401)
+        res.end()
+        return
+      }
       if (req.url === verifyPath) {
         res.writeHead(302, { location: '/login?next=/protected' })
         res.end()

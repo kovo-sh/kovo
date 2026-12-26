@@ -78,7 +78,7 @@ function commit(state: RoundState, channel: Channel, method = 'GET', handles: st
   return channel === 'ws'
     ? commitRoundExchange(core, state, {
         ...{ channel, build, ...order, ...sender },
-        ...{ exchangeId: 'ws-1', refusedStatus: null },
+        ...{ exchangeId: 'ws-1', acceptance: { kind: 'ws_conversation' as const } },
       })
     : commitRoundExchange(core, state, {
         ...{ channel, build, ...order, ...sender },

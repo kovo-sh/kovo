@@ -58,6 +58,7 @@ import { sealPlantedRow, type PersonaPlantedRow } from '../../../domain/persona.
 import {
   catalogDatabaseConnections,
   connKey,
+  dbUnreachable,
   declaredServerEngine,
   type ContainerMeta,
   dsnAliasAnchors,
@@ -291,7 +292,10 @@ const run = (exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promis
   return exec.run(argv, signal)
 }
 
-/** The compose project's containers plus the DB containers its env names by a shared-network DSN alias. */
+/**
+ * The compose project's containers plus the DB containers its env names by a shared-network DSN alias. `listed` counts
+ * the project's containers, one whose document is unreadable included (a `db_unreachable` gap, never an absent one).
+ */
 async function composeContainers(
   exec: DbPlantExecutor,
   project: string,
@@ -299,6 +303,7 @@ async function composeContainers(
   signal: AbortSignal,
   excludeContainerIds: ReadonlySet<string>,
 ): Promise<{
+  readonly listed: number
   readonly metas: ContainerMeta[]
   readonly anchored: ContainerMeta[]
   readonly gaps: LabDbGap[]
@@ -312,11 +317,11 @@ async function composeContainers(
       if (id.trim().length > 0) ids.add(id.trim())
   }
   // Every container is inspected concurrently; `metas` keeps the listing order.
-  const metas = (
-    await Promise.all([...ids].map(id => inspectContainerMeta(exec, id, signal)))
-  ).filter((meta): meta is ContainerMeta => meta !== null)
+  const reads = await Promise.all([...ids].map(id => inspectContainerMeta(exec, id, signal)))
+  const metas = reads.flatMap(read => (read.kind === 'inspected' ? [read.meta] : []))
+  const unread = reads.flatMap(r => (r.kind === 'unreadable' ? [dbUnreachable(r.detail)] : []))
   const { anchored, gaps } = await dsnAliasAnchors(exec, metas, signal, excludeContainerIds)
-  return { metas, anchored, gaps }
+  return { listed: ids.size, metas, anchored, gaps: [...unread, ...gaps] }
 }
 
 /** An env value naming a SQLite file by URL scheme (`sqlite:` / `sqlite3:` / `file:`), resolved against the workdir. */
@@ -362,7 +367,7 @@ function sqliteFiles(meta: ContainerMeta): string[] {
 /**
  * Every DB connection a lab container's metadata names, plus the SQLite files found in its writable mounts / working
  * directory (env placeholder paths resolve against those); a MySQL / MariaDB server whose env names no database yields
- * every database its catalog lists (none listed: a `db_unreachable` gap). Each is verified later by catalog introspection.
+ * every database its catalog lists (none listed: a gap). Each is verified later by catalog introspection.
  */
 export async function candidateConnections(
   meta: ContainerMeta,
@@ -378,30 +383,30 @@ export async function candidateConnections(
       const server = await serverConnection(meta, engine, exec, signal)
       if (server.kind === 'connection') conns.push(server.conn)
       else if (server.kind === 'refused')
-        gaps.push({ reason: 'secret_file_refused', detail: `${engine}@${at}: ${server.detail}` })
+        gaps.push({
+          permanence: 'standing',
+          reason: 'secret_file_refused',
+          detail: `${engine}@${at}: ${server.detail}`,
+        })
       else if (server.kind === 'catalog_login') {
         const listed = await catalogDatabaseConnections(server.conn, exec, signal)
         if (listed.kind === 'listed') conns.push(...listed.conns)
-        else gaps.push({ reason: 'db_unreachable', detail: `${engine}@${at}: ${listed.detail}` })
+        else gaps.push({ ...listed.gap, detail: `${engine}@${at}: ${listed.gap.detail}` })
       }
     } catch (err) {
       signal.throwIfAborted()
-      const detail = `${engine}@${at}: secret file unreadable: ${errText(err)}`
-      gaps.push({ reason: 'secret_file_refused', detail })
+      // An admitted secret file whose read failed (a container still starting), never a host refusal.
+      gaps.push(dbUnreachable(`${engine}@${at}: secret file unreadable: ${errText(err)}`))
     }
   }
   const found = await discoverSqliteFiles(meta, exec, signal)
-  if (found.kind === 'failed')
-    gaps.push({ reason: 'db_unreachable', detail: `sqlite discovery@${at}: ${found.detail}` })
+  if (found.kind === 'failed') gaps.push(dbUnreachable(`sqlite discovery@${at}: ${found.detail}`))
   const unsearchable = (found.kind === 'files' ? found.unsearchable : []).map(
     dir => `sqlite discovery@${at}: unsearchable ${dir}`,
   )
   const sqlite = resolveSqlitePaths(sqliteFiles(meta), found.kind === 'files' ? found.files : [])
   for (const path of sqlite.unresolved)
-    gaps.push({
-      reason: 'db_unreachable',
-      detail: `sqlite@${at}: unresolved placeholder path ${path}`,
-    })
+    gaps.push(dbUnreachable(`sqlite@${at}: unresolved placeholder path ${path}`))
   for (const file of await sqliteCandidateFiles(meta.id, sqlite.files, exec, signal))
     conns.push({ engine: 'sqlite', container: meta.id, file })
   return { conns, gaps, unsearchable }
@@ -534,6 +539,7 @@ export async function labDbConnections(
       candidates.gaps.length === 0
     )
       gaps.push({
+        permanence: 'standing',
         reason: 'no_engine_env',
         detail: `dsn alias@${shortId(meta.id)}: names no DB engine`,
       })
@@ -541,7 +547,7 @@ export async function labDbConnections(
   return {
     kind: 'connections',
     project: scope.project,
-    containers: found.metas.length + found.anchored.length,
+    containers: found.listed + found.anchored.length,
     conns,
     unreachable: gaps
       .filter(g => g.reason !== 'no_engine_env')
@@ -568,9 +574,9 @@ export async function runLabDbPlantStartup(
   const databases: LabDbPlantReport[] = []
   const plantedRowsByPersona = new Map<string, PersonaPlantedRow[]>()
   const floorBase = randomSequenceFloorBase()
-  const unreachableDb = (detail: string): void => {
-    gaps.push({ reason: 'db_unreachable', detail })
-    unreachable.push(detail)
+  const recordGap = (gap: LabDbGap): void => {
+    gaps.push(gap)
+    unreachable.push(gap.detail)
   }
   const plantOne = async (
     conn: DbConnection,
@@ -582,12 +588,13 @@ export async function runLabDbPlantStartup(
       graph = await plant.introspect(signal)
     } catch (err) {
       signal.throwIfAborted()
-      unreachableDb(`${at}: ${errText(err)}`)
+      recordGap(dbUnreachable(`${at}: ${errText(err)}`))
       return 'unreachable'
     }
     if (graph.tables.size === 0) {
       const database = conn.engine === 'sqlite' ? conn.file : conn.database
-      gaps.push({ reason: 'no_tables', detail: `${at}: ${database} has no table` })
+      const detail = `${at}: ${database} has no table`
+      gaps.push({ permanence: 'standing', reason: 'no_tables', detail })
       return 'no_tables'
     }
     // Canary-less custody W2: an engine error mid-plant is this database's typed `db_unreachable` gap (no row handle is
@@ -598,7 +605,7 @@ export async function runLabDbPlantStartup(
       report = await plantDatabase(conn, plant, graph, personas, owned, floorBase, signal)
     } catch (err) {
       signal.throwIfAborted()
-      unreachableDb(`${at}: plant failed: ${errText(err)}`)
+      recordGap(dbUnreachable(`${at}: plant failed: ${errText(err)}`))
       return 'unreachable'
     }
     for (const [handle, rows] of owned)
@@ -614,7 +621,7 @@ export async function runLabDbPlantStartup(
     // The image's default database (`POSTGRES_DB`, `MYSQL_DATABASE` / `MARIADB_DATABASE`) holds no plantable row: the
     // app schema may live in another database of the same server (the one sibling expander; sqlite has none).
     const siblings = await expandServerSiblingDatabases([conn], exec, signal)
-    for (const gap of siblings.gaps) unreachableDb(gap)
+    for (const gap of siblings.gaps) recordGap(gap)
     // A sibling that is itself a candidate has its own turn in this loop.
     for (const sibling of siblings.conns)
       if (!candidates.has(connKey(sibling))) await plantOne(sibling)

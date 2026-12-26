@@ -8,7 +8,7 @@
 import {
   carrierEchoesSignedUrlNeedles,
   normalizeRequestCarrier,
-} from '../../proof-kernel/reflection.ts'
+} from '../support/wire-carrier-primitives.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
@@ -23,19 +23,21 @@ import {
   type SignedCloudStorageProvider,
   type SignedUrlWireProvenance,
 } from '../support/signed-url-parse.ts'
-import { PROTO_KEYS } from '../support/v8-family-evidence.ts'
+import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
+import {
+  CONTROL_OR_SPACE_RE,
+  isHostVerifiedExchangeWitness,
+  type HostVerifiedExchangeWitness,
+} from '../support/host-exchange-witness.ts'
 import {
   CONTROL_CHAR_RE,
-  CONTROL_OR_SPACE_RE,
   HTTP_METHOD_RE,
   extractContentTypeMime,
-  isHostVerifiedExchangeWitness,
   isSafeRepoRelativePath,
   rejectModernSaasVerdict,
-  type HostVerifiedExchangeWitness,
   type ModernSaasOracleId,
   type ModernSaasOracleVerdict,
-} from './sca-corroborated-cve.ts'
+} from '../support/modern-saas-custody-bind.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/signed-url.ts` must classify (it fails `tsc` on a gap). */
 export type SignedUrlRejectCode =
@@ -94,12 +96,12 @@ export type SignedUrlRejectCode =
 export {
   createHostVerifiedExchangeWitness,
   isHostVerifiedExchangeWitness,
-} from './sca-corroborated-cve.ts'
+} from '../support/host-exchange-witness.ts'
+export type { HostVerifiedExchangeWitness } from '../support/host-exchange-witness.ts'
 export type {
-  HostVerifiedExchangeWitness,
   ModernSaasOracleId,
   ModernSaasOracleVerdict,
-} from './sca-corroborated-cve.ts'
+} from '../support/modern-saas-custody-bind.ts'
 
 export type SignedUrlPersonaPrivilege = 'anon' | 'unprivileged' | 'privileged'
 export interface SignedUrlHandlerWitness {
@@ -442,7 +444,7 @@ function deepScanResponseJson(
   }
   let holds = false
   for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if (PROTO_KEYS.has(k)) {
+    if (RESERVED_PROTO_KEYS.has(k)) {
       seen.delete(node)
       return { ok: false, boundedKey: null }
     }

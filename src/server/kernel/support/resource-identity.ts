@@ -1,7 +1,7 @@
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import { ANTI_FORGERY_HEADER_NAMES } from '../../core/http/credential-headers.ts'
 import { credentialHeaderEntries, repeatsHeaderName } from './request-credentials.ts'
-import { stepRequestBody } from './v8-family-evidence.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 
 /**
  * BH32-CONSERVED-BALANCE-QUERY-BINDING: exact object identity of a request target for kernel "same resource" binding.

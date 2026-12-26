@@ -584,6 +584,8 @@ export function dequeueReadyBatch({
   admit = () => true,
   holdFacts = /** @type {import('./merge-train-hold-sweep.mts').HoldFacts | null} */ (null),
   role = /** @type {import('./merge-train-priority.mts').ClaimRole} */ (lane.HEAD_CLAIM),
+  // A red batch's kept members these tickets re-gate with (merge-batch-top-up.mts): they count against the size.
+  joins = /** @type {readonly import('./merge-train-queue.d.mts').MergeTrainTicket[]} */ ([]),
 } = {}) {
   return withQueue(file, q => {
     const at = new Date().toISOString()
@@ -607,6 +609,7 @@ export function dequeueReadyBatch({
     const queued = q.entries
       .filter(e => e.state === 'queued' && !waiting.has(e.branch))
       .filter(e => (!criticalOnly || inCriticalScope(e, criticalOnly)) && admit(e))
+      .filter(e => !joins.length || size.mayJoinRetest(e, joins))
       .sort((a, b) => queueAgeStart(a).localeCompare(queueAgeStart(b)))
     const aging = { boostMs: lane.priorityAgeBoostMs(env), nowMs: lane.queueClockMs(q.entries) }
     const drum = drumLane.readActiveDrum(env) // the DBR engine's active drum (never throws)
@@ -623,8 +626,11 @@ export function dequeueReadyBatch({
     const claim = lane.composeClaim(sel, { nonKernel: sweeps, full: fullSweeps }, role)
     const bound = size.sizeReadyBatch(q, soloSlots, now(), claim.lane) // that pass-rate lane's own size
     const solo = size.isolateUnverified(claim.tickets) // an unverified ticket is never grouped
-    const ready = solo.tickets.slice(0, Math.min(max, bound.n))
-    if (ready.length) {
+    const ready = solo.tickets.slice(0, Math.max(0, Math.min(max, bound.n) - joins.length))
+    if (ready.length && joins.length) {
+      // No batch of its own: the lane rotation and the starvation guards count claimed batches only.
+      log(`${size.formatBatchSizeLine(bound, ready.length, queued.length)} joins=${joins.length}`)
+    } else if (ready.length) {
       if (solo.line) log(solo.line)
       q.lastLane = sel.lane
       q.lastClaim = { lane: sel.lane, rider: lane.claimedRider(ready, sel)?.branch ?? null, at } // --status
@@ -648,6 +654,8 @@ export function dequeueReadyBatch({
         attempts: (e.attempts || 0) + 1,
       })
       delete e.claimStop // a fresh claim: an earlier claimant's stop record is settled
+      if (joins.length) e.joinedBatch = joins[0].claimedAt
+      else delete e.joinedBatch
     }
     if (ready.length && claimant === process.pid) {
       const record = sig =>

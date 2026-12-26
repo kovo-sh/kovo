@@ -17,10 +17,12 @@ import type { ParamLocation } from '../../../domain.ts'
 import type { Grant } from '../../boundary/transport/broker.ts'
 import { placeDeclaredRoute } from '../graph/world-graph-openapi.ts'
 import { RepoRootUnreadableError } from '../repo-topology.ts'
-import { extractDeclaredRouteIR, routeTemplateOf } from '../route-ir/declared-spec-routes.ts'
+import { extractDeclaredRouteIR, multiplexSuffixOf, routeTemplateOf } from '../route-ir/declared-spec-routes.ts'
 import { DECLARED_SPEC_ROUTE_IR_BUDGET } from '../route-ir/walker.ts'
 import { buildSurfaceTopology } from '../surface-topology.ts'
-import type { RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile } from '../route-ir/types.ts'
+import type {
+  DeclaredTransportTemplate, RouteGuardIRRecord, RouteIRParamLocation, RouteIRResult, RouteIRSourceFile,
+} from '../route-ir/types.ts'
 import type { DiscoveredParamCandidate, EndpointObservation, Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 
 const CODE_ROUTES_PROVIDER_ID = 'code-routes'
@@ -54,7 +56,7 @@ function canonicalHttpOrigin(raw: string): string | null {
 }
 
 function projectRecord(
-  origin: string, path: string, r: RouteGuardIRRecord, providerId: string,
+  origin: string, path: DeclaredTransportTemplate, r: RouteGuardIRRecord, providerId: string,
 ): { endpoint: EndpointObservation; params: DiscoveredParamCandidate[] } {
   const { method } = r
   const routeTemplate = normalizeRouteTemplate(path, { collapseConcreteIds: false }) // a declared literal is a route word
@@ -97,7 +99,9 @@ function routeIRDelta(
     if (routes.length === 0) unattributed += 1
     for (const { origin, routePath } of routes) {
       const projected = projectRecord(origin, routeTemplateOf(routePath), r, providerId)
-      const key = `${origin} ${projected.endpoint.method} ${projected.endpoint.routeTemplate}`
+      // Multiplexed siblings share one endpoint row (persistence folds it) and each contributes its own parameters.
+      const { method, routeTemplate } = projected.endpoint
+      const key = `${origin} ${method} ${routeTemplate}${multiplexSuffixOf(r.multiplex)}`
       if (seen.has(key)) continue
       seen.add(key)
       endpoints.push(projected.endpoint)

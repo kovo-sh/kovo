@@ -36,45 +36,28 @@ import {
   isNonCredentialShapingHeader,
   isSessionCaptureHeader,
 } from '../../core/http/credential-headers.ts'
-import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
 import { asJson, canonicalJson, readBodyJson, type StepJsonSource } from './json-leaves.ts'
 import { parserReadings } from './observed-operation.ts'
 import { exchangeAuthHeaderPredicate, isVolatileTransportHeader } from './request-credentials.ts'
-
-type HeaderMap = Readonly<Record<string, unknown>> | null | undefined
-
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v && typeof v === 'object' && !Array.isArray(v))
-
-/** The single string value of `name` (lowercase); `ok: false` on duplicates, non-strings or prototype keys. */
-export function singleHeader(
-  hdrs: HeaderMap,
-  name: string,
-): { ok: true; value: string | null } | { ok: false } {
-  if (hdrs == null) return { ok: true, value: null }
-  if (!isObj(hdrs)) return { ok: false }
-  let hit: string | null = null
-  for (const [k, v] of Object.entries(hdrs)) {
-    if (isProtoKey(k)) return { ok: false }
-    if (k.trim().toLowerCase() !== name) continue
-    if (typeof v !== 'string' || hit !== null) return { ok: false }
-    hit = v.trim()
-  }
-  return { ok: true, value: hit }
-}
-
-/** Every trimmed string value of `name` (lowercase), or of every header when `name` is omitted. */
-export function allHeaderStrings(hdrs: HeaderMap, name?: string): string[] {
-  if (!isObj(hdrs)) return []
-  const out: string[] = []
-  for (const [k, v] of Object.entries(hdrs)) {
-    if (name && k.trim().toLowerCase() !== name) continue
-    if (typeof v === 'string') out.push(v.trim())
-    else if (Array.isArray(v)) for (const el of v) if (typeof el === 'string') out.push(el.trim())
-  }
-  return out
-}
+import { recordedBodyField, stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+import {
+  type HeaderMap,
+  isObj,
+  singleHeader,
+  isProtoKey,
+} from '../../core/http/rfc-transport-headers.ts'
+export { RESERVED_PROTO_KEYS as PROTO_KEYS } from '../../core/js/proto-keys.ts'
+export { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
+export { singleHeader, allHeaderStrings } from '../../core/http/rfc-transport-headers.ts'
+export {
+  type OriginBearing,
+  type OriginParityRejection,
+  type OriginParityResult,
+  normalizeExchangeOrigin,
+  evaluateOriginParity,
+  originsAgree,
+} from './origin-and-body-primitives.ts'
 
 /** BH46: host-observed shared-cache hit on a recorded response (see module doc). */
 export function responseCacheHit(responseHeaders: HeaderMap): boolean {
@@ -120,8 +103,6 @@ export function canonicalDiffHeaders(
 }
 
 /** The kernel's JS prototype-pollution key set: the host's single-sourced `core/js/proto-keys.ts` table. */
-export { RESERVED_PROTO_KEYS as PROTO_KEYS } from '../../core/js/proto-keys.ts'
-const isProtoKey = (k: string): boolean => RESERVED_PROTO_KEYS.has(k)
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
   a.size === b.size && [...a].every(x => b.has(x))
 
@@ -734,131 +715,6 @@ export function recordedJsonPayload(rec: StepJsonSource): unknown {
   return reading.kind === 'parsed' ? reading.value : undefined
 }
 
-const ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i,
-  ORIGIN_CONTROL_WS_RE = /[\s\x00-\x1f]/,
-  // @syntactic-regex: wire-grammar WHATWG URL §4.1 special schemes with a tuple origin (minus `ftp:`)
-  ORIGIN_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:', 'ws:', 'wss:'])
-/** Exchange origin of a host record: its `origin`, else an absolute URL target; `''` when unparseable. */
-export interface OriginBearing {
-  readonly origin?: string | null | undefined
-  readonly pathAndQuery?: string | null
-  readonly route?: string | null
-  readonly step?: { readonly pathAndQuery?: string | null; readonly route?: string | null } | null
-}
-export type OriginParityRejection =
-  | 'control_origin_mismatch'
-  | 'control_origin_asymmetric'
-  | 'control_origin_unparseable'
-  | 'control_origin_missing'
-export type OriginParityResult =
-  | { readonly ok: true; readonly origin: string | null }
-  | { readonly ok: false; readonly rejectedBy: OriginParityRejection; readonly reason: string }
-
-export function normalizeExchangeOrigin(x: OriginBearing | null | undefined): string | null {
-  const cands = [x?.pathAndQuery, x?.route, x?.step?.pathAndQuery, x?.step?.route]
-  const raw =
-    (typeof x?.origin === 'string' ? x.origin.trim() : '') ||
-    (cands
-      .find((u): u is string => typeof u === 'string' && ABSOLUTE_URL_RE.test(u.trim()))
-      ?.trim() ??
-      '')
-  if (!raw) return null
-  if (ORIGIN_CONTROL_WS_RE.test(raw)) return ''
-  try {
-    const p = new URL(raw),
-      o = p.origin
-    return !ORIGIN_SCHEMES.has(p.protocol) || p.username || p.password || !o || o === 'null'
-      ? ''
-      : o.toLowerCase()
-  } catch {
-    return ''
-  }
-}
-
-/** Control vs. variant origin parity: both arms on one origin (fail closed on asymmetric or unparseable). */
-export function evaluateOriginParity(
-  control: OriginBearing | null | undefined,
-  variant: OriginBearing | null | undefined,
-  opts: { readonly requireOrigin?: boolean } = {},
-): OriginParityResult {
-  const a = normalizeExchangeOrigin(control),
-    b = normalizeExchangeOrigin(variant)
-  const fail = (rejectedBy: OriginParityRejection, why: string): OriginParityResult => ({
-    ok: false,
-    rejectedBy,
-    reason: `Control vs. variant origin parity failed closed: ${why}.`,
-  })
-  if (a === '' || b === '')
-    return fail('control_origin_unparseable', 'an exchange origin is unparseable')
-  if (a === null && b === null)
-    return opts.requireOrigin
-      ? fail('control_origin_missing', 'host-signed exchanges carry no origin')
-      : { ok: true, origin: null }
-  if (a === null || b === null)
-    return fail(
-      'control_origin_asymmetric',
-      `only one arm carries an origin (${a ?? '(missing)'} vs ${b ?? '(missing)'})`,
-    )
-  return a === b
-    ? { ok: true, origin: a }
-    : fail('control_origin_mismatch', `control origin ${a} differs from variant origin ${b}`)
-}
-
-export const originsAgree = (
-  a: OriginBearing | null | undefined,
-  b: OriginBearing | null | undefined,
-  requireOrigin = false,
-): boolean => evaluateOriginParity(a, b, { requireOrigin }).ok
-
-/** True when a host carrier holds no request body region (request line, optionally the exact header block). */
-function carrierBodyless(carrier: string | undefined, headers: HeaderMap): boolean {
-  const lines = carrier?.split('\n') ?? []
-  if (lines.length <= 1) return true
-  const rest = lines.slice(1).join('\n'),
-    h = Object.entries(headers ?? {})
-  return (
-    h.length > 0 &&
-    (rest === JSON.stringify(headers) || rest === h.map(([k, v]) => `${k}: ${v}`).join('\n'))
-  )
-}
-/**
- * BH62: the recorded request body of a host entry (`''` when none was recorded). `requestBody` keeps the unfolded wire
- * text beside `requestJson` (BH67). `null` (never binds): a body recorded only in the host carrier (no decoded field
- * to compare here), or decoded JSON that may have lost wire identity (an integer past 2^53 or a non-finite number
- * re-serializes to another object's bytes). The text is custody, verbatim: a digest-only leaf keeps its sealed
- * stand-in spelling, so a reader of its CONTENT (a token search, a decode, a walk) reads it through
- * `observedCustodyText` (`body-observation.ts`, c60-9eb05ce9a4: `null` when any leaf was only hashed; recorded bytes
- * read verbatim), never the stand-in as sent text.
- */
-export function stepRequestBody(e: {
-  readonly carrierText?: string
-  readonly step: {
-    readonly requestJson?: unknown
-    readonly requestBody?: string | null
-    readonly requestHeaders?: Readonly<Record<string, string>> | null
-  }
-}): string | null {
-  const s = e.step
-  if (typeof s.requestBody === 'string') return s.requestBody
-  if (typeof s.requestJson === 'string') return s.requestJson.trim()
-  if (s.requestJson == null) return carrierBodyless(e.carrierText, s.requestHeaders) ? '' : null
-  let lossy = false
-  try {
-    const raw = JSON.stringify(s.requestJson, (_k, v: unknown) => {
-      if (
-        typeof v === 'number' &&
-        !Number.isSafeInteger(v) &&
-        (Number.isInteger(v) || !Number.isFinite(v))
-      )
-        lossy = true
-      return v
-    })
-    return lossy || raw === undefined ? null : raw
-  } catch {
-    return null // an unserializable body never binds
-  }
-}
-
 /* BH87 balance_minting evidence: one complete account set on both reads (`balanceSnapshotSums`, `isClippedSnapshot`). */
 /**
  * A balance or ledger read lists more rows than the registered JSON walk ceiling (`KERNEL_JSON_WALK_MAX_NODES`, the
@@ -980,10 +836,7 @@ export function transferAccountsRead(
       : !(typeof s === 'number' && s >= 400 && s <= 499)
     if (names || isInternalTransferRequest(decoded)) return false
   }
-  const forms = [
-    wire === null ? (e.step.requestBody ?? e.step.requestJson) : recordedJsonPayload({ body: raw }),
-    decoded,
-  ]
+  const forms = [wire === null ? recordedBodyField(e) : recordedJsonPayload({ body: raw }), decoded]
   return forms.every(r => legsRead(r, before, after))
 }
 /** A row's own string id under the first matching key (case-insensitive); an id nested in the row names another entity. */

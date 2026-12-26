@@ -5,6 +5,7 @@
 import type { PersonaSessionPool } from '../auth/persona-auth-pool.ts'
 import type { CredentialGeneration } from '../auth/persona-auth-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import {
@@ -65,6 +66,8 @@ export interface SiblingMintEscrow {
 export interface CustodyPreWireHop {
   readonly runKey: string
   readonly handle: string | null
+  /** Where the hop's wire lands: a fork hop reaches a disposable clone, so no live-account shield judges it. */
+  readonly universe: EgressUniverse
   /** The hop's declared persona lane (`null` = undeclared): an `admin_mutation` hop is lane-isolated. */
   readonly lane: PersonaLane | null
   /** The hop EFFECTIVELY rides a minted isolated session (a failed mint rides the shared one). */

@@ -4,8 +4,6 @@
  * so an abandoned read can never surface as an unhandled rejection; the abort listener is removed once either side
  * wins, so nothing outlives the race.
  */
-import { assertNever } from '../../../shared/run-status.ts'
-
 /** How a deadline-bounded page read ended. */
 export type DeadlineRead<T> =
   | { readonly kind: 'read'; readonly value: T }
@@ -35,17 +33,5 @@ export async function readBeforeAbort<T>(
     return await Promise.race([outcome, aborted])
   } finally {
     signal.removeEventListener('abort', onAbort)
-  }
-}
-
-/** The warning text of a read that never produced a value (the read's own error, or the abort). */
-export function unreadReasonOf(outcome: Exclude<DeadlineRead<unknown>, { kind: 'read' }>): string {
-  switch (outcome.kind) {
-    case 'failed':
-      return outcome.error instanceof Error ? outcome.error.message : String(outcome.error)
-    case 'aborted':
-      return 'aborted before the read settled'
-    default:
-      return assertNever(outcome, 'DeadlineRead')
   }
 }

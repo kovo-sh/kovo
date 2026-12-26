@@ -43,6 +43,7 @@ import {
   hasSharedPgMount,
   otherContainerMounts,
 } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
 import {
   admitIsolatedFork,
@@ -558,7 +559,11 @@ for (const engine of TARGETS) {
       assert.equal(await fact('{{.HostConfig.NetworkMode}}'), 'none')
       const id = await fact('{{.Id}}')
 
-      const primary = { name: `${run.runId}-primary`, id: '' }
+      const primaryName = await run.startShell(PG, 'primary', {
+        mounts: ['--mount', `type=volume,source=${sockets},target=/sockets`],
+      })
+      const primaryId = await run.must(['container', 'inspect', '--format', '{{.Id}}', primaryName])
+      const primary = { name: primaryName, id: primaryId.trim() }
       const signal = AbortSignal.timeout(30_000)
       const others = await otherContainerMounts(run.exec, {
         runId: run.runId,
@@ -603,12 +608,14 @@ for (const engine of TARGETS) {
         },
       )
       // A plain `docker run` sidecar is no compose service of the target: refused, but never standing.
-      assert.ok(admission.kind === 'unavailable', `expected a refusal, got ${admission.kind}`)
-      assert.equal(admission.reason, 'fork_mounts_unattested')
-      assert.ok(
-        typeof admission.detail === 'string' && admission.detail.length > 0,
-        'the refusal carries the host detail',
-      )
+      assert.deepEqual(bareRefusal(admission), {
+        kind: 'unavailable',
+        reason: 'fork_mounts_unattested',
+      })
+      // The refusal is about the sidecar: the live primary itself is attested, whatever else runs on the host.
+      assert.ok(admission.kind === 'unavailable')
+      assert.ok(admission.detail.length > 0, 'the refusal carries the host detail')
+      assert.doesNotMatch(admission.detail, /^primary /)
       const calls = run.calls.slice(before)
       assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(

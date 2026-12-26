@@ -344,8 +344,8 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       assert.ok(snap.attestation.callbackCount >= 1)
       assert.equal(snap.attestation.callbacks[0]?.runtimeOrigin, origin)
       assert.deepEqual(snap.taints, [])
-      assert.deepEqual(snap.committedUrls, [`${origin}/feed`])
-      assert.equal(snap.documents.at(-1)?.wire.status, 200)
+      assert.deepEqual(snap.windows[0]?.committedUrls, [`${origin}/feed`])
+      assert.equal(snap.windows[0]?.documents.at(-1)?.wire.status, 200)
       assert.equal('addInitScript' in live, false, 'the live surface exposes no addInitScript')
       assert.equal('evaluate' in live, false, 'the live surface exposes no evaluate')
     } finally {

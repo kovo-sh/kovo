@@ -386,8 +386,8 @@ export function resolveLoginPersonaExtraHeaders(
   session: MintedPersonaSession | null,
 ): CustodyHeaderMap | undefined {
   const sidecar = readPersonaExtraHeadersFile(credentialPath)
-  if (!sidecar) return undefined
-  const templates = custodyHeaderMap(sidecar)
+  if (sidecar.kind === 'undeclared') return undefined
+  const templates = sidecar.headers
   const bound = bindLoginExtraHeaders(templates, session)
   const attached = Object.keys(bound.secretHeaders).length
   const unresolved = bound.unresolvedCaptureRefs.length

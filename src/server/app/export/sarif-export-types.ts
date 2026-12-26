@@ -3,10 +3,11 @@
  */
 import type { Finding, OwaspCategory, SecondaryEndpointAnchor } from '../../../domain.ts'
 import type { OperatorTriageOverlay } from '../../../findings-view.ts'
-import type { CompositeProofReceipt } from '../../composite-receipt.ts'
+import type { CompositeProofReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type {
   CompositeReceiptExportInput,
   PortableCompositeReceiptRecord,
+  UndecodableCompositeProof,
 } from '../../receipt-export.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { RunReviewedLeads } from './leads-export.ts'
@@ -184,6 +185,14 @@ export interface SarifResult {
   }
 }
 
+/** SARIF 2.1.0 §3.58 `notification`: a condition of the export itself, never a finding. */
+export interface SarifNotification {
+  descriptor: { id: string }
+  level: 'error' | 'warning' | 'note' | 'none'
+  message: { text: string }
+  properties: Record<string, unknown>
+}
+
 export interface SarifRun {
   tool: {
     driver: {
@@ -197,6 +206,7 @@ export interface SarifRun {
   invocations: Array<{
     executionSuccessful: boolean
     endTimeUtc: string
+    toolExecutionNotifications?: SarifNotification[]
   }>
   results: SarifResult[]
   properties: Record<string, unknown>
@@ -222,6 +232,8 @@ export interface SarifBuildInput {
   coverageEntries?: readonly SarifCoverageInput[]
   patches?: readonly SarifPatchInput[]
   compositeReceipts?: readonly SarifCompositeReceiptInput[]
+  /** Stored composite proofs that failed to decode; each one on an emitted finding becomes a tool notification. */
+  undecodableComposites?: readonly UndecodableCompositeProof[]
   replaySpecShaById?: ReadonlyMap<string, string>
   approvedExchangeIds?: ReadonlySet<string>
   executionSuccessful?: boolean
