@@ -20,6 +20,7 @@ export const RUN_TIMELINE_EVENT_KINDS: readonly string[] = [STARTED_EVENT, ENDED
 /** Turn-0's steps, in the order used for steps without a recorded start time. */
 const TURN0_STEPS = [
   { key: 'persona_auth', name: 'Run persona auth preflight' },
+  { key: 'surface_map', name: "Map the target's surface" },
   { key: 'workspace', name: 'Provision workspaces and shared plane' },
   { key: 'code_graph', name: 'Build the tree-sitter code graph' },
   { key: 'surface', name: 'Seed routes and publish manuals' },
@@ -33,6 +34,34 @@ const bare = <K extends string>(kind: K) => z.strictObject({ kind: z.literal(kin
 const wrote = <K extends string>(kind: K) => z.strictObject({ kind: z.literal(kind), files })
 const text = <K extends string>(kind: K) =>
   z.strictObject({ kind: z.literal(kind), text: z.string() })
+const sentRequest = z.strictObject({
+  method: z.string(),
+  /** Path only: query values are removed before recording. */
+  path: z.string(),
+  /** Null when no response arrived. */
+  status: z.number().int().nullable(),
+  durationMs: z.number().nonnegative(),
+})
+/** Why a probe ended early; it says nothing about whether the origin is alive. */
+const probeStopReason = z.enum(['aborted', 'circuit_open', 'broker_denied', 'request_ceiling'])
+/** A surface-mapping step either ran, with its counts and warning text, or was skipped for a stated reason. */
+const surfaceStep = <K extends string, Counts extends z.ZodRawShape>(kind: K, counts: Counts) =>
+  z.strictObject({
+    kind: z.literal(kind),
+    result: z.discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('ran'), ...counts, warnings: z.array(z.string()) }),
+      z.strictObject({
+        kind: z.literal('skipped'),
+        reason: z.enum([
+          'already_mapped',
+          'declared_surface_covers_target',
+          'not_public_target',
+          'no_repository',
+          'live_requests_not_allowed',
+        ]),
+      }),
+    ]),
+  })
 
 /** What one atomic step did. No member has room for a credential, a request body or a query value. */
 const stepDetailSchema = z.discriminatedUnion('kind', [
@@ -51,19 +80,45 @@ const stepDetailSchema = z.discriminatedUnion('kind', [
     requests: z.discriminatedUnion('kind', [
       z.strictObject({
         kind: z.literal('recorded'),
-        requests: z.array(
-          z.strictObject({
-            method: z.string(),
-            /** Path only: query values are removed before recording. */
-            path: z.string(),
-            /** Null when no response arrived. */
-            status: z.number().int().nullable(),
-            durationMs: z.number().nonnegative(),
-          }),
-        ),
+        requests: z.array(sentRequest),
       }),
       z.strictObject({ kind: z.literal('not_recorded') }),
     ]),
+  }),
+  surfaceStep('subdomains_found', {
+    queriedDomainCount: count,
+    discoveredCount: count,
+    /** Discovered subdomains added to the run's scope. */
+    admittedCount: count,
+  }),
+  surfaceStep('mounted_repos_read', { repoCount: count, fileCount: count }),
+  surfaceStep('declared_surface_loaded', {
+    specCount: count,
+    unparsedSpecCount: count,
+    endpointCount: count,
+    parameterCount: count,
+    graphqlRouteCount: count,
+  }),
+  z.strictObject({
+    kind: z.literal('origin_probed'),
+    origin: z.string(),
+    requests: z.array(sentRequest),
+    result: z.discriminatedUnion('kind', [
+      /** Any HTTP answer counts, including 401, 403 and 5xx. */
+      z.strictObject({ kind: z.literal('answered') }),
+      z.strictObject({ kind: z.literal('unreachable'), reason: z.string() }),
+      z.strictObject({ kind: z.literal('stopped'), reason: probeStopReason }),
+    ]),
+  }),
+  surfaceStep('endpoint_map_saved', { endpointCount: count, parameterCount: count }),
+  surfaceStep('served_specs_checked', {
+    originCount: count,
+    requestCount: count,
+    transportErrorCount: count,
+    specCount: count,
+    endpointCount: count,
+    parameterCount: count,
+    stops: z.array(z.strictObject({ origin: z.string(), reason: probeStopReason })),
   }),
   bare('scratch_opened'),
   bare('root_folder_created'),
@@ -112,6 +167,15 @@ type DetailOf<K extends AtomicKind> = Extract<StepDetail, { kind: K }>
 const ATOMIC_STEPS = {
   personas_loaded: { step: 'persona_auth', name: 'load configured test personas' },
   persona_login: { step: 'persona_auth', name: 'login' },
+  subdomains_found: { step: 'surface_map', name: 'find subdomains' },
+  mounted_repos_read: { step: 'surface_map', name: 'read the mounted repositories' },
+  declared_surface_loaded: {
+    step: 'surface_map',
+    name: 'load declared API specs and GraphQL routes',
+  },
+  origin_probed: { step: 'surface_map', name: 'probe' },
+  endpoint_map_saved: { step: 'surface_map', name: 'save the endpoint map' },
+  served_specs_checked: { step: 'surface_map', name: 'look for API specs the target serves' },
   scratch_opened: { step: 'workspace', name: 'open the engine scratch folder' },
   root_folder_created: { step: 'workspace', name: "create the Root's private folder" },
   shared_folder_created: { step: 'workspace', name: 'create the shared folder' },
@@ -143,10 +207,19 @@ const ATOMIC_STEPS = {
 type AtomicKindOf<S extends Turn0StepKey> = {
   [K in AtomicKind]: (typeof ATOMIC_STEPS)[K]['step'] extends S ? K : never
 }[AtomicKind]
-/** A sign-in is named after its persona; every other atomic step has one fixed name. */
+/** A sign-in is named after its persona and a probe after its origin; every other atomic step has one fixed name. */
 type AtomicRef<K extends AtomicKind> = K extends 'persona_login'
   ? { readonly kind: K; readonly handle: string }
-  : { readonly kind: K }
+  : K extends 'origin_probed'
+    ? { readonly kind: K; readonly origin: string }
+    : { readonly kind: K }
+
+function rowName(atom: AtomicRef<AtomicKind>): string {
+  const { name } = ATOMIC_STEPS[atom.kind]
+  if ('handle' in atom) return `${atom.handle} ${name}`
+  if ('origin' in atom) return `${name} ${atom.origin}`
+  return name
+}
 
 const stepErrorSchema = z.strictObject({
   name: z.string(),
@@ -225,7 +298,7 @@ export class StepAttempt<S extends Turn0StepKey> {
       stepId: randomUUID(),
       attemptId: this.attemptId,
       kind: call.atom.kind,
-      name: 'handle' in call.atom ? `${call.atom.handle} login` : ATOMIC_STEPS[call.atom.kind].name,
+      name: rowName(call.atom),
       startedAt: this.clock.wallNow(),
     }
     this.write(() => [STARTED_EVENT, `${started.name}: started`, started])
