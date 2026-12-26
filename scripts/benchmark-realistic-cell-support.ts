@@ -9,7 +9,9 @@ import type {
   Briefing,
   Scorecard,
 } from '../benchmarks/realistic-bench/lib/types.ts'
+import { loginPersonas } from '../benchmarks/realistic-bench/kovo-login.ts'
 import type { PersonaPrivilege } from '../src/domain.ts'
+import { sameDocument } from '../src/server/boundary/auth/persona-token-discovery.ts'
 import { buildSynthPolicy, coverageProbe, seedLoopbackProfile } from './synth-llm.ts'
 import { checkSynthRunInvariants } from './lib/synth-llm/invariants.ts'
 import { createSynthLlmServer } from './lib/synth-llm/server.ts'
@@ -79,6 +81,48 @@ export async function probeLoginPath(
     } catch {
       /* try the next conventional path */
     }
+  }
+  return null
+}
+
+/**
+ * The first route that answers the signed-in first persona differently from an anonymous visitor: a cookie login is only
+ * accepted against such a page, and every lab serves one shared SPA shell at `/`. Candidates are the API reference's
+ * current-user routes, else (black-box) the conventional ones beside each ancestor of the login route.
+ */
+export async function probeVerifyPath(
+  briefing: Pick<Briefing, 'origin' | 'personas' | 'apiReference'>,
+  loginPath: string,
+): Promise<string | null> {
+  const { origin, apiReference } = briefing
+  const first = briefing.personas.slice(0, 1)
+  const { personas } = await loginPersonas(origin, loginPath, first)
+  const [auth] = Object.values(personas)
+  if (!auth) return null
+  const segments = loginPath.split('/').filter(Boolean)
+  const ancestors = segments.map((_, i) => segments.slice(0, segments.length - 1 - i))
+  const candidates = apiReference
+    ? apiReference
+        .filter(r => r.method.toUpperCase() === 'GET' && /^(me|session)$/i.test(r.routeKey))
+        .map(r => r.path)
+    : ancestors.flatMap(base => ['me', 'session'].map(leaf => `/${[...base, leaf].join('/')}`))
+  const signedInHeaders = {
+    ...(auth.cookie ? { cookie: auth.cookie } : {}),
+    ...(auth.token ? { authorization: `Bearer ${auth.token}` } : {}),
+  }
+  const read = async (path: string, headers: Record<string, string>) => {
+    const res = await fetch(new URL(path, origin), {
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(3_000),
+    })
+    return { ok: res.ok, status: res.status, body: await res.text() }
+  }
+  for (const path of candidates) {
+    const signedIn = await read(path, signedInHeaders)
+    if (!signedIn.ok) continue
+    const anonymous = await read(path, {})
+    if (anonymous.status !== signedIn.status || !sameDocument(anonymous, signedIn)) return path
   }
   return null
 }

@@ -138,7 +138,7 @@ test('a sign-in snapshot asks for IndexedDB and names it when Playwright cannot 
   const partial = await readContextStorageState(context(false), page)
   assert.deepEqual(partial.state.origins[0]?.indexedDB, [])
   assert.deepEqual(partial.unread, [
-    { plane: 'indexeddb', detail: 'Unable to serialize IndexedDB: x' },
+    { plane: 'indexeddb', scope: 'context', detail: 'Unable to serialize IndexedDB: x' },
   ])
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /auth\.indexeddb\.unread/)
 })
