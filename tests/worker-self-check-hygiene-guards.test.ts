@@ -15,6 +15,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SELF_CHECK_RUN, SELF_CHECK_SELECT, selectionStub } from './helpers/self-check-checkout.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REAL = [
@@ -54,10 +55,8 @@ function checkout(t: { after(fn: () => void): void }) {
   put('scripts/lib/pre-enqueue-static-ratchets.mts', stub(['static ratchets: PASS'], 0))
   put('scripts/check-zero-contention-registries.ts', ZC_STUB)
   put('node_modules/typescript/bin/tsc', stub([], 0))
-  put(
-    'scripts/lib/worker-self-check-select.mts',
-    stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0),
-  )
+  put(SELF_CHECK_SELECT, selectionStub([]))
+  put(SELF_CHECK_RUN, '')
   put('scripts/check-kernel-purity.ts', stub(['kernel purity: OK'], 0))
   put('scripts/gen-kernel-manifest.ts', stub(['kernel manifest: fresh'], 0))
   put('scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [KERNEL_FILE] }))

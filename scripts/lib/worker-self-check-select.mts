@@ -8,6 +8,9 @@
  * worker minutes per run. What it adds to the budget is the selector's own must-run set, which needs the train's
  * failure history: a suite that keeps failing other branches ranks far from most diffs, so the budget alone defers it.
  *
+ * Every selected test carries its class (`classByTest`); `worker-self-check-run.mts` runs them and holds the budget by
+ * the clock.
+ *
  * History: a pool node holds no train state. At plan time the dispatcher resolves the branch's history on the
  * coordinator (`resolveSentGateFailures`, as for a placed pre-enqueue check) and exports it on the job command as
  * `KOVO_JOB_GATE_FAILURES`; worker-exec hands it to the worker as `KOVO_WORKER_GATE_FAILURES`. A worker-exec older than

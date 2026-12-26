@@ -162,12 +162,21 @@ export interface PreflightTestOptions {
   readonly gateFailures: GateFailureHistory
 }
 
+/**
+ * `must-run`: a pinned invariant, a changed test, a recorded failure of an overlapping change or of 2+ other branches.
+ * `budgeted`: every other selected test, the direct path observers this selection does not budget included: a hub file
+ * can have thousands. The worker self-check stops starting these once its budget is spent.
+ */
+export type SelectedTestClass = 'must-run' | 'budgeted'
+
 export interface PreflightTestSelection {
   /** `scoped`: run `selectedTests`; `skip`: nothing affected; `error`: the graph could not be built. */
   readonly mode: 'scoped' | 'skip' | 'error'
   readonly reason: string
   /** Mandatory invariants first, then the concrete closure sorted by (hops, estimated ms, path). */
   readonly selectedTests: string[]
+  /** Class of every selected test. */
+  readonly classByTest: Record<string, SelectedTestClass>
   /** Affected tests left to the merge gate because they did not fit the budget (same ordering). */
   readonly deferredTests: string[]
   /** Concrete-closure distance of every selected / deferred test (a mandatory or promoted suite outside the closure ranks at 0). */
@@ -330,6 +339,7 @@ export function selectPreflightTests(
     mode,
     reason,
     selectedTests: [],
+    classByTest: {},
     deferredTests: [],
     hopsByTest: {},
     estimatedWallMs: 0,
@@ -412,6 +422,9 @@ export function selectPreflightTests(
     const hopsByTest: Record<string, number> = {}
     for (const t of mandatory) hopsByTest[t] = hops.get(t) ?? 0
     for (const t of closure) hopsByTest[t] = rankHops(t)
+    const classByTest: Record<string, SelectedTestClass> = {}
+    for (const t of selectedTests)
+      classByTest[t] = pinned.has(t) || hops.get(t) === 0 ? 'must-run' : 'budgeted'
     const maxHop = Math.max(...selectedTests.map(t => hopsByTest[t]!))
     const estimatedWallMs = Math.round(totalMs / jobs)
     const pinNote = pins.length ? `, mandatory: ${pins.join(', ')}` : ''
@@ -428,7 +441,7 @@ export function selectPreflightTests(
         `selected (hops<=${maxHop}${pinNote}), ${deferredTests.length} deferred to the merge gate (est ` +
         `${(estimatedWallMs / 1000).toFixed(1)}s / budget ${(opts.budgetMs / 1000).toFixed(0)}s @ ${jobs} jobs) for ` +
         `${changed.length} changed file(s); ${indirectNote}${promotedNote}`,
-      { selectedTests, deferredTests, hopsByTest, estimatedWallMs },
+      { selectedTests, classByTest, deferredTests, hopsByTest, estimatedWallMs },
     )
   } catch (err) {
     return result(

@@ -7,12 +7,13 @@
 # Steps over the worker's diff (merge-base(<base>, HEAD)...HEAD + working tree + untracked):
 #   1. oxfmt on changed canonical-tier files (`--fix` writes first, then the check always runs);
 #   2. warm incremental `tsc --noEmit` (`.kovo/tsc.tsbuildinfo`);
-#   3. the directly changed / nearest impacted fast tests (scripts/lib/worker-self-check-select.mts: the pre-enqueue
-#      check's own selector within KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000) plus, outside that budget, the
-#      affected suites that recently failed other branches' merge gates (the dispatcher sends the train's failure
-#      history). The rest of the impacted suites are counted in the selection line and left to the sharded
-#      pre-enqueue check and the merge gate. Run concurrently (`node --test`, --test-concurrency=$KOVO_FAST_TEST_JOBS
-#      when set); every failing test file is listed in the summary (`FAILED_TEST_FILES=`);
+#   3. the directly changed / nearest impacted fast tests. scripts/lib/worker-self-check-select.mts, the pre-enqueue
+#      check's own selector, is the only source of tests and gives each its class; worker-self-check-run.mts runs them,
+#      $KOVO_FAST_TEST_JOBS at a time when set. Must-run tests (changed tests, pinned invariants, this branch's own
+#      recorded gate failures, failures on 2+ other branches from the history the dispatcher sends) always run.
+#      Budgeted ones stop being started once KOVO_SELF_CHECK_TEST_BUDGET_MS (default 15000) has really been spent;
+#      those not started are listed as DEFERRED to the pre-enqueue check: no pass, no failure. A selector error, or no
+#      affected test for a change that fast tests reach, fails the step;
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
 #      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
@@ -39,6 +40,12 @@
 # scripts/lib/landing-base.mts), else $KOVO_GATE_BASE_REF, else main. Every step covers the whole branch since its fork
 # point with that base. Fails closed when the base, the diff or the test selection cannot be computed.
 #
+# Cost line, second to last, on every run that got past its base check (one line, fields only ever appended):
+#   SELF_CHECK_COST tests_chosen=<n> tests_run=<n> tests_deferred=<n> wall_s=<int> cpu_s=<n.n> status=<OK|FAILED|INCONCLUSIVE>
+# chosen = selected tests, run = those started, deferred = affected tests left to the pre-enqueue check, by the clock
+# (chosen - run) or by the selector's estimate. The three read `unknown` when the selection failed. Wall and CPU cover the
+# whole self-check with its child processes.
+#
 # Failure summary: every step's output streams live and is also captured; on failure the last lines are
 # `worker-self-check: FAILED_STEPS=<step>; ...`, then `worker-self-check: FAILED_TEST_FILES=<n>` with one `   - <file>`
 # line per failing impacted test file, plus the last 15 non-blank log lines of each failed command, so a
@@ -55,7 +62,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,54p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -83,6 +90,13 @@ mapfile -t CHANGED < <({
   git ls-files --others --exclude-standard
 } | sort -u)
 
+# What the test selection sees: deleted and renamed-away paths too, so a deletion still selects the tests naming them.
+mapfile -t SELECT_CHANGED < <({
+  git diff --name-only --no-renames "$MB" HEAD
+  git diff --name-only --no-renames HEAD
+  git ls-files --others --exclude-standard
+} | sort -u)
+
 # Untracked, non-ignored worktree-root files present before the run (NUL-safe), for the step-8 hygiene check.
 declare -A ROOT_UNTRACKED_BEFORE=()
 while IFS= read -r -d '' f; do [[ "$f" == */* ]] || ROOT_UNTRACKED_BEFORE["$f"]=1
@@ -100,6 +114,7 @@ FAILED_STEPS=()
 FAILED_LOGS=()
 FAILED_TEST_FILES=()
 INCONCLUSIVE_STEPS=()
+TESTS_CHOSEN=0 TESTS_RUN=0 TESTS_DEFERRED=0
 step() { STEP="$1"; printf '\n== self-check: %s\n' "$1"; }
 # failed_step [log]: mark the current step failed; its log (if any) is tailed in the final summary.
 failed_step() { fail=1; FAILED_STEPS+=("$STEP"); FAILED_LOGS+=("${1:-}"); }
@@ -163,37 +178,20 @@ run node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit --in
   --tsBuildInfoFile .kovo/tsc.tsbuildinfo
 
 step "changed / impacted tests"
-if ((${#CHANGED[@]} == 0)); then
+if ((${#SELECT_CHANGED[@]} == 0)); then
   echo "no changed files"
 else
-  CSV="$(IFS=,; echo "${CHANGED[*]}")"
-  if SEL="$(node scripts/lib/worker-self-check-select.mts --changed "$CSV" \
-    --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}")"; then
-    TESTS=()
-    if LISTED="$(node -e '
-      const s = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-      if (s.mode === "error") { console.error("selection error: " + s.reason); process.exit(1); }
-      console.error("selection: " + s.reason);
-      for (const t of s.selectedTests) console.log(t);
-    ' <<<"$SEL")"; then
-      [[ -z "$LISTED" ]] || mapfile -t TESTS <<<"$LISTED"
-      if ((${#TESTS[@]} > 0)); then
-        echo "running ${#TESTS[@]} impacted fast test file(s)"
-        FAILED_FILES_LOG="$LOG_DIR/failed-test-files.txt"
-        CONC=()
-        [[ -z "${KOVO_FAST_TEST_JOBS:-}" ]] || CONC=("--test-concurrency=$KOVO_FAST_TEST_JOBS")
-        tests_failed="$fail"; fail=0
-        run node --test "${CONC[@]}" --test-reporter=spec --test-reporter-destination=stdout \
-          --test-reporter=./scripts/lib/self-check-failed-files-reporter.mts \
-          --test-reporter-destination="$FAILED_FILES_LOG" "${TESTS[@]}"
-        if ((fail)) && [[ -s "$FAILED_FILES_LOG" ]]; then
-          mapfile -t FAILED_TEST_FILES <"$FAILED_FILES_LOG"
-          echo "worker-self-check: ${#FAILED_TEST_FILES[@]} failing impacted test file(s): ${FAILED_TEST_FILES[*]}"
-        fi
-        ((tests_failed == 0)) || fail=1
-      else echo "no impacted fast tests"; fi
-    else
-      echo "worker-self-check: FAILED: test selection"; failed_step
+  CSV="$(IFS=,; echo "${SELECT_CHANGED[*]}")"
+  SELECTION="$LOG_DIR/selection.json"
+  RESULT="$LOG_DIR/test-result.txt"
+  TESTS_CHOSEN=unknown TESTS_RUN=unknown TESTS_DEFERRED=unknown
+  if node scripts/lib/worker-self-check-select.mts --changed "$CSV" \
+    --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}" >"$SELECTION"; then
+    run node scripts/lib/worker-self-check-run.mts --selection "$SELECTION" --changed "$CSV" --result "$RESULT"
+    if [[ -s "$RESULT" ]]; then
+      { read -r TESTS_CHOSEN TESTS_RUN TESTS_DEFERRED; mapfile -t FAILED_TEST_FILES; } <"$RESULT"
+      ((${#FAILED_TEST_FILES[@]} == 0)) ||
+        echo "worker-self-check: ${#FAILED_TEST_FILES[@]} failing impacted test file(s): ${FAILED_TEST_FILES[*]}"
     fi
   else
     echo "worker-self-check: FAILED: worker-self-check-select"; failed_step
@@ -265,5 +263,11 @@ elif ((${#INCONCLUSIVE_STEPS[@]})); then status=INCONCLUSIVE
     "$(IFS=';'; echo "${INCONCLUSIVE_STEPS[*]}")"
 else status=OK
 fi
-printf '\nworker-self-check: %s in %ss\n' "$status" "$(( $(date +%s) - t0 ))"
+WALL_S="$(($(date +%s) - t0))"
+# `times` runs in this shell, not in $(...): a subshell starts with zeroed child times. Line 2 is the children.
+LC_ALL=C times >"$LOG_DIR/times.txt"
+CPU_S="$(LC_ALL=C awk -F'[ms ]+' '{ s += $1 * 60 + $2 + $3 * 60 + $4 } END { printf "%.1f", s }' "$LOG_DIR/times.txt")"
+printf '\nSELF_CHECK_COST tests_chosen=%s tests_run=%s tests_deferred=%s wall_s=%s cpu_s=%s status=%s\n' \
+  "$TESTS_CHOSEN" "$TESTS_RUN" "$TESTS_DEFERRED" "$WALL_S" "$CPU_S" "$status"
+printf 'worker-self-check: %s in %ss\n' "$status" "$WALL_S"
 exit "$fail"
