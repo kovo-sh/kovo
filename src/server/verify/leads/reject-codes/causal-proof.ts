@@ -53,6 +53,9 @@ export const CAUSAL_PROOF_REJECT_CODES: OracleRejectCodes = {
     // PGT-E5 `sensitive_disclosure` route: the claim lacks a path / mode, or host custody could not arm a cited arm.
     missing_disclosure_claim: 'inconclusive',
     causal_disclosure_unarmed: 'inconclusive',
+    // The same route, blocked only on Tier 1 custody (mint, tenancy, peer or withheld-pair control) after an anonymous
+    // caller was refused every exposure. Never a refutation: a live authenticated exposure may reach Tier 2 intake.
+    causal_disclosure_custody_blocked: 'structural_block',
     // PGT5-K6 canary-less write: host custody could not arm a cited arm of the small-domain / delta request. A
     // structural block, never a refutation: a live authenticated 2xx write it blocked may reach Tier 2 intake.
     causal_write_unarmed: 'structural_block',
