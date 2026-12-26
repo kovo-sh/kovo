@@ -87,7 +87,13 @@ const pinLog = phaseLog(PIN, '[pins] stale pin: <file>:<name> is no longer a Wea
 /** The gate's log for the gated members, or null when they pass. */
 type Verdict = (members: readonly string[]) => string | null
 
-async function run(env: Env, names: readonly string[], verdict: Verdict, checks: ChecksFake) {
+async function run(
+  env: Env,
+  names: readonly string[],
+  verdict: Verdict,
+  checks: ChecksFake,
+  drumLeads: readonly string[] = [],
+) {
   const gated: string[][] = []
   const asked: Array<{ commits: string[][]; phases: readonly string[] }> = []
   const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
@@ -120,6 +126,7 @@ async function run(env: Env, names: readonly string[], verdict: Verdict, checks:
         remoteGate: 'off',
         stateDir: env.stateDir,
         opusReview: false,
+        drumLeads,
       },
       {
         gate,
@@ -208,6 +215,19 @@ describe('runMergeBatch: static-only red gates', () => {
       /^ejected: typecheck errors in b1\.ts merged with .*rest re-gated green$/,
     )
     assert.deepEqual(r.asked, [])
+  })
+
+  test('a red batch with piggybacked tickets is blamed by line too, never split by priority', async t => {
+    const env = setup(t, ['b1', 'b2', 'b3'])
+    const verdict: Verdict = m => (m.includes('b3') ? tscLog('b3') : null)
+    const r = await run(env, ['b1', 'b2', 'b3'], verdict, { kind: 'inconclusive' }, ['b1'])
+    assert.deepEqual(r.gated, [
+      ['b1', 'b2', 'b3'],
+      ['b1', 'b2'],
+    ])
+    assert.deepEqual(r.merged, ['b1', 'b2'])
+    assert.match(r.row('b3').note, /^ejected: typecheck errors in b3\.ts/)
+    assert.ok(!r.lines.some(l => l.startsWith('PIGGYBACK_EJECT')))
   })
 
   test('a culprit named only by the check re-run in round 1 still settles on its own gate', async t => {
