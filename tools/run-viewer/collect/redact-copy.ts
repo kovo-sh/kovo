@@ -71,8 +71,9 @@ const PROVIDER_KEY_RE = /(?:(?<![A-Za-z0-9])|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))sk-[A-
 const PRIVATE_KEY_BEGIN_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
 const HEADER_PAIR_NAME_RE = /^(?:(?:set-)?cookie|(?:proxy-)?authorization|x-api-key)$/i
 /**
- * The same `{"name": "Cookie", "value": "…"}` pair inside text that is not JSON as a whole, such as a chat message or a cut
- * tool output. Its quotes and the space between may be escaped; a value cut before its closing quote runs to the end of the text.
+ * The same `{"name": "Cookie", "value": "…"}` pair with its quotes and the space between escaped, even over several lines
+ * as in a shell script; {@link cleanJsonInText} reads the unescaped one in any key order. A value cut before its closing
+ * quote runs to the end of the text.
  */
 const HEADER_PAIR_TEXT_RE =
   /((?<!\\)(\\*)"name\2"[\s\\nrt]*:[\s\\nrt]*\2"(?:(?:set-)?cookie|(?:proxy-)?authorization|x-api-key)\2"[\s\\nrt]*,[\s\\nrt]*\2"value\2"[\s\\nrt]*:[\s\\nrt]*\2")[^]*?(?=(?<!\\)\2"|$)/gi
@@ -96,44 +97,126 @@ function stringEnd(text: string, open: number): number {
   return text.length
 }
 
-const COOKIE_LIST_RE = /(?<!\\)"cookies"\s*:\s*\[/gi
+/** What may follow a string in JSON; a quote pair followed by anything else is not one string. */
+const AFTER_STRING_RE = /\s*([:,}\]]|$)/y
 
-/** Every `"value"` string in a `"cookies": […]` list, whatever the cookie is called, up to the end of the list or of a cut text. */
-function cleanCookieLists(text: string): string {
+/** The delimiter after a string that closes at `end` (empty at the end of the text), or null when none follows. */
+function delimiterAfter(text: string, end: number): string | null {
+  AFTER_STRING_RE.lastIndex = end + 1
+  return AFTER_STRING_RE.exec(text)?.[1] ?? (end >= text.length ? '' : null)
+}
+
+/** One open bracket of the JSON found in a text. The text itself is the first one, as its start may have been cut off. */
+interface JsonFrame {
+  readonly open: '{' | '['
+  /** Which strings in here are credentials whatever stands beside them: a header's list, or the values of a cookie list. */
+  readonly cleans: 'all' | 'values' | 'none'
+  /** Whether this is (part of) the `value` of an object that may still turn out to be a header. */
+  readonly inValue: boolean
+  /** Where this frame's strings start in the list of those held until their object's `name` is known. */
+  readonly heldFrom: number
+  key: string | null
+  isHeader: boolean
+}
+
+const TEXT_FRAME: JsonFrame = {
+  open: '{',
+  cleans: 'none',
+  inValue: false,
+  heldFrom: 0,
+  key: null,
+  isHeader: false,
+}
+
+/**
+ * Credentials that only the JSON around them gives away, in text that need not be JSON as a whole or may be cut: every
+ * string in a sensitive header's list, the `value` of a `{ name, value }` header in any key order, and every `value` in a
+ * `"cookies"` list, whatever the cookie is called. A list or object that never closes runs to the end of the text.
+ */
+function cleanJsonInText(text: string): string {
+  const found: [start: number, end: number][] = []
+  const held: [start: number, end: number][] = []
+  const stack: JsonFrame[] = [{ ...TEXT_FRAME }]
+  const settle = (frame: JsonFrame): void => {
+    if (frame.isHeader) for (const span of held.slice(frame.heldFrom)) found.push(span)
+    if (frame.isHeader || !frame.inValue) held.length = frame.heldFrom
+  }
+  /** The fields outside any bracket so far are one object's; what follows is not. */
+  const endTextFrame = (): void => {
+    settle(stack[0]!)
+    stack[0] = { ...TEXT_FRAME }
+  }
+  const token = /(?<!\\)"|[[\]{}]/g
+  let after = 0
+  for (let at = token.exec(text); at; at = token.exec(text)) {
+    const mark = at[0]
+    const gap = text.slice(after, at.index).replace(/\s+/g, '')
+    const key = gap === ':' ? stack.at(-1)!.key : null
+    // Prose between two fields outside any bracket: they do not belong to one object.
+    if (stack.length === 1 && !/^(?::[\w.+-]*)?,?$/.test(gap)) endTextFrame()
+    const frame = stack.at(-1)!
+    if (mark === '{' || mark === '[') {
+      const isHeaderList = mark === '[' && key !== null && HEADER_PAIR_NAME_RE.test(key)
+      const isCookies = mark === '[' && key === 'cookies'
+      const inherited = frame.cleans === 'none' && isCookies ? 'values' : frame.cleans
+      stack.push({
+        open: mark,
+        cleans: isHeaderList ? 'all' : inherited,
+        inValue: frame.inValue || (frame.open === '{' && key === 'value'),
+        heldFrom: held.length,
+        key: null,
+        isHeader: false,
+      })
+    } else if (mark !== '"') {
+      if (stack.length === 1) endTextFrame()
+      else if (frame.open === (mark === '}' ? '{' : '[')) {
+        settle(frame)
+        stack.pop()
+      }
+    } else {
+      const start = at.index + 1
+      let end = stringEnd(text, at.index)
+      const delimiter = delimiterAfter(text, end)
+      const isListItem = frame.cleans === 'all' && frame.open === '['
+      const isValue = key !== null || isListItem
+      if (!isValue && delimiter === null) {
+        // A stray quote: the next one may open a string.
+        if (stack.length === 1) endTextFrame()
+        else frame.key = null
+        after = start
+        continue
+      }
+      // A string cut off at a line end: the quote found belongs to a later line.
+      const line = delimiter === null ? text.indexOf('\n', start) : -1
+      if (line !== -1 && line < end) end = line
+      if (!isValue && delimiter === ':') frame.key = text.slice(start, end).toLowerCase()
+      else {
+        const inObjectValue = frame.open === '{' && key === 'value'
+        if (key === 'name' && HEADER_PAIR_NAME_RE.test(text.slice(start, end))) frame.isHeader = true
+        if (end > start) {
+          if (frame.cleans === 'all' || (frame.cleans === 'values' && key === 'value'))
+            found.push([start, end])
+          else if (frame.inValue || inObjectValue) held.push([start, end])
+        }
+        frame.key = null
+      }
+      token.lastIndex = end + 1
+    }
+    after = token.lastIndex
+  }
+  for (const frame of stack.reverse()) settle(frame)
+
   let out = ''
   let copied = 0
-  let after = 0
-  for (const list of text.matchAll(COOKIE_LIST_RE)) {
-    if (list.index < after) continue
-    const token = /["[\]]/g
-    token.lastIndex = list.index + list[0].length
-    let depth = 1
-    let last = { text: '', end: token.lastIndex }
-    after = text.length
-    for (let at = token.exec(text); at; at = token.exec(text)) {
-      if (at[0] === '[') depth += 1
-      else if (at[0] === ']') depth -= 1
-      else {
-        const end = stringEnd(text, at.index)
-        const isValue = last.text === 'value' && text.slice(last.end + 1, at.index).trim() === ':'
-        if (isValue && end > at.index + 1) {
-          out += text.slice(copied, at.index + 1) + REDACTED
-          copied = end
-        }
-        last = { text: text.slice(at.index + 1, end), end }
-        token.lastIndex = end + 1
-      }
-      if (depth === 0) {
-        after = token.lastIndex
-        break
-      }
-    }
+  for (const [start, end] of found.sort((a, b) => a[0] - b[0])) {
+    out += text.slice(copied, start) + REDACTED
+    copied = end
   }
   return out + text.slice(copied)
 }
 
 function cleanKnownShapes(text: string): string {
-  return cleanCookieLists(cleanPrivateKeys(text))
+  return cleanJsonInText(cleanPrivateKeys(text))
     .replace(HEADER_PAIR_TEXT_RE, (_match, lead: string) => lead + REDACTED)
     .replace(URL_PASSWORD_RE, (match, lead: string, password: string) =>
       isRedactionPlaceholder(password) ? match : lead + REDACTED,
