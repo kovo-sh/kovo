@@ -101,7 +101,10 @@ test('a whole row opens its run, and coming back finds the list as it was', asyn
   await signIn.close()
 
   const openPage = async (path: string) => {
-    const context = await browser.newContext({ storageState, viewport: { width: 1280, height: 720 } })
+    const context = await browser.newContext({
+      storageState,
+      viewport: { width: 1280, height: 720 },
+    })
     const page = await context.newPage()
     await page.goto(`${base}${path}`)
     return page
@@ -272,7 +275,10 @@ test('a whole row opens its run, and coming back finds the list as it was', asyn
       ['rows-run', runPath],
     ] as const) {
       const page = await openPage(path)
-      await page.locator(path === '/' ? 'tbody tr' : LIST).first().waitFor()
+      await page
+        .locator(path === '/' ? 'tbody tr' : LIST)
+        .first()
+        .waitFor()
       for (const width of [1100, 1280, 1440])
         for (const colorScheme of ['light', 'dark'] as const) {
           const label = `${name} ${width} ${colorScheme}`
