@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { GLOBAL_TIMERS } from '../retry-backoff.ts'
 import { createSseRefreshCoalescer } from '../run/data.tsx'
+import type { AgentChat, RunTimeline } from '../../actions/run-timeline.ts'
+import { openChatFeed, type ChatFeed, type ChatRequest, type ChatState } from './chat-feed.ts'
 import { watchRunEvents } from './feed.ts'
 
 export type LiveJson<T> =
@@ -54,6 +56,54 @@ export function useLiveJson<T>(runId: string, path: string, since: number): Live
     }
   }, [runId, path, since])
   return state
+}
+
+async function fetchChat(url: string, signal: AbortSignal): Promise<AgentChat> {
+  const response = await fetch(url, { signal })
+  if (response.status === 404) throw new Error('This run recorded no such agent.')
+  if (!response.ok) throw new Error(`The server answered ${response.status}.`)
+  return (await response.json()) as AgentChat
+}
+
+/**
+ * One agent's chat, loaded in pieces around `firstTurn` (null: the newest turns) and brought up to date whenever
+ * `timeline` is refreshed. `onBeforeChange` runs while the previous state is still on screen.
+ */
+export function useAgentChat(opts: {
+  readonly runId: string
+  readonly agentId: string
+  readonly firstTurn: number | null
+  readonly timeline: RunTimeline
+  readonly onBeforeChange: () => void
+}): { readonly state: ChatState; readonly ask: (request: ChatRequest) => void } {
+  const { runId, agentId, timeline } = opts
+  const [state, setState] = useState<ChatState>({ kind: 'loading' })
+  const feed = useRef<ChatFeed | null>(null)
+  const seen = useRef(timeline)
+  useEffect(() => {
+    const abort = new AbortController()
+    const path = `/api/runs/${runId}/timeline/agents/${encodeURIComponent(agentId)}`
+    feed.current = openChatFeed({
+      firstTurn: opts.firstTurn,
+      load: (start, end) => {
+        const query = new URLSearchParams({ start: String(start) })
+        if (end !== null) query.set('end', String(end))
+        return fetchChat(`${path}?${query}`, abort.signal)
+      },
+      onChange: next => {
+        if (abort.signal.aborted) return
+        opts.onBeforeChange()
+        setState(next)
+      },
+    })
+    return () => abort.abort()
+  }, [runId, agentId])
+  useEffect(() => {
+    if (seen.current === timeline) return
+    seen.current = timeline
+    feed.current?.ask('refresh')
+  }, [timeline])
+  return { state, ask: request => feed.current?.ask(request) }
 }
 
 /** The current time, ticking only while something is running. */

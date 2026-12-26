@@ -131,7 +131,7 @@ describe('stage-1 structural index', () => {
       pathTemplate: routeTemplateOf(path),
       multiplex: { kind: 'none' },
       rawPath: path,
-      mounts: [{ origin: null, basePrefix: '' }],
+      mounts: [{ kind: 'relative', basePrefix: '' }],
       sourceFile: 'spec.json',
       line,
       mountChain: [],

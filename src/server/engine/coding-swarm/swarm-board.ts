@@ -44,6 +44,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { confirmationDedupKey } from './board-confirmation-key.ts'
 import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
 import { leadDedupKey } from './board-lead-key.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
@@ -654,17 +655,17 @@ export class SwarmBoard {
   }
 
   /**
-   * Record a kernel-settled confirmation (floor or agentic); `null` when its receipt id (or its `oracle`,
-   * `origin` + `operationKey`) is already on the board, so one evidence set never scores twice. A NEW row writes its capsule
-   * through the receipt plane first; a write the disk refuses is `withheld` on the row, never a lost confirmation.
+   * Record a kernel-settled confirmation (floor or agentic); `null` when its receipt id or `confirmationDedupKey` is
+   * already on the board, so one evidence set never scores twice. A NEW row writes its capsule through the receipt
+   * plane first; a write the disk refuses is `withheld` on the row, never a lost confirmation.
    */
   markConfirmed(c: SwarmConfirmationInput): SwarmBoardEvent | null {
     this.assertLive()
     if (c.receiptId.length === 0)
       throw new Error('SwarmBoard.markConfirmed: a kernel receipt id is required')
     const operationKey = c.operationKey === null ? null : parseCanonicalOperationKey(c.operationKey)
-    const op =
-      operationKey === null ? null : `${c.oracle}\u0000${c.origin ?? ''}\u0000${operationKey}`
+    const settles = provedOracleRefsOf(c)
+    const op = operationKey === null ? null : confirmationDedupKey(c, operationKey, settles)
     if (this.receipts.has(c.receiptId) || (op !== null && this.operations.has(op))) return null
     const capsule: ConfirmedCapsule =
       this.receiptPlane.kind === 'bound'
@@ -678,7 +679,7 @@ export class SwarmBoard {
       kind: 'confirmed',
       workerId,
       oracle,
-      settles: provedOracleRefsOf(c),
+      settles,
       receiptId,
       operationKey,
       origin,
@@ -729,10 +730,9 @@ export class SwarmBoard {
   /**
    * O(N) worker view of the events with `seq > cursor`: every confirmation by another worker, notes addressed to
    * `workerId`, every host system alert, every other worker's lead whose target area overlaps the worker's own,
-   * and lifecycle events of other workers whose (canonical) area overlaps the worker's own,
-   * and every sibling's shared `fact`. Untargeted Root-only `board` notes
-   * and the worker's own events are skipped (a checkpoint resume re-reads its own posts from `readDeltaSince(0)`); the
-   * returned cursor is the board head (deltas compose). Delivered facts count `board.fact_delivered`.
+   * lifecycle events of other workers whose (canonical) area overlaps its own, and every sibling's shared `fact`.
+   * Untargeted Root-only `board` notes and the worker's own events are skipped (a checkpoint resume re-reads its own
+   * posts from `readDeltaSince(0)`); the returned cursor is the board head. Delivered facts count `board.fact_delivered`.
    */
   readScopedDeltaFor(workerId: string, cursor: number): SwarmBoardDelta {
     const { cursor: head, events } = this.readDeltaSince(cursor)

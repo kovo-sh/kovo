@@ -6,7 +6,7 @@
  *                 landed commits changed non-test recall LOC, and nothing landed on its touched subdirs for the quiet
  *                 tail. The newest council wins; a hunted council is due again only for commits its recorded hunt
  *                 sha does not contain (a later milestone from the same room).
- *   drift         >= `driftCommits` non-test recall-path commits since `lastFnHuntSha`.
+ *   drift         >= `driftCommits` non-test recall-path commits, each subdir counted since its own last hunt.
  *
  * Fails closed (`yield`) while any earlier `fn-hunt-*` pack is undisposed or the live lease list is truncated. A quiet
  * tail still running carries `retryAt`, because a caller caching the answer on its inputs would never see it expire.
@@ -19,11 +19,10 @@ interface Leases {
   activeLeaseFiles: string[]
   activeLeaseFilesTruncated: boolean
 }
-const { activeLeases, computeDelta, PRODUCTION_PATHSPEC } = (await import(
+const { activeLeases, PRODUCTION_PATHSPEC } = (await import(
   new URL('../bug-hunt-gate.mjs', import.meta.url).href
 )) as {
   activeLeases(repo: string, env?: NodeJS.ProcessEnv): Leases
-  computeDelta(repo: string, baseSha: string): { nonTestCommits: number }
   PRODUCTION_PATHSPEC: readonly string[]
 }
 const { git, isReachable } = (await import(
@@ -75,7 +74,9 @@ export type FnHuntDecision = FnHuntFire | FnHuntYield
 interface CouncilLedger {
   proposals: Record<string, unknown>[]
   huntedCouncils: Record<string, unknown>
+  /** Baseline of every subdir without its own entry in `fnHuntSubdirShas`. */
   lastFnHuntSha: string | null
+  fnHuntSubdirShas: Record<string, string>
 }
 interface Landing {
   sha: string
@@ -212,23 +213,33 @@ function judgeCouncil(
   return nowMs < quietAtMs ? skip('quiet_tail', quietAtMs) : { kind: 'ready', shards }
 }
 
-/** Shards of the drift since the last hunt, or null below the threshold (or with no reachable baseline). */
+/**
+ * Shards of the unaudited drift, each subdir measured from its own last hunt; null below the threshold. Only commits
+ * under a returned shard count: a subdir whose drift nets to zero is never audited, so its baseline could not move on.
+ */
 function driftShards(o: FnHuntInputs): FnHuntShard[] | null {
-  const since = o.ledger.lastFnHuntSha
-  if (since === null) return null
-  if (!isReachable(o.repo, since)) {
-    o.probeErrors.push('fn_hunt_sha_unreachable')
-    return null
+  const byBaseline = new Map<string, string[]>()
+  for (const subdir of RECALL_SUBDIRS) {
+    const since = o.ledger.fnHuntSubdirShas[subdir] ?? o.ledger.lastFnHuntSha
+    if (since === null) continue
+    byBaseline.set(since, [...(byBaseline.get(since) ?? []), `src/server/${subdir}`])
   }
-  const min = o.driftCommits ?? DRIFT_COMMITS
-  // All production paths: an upper bound on the recall-path commits counted next.
-  if (computeDelta(o.repo, since).nonTestCommits < min) return null
-  const range = `${since}..HEAD`
-  const revs = git(o.repo, ['rev-list', '--no-merges', range, '--', ...RECALL_PATHSPEC])
-  if (lines(revs).length < min) return null
-  const diff = ['diff', '--no-renames', '--numstat', range, '--', ...RECALL_PATHSPEC]
-  const shards = shardsOf(git(o.repo, diff))
-  return shards.length ? shards : null
+  const shards: FnHuntShard[] = []
+  const commits = new Set<string>()
+  for (const [since, paths] of byBaseline) {
+    if (!isReachable(o.repo, since)) {
+      o.probeErrors.push('fn_hunt_sha_unreachable')
+      continue
+    }
+    const range = `${since}..HEAD`
+    const diff = ['diff', '--no-renames', '--numstat', range, '--', ...paths, ...TEST_EXCLUDES]
+    const drifted = shardsOf(git(o.repo, diff))
+    if (drifted.length === 0) continue
+    shards.push(...drifted)
+    const revs = ['rev-list', '--no-merges', range, '--', ...drifted.map(s => s.path)]
+    for (const sha of lines(git(o.repo, [...revs, ...TEST_EXCLUDES]))) commits.add(sha)
+  }
+  return shards.length > 0 && commits.size >= (o.driftCommits ?? DRIFT_COMMITS) ? shards : null
 }
 
 export interface FnHuntInputs {

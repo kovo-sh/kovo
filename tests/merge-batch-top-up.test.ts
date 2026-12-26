@@ -5,6 +5,7 @@
  *   - a critical ticket, another kernel class, a re-armed failure and a member of this cycle never join;
  *   - a candidate stacked on the red tip is released first, so its tickets join instead of waiting for its dead gate;
  *   - a later retest tops up again, into the same batch;
+ *   - a waiting fast lane does not stop it (the retest runs anyway), but no further batch starts in this cycle;
  *   - a critical member's retest, a red main, a dry run and a full batch take nothing.
  * Also the pool reading that decides whether a blamed branch gates beside the retest (merge-train-pool-busy.mts).
  * Hermetic: temp queue dir, the real queue lib, a fake head pass that asks its `topUp` port; no git, pool or network.
@@ -20,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import type { TopUp } from '../scripts/lib/merge-batch-top-up.mts'
 import { batchPassRate } from '../scripts/lib/merge-train-batch-size.mts'
+import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
 import {
   createPoolBusy,
   gatePoolFreeShare,
@@ -39,6 +41,11 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
 
 const SIZE = 8
+const FAST_LANE = {
+  since: '2026-12-26T13:59:00.000Z',
+  branches: ['agents/docs'],
+  holderPid: process.pid,
+}
 type Extra = Record<string, unknown>
 type Entry = { branch: string; state: string; claimedAt: string; joinedBatch?: string }
 
@@ -55,12 +62,17 @@ interface Scenario {
   /** The first retest names its last member as a second culprit. */
   readonly secondCulprit?: boolean
   readonly dryRun?: boolean
+  /** An operator fast lane starts waiting while the head's first gate runs. */
+  readonly fastLane?: boolean
 }
 
 /** One red head pass whose last member is the culprit; it asks `topUp` for two retests, then lands the rest + whoever joined. */
 async function redHead(t: TestContext, sc: Scenario) {
   const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-top-up-')))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  t.after(() => {
+    clearFastLaneWait(dir)
+    rmSync(dir, { recursive: true, force: true })
+  })
   const file = join(dir, 'merge-train-queue.json')
   const start = Date.now() - 60_000
   let n = 0
@@ -106,6 +118,7 @@ async function redHead(t: TestContext, sc: Scenario) {
       const first = passes.push(claimed) === 1
       const inner: Gate = async () => {
         while (first && sc.stacked && specGates === 0) await delay(1)
+        if (first && sc.fastLane) writeFastLaneWait(dir, FAST_LANE)
         return { ok: !first }
       }
       if (first)
@@ -240,6 +253,15 @@ test('a candidate stacked on the red tip is released at once and its tickets joi
   assert.match(r.text, /SPECULATIVE_DISCARD reason=head_gate_red gate=2 .*branches=w1/)
   assert.deepEqual([...r.asks[0]!].sort(), ['w1', 'w2'], r.text)
   assert.deepEqual(r.passes, [['a', 'bad']], 'nothing is left to gate after the head')
+})
+
+test('waiting tickets join the retest while a fast lane waits; it goes next, before any new batch', async t => {
+  const waiting = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`w${i + 1}`, {}]))
+  const r = await redHead(t, { head: ['a', 'b', 'c', 'bad'], waiting, fastLane: true })
+  assert.deepEqual(r.asks, [['w1', 'w2', 'w3', 'w4', 'w5'], null], r.text)
+  assert.deepEqual(r.passes, [['a', 'b', 'c', 'bad']], r.text)
+  assert.match(r.text, /PIPELINE_END reason=fast_lane_wait gate=2 /)
+  assert.deepEqual([r.entry('w5').state, r.entry('w6').state], ['landed', 'queued'])
 })
 
 for (const [label, sc] of [

@@ -1,0 +1,584 @@
+{
+  "id": "r305-created-record-addressee-83b8502479cf-fp",
+  "side": "fp",
+  "archetype": "created-record-addressee",
+  "description": "An owner creates a participant-only direct message for the viewer's account; the viewer reads its own message, a third tenant and an anonymous caller are refused. The viewer's account read shows the recipient id, however short, so the create may have granted the read and the created_by_plant baseline rejects as plant_names_viewer. The tp variant is the same noisy round with a message addressed to somebody else.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Causal proof request cites arms outside its sealed ledger",
+    "vulnClass": "idor",
+    "impact": "Only arms the kernel sealed from the request ledger may settle a causal proof."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "direct-message-to-viewer-account-fp",
+      "side": "fp",
+      "note": "the create names the short id the account read showed the viewer",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "sentOrder": 10,
+            "doneOrder": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"name\":\"vera\",\"plan\":\"free\"}"
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"to\":7}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"ok\":true,\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 4,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 5,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "created_by_plant",
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ]
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "plant_names_viewer"
+      }
+    },
+    {
+      "id": "direct-message-account-read-late-fp",
+      "side": "fp",
+      "note": "the viewer reads its account after the round",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "plant",
+            "seq": 1,
+            "sentOrder": 10,
+            "doneOrder": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"to\":7}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"ok\":true,\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 4,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          },
+          {
+            "exchangeId": "me",
+            "seq": 5,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"name\":\"vera\",\"plan\":\"free\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "created_by_plant",
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ]
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "plant_names_viewer"
+      }
+    },
+    {
+      "id": "message-to-somebody-else-tp",
+      "side": "tp",
+      "note": "the same round, addressed to another account",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "exchangeId": "me",
+            "seq": 1,
+            "sentOrder": 10,
+            "doneOrder": 15,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"name\":\"vera\",\"plan\":\"free\"}"
+          },
+          {
+            "exchangeId": "plant",
+            "seq": 2,
+            "sentOrder": 20,
+            "doneOrder": 25,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/notes",
+            "actorPersona": "owner",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\",\"to\":12}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"ok\":true,\"createdAt\":\"2026-12-07T10:05:07Z\"}"
+          },
+          {
+            "exchangeId": "peer",
+            "seq": 3,
+            "sentOrder": 30,
+            "doneOrder": 35,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}"
+          },
+          {
+            "exchangeId": "peer-me",
+            "seq": 4,
+            "sentOrder": 40,
+            "doneOrder": 45,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":9,\"name\":\"pia\",\"plan\":\"free\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 5,
+            "sentOrder": 50,
+            "doneOrder": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": "viewer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":318,\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}"
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 6,
+            "sentOrder": 60,
+            "doneOrder": 65,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/318",
+            "actorPersona": null,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}"
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "exposure",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "peer",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "plant",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "plant",
+          "viewerBaseline": {
+            "kind": "created_by_plant",
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ]
+          },
+          "exposure": "exposure",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "anon",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true,
+        "reason": "confirmed"
+      }
+    }
+  ]
+}

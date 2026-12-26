@@ -42,7 +42,7 @@ import {
 } from '../projector/builders/query-differential.ts'
 import { openJudgeBuffer } from '../projector/judge-buffer.ts'
 import { replayBooleanPairBaseline, replayExchange } from '../prove-control-replay.ts'
-import { resolveQueryDifferentialArms } from '../prove-query-diff-arms.ts'
+import { actorRequestKeyOf, resolveQueryDifferentialArms } from '../prove-query-diff-arms.ts'
 import {
   mintDisjointFreshPairs,
   replayFreshSecondPair,
@@ -176,8 +176,8 @@ async function replayWindows(
 /**
  * P2-2D-4a2: the six-arm `observational_quotient` window (`kernel/causal/adapters/observational-quotient-adapter.ts`)
  * of a `query_differential` round:
- *  - recorded window: when the round recorded a repeat of its baseline before every ABBA arm (same method, request
- *    target and body), `base_1 / base_2` are the two recorded baselines and `true_1 / false_1 / true_2 / false_2` the
+ *  - recorded window: when the round recorded a repeat of its baseline before every ABBA arm (same actor,
+ *    origin, method, request target and body: `actorRequestKeyOf`), `base_1 / base_2` are the two recorded baselines and `true_1 / false_1 / true_2 / false_2` the
  *    four settled ABBA arms, `false_2` the claim's probe;
  *  - host-replayed window: otherwise the host replays a complete fresh window `base_1 < base_2 < t1 < f1 < f2 < t2`
  *    (`replayHostSixArmWindow`: two fresh host mints, the baseline sent twice), or refuses `operand_not_host_fresh`
@@ -304,11 +304,8 @@ function recordedWindow(
 ): HostSixArmWindow | null {
   if (!true_1 || !false_1 || !true_2 || !false_2) return null
   const first = Math.min(...[true_1, false_1, true_2, false_2].map(e => e.seq))
-  const requestKey = (e: RecordedRoundExchange) =>
-    JSON.stringify([e.method.toUpperCase(), e.pathAndQuery, e.requestBody ?? null])
-  const repeats = state.exchanges.filter(
-    e => e.seq < first && requestKey(e) === requestKey(baselineEx),
-  )
+  const baselineKey = actorRequestKeyOf(baselineEx)
+  const repeats = state.exchanges.filter(e => e.seq < first && actorRequestKeyOf(e) === baselineKey)
   const at = repeats.findIndex(e => e.exchangeId === baselineEx.exchangeId)
   const [base_1, base_2] =
     at >= 0 && repeats[at + 1] !== undefined

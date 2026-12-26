@@ -23,7 +23,12 @@ import { openRedirectScriptPageRound } from '../../prove-header-contract-settlem
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { nonAuthzMintLedgerOf } from '../../prove-host-mints.ts'
 import { roundScriptPagesNavigated } from '../../prove-live-nav-arms.ts'
-import { firstRoleArm, oracleModeContractsOf } from '../../prove-oracle-routing.ts'
+import {
+  oracleModeContractsOf,
+  roleArmOf,
+  soleRoleArms,
+  type SoleRoleArms,
+} from '../../prove-oracle-routing.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { roundRoleSlotGap } from '../../prove-role-arity.ts'
@@ -48,12 +53,14 @@ export type HeaderContractWitness =
   | { readonly kind: 'live_nav'; readonly witness: LiveNavWitness }
   | { readonly kind: 'cors_read'; readonly witness: BrowserCrossOriginReadWitness }
 
+type HeaderContractSlots = SoleRoleArms<'variant' | 'control', RecordedProveExchange>
+
 /** The round's mode, host-minted canary origin and recorded arms (pure: the preparation reads the same). */
 interface HeaderContractArms {
   readonly mode: HeaderContractMode
   readonly canary: string | undefined
-  readonly variant: RecordedProveExchange | undefined
-  readonly control: RecordedProveExchange | undefined
+  /** The one exchange of each `kovo.http` slot, or the gap naming a slot that holds several. */
+  readonly slots: HeaderContractSlots
   /** Root script pages navigated in an `open_redirect` round: it is judged on them alone. */
   readonly scripted: boolean
 }
@@ -64,17 +71,15 @@ export function headerContractArmsOf({
 }: Pick<ProjectorSettlementContext, 'state' | 'input'>): HeaderContractArms {
   const ledger = nonAuthzMintLedgerOf(state)
   const contracts = oracleModeContractsOf(input.oracle, input.mode)
-  const roleArmOf = (role: string) => firstRoleArm(state.exchanges, contracts, role)
-  const variant = roleArmOf('variant')
   const mode = modeOf(input, ledger)
   if (mode === 'open_redirect')
     return {
       mode,
       canary: ledger.redirectCanaries.at(-1),
-      // The latest exchange under the variant's tag: a resend after an edge turn-away (503 + Retry-After) is the arm,
-      // and the kernel admits the earlier copies only as byte-identical turned-away retries.
-      variant: variant && state.exchanges.findLast(e => e.roleTag === variant.roleTag),
-      control: roleArmOf('control'),
+      slots: soleRoleArms(withoutResentVariants(state.exchanges, contracts), contracts, [
+        'variant',
+        'control',
+      ]),
       // Script pages first: the host never sends its planned HTTP twin into a round whose root script pages navigated
       // (that traffic would sit outside the script-page arms).
       scripted: roundScriptPagesNavigated(state) > 0,
@@ -82,10 +87,66 @@ export function headerContractArmsOf({
   return {
     mode,
     canary: ledger.corsCanaryOrigins.at(-1),
-    variant,
-    // A scripted control under any registry synonym of `control` is the arm; the kernel still proves it anonymous.
-    control: roleArmOf('control') ?? roleArmOf('anon'),
+    slots: corsSlotsOf(state.exchanges, contracts),
     scripted: false,
+  }
+}
+
+type RoleContracts = ReturnType<typeof oracleModeContractsOf>
+
+/**
+ * An `open_redirect` round without the earlier copies of a variant resent under one tag: a resend after an edge turn-away
+ * (503 + Retry-After) is the arm, and the kernel, which reads every exchange in the round's transcript, admits the earlier
+ * copies only as byte-identical turned-away retries. Variants bound under different tags stay: that slot is ambiguous.
+ */
+function withoutResentVariants(
+  exchanges: readonly RecordedProveExchange[],
+  contracts: RoleContracts,
+): readonly RecordedProveExchange[] {
+  const read = roleArmOf(exchanges, contracts, 'variant')
+  switch (read.kind) {
+    case 'none':
+    case 'one':
+      return exchanges
+    case 'several': {
+      if (read.tags.length > 1) return exchanges
+      const resent = new Set(read.arms.slice(0, -1))
+      return exchanges.filter(e => !resent.has(e))
+    }
+    default:
+      return assertNever(read, 'RoleArm')
+  }
+}
+
+/**
+ * The host's one anonymous control, `undefined` when it sent none. Only the host tags `anon`, and one control may record
+ * several such exchanges: a resend after a gateway flap, then a login redirect's landing page and re-request
+ * (`redirectClosureOf`). The first is the control itself and its last re-request is the arm, so a wall that opens after its
+ * redirect is judged on what it then served.
+ */
+function hostAnonArmOf(
+  exchanges: readonly RecordedProveExchange[],
+): RecordedProveExchange | undefined {
+  const sent = exchanges.filter(e => e.roleTag === 'anon')
+  const [control] = sent
+  return sent.findLast(
+    e =>
+      e.method === control?.method &&
+      e.origin === control.origin &&
+      e.pathAndQuery === control.pathAndQuery,
+  )
+}
+
+/** A scripted control under any registry synonym of `control`, else the host's, is the arm; the kernel still proves it anonymous. */
+function corsSlotsOf(
+  exchanges: readonly RecordedProveExchange[],
+  contracts: RoleContracts,
+): HeaderContractSlots {
+  const slots = soleRoleArms(exchanges, contracts, ['variant', 'control'])
+  if (slots.kind === 'ambiguous' || slots.arms.control !== undefined) return slots
+  return {
+    kind: 'sole',
+    arms: { variant: slots.arms.variant, control: hostAnonArmOf(exchanges) },
   }
 }
 
@@ -115,11 +176,13 @@ export type JudgeableArms = {
     }
 )
 
-/** The round's distinct variant and control arms (`null`: a gap, or a round judged on its script pages). */
+/** The round's distinct variant and control arms (`null`: a gap, an over-filled slot, or a round judged on its script pages). */
 export function judgeableArmsOf(ctx: ProjectorSettlementContext): JudgeableArms | null {
   const { core, state } = ctx
-  const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
-  if (canary === undefined || scripted || !variant || !control) return null
+  const { mode, canary, slots, scripted } = headerContractArmsOf(ctx)
+  if (canary === undefined || scripted || slots.kind === 'ambiguous') return null
+  const { variant, control } = slots.arms
+  if (!variant || !control) return null
   if (variant.exchangeId === control.exchangeId) return null
   const seal = (e: RecordedProveExchange) => sealRoundExchange(core, state, e)
   switch (mode) {
@@ -187,7 +250,7 @@ const judge = (
 function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionResult {
   const { core, state, input } = ctx
   const pathTemplate = inferPathTemplate(input, state)
-  const { mode, canary, variant, control, scripted } = headerContractArmsOf(ctx)
+  const { mode, canary, slots, scripted } = headerContractArmsOf(ctx)
   const missingArms = (
     hint: string,
     { single, controls }: ProveSlotMap<RecordedProveExchange | undefined>,
@@ -208,6 +271,9 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
           'with Origin set to the canary; the host sends the anonymous control of the same surface itself.',
         STAGE,
       )
+    if (slots.kind === 'ambiguous')
+      return rejectedSettlement(pathTemplate, slots.code, slots.why, STAGE)
+    const { variant } = slots.arms
     if (!variant)
       return missingArms(
         'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }); the host sends the anonymous control itself.',
@@ -245,6 +311,10 @@ function settleUnpairedRound(ctx: ProjectorSettlementContext): RoundExecutionRes
       '',
     )
   if (pages.kind === 'gap') return rejectedSettlement(pathTemplate, pages.code, pages.detail, STAGE)
+  // Read after the script pages: a round judged on them never asks for its `kovo.http` slots.
+  if (slots.kind === 'ambiguous')
+    return rejectedSettlement(pathTemplate, slots.code, slots.why, STAGE)
+  const { variant, control } = slots.arms
   // The kernel's round transcript holds only the round's `kovo.http` exchanges, never a script page's traffic: a page
   // that rewrote the state the arms read (e.g. a stored landing preference) between them would go unseen.
   if (scripted && variant)

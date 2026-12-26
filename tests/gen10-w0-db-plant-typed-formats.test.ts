@@ -21,6 +21,7 @@ import {
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
 import { mintFormattedCanary } from '../src/server/runtime/lab/db-plant-insert.ts'
+import { locateDbCanaries } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import { formattedCanaryFormatOf } from '../src/server/kernel/support/formatted-canary-custody.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
@@ -118,6 +119,27 @@ describe('typed marker columns take a format-preserving high-entropy canary', ()
     assert.match(canary, /^"kovo_tc_[0-9a-f]{32}"$/)
     assert.equal(typeof JSON.parse(canary), 'string')
     assert.deepEqual(rows(file, 'doc'), [canary])
+  })
+
+  it('a canary planted in a JSON column is located at its row; a quoted value that is no host canary is not', async () => {
+    const { file, conn } = lab(`doc JSON CHECK (doc IS NULL OR json_valid(doc))`)
+    const db = new DatabaseSync(file)
+    db.exec(`INSERT INTO items (id, tenant_id, doc) VALUES (40, 2, '"kovo_tc_short"')`)
+    db.close()
+    const plant = createDbPlant(conn, sqliteExecutor)
+    const [out] = await plant.insertOwned([request('doc')], signal)
+    if (out?.kind !== 'planted') return assert.fail(JSON.stringify(out))
+    const located = await locateDbCanaries(
+      [plant],
+      [out.canary.plaintext, '"kovo_tc_short"'].map(plaintext => ({ owner: 'alice', plaintext })),
+      { personas: [] },
+      signal,
+      'one',
+    )
+    assert.deepEqual(located, [
+      { kind: 'row', table: 'items', pk: out.canary.cell.pk, plantIndex: 0 },
+      { kind: 'refused', reason: 'row_absent' },
+    ])
   })
 
   it('an unconstrained text column keeps the kovo_tc_ hex layout (the first layout the engine accepts)', async () => {

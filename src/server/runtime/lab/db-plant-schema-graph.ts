@@ -106,6 +106,7 @@ function cellFormOf(r: ColumnRow): DbCellForm {
   switch (v) {
     case 'text':
     case 'bytes_hex':
+    case 'single_float':
     case 'by_storage_class':
       return v
     default:

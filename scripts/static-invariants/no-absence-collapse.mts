@@ -12,96 +12,45 @@
  *     malformed arm, so code that tests or unpacks it, or rebuilds a fact with it, also reads or carries
  *     `hostOrderStamp`;
  *   - `shape-mismatch-to-empty` (evidence liveness / retention readers): parsed JSON of an unexpected shape never reads as
- *     `[]` ("cites nothing"), which would let GC delete what the reference protects.
+ *     `[]` ("cites nothing"), which would let GC delete what the reference protects;
+ *   - `malformed-path-to-empty` (prove host): a `catch` around `parseProveJsonPath` never returns `[]`, which reads a
+ *     misspelled path param as one the caller left out.
+ *
+ * The host-side rules (prove host, codecs, lab, sandbox, discovery, close) live in `lib/absence-collapse-host-rules.mts`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { HOST_CLEAN, HOST_RULES, HOST_VIOLATING } from '../lib/absence-collapse-host-rules.mts'
+import {
+  branchOf,
+  clauseBody,
+  equality,
+  isEmptyArray,
+  isNullish,
+  isNullishFallback,
+  names,
+  nonArrayToEmpty,
+  operands,
+  type Outcome,
+  propName,
+  reaches,
+  readName,
+  type Rule,
+  type ScopedRule,
+  some,
+  unseenLeaf,
+  yields,
+} from '../lib/ast-branch-reads.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const KERNEL = 'src/server/kernel'
 const FACT_GRAPH = `${KERNEL}/fact-graph`
 const EVIDENCE_VIEW = `${KERNEL}/evidence-view`
 const PROTOCOL = 'src/server/protocol'
+const PROVE_HOST = 'src/server/verify/coding-prove'
 const PLANE_GUARD = 'hasRecordedRequestPlane'
 const STAMP = 'hostOrderStamp'
-const UNSEEN_KINDS: ReadonlySet<string> = new Set(['unobserved', 'unrecorded'])
 
-type Rule = (n: ts.Node) => string | null
-
-function some(n: ts.Node, hit: (n: ts.Node) => boolean): boolean {
-  return hit(n) || ts.forEachChild(n, c => some(c, hit) || undefined) === true
-}
-const names = (n: ts.Node, id: string): boolean => some(n, x => ts.isIdentifier(x) && x.text === id)
-
-const isNullish = (n: ts.Expression): boolean => {
-  const e = unwrapExpression(n)
-  return e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === 'undefined')
-}
-/** The member or variable name `e` reads (`x.requestHeaders`, `headers`). */
-function readName(e: ts.Expression): string {
-  const x = unwrapExpression(e)
-  if (ts.isPropertyAccessExpression(x)) return x.name.text
-  return ts.isIdentifier(x) ? x.text : ''
-}
-const propName = (p: ts.ObjectLiteralElementLike): string | null =>
-  p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null
-
-/** Whether `e` compares two operands with `===` / `==` (`true`), `!==` / `!=` (`false`), or neither (`null`). */
-function equality(
-  e: ts.Expression,
-): { readonly same: boolean; readonly of: ts.BinaryExpression } | null {
-  if (!ts.isBinaryExpression(e)) return null
-  switch (e.operatorToken.kind) {
-    case ts.SyntaxKind.EqualsEqualsEqualsToken:
-    case ts.SyntaxKind.EqualsEqualsToken:
-      return { same: true, of: e }
-    case ts.SyntaxKind.ExclamationEqualsEqualsToken:
-    case ts.SyntaxKind.ExclamationEqualsToken:
-      return { same: false, of: e }
-    default:
-      return null
-  }
-}
-const operands = (b: ts.BinaryExpression): readonly ts.Expression[] => [
-  unwrapExpression(b.left),
-  unwrapExpression(b.right),
-]
-const flip = (o: Outcome): Outcome => (o === 'then' ? 'else' : o === 'else' ? 'then' : null)
-
-/** The branch of a condition on which a property holds (`null`: neither branch proves it). */
-type Outcome = 'then' | 'else' | null
-/** `&&` proves its operands on the true branch, `||` disproves them on the false one. */
-function branchOf(cond: ts.Expression, leaf: (e: ts.Expression) => Outcome): Outcome {
-  const e = unwrapExpression(cond)
-  if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken)
-    return flip(branchOf(e.operand, leaf))
-  if (ts.isBinaryExpression(e)) {
-    const op = e.operatorToken.kind
-    const sides = () => [branchOf(e.left, leaf), branchOf(e.right, leaf)]
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken)
-      return sides().includes('then') ? 'then' : null
-    if (op === ts.SyntaxKind.BarBarToken) return sides().includes('else') ? 'else' : null
-  }
-  return leaf(e)
-}
-/** A disjunct that alone reaches the true branch counts too: `x === null || y` still sends a null `x` there. */
-function reaches(cond: ts.Expression, leaf: (e: ts.Expression) => Outcome): Outcome {
-  const e = unwrapExpression(cond)
-  if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-    return reaches(e.left, leaf) === 'then' || reaches(e.right, leaf) === 'then' ? 'then' : null
-  return branchOf(e, leaf)
-}
-
-/** `x === null`, `x === undefined`, `x.kind === 'unobserved'`: the branch on which the value was never seen. */
-function unseenLeaf(e: ts.Expression): Outcome {
-  const eq = equality(e)
-  if (eq === null) return null
-  const sides = operands(eq.of)
-  const unseen = sides.some(
-    s => isNullish(s) || (ts.isStringLiteral(s) && UNSEEN_KINDS.has(s.text)),
-  )
-  return unseen ? (eq.same ? 'then' : 'else') : null
-}
 /** `x.length === 1` / `< 2` / `<= 1`: the branch a one-element list takes. */
 function arityOneLeaf(e: ts.Expression): Outcome {
   if (!ts.isBinaryExpression(e)) return null
@@ -116,23 +65,6 @@ function arityOneLeaf(e: ts.Expression): Outcome {
   return op === ts.SyntaxKind.GreaterThanEqualsToken && r.text === '2' ? 'else' : null
 }
 
-/** The values a statement returns directly (`return v`, or a block that is only that). */
-function returned(s: ts.Statement | undefined): readonly ts.Expression[] {
-  if (s === undefined) return []
-  if (ts.isReturnStatement(s)) return s.expression ? [s.expression] : []
-  return ts.isBlock(s) && s.statements.length === 1 ? returned(s.statements[0]) : []
-}
-/** What `n` yields on the branch `pick` selects, when `n` is a ternary or an `if` (its `else` is not followed on). */
-function yields(n: ts.Node, pick: (cond: ts.Expression) => Outcome): readonly ts.Expression[] {
-  if (ts.isConditionalExpression(n)) {
-    const at = pick(n.condition)
-    return at === null ? [] : [at === 'then' ? n.whenTrue : n.whenFalse]
-  }
-  if (!ts.isIfStatement(n)) return []
-  const at = pick(n.expression)
-  return at === null ? [] : returned(at === 'then' ? n.thenStatement : n.elseStatement)
-}
-
 function isAbsentFact(e: ts.Expression): boolean {
   const x = unwrapExpression(e)
   if (!ts.isObjectLiteralExpression(x)) return false
@@ -142,10 +74,6 @@ function isAbsentFact(e: ts.Expression): boolean {
     return ts.isStringLiteral(kind) && kind.text.endsWith('_absent')
   })
 }
-const isNullishFallback = (n: ts.Node): n is ts.BinaryExpression =>
-  ts.isBinaryExpression(n) &&
-  (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-    n.operatorToken.kind === ts.SyntaxKind.BarBarToken)
 
 const absentFromUnobserved: Rule = n =>
   (isNullishFallback(n) && isAbsentFact(n.right)) ||
@@ -229,12 +157,7 @@ const decodeErrorLeaf = (e: ts.Expression): Outcome => {
   return eq !== null && operands(eq.of).some(isDecodeError) ? (eq.same ? 'then' : 'else') : null
 }
 function decodeErrorBody(n: ts.Node): readonly ts.Node[] {
-  if (ts.isCaseClause(n) && isDecodeError(n.expression)) {
-    // An empty clause falls through to the first following clause that has a body.
-    const clauses = n.parent.clauses
-    const body = clauses.slice(clauses.indexOf(n)).find(c => c.statements.length > 0)
-    return body ? [...body.statements] : []
-  }
+  if (ts.isCaseClause(n) && isDecodeError(n.expression)) return clauseBody(n)
   if (ts.isConditionalExpression(n)) {
     const at = reaches(n.condition, decodeErrorLeaf)
     return at === null ? [] : [at === 'then' ? n.whenTrue : n.whenFalse]
@@ -286,19 +209,21 @@ const hostOrderStampDropped: Rule = n => {
   return (unpacks || tests) && !readsStamp(n) ? message : null
 }
 
-const testsArray = (n: ts.Node): boolean =>
-  ts.isCallExpression(n) &&
-  ts.isPropertyAccessExpression(n.expression) &&
-  n.expression.name.text === 'isArray'
-const isEmptyArray = (e: ts.Expression): boolean => {
-  const x = unwrapExpression(e)
-  return ts.isArrayLiteralExpression(x) && x.elements.length === 0
-}
 const shapeMismatchToEmpty: Rule = n =>
-  ts.isConditionalExpression(n) &&
-  some(n.condition, testsArray) &&
-  (isEmptyArray(n.whenTrue) || isEmptyArray(n.whenFalse))
+  nonArrayToEmpty(n)
     ? 'reads parsed JSON of an unexpected shape as `[]` (cites nothing); throw `corrupt_reference` so GC deletes nothing'
+    : null
+
+const PATH_PARSER = 'parseProveJsonPath'
+const malformedPathToEmpty: Rule = n =>
+  ts.isTryStatement(n) &&
+  n.catchClause !== undefined &&
+  names(n.tryBlock, PATH_PARSER) &&
+  some(
+    n.catchClause.block,
+    x => ts.isReturnStatement(x) && x.expression !== undefined && isEmptyArray(x.expression),
+  )
+    ? `returns \`[]\` when \`${PATH_PARSER}\` refuses the path (reads as absent); keep a \`malformed\` arm with the reason`
     : null
 
 /** Readers whose answer decides which evidence GC may delete. */
@@ -310,11 +235,7 @@ const RETENTION_READERS = [
   'src/server/storage/storage-maintenance-orphans.ts',
 ]
 const PLANES = [FACT_GRAPH, EVIDENCE_VIEW]
-const RULES: readonly {
-  readonly id: string
-  readonly roots: readonly string[]
-  readonly rule: Rule
-}[] = [
+const RULES: readonly ScopedRule[] = [
   { id: 'absent-from-unobserved', roots: [KERNEL], rule: absentFromUnobserved },
   { id: 'headers-coalesced', roots: [FACT_GRAPH], rule: headersCoalesced },
   { id: 'unguarded-request-plane', roots: PLANES, rule: unguardedRequestPlane },
@@ -322,6 +243,8 @@ const RULES: readonly {
   { id: 'arity-one-to-null', roots: PLANES, rule: arityOneToNull },
   { id: 'host-order-stamp-dropped', roots: PLANES, rule: hostOrderStampDropped },
   { id: 'shape-mismatch-to-empty', roots: RETENTION_READERS, rule: shapeMismatchToEmpty },
+  { id: 'malformed-path-to-empty', roots: [PROVE_HOST], rule: malformedPathToEmpty },
+  ...HOST_RULES,
 ]
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -391,6 +314,17 @@ const CLEAN: Readonly<Record<string, string>> = {
     '  }',
     '}',
   ].join('\n'),
+  [`${PROVE_HOST}/path-param.ts`]: [
+    'export function pathOf(raw?: string) {',
+    '  if (raw === undefined) return []',
+    '  try {',
+    '    return parseProveJsonPath(raw)',
+    '  } catch (err) {',
+    "    return { kind: 'malformed', detail: String(err) }",
+    '  }',
+    '}',
+  ].join('\n'),
+  ...HOST_CLEAN,
 }
 
 /** One violating shape per file, so each is shown to be caught on its own (`tests/no-absence-collapse.test.ts`). */
@@ -444,12 +378,23 @@ const VIOLATING: Readonly<Record<string, string>> = {
     'export const fact = (raw: Raw) => ({ exchangeId: raw.id, hostOrder: orderOf(raw) })',
   'src/server/storage/repos/evidence-pins.ts':
     'export const ids = (p: unknown) => (Array.isArray(p) ? p : isDoc(p) && Array.isArray(p.ids) ? p.ids : [])',
+  [`${PROVE_HOST}/malformed-path.ts`]: [
+    'export function pathOf(raw: string) {',
+    '  try {',
+    '    return parseProveJsonPath(raw)',
+    '  } catch (err) {',
+    '    if (err instanceof TypeError) return []',
+    '    throw err',
+    '  }',
+    '}',
+  ].join('\n'),
+  ...HOST_VIOLATING,
 }
 
 export const invariant: RepoInvariant = {
   id: 'no-absence-collapse',
   description:
-    'kernel evidence keeps unrecorded, undecoded and malformed facts distinct from observed absence',
+    'kernel evidence and its host producers keep unrecorded, undecoded, malformed and faulted facts distinct from observed absence',
   check,
   fixtures: { clean: CLEAN, violating: VIOLATING },
 }

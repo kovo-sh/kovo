@@ -6,6 +6,7 @@
  */
 import {
   hasPublicAccessVeto,
+  publicVetoCode,
   isAuthDenied,
   isHttp2xx,
   isHttpAuthDenied,
@@ -184,8 +185,10 @@ function settleWriteReadback(
       const af = graph.exchangesById.get(oracleFactId(a))
       return Boolean(af && isOk2xx(af) && af.operationKey === uaF.operationKey)
     })
-    if (!hasPublicAccessVeto(graph, { probeExchangeId: uaK }).ok || sibAnonOk)
-      return fail('public_operation_veto', 'sibling public', evRb)
+    if (sibAnonOk) return fail('public_operation_veto', 'sibling public', evRb)
+    const sibVeto = hasPublicAccessVeto(graph, { probeExchangeId: uaK })
+    if (!sibVeto.ok)
+      return fail(publicVetoCode(sibVeto, 'public_operation_veto'), 'sibling public', evRb)
     const mid = findInterveningMutationId(view, graph, transcript, [uB], uA, noMid)
     return mid
       ? fail('intervening_role_mutation', `intervening ${mid}`, evRb, cited(mid))

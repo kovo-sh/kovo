@@ -11,6 +11,7 @@ import {
   generatedBriefRawTerms,
   rawTermsArgv,
 } from './generated-brief-raw-terms.mts'
+import { NO_APPEND_ARGV } from './kovo-dispatch-dag-room.mts'
 import { BOUNDED_REPAIR_MODEL } from './kovo-dispatch-gate-repair.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { DISPATCH_SCRIPT_NAME } from './merge-train-dispatch-owners.mts'
@@ -109,7 +110,8 @@ export function orphanDispatchArgs(o: {
   const route = o.kernel ? ['--kernel-review'] : ['--pool', 'auto']
   // A bounded round is the branch's whole repair budget: the dispatch's own auto-repair loop must not add rounds.
   const repair = ['--auto-repair', o.bounded ? '0' : '1']
-  return ['--dag', o.manifestFile, '--auto-merge', ...repair, ...route, ...rawTermsArgv(o.brief)]
+  const dag = ['--dag', o.manifestFile, ...NO_APPEND_ARGV]
+  return [...dag, '--auto-merge', ...repair, ...route, ...rawTermsArgv(o.brief)]
 }
 
 export interface DispatchLaunch {

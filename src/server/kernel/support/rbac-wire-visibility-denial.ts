@@ -26,7 +26,7 @@ import {
   htmlWireValues,
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
-import { hasPublicAccessVeto, isHttp2xx } from '../fact-graph/predicates.ts'
+import { hasPublicAccessVeto, isHttp2xx, publicVetoCode } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
@@ -430,8 +430,9 @@ export function validateVisibilityItemCollectionParity(
     probeExchangeId: pf.exchangeId,
     targetObjectId: rid,
   })
-  if (anonCarries || !pub.ok)
-    return fail('visibility_public_operation_veto', 'an anonymous caller is served R')
+  const served = 'visibility_public_operation_veto'
+  if (anonCarries) return fail(served, 'an anonymous caller is served R')
+  if (!pub.ok) return fail(publicVetoCode(pub, served), `public access veto (${pub.rejectedBy})`)
   return OK
 }
 

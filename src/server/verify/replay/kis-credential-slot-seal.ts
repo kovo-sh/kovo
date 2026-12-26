@@ -16,9 +16,10 @@ import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
 import {
   fingerprintOf,
   isScrubPlaceholder,
-  isShieldableMint,
+  sealCredential,
   sealedSpansOf,
-} from './kis-wire-fidelity.ts'
+} from './kis-fingerprint.ts'
+import { isShieldableMint } from './kis-wire-fidelity.ts'
 
 /** Short credential keys KIS fingerprints beyond the canonical predicate; kept out of it because `pass` / `otp` also
  * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). Residual
@@ -136,7 +137,7 @@ export function credentialSlotSeal(
                       : sealBetween(p.text),
                 )
                 .join('')
-            : fingerprintOf(text),
+            : sealCredential(text, seal),
         )
   return seal
 }
@@ -214,13 +215,14 @@ function spellings(text: string, needle: string): Span[] {
 }
 
 /**
- * `text` with every travelling credential replaced by its slot fingerprint, in whatever percent-encoding depth it is
- * spelled (a fingerprint has one spelling at every depth). Host canaries and sealed values are never cut into.
+ * `text` with every travelling credential replaced by its slot seal, in whatever percent-encoding depth it is spelled (a
+ * seal has one spelling at every depth). Host canaries and sealed values are never cut into.
  */
 export function sealTravellingCredentials(
   text: string,
   credentials: readonly string[],
   canaries: readonly string[],
+  seal: CredentialSlotSeal,
 ): string {
   if (credentials.length === 0) return text
   const kept: Span[] = [
@@ -241,7 +243,7 @@ export function sealTravellingCredentials(
   let out = ''
   let from = 0
   for (const { span, value } of hits.sort((a, b) => a.span[0] - b.span[0])) {
-    out += text.slice(from, span[0]) + fingerprintOf(value)
+    out += text.slice(from, span[0]) + seal(value)
     from = span[1]
   }
   return out + text.slice(from)

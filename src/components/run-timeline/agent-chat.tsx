@@ -1,0 +1,528 @@
+/** One agent's turns as a chat beside the timeline table: Kovo's messages, the agent's replies, and its tool calls as cards. */
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
+import type { ChatTurn, RunTimeline } from '../../actions/run-timeline.ts'
+import { assertNever } from '../../shared/run-status.ts'
+import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
+import { fmtN, plural } from '../run/format.ts'
+import { Icon } from '../run/icons.tsx'
+import { cn, runBtn, runIconBtn } from '../run/tw.ts'
+import {
+  FailureCallout,
+  WF_CHIP,
+  WF_LOAD,
+  WF_NONE,
+  WF_SPIN,
+} from '../run/views/workflow-inspector-parts.tsx'
+import { unloadedTurns } from './chat-feed.ts'
+import { argumentsPreview, atomStatus, stepTimeTexts, turnBlocks } from './model.ts'
+import { turnTimeTexts, turnUsage, type ChatBlock } from './model.ts'
+import { StatusLabel } from './timeline-table.tsx'
+import { useAgentChat } from './use-live-json.ts'
+
+/** Distance from an end, in pixels, that counts as being there. */
+const NEAR = 24
+const TEXT = 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+const SUBTLE = 'm-0 text-[11.5px] leading-[17px] text-fg-subtle'
+
+interface CardLinks {
+  readonly stepHref: (stepId: string, turn: number) => string
+  readonly onOpenStep: (stepId: string, turn: number) => void
+}
+
+export function AgentChat({
+  runId,
+  agentId,
+  title,
+  timeline,
+  now,
+  turn,
+  focusStepId,
+  stepHref,
+  onOpenStep,
+  onTurnChange,
+  onClose,
+}: {
+  runId: string
+  agentId: string
+  title: string
+  timeline: RunTimeline
+  now: number
+  /** The turn to open at; null opens at the newest. Read once: from then on the chat reports the turn in view. */
+  turn: number | null
+  /** The step the reader came back from, if any: its card gets the keyboard again. */
+  focusStepId: string | null
+  onTurnChange: (turn: number) => void
+  onClose: () => void
+} & CardLinks) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const turnNodes = useRef(new Map<number, HTMLElement>())
+  const [opening] = useState({ turn, focusStepId })
+  const opened = useRef(false)
+  /** Whether the next change keeps the newest turn in view. */
+  const following = useRef(false)
+  const jumping = useRef(false)
+  /** The first loaded turn and where it was, so turns added above it do not move what is being read. */
+  const anchor = useRef({ position: 0, top: 0 })
+  const ownScrollTop = useRef(-1)
+  const reported = useRef(turn)
+  const reportTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [atNewest, setAtNewest] = useState(true)
+
+  const atBottom = () => {
+    const el = scroller.current
+    return el !== null && el.scrollHeight - el.clientHeight - el.scrollTop <= NEAR
+  }
+  const { state, ask } = useAgentChat({
+    ...{ runId, agentId, timeline, firstTurn: turn },
+    onBeforeChange: () => {
+      following.current = jumping.current || (opened.current && allLoaded.current && atBottom())
+    },
+  })
+  const chat = state.kind === 'ready' ? state.chat : null
+  const unloaded = chat ? unloadedTurns(chat) : { earlier: 0, later: 0 }
+  const allLoaded = useRef(false)
+
+  const report = () => {
+    const last = chat?.turns.at(-1)
+    const el = scroller.current
+    if (!last || !el) return
+    const above = chat!.turns.findLast(
+      ({ position }) =>
+        (turnNodes.current.get(position)?.offsetTop ?? Infinity) <= el.scrollTop + 1,
+    )
+    const inView = atBottom() ? last : (above ?? chat!.turns[0]!)
+    if (inView.position === reported.current) return
+    reported.current = inView.position
+    onTurnChange(inView.position)
+  }
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    const first = chat?.turns[0]
+    if (!el || !chat || !first) return
+    allLoaded.current = unloaded.later === 0
+    const toBottom = () => void (el.scrollTop = el.scrollHeight)
+    if (!opened.current) {
+      opened.current = true
+      const card = opening.focusStepId && el.querySelector(`[data-step="${opening.focusStepId}"]`)
+      const node = opening.turn === null ? undefined : turnNodes.current.get(opening.turn)
+      if (card instanceof HTMLElement) {
+        card.scrollIntoView({ block: 'center' })
+        card.focus({ preventScroll: true })
+      } else if (node && opening.turn !== chat.turnCount) el.scrollTop = node.offsetTop
+      else {
+        toBottom()
+        report()
+      }
+    } else if (following.current) {
+      toBottom()
+      report()
+    } else {
+      const node = turnNodes.current.get(anchor.current.position)
+      if (node) el.scrollTop += node.offsetTop - anchor.current.top
+    }
+    if (unloaded.later === 0 || (state.kind === 'ready' && state.problem !== null))
+      jumping.current = false
+    ownScrollTop.current = el.scrollTop
+    anchor.current = {
+      position: first.position,
+      top: turnNodes.current.get(first.position)?.offsetTop ?? 0,
+    }
+    setAtNewest(unloaded.later === 0 && atBottom())
+  }, [state])
+
+  useEffect(() => () => clearTimeout(reportTimer.current), [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const onScroll = () => {
+    const el = scroller.current
+    if (!el || state.kind !== 'ready') return
+    setAtNewest(unloaded.later === 0 && atBottom())
+    if (Math.abs(el.scrollTop - ownScrollTop.current) < 1) return
+    ownScrollTop.current = -1
+    clearTimeout(reportTimer.current)
+    reportTimer.current = setTimeout(report, 150)
+    if (state.problem !== null) return // the reader decides when to try again
+    if (unloaded.earlier && el.scrollTop <= NEAR) ask('earlier')
+    if (unloaded.later && atBottom()) ask('later')
+  }
+  const jumpToNewest = () => {
+    if (unloaded.later) {
+      jumping.current = true
+      ask('latest')
+    } else if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
+  }
+
+  return (
+    <aside
+      aria-label={`${title} chat`}
+      data-testid="agent-chat"
+      className="relative flex w-[46%] min-w-[420px] max-w-[780px] flex-none flex-col border-l border-line-2 bg-panel"
+    >
+      <header className="flex h-9 flex-none items-center gap-2 border-b border-line-2 bg-sunk pl-3.5 pr-1.5 text-[12.5px]">
+        <Icon name="chat" size={13} className="flex-none text-fg-subtle" />
+        <h2 className="m-0 min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">{title}</h2>
+        <button
+          type="button"
+          aria-label="Close chat"
+          className={runIconBtn({ size: 'sm' })}
+          onClick={onClose}
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </header>
+      {state.kind === 'ready' && state.problem !== null && (
+        <p
+          role="status"
+          className="m-0 flex flex-none items-center gap-2 border-b border-line bg-warn-soft px-3.5 py-1.5 text-[12px] text-warn-text"
+        >
+          <span className="min-w-0 flex-1">Could not load more turns: {state.problem}</span>
+          <button type="button" className={runBtn({ size: 'xs' })} onClick={() => ask('refresh')}>
+            Try again
+          </button>
+        </p>
+      )}
+      <div
+        ref={scroller}
+        role="region"
+        aria-label={`${title} turns`}
+        tabIndex={0}
+        data-testid="agent-chat-turns"
+        className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3.5 pb-4 outline-none [overflow-anchor:none] focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]"
+        onScroll={onScroll}
+      >
+        {state.kind === 'loading' && (
+          <p className={WF_LOAD}>
+            <span className={WF_SPIN} />
+            Loading turns…
+          </p>
+        )}
+        {state.kind === 'failed' && (
+          <div className="flex flex-col items-start gap-1 py-3.5">
+            <FailureCallout text={`Kovo couldn’t load this chat. ${state.message}`} />
+            <button type="button" className={runBtn()} onClick={() => ask('refresh')}>
+              Try again
+            </button>
+          </div>
+        )}
+        <Unloaded which="earlier" count={unloaded.earlier} onLoad={() => ask('earlier')} />
+        {chat?.turns.map(chatTurn => (
+          <div
+            key={chatTurn.position}
+            data-turn={chatTurn.position}
+            ref={node => {
+              if (node) turnNodes.current.set(chatTurn.position, node)
+              else turnNodes.current.delete(chatTurn.position)
+            }}
+          >
+            <Turn
+              turn={chatTurn}
+              // Only a running turn reads the clock, so a tick leaves every other turn alone.
+              now={isRunning(chatTurn) ? now : 0}
+              stepHref={stepHref}
+              onOpenStep={onOpenStep}
+            />
+          </div>
+        ))}
+        <Unloaded which="later" count={unloaded.later} onLoad={() => ask('later')} />
+      </div>
+      {chat && !atNewest && (
+        <button
+          type="button"
+          data-testid="agent-chat-jump"
+          className={cn(
+            runBtn({ size: 'sm' }),
+            'absolute bottom-3 left-1/2 z-[2] -translate-x-1/2 rounded-full bg-panel shadow-[var(--shadow-card)]',
+          )}
+          onClick={jumpToNewest}
+        >
+          <Icon name="chevD" size={11} />
+          Jump to latest
+        </button>
+      )}
+    </aside>
+  )
+}
+
+function Unloaded({
+  which,
+  count,
+  onLoad,
+}: {
+  which: 'earlier' | 'later'
+  count: number
+  onLoad: () => void
+}) {
+  if (!count) return null
+  return (
+    <p
+      data-testid={`agent-chat-${which}`}
+      className={cn(WF_NONE, 'flex flex-wrap items-center justify-center gap-2')}
+    >
+      {which === 'earlier' ? 'Earlier' : 'Later'} turns not loaded ({fmtN(count)} remaining)
+      <button type="button" className={runBtn({ size: 'xs' })} onClick={onLoad}>
+        Load {which}
+      </button>
+    </p>
+  )
+}
+
+const isRunning = ({ state }: ChatTurn): boolean =>
+  state.kind === 'recorded' && state.end.kind === 'running'
+const hasFailed = ({ state }: ChatTurn): boolean =>
+  state.kind === 'recorded' && state.outcome === 'failed'
+
+function dividerText(turn: ChatTurn, now: number): string {
+  const usage = turnUsage(turn.steps)
+  return [
+    turn.name,
+    ...turnTimeTexts(turn, now),
+    usage ? plural(usage.tokens, 'token') : '— tokens',
+    usage ? `$${usage.costUsd.toFixed(4)}` : '— cost',
+  ].join(' -- ')
+}
+
+const Turn = memo(function Turn({
+  turn,
+  now,
+  ...links
+}: { turn: ChatTurn; now: number } & CardLinks) {
+  return (
+    <section aria-label={turn.name} className="flex flex-col gap-2.5 pb-4">
+      <h3
+        data-testid="turn-divider"
+        className={cn(
+          'sticky top-0 z-[1] m-0 flex items-center gap-2 bg-panel py-2 text-[11.5px] font-medium tabular-nums',
+          'before:h-px before:flex-1 before:bg-line-2 after:h-px after:flex-1 after:bg-line-2',
+          hasFailed(turn) ? 'text-danger' : 'text-fg-muted',
+        )}
+      >
+        {dividerText(turn, now)}
+      </h3>
+      {turnBlocks(turn).map((block, index) => (
+        <Block key={index} block={block} turn={turn.position} now={now} {...links} />
+      ))}
+    </section>
+  )
+})
+
+function Message({ from, children }: { from: 'kovo' | 'agent'; children: ReactNode }) {
+  return (
+    <div
+      data-from={from}
+      className={cn(
+        'flex w-fit min-w-0 max-w-[88%] flex-col gap-1.5 rounded-[8px] px-2.5 py-2 text-[12.5px] leading-[19px] text-fg',
+        from === 'kovo' ? 'self-start bg-sunk' : 'self-end border border-line-2 bg-panel',
+      )}
+    >
+      <span className="text-[11px] font-medium leading-none text-fg-subtle">
+        {from === 'kovo' ? 'Kovo' : 'Root'}
+      </span>
+      {children}
+    </div>
+  )
+}
+
+function Block({
+  block,
+  turn,
+  now,
+  ...links
+}: { block: ChatBlock; turn: number; now: number } & CardLinks) {
+  switch (block.kind) {
+    case 'updates_not_recorded':
+      return (
+        <p data-from="kovo" className={cn(SUBTLE, 'max-w-[88%] self-start px-2.5')}>
+          Kovo’s messages: not recorded
+        </p>
+      )
+    case 'updates':
+      return (
+        <>
+          {block.detail.texts.map((text, index) =>
+            // The tag Kovo itself puts on its routine per-turn line.
+            text.startsWith('[host progress]') ? (
+              <p
+                key={index}
+                data-from="kovo"
+                data-progress=""
+                data-raw-text=""
+                className={cn(SUBTLE, TEXT, 'max-w-[88%] self-start px-2.5')}
+              >
+                {text}
+              </p>
+            ) : (
+              <Message key={index} from="kovo">
+                <p data-raw-text="" className={cn('m-0', TEXT)}>
+                  {text}
+                </p>
+              </Message>
+            ),
+          )}
+        </>
+      )
+    case 'model':
+      return <Reply block={block} />
+    case 'tools': {
+      const cards = block.calls.map(call => (
+        <ToolCard key={call.row.stepId} call={call} turn={turn} now={now} {...links} />
+      ))
+      if (cards.length === 1) return <div className="flex w-[88%] flex-col self-end">{cards}</div>
+      return (
+        <div
+          role="group"
+          aria-label={`Ran together (${cards.length} calls)`}
+          data-testid="ran-together"
+          className="flex w-[88%] flex-col gap-1.5 self-end border-r-2 border-line-2 pr-2"
+        >
+          <span className="text-[11px] font-medium text-fg-subtle">
+            Ran together ({cards.length} calls)
+          </span>
+          {cards}
+        </div>
+      )
+    }
+    default:
+      return assertNever(block)
+  }
+}
+
+function Reply({ block: { row, detail } }: { block: Extract<ChatBlock, { kind: 'model' }> }) {
+  const { state } = row
+  switch (state.kind) {
+    case 'running':
+      return (
+        <Message from="agent">
+          <span className="inline-flex items-center gap-2 text-fg-subtle">
+            <span className={WF_SPIN} />
+            Waiting for the model…
+          </span>
+        </Message>
+      )
+    case 'failed':
+      return (
+        <Message from="agent">
+          <span className="font-medium text-danger">The model call failed</span>
+          <FailureCallout text={errorText(state.error)} />
+        </Message>
+      )
+    case 'did_not_finish':
+    case 'stopped':
+      return (
+        <Message from="agent">
+          <StatusLabel status={atomStatus(row)} />
+        </Message>
+      )
+    case 'succeeded':
+    case 'from_transcript': {
+      const { saved } = detail
+      if (saved.kind !== 'saved')
+        return (
+          <Message from="agent">
+            <p className={SUBTLE}>{saved.reason}</p>
+          </Message>
+        )
+      const { reply, reasoning } = saved.value
+      return (
+        <Message from="agent">
+          {reply.trim() ? (
+            <p data-raw-text="" className={cn('m-0', TEXT)}>
+              {reply}
+            </p>
+          ) : (
+            <p className="m-0 italic text-fg-subtle">(empty reply)</p>
+          )}
+          {reasoning.trim() && (
+            <Disclosure>
+              <DisclosureTrigger className="w-fit px-1.5 py-1 text-[12px] text-fg-muted">
+                Reasoning
+              </DisclosureTrigger>
+              <DisclosureContent>
+                <p data-raw-text="" className={cn('m-0 px-1.5', TEXT)}>
+                  {reasoning}
+                </p>
+              </DisclosureContent>
+            </Disclosure>
+          )}
+        </Message>
+      )
+    }
+    default:
+      return assertNever(state)
+  }
+}
+
+const errorText = ({
+  code,
+  name,
+  message,
+}: {
+  code: string | null
+  name: string
+  message: string
+}) => `${code ?? name}: ${message}`
+
+function ToolCard({
+  call: { row, detail },
+  turn,
+  now,
+  stepHref,
+  onOpenStep,
+}: {
+  call: Extract<ChatBlock, { kind: 'tools' }>['calls'][number]
+  turn: number
+  now: number
+} & CardLinks) {
+  const status = atomStatus(row)
+  const failed = status.tone === 'failed'
+  const { saved } = detail
+  const onClick = (event: MouseEvent) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return // the browser opens the link in a new tab
+    event.preventDefault()
+    onOpenStep(row.stepId, turn)
+  }
+  return (
+    <a
+      href={stepHref(row.stepId, turn)}
+      data-step={row.stepId}
+      data-failed={failed || undefined}
+      onClick={onClick}
+      className={cn(
+        'flex min-w-0 flex-col gap-1 rounded-[7px] border px-2.5 py-2 text-[12px] leading-[17px] no-underline outline-none',
+        'hover:bg-hover focus:shadow-[0_0_0_1px_var(--sel-line)]',
+        failed ? 'border-danger bg-danger-soft text-danger' : 'border-line-2 bg-panel text-fg',
+      )}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate font-medium" title={row.name}>
+          {row.name}
+        </span>
+        <StatusLabel status={status} />
+        <span className={cn(WF_CHIP, 'ml-auto flex-none')} title="Result: not recorded yet">
+          Result —
+        </span>
+      </span>
+      <span
+        data-raw-text=""
+        className={cn('line-clamp-2 text-fg-muted', TEXT, saved.kind === 'saved' && 'font-mono')}
+      >
+        {saved.kind === 'saved' ? argumentsPreview(saved.value.arguments) : saved.reason}
+      </span>
+      {row.state.kind === 'failed' && (
+        <span data-raw-text="" className={TEXT}>
+          {errorText(row.state.error)}
+        </span>
+      )}
+      <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
+    </a>
+  )
+}

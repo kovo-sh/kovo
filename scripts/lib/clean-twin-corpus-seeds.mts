@@ -126,6 +126,16 @@ function isBrowserExecPeerDenied(request: unknown): boolean {
   return isRec(control) && control.kind === 'peer_denied'
 }
 
+/**
+ * A canary-less `projection_differential` read disclosure: a scoped lane of its own, never a relational seed. Known gap:
+ * the all-mutator lane would replay `swapDenialToRelative3xxLocation` on it, which still confirms, because the kernel
+ * reads an anonymous control bounced by a `302` to the same resource as one that shows nothing.
+ */
+const isProjectionDifferential = (request: unknown): boolean =>
+  isRec(request) &&
+  isRec(request.disclosure) &&
+  request.disclosure.kind === 'projection_differential'
+
 /** A recorded causal request: the facade's own `family` discriminant plus the sealed `ledger`. */
 const isCausalRequest = (v: unknown): v is CausalProofRequest =>
   isRec(v) && typeof v.family === 'string' && Array.isArray(v.ledger)
@@ -282,6 +292,8 @@ export interface CorpusSeeds {
   readonly lifecycle: FuzzFixture[]
   /** Every confirming TP `jwt_oauth_bypass` sealer pin, as a causal capsule: Family BH's seeds. */
   readonly jwtForgery: FuzzFixture[]
+  /** Every confirming TP `projection_differential` sealer pin, as a causal capsule: Family BM's seeds. */
+  readonly projection: FuzzFixture[]
   /**
    * Every confirming TP `tenancyPin` case whose binding ledger seals a `db_create_span`, as the `tenancy_canary` oracle
    * input `tests/kernel-parity-pin.test.ts` judges (`corpusTenancyInput`): the DB-plane owner-create seeds the Family M
@@ -354,6 +366,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const causal: FuzzFixture[] = []
   const lifecycle: FuzzFixture[] = []
   const jwtForgery: FuzzFixture[] = []
+  const projection: FuzzFixture[] = []
   const dbCreate: FuzzFixture[] = []
   const plantedCredit: FuzzFixture[] = []
   const besideError: FuzzFixture[] = []
@@ -419,11 +432,12 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
         pin,
       })
       if (pin.side !== 'tp') continue
-      const relational = claimsRelationalBoundary(pin.request)
+      const projected = isProjectionDifferential(pin.request)
+      const relational = !projected && claimsRelationalBoundary(pin.request)
       const lifecycleFamily = LIFECYCLE_FAMILIES.has(pin.request.family)
       const message = isBrowserExecMessage(pin.request)
       const jwt = pin.request.family === JWT_FAMILY
-      if (!relational && !lifecycleFamily && !message && !jwt) continue
+      if (!relational && !lifecycleFamily && !message && !jwt && !projected) continue
       const snapshot = confirmedCapsuleOf(pin.request)
       if (snapshot === null) continue // a stale / rejecting recorded TP is a parity-pin concern, not a fuzz seed
       const seed = `${CORPUS_REL}/${file}#${pin.id}`
@@ -431,6 +445,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       if (message) browserExecMessage.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (lifecycleFamily) lifecycle.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
       if (jwt) jwtForgery.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
+      if (projected) projection.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
     }
     for (const pin of pins) {
       if (pin.side !== 'tp' || !isBrowserExecPeerDenied(pin.request)) continue
@@ -444,6 +459,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     causal,
     lifecycle,
     jwtForgery,
+    projection,
     dbCreate,
     plantedCredit,
     besideError,

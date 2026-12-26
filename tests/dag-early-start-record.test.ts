@@ -274,6 +274,7 @@ describe('early-start record', { concurrency: true }, () => {
       startBase,
       landedMain: null,
       ownBase: null,
+      env: f.env,
     }
     const tip = head(f)
     assert.equal(replayOwnChange(gitPort(f), at).kind, 'fault', 'own work is never dropped')
@@ -286,9 +287,11 @@ describe('early-start record', { concurrency: true }, () => {
     const landedMain = f.put(f.repo, { 'docs/up.md': 'final\n' }, 'up landed without up2')
     assert.throws(() => f.git(wt, 'merge', '-q', 'main'))
     f.put(wt, { 'docs/up.md': 'final, edited\n' }, 'resolve')
-    const at = { repoRoot: f.repo, branch: B, worktree: wt, startBase, landedMain, ownBase: null }
+    const { repo: repoRoot, env } = f
+    const at = { repoRoot, branch: B, worktree: wt, startBase, landedMain, ownBase: null, env }
     const r = replayOwnChange(gitPort(f), at)
-    assert.deepEqual(r, { kind: 'conflict', base: landedMain, files: ['docs/up2.md'] })
+    const files = ['docs/up2.md']
+    assert.deepEqual(r, { kind: 'conflict', base: landedMain, files, unresolved: null })
     f.put(wt, { 'docs/up2.md': null }, 'drop it')
     assert.equal(replayOwnChange(gitPort(f), at).kind, 'replayed')
     assert.deepEqual(own(f), ['docs/up.md'])

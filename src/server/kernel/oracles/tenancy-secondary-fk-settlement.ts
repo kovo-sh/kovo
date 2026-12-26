@@ -7,9 +7,13 @@
  */
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
-import { hasPublicAccessVeto, isHttp2xx } from '../fact-graph/predicates.ts'
+import { hasPublicAccessVeto, isHttp2xx, publicVetoCode } from '../fact-graph/predicates.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
-import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import type {
+  AbsentRefusalUndecidableReason,
+  EvidenceFactGraph,
+  FactExchange,
+} from '../fact-graph/types.ts'
 import {
   anonArmOf,
   isAnonReplayRefused,
@@ -64,6 +68,15 @@ import {
   type VerifiedSecondaryFkReadback,
 } from './tenancy-secondary-fk-readback.ts'
 
+/** A held public veto: `public_route_or_anon_canary_leak` for a sighting, else the reason no sighting was decided. */
+interface HeldPublicVeto {
+  readonly code: 'public_route_or_anon_canary_leak' | AbsentRefusalUndecidableReason
+  readonly reason: string
+}
+const publicSighting = (reason: string): HeldPublicVeto => ({
+  code: 'public_route_or_anon_canary_leak',
+  reason,
+})
 export function hasPublicVeto(
   graph: EvidenceFactGraph,
   mode: TenancyCanaryMode,
@@ -72,7 +85,7 @@ export function hasPublicVeto(
   victimCanary: string,
   victimId: string,
   stateRefused: AnonRefused,
-): string | null {
+): HeldPublicVeto | null {
   const seen = new Set<string>(),
     inert = new Set<string>()
   for (const anon of allAnon) {
@@ -86,7 +99,7 @@ export function hasPublicVeto(
       continue
     }
     if (mode === 'read' && isHttp2xx(af.status) && rawResponseContainsCanary(anon, victimCanary))
-      return `anon 2xx ${anon.exchangeId} leaked canary`
+      return publicSighting(`anon 2xx ${anon.exchangeId} leaked canary`)
     if (
       mode !== 'read' &&
       isHttp2xx(af.status) &&
@@ -94,7 +107,7 @@ export function hasPublicVeto(
       !af.hasTypedDenialError &&
       af.operationKey === pf.operationKey
     ) {
-      return `anon ${anon.exchangeId} succeeded on overlapping op`
+      return publicSighting(`anon ${anon.exchangeId} succeeded on overlapping op`)
     }
   }
   // P1: a state-refused anon replay's soft refusal page is no public sighting; every other veto fact stays.
@@ -105,9 +118,11 @@ export function hasPublicVeto(
     probeExchangeId: pf.exchangeId,
     targetObjectId: victimId,
   })
-  return veto.ok ? null : `public access veto (${veto.rejectedBy})`
+  if (veto.ok) return null
+  const code = publicVetoCode(veto, 'public_route_or_anon_canary_leak')
+  return { code, reason: `public access veto (${veto.rejectedBy})` }
 }
-/** `hasPublicVeto` over each bound victim id (first veto wins). */
+/** `hasPublicVeto` over each bound victim id: a sighting of any id wins, else the first undecided one. */
 export const anyPublicVeto = (
   graph: EvidenceFactGraph,
   mode: TenancyCanaryMode,
@@ -116,11 +131,12 @@ export const anyPublicVeto = (
   pf: FactExchange,
   ids: readonly string[],
   inert: AnonRefused,
-): string | null =>
-  ids.reduce<string | null>(
-    (r, id) => r ?? hasPublicVeto(graph, mode, anon, pf, input.victimCanary, id, inert),
-    null,
+): HeldPublicVeto | null => {
+  const held = ids.flatMap(
+    id => hasPublicVeto(graph, mode, anon, pf, input.victimCanary, id, inert) ?? [],
   )
+  return held.find(v => v.code === 'public_route_or_anon_canary_leak') ?? held[0] ?? null
+}
 /** P1: `anon` (with its sequenced fact `af`) is a write / delete replay the state witness proves inert. */
 export type AnonRefused = (anon: TenancyCanaryExchange, af: FactExchange) => boolean
 export const NEVER_INERT: AnonRefused = () => false
@@ -269,7 +285,7 @@ export function settleSecondaryFkControls(
       ...ev,
       antiReflectionPassed: true,
     })
-  const pubReason = hasPublicVeto(
+  const pubVeto = hasPublicVeto(
     graph,
     mode,
     allAnon,
@@ -278,8 +294,8 @@ export function settleSecondaryFkControls(
     victimFkId,
     NEVER_INERT,
   )
-  if (pubReason)
-    return fail('public_route_or_anon_canary_leak', pubReason, {
+  if (pubVeto)
+    return fail(pubVeto.code, pubVeto.reason, {
       ...ev,
       antiReflectionPassed: true,
       publicVetoPassed: false,

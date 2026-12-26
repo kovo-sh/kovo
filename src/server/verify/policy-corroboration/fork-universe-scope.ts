@@ -21,6 +21,7 @@ import {
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
+import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
 import { requestTextOf, responseLeavesOf } from './wire-facts.ts'
 
 /** Where one exchange ran: the live target, one lab fork, or nowhere the host attests. */
@@ -108,9 +109,6 @@ function tokensOf(text: string): ReadonlySet<string> {
   return new Set(spaced.split(' ').filter(Boolean))
 }
 
-/** The prefix every sealed credential shares, whichever spelling sealed it (`kis-fp:` / `kis-fp-`). */
-const SEALED_CREDENTIAL = 'kis-fp'
-
 /** Every string and number an answer shows, folded (a bare `{"ok":true}` shows none); `null`: it cannot be read whole. */
 function shownValuesOf(f: KisFact): readonly string[] | null {
   if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return null
@@ -145,7 +143,7 @@ function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
   const sent = requestTextOf(f)
   const location = headerCI(f.responseHeaders, 'location').toLowerCase()
   const shown = [...values, location]
-  if (shown.some(v => v.includes(REDACTED) || (v.includes(SEALED_CREDENTIAL) && !sent.includes(v))))
+  if (shown.some(v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v))))
     return true
   const own = tokensOf(sent)
   const issued = [...tokensOf(shown.join('\n'))].filter(token => !own.has(token))

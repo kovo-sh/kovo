@@ -6,13 +6,14 @@
  * veto knew only equal, contained and quoted leaves, so a formatted one read as unrelated and the veto was dropped. The
  * mutant takes a confirming REST `read` input whose owner and probe were served one JSON object, gives that record a
  * title, a customer, an amount and a date, and appends one anonymous `200` whose error sits beside a rendering of a leaf.
- * Every mutant must reject: the record is public by design. Its control, `softReplyBeside` with only a sign-in
- * link, must still confirm.
+ * Every mutant must reject: the record is public by design. `uncontrolled_refusal` shows no record leaf but carries no
+ * absent-object controls either (pmr-91b13fad06fc): it is undecided, so it must reject too. The same
+ * refusal with two matching absent-object controls must still confirm.
  *
  * `nameTargetInAbsentControls` (P0 kernel-r305-aks-w1e-absent-r-1e776edd8c02-p0-881d6513a6) gives the soft reply the
  * host's two absent-object controls, all three answered one teaser, while a header or the origin host still names the
- * real object, by its id or by another key of its record: the swapped path slot then proves nothing. Its control, `withAbsentTrio` with no such header, must still
- * confirm. Seeds: the `beside-error` lane of
+ * real object, by its id or by another key of its record: the swapped path slot then proves nothing. Its control,
+ * `withAbsentTrio` with no such header, must still confirm. Seeds: the `beside-error` lane of
  * `clean-twin-fuzz-shards.mts`.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -46,6 +47,7 @@ const REPLIES = {
   slug_link: { error: ERROR, link: '/p/quarterly-revenue' },
   error_prose: { error: 'Sign in to read “Quarterly Rev…”', login_url: '/login' },
   envelope_title: { error: ERROR, title: 'Quarterly Rev…', login_url: '/login' },
+  uncontrolled_refusal: { error: ERROR, login_url: '/login', retry_after: 30 },
 } as const
 
 export const R305_BE_VARIANTS = {
@@ -60,6 +62,7 @@ export const R305_BE_VARIANTS = {
     'slug_link',
     'error_prose',
     'envelope_title',
+    'uncontrolled_refusal',
   ],
   nameTargetInAbsentControls: [
     'header',

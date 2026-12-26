@@ -15,7 +15,9 @@
  * release and before any slot completed) and its sequential twin (same operation multiset, strictly sequential) each
  * run on their own fresh state, bracketed by whole baseline / settled readbacks of one read with no other write inside.
  * The sequential twin is the single-winner control: exactly one served slot, every other a semantic refusal, and the
- * invariant held. The burst violates it: `single_winner` counts > 1 served slot whose host canary is a settled leaf;
+ * invariant held. `RunStateCustody` says how the runs' states relate: `forked_equal` (every baseline is one equal fresh
+ * document) or, `single_winner` only, `in_place_chain` (the runs share one live collection, twins first and the burst
+ * last, each baseline exactly the previous run's settled document). The burst violates it: `single_winner` counts > 1 served slot whose host canary is a settled leaf;
  * `conserved_quantity` moves the quantity strictly past the sequential settle in the same direction.
  *
  * Failures reuse the evaluator's `CausalRejectCode` / `CausalPrimitiveMiss` shapes (`EffectRejectCode` and
@@ -23,6 +25,8 @@
  * the evaluator can import this leaf without a file cycle).
  */
 import { carriesCanaryBytes } from '../../support/canary-bytes.ts'
+import { hostInstantOf, strictlyBeforeByHostOrder } from '../../support/host-order.ts'
+import { burstOverlaps, overlapArmRole } from '../../support/protocol-state-fresh-state.ts'
 import { boundedCanonicalEqual, walkJsonLeavesBounded } from '../../support/bounded-json-walk.ts'
 import {
   foldStatus,
@@ -417,8 +421,24 @@ export type RaceInvariant =
       readonly burst: RaceRun<RaceSlot>
       readonly sequential: readonly RaceRun<RaceSlot>[]
     }
+/**
+ * C-23: how the runs' states relate. `forked_equal`: each run started from an equal fresh copy. `in_place_chain`: the
+ * runs share one live collection that keeps earlier runs' rows, in the strict order `sequential[0] < ... < burst`.
+ */
+export type RunStateCustody =
+  | { readonly kind: 'forked_equal' }
+  | { readonly kind: 'in_place_chain' }
+/**
+ * A race recorded before the custody tag, read as the one custody its runs could claim then: equal fresh copies. A
+ * present tag, known or not, is left for the leaf to judge. The sealer and the KIS upcaster share this one reading.
+ */
+export function custodyTaggedRace<R extends object>(race: R): R {
+  if ('stateCustody' in race && race.stateCustody !== undefined) return race
+  return { ...race, stateCustody: { kind: 'forked_equal' } satisfies RunStateCustody }
+}
 export interface MixedOpRaceEffectInput {
   readonly invariant: RaceInvariant
+  readonly stateCustody: RunStateCustody
   readonly barrierOverlap: BarrierOverlap
   /** Every other host-recorded write on the origin (host-declared, never model-picked). */
   readonly otherWrites: readonly {
@@ -429,6 +449,9 @@ export interface MixedOpRaceEffectInput {
 }
 export type MixedOpRaceReject =
   | 'race_too_small'
+  | 'state_custody_untagged'
+  | 'chain_not_single_winner'
+  | 'chain_unordered'
   | 'twin_size_mismatch'
   | 'twin_request_mismatch'
   | 'tick_malformed'
@@ -509,7 +532,7 @@ const opMultiset = (slots: readonly RaceSlot[]): string =>
 function runReads(
   run: RaceRun<RaceSlot>,
   others: MixedOpRaceEffectInput['otherWrites'],
-): readonly [WholeRead, WholeRead] | MixedOpRaceReject {
+): RunReads | MixedOpRaceReject {
   const [b, a] = [run.baseline, run.settled]
   if (b.kind === 'unobserved' || a.kind === 'unobserved') return 'readback_unobserved'
   if (b.kind === 'truncated' || a.kind === 'truncated') return 'readback_truncated'
@@ -527,6 +550,13 @@ export function evaluateMixedOpRaceEffect(input: MixedOpRaceEffectInput): MixedO
   const seqs: readonly RaceRun<RaceSlot>[] = inv.sequential
   const runs = [burst, ...seqs]
   const slots = runs.flatMap(r => r.slots)
+  // A replayed request may predate the custody tag (or forge one): it fails closed.
+  const custody: RunStateCustody | undefined = input.stateCustody
+  if (custody?.kind !== 'forked_equal' && custody?.kind !== 'in_place_chain')
+    return raceMiss('causal_spec_malformed', 'state_custody_untagged')
+  // A chain compares documents run to run; an absolute quantity settle is only comparable from equal baselines.
+  if (custody.kind === 'in_place_chain' && inv.kind !== 'single_winner')
+    return raceMiss('causal_spec_malformed', 'chain_not_single_winner')
   if (burst.slots.length < 2) return raceMiss('causal_spec_malformed', 'race_too_small')
   if (seqs.length === 0) return raceMiss('causal_spec_malformed', 'sequential_missing')
   if (seqs.some(q => q.slots.length !== burst.slots.length))
@@ -547,11 +577,10 @@ export function evaluateMixedOpRaceEffect(input: MixedOpRaceEffectInput): MixedO
   const barrier = input.barrierOverlap
   if (barrier.kind !== 'host_barrier' || !isTick(barrier.releaseTick))
     return raceMiss('causal_effect_unwitnessed', 'barrier_unattested')
-  const sent = burst.slots.map(s => s.sentTick)
-  const firstDone = Math.min(...burst.slots.map(s => s.doneTick))
-  if (!sent.every(t => t >= barrier.releaseTick) || Math.max(...sent) >= firstDone)
+  const released = burst.slots.every(s => s.sentTick >= barrier.releaseTick)
+  if (!released || !burstOverlaps(overlapArms(inv)))
     return raceMiss('causal_effect_unwitnessed', 'burst_not_overlapping')
-  const reads: (readonly [WholeRead, WholeRead])[] = []
+  const reads: RunReads[] = []
   for (const r of runs) {
     const rr = runReads(r, input.otherWrites)
     if (typeof rr === 'string') return raceMiss('causal_effect_unwitnessed', rr)
@@ -562,10 +591,10 @@ export function evaluateMixedOpRaceEffect(input: MixedOpRaceEffectInput): MixedO
     return raceMiss('causal_effect_unwitnessed', 'readback_mismatch')
   if (flat.some(r => canaries.some(c => carriesCanaryBytes(r.requestText, c))))
     return raceMiss('causal_effect_unwitnessed', 'readback_reflects_canary')
-  // Boundary: equal fresh baselines; strictly sequential twins in disjoint windows, each with a first-slot single winner.
-  const base0 = reads[0]![0].document
-  if (!reads.every(([b]) => sameDocument(base0, b.document)))
-    return raceMiss('causal_boundary_uncontrolled', 'baseline_mismatch')
+  // Boundary: baselines per the runs' state custody; strictly sequential twins in disjoint windows, each with a
+  // first-slot single winner.
+  const unequal = baselineMiss(custody, reads)
+  if (unequal !== null) return raceMiss('causal_boundary_uncontrolled', unequal)
   const windows = reads.map(([b, a]) => [b.tick, a.tick] as const)
   if (windows.some(([lo, hi], i) => windows.some(([l, h], j) => j > i && lo <= h && l <= hi)))
     return raceMiss('causal_boundary_uncontrolled', 'runs_interleaved')
@@ -590,11 +619,72 @@ export function evaluateMixedOpRaceEffect(input: MixedOpRaceEffectInput): MixedO
   const served = burst.slots.filter(accepted).length
   switch (inv.kind) {
     case 'single_winner':
-      return singleWinnerViolation(inv, reads, served)
+      return singleWinnerViolation(inv, custody, reads, served)
     case 'conserved_quantity':
       return conservedViolation(inv, reads, served)
     default:
       return assertNever(inv)
+  }
+}
+
+type RunReads = readonly [WholeRead, WholeRead]
+
+/**
+ * C-08 on host ticks: a semantically refused slot whose canary never settled is exempt from the common instant. A
+ * conserved quantity attributes no effect to a slot, so there every slot gates.
+ */
+function overlapArms(inv: RaceInvariant) {
+  const span = (s: RaceSlot) => ({ start: s.sentTick, end: s.doneTick })
+  switch (inv.kind) {
+    case 'single_winner': {
+      const { settled } = inv.burst
+      return inv.burst.slots.map(s => {
+        const { value } = s.canary
+        const landed = settled.kind !== 'whole' || leafCarries(settled.document, value, true)
+        const role = overlapArmRole(semanticRefusal(s.outcome), landed ? value : null)
+        return { ...span(s), role }
+      })
+    }
+    case 'conserved_quantity':
+      return inv.burst.slots.map(s => ({ ...span(s), role: 'effective_or_ambiguous' as const }))
+    default:
+      return assertNever(inv)
+  }
+}
+
+/** `items` (the burst's entry first, then each twin's) in chain order: the twins, then the burst. */
+const chainOrder = <T>([burst, ...twins]: readonly T[]): readonly T[] =>
+  burst === undefined ? [] : [...twins, burst]
+
+/** One readback's host tick strictly precedes the other's. */
+const readBefore = (a: WholeRead, b: WholeRead): boolean =>
+  strictlyBeforeByHostOrder(
+    { span: hostInstantOf(a.tick) },
+    { span: hostInstantOf(b.tick) },
+    () => true,
+  )
+
+/** The runs' baselines hold what their state custody claims (`null`), else the first unmet rule. */
+function baselineMiss(
+  custody: RunStateCustody,
+  reads: readonly RunReads[],
+): MixedOpRaceReject | null {
+  switch (custody.kind) {
+    case 'forked_equal': {
+      const base0 = reads[0]![0].document
+      return reads.every(([b]) => sameDocument(base0, b.document)) ? null : 'baseline_mismatch'
+    }
+    case 'in_place_chain': {
+      const chain = chainOrder(reads)
+      const ordered = chain.every(([b], k) => k === 0 || readBefore(chain[k - 1]![1], b))
+      if (!ordered) return 'chain_unordered'
+      const linked = chain.every(
+        ([b], k) => k === 0 || sameDocument(chain[k - 1]![1].document, b.document),
+      )
+      return linked ? null : 'baseline_mismatch'
+    }
+    default:
+      return assertNever(custody)
   }
 }
 
@@ -619,20 +709,60 @@ function canaryCustody(
   return values
 }
 
+/**
+ * Every canary sits only where the runs' state custody lets it: never in its own run's baseline or an earlier read. An
+ * `in_place_chain` run may carry an earlier run's canary, and settle with it only when its own baseline already showed
+ * it. A walk past its budget reads as present for each veto and as absent for that one admission.
+ */
+function canaryPlacementMiss(
+  inv: Extract<RaceInvariant, { readonly kind: 'single_winner' }>,
+  custody: RunStateCustody,
+  reads: readonly RunReads[],
+): MixedOpRaceResult | null {
+  const runs = [inv.burst, ...inv.sequential].map((r, i) => ({
+    own: r.slots.map(s => s.canary.value),
+    baseline: reads[i]![0].document,
+    settled: reads[i]![1].document,
+  }))
+  const preexisting = raceMiss('causal_effect_unwitnessed', 'canary_preexisting')
+  const shared = raceMiss('causal_spec_malformed', 'fresh_state_shared')
+  switch (custody.kind) {
+    case 'forked_equal': {
+      const all = runs.flatMap(r => r.own)
+      if (runs.some(r => all.some(v => leafCarries(r.baseline, v, true)))) return preexisting
+      const foreign = runs.some(r =>
+        all.some(v => !r.own.includes(v) && leafCarries(r.settled, v, true)),
+      )
+      return foreign ? shared : null
+    }
+    case 'in_place_chain': {
+      const chain = chainOrder(runs)
+      for (const [k, r] of chain.entries()) {
+        const earlier = chain.slice(0, k).flatMap(x => x.own)
+        const later = chain.slice(k + 1).flatMap(x => x.own)
+        if ([...r.own, ...later].some(v => leafCarries(r.baseline, v, true))) return preexisting
+        if (later.some(v => leafCarries(r.settled, v, true))) return shared
+        const appeared = earlier.some(
+          v => leafCarries(r.settled, v, true) && !leafCarries(r.baseline, v, false),
+        )
+        if (appeared) return shared
+      }
+      return null
+    }
+    default:
+      return assertNever(custody)
+  }
+}
+
 /** `reads[0]` is the burst's `[baseline, settled]`; the rest follow `inv.sequential`. */
 function singleWinnerViolation(
   inv: Extract<RaceInvariant, { readonly kind: 'single_winner' }>,
-  reads: readonly (readonly [WholeRead, WholeRead])[],
+  custody: RunStateCustody,
+  reads: readonly RunReads[],
   served: number,
 ): MixedOpRaceResult {
-  const runs = [inv.burst, ...inv.sequential]
-  const all = runs.flatMap(r => r.slots).map(s => s.canary.value)
-  if (reads.some(([b]) => all.some(v => leafCarries(b.document, v, true))))
-    return raceMiss('causal_effect_unwitnessed', 'canary_preexisting')
-  const foreign = (settled: WholeRead, own: readonly CanaryRaceSlot[]) =>
-    all.some(v => !own.some(s => s.canary.value === v) && leafCarries(settled.document, v, true))
-  if (runs.some((r, i) => foreign(reads[i]![1], r.slots)))
-    return raceMiss('causal_spec_malformed', 'fresh_state_shared')
+  const misplaced = canaryPlacementMiss(inv, custody, reads)
+  if (misplaced !== null) return misplaced
   // Fail-closed asymmetry: sequential effects count over EVERY slot (exhausted = present), burst over served slots.
   for (const [i, q] of inv.sequential.entries()) {
     const settled = reads[i + 1]![1].document
@@ -654,7 +784,7 @@ function singleWinnerViolation(
 /** `reads[0]` is the burst's `[baseline, settled]`; the rest follow `inv.sequential`. */
 function conservedViolation(
   inv: Extract<RaceInvariant, { readonly kind: 'conserved_quantity' }>,
-  reads: readonly (readonly [WholeRead, WholeRead])[],
+  reads: readonly RunReads[],
   served: number,
 ): MixedOpRaceResult {
   const q: (readonly [number, number])[] = []

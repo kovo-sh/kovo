@@ -2,6 +2,7 @@ import type { WireRbacRejectCode } from '../../../kernel/authz/wire-rbac-core.ts
 import type { IntraTenantRbacRejectCode } from '../../../kernel/oracles/intra-tenant-rbac-primitives.ts'
 import type { ResourceScopedRbacRejectCode } from '../../../kernel/oracles/resource-scoped-rbac.ts'
 import type { RefusedThenDoneRemovalRejectCode } from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
+import type { SharedRejectCode } from './shared.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
@@ -220,7 +221,7 @@ const KERNEL = {
     | IntraTenantRbacRejectCode
     | WireRbacRejectCode
     | RefusedThenDoneRemovalRejectCode,
-    keyof typeof REFUTED
+    SharedRejectCode | keyof typeof REFUTED
   >,
   NonRefutedRejectClass
 > &

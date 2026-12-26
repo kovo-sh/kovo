@@ -17,12 +17,18 @@
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import {
   hasPublicAccessVeto,
+  publicVetoCode,
   isAuthDenied,
   isHttp2xx,
   isHttpAuthDenied,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
+import type {
+  AbsentRefusalUndecidableReason,
+  EvidenceFactGraph,
+  FactExchange,
+  RawFactExchangeInput,
+} from '../fact-graph/types.ts'
 import {
   bindEvidence,
   evidenceBindingRejectSuffix,
@@ -63,6 +69,7 @@ import { writeAcknowledgement } from '../support/write-ack.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/self-role-grant.ts` must classify (it fails `tsc` on a gap). */
 export type SelfRoleGrantRejectCode =
+  | AbsentRefusalUndecidableReason
   | 'alive_after_unbound'
   | 'alive_before_unbound'
   | 'anon_gate_unbound'
@@ -761,8 +768,8 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
     return reject('granted_object_not_superior')
   if (!anon.isAnonymous || !isHttpAuthDenied(anon.status) || !sameTarget(v, anon, d))
     return reject('anon_gate_unbound')
-  if (!hasPublicAccessVeto(g, { probeExchangeId: gr.exchangeId }).ok)
-    return reject('public_access_veto')
+  const pub = hasPublicAccessVeto(g, { probeExchangeId: gr.exchangeId })
+  if (!pub.ok) return reject(publicVetoCode(pub, 'public_access_veto'))
   const { path, value } = i.principalSelfIdentity
   const self = (x: Fx): unknown => (path.length > 0 ? at(responseJsonOf(v, x), path) : undefined)
   const anchored = (x: Fx): boolean =>

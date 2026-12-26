@@ -213,7 +213,10 @@
             "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
           },
           "plant": "ex-2",
-          "lowBefore": "ex-1",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-1"
+          },
           "exposure": "ex-4",
           "fieldPath": [
             {
@@ -370,7 +373,10 @@
             "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
           },
           "plant": "ex-2",
-          "lowBefore": "ex-1",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-1"
+          },
           "exposure": "ex-4",
           "fieldPath": [
             {
@@ -494,7 +500,10 @@
             "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
           },
           "plant": "ex-2",
-          "lowBefore": "ex-1",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-1"
+          },
           "exposure": "ex-4",
           "fieldPath": [
             {
@@ -635,7 +644,10 @@
             "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
           },
           "plant": "ex-2",
-          "lowBefore": "ex-1",
+          "viewerBaseline": {
+            "kind": "observed",
+            "arm": "ex-1"
+          },
           "exposure": "ex-4",
           "fieldPath": [
             {

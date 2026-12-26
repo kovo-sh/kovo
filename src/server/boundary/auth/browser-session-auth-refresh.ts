@@ -243,6 +243,7 @@ export async function refreshBrowserSession(
 
   const cell: AuthPolicyCell = { current: egressPolicy }
   const ports = browserSessionPorts({
+    containment: options.containment,
     ...{ cell, timeoutMs, launchBrowser: options.launchBrowser, resolveHost: options.resolveHost },
   })
   let browserSession: AuthBrowserSession | undefined

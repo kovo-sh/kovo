@@ -325,6 +325,7 @@ describe('settlement probe and owner canary selectors', () => {
       tenant: null,
       exchangeId: 'e1',
       seq: 1,
+      settled: { kind: 'http', status: 201 },
     })
     attributeCanaryMints(canaries, used, {
       persona: 'svc',
@@ -332,6 +333,7 @@ describe('settlement probe and owner canary selectors', () => {
       tenant: '',
       exchangeId: 'e2',
       seq: 2,
+      settled: { kind: 'http', status: 201 },
     })
     assert.equal(canaries[0]!.mintedInExchangeId, undefined)
     attributeCanaryMints(canaries, used, {
@@ -340,6 +342,7 @@ describe('settlement probe and owner canary selectors', () => {
       tenant: 'tenant-a',
       exchangeId: 'e3',
       seq: 3,
+      settled: { kind: 'http', status: 201 },
     })
     assert.deepEqual(
       { ...canaries[0] },
@@ -374,6 +377,7 @@ describe('settlement probe and owner canary selectors', () => {
       exchangeId: 'owner',
       seq: 1,
       roleTag: 'victimSetup',
+      settled: { kind: 'http', status: 201 },
     })
     assert.equal(sent.ownerTenant, undefined)
     const probe = ex({

@@ -6,7 +6,11 @@
 import type { IntraTenantRbacExchange } from '../support/rbac-wire-principal.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import { hasReflectionInRequest, isHttp2xx } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import type {
+  AbsentRefusalUndecidableReason,
+  EvidenceFactGraph,
+  FactExchange,
+} from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
@@ -50,6 +54,7 @@ import {
 
 /** Type-only: the reject codes `leads/reject-codes/rbac.ts` must classify (it fails `tsc` on a gap). */
 export type IntraTenantRbacRejectCode =
+  | AbsentRefusalUndecidableReason
   | 'actor_role_not_below_required'
   | 'after_read_patch_not_benign'
   | 'before_read_patch_not_benign'

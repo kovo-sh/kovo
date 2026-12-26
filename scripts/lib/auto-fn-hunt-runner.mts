@@ -253,6 +253,7 @@ async function runFnHunt(task: FnHuntTask, track: (child: ChildProcess) => void)
   ])
   await must('ledger advance', 'next-council-gate.mjs', [
     ...['--record-fn-hunt', task.slug, '--sha', task.sha, '--ledger', task.councilLedger],
+    ...['--subdirs', task.shards.map(s => s.subdir).join(',')],
   ])
   return pack
 }

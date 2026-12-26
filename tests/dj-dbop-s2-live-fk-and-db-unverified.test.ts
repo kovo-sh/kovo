@@ -26,12 +26,17 @@ import {
   type DbConnection,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  type ColumnCanaryFormat,
+  mintFormattedCanary,
+} from '../src/server/runtime/lab/db-plant-insert.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import {
   classifyFrontierSiblings,
   classifyRowWithFrontier,
 } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
+import { hostDraw } from '../src/server/kernel/causal/db-row-create-binding.ts'
 import { canaryTokenOf } from '../src/server/runtime/lab/db-row-canary-locate.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -344,6 +349,40 @@ describe('canaryTokenOf (G2: every production DB-plant canary layout)', () => {
     assert.equal(canaryTokenOf(`kovo_tc_${b64}`), b64)
     assert.equal(canaryTokenOf(`${hex}@kovo-mint.invalid`), hex)
     assert.equal(canaryTokenOf(hex), hex)
+  })
+
+  it('reads every minted layout but uuid_v4, and each hex layout exactly as the kernel does', () => {
+    // Exhaustive by type: a new layout does not compile until its draw is stated here.
+    const layouts: Readonly<Record<ColumnCanaryFormat, 'hex' | 'base64url' | 'no_token'>> = {
+      raw_token: 'hex',
+      bounded_text: 'base64url',
+      slug: 'hex',
+      email: 'hex',
+      uuid_v4: 'no_token',
+      json_string: 'hex',
+    }
+    for (const [format, draw] of Object.entries(layouts)) {
+      const plaintext = mintFormattedCanary(format as ColumnCanaryFormat)
+      const token = canaryTokenOf(plaintext)
+      if (draw === 'no_token') assert.equal(token, null, format)
+      else assert.ok(token !== null && plaintext.includes(token), `${format}: ${plaintext}`)
+      if (draw === 'hex') assert.equal(token, hostDraw(plaintext), format)
+    }
+  })
+
+  it('refuses a JSON-quoted value that is not the json_string mint layout', () => {
+    const hex = randomBytes(16).toString('hex')
+    for (const foreign of [
+      '"kovo_tc_short"',
+      `"kovo_tc_${randomBytes(15).toString('hex')}"`,
+      `"kovo_tc_${'a'.repeat(32)}"`,
+      `kovo_tc_${hex}"`,
+      `"kovo_tc_${hex} trailing"`,
+      `"${hex}"`,
+      '"alice@tenant-a.test"',
+      '"',
+    ])
+      assert.equal(canaryTokenOf(foreign), null, foreign)
   })
 
   it('refuses a draw below 16 bytes, a UUID layout and a non-draw', () => {

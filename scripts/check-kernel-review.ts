@@ -55,25 +55,32 @@
  *
  * TP-twin parity (`lib/kernel-review-tp-twin.ts`, range mode): a rejecting FP pin added beside a behavioral kernel,
  * policy-corroboration, coding-prove or lead-admission change needs a confirming TP twin on the same boundary.
+ * `--tp-twins-only` judges this rule alone over the same range: no review trailer is read, so a worker can run it
+ * before the coordinator stamps the branch (`scripts/self-check-kernel-parity.sh`).
  *
  * Non-corpus, non-kernel diffs pass cleanly in milliseconds.
  *
  * Usage:
  *   node scripts/check-kernel-review.ts [--base <ref>] [--root <dir>] [--json] [-h|--help]
+ *   node scripts/check-kernel-review.ts --tp-twins-only [--base <ref>] [--root <dir>] [--json]
  *   node scripts/check-kernel-review.ts (--fail-on-pending | --list-pending) [--base <ref> --range-only] [--root <dir>] [--json]
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  isParityCorpusFile,
-  parseUnifiedDiff,
-  resolveCommitBaseRef,
-} from './check-contract-change.ts'
+import { isParityCorpusFile, parseUnifiedDiff } from './check-contract-change.ts'
 import { MALFORMED_COSMETIC_HINT, parseKernelCosmeticTrailer } from './lib/kernel-cosmetic-claim.ts'
 import { parseKernelReviewCli } from './lib/kernel-review-cli.ts'
-import { partitionFormatEquivalentKernelFiles } from './lib/kernel-format-equivalence.ts'
+import {
+  isKernelReviewProtectedFile,
+  type KernelManifestInfo,
+  type KernelReviewRangeOptions,
+  loadConfirmationKernelManifest,
+  normalizePath,
+  readKernelReviewRange,
+  splitKernelEdits,
+} from './lib/kernel-review-range.ts'
 import {
   GATE_GIT_READ_FAILED_EXIT,
   GateGitReadError,
@@ -81,7 +88,6 @@ import {
   runGateFailingClosedOnGitRead,
 } from './lib/gate-git.mts'
 import { gateExits } from './lib/merge-infra-verdict.mts'
-import { partitionEmitEquivalentKernelFiles } from './lib/kernel-emit-equivalence.ts'
 import {
   gitTrailerLines,
   isRejectingFpCase,
@@ -107,21 +113,15 @@ import {
   authenticateExpeditedOverride,
   extractModelFamily,
   isConcreteReviewerModelId,
-  readExpeditedSignatureAttestations,
 } from './lib/override-attestation.ts'
 import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation } from './lib/override-attestation.ts'
 import { kernelDeltaLineCount, type MemoSpawnSync } from './lib/kernel-review-memo.mts'
 import { deltaSessionChainProblems, readReviewerSessions, reviewChainGit } from './lib/kernel-reviewer-sessions.mts'
-import { checkTpTwins } from './lib/kernel-review-tp-twin-range.ts'
+import { checkTpTwinRepo, formatTpTwinReport, tpTwinsOfRange } from './lib/kernel-review-tp-twin-range.ts'
 import { acceptedReviewPassLine, optimisticPostMergePassLine } from './lib/kernel-review-pass-summary.mts'
 
-export { extractModelFamily, isConcreteReviewerModelId }
-import {
-  KernelManifestError,
-  loadKernelManifestStrict,
-  parseKernelManifestText,
-  readKernelManifestAtGitRef,
-} from './gen-kernel-manifest.ts'
+export { extractModelFamily, isConcreteReviewerModelId, isKernelReviewProtectedFile, loadConfirmationKernelManifest }
+import { KernelManifestError } from './gen-kernel-manifest.ts'
 
 /**
  * @deprecated Historical R3-05 snapshot of the original kernel set (verify/floor, verify/rpc, verify/script, verify-prove-handlers since deleted), kept ONLY as a frozen
@@ -141,13 +141,6 @@ export const FALLBACK_CONFIRMATION_KERNEL_FILES: readonly string[] = Object.free
   'src/server/v8-oracle-hydrate.ts',
   'src/server/verify-claims.ts',
 ])
-
-export interface KernelManifestInfo {
-  source: 'scripts/kernel-manifest.json'
-  origin: 'root' | 'explicit' | 'tooling' | 'override'
-  manifestPath: string
-  files: ReadonlySet<string>
-}
 
 export interface BypassCaseValidation {
   caseId: string
@@ -211,39 +204,12 @@ export interface EvaluateKernelReviewOptions {
   expeditedSignatures?: readonly ExpeditedSignatureAttestation[]
 }
 
-export interface CheckKernelReviewRepoOptions {
-  manifestPath?: string | null
-  /** Add trusted merge-train lane paths to the manifest for this review. */
-  widen?: readonly string[]
-  rootDir?: string
-  baseRef?: string | null
+export interface CheckKernelReviewRepoOptions extends KernelReviewRangeOptions {
   /** A proposed host `pass=delta` reviewer-session record (JSON) whose chain must verify at HEAD (fail closed). */
   deltaSession?: string
 }
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
-
-function normalizePath(relPath: string): string {
-  return relPath.replace(/\\/g, '/').replace(/^\.\//, '')
-}
-
-/**
- * Load the confirmation-kernel file set from `scripts/kernel-manifest.json`. FAILS CLOSED: throws
- * `KernelManifestError` when the manifest is missing, unreadable, malformed, or empty.
- */
-export function loadConfirmationKernelManifest(
-  rootDir: string = REPO_ROOT,
-  opts: { manifestPath?: string | null } = {},
-): KernelManifestInfo {
-  const loaded = loadKernelManifestStrict(rootDir, { manifestPath: opts.manifestPath ?? null })
-  return { source: 'scripts/kernel-manifest.json', origin: loaded.origin, manifestPath: loaded.manifestPath, files: loaded.files }
-}
-
-export function isKernelReviewProtectedFile(relPath: string, manifestFiles: ReadonlySet<string>): boolean {
-  const norm = normalizePath(relPath)
-  if (/(?:\.test|\.spec)\.[^./]+$/i.test(norm)) return false
-  return manifestFiles.has(norm)
-}
 
 function manifestFailureResult(err: unknown, sourceLabel: string, startedAt: number): KernelReviewEvalResult {
   const message = err instanceof Error ? err.message : String(err)
@@ -357,19 +323,13 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     ? [...new Set(opts.addedOrModifiedCorpusFiles.map(normalizePath).filter(isParityCorpusFile))]
     : [...new Set(parsedFiles.filter(f => !f.deleted).map(f => normalizePath(f.file)).filter(isParityCorpusFile))]
 
-  // Format-equivalent kernel files never need review; only the behavioral remainder is gated below.
-  const formatSplit = partitionFormatEquivalentKernelFiles({
+  // Format-equivalent, type-only and dead-export-deletion kernel files never need review; only the rest is gated below.
+  const { formatSplit, emitSplit } = splitKernelEdits({
     rootDir: opts.rootDir ?? REPO_ROOT,
     baseRef: opts.baseRef ?? null,
     headRef: opts.headRef ?? 'HEAD',
-    kernelFiles: changedFiles.filter(f => isKernelReviewProtectedFile(f, manifest.files)),
-  })
-  // Then type-only (emit-equivalent) and dead-export-deletion files (`lib/kernel-emit-equivalence.ts`).
-  const emitSplit = partitionEmitEquivalentKernelFiles({
-    rootDir: opts.rootDir ?? REPO_ROOT,
-    baseRef: opts.baseRef ?? null,
-    headRef: opts.headRef ?? 'HEAD',
-    kernelFiles: formatSplit.behavioral,
+    changedFiles,
+    protectedFiles: manifest.files,
   })
   const kernelFilesTouched = emitSplit.behavioral
   const fmtEq = {
@@ -593,28 +553,12 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
   const startedAt = performance.now()
   const rootDir = resolve(opts.rootDir ?? REPO_ROOT)
   const requestedBase = opts.baseRef ?? 'HEAD~1'
-  let manifest: KernelManifestInfo
-  let protectedFiles: ReadonlySet<string>
-  let baseManifestFiles: ReadonlySet<string> | null = null
-  let baseRef: string | null = null
-  try {
-    // Loaded before base resolution: unknown kernel membership fails closed even when git reads fault.
-    manifest = loadConfirmationKernelManifest(rootDir, { manifestPath: opts.manifestPath ?? null })
-    if (opts.widen?.length) {
-      const extra = parseKernelManifestText(JSON.stringify({ version: 1, files: opts.widen }), '--widen')
-      manifest = { ...manifest, files: new Set([...manifest.files, ...extra]) }
-    }
-    baseRef = resolveCommitBaseRef(rootDir, requestedBase, true)
-    // Union with the base ref's committed manifest: a branch cannot drop a file from the manifest
-    // and edit it in the same range without review.
-    baseManifestFiles = baseRef ? readKernelManifestAtGitRef(rootDir, baseRef) : null
-    protectedFiles = baseManifestFiles ? new Set([...manifest.files, ...baseManifestFiles]) : manifest.files
-  } catch (err) {
-    if (err instanceof KernelManifestError) return manifestFailureResult(err, `committed (${requestedBase})`, startedAt)
-    throw err
+  const read = readKernelReviewRange({ ...opts, rootDir })
+  if (read.kind === 'manifest-error') {
+    return manifestFailureResult(read.error, `committed (${requestedBase})`, startedAt)
   }
-
-  if (!baseRef) {
+  const { manifest } = read
+  if (read.kind === 'empty') {
     const delta = opts.deltaSession === undefined ? [] : ['--delta-session needs a base commit behind HEAD.']
     return {
       ok: delta.length === 0,
@@ -633,28 +577,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     }
   }
 
-  const range = `${baseRef}..HEAD`
-  // --no-renames: a rename must surface BOTH the old (possibly kernel) path and the new path.
-  // Verdict-bearing reads (name-status, log, corpus blobs) throw GateGitReadError; main() exits fail-closed.
-  const nameStatus = gateGitRead(rootDir, ['diff', '--no-renames', '--name-status', range])
-  const changedFiles: string[] = []
-  const addedOrModifiedCorpusFiles: string[] = []
-  const corpusChanges = { removedOrModified: [] as string[], added: [] as string[] }
-
-  for (const line of nameStatus.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const parts = trimmed.split('\t')
-    const status = parts[0] ?? ''
-    const file = normalizePath(parts[parts.length - 1] ?? '')
-    if (!file) continue
-    changedFiles.push(file)
-    if (!isParityCorpusFile(file)) continue
-    if (!status.startsWith('D')) addedOrModifiedCorpusFiles.push(file)
-    ;(status.startsWith('A') ? corpusChanges.added : corpusChanges.removedOrModified).push(file)
-  }
-
-  const commitMessages = gateGitRead(rootDir, ['log', '--format=%B', range])
+  const { baseRef, range, protectedFiles, changedFiles, addedOrModifiedCorpusFiles, corpusChanges, commitMessages } = read.range
 
   // Committed bytes only (one `git cat-file --batch`): the reviewed range ends at HEAD, so an uncommitted
   // working-tree edit never satisfies it. A listed blob that cannot be read fails closed.
@@ -666,7 +589,6 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     corpusFileContents.set(file, text)
   })
 
-  const expeditedSignatures = readExpeditedSignatureAttestations(rootDir, range)
   const evalRes = evaluateKernelReview({
     changedFiles,
     addedOrModifiedCorpusFiles,
@@ -677,23 +599,18 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     sourceLabel: `committed (${range})`,
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
-    expeditedSignatures,
+    expeditedSignatures: read.range.expeditedSignatures,
   })
   // Only a rejecting FP case the range deletes / renames away / flips can invalidate an accepted closure.
   const reopened = findReopenedPostReviewClosures(rootDir, baseRef, corpusChanges)
-  const twins = checkTpTwins({
-    rootDir,
-    baseRef,
-    changedFiles,
-    commitMessages,
-    behavioralKernelFiles: evalRes.kernelFilesTouched,
-    exemptKernelFiles: [
+  const twins = tpTwinsOfRange(read.range, () => ({
+    behavioral: evalRes.kernelFilesTouched,
+    exempt: [
       ...(evalRes.formatEquivalentFiles ?? []),
       ...(evalRes.typeOnlyEquivalentFiles ?? []),
       ...(evalRes.deadExportDeletions ?? []).map(d => d.file),
     ],
-    expedited: authenticateExpeditedOverride(expeditedSignatures).ok,
-  })
+  }))
   const chain =
     opts.deltaSession === undefined
       ? []
@@ -811,6 +728,13 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   }
 
   return runGateFailingClosedOnGitRead('check-kernel-review', json, () => {
+    if (args.kind === 'tp-twins') {
+      const twins = checkTpTwinRepo({ rootDir, baseRef: args.baseRef, widen: args.widen })
+      const report = json ? JSON.stringify(twins, null, 2) : formatTpTwinReport(twins)
+      ;(twins.ok || json ? process.stdout : process.stderr).write(`${report}\n`)
+      if (!json) for (const w of twins.warnings) process.stderr.write(`check-kernel-review: WARN ${w}\n`)
+      return twins.ok ? 0 : 1
+    }
     const { baseRef, deltaSession, widen } = args
     const result = checkKernelReviewRepo({ rootDir, baseRef, deltaSession, widen })
     if (json) {

@@ -1,7 +1,8 @@
 /**
  * kovo-housekeeping (scripts/kovo-housekeeping.mts) end to end against temp git repos + a temp KOVO_STATE_DIR (never
  * the real ~/.config/kovo or worktrees): merged idle branches / worktrees are pruned, while active, recent, unmerged,
- * queued, dispatch-held, DAG-held, held-namespace, dirty and process-held ones are NEVER touched; >14d logs are
+ * queued, dispatch-held, DAG-held, held-namespace, dirty and process-held ones are NEVER touched; an unmerged worktree
+ * goes only when it is idle >= 72h and its branch (which stays) keeps every commit; >14d logs are
  * pruned; an oversized dispatch-rejections.jsonl rotates by rename (2 archives) and its reader still sees the window;
  * a busy lock or an unreadable holder source fails closed; and the kovo-dispatch throttle spawns one detached run.
  */
@@ -18,7 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -98,11 +99,28 @@ const branches = (repo: string) =>
 function oldWorktree(fx: Fx, name: string, daysAgo = 3): string {
   const wt = join(fx.worktrees, name)
   git(fx.repo, ['worktree', 'add', '-q', '-b', `agents/${name}`, wt])
+  restamp(fx, name, daysAgo)
+  return wt
+}
+
+/** Set a worktree's activity stamps (dir, index, HEAD) to `daysAgo`. */
+function restamp(fx: Fx, name: string, daysAgo: number): void {
+  const wt = join(fx.worktrees, name)
   const gitDir = join(fx.repo, '.git', 'worktrees', name)
   const t = nowS - daysAgo * DAY_S
   for (const p of [wt, join(gitDir, 'index'), join(gitDir, 'HEAD')])
     if (existsSync(p)) utimesSync(p, t, t)
-  return wt
+}
+
+/** An `oldWorktree` holding one commit that is not in origin/main; `detach` leaves that commit on no branch. */
+function unmergedWorktree(fx: Fx, name: string, daysAgo: number, detach = false) {
+  const path = oldWorktree(fx, name, daysAgo)
+  if (detach) git(path, ['checkout', '-q', '--detach'], daysAgo)
+  writeFileSync(join(path, 'work.txt'), 'committed\n')
+  git(path, ['add', 'work.txt'], daysAgo)
+  git(path, ['commit', '-q', '-m', `work on ${name}`], daysAgo)
+  restamp(fx, name, daysAgo)
+  return { path, branch: `agents/${name}`, sha: git(path, ['rev-parse', 'HEAD']) }
 }
 
 function aged(path: string, content: string, daysAgo: number): void {
@@ -234,6 +252,63 @@ test('dry-run plans only; --apply prunes merged idle branches / worktrees and ne
     branches(fx.repo).includes('agents/unmerged-3d'),
     'an unmerged branch idle < 7d is never deleted',
   )
+})
+
+test('an unmerged worktree is removed only when idle >= 72h, clean, unheld and on its branch, which stays', t => {
+  const fx = fixture(t)
+  const merged = oldWorktree(fx, 'wt-merged', 4)
+  const idle = unmergedWorktree(fx, 'wt-idle', 4)
+  const recent = unmergedWorktree(fx, 'wt-recent', 2) // past the 24h floor, short of 72h
+  const untracked = unmergedWorktree(fx, 'wt-untracked', 4)
+  writeFileSync(join(untracked.path, 'new.txt'), 'wip\n')
+  restamp(fx, 'wt-untracked', 4)
+  const modified = unmergedWorktree(fx, 'wt-modified', 4)
+  writeFileSync(join(modified.path, 'work.txt'), 'edited since\n')
+  restamp(fx, 'wt-modified', 4)
+  const detached = unmergedWorktree(fx, 'wt-detached', 4, true)
+  const queued = unmergedWorktree(fx, 'wt-queued', 4)
+  const queueFile = join(fx.state, 'merge-train-queue.json')
+  q.enqueueBranch({ branch: queued.branch, sha: queued.sha }, { file: queueFile })
+  const running = unmergedWorktree(fx, 'wt-running', 4)
+  mkdirSync(join(fx.state, 'dispatch-jobs'))
+  writeFileSync(
+    join(fx.state, 'dispatch-jobs', 'wt-running.json'),
+    JSON.stringify({
+      ...{ schema: 'kovo.dispatch-job/v1', stream: 'wt-running', branch: running.branch },
+      ...{ pid: 2 ** 22 + 7, worktreePath: running.path, session: null, node: null },
+      state: { kind: 'running' },
+      ...{ startedAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+    }),
+  )
+
+  const r = run(fx, ['--apply'])
+  assert.equal(r.code, 0, r.stderr + JSON.stringify(r.report.errors))
+  assert.ok(!existsSync(merged), 'merged idle worktree removed')
+  assert.ok(!existsSync(idle.path), 'unmerged idle worktree removed')
+  const removed = r.report.worktrees.removed as { path: string; rule: string }[]
+  assert.deepEqual(
+    removed.map(w => [basename(w.path), w.rule]).sort(),
+    [
+      ['wt-idle', 'idle-on-branch'],
+      ['wt-merged', 'merged'],
+    ],
+    'the report counts merged and idle removals apart',
+  )
+  assert.equal(git(fx.repo, ['rev-parse', `refs/heads/${idle.branch}`]), idle.sha, 'branch stays')
+
+  const kept: [{ path: string; sha: string }, string[]][] = [
+    [recent, ['not-merged']],
+    [untracked, ['dirty']],
+    [modified, ['dirty']],
+    [detached, ['not-merged']],
+    [queued, ['live-registry']],
+    [running, ['live-registry']],
+  ]
+  for (const [wt, reasons] of kept) {
+    const entry = r.report.worktrees.plan.find((e: any) => basename(e.path) === basename(wt.path))
+    assert.deepEqual([entry.action, entry.reasons], ['keep', reasons], wt.path)
+    assert.equal(git(wt.path, ['rev-parse', 'HEAD']), wt.sha, `${wt.path} is untouched`)
+  }
 })
 
 test('an unreadable holder source or a busy lock keeps everything (fail closed)', async t => {

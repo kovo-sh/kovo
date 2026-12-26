@@ -12,8 +12,9 @@
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { type CredentialSlotSeal, isKisCredentialKey } from './kis-credential-slot-seal.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
+import { undecodedFingerprintOf, isScrubPlaceholder } from './kis-fingerprint.ts'
 import { type CapsuleValueSeal, sealedCredentialText } from './kis-value-seal.ts'
-import { fingerprintOf, isScrubPlaceholder, redactKeepingCanaries } from './kis-wire-fidelity.ts'
+import { redactKeepingCanaries } from './kis-wire-fidelity.ts'
 
 /** `text` (one urlencoded value spelling) sealed over its decoded value and spelled urlencoded again. */
 const sealSpelling = (text: string, seal: CredentialSlotSeal): string => {
@@ -41,7 +42,7 @@ function sealedPair(segment: string, { canaries, sealSlot }: CapsuleValueSeal): 
     if (isScrubbed) return null
     // The pair did not decode live, so it must not decode on replay: the seal follows a bare `%`.
     const text = value.startsWith('%') ? value.slice(1) : value
-    return `${name}%${fingerprintOf(text)}`
+    return `${name}%${undecodedFingerprintOf(text)}`
   }
   return `${name}${sealKeepingStandIns(value, t => sealSpelling(t, sealSlot))}`
 }

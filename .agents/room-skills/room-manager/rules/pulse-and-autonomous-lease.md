@@ -20,7 +20,7 @@ Run `scripts/parallel-pulse.sh` while a batch is in flight and act on its signal
 
 Run `node scripts/strategic-meta-pulse.mts --write-md` hourly and after every wave (`$0`, read-only, `<3s`). Exit 0 = all clear: stay silent. Exit 10 = a trigger tripped: post at most **one** data-backed `<pino-action>` card per hour for it. Show `~/runs/strategic-meta-review.md` as a live view when useful.
 
-1. **Contention hubs & latency** (`CONTENTION_HUB_DETECTED`: median PR land > 15m, or ≥ 2 conflict deferrals on one file) → Law 8 generation or a zero-hub leaf split.
+1. **Contention hubs & latency** (`CONTENTION_HUB_DETECTED`: median PR land > 15m, or ≥ 2 conflict deferrals on one file) → train-time generation ([AGENTS.md](../../../../AGENTS.md) Tenet 8) or a zero-hub leaf split.
 2. **2nd-hit bug classes** (`REPEAT_BUG_CLASS_ESCALATE`: a file fixed ≥ 2 times without a gate) → branded ADT + `<2s` AST gate; never a 3rd point patch.
 3. **Legacy deletion & complexity drift** (`LEGACY_COMPLEXITY_DRIFT`) → shrink monotonically toward one path.
 4. **Manual room glue** (`AUTOMATE_GLUE_LOOP`: ≥ 4 single-job dispatches in an hour) → batch into a DAG or automate.

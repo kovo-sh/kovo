@@ -180,6 +180,9 @@ const KERNEL = {
   foreign_window_exchange: 'flash_suppliable',
   // W2A P0-6: an unattributed / bystander re-mint before the bystander read leaves its session age unproven.
   bystander_not_older: 'inconclusive',
+  // The bystander's exact read sent without credentials is missing or served. The kernel judges it only after the victim
+  // session ended on the wire, so an unpatched target reaches it too: never a refutation (a retest would read `fixed`).
+  bystander_read_unproven: 'inconclusive',
   // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
   grace_window_open: 'inconclusive',
   // C104a credential_redemption: custody / twin-shape gaps are resuppliable or integrity (never a refutation).

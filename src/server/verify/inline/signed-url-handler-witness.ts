@@ -13,6 +13,7 @@ import {
   canonicalizeStoragePathname,
   classifyCloudStorageHost,
   extractBucketAndKey,
+  type SignedCloudStorageProvider,
 } from '../../kernel/support/signed-url-parse.ts'
 
 // kovo-cap: physical:SIGNED_URL_HANDLER_READ_OOM_GUARD — largest handler source file scanned for the witness.
@@ -30,7 +31,13 @@ export type SignedUrlHandlerAttestation =
     }
 
 export type MintedStorageBucket =
-  | { readonly kind: 'derived'; readonly bucket: string }
+  | {
+      readonly kind: 'derived'
+      readonly provider: SignedCloudStorageProvider
+      readonly bucket: string
+      /** Empty for a bare bucket URL (a POST form's action). */
+      readonly objectKey: string
+    }
   | { readonly kind: 'underivable'; readonly reason: string }
 
 /**
@@ -50,12 +57,12 @@ export function mintedStorageBucketOf(mintedUrl: string): MintedStorageBucket {
   const host = parsed.hostname.toLowerCase(),
     provider = classifyCloudStorageHost(host)
   if (!provider) return no('minted_url_non_cloud_storage_host')
-  const { bucket } = extractBucketAndKey(
+  const { bucket, objectKey } = extractBucketAndKey(
     provider,
     host,
     canonicalizeStoragePathname(parsed.pathname),
   )
-  return bucket ? { kind: 'derived', bucket } : no('minted_url_bucket_missing')
+  return bucket ? { kind: 'derived', provider, bucket, objectKey } : no('minted_url_bucket_missing')
 }
 
 // ---- charCode lexer: language grammar only ----

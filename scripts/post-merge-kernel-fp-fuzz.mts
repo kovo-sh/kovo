@@ -9,12 +9,13 @@
  * and then the clean-twin fuzzer's soak (`KERNEL_FP_FUZZ_SOAK`: both polarities, every stored mutant and noise capsule),
  * each under a wall-clock budget. The node prints ONE nonce-framed result line per run (exit status + base64 output), the
  * ci-heal-local-verify convention, so ssh / scheduler noise never reaches the parser. This host never runs the
- * suites: no admissible node (`wait`) or an unreachable one is `{ action: 'deferred' }`, exit 0, nothing written.
+ * suites: no admissible node (`wait`) or an unreachable one (no counterexample read) is `{ action: 'deferred' }`, exit 0, nothing written.
  *
  * Verdict (`classifyFuzzRun`, a pure parser of the node:test TAP summary): `pass` (exit 0, >= 1 passing test, no
  * failures, >= 1 swept fuzzer seed case), `fail` (the runner reports failed / cancelled tests: a counterexample), or
  * `inconclusive` (no summary, a killed run, nothing ran). The soak (`classifySoak`) fails on a confirmed clean twin or a
- * lost true positive, each named by its report line; a run is the worse of the two. Only `pass` is `ok: true`. Every run writes an atomic
+ * lost true positive, each named by its report line; a run is the worse of the two. A run whose result line never arrived
+ * is inconclusive on its own, so it never hides the other run's counterexample (even when the node was lost). Only `pass` is `ok: true`. Every run writes an atomic
  * receipt (`--receipt`, default `$HOME/runs/kernel-fp-fuzz-latest.json`, schema `kovo.kernel-fp-fuzz/v1`). A `fail`
  * (not `--dry-run`) files ONE `p0` / `recall` / `interrupt` row `kernel-fp-fuzz-<shortSha>` into
  * `<state>/coord-backlog.jsonl` (idempotent: an existing row with that id is left alone) and publishes
@@ -137,8 +138,9 @@ function isSuitePoint(lines: readonly string[], at: number, indent: string): boo
   return false
 }
 
-/** No TAP was read (the result frame never arrived): the counts of an inconclusive run. */
+/** No TAP was read (the suites' result frame never arrived): the counts of an inconclusive run. */
 const NO_TAP = {
+  verdict: 'inconclusive',
   passedTests: 0,
   failedTests: 0,
   failedNames: [],
@@ -355,14 +357,8 @@ interface RunFrame {
   readonly output: string
 }
 type RemoteRun =
-  | {
-      readonly kind: 'framed'
-      readonly suites: RunFrame
-      readonly soak: RunFrame
-      readonly stderr: string
-    }
+  | { readonly kind: 'ran'; readonly cls: FuzzRunClass }
   | { readonly kind: 'unreachable'; readonly detail: string }
-  | { readonly kind: 'no_frame'; readonly detail: string; readonly stderr: string }
 
 function runOnNode(o: FuzzOptions, p: Picked): RemoteRun {
   const nonce = randomBytes(8).toString('hex')
@@ -382,15 +378,23 @@ function runOnNode(o: FuzzOptions, p: Picked): RemoteRun {
     return { exit: shellExit(Number(m[1])), output: Buffer.from(m[2]!, 'base64').toString('utf8') }
   }
   const [suites, soak] = [frameOf('suites'), frameOf('soak')]
-  if (suites !== null && soak !== null) return { kind: 'framed', suites, soak, stderr: r.stderr }
   const res = lastJson(r.stdout)
   const why = String(res?.reason ?? res?.error ?? `scheduler exit ${r.status ?? 'signal'}`)
-  if (res?.fallbackLocal === true) return { kind: 'unreachable', detail: `${p.host}: ${why}` }
-  return {
-    kind: 'no_frame',
-    detail: `remote-exec @${p.host} returned no ${suites === null ? 'suites' : 'soak'} result line (${why})`,
-    stderr: r.stderr,
-  }
+  const lost = (run: RunName): string =>
+    `remote-exec @${p.host} returned no ${run} result line (${why})`
+  // Each run is classified on its own frame: a lost one is inconclusive and never discards the other's counterexample.
+  const cls = foldSoak(
+    suites === null
+      ? { ...NO_TAP, detail: lost('suites') }
+      : classifyFuzzRun(suites.exit, suites.output, r.stderr),
+    soak === null
+      ? { verdict: 'inconclusive', failedNames: [], detail: lost('soak') }
+      : classifySoak(soak.exit, soak.output),
+  )
+  const complete = suites !== null && soak !== null
+  if (!complete && cls.verdict !== 'fail' && res?.fallbackLocal === true)
+    return { kind: 'unreachable', detail: `${p.host}: ${why}` }
+  return { kind: 'ran', cls }
 }
 
 /** The pick's lease held across the whole blocking fuzz run (pool-lease-hold), released through the scheduler. */
@@ -500,13 +504,7 @@ export function runKernelFpFuzz(o: FuzzOptions): FuzzOutcome {
     )
     return { action: 'deferred', reason: 'remote_unreachable', sha: o.sha, detail: run.detail }
   }
-  const cls =
-    run.kind === 'framed'
-      ? foldSoak(
-          classifyFuzzRun(run.suites.exit, run.suites.output, run.stderr),
-          classifySoak(run.soak.exit, run.soak.output),
-        )
-      : { verdict: 'inconclusive' as const, ...NO_TAP, detail: run.detail }
+  const { cls } = run
   const receipt: FuzzReceipt = {
     schema: KERNEL_FP_FUZZ_SCHEMA,
     sha: o.sha,

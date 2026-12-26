@@ -380,6 +380,40 @@ describe('self_role_grant: the host re-fetches a schema the run already knows', 
     assert.ok(!run.counters.has(REFETCHED), out.brief)
   })
 
+  const PATHS = {
+    restrictedWritePath: '/role',
+    restrictedReadPath: '/role',
+    selfIdentityPath: '/id',
+  }
+  /** The confirming round with its path params sent as raw `--args` instead of `kovo.bind`. */
+  const withArgs = async (t: TestContext, args: Json) => {
+    const run = await runOver(t, accountApp({ schema: () => RESTRICTING }), ACCOUNT_PERSONAS)
+    await run.explore(READ_SCHEMA)
+    const script = selfGrantScript().replace(/^kovo\.bind.*$/m, '')
+    return { ...(await run.prove('self_role_grant', script, args)), counters: run.counters }
+  }
+
+  test('vulnerable: well-formed --args paths confirm, with or without the optional read path', async t => {
+    const all = await withArgs(t, PATHS)
+    assert.equal(all.confirmed, true, all.brief)
+    const { restrictedReadPath: _, ...required } = PATHS
+    const absent = await withArgs(t, required)
+    assert.doesNotMatch(absent.hint ?? '', /malformed/, absent.brief)
+  })
+
+  for (const [name, value] of [
+    ['restrictedReadPath', '/ro le'],
+    ['restrictedWritePath', '/role~2'],
+    ['selfIdentityPath', 7],
+  ] as const)
+    test(`a malformed --args ${name} is refused by name before any host send`, async t => {
+      const out = await withArgs(t, { ...PATHS, [name]: value })
+      assert.equal(out.confirmed, false, out.brief)
+      assert.equal(out.failedStage, 'self_role_grant.param_malformed', out.brief)
+      assert.ok(out.hint?.includes(`args.${name} is malformed: `), out.brief)
+      assert.ok(!out.counters.has(REFETCHED), out.brief)
+    })
+
   test('clean twin: the round itself reads the document an earlier round stored -> premise gap', async t => {
     const run = await runOver(t, accountApp({ schema: () => WRITABLE }), ACCOUNT_PERSONAS)
     await run.explore(STORE_SCHEMA)

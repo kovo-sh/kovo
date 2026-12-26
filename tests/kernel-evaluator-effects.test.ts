@@ -383,6 +383,7 @@ describe('evaluateCausalProof: effect_controlled event_plane / mixed_op_race pro
         },
         sequential: [],
       },
+      stateCustody: { kind: 'forked_equal' },
       barrierOverlap: { kind: 'unattested' },
       otherWrites: [],
     } as const
@@ -425,7 +426,7 @@ describe('evaluateCausalProof: bounded read_disclosure and the spec-variant ADT'
           kind: 'secret_mint',
           mint: { mintId: 's-1', alphabet: '0123456789abcdef', length: 32, value: SECRET },
           plant,
-          lowBefore: low!,
+          viewerBaseline: { kind: 'observed', arm: low! },
           exposure: exposure!,
           fieldPath: [{ kind: 'key', key: 'memo' }],
           anonControl: anon!,

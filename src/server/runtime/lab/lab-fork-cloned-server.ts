@@ -40,6 +40,7 @@ import type { AttachMount } from './lab-attach-fork-launch.ts'
 import type { ClonedServerWarmReset } from './lab-fork-warm-reset.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import { shortId } from './lab-db-anchor.ts'
+import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
 import {
   copyIntoLabVolumeClone,
   createLabVolumeClone,
@@ -207,8 +208,6 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-const asStrings = (raw: unknown): string[] =>
-  Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string' && s !== '') : []
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
 
 const hex = (): string => randomBytes(6).toString('hex')
@@ -269,8 +268,8 @@ function attestedNames(doc: Record<string, unknown>, networkName: string, who: s
     throw new Error(`lab fork server: ${who} has no container id / name`)
   const ep = endpointOn(asRecord(doc.NetworkSettings).Networks, networkName, who)
   const names = [
-    ...asStrings(ep.Aliases),
-    ...asStrings(ep.DNSNames),
+    ...engineItems(readEngineStrings(ep.Aliases, 'Aliases')),
+    ...engineItems(readEngineStrings(ep.DNSNames, 'DNSNames')),
     name.startsWith('/') ? name.slice(1) : name,
     shortId(id),
   ]
@@ -280,9 +279,10 @@ function attestedNames(doc: Record<string, unknown>, networkName: string, who: s
   return names
 }
 
+/** The live server's volume and bind mounts; a `.Mounts` that is no list throws (it would hide them all). */
 function mountsOf(doc: Record<string, unknown>): AttachMount[] {
   const mounts: AttachMount[] = []
-  for (const raw of Array.isArray(doc.Mounts) ? doc.Mounts : []) {
+  for (const raw of engineItems(readEngineList(doc.Mounts, '.Mounts'))) {
     const m = asRecord(raw)
     const target = asString(m.Destination)
     const readOnly = m.RW === false

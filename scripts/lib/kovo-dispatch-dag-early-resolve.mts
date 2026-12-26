@@ -18,7 +18,7 @@ import {
   plainGit,
   readEarlyStart,
 } from './kovo-dispatch-dag-early-record.mts'
-import { replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
+import { replayOwnChange, type Git, type ReplayInput } from './kovo-dispatch-dag-early-replay.mts'
 import { resolveCommand } from './unlanded-upstream-guard.mts'
 
 export type Resolved =
@@ -43,12 +43,13 @@ function worktreeOf(git: Git, repoRoot: string, branch: string): string | null {
 interface ResolveInput {
   readonly repoRoot: string
   readonly branch: string
+  readonly env: ReplayInput['env']
   /** The operator's answer: the head they checked, and the commit its own change starts after (null = its fork from main). */
   readonly answer?: { readonly tip: string; readonly ownBase: string | null }
 }
 
 export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
-  const { repoRoot, branch, answer } = at
+  const { repoRoot, branch, env, answer } = at
   const tip = commitOf(git, repoRoot, `refs/heads/${branch}`)
   const kept = (why: string): Resolved => ({ kind: 'kept', why })
   const drop = (done: Resolved): Resolved => {
@@ -77,11 +78,13 @@ export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
   const worktree = worktreeOf(git, repoRoot, branch)
   if (worktree === null) return kept('git worktree list failed')
   const { startBase, landedMain } = read.record
-  const r = replayOwnChange(git, { repoRoot, branch, worktree, startBase, landedMain, ownBase })
+  const own = { repoRoot, branch, worktree, startBase, landedMain, ownBase, env }
+  const r = replayOwnChange(git, own)
   if (r.kind === 'fault') return kept(r.detail)
   if (r.kind === 'conflict') {
+    const why = r.unresolved === null ? '' : ` (${r.unresolved})`
     return kept(
-      `its own change conflicts with main in ${r.files.join(' ')}. Its own change is ` +
+      `its own change conflicts with main in ${r.files.join(' ')}${why}. Its own change is ` +
         `\`git diff ${ownBase ?? startBase} ${branch}\`: put only that on main, commit it on ${branch}, then run ${cmd}`,
     )
   }
@@ -95,6 +98,7 @@ interface DispatchDeps {
     stream: string,
   ) => { readonly claim: { release(): void } } | { readonly owner: string }
   readonly branchPrefix: string
+  readonly env: ReplayInput['env']
   readonly UsageError: new (message: string) => Error
 }
 
@@ -125,7 +129,7 @@ export function resolveBeforeDispatch(
     }
     let r: Resolved
     try {
-      r = resolveEarlyStart(git, { repoRoot, branch })
+      r = resolveEarlyStart(git, { repoRoot, branch, env: deps.env })
     } finally {
       probe.claim.release()
     }
@@ -158,6 +162,7 @@ function main(argv: string[]): number {
   const r = resolveEarlyStart(plainGit, {
     repoRoot: resolve(repo ?? process.cwd()),
     branch,
+    env: process.env,
     ...(resolved !== undefined ? { answer: { tip: resolved, ownBase: ownBase ?? null } } : {}),
   })
   switch (r.kind) {

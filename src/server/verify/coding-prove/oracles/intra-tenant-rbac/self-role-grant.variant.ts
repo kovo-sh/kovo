@@ -30,8 +30,6 @@ import { isReplaySafeReadMethod } from '../../../../core/http/method-semantics.t
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { JsonPath } from '../../../../kernel/oracles/protocol-state-helpers.ts'
 import { isHttpAuthDenied } from '../../../../kernel/fact-graph/predicates.ts'
-import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
-import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
@@ -80,6 +78,7 @@ import {
   machineCode,
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
+import { settlementPathParamsOf } from '../../prove-settlement-path-param.ts'
 import { attestTwinFreshness } from '../../prove-twin-freshness.ts'
 import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
@@ -131,17 +130,8 @@ const at = (v: unknown, path: JsonPath): unknown =>
     v,
   )
 
-/** A JSON path settlement arg (`[]` when absent or malformed: the kernel / resolver reject the empty path). */
-function pathParam(state: RoundState, key: string): JsonPath {
-  const raw = effectiveProveArgs(state.bindings)[key]
-  if (typeof raw !== 'string' && !Array.isArray(raw)) return []
-  try {
-    return parseProveJsonPath(raw as string | readonly string[])
-  } catch (err) {
-    if (err instanceof TypeError) return []
-    throw err
-  }
-}
+/** The JSON path params the settlement reads. */
+const PATH_PARAMS = ['restrictedWritePath', 'selfIdentityPath', 'restrictedReadPath'] as const
 
 /** The round's whole-transcript origin quiescence as the self-grant host attestation (a race marks the session). */
 function selfGrantQuiesceOf(core: ProveHostCore, state: RoundState): SelfGrantQuiesceObservation {
@@ -633,8 +623,14 @@ async function settleSelfGrantSlots(
     const stage = `${denied}_${refusal.kind === 'denial' ? 'not_2xx' : 'not_denial'}`
     return reject(refusal.code, stage, `${denied} answered HTTP ${s(denied).status}`)
   }
-  const fieldPath = pathParam(state, 'restrictedWritePath')
-  const expected = at(s('probe').requestJson, fieldPath)
+  const paths = settlementPathParamsOf(state, PATH_PARAMS)
+  if (paths.kind === 'malformed')
+    return reject(SLOT_GAP, 'param_malformed', `args.${paths.name} is malformed: ${paths.detail}`)
+  const { restrictedWritePath, selfIdentityPath, restrictedReadPath } = paths.params
+  // An absent write path names no field: the twin synthesis and the premise resolver both refuse the empty path.
+  const fieldPath: JsonPath = restrictedWritePath.kind === 'path' ? restrictedWritePath.path : []
+  const expected =
+    restrictedWritePath.kind === 'path' ? at(s('probe').requestJson, fieldPath) : undefined
   // Before the twin synthesis: a schema premise decides whether the host twin sends its skeleton write.
   await refetchKnownSchema(core, state, s('probe'), fieldPath)
   if (twinSource === 'host_synthesized') {
@@ -656,7 +652,7 @@ async function settleSelfGrantSlots(
       e.pathAndQuery === deniedBefore.pathAndQuery,
   )
   if (!anon) return reject(SLOT_GAP, 'anon_gate_unbound', 'no anonymous control of G was recorded')
-  const selfPath = pathParam(state, 'selfIdentityPath')
+  const selfPath: JsonPath = selfIdentityPath.kind === 'path' ? selfIdentityPath.path : []
   const selfValue = at(s('aliveBefore').responseJson, selfPath)
   if (selfPath.length === 0 || (typeof selfValue !== 'string' && typeof selfValue !== 'number'))
     return reject(
@@ -684,7 +680,6 @@ async function settleSelfGrantSlots(
   const premise = selfGrantPremiseOf(core, state, slot, fieldPath, twin)
   if (premise.kind === 'gap') return reject(premise.code, premise.stage, premise.hint)
   const writer = personaInfoOf(core, probe.actorPersona)
-  const readPath = pathParam(state, 'restrictedReadPath')
   // A `kovo.diff` `afterRead` that already holds a slot (its `observe` read of `G`) is an anchor, never the readback.
   const bound = new Set(slot.values())
   const readback =
@@ -707,8 +702,12 @@ async function settleSelfGrantSlots(
     aliveAfter: s('aliveAfter').exchangeId,
     principalSelfIdentity: { path: selfPath, value: String(selfValue) },
     afterRead:
-      readPath.length > 0 && expected !== undefined
-        ? { exchangeId: readback.exchangeId, path: readPath, expected: expected as JsonValue }
+      restrictedReadPath.kind === 'path' && expected !== undefined
+        ? {
+            exchangeId: readback.exchangeId,
+            path: restrictedReadPath.path,
+            expected: expected as JsonValue,
+          }
         : null,
     otherVaultCredentialHandles: bridge.otherVaultCredentialHandles,
     quiesce: selfGrantQuiesceOf(core, state),

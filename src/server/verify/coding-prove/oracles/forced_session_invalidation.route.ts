@@ -12,19 +12,21 @@ export const spec: RouteRow = {
     "C104a session lifecycle: a third persona's `controlAliveBefore` read, the victim's `victimAliveBefore` " +
     "read (2xx), the actor's `probe` (any non-elevated persona or anonymous; never the victim's credential), " +
     "the victim's byte-identical `victimAfter` replay 401/403, then the bystander's `controlAfter` replay " +
-    '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`).',
+    '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`). ' +
+    'The bystander read must need a session: the same request sent as anonymous (`anonControl`) answers 401/403. ' +
+    'The host sends it for a GET/HEAD read; for a POST GraphQL read send it yourself after `controlAfter`.',
   modes: [
     {
       spec:
         'forced_session_invalidation_isolated_generation_target isolated_generation_target | +witness | ' +
-        'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied',
+        'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied anonControl',
       // Tag-free `kovo.diff`: `control` = the bystander's alive read, `observe` = the victim's reads around the probe.
       aliases: {
         controlAliveBefore: ['control'],
         victimAliveBefore: ['beforeRead'],
         victimAfter: ['afterRead'],
       },
-      hostRoles: ['controlAfter'],
+      hostRoles: ['controlAfter', 'anonControl'],
       ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
 kovo.bind({ controlAliveBefore: await kovo.http(c.id, '/fixture-a/me') })
 kovo.bind({ victimAliveBefore: await kovo.http(a.id, '/fixture-a/me') })

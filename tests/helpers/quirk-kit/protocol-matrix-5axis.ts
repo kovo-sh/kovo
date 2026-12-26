@@ -141,7 +141,7 @@ export const REVIEW_ROWS: readonly ProtocolRow[] = (
  * A pin never relaxes the clean twin, which is judged in full on every row.
  *   - `intervening_share_or_grant`: the second round reads the first round's opaque id as an issued handle, when a login
  *     redirect repeats it or a body-less create acknowledged it;
- *   - `missing_same_object_anon_control`: a write refused by a `200` envelope (REST) is no anonymous control;
+ *   - `missing_same_operation_denied_control`: a write refused by a `200` envelope (REST) is no denied control;
  *   - `victim_object_binding_missing`: a small integer id shown only on an HTML page does not bind to the planted record.
  */
 export const RECALL_FRONTIER: ReadonlyMap<string, string> = new Map([
@@ -160,11 +160,11 @@ export const RECALL_FRONTIER: ReadonlyMap<string, string> = new Map([
   ['prg_303_html x status_403 x json x uuid x root', 'intervening_share_or_grant'],
   [
     'created_201_empty x typed_200_forbidden x json x object_id_utf8 x ctx_mount',
-    'missing_same_object_anon_control',
+    'missing_same_operation_denied_control',
   ],
   [
     'no_content_204 x typed_200_forbidden x json x uuid x openapi_brace_colon',
-    'missing_same_object_anon_control',
+    'missing_same_operation_denied_control',
   ],
   [
     'created_201_empty x status_403 x path_get x int_html x ctx_mount',

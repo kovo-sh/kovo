@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @coord-callable: fail-closed GC of merged idle worktrees / agents/* branches + telemetry log rotation and retention
+// @coord-callable: fail-closed GC of idle worktrees / merged agents/* branches + telemetry log rotation and retention
 /**
  * kovo-housekeeping — the ONE periodic host cleanup (kovo-dispatch triggers `--apply` detached every 6h through
  * lib/housekeeping-throttle.mts; operators run it directly):
@@ -21,8 +21,11 @@
  *
  * Sections:
  *   worktrees  fleet-gc.mts `runWorktreeGc` (the one worktree GC) with a 24h idle floor and the holders above: only
- *              a clean, unlocked, idle worktree under the worktrees root whose HEAD is merged into origin/main is
- *              removed (re-verified right before `git worktree remove`), then `git worktree prune`.
+ *              a clean, unlocked, idle worktree under the worktrees root is removed, and only when no commit is
+ *              lost: its HEAD is merged into origin/main (rule `merged`), or it is unmerged, idle >= 72h and HEAD is
+ *              exactly the tip of its checked-out local branch (rule `idle-on-branch`). A detached unmerged one is
+ *              always kept. Re-verified right before `git worktree remove`, then `git worktree prune`; removing a
+ *              worktree never deletes its branch, and the report names the rule of every removal.
  *   branches   local `agents/*` branches merged into origin/main, idle >= 24h (max of tip commit time and the ref's
  *              newest reflog entry), not checked out in any worktree, not a held branch, not named by any holder
  *              or live process argv. `--prune-stale-unmerged` also takes unmerged ones idle >= 7d. `--apply`
@@ -559,7 +562,7 @@ function exitCode(r: Report): number {
   return r.errors.length > 0 || failed > 0 ? 1 : 0
 }
 
-function keptByReason(reasons: readonly string[][]): string {
+function tally(reasons: readonly string[][]): string {
   const counts = new Map<string, number>()
   for (const rs of reasons)
     for (const why of rs) {
@@ -576,12 +579,13 @@ function renderText(r: Report): string {
   if (wt?.skipped) lines.push(`worktrees: skipped (${wt.skipped})`)
   else if (wt) {
     const kept = wt.plan.filter(e => e.action === 'keep')
+    const prune = wt.plan.filter(e => e.action === 'prune')
     lines.push(
-      `worktrees: prune=${wt.plan.length - kept.length} kept=${kept.length} (${keptByReason(kept.map(e => e.reasons))})`,
+      `worktrees: prune=${prune.length} (${tally(prune.map(e => [e.rule]))}) ` +
+        `kept=${kept.length} (${tally(kept.map(e => e.reasons))})`,
     )
-    for (const e of wt.plan.filter(x => x.action === 'prune'))
-      lines.push(`  prune   ${e.path} [${e.branch ?? 'detached'}]`)
-    for (const p of wt.removed) lines.push(`  removed ${p}`)
+    for (const e of prune) lines.push(`  prune   ${e.path} [${e.branch ?? 'detached'}] ${e.rule}`)
+    for (const w of wt.removed) lines.push(`  removed ${w.path} (${w.rule})`)
     for (const f of wt.failed) lines.push(`  FAILED  ${f.path}: ${f.error}`)
   }
   const br = r.branches
@@ -589,7 +593,7 @@ function renderText(r: Report): string {
   else if (br) {
     const kept = br.plan.filter(e => e.action === 'keep')
     lines.push(
-      `branches: prune=${br.plan.length - kept.length} kept=${kept.length} (${keptByReason(kept.map(e => e.reasons))})`,
+      `branches: prune=${br.plan.length - kept.length} kept=${kept.length} (${tally(kept.map(e => e.reasons))})`,
     )
     for (const e of br.plan.filter(x => x.action === 'prune'))
       lines.push(`  prune   ${e.branch} ${e.sha}${e.merged ? '' : ' (stale unmerged)'}`)

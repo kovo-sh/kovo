@@ -20,7 +20,7 @@ import {
   runPatchWorkflowSingleFlight,
 } from './execution-patch-workflow-guards.ts'
 import { findFindingRow, findPatchableFindingRow, type ExecActiveJob } from './exec-exchange.ts'
-import { generateAndReviewPatch } from '../remediation/patch-workflow.ts'
+import type { generateAndReviewPatch as GenerateAndReviewPatch } from '../remediation/patch-workflow.ts'
 import type { LabTargetHandle } from '../lab-runner.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { PatchProposal, Run, Store } from '../store.ts'
@@ -140,7 +140,7 @@ async function runPatchWorkflowOnce(
 
   // Gate 6: when a local-lab target exists, rebuild the patched lab and replay the finding's spec.
   // A temporary `retest` assignment supplies the scoped grant (no interactive worker needed).
-  let labRetest: Parameters<typeof generateAndReviewPatch>[0]['labRetest'] | undefined
+  let labRetest: Parameters<typeof GenerateAndReviewPatch>[0]['labRetest'] | undefined
   let retestClaim: ClaimHandle | null = null
   let retestAssignmentId: string | null = null
   let queuedRetestId: string | null = null
@@ -224,12 +224,14 @@ async function runPatchWorkflowOnce(
     }
   }
 
-  let result: Awaited<ReturnType<typeof generateAndReviewPatch>>
+  let result: Awaited<ReturnType<typeof GenerateAndReviewPatch>>
   let retestOutcome: { status: 'complete' | 'failed'; outcome: string } = {
     status: 'failed',
     outcome: 'Patch Gate 6 retest failed: patch generation threw.',
   }
   try {
+    // Loaded with the first patch: a scan that proposes none never needs the remediation stack.
+    const { generateAndReviewPatch } = await import('../remediation/patch-workflow.ts')
     result = await generateAndReviewPatch({
       runId: run.id,
       finding: hydratedFinding,

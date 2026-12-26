@@ -50,6 +50,7 @@ import {
   type TranscriptDurability,
   type V9DurableTranscriptWriter,
 } from '../live-transcript-writer.ts'
+import type { LoopTimeline } from '../../observability/loop-timeline.ts'
 import { readTurnUsage } from '../../core/usage/turn-usage.ts'
 import { recordSharedReconRefusal, SeamBrokerRefusal } from './broker-refusal.ts'
 import { forkFactOf } from './refused-write-lead.ts'
@@ -416,11 +417,13 @@ export interface SeamTranscriptBinding {
  * writer AND `seam.onTurn`. System / user prompts are not investigator turns. A record's `turnsExecuted` is its COMMIT
  * sequence, not its open order: concurrent sessions (and each worker's final text-only turn, which stays open until
  * `flush`) commit out of open order, and the durable rows + `onTurn` stream must stay strictly increasing (1, 2, ...).
+ * Host messages go, scrubbed, to `loop` (the run timeline's one copy of them) and never to the writer or `onTurn`.
  * Durability is the writer's commit ACK (`durability()`), never the enqueue count.
  */
 export function createSeamTranscript(
   st: SeamBridgeState,
   writer: V9DurableTranscriptWriter,
+  loop: Pick<LoopTimeline, 'hostMessage'>,
 ): SeamTranscriptBinding {
   const open = new Map<string, { record: Option7TurnRecord; calls: TranscriptTurnCalls }>()
   /** Assistant turns executed (opened). */
@@ -489,7 +492,11 @@ export function createSeamTranscript(
       return
     }
     commit(turn.sessionId)
-    if (turn.role !== 'assistant') return
+    if (turn.role !== 'assistant') {
+      const { sessionId, role, content } = turn
+      loop.hostMessage({ sessionId, role, text: () => clean(content) })
+      return
+    }
     // LLM usage (`llm.cached_input_tokens`, ...) is metered once, by the seam LLM port off the turn driver.
     turnsExecuted += 1
     const thinking =

@@ -67,7 +67,7 @@ function requestOf(t: CausalTrace): CausalProofRequest {
         kind: 'secret_mint',
         mint: { mintId, alphabet, length, value },
         plant: id('plant'),
-        lowBefore: id('low_before'),
+        viewerBaseline: { kind: 'observed', arm: id('low_before') },
         exposure: id('probe'),
         fieldPath: effect.fieldPath,
         anonControl: id('anon'),

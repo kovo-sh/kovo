@@ -139,7 +139,7 @@ const secretMint = (
   kind: 'secret_mint',
   mint: { mintId: 's-1', alphabet: '0123456789abcdef', length: SECRET.length, value: SECRET },
   plant,
-  lowBefore,
+  viewerBaseline: { kind: 'observed', arm: lowBefore },
   exposure,
   fieldPath: [{ kind: 'key', key: 'memo' }],
   anonControl,
@@ -452,7 +452,8 @@ describe('lkd-w0d-persona-privilege-adapters-fp corpus pins', () => {
     const resolve = (v: unknown): unknown => {
       if (Array.isArray(v)) return v.map(resolve)
       if (v === null || typeof v !== 'object') return v
-      if ('arm' in v) return cited(v.arm)
+      // A citation is `{ arm: <id> }`; an observed viewer baseline's `arm` is itself one.
+      if ('arm' in v && typeof v.arm === 'string') return cited(v.arm)
       return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolve(x)]))
     }
     const e = resolve(pin.evidence)

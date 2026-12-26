@@ -1,31 +1,19 @@
 /**
  * The dispatcher pre-check's TP-invariance lane, real processes (split from
- * `tests/kernel-clean-twin-fuzzer.test.ts`): a forged baseline (a dropped TP) and an injected clean-twin-confirming
- * evaluator (a mirror-decoy FP, an FP identity miss), all through the real CLI, reject; a TP-invariance fuzzer that
- * reaches no verdict fails closed.
+ * `tests/kernel-clean-twin-fuzzer.test.ts`): a forged baseline (a dropped TP) through the real CLI
+ * rejects; a TP-invariance fuzzer that reaches no verdict fails closed. The clean-twin-confirming evaluators are in
+ * `tests/kernel-clean-twin-fuzzer-tp-precheck-{mirror-decoy,identity-miss}.test.ts`, one fuzzer run per file.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { describe, test } from 'node:test'
 
-import { TP_INVARIANCE_FUZZER_REL } from '../scripts/lib/kernel-clean-twin-precheck.mts'
-import { cleanTwinPrecheckHarness, REPO } from './helpers/clean-twin-precheck-harness.ts'
-
-const scratch = mkdtempSync(join(tmpdir(), 'clean-twin-tp-precheck-'))
-after(() => rmSync(scratch, { recursive: true, force: true }))
+import { REPO } from './helpers/clean-twin-precheck-harness.ts'
+import { REAL_TP_FUZZER, tpPrecheckHarness } from './helpers/tp-invariance-precheck.ts'
 
 describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, real spawn)', () => {
-  const { stubWorktree, run } = cleanTwinPrecheckHarness(scratch)
-  /** A worktree whose clean-twin lane passes and whose TP-invariance lane runs `body`. */
-  const tpWorktree = (name: string, body: string): string => {
-    const wt = stubWorktree(name, 'process.exitCode = 0\n')
-    writeFileSync(join(wt, TP_INVARIANCE_FUZZER_REL), body)
-    return wt
-  }
-  const REAL_TP_FUZZER = pathToFileURL(join(REPO, TP_INVARIANCE_FUZZER_REL)).href
+  const { scratch, tpWorktree, run } = tpPrecheckHarness()
   test('a TP cell the baseline records as surviving that drops rejects (real TP-invariance fuzzer)', () => {
     // Every recorded FN re-recorded as surviving: to the real fuzzer each one is a TP this kernel now drops.
     const real = JSON.parse(
@@ -52,47 +40,6 @@ describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, r
     assert.equal(String(artifact.match(/^TP_INVARIANCE_REGRESSION /gm)?.length), count)
     assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_EXCERPT_TRUNCATED ')))
   })
-  // The real CLI over the real corpus with an evaluator that confirms the clean twins `confirms` selects.
-  const confirmingFuzzer = (
-    confirms: string,
-  ): string => `import { registerHooks } from 'node:module'
-const call = 'runFuzz(source.fixtures, source.evaluate,'
-const broken = \`runFuzz(source.fixtures, c =>
-  c.side === 'fp' && ${confirms}
-    ? { confirmed: true, reason: 'confirmed' }
-    : source.evaluate(c),\`
-registerHooks({
-  load(url, context, nextLoad) {
-    const loaded = nextLoad(url, context)
-    if (url !== ${JSON.stringify(REAL_TP_FUZZER)}) return loaded
-    const source = String(loaded.source)
-    if (!source.includes(call)) throw new Error('injection point moved: ' + call)
-    return { ...loaded, source: source.replace(call, () => broken) }
-  },
-})
-await import(${JSON.stringify(REAL_TP_FUZZER)})
-`
-  for (const [name, title, confirms, prefix] of [
-    [
-      'mirror-decoy',
-      'a transformed clean twin that confirms rejects as a mirror-decoy FP',
-      '!source.fixtures.some(f => f.source === c)',
-      'MIRROR_DECOY_FP',
-    ],
-    [
-      'identity-miss',
-      'an untransformed clean twin that confirms rejects as an FP identity miss',
-      "c === source.fixtures.find(f => f.side === 'fp').source",
-      'FP_IDENTITY_MISS',
-    ],
-  ] as const)
-    test(`${title} (real TP-invariance fuzzer)`, () => {
-      const wt = tpWorktree(`wt-${name}`, confirmingFuzzer(confirms))
-      const { out, lines } = run(wt, join(scratch, `state-${name}`))
-      assert.ok(out?.rejection, JSON.stringify(out))
-      assert.match(out.detail, new RegExp(`TP-invariance fuzzer rejected: ${prefix} \\{`))
-      assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_REJECT job=fuzz-stream')))
-    })
   test('a TP-invariance fuzzer that reaches no verdict fails closed without a rejection', () => {
     for (const [name, body, why] of [
       [

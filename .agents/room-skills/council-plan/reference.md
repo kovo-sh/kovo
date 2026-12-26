@@ -183,8 +183,6 @@ Write with `ArtifactMetadata: { UserFacing: true, RequestFeedback: true, Summary
 
 ### Step 4b — Post-Draft Bitter-Lesson Falsification Re-Audit (~2m, mandatory BEFORE Step 5)
 
-Run an independent ~2-minute read-only Bitter-Lesson counterexample falsification pass:
-
 - **Strict input isolation:** pass **ONLY** the Draft Blueprint (`<artifactDir>/<slug>-architecture.md`) + the verbatim smoking-gun code snippets from `main` (omit the 5 raw seat drafts and coordinator commentary so the falsification reviewer cannot anchor on group consensus).
 - **Dispatch (~2m, read-only):** run `opus` AND/OR `gemini-4-neon-xhigh` (Neon is required whenever the blueprint adopts Seat 1 claims):
   - **Opus (`--model opus`; on `exit=42` re-run by hand with `--model opus-cyber` ([`routing-ladder.md`](../room-manager/rules/routing-ladder.md))):**

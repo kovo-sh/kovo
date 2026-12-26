@@ -22,9 +22,16 @@ function violations(files: FixtureFiles): readonly string[] {
 const inFile = (rel: string, text: string): readonly string[] =>
   violations({ ...invariant.fixtures.clean, [rel]: text })
 
-test('the violating fixture trips all four bans', () => {
+test('the violating fixture trips every fixture ban', () => {
   const found = violations(invariant.fixtures.violating).join('\n')
-  for (const ban of ['shared-truncated', 'untagged-opaque', 'bare-numeral', 'last-wins-param'])
+  for (const ban of [
+    'shared-truncated',
+    'untagged-opaque',
+    'bare-numeral',
+    'last-wins-param',
+    'json-without-wire-body',
+    'rounded-numerals',
+  ])
     assert.ok(found.includes(` ${ban}: `), ban)
 })
 

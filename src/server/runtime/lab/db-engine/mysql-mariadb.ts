@@ -32,15 +32,16 @@ import {
 
 const backQuoted = (name: string): string => `\`${name.replaceAll('`', '``')}\``
 
-const operand = (sql: string): SqlOperand => ({ sql }) as SqlOperand
+const operand = (sql: string, form: DbCellForm): SqlOperand => ({ sql, form }) as SqlOperand
 
 function column(name: string, form: DbCellForm): SqlOperand {
   const cell = backQuoted(name)
   switch (form) {
     case 'text':
-      return operand(cell)
+    case 'single_float':
+      return operand(cell, form)
     case 'bytes_hex':
-      return operand(`LOWER(HEX(${cell}))`)
+      return operand(`LOWER(HEX(${cell}))`, form)
     case 'by_storage_class':
       throw new Error(`lab db driver: ${cell} of a typed engine has no per-cell storage class`)
     default:
@@ -52,6 +53,23 @@ const literal = (value: string): string => `CONVERT(X'${utf8Hex(value)}' USING u
 const binaryText = (op: SqlOperand): string => `CAST(CAST(${op.sql} AS CHAR) AS BINARY)`
 const binaryLiteral = (value: string): string => `CAST(X'${utf8Hex(value)}' AS BINARY)`
 
+/**
+ * The text form, except a FLOAT: its text keeps about 6 significant digits, so it is widened (exactly) to a DOUBLE, whose
+ * text reads back equal. The product does that on every release; `CAST(... AS DOUBLE)` is a syntax error before 8.0.17.
+ */
+function digestCell(op: SqlOperand): string {
+  switch (op.form) {
+    case 'single_float':
+      return `CAST(${op.sql} * 1e0 AS CHAR)`
+    case 'text':
+    case 'bytes_hex':
+    case 'by_storage_class':
+      return `CAST(${op.sql} AS CHAR)`
+    default:
+      return assertNever(op.form)
+  }
+}
+
 /** Never one aggregated cell: MariaDB cuts `JSON_ARRAYAGG` at `group_concat_max_len` (1 MiB by default). */
 const streamRows: DbEngineSql['streamRows'] = (cells, from) =>
   `SELECT JSON_ARRAY(${cells.join(', ')}) FROM ${from}`
@@ -61,12 +79,12 @@ const sql: DbEngineSql = {
   readFrom: rel => qualifiedName(backQuoted, rel),
   insertInto: rel => qualifiedName(backQuoted, rel),
   column,
-  nullOperand: () => operand('NULL'),
-  max: op => operand(`MAX(${op.sql})`),
+  nullOperand: () => operand('NULL', 'text'),
+  max: op => operand(`MAX(${op.sql})`, op.form),
   literal,
   typed: (type, value) => `CAST(${literal(value)} AS ${type})`,
   asText: op => `CAST(${op.sql} AS CHAR)`,
-  digestCell: op => `CAST(${op.sql} AS CHAR)`,
+  digestCell,
   equals: (op, value) => `${binaryText(op)} = ${binaryLiteral(value)}`,
   inTuples: (ops, tuples) =>
     ops.length === 1
@@ -102,10 +120,15 @@ const FILL =
   "WHEN c.IS_NULLABLE = 'YES' AND (c.COLUMN_DEFAULT IS NULL OR c.COLUMN_DEFAULT = 'NULL') THEN 'nullable' " +
   "WHEN c.COLUMN_DEFAULT IS NULL THEN 'required' ELSE 'engine_filled' END"
 
-/** Raw bytes read as hex: `CAST(... AS CHAR)` of them errors, yields NULL or loses bytes to `?`. */
+/**
+ * Raw bytes read as hex: `CAST(... AS CHAR)` of them errors, yields NULL or loses bytes to `?`. That holds for `bit` and
+ * every spatial type too (MySQL 8 names `geometrycollection` `geomcollection`).
+ */
 const FORM =
-  "CASE WHEN c.DATA_TYPE IN ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob') " +
-  "THEN 'bytes_hex' ELSE 'text' END"
+  "CASE WHEN c.DATA_TYPE IN ('binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob', 'bit', " +
+  "'geometry', 'point', 'linestring', 'polygon', 'multipoint', 'multilinestring', 'multipolygon', " +
+  "'geometrycollection', 'geomcollection') THEN 'bytes_hex' WHEN c.DATA_TYPE = 'float' THEN 'single_float' " +
+  "ELSE 'text' END"
 
 /** Every `AUTO_INCREMENT` column of the database's base tables, its counter and its integer type's byte width. */
 const AUTO_INCREMENTS = streamQuery(

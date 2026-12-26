@@ -23,15 +23,17 @@ import {
   utf8Hex,
 } from './stream.ts'
 
-const operand = (sql: string): SqlOperand => ({ sql }) as SqlOperand
+const operand = (sql: string, form: DbCellForm): SqlOperand => ({ sql, form }) as SqlOperand
 
 function column(name: string, form: DbCellForm): SqlOperand {
   const cell = doubleQuoted(name)
   switch (form) {
     case 'text':
-      return operand(cell)
+      return operand(cell, form)
     case 'bytes_hex':
-      return operand(`encode(${cell}, 'hex')`)
+      return operand(`encode(${cell}, 'hex')`, form)
+    case 'single_float':
+      throw new Error(`lab db driver: ${cell} of Postgres is no MySQL FLOAT`)
     case 'by_storage_class':
       throw new Error(`lab db driver: ${cell} of a typed engine has no per-cell storage class`)
     default:
@@ -61,8 +63,8 @@ const sql: DbEngineSql = {
       : `ONLY ${qualifiedName(doubleQuoted, rel)}`,
   insertInto: rel => qualifiedName(doubleQuoted, rel),
   column,
-  nullOperand: () => operand('NULL'),
-  max: op => operand(`MAX(${op.sql})`),
+  nullOperand: () => operand('NULL', 'text'),
+  max: op => operand(`MAX(${op.sql})`, op.form),
   literal,
   typed: (type, value) => `CAST(${literal(value)} AS ${type})`,
   asText: op => `CAST(${op.sql} AS text)`,

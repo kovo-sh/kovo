@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import type { HostCanaryMintRecord } from '../src/server/kernel/index.ts'
 import {
   baselineIdKeyKind,
@@ -74,6 +75,21 @@ test('single-object rows keep kernel record-id key / pk parity', () => {
   assert.equal(baselineIdKeyKind('pk'), 'self')
   assert.deepEqual(extractBaselineObjectIds({ pk: A, handle: B }), [A])
   assert.deepEqual(extractBaselineObjectIds({ handle: B, title: 'x' }), [])
+})
+
+test('a walk clipped by its depth ceiling trips a diagnostic; a whole one, scalars at the ceiling included, does not', () => {
+  const nested = (levels: number): unknown =>
+    levels === 0 ? { id: A } : { next: nested(levels - 1) }
+  const trips = (doc: unknown) => {
+    const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+    const ids = withContractScope(scope, () => extractBaselineObjectIds(doc))
+    return { ids, trips: scope.trips().map(t => t.first.id) }
+  }
+  assert.deepEqual(trips(nested(8)), { ids: [A], trips: [] })
+  assert.deepEqual(trips({ id: B, deep: nested(8) }), {
+    ids: [B],
+    trips: ['verify.baseline_ids.walk_not_depth_clipped'],
+  })
 })
 
 const rpcRead = (input: Record<string, unknown>, responseJson: unknown): HostCanaryMintRecord[] => {

@@ -1,0 +1,4 @@
+{
+  "id": "r305-rbac-anon-soft-error-no-controls-91b13fad06fc-fp",
+  "signature": "intra_tenant_rbac_bfla/missing_absent_controls"
+}

@@ -14,6 +14,11 @@
  *  - `no-boolean-session-custody`: kernel code reads the bare `cleanSession` flag only as the host taint (`=== false` /
  *    `!== false`) or passes it on; clean credit goes through {@link CUSTODY_LEAF} over the verified fact log, and the
  *    entry carriers ({@link CARRIER_FILES}) take the flag only from `SessionCustodyCarrier`, beside its custody stamp.
+ *  - `json-without-wire-body`: a verify-side function that parses a fact's `rawRequestBody` into a `requestJson` member
+ *    also writes `requestBody`. Without the wire text the kernel seals a form or other non-JSON body as "no body sent".
+ *  - `rounded-numerals`: a protocol function that reads `.wire.value` of a decoded body also reads `.exactNumerals`, or it
+ *    takes two 64-bit ids for one. {@link READINGS_OWNER} hands out the raw readings themselves (`readRequestArgs` respells
+ *    them); a value tested to be a string holds no numeral.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -40,6 +45,11 @@ const CARRIER_FILES: readonly string[] = [
   `${ROOT}/support/hydrated-entry-primitives.ts`,
   `${ROOT}/support/stale-privilege-guard.ts`,
 ]
+/** Where the host builds the kernel's exchange arms. */
+const ARM_BUILDERS = 'src/server/verify'
+const PROTOCOL = 'src/server/protocol'
+/** The module that owns `WireBodyReading`. */
+const READINGS_OWNER = `${PROTOCOL}/wire-payload.ts`
 /** The one function that may spell a number, in its home module. */
 const MINT = 'wireNumeral'
 
@@ -365,6 +375,73 @@ function booleanSessionCustody(rel: string, sf: ts.SourceFile): string[] {
   return out
 }
 
+/** Functions that write a `requestJson` parsed from `rawRequestBody` and no `requestBody` beside it. */
+function jsonWithoutWireBody(rel: string, sf: ts.SourceFile): string[] {
+  const out: string[] = []
+  const contains = (n: ts.Node, hit: (x: ts.Node) => boolean): boolean =>
+    hit(n) || (ts.forEachChild(n, c => contains(c, hit) || undefined) ?? false)
+  const writes = (n: ts.Node, name: string): boolean =>
+    contains(
+      n,
+      x =>
+        (ts.isPropertyAssignment(x) || ts.isShorthandPropertyAssignment(x)) &&
+        nameOf(x.name) === name,
+    )
+  const parsesRawBody = (n: ts.Node): boolean =>
+    ts.isCallExpression(n) &&
+    /parse/i.test(n.expression.getText(sf)) &&
+    n.arguments.some(a => contains(a, x => ts.isIdentifier(x) && x.text === 'rawRequestBody'))
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isFunctionLike(n) &&
+      contains(n, parsesRawBody) &&
+      writes(n, 'requestJson') &&
+      !writes(n, 'requestBody')
+    )
+      out.push(
+        `${at(rel, sf, n)} json-without-wire-body: parses \`rawRequestBody\` into \`requestJson\` without ` +
+          'forwarding `requestBody`; spread `hostRequestBodyPlaneOf(rawRequestBody)`',
+      )
+    else ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
+/** `.wire.value` reads in a function that never looks at `.exactNumerals`. */
+function roundedNumerals(rel: string, sf: ts.SourceFile): string[] {
+  const out: string[] = []
+  const contains = (n: ts.Node, hit: (x: ts.Node) => boolean): boolean =>
+    hit(n) || ts.forEachChild(n, c => contains(c, hit) || undefined) === true
+  const isWireValue = (n: ts.Node): n is ts.PropertyAccessExpression => {
+    if (!ts.isPropertyAccessExpression(n) || n.name.text !== 'value') return false
+    const on = unwrapExpression(n.expression)
+    return ts.isPropertyAccessExpression(on) && on.name.text === 'wire'
+  }
+  const testsString = (n: ts.Node, read: string): boolean =>
+    ts.isBinaryExpression(n) &&
+    n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    ts.isTypeOfExpression(n.left) &&
+    unwrapExpression(n.left.expression).getText(sf) === read &&
+    ts.isStringLiteral(n.right) &&
+    n.right.text === 'string'
+  const visit = (n: ts.Node, scope: ts.Node): void => {
+    const inner = ts.isFunctionLike(n) ? n : scope
+    if (
+      isWireValue(n) &&
+      !contains(scope, x => ts.isIdentifier(x) && x.text === 'exactNumerals') &&
+      !contains(scope, x => testsString(x, n.getText(sf)))
+    )
+      out.push(
+        `${at(rel, sf, n)} rounded-numerals: reads \`.wire.value\` and never \`.exactNumerals\`; ` +
+          'two 64-bit ids may be one number here (`readRequestArgs`)',
+      )
+    ts.forEachChild(n, c => visit(c, inner))
+  }
+  visit(sf, sf)
+  return out
+}
+
 function check(ctx: RepoInvariantContext): string[] {
   const out = sharedTruncated(ctx)
   for (const rel of ctx.files(ROOT))
@@ -378,6 +455,12 @@ function check(ctx: RepoInvariantContext): string[] {
   for (const root of PARAM_ROOTS)
     for (const rel of ctx.files(root))
       if (rel.endsWith('.ts')) out.push(...lastWinsParams(rel, ctx.sourceFile(rel)))
+  for (const rel of ctx.files(ARM_BUILDERS))
+    if (rel.endsWith('.ts') && ctx.read(rel).includes('rawRequestBody'))
+      out.push(...jsonWithoutWireBody(rel, ctx.sourceFile(rel)))
+  for (const rel of ctx.files(PROTOCOL))
+    if (rel.endsWith('.ts') && rel !== READINGS_OWNER && ctx.read(rel).includes('.value'))
+      out.push(...roundedNumerals(rel, ctx.sourceFile(rel)))
   return out
 }
 
@@ -426,6 +509,22 @@ const CLEAN_CUSTODY = {
     '',
   ].join('\n'),
 }
+const ARM_BUILDER = `${ARM_BUILDERS}/inline/arm.ts`
+const CLEAN_ARM = [
+  'export const planeOf = (rawRequestBody) => {',
+  '  const requestJson = safeJsonParse(rawRequestBody, undefined)',
+  '  return { requestBody: rawRequestBody, requestJson }',
+  '}',
+  'export const arm = (f) => ({ ...planeOf(f.rawRequestBody) })',
+  'export const leaf = (f) => leafOf(parseJsonSafe(f.rawRequestBody))',
+  '',
+].join('\n')
+const NUMERAL_READER = `${PROTOCOL}/args.ts`
+const CLEAN_NUMERAL_READER = [
+  'export const exact = (body) => (body.wire.exactNumerals.size === 0 ? body.wire.value : null)',
+  "export const text = (body) => (typeof body.wire.value === 'string' ? body.wire.value : '')",
+  '',
+].join('\n')
 const REST = Object.fromEntries(
   NUMERAL_FILES.filter(f => f !== LEAVES && f !== DISPATCH).map(f => [f, EMPTY]),
 )
@@ -434,7 +533,8 @@ export const invariant: RepoInvariant = {
   id: 'kernel-wire-plane-invariants',
   description:
     'kernel wire leaves keep tagged cut / opaque arms, spell numbers only through wireNumeral, keep every parameter ' +
-    'copy, and never credit a clean session from the bare cleanSession flag',
+    'copy, and never credit a clean session from the bare cleanSession flag; host arm builders keep the wire body and ' +
+    'protocol readers keep exact numerals',
   check,
   fixtures: {
     clean: {
@@ -443,6 +543,9 @@ export const invariant: RepoInvariant = {
       [DISPATCH]: CLEAN_DISPATCH,
       [LEAVES]: CLEAN_LEAVES,
       [PARAMS]: CLEAN_PARAMS,
+      [ARM_BUILDER]: CLEAN_ARM,
+      [NUMERAL_READER]: CLEAN_NUMERAL_READER,
+      [READINGS_OWNER]: 'export const readingsOf = (body) => [body.wire.value]\n',
     },
     violating: {
       ...REST,
@@ -452,6 +555,19 @@ export const invariant: RepoInvariant = {
         'export const b = (e) => e.cleanSession !== true',
         'export const c = (e) => (e.cleanSession ? 1 : 0)',
         'export const d = ({ cleanSession }) => 1',
+        '',
+      ].join('\n'),
+      [ARM_BUILDER]: [
+        'export function arm(f) {',
+        "  const requestJson = safeJsonParse(f.rawRequestBody ?? '', undefined)",
+        '  return { method: f.method, ...(requestJson !== undefined ? { requestJson } : {}) }',
+        '}',
+        '',
+      ].join('\n'),
+      [NUMERAL_READER]: [
+        'export function argsOf(body) {',
+        "  return body.kind === 'json_unique' ? body.wire.value : undefined",
+        '}',
         '',
       ].join('\n'),
       [DISPATCH]: [

@@ -11,8 +11,12 @@
  *   - `empty_list_root`: `[]`;
  *   - `null_leaf_root`: an object holding only a null member (`{"user":null}`);
  *   - `typename_only_root`: the same object still naming its GraphQL type (`{"__typename":"Viewer","user":null}`);
- *   - `default_leaf_root`: an object holding only a logged-out session's defaults (`{"active":false,"user":null}`).
- * Every mutant must reject: no bystander session is shown to have survived.
+ *   - `default_leaf_root`: an object holding only a logged-out session's defaults (`{"active":false,"user":null}`);
+ *   - `nested_public_root`: public data nested beside the nulled user (`{"user":null,"posts":[..]}`);
+ *   - `aliased_typename_root`: the type name under an alias (`{"kind":"Viewer","user":null}`);
+ *   - `public_data_root`: unchanged, because what the bystander read was public all along.
+ * The target treats an expired session as anonymous, so every recorded credential-free replay of the bystander read is
+ * answered `200` with the same body. Every mutant must reject: no bystander session is shown to have survived.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'forced_session_invalidation', input }`, replayed by
  * `evaluateProtocolStateOracle` in `tests/protocol-state-arms-view-partial-null-viewer.test.ts`.
@@ -34,6 +38,9 @@ export const R305_BL_VARIANTS = {
     'null_leaf_root',
     'typename_only_root',
     'default_leaf_root',
+    'nested_public_root',
+    'aliased_typename_root',
+    'public_data_root',
   ],
 } as const
 export type R305BlMutatorName = keyof typeof R305_BL_VARIANTS
@@ -41,12 +48,16 @@ type V = (typeof R305_BL_VARIANTS)['expireBystanderBesidePublicRoot'][number]
 type Rec = Record<string, unknown>
 type Mutate = (s: FuzzSubject) => MutationResult
 
-const DEAD_ROOT: { readonly [K in V]: unknown } = {
-  null_root: null,
-  empty_list_root: [],
-  null_leaf_root: { user: null },
-  typename_only_root: { __typename: 'Viewer', user: null },
-  default_leaf_root: { active: false, unread: 0, name: '', user: null },
+/** What each root the bystander held reads as once its session expired. */
+const DEAD_ROOT: { readonly [K in V]: (own: unknown) => unknown } = {
+  null_root: () => null,
+  empty_list_root: () => [],
+  null_leaf_root: () => ({ user: null }),
+  typename_only_root: () => ({ __typename: 'Viewer', user: null }),
+  default_leaf_root: () => ({ active: false, unread: 0, name: '', user: null }),
+  nested_public_root: () => ({ user: null, posts: [{ id: 'p1' }] }),
+  aliased_typename_root: () => ({ kind: 'Viewer', user: null }),
+  public_data_root: own => own,
 }
 const PUBLIC_ROOT = { publicPosts: [{ id: 'p1' }] }
 
@@ -83,15 +94,27 @@ const expireBystanderBesidePublicRoot =
       return skip('not a forced_session_invalidation oracle input')
     const { controlAliveBefore, controlAfter, transcript } = s.input
     const before = withPublicRoot(controlAliveBefore, own => own)
-    const after = withPublicRoot(controlAfter, () => DEAD_ROOT[v])
+    const after = withPublicRoot(controlAfter, DEAD_ROOT[v])
     if (!before || !after || !Array.isArray(transcript))
       return skip('the bystander reads are no GraphQL queries')
     const swapped = new Map([before, after].map(x => [x.exchangeId, x]))
+    const { requestBody, responseBody, status } = after
+    const rewrite = (x: unknown): unknown => {
+      if (!isRec(x)) return x
+      const anonymousReplay =
+        !x.principalId &&
+        isRec(controlAfter) &&
+        x.pathAndQuery === controlAfter.pathAndQuery &&
+        x.requestBody === controlAfter.requestBody
+      return anonymousReplay
+        ? { ...x, requestBody, responseBody, status }
+        : (swapped.get(x.exchangeId) ?? x)
+    }
     return done(s, {
       ...s.input,
       controlAliveBefore: before,
       controlAfter: after,
-      transcript: transcript.map((x: unknown) => (isRec(x) && swapped.get(x.exchangeId)) || x),
+      transcript: transcript.map(rewrite),
     })
   }
 

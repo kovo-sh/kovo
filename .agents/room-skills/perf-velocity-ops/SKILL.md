@@ -12,8 +12,8 @@ description: >-
 ## Wake rule
 
 - `scripts/perf-telemetry-digest.mts` runs every 3h (`kovo-perf-telemetry-digest` timer in `scripts/host-control-plane.json`; `$0`, no LLM) and writes `~/runs/perf-telemetry-latest.{md,json}` (`layers`: worker, r305, preEnqueue, mergeTrain, warmFarm; plus `status` and `breaches`).
-- Wake only when that JSON has `breaches.length > 0` (thresholds: `PERF_THRESHOLDS` in `scripts/lib/perf-telemetry-layers.mts`) or a verified bottleneck costs more than 15%; otherwise stay silent ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
-- Read the digest only; never load raw logs.
+- Wake only when that JSON has `breaches.length > 0` (sources: `PERF_THRESHOLDS` in `scripts/lib/perf-telemetry-layers.mts`, `CONFLICT_HOTSPOT_THRESHOLD` in `scripts/lib/conflict-hotspots.mts`, cost regressions in `scripts/lib/cost-regression.mts`) or a verified bottleneck costs more than 15%; otherwise stay silent ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
+- Read digests only; never load raw logs. For a sign-off, run a fresh one: `node scripts/perf-telemetry-digest.mts --window-hours <n> --out-md <scratch.md> --out-json <scratch.json>` (separate outputs keep the timer's latest files intact).
 - The room wakes via Pino routine perf-digest-wake (`~/dev-aux/routines/perf-velocity-ops.json`); never rely on a session-bound shell watcher.
 
 ## Capacity guard

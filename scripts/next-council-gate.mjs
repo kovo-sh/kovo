@@ -21,7 +21,7 @@
  * `src/server/<subdir>` debt hotspots (`scripts/lib/bl-audit-debt.mts`, ledger `--bl-audit-ledger`); a
  * full pipeline with headroom >= 30% routes the top one to `@coordinator` (ephemeral Gemini audit subagent) instead of YIELD.
  * Recall hunt (`AUTO_FN_HUNT`, any pipeline load, headroom >= 30%): a signed-off council gone quiet for 30m, or recall-path
- * drift since the last hunt (`scripts/lib/auto-fn-hunt-gate.mts`); every other result carries its yield reason in `fnHunt`.
+ * drift since each subdir's last hunt (`scripts/lib/auto-fn-hunt-gate.mts`); every other result carries its yield reason in `fnHunt`.
  * Cohort firewall: every death-map target (either source) is tunable only when `resolveLabelCohort` over the corpus
  * manifest (`--corpus-manifest`, default `scripts/lib/oss-corpus-manifest.mjs` path) says it is not held out (fail-closed).
  * Usage: [--json] [--ledger p] [--red-lock p] [--priorities p] [--death-map-json p | --runs-dir d] [--corpus-manifest p]
@@ -29,7 +29,7 @@
  *   [signal overrides...]
  *   | --record-proposal <json> | --snooze <topic> [--hours 24] | --mark-sweep <json>
  *   | --record-bl-audit <subdir> [--sha <sha>]   ([--bl-audit-ledger p] [--bl-audit-root d])
- *   | --record-fn-hunt <slug> --sha <sha>   ([--signoffs p] [--fn-hunt-drift-commits n])
+ *   | --record-fn-hunt <slug> --sha <sha> [--subdirs a,b]   ([--signoffs p] [--fn-hunt-drift-commits n])
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / unreadable signal file.
  */
 import { execFileSync } from 'node:child_process'
@@ -701,6 +701,7 @@ const OPTIONS = {
   'mark-sweep': { type: 'string' },
   'record-bl-audit': { type: 'string' },
   'record-fn-hunt': { type: 'string' },
+  subdirs: { type: 'string' },
   signoffs: { type: 'string', default: pendingSignoffsPath(process.env) },
   'fn-hunt-drift-commits': { type: 'string' },
   sha: { type: 'string' },
@@ -734,7 +735,8 @@ export async function main(argv = process.argv.slice(2), out = s => process.stdo
       const at = { ...blAudit, now: nowIso(v.now), sha: v.sha }
       result = recordBlAudit({ ...at, subdir: v['record-bl-audit'] })
     } else if (v['record-fn-hunt'] !== undefined) {
-      result = recordFnHunt({ ledgerPath, slug: v['record-fn-hunt'], sha: v.sha, now: v.now })
+      const hunt = { slug: v['record-fn-hunt'], sha: v.sha, subdirs: v.subdirs?.split(',') }
+      result = recordFnHunt({ ledgerPath, ...hunt, now: v.now })
     } else {
       const num = (flag, o) => numFlag(v[flag], `--${flag}`, o)
       const overrides = {
