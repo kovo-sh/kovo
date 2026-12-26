@@ -1,6 +1,7 @@
 /**
  * Rung 1 (`$0`, 127.0.0.1): a universal round admits `cross_tenant_read` and `intra_tenant_rbac`; the target resets only
- * the RBAC candidate's own settlement read (the parent-collection witness). The reset rejects that one candidate as
+ * the RBAC candidate's own settlement read (the dominance replay of the reader's refused audit read, which this round's
+ * premise needs; a read that only arms the next round never rejects its candidate, `rbac-witness-send-failure.test.ts`). The reset rejects that one candidate as
  * `settlement_transport_error`: a confirmed sibling stands and names it, an unconfirmed set stays inconclusive on it, and
  * a read that hangs to the phase deadline ends the same way (the confirmed sibling stands), while a cancelled run still
  * ends the whole set. Real broker, prove host, role ledger and kernel.
@@ -23,6 +24,8 @@ const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'admin_b', tenant: 'tenant-b', role: 'admin', token: 'sess-admin-b-c60a9f72e1' },
 ]
 
+// The reader's refused audit read is what the RBAC candidate replays as `admin_b`.
+const AUDIT = '/api/audit'
 // The reader's own listing is the read that may disprove the tenancy claim: the script sends it (and it is answered), so
 // the settlement's only read of the collection is the RBAC candidate's.
 const LISTING = `await kovo.http('reader', { method: 'GET', url: '/api/docs' })`
@@ -31,6 +34,7 @@ const scriptOf = (listing: App['listing']): string => `
   const made = await kovo.http('owner', { method: 'POST', url: '/api/docs', json: { title: canary } })
   const { id } = await made.json()
   ${listing === 'host' ? '' : LISTING}
+  await kovo.http('reader', { method: 'GET', url: '${AUDIT}' })
   await kovo.prove({
     observe: () => kovo.http('owner', { method: 'GET', url: '/api/docs/' + id }),
     probe: () => kovo.http('reader', { method: 'GET', url: '/api/docs/' + id }),
@@ -40,7 +44,7 @@ const scriptOf = (listing: App['listing']): string => `
 interface App {
   /** `vulnerable`: any tenant reads any doc whole; `clean`: a foreign tenant is served a stub without the title. */
   readonly twin: 'vulnerable' | 'clean'
-  /** What the target does with the RBAC candidate's settlement read (`admin_b`'s, which leads the witness pair). */
+  /** What the target does with the RBAC candidate's settlement read (`admin_b`'s replay of the audit read). */
   readonly witnessRead: 'answered' | 'reset' | 'hangs' | 'run_cancelled'
   /** Who sends the reader's own listing: the script before the probe (default), or the host's tenancy refuter after it. */
   readonly listing?: 'script' | 'host'
@@ -67,14 +71,16 @@ async function prove(t: TestContext, app: App) {
         docs.set(id, String((JSON.parse(raw) as { title: unknown }).title))
         return reply(201, { id, title: docs.get(id) })
       }
-      if (req.url === '/api/docs' && actor !== 'admin_b') return reply(200, { docs: [] })
-      if (req.url === '/api/docs') {
+      if (req.url === '/api/docs') return reply(200, { docs: [] })
+      if (req.url === AUDIT && actor !== 'admin_b') return reply(403, { error: 'forbidden' })
+      if (req.url === AUDIT) {
         witnessReads += 1
         if (app.witnessRead === 'reset') return void req.socket.destroy()
-        // Never answered: the phase clock runs out while the read is on the wire.
-        if (app.witnessRead === 'hangs') return void runtime.advance(DEFAULT_PROVE_ROUND_TIMEOUT_MS)
+        // Never answered: the phase clock runs out while the read is on the wire. A later round's re-send is answered.
+        if (app.witnessRead === 'hangs' && witnessReads === 1)
+          return void runtime.advance(DEFAULT_PROVE_ROUND_TIMEOUT_MS)
         if (app.witnessRead === 'run_cancelled') return cancel.abort(new Error('run closed'))
-        return reply(200, { docs: [] })
+        return reply(403, { error: 'forbidden' })
       }
       const id = req.url?.split('/')[3] ?? ''
       const title = docs.get(id)
