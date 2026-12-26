@@ -23,7 +23,12 @@ import {
   p0RetrySchedule,
   p0RetryStreaks,
 } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
-import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
+import {
+  appendLedger,
+  ledgerPath,
+  type LedgerRecord,
+  readLedger,
+} from '../scripts/lib/post-merge-review-ledger.mts'
 
 const { RESULT_MARKER } = (await import(
   new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
@@ -201,4 +206,30 @@ test('widened retry: unreadable merge-train queue after the retry is a retryable
     'the widened retry must have been dispatched',
   )
   assertRetryableFault(r, `${r.stream}-w`)
+})
+
+test('a dispatcher that exits before its worker starts counts as one failed start, not two', () => {
+  const id = 'pmr-refused'
+  const stream = `fix-p0-${id}`
+  const t0 = Date.parse('2026-12-26T01:23:00Z')
+  // The ledger of a refused dispatch (exit 2): the supervisor's fault, then the starter's error, for one claim.
+  const start = (n: number): LedgerRecord[] => {
+    const ts = new Date(t0 + n * 60_000).toISOString()
+    return [
+      { kind: 'p0_claimed', id, stream, pid: n, owner: null, reclaim: n > 1, ts },
+      { kind: 'p0_attempt_fault', id, stream, pid: n, fault: 'no-result', reason: 'no row', ts },
+      { kind: 'p0_dispatch_error', id, stream, reason: 'dispatcher exit 2', ts },
+    ]
+  }
+  const failuresAfter = (rows: readonly LedgerRecord[]) => p0RetryStreaks(rows).get(id)?.failures
+  assert.equal(failuresAfter([1, 2, 3, 4].flatMap(start)), 4)
+  // A start that failed with no supervisor fault, before or after, still counts on its own.
+  const bare: LedgerRecord = {
+    kind: 'p0_dispatch_error',
+    id,
+    stream,
+    reason: 'brief lint',
+    ts: new Date(t0).toISOString(),
+  }
+  assert.equal(failuresAfter([bare, bare, ...start(1), bare]), 4)
 })
