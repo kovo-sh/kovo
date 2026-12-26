@@ -116,7 +116,7 @@ function lab(t: TestContext) {
         return {
           kind: 'forked',
           fork: {
-            ...{ forkId, origin, fsSentinel: { kind: 'not_mounted' } },
+            ...{ forkId, origin, fsSentinel: { kind: 'not_armed' } },
             dbSnapshots: bindLabDbSnapshotPort({ exec, connections }),
             ...{ ...FRESH_FORK_POD, warmReset: resetOf(file), ...FORK_IDLE },
             isAlive: async () =>

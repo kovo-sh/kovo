@@ -1,7 +1,8 @@
 /**
  * Fast fork recovery, M3 + M4 (`<5s`, `$0`, no Docker): what an explore fork may be reused on, and how its database goes
  * back to `S_0` in place.
- *   1. Any writable mount that is not the fork's own ends reuse, whatever method the round sent; a proof takes a clean heap only.
+ *   1. Any writable mount a reset may leave dirty (the fork's clone of a primary mount included) ends reuse, whatever
+ *      method the round sent; a proof takes a clean heap only.
  *   2. The digest sees a burnt sequence value and a DDL change, so neither passes for `S_0` after a reset.
  *   3. SQLite goes back through its online backup (host-side, and by the container's own clients) under open handles; a
  *      busy file refuses.
@@ -151,7 +152,7 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
           fork: {
             forkId: `kovo_fork_${String(forks.checkedOut).padStart(16, '0')}`,
             origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             dbSnapshots: port,
             warmReset: openForkWarmReset(exec, { kind: 'sqlite', store: store(file, s0File) }),
             ...{ writeSurface, heap: CLEAN_S0_HEAP, ...FORK_IDLE },
@@ -189,13 +190,20 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
   return { host, forks, counters, explore, count }
 }
 
-/** A fork launched with its own clone of the primary's uploads, on an image that declares a `VOLUME`. */
+/** A fork launched with a staged DB, a sentinel dir and its own clone of the primary's data volume. */
 const LAUNCHED = {
-  launchArgv: ['run', '--mount', 'type=volume,source=kovo-clone-1,target=/app/uploads', 'app:1'],
-  hostOwned: ['/app/uploads'],
-}
+  launchArgv: ['run', '--mount', 'type=volume,source=kovo-clone-1,target=/app/data', 'app:1'],
+  owners: [
+    { kind: 'host_staged_db', target: '/srv/db' },
+    { kind: 'host_sentinel', target: '/kovo-sentinel/write' },
+    { kind: 'app_volume_clone', target: '/app/data' },
+  ],
+} as const
+const CLONE_MOUNT = { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/data', RW: true }
+/** The host's two mounts, and the volume the engine minted for an image that declares a `VOLUME`. */
 const FORK_MOUNTS = [
-  { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/uploads', RW: true },
+  { Type: 'bind', Source: '/kovo/staged', Destination: '/srv/db', RW: true },
+  { Type: 'bind', Source: '/kovo/fork-1', Destination: '/kovo-sentinel/write', RW: true },
   { Type: 'volume', Name: 'c0'.repeat(32), Destination: '/var/cache/app', RW: true },
 ]
 
@@ -228,7 +236,7 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     await l.host.closeExploreForks()
   })
 
-  it('cloned mounts and an engine-minted image VOLUME reset and reuse one fork across real writes', async t => {
+  it('host-filled mounts and an engine-minted image VOLUME reset and reuse one fork across real writes', async t => {
     const l = lab(t, parseWriteSurface(JSON.stringify([false, FORK_MOUNTS]), LAUNCHED))
     await l.explore('/touch', 'POST')
     await l.explore('/touch', 'GET')
@@ -239,6 +247,22 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     assert.equal(l.count('explore_spent.db_rows_changed'), 0)
     assert.deepEqual(l.forks, { checkedOut: 1, disposed: 0 })
     await l.host.closeExploreForks()
+  })
+
+  it('a cloned app data volume goes cold: a DB reset never restores the files beside the database', async t => {
+    const mounts = [...FORK_MOUNTS, CLONE_MOUNT]
+    const surface = parseWriteSurface(JSON.stringify([false, mounts]), LAUNCHED)
+    assert.deepEqual(surface.writableMounts, ['/app/data'])
+    const l = lab(t, surface)
+    await l.explore('/touch', 'POST')
+    await l.explore('/health', 'GET')
+    assert.equal(l.count('explore_reused'), 0, String(l.counters))
+    assert.equal(l.count('explore_pod_reset'), 0)
+    assert.equal(l.count('explore_spent.writable_mounts'), 2)
+    assert.deepEqual(l.forks, { checkedOut: 2, disposed: 2 })
+    // The clone of a mount the primary holds read-only carries nothing over.
+    const readOnly = JSON.stringify([false, [...FORK_MOUNTS, { ...CLONE_MOUNT, RW: false }]])
+    assert.deepEqual(parseWriteSurface(readOnly, LAUNCHED).writableMounts, [])
   })
 
   it('one unowned writable host bind beside them still sends every round cold', async t => {
@@ -294,7 +318,7 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     assert.deepEqual(own.scope.trips(), [])
   })
 
-  it('a volume handed over by name or without one counts; host-owned mounts and a tmpfs do not', () => {
+  it('a volume handed over by name or without one counts; host-filled mounts and a tmpfs do not', () => {
     const mounts = [
       { Type: 'volume', Name: 'shared-cache', Destination: '/var/cache/app', RW: true },
       { Type: 'volume', Destination: '/var/unnamed', RW: true },
@@ -303,7 +327,10 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
       { Type: 'tmpfs', Destination: '/run', RW: true },
     ]
     const launchArgv = ['run', '-v', 'shared-cache:/var/cache/app', 'app:1']
-    const launched = { launchArgv, hostOwned: ['/data'] }
+    const launched = {
+      launchArgv,
+      owners: [{ kind: 'host_staged_db', target: '/data' }],
+    } as const
     assert.deepEqual(parseWriteSurface(JSON.stringify([false, mounts]), launched), {
       rootfs: 'writable',
       writableMounts: ['/var/cache/app', '/var/unnamed'],

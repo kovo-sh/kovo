@@ -10,12 +10,13 @@ import {
   answersQuestion,
   reviewTermsOf,
   reviewedQuestionOf,
+  settledQuestionOf,
 } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 
 const actorOf = (vulnClass: string) => reviewTermsOf(reviewedQuestionOf(vulnClass)).actor
 
 const answers = (settled: string, claimed: string): boolean =>
-  answersQuestion(reviewedQuestionOf(settled), reviewedQuestionOf(claimed))
+  answersQuestion(settledQuestionOf(settled), settledQuestionOf(claimed))
 
 test('actor scope comes from the oracle route pairing, aliases included', () => {
   for (const c of ['bola', 'idor', 'cross_tenant_read', 'cross_tenant_write'])

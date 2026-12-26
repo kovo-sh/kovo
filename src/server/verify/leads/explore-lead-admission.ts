@@ -7,12 +7,21 @@
  */
 import {
   EXPLORE_UNPROVED_ORACLE,
+  denialIdsOf,
   mintVerificationLead,
+  type ExploreDenialWitness,
   type ExploreWitnessRef,
   type UnprovedExploreLead,
 } from '../../../lead.ts'
-import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
+import { leadOperationKeyCovers, splitLeadOperationKey } from '../../core/url/lead-operation-key.ts'
+import { erasedRoute } from '../../core/url/route-shape.ts'
+import { kisLosslessPathOf } from '../replay/kis-capsule-arms.ts'
 import type { AttemptedLeadOperation, LeadOperation, LedgerOperation } from './lead-admission.ts'
+import {
+  namesSameObject,
+  requestObjectOf,
+  type RequestObject,
+} from '../policy-corroboration/denial-object-binding.ts'
 import { settlesReviewOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { mayNameSameObject } from '../policy-corroboration/wire-facts.ts'
 import {
@@ -77,6 +86,7 @@ interface ExploreHit {
    * one forbidden field refuses the whole GraphQL document. A served hit is always `operation`.
    */
   readonly scope: 'operation' | 'document'
+  readonly isRead: boolean
 }
 /** A login redirect answered to a persona: a refusal only once its session is proven live afterwards. */
 interface LoginChallenge {
@@ -169,7 +179,7 @@ function exploreOperationsOf(
     ops.set(op, o)
     const persona = row.personaHandle
     const scope = reading === 'refused_document' ? 'document' : 'operation'
-    const hit: ExploreHit = { id: row.id, target, scope }
+    const hit: ExploreHit = { id: row.id, target, scope, isRead: wire.isReadOperation }
     if (reading === 'login') challenges.push({ operation: o, persona, hit, at })
     else keepHit(served ? o.served : o.refused, persona, hit)
     const principal = JSON.stringify([origin, persona])
@@ -216,12 +226,86 @@ function isRefusedOnSibling(
   )
 }
 
+/** The object a REST exchange of `o` names (`null`: a protocol call, whose object its request line cannot tell). */
+function namedObjectOf(
+  { operationKey }: ExploreOperation,
+  { target }: ExploreHit,
+): RequestObject | null {
+  const { requestLine } = target
+  if (requestLine === null) return null
+  const { path } = splitLeadOperationKey(operationKey)
+  return requestObjectOf(path, kisLosslessPathOf(requestLine), requestLine.query)
+}
+
+/** The route is the object's own (`/items/{id}`), not a part of it or an action on it (`/items/{id}/export`). */
+const isObjectRoute = ({ operationKey }: ExploreOperation): boolean =>
+  erasedRoute(splitLeadOperationKey(operationKey).path).endsWith('/{id}')
+
+/** One persona refused a read of an object's OWN route, which another persona was served there. */
+interface ObjectRefusal {
+  readonly id: string
+  readonly operation: ExploreOperation
+  readonly persona: string
+  readonly object: RequestObject
+}
+
+/**
+ * Every recorded {@link ObjectRefusal}. A refused part or action (`/orgs/7/billing`, `DELETE /items/7`) is ordinary role
+ * separation and restricts nothing else of the object, and a route that names no id binds no object.
+ */
+function objectRefusalsOf(all: readonly ExploreOperation[]): readonly ObjectRefusal[] {
+  return all.filter(isObjectRoute).flatMap(operation =>
+    [...operation.refused].flatMap(([persona, refusals]) => {
+      const others = [...operation.served].flatMap(([p, hits]) => (p === persona ? [] : hits))
+      return refusals.flatMap(refusal => {
+        const object = namedObjectOf(operation, refusal)
+        return object !== null &&
+          refusal.isRead &&
+          refusal.scope === 'operation' &&
+          others.some(hit => namesObjectOf(refusal.target, hit.target))
+          ? [{ id: refusal.id, operation, persona, object }]
+          : []
+      })
+    }),
+  )
+}
+
+/**
+ * The refusals that show `persona` may not read the very object `hit` let it read on another route of the origin. A
+ * served write claims an effect that no raw exchange shows, so it takes no sibling witness.
+ */
+function siblingDenialsOf(
+  refusals: readonly ObjectRefusal[],
+  o: ExploreOperation,
+  persona: string,
+  hit: ExploreHit,
+): readonly string[] {
+  const served = hit.isRead ? namedObjectOf(o, hit) : null
+  if (served === null) return []
+  return refusals.flatMap(({ id, operation, persona: refused, object }) =>
+    refused === persona &&
+    operation !== o &&
+    operation.origin === o.origin &&
+    namesSameObject(served, object) &&
+    namesSameObject(object, served)
+      ? [id]
+      : [],
+  )
+}
+
+/** One served hit that qualifies the lead, and what it rests on. */
+interface QualifiedHit {
+  readonly probe: string
+  readonly denial: ExploreDenialWitness
+}
+
 /**
  * Phase-1-close intake of live authenticated 2xx explore hits no prove round sealed (a worker that skipped `--prove`).
  * An operation is keyed by its decoded protocol call (`operationKeyOf`), so the calls of one `/graphql` endpoint are
  * siblings, never one operation. It admits iff a host-credentialed persona was served 2xx on a concrete object no
- * anonymous exchange may have been served (`mayNameSameObject`; a template-erased sibling object never vetoes), and both
- * principal-differentiating witnesses hold: ANOTHER authenticated persona was refused on the same operation (the
+ * anonymous exchange may have been served (`mayNameSameObject`; a template-erased sibling object never vetoes), and one
+ * `ExploreDenialWitness` holds. `same_object_sibling`: the served persona was refused that object's own route
+ * (`siblingDenialsOf`), so an unguarded route nobody was refused still qualifies (Tier 3 only). `same_operation_peer`: ANOTHER authenticated persona was refused on the same operation (the
  * app enforces per-principal authorization there), and the served persona itself was refused on a sibling operation
  * another persona was served (it is a restricted principal). An anonymous refusal alone proves authentication, never
  * authorization (an auth-gated self route served to every persona is no lead). A refusal is a 401/403, a clean typed
@@ -229,8 +313,9 @@ function isRefusedOnSibling(
  * access-control attempt judged, or an access-control confirmation proved, drops (template-aware); an attempt or a
  * finding of another contract (an injection, a redirect) settled nothing about who may run it. One lead per operation,
  * probing the first qualifying hit whose own concrete object another persona was refused (the object the judged gate
- * credits) and citing the refusals of that object alone, else the first qualifying hit beside every refusal. Each further
- * hit on a refused object is an alternate witness; every qualifying operation persists.
+ * credits) and citing the refusals of that object alone, else the first one a sibling route refused, else the first
+ * qualifying hit beside every refusal. Each further hit on a refused object is an alternate witness; every qualifying
+ * operation persists.
  * Pure, zero I/O; never a finding (the lead carries no snapshot, so it stays Tier 3 Suspected).
  */
 export function selectUnprovedExploreLeads(
@@ -240,6 +325,7 @@ export function selectUnprovedExploreLeads(
   const count = (reason: ExploreLeadDrop): void =>
     void drops.set(reason, (drops.get(reason) ?? 0) + 1)
   const all = exploreOperationsOf(input.rows)
+  const objectRefusals = objectRefusalsOf(all)
   const leads: UnprovedExploreLead[] = []
   for (const o of all) {
     if (o.served.size === 0) continue
@@ -252,18 +338,29 @@ export function selectUnprovedExploreLeads(
       count('operation_anon_2xx')
       continue
     }
-    const qualifying = nonPublic.flatMap(({ persona, hit }) => {
+    const ofObject: QualifiedHit[] = []
+    const ofSibling: QualifiedHit[] = []
+    const ofOperation: QualifiedHit[] = []
+    for (const { persona, hit } of nonPublic) {
+      const qualify = (into: QualifiedHit[], denial: ExploreDenialWitness): void =>
+        void into.push({ probe: hit.id, denial })
       const refusals = [...o.refused].flatMap(([other, hits]) =>
         other === persona ? [] : hits.filter(refusal => refusesAskOf(refusal, hit)),
       )
-      if (refusals.length === 0 || !isRefusedOnSibling(all, o, persona)) return []
-      const ofObject = refusals.filter(r => namesObjectOf(r.target, hit.target))
-      const sameObject = ofObject.length > 0
-      const denials = (sameObject ? ofObject : refusals).map(r => r.id)
-      return [{ probe: hit.id, denials, sameObject }]
-    })
-    const [credited, ...further] = qualifying.filter(q => q.sameObject)
-    const witnessed = credited ?? qualifying[0]
+      const isPeerWitnessed = refusals.length > 0 && isRefusedOnSibling(all, o, persona)
+      const peers = (hits: readonly ExploreHit[]): ExploreDenialWitness => ({
+        kind: 'same_operation_peer',
+        denialExchangeIds: hits.map(r => r.id),
+      })
+      const sameObject = refusals.filter(r => namesObjectOf(r.target, hit.target))
+      const siblingDenialExchangeIds = siblingDenialsOf(objectRefusals, o, persona, hit)
+      if (isPeerWitnessed && sameObject.length > 0) qualify(ofObject, peers(sameObject))
+      else if (siblingDenialExchangeIds.length > 0)
+        qualify(ofSibling, { kind: 'same_object_sibling', siblingDenialExchangeIds })
+      else if (isPeerWitnessed) qualify(ofOperation, peers(refusals))
+    }
+    const [credited, ...further] = [...ofObject, ...ofSibling]
+    const witnessed = credited ?? ofOperation[0]
     if (witnessed === undefined) count('no_denial_witness')
     else if (input.confirmed.some(c => confirmationCovers(c, o, EXPLORE_UNPROVED_ORACLE)))
       count('operation_already_confirmed')
@@ -284,13 +381,17 @@ export function selectUnprovedExploreLeads(
           reasonCode: null,
           probeExchangeId: witnessed.probe,
           witnesses: [
-            { kind: 'explore_served_2xx', exchangeIds: [witnessed.probe, ...witnessed.denials] },
+            {
+              kind: 'explore_served_2xx',
+              exchangeIds: [witnessed.probe, ...denialIdsOf(witnessed.denial)],
+            },
           ],
+          denial: witnessed.denial,
           kisSnapshotId: null,
-          alternateWitnesses: further.map(({ probe, denials }): ExploreWitnessRef => ({
+          alternateWitnesses: further.map(({ probe, denial }): ExploreWitnessRef => ({
             kind: 'explore',
             probeExchangeId: probe,
-            denialExchangeIds: denials,
+            denial,
           })),
           missingFact: null,
         }),

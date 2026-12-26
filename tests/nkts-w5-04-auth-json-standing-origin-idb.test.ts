@@ -44,7 +44,7 @@ describe('a JSON login that only sets a cookie', () => {
     (anonymous: Answer | null, signedIn: Answer | null): JsonLoginReplayProbe =>
     async (_credential, cookies) => {
       const answer = cookies ? signedIn : anonymous
-      return answer && { ...answer, wwwAuthenticate: null }
+      return answer && { ...answer, wwwAuthenticate: null, redirectTo: null }
     }
   const refusedAs = (reason: string) => (err: unknown) =>
     err instanceof PersonaAuthError &&

@@ -8,7 +8,8 @@
  *   4. a lead that closes cancels its queued and its running prover;
  *   5. `messages[0..1]` stay byte-identical across every turn and every child;
  *   6. `finish_scan` drains cleanly, and a spent budget or a passed deadline starts nothing more;
- *   7. host wire-fact leads start no prover, however many one explore round shows.
+ *   7. host wire-fact leads start no prover, however many one explore round shows;
+ *   8. a prover lost to a provider outage is replaced once; one that threw on its own never is.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -22,6 +23,7 @@ import {
   createRouteHopTap,
   type RouteHopTap,
 } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
+import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { coalescedWake } from '../src/server/engine/coding-swarm/worker-dispatch-queue.ts'
 import type {
   SwarmLlmRequest,
@@ -463,6 +465,40 @@ describe('gate 7: a host wire fact starts no prover', () => {
       assert.equal(s.opened.length, own)
       assert.equal(s.c('root.spawn.prover'), own)
     })
+})
+
+describe('gate 8: a prover lost to its provider', () => {
+  const outage = () => new ProviderFailureError('upstream down', { kind: 'server', status: 503 })
+  const run = (child: Script['child']) =>
+    scan({
+      agents: 2,
+      root: turn => reply(turn === 0 ? lead('one') : turn < 4 ? WAIT : FINISH),
+      child,
+    })
+
+  it('is replaced by one retry that works the same lead', async () => {
+    const s = await run(who => {
+      if (who.id === 'w1') throw outage()
+      return reply()
+    })
+    assert.deepEqual(leads(s), [1, 1])
+    assert.equal(s.c('board.prover_requeued_after_infra'), 1)
+    assert.equal(s.c('worker.stop.failed_isolated'), 1)
+    assert.equal(s.c('worker.stop.finished'), 1)
+  })
+
+  it('is never replaced twice, and a throw of its own never at all', async () => {
+    const down = await run(() => {
+      throw outage()
+    })
+    assert.deepEqual(leads(down), [1, 1])
+    assert.equal(down.c('board.prover_requeued_after_infra'), 1)
+    const crash = await run(() => {
+      throw new TypeError('crashes on this lead every time')
+    })
+    assert.deepEqual(leads(crash), [1])
+    assert.equal(crash.c('board.prover_requeued_after_infra'), 0)
+  })
 })
 
 describe('coalescedWake', () => {

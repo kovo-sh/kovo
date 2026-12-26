@@ -199,3 +199,29 @@ export function slotCorpusPins() {
     ]
   })
 }
+
+/** The re-spelled served-token pins: the target's own `FORGED`-shaped token as `respelled`, beside the canonical TP. */
+export function respelledCorpusPins(respelled: string) {
+  return (['query', 'json_body'] as const).flatMap(name => {
+    const s = name === 'query' ? QUERY : JSON_BODY
+    const technique = 'alg_confusion'
+    return [
+      {
+        id: `${name}-canonical-forgery-tp`,
+        side: 'tp' as const,
+        request: slotRequestOf(s, undefined, { technique, served: [sha256(OTHER)] }),
+        expected: { confirmed: true },
+      },
+      {
+        id: `${name}-respelled-served-jws-fp`,
+        side: 'fp' as const,
+        request: slotRequestOf(s, r => void Object.assign(r.probe, s.at(respelled)), {
+          technique,
+          token: respelled,
+          served: [sha256(FORGED)],
+        }),
+        expected: { confirmed: false, reason: 'tamper_kind_unwitnessed' },
+      },
+    ]
+  })
+}

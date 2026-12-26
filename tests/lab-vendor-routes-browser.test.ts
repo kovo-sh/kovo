@@ -40,6 +40,10 @@ const { documentRedirectTarget } =
   await import('../src/server/boundary/browser/wire-tap-navigation.ts')
 const { classifyBrowserHttpRequest, resolvePersonaForBrowserRequest } =
   await import('../src/server/boundary/browser/scoped-browser.ts')
+const { createSubresourcePinStore, gatedSiteOf, PassiveSubresourceGate } =
+  await import('../src/server/boundary/browser/passive-subresource-gate.ts')
+const { forkConfinedGrant, PassiveSubresourceLedger } =
+  await import('../src/server/boundary/browser/scoped-browser-request-policy.ts')
 const { resolveAuthOriginPolicy } =
   await import('../src/server/boundary/auth/auth-origin-policy.ts')
 const { createAuthWireObserver } = await import('../src/server/boundary/auth/auth-wire-observer.ts')
@@ -445,6 +449,72 @@ test('the scan browser follows the app redirect to a faked vendor page and answe
     { location: `https://${CHECKOUT}/c/pay/cs_test_1` },
   )
   assert.equal(dropped, null)
+})
+
+test("a live page's subresource gate leaves faked vendor subresources to the lab gate, and still refuses every other origin", async t => {
+  const lab = await labFixture(t)
+  /** One subresource request through the gate in front of the real WireTap handler, as `tapContextOf` assembles it. */
+  const load = async (
+    grantOf: (grant: Grant) => Grant,
+    url: string,
+    type: string,
+    body?: string,
+  ) => {
+    const { site: open, denied, records } = labSite(lab.routes)
+    const site = { ...open, grant: grantOf(open.grant) }
+    const refusals: string[] = []
+    const gate = new PassiveSubresourceGate({
+      ...{ grant: site.grant, allowLocalLab: true, assetScope: () => undefined },
+      ledger: new PassiveSubresourceLedger(),
+      pins: createSubresourcePinStore().valueFor(site.grant, 'run-lab-vendor'),
+      refuse: (_url, reason) => refusals.push(reason),
+    })
+    const { route, out } = documentRoute(url)
+    const hop: WireTapRoute = {
+      ...route,
+      request: () => ({
+        ...route.request(),
+        method: () => (body === undefined ? 'GET' : 'POST'),
+        postData: () => body ?? null,
+        resourceType: () => type,
+        isNavigationRequest: () => false,
+      }),
+    }
+    const policy = { kind: 'document_referenced', gate } as const
+    await gate.intercept(hop, r =>
+      interceptBrowserRequest(r, noContext, wireDeps, gatedSiteOf(policy, site)),
+    )
+    return { status: out.fulfilled?.status, aborted: out.aborted, refusals, denied, records }
+  }
+  const same = (grant: Grant): Grant => grant
+  const answered = { status: 200, aborted: null, refusals: [], denied: [], records: [] }
+  for (const [type, body] of [
+    ['script'],
+    ['stylesheet'],
+    ['image'],
+    ['fetch'],
+    ['xhr', '{"card":"4242"}'],
+  ] as const)
+    assert.deepEqual(await load(same, `https://${CHECKOUT}/${type}`, type, body), answered, type)
+  assert.deepEqual(
+    lab.seen.map(r => `${r.method} ${r.url} ${r.body}`),
+    ['GET /script ', 'GET /stylesheet ', 'GET /image ', 'GET /fetch ', 'POST /xhr {"card":"4242"}'],
+  )
+  assert.ok(lab.seen.every(r => r.headers.cookie === undefined))
+
+  // Clean twins: an unregistered host, a vendor host off its port, and a fork (which never shares the lab's vendors).
+  const dial = { canonicalOrigin: APP } as Parameters<typeof forkConfinedGrant>[1]
+  const forked = (grant: Grant): Grant => forkConfinedGrant(grant, dial)
+  for (const [grantOf, url] of [
+    [same, 'https://cdn.example.test/a.js'],
+    [same, `https://${CHECKOUT}:8443/a.js`],
+    [forked, `https://${CHECKOUT}/a.js`],
+  ] as const) {
+    const refused = await load(grantOf, url, 'script')
+    assert.equal(refused.aborted, 'blockedbyclient', url)
+    assert.deepEqual(refused.refusals, ['unpinned_origin'], url)
+  }
+  assert.equal(lab.seen.length, 5, 'no refused subresource reached the lab gate')
 })
 
 test("the sign-in browser's route guard answers faked vendor pages through the gate, credentialless", async t => {

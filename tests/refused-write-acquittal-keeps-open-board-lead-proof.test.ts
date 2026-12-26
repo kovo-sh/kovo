@@ -48,13 +48,22 @@ async function scenario(t: TestContext, twin: 'vulnerable' | 'clean') {
     board.refuseWrite('w-a', 'PATCH', SHAPE)
     ok('w-b', 'lead', 'src/billing', '--route', `PATCH ${SHAPE}`, 'Any tenant may edit an invoice.')
   }
-  const open: ScriptedReviewer = () => ({
+  const open: ScriptedReviewer = ({ scope }) => ({
     violationCase: 'Another tenant might edit it.',
     steelmanDefense: 'The handler compares the tenants first.',
-    platformGlobalAuthority: 'none',
-    executedBranchData: 'tenant_private_or_state_change',
-    executedBranchPolicy: 'unspecified',
-    restrictionBasis: 'none',
+    ...(scope === 'access_control'
+      ? {
+          platformGlobalAuthority: 'none',
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: 'unspecified',
+          restrictionBasis: 'none',
+        }
+      : {
+          platformGlobalAuthority: 'not_applicable',
+          executedBranchData: 'not_applicable',
+          executedBranchPolicy: 'not_applicable',
+          restrictionBasis: 'not_applicable',
+        }),
     requirementBasis: 'none_found',
     label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED',
     citations: [cite(READ, guard, 'unguarded_path')],
@@ -98,26 +107,28 @@ describe('an acquitted refused write and an open lead on the same operation', ()
     assert.deepEqual(s.refusedRows(), stored)
   })
 
-  it('the open lead is reviewed without the host note', async t => {
+  it('the open lead, which names no class, is reviewed once per fact set, without the host note', async t => {
     const s = await scenario(t, 'vulnerable')
     s.postBoth()
     s.acquit('1')
     assert.deepEqual(s.board.states(), ['acquitted', 'open'])
     s.board.dispose()
     const briefs = await s.run.close(s.convicts, CONSISTENT)
-    assert.equal(briefs.length, 1)
-    assert.match(briefs[0]!.caseFile, /Any tenant may edit an invoice\./)
-    assert.ok(!briefs[0]!.caseFile.includes('[refused_write]'))
+    assert.deepEqual(briefs.map(b => b.scope).toSorted(), ['access_control', 'not_access_control'])
+    for (const { caseFile } of briefs) {
+      assert.match(caseFile, /Any tenant may edit an invoice\./)
+      assert.ok(!caseFile.includes('[refused_write]'))
+    }
     assert.deepEqual(s.run.tiers(), { tier1: 0, tier2: 0, tier3: 1 })
   })
 
-  it('clean twin: both ruled out on the board, the worker lead reviewed once, no row, and never again', async t => {
+  it('clean twin: both ruled out on the board, the worker lead reviewed once per fact set, no row, and never again', async t => {
     const s = await scenario(t, 'clean')
     s.postBoth()
     for (const seq of ['1', '2']) s.acquit(seq)
     assert.deepEqual(s.board.states(), ['acquitted', 'acquitted'])
     s.board.dispose()
-    assert.equal((await s.run.close(s.open)).length, 1)
+    assert.equal((await s.run.close(s.open)).length, 2)
     assert.deepEqual(await s.run.close(NO_REVIEWER), [])
     assert.deepEqual(s.run.tiers(), { tier1: 0, tier2: 0, tier3: 0 })
   })

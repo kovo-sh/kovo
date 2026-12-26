@@ -12,6 +12,7 @@ import {
 import { SwarmBoard, type LeadAnchor } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 const ANCHOR: LeadAnchor = {
   origin: null,
@@ -70,7 +71,7 @@ function rootHarness() {
   }
   const stop = (id: string): void => {
     running.delete(id)
-    board.recordWorkerLifecycle(id, { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle(id, { phase: 'stopped', cause: FINISHED })
   }
   return { board, spawn, prove, open, confirm, stop }
 }

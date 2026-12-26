@@ -13,7 +13,7 @@ import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 export const SOURCE_EVIDENCED_FINDINGS_TABLE = 'source_evidenced_findings'
 
 /** Where a reviewed Tier 3 row came from (`SourceEvidenceIntake['intakeSource']` in `src/shared/brands.ts`). */
-export type SourceEvidenceIntakeSource = 'board_lead' | 'kernel_reject_unreviewed'
+export type SourceEvidenceIntakeSource = 'board_lead' | 'kernel_reject_unreviewed' | 'explore_wire'
 /** Operator triage of a Tier 3 row: it never re-verifies (there is no wire proof to replay), it is only dismissed. */
 export type SourceEvidenceDisposition = 'open' | 'dismissed'
 
@@ -25,7 +25,7 @@ export function defineSourceEvidencedFindingsTable(runsId: () => AnySQLiteColumn
       id: text('id').primaryKey().notNull(),
       runId: text('run_id').notNull().references(runsId, { onDelete: 'cascade' }),
       intakeSource: text('intake_source').$type<SourceEvidenceIntakeSource>().notNull(),
-      /** `board_messages.id` of a `board_lead`, or `verification_leads.id` of a kernel-rejected lead. */
+      /** `board_messages.id` of a `board_lead`, else the `verification_leads.id` of the reviewed lead. */
       sourceLeadRef: text('source_lead_ref').notNull(),
       kisSnapshotId: text('kis_snapshot_id'),
       admitClass: text('admit_class'),
@@ -69,13 +69,14 @@ export function defineSourceEvidencedFindingsTable(runsId: () => AnySQLiteColumn
 /**
  * Additive + idempotent DDL (like `VERIFICATION_LEADS_DDL`): part of the v1 baseline for fresh stores and re-applied on
  * every writable open. The intake CHECK is the storage half of `SourceEvidenceIntake`: a `board_lead` row carries no
- * wire witness, a `kernel_reject_unreviewed` row always carries its KIS snapshot, admit class and reject code.
+ * wire witness, a `kernel_reject_unreviewed` row always carries its KIS snapshot, admit class and reject code, and an
+ * `explore_wire` row names no kernel snapshot (its lead row and its `missing_runtime_proof_reason` name the exchanges).
  */
-export const SOURCE_EVIDENCED_FINDINGS_DDL = `
-        CREATE TABLE IF NOT EXISTS ${SOURCE_EVIDENCED_FINDINGS_TABLE} (
+export const sourceEvidenceTableDdl = (table: string): string => `
+        CREATE TABLE IF NOT EXISTS ${table} (
           id TEXT PRIMARY KEY NOT NULL,
           run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-          intake_source TEXT NOT NULL CHECK (intake_source IN ('board_lead', 'kernel_reject_unreviewed')),
+          intake_source TEXT NOT NULL CHECK (intake_source IN ('board_lead', 'kernel_reject_unreviewed', 'explore_wire')),
           source_lead_ref TEXT NOT NULL,
           kis_snapshot_id TEXT,
           admit_class TEXT,
@@ -103,14 +104,19 @@ export const SOURCE_EVIDENCED_FINDINGS_DDL = `
           created_at INTEGER NOT NULL,
           updated_at INTEGER NOT NULL,
           CHECK (
-            (intake_source = 'board_lead'
+            (intake_source IN ('board_lead', 'explore_wire')
               AND kis_snapshot_id IS NULL AND admit_class IS NULL AND reject_code IS NULL)
             OR (intake_source = 'kernel_reject_unreviewed'
               AND kis_snapshot_id IS NOT NULL AND admit_class IS NOT NULL AND reject_code IS NOT NULL)
           )
-        );
+        );`
+
+export const SOURCE_EVIDENCE_INDEXES_DDL = `
         CREATE UNIQUE INDEX IF NOT EXISTS source_evidenced_findings_identity
           ON ${SOURCE_EVIDENCED_FINDINGS_TABLE} (run_id, origin, operation_key, vuln_class);
         CREATE INDEX IF NOT EXISTS source_evidenced_findings_run
           ON ${SOURCE_EVIDENCED_FINDINGS_TABLE} (run_id, created_at);
       `
+
+export const SOURCE_EVIDENCED_FINDINGS_DDL =
+  sourceEvidenceTableDdl(SOURCE_EVIDENCED_FINDINGS_TABLE) + SOURCE_EVIDENCE_INDEXES_DDL

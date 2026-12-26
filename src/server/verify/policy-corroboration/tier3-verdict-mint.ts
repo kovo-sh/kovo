@@ -30,7 +30,7 @@ import {
   type ConvictionGapReason,
 } from './reviewer-reply.ts'
 import type { CitedSpan } from './span-attestor.ts'
-import { factScopeOf, type ReviewedOperation } from './verdict-facts-shared.ts'
+import type { ReviewPremise } from './verdict-facts-shared.ts'
 
 /** The host-witnessed wire context of a kernel-rejected, KIS-bound lead whose wire shows no live effect. */
 export interface SourceEvidenceWireWitness {
@@ -70,12 +70,20 @@ export type SourceEvidenceIntakeRef =
       readonly intakeSource: 'kernel_reject_unreviewed'
       readonly wireWitness: SourceEvidenceWireWitness
     }
+  /** A raw served read or write no prove round sealed: it has no kernel snapshot to name, only its recorded exchanges. */
+  | {
+      readonly intakeSource: 'explore_wire'
+      readonly wireWitness: null
+      readonly probeExchangeId: string
+      /** Every exchange the case rests on, the probe included. */
+      readonly exchangeIds: readonly string[]
+    }
 
 export interface SourceEvidenceSettleInput {
   readonly intake: SourceEvidenceIntakeRef
   readonly vulnClass: string
-  /** What the host decoded the reviewed request as (`unstated`: a claim naming no decodable request). */
-  readonly operation: ReviewedOperation
+  /** The premise the reviewer was briefed under: the fact set and what the host decoded the request as. */
+  readonly premise: ReviewPremise
   /** The host's own statement of what the recorded wire lacks. */
   readonly unproved: string
   readonly intakeCommitSha: string
@@ -97,6 +105,22 @@ export type SourceEvidenceSettlement =
       readonly detail: string
       readonly packetSha256: string
     }
+
+/** What the recorded wire lacks, naming the raw exchanges of a case no kernel snapshot can be looked up for. */
+function missingProofOf(intake: SourceEvidenceIntakeRef, unproved: string): string {
+  switch (intake.intakeSource) {
+    case 'board_lead':
+    case 'kernel_reject_unreviewed':
+      return unproved
+    case 'explore_wire': {
+      const { probeExchangeId, exchangeIds } = intake
+      const refusals = exchangeIds.filter(id => id !== probeExchangeId)
+      return `${unproved} Recorded exchanges: probe ${probeExchangeId}; refused ${refusals.join(', ')}.`
+    }
+    default:
+      return assertNever(intake, 'SourceEvidenceIntakeRef')
+  }
+}
 
 const blank = (value: string): boolean => value.trim().length === 0
 
@@ -126,8 +150,7 @@ export function settleSourceEvidencedVerdict(
       return assertNever(outcome, 'AdjudicatedOutcome')
   }
   const { reply, checks, spanClaim } = outcome
-  const { intakeCommitSha } = input
-  const premise = { scope: factScopeOf(input.vulnClass), operation: input.operation }
+  const { intakeCommitSha, premise } = input
   const conviction = settleAdjudicatedConviction({
     reply,
     checks,
@@ -160,7 +183,7 @@ export function settleSourceEvidencedVerdict(
     guardCheckTrace: spans
       .map((s, i) => `${s.path}:${s.startLine}-${s.endLine} (${reply.citations[i]!.role})`)
       .join('\n'),
-    missingRuntimeProofReason: input.unproved,
+    missingRuntimeProofReason: missingProofOf(intake, input.unproved),
     intakeCommitSha,
     packetSha256,
     citedSpans: spans,

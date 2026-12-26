@@ -76,7 +76,7 @@ import {
   armRunCodeAuditorBackend,
   disarmRunCodeAuditorBackend,
 } from '../../src/server/engine/code-auditor-backend.ts'
-import { cliScanVerdict } from './cli-scan-termination.ts'
+import { cliAgentWireExchanges, cliScanVerdict } from './cli-scan-termination.ts'
 import { admitCliHostProcessOrigin, openCliLabSensorsHandoff } from './cli-lab-sensors.ts'
 import {
   CLI_DEFAULT_BUDGET_REQUESTS,
@@ -722,6 +722,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       ...tierSummary,
       leadsPath,
       spentUsd: cliSummarySpentUsd(finalRun),
+      agentWireExchanges: cliAgentWireExchanges(storage, runId),
       sarifPath: sarifOut,
       diffScopes,
       fixtureSnapshot,

@@ -119,7 +119,7 @@ async function labHostOf(
               ...FRESH_FORK_POD,
               ...FORK_IDLE,
             },
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             dispose: async () => void disposed.push(forkId),
           },
         }

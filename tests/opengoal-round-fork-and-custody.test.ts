@@ -107,7 +107,7 @@ async function forkedRead(t: TestContext, enforced: boolean) {
           fork: {
             forkId,
             origin: fork.origin,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,

@@ -244,7 +244,7 @@ describe('raw universe footer', () => {
           kind: 'forked',
           fork: {
             ...fork,
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,

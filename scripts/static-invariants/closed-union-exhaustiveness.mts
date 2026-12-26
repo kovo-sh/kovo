@@ -26,10 +26,14 @@ const CLASSIFIER = 'src/server/boundary/transport/broker-denial.ts'
 const DENIED = 'BrokerDenied'
 /**
  * Modules whose exported unions are closed vocabularies: the kernel, its replay gate, the role-premise ledger, the wire
- * universe, GraphQL-over-WS, what proves a JSON login, the storage planes a sign-in snapshot could not read.
+ * universe, GraphQL-over-WS, what proves a JSON login, the storage planes a sign-in snapshot could not read, the
+ * swarm's worker stop causes.
  */
 const CLOSED_MODULES = [
   KERNEL,
+  // A fork's mounts: who owns each, and whether it carries the FS sentinel.
+  'src/server/runtime/lab/lab-fork-shared-mounts.ts',
+  'src/server/runtime/lab/lab-fork-write-surface.ts',
   REPLAY,
   'src/server/verify/inline/live-dynamic-role-premises',
   'src/server/engine/live-role-denial-',
@@ -37,6 +41,7 @@ const CLOSED_MODULES = [
   'src/server/boundary/transport/ws-broker.ts',
   'src/server/boundary/auth/persona-auth-json-bundle.ts',
   'src/server/boundary/auth/context-storage-state.ts',
+  'src/server/engine/coding-swarm/worker-stop-cause.ts',
 ] as const
 
 /** A closed union: the property its arms are told apart by (`null`: a union of string literals) and every tag. */

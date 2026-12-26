@@ -7,18 +7,20 @@
  *     carries at least one letter or digit of code, so a closing brace never turns a span of comments into source;
  *   - comment-only in ANY grammar a cited file can come from (`//`, `/* … *\/`, `# ` and `<!-- … -->` comments wherever
  *     they open, `"""` / `'''` strings with their delimiters, a string literal standing alone as a statement (a
- *     one-line docstring), plus every grammar's line-comment opener: `#` (an ECMAScript `#member` is code), `--`, `//`,
+ *     one-line docstring, its prefix included), plus every grammar's line-comment opener: `#` (an ECMAScript `#member` is code), `--`, `//`,
  *     `/*`, `<!--`);
  *   - inside a prose document (Markdown / plain text / reStructuredText / AsciiDoc): no line of prose is executable.
  * Lexical only: zero call-graph or reachability analysis, so a Spring annotation, a Django decorator, a YAML policy
  * key, or a SQL grant line stays live exactly like a JS guard call. Masking more is the fail-closed direction: a live
  * `#[attr]` or `--flag` line only rejects the citation, never mints a Judged verdict. `maskedLines` still SHOWS a
- * line-leading `#[` line, tagged `ATTRIBUTE_OR_COMMENT_MARK`, so the span-claim check can see a guard attribute.
+ * line-leading `#[` line, tagged `ATTRIBUTE_OR_COMMENT_MARK`, so the span-claim check can see a guard attribute, and a
+ * triple-quoted string inside an expression, tagged `STRING_LITERAL_MARK`, so it can see what a sink is handed.
  */
 import { extname } from 'node:path'
 import {
   ATTRIBUTE_OR_COMMENT_MARK,
   MASKED_SOURCE_MARK,
+  STRING_LITERAL_MARK,
   type SourceLiveness,
 } from './span-attestor.ts'
 
@@ -35,35 +37,36 @@ const PROSE_DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * Copy-on-write edit buffer over `text`, one slot per UTF-16 code unit: `0` keeps the original unit, any other value is
- * the replacement unit. Never allocates a per-character string array.
+ * What one character of a source file is:
+ *   - `code`: executable text, ordinary strings included;
+ *   - `masked_prose`: a comment, or a string literal that is a statement of its own (a docstring);
+ *   - `expr_triple_string`: a `"""` / `'''` literal inside an expression (a query passed to a call). Its text is data the
+ *     code uses: shown to a reader, but never executable by itself.
  */
-interface MaskBuf {
-  readonly text: string
-  readonly over: Uint16Array
+type LexicalSpanKind = 'code' | 'masked_prose' | 'expr_triple_string'
+
+/** A run of characters of one kind other than `code`, in file order. */
+interface LexicalSpan {
+  readonly kind: Exclude<LexicalSpanKind, 'code'>
+  readonly from: number
+  readonly to: number
 }
-const NL = 10,
-  CR = 13,
-  SPACE = 32
-const unitAt = (out: MaskBuf, k: number): number => out.over[k] || out.text.charCodeAt(k)
-function blank(out: MaskBuf, from: number, to: number): void {
-  for (let k = Math.max(0, from); k < Math.min(out.over.length, to); k += 1) {
-    const u = unitAt(out, k)
-    if (u !== NL && u !== CR) out.over[k] = SPACE
+
+/** `text` with every span of a `hidden` kind blanked: line breaks, and so every line and offset, stay in place. */
+function blankSpans(
+  text: string,
+  spans: readonly LexicalSpan[],
+  hidden: (kind: LexicalSpan['kind']) => boolean,
+): string {
+  let out = ''
+  let at = 0
+  for (const { kind, from, to } of spans) {
+    if (!hidden(kind)) continue
+    out += text.slice(at, from)
+    for (let k = from; k < to; k += 1) out += text[k] === '\n' || text[k] === '\r' ? text[k] : ' '
+    at = to
   }
-}
-/** The edited text: untouched runs are sliced from the original (lone surrogates included), edits are repeated units. */
-function renderMask(out: MaskBuf): string {
-  const { text, over } = out
-  let res = ''
-  for (let k = 0; k < over.length;) {
-    const u = over[k]!
-    let j = k + 1
-    while (j < over.length && over[j] === u) j += 1
-    res += u === 0 ? text.slice(k, j) : String.fromCharCode(u).repeat(j - k)
-    k = j
-  }
-  return res
+  return out + text.slice(at)
 }
 
 /** Index just past the line-bounded string opened by the quote at `i` (backslash escapes), or its line break. */
@@ -135,15 +138,32 @@ function endsStatement(text: string, end: number): boolean {
   return rest === '' || rest === ';'
 }
 
+/** Every string prefix letter of the triple-quote grammar (raw, unicode, bytes, formatted), folded. */
+const STRING_PREFIX_LETTERS = 'rubf'
+
+/** Index of the `"""` / `'''` that opens at `k`, past its string prefix (`r"""`, `Rb'''`), or -1. */
+function tripleQuoteOpen(text: string, k: number): number {
+  let open = k
+  while (open < text.length && STRING_PREFIX_LETTERS.includes(text[open]!.toLowerCase())) open += 1
+  const q = text[open]
+  return (q === '"' || q === "'") && text[open + 1] === q && text[open + 2] === q ? open : -1
+}
+
+/** The code characters after which a line break ends no statement: what follows is still their operand. */
+const AWAITS_OPERAND = '([,=+\\'
+
 /**
- * Line-preserving copy of `text` with every comment (`//`, `/* … *\/`, `# `, `<!-- … -->`), every `"""` / `'''` string
- * (delimiters included) and every line-head string literal that is a whole statement blanked. Other strings and backtick
- * templates are skipped so their content never opens a comment or a block. Only ever blanks characters: line count and
- * live offsets are unchanged.
+ * Every span of `text` that is no code, in order: comments (`//`, `/* … *\/`, `# `, `<!-- … -->`), `"""` / `'''` strings
+ * (delimiters included) and every line-head string literal that is a whole statement. A triple-quoted string is prose
+ * only at statement position (it heads its line, no expression is open and nothing follows it), its prefix included; any
+ * other one is part of an expression. Other strings and backtick templates are skipped, so their content never opens a
+ * comment or a block.
  */
-function maskLexicalComments(text: string): string {
-  const out: MaskBuf = { text, over: new Uint16Array(text.length) }
+function lexicalSpansOf(text: string): readonly LexicalSpan[] {
+  const spans: LexicalSpan[] = []
   let atLineHead = true
+  // The last character of code before `k` (`''`: none yet).
+  let lastCode = ''
   for (let k = 0; k < text.length;) {
     const c = text[k]!
     if (c === '\n' || c === ' ' || c === '\t' || c === '\r') {
@@ -161,23 +181,36 @@ function maskLexicalComments(text: string): string {
           ? fullLineCommentEnd(text, k)
           : midLineCommentEnd(text, k)
     if (commentEnd >= 0) {
-      blank(out, k, commentEnd)
+      spans.push({ kind: 'masked_prose', from: k, to: commentEnd })
       k = commentEnd
-    } else if ((c === '"' || c === "'") && text[k + 1] === c && text[k + 2] === c) {
-      const close = tripleQuoteClose(text, k, c)
-      const end = close >= 0 ? close + 3 : k + 3
-      blank(out, k, end) // string content, never code
+      continue
+    }
+    // Mid-line, a prefix was already read as code: only a line-head one belongs to the statement.
+    const triple = lineHead || c === '"' || c === "'" ? tripleQuoteOpen(text, k) : -1
+    if (triple >= 0) {
+      const close = tripleQuoteClose(text, triple, text[triple]!)
+      const end = close >= 0 ? close + 3 : triple + 3
+      const isOperand = lastCode !== '' && AWAITS_OPERAND.includes(lastCode)
+      const isStatement = lineHead && !isOperand && endsStatement(text, end)
+      // An unclosed quote holds no string: only its delimiter is masked.
+      const kind = isStatement || close < 0 ? 'masked_prose' : 'expr_triple_string'
+      spans.push({ kind, from: kind === 'masked_prose' ? k : triple, to: end })
+      if (kind === 'expr_triple_string') lastCode = text[triple]!
       k = end
-    } else if (c === '"' || c === "'") {
+      continue
+    }
+    if (c === '"' || c === "'") {
       const end = skipLineString(text, k)
-      if (lineHead && endsStatement(text, end)) blank(out, k, end)
+      if (lineHead && endsStatement(text, end))
+        spans.push({ kind: 'masked_prose', from: k, to: end })
       k = end
     } else if (c === '`') {
       const close = backtickClose(text, k)
       k = close < 0 ? text.length : close + 1
     } else k += 1
+    lastCode = c
   }
-  return renderMask(out)
+  return spans
 }
 
 /** ECMAScript sources (single-file components included). */
@@ -221,8 +254,8 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
   liveLines: (path: string, text: string): readonly boolean[] => {
     const lines = text.split('\n')
     if (PROSE_DOCUMENT_EXTENSIONS.has(extname(path).toLowerCase())) return lines.map(() => false)
-    const masked = maskLexicalComments(text).split('\n')
-    return lines.map((line, i) => {
+    const masked = blankSpans(text, lexicalSpansOf(text), () => true).split('\n')
+    return lines.map((_line, i) => {
       const kept = masked[i] ?? ''
       return CODE_TOKEN.test(kept) && !opensAnyGrammarComment(path, kept.trimStart())
     })
@@ -231,9 +264,17 @@ export const LEXICAL_SPAN_LIVENESS: SourceLiveness = Object.freeze({
     const lines = text.split('\n')
     if (PROSE_DOCUMENT_EXTENSIONS.has(extname(path).toLowerCase()))
       return lines.map(() => MASKED_SOURCE_MARK)
-    const masked = maskLexicalComments(text).split('\n')
+    const spans = lexicalSpansOf(text)
+    const masked = blankSpans(text, spans, kind => kind === 'masked_prose').split('\n')
+    const code = blankSpans(text, spans, () => true).split('\n')
     return lines.map((line, i) => {
       const kept = (masked[i] ?? '').trimEnd()
+      const live = (code[i] ?? '').trimEnd()
+      // Text of a string literal in an expression: shown as it is, tagged, and never read as a comment of its own.
+      if (live !== kept) {
+        const tagged = `${kept} ${STRING_LITERAL_MARK}`
+        return kept === line.trimEnd() ? tagged : `${tagged} ${MASKED_SOURCE_MARK}`
+      }
       // `#[Attr]` opens an attribute in some grammars and a comment in others: shown, tagged, never counted live.
       if (kept.trimStart().startsWith('#[')) {
         const tagged = `${kept} ${ATTRIBUTE_OR_COMMENT_MARK}`

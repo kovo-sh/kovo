@@ -79,7 +79,7 @@ async function harness(t: TestContext, gate: Gate) {
           kind: 'forked',
           fork: {
             ...{ forkId, origin: fork.origin, dispose: async () => {} },
-            fsSentinel: { kind: 'not_mounted' },
+            fsSentinel: { kind: 'not_armed' },
             ...FRESH_FORK_POD,
             ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,

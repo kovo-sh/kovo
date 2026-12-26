@@ -90,8 +90,13 @@ test('a. a lead of another contract on a settled operation is still reviewed', (
 test('b. a lead of the settled contract and actors stays excluded', () => {
   for (const oracle of ['bola', 'idor', null]) {
     const settled = proved('cross_tenant_read')
-    assert.deepEqual(decide([oracle], { proved: settled }), ['already_proved'])
-    assert.deepEqual(decide([oracle], { corroborated: settled }), ['already_corroborated'])
+    // What was proved about access leaves the defect review of an untyped claim open.
+    const defect = oracle === null ? ['review'] : []
+    assert.deepEqual(decide([oracle], { proved: settled }), ['already_proved', ...defect])
+    assert.deepEqual(decide([oracle], { corroborated: settled }), [
+      'already_corroborated',
+      ...defect,
+    ])
   }
   // A cross-tenant settlement leaves the same-tenant role question open, and the reverse.
   for (const [settled, claimed] of [

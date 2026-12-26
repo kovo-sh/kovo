@@ -71,7 +71,7 @@ function labOf(t: TestContext, survey: S0Finding, origin = 'http://127.0.0.1:300
           origin: 'http://127.0.0.1:4999',
           containerName: `kovo-lab-fork-${engine.launches}`,
           connections: [{ engine: 'sqlite', container: 'app-a', file: ':memory:' }],
-          fsSentinel: { kind: 'not_mounted' },
+          fsSentinel: { kind: 'not_armed' },
         },
         async () => {},
       )
