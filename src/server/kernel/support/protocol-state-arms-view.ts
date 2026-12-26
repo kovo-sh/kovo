@@ -10,11 +10,13 @@
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import { isBatchOperation } from '../../protocol/operation-ir.ts'
 import type {
   EvidenceView,
   ProtocolStateSealExchange,
   TimelineEpoch,
 } from '../evidence-view/types.ts'
+import { isObservedOperation } from './observed-operation.ts'
 import { textMultipartOf } from './request-plane-diffs.ts'
 import type { ObservedOrAbsentBaseline } from './typed-baseline.ts'
 import { statusReading, type OutcomePolarity, type StatusReading } from './typed-outcome.ts'
@@ -36,9 +38,23 @@ export interface ArmsPolicy<X extends ProtocolStateSealExchange> {
     view: EvidenceView,
     r: AttestedExchangeRef,
   ) => ObservedOrAbsentBaseline<unknown>
-  /** Urlencoded form fields of a request body (`UNOBSERVED` when a key repeats). */
-  readonly formFields: (text: string) => unknown
+  /** Urlencoded form fields of a request body (`null` when a key repeats: two readings). */
+  readonly formFields: (text: string) => FormFields | null
 }
+
+/** The text fields of one form body as own properties. */
+export type FormFields = Readonly<Record<string, string>>
+/**
+ * C-07: one sealed request body by wire encoding. A form carries only text, so a typed scalar is read from it through
+ * its canonical JSON text, never by coercing a JSON leaf; `empty` = none sent, `unobserved` = no single whole reading.
+ */
+export type SealedRequestBody =
+  | { readonly kind: 'json'; readonly value: unknown }
+  | { readonly kind: 'form'; readonly fields: FormFields }
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'unobserved' }
+const EMPTY_BODY: SealedRequestBody = Object.freeze({ kind: 'empty' })
+const UNOBSERVED_BODY: SealedRequestBody = Object.freeze({ kind: 'unobserved' })
 
 const ARMS_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-round' })
 /** A request body the sealed view cannot show whole or as one reading (cut, lossy, repeated key, unsealable arm). */
@@ -55,6 +71,9 @@ export type OkReading = StatusReading
 export const okReading = statusReading
 function assertNeverOk(x: never): never {
   throw new TypeError(`unhandled ok reading: ${String(x)}`)
+}
+function assertNeverReading(x: never): never {
+  throw new TypeError(`unhandled protocol-state reading: ${JSON.stringify(x)}`)
 }
 type Obj = Readonly<Record<string, unknown>>
 const isRecord = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -207,6 +226,8 @@ export interface ArmsView<X extends ProtocolStateSealExchange> {
   readonly outside: (x: X | null | undefined, open: X, close: X) => boolean
   /** Decoded request body (`undefined` = none sent): raw JSON text, else a urlencoded / multipart form; never the record. */
   readonly requestPayload: (x: X | null | undefined) => unknown
+  /** The same request body tagged by its wire encoding. */
+  readonly sealedRequest: (x: X | null | undefined) => SealedRequestBody
   /** QA-03AAD72E4: `absent` (unrecorded, cut, lossy, contradicted, unsealable) is never an observed empty body. */
   readonly response: (x: X | null | undefined) => ObservedOrAbsentBaseline<SealedResponse>
   /** The policy the view was sealed under (read by the sealed-acceptance readings below). */
@@ -214,30 +235,37 @@ export interface ArmsView<X extends ProtocolStateSealExchange> {
 }
 
 /**
- * The form fields of a sealed non-JSON request body under its single `Content-Type` (repeated or unrecorded: none):
- * urlencoded, or a text-only multipart envelope of that header's own boundary ({@link textMultipartOf}). A repeated
- * field name is two readings, and a `__proto__` field stays data.
+ * The fields of a text-only multipart body under its own `Content-Type` ({@link textMultipartOf}); `null` = no single
+ * reading (a repeated field name included). A `__proto__` field stays data.
+ */
+export function multipartFields(type: string, text: string): FormFields | null {
+  const form = textMultipartOf(type, text)
+  if (form === null) return null
+  const fields: Record<string, string> = {}
+  for (const { name, value } of form.parts) {
+    if (Object.hasOwn(fields, name)) return null
+    const own = { value, enumerable: true, writable: true, configurable: true }
+    Object.defineProperty(fields, name, own)
+  }
+  return fields
+}
+
+/**
+ * The form fields of a sealed non-JSON request body under its single `Content-Type` (repeated or unrecorded: `null`):
+ * urlencoded, or a text-only multipart envelope ({@link multipartFields}). A repeated field name is two readings.
  */
 function formPayload<X extends ProtocolStateSealExchange>(
   view: EvidenceView,
   r: AttestedExchangeRef,
   text: string,
   policy: ArmsPolicy<X>,
-): unknown {
+): FormFields | null {
   const ct = view.wireHeaders(r, 'request', 'content-type')
-  if ('kind' in ct || ct.length !== 1) return UNOBSERVED
+  if ('kind' in ct || ct.length !== 1) return null
   const type = view.read(ct[0]!)
   if (type.split(';')[0]!.trim().toLowerCase() === 'application/x-www-form-urlencoded')
     return policy.formFields(text)
-  const form = textMultipartOf(type, text)
-  if (form === null) return UNOBSERVED
-  const fields: Record<string, string> = {}
-  for (const { name, value } of form.parts) {
-    if (Object.hasOwn(fields, name)) return UNOBSERVED
-    const own = { value, enumerable: true, writable: true, configurable: true }
-    Object.defineProperty(fields, name, own)
-  }
-  return fields
+  return multipartFields(type, text)
 }
 
 /** The single `Content-Type` of a sealed response is `text/html` (a repeated, comma-folded, non-HTML or unrecorded header is not). */
@@ -285,17 +313,33 @@ export function sealArms<X extends ProtocolStateSealExchange>(
     const at = r && ro && rc ? view.placeIn(r, { open: ro, close: rc }) : 'unplaced'
     return at === 'before' || at === 'after'
   }
-  const requestPayload = (x: X | null | undefined): unknown => {
+  const sealedRequest = (x: X | null | undefined): SealedRequestBody => {
     const r = ref(x)
     const raw = r ? view.rawBodyText(r, 'request') : null
-    if (!r || !raw) return UNOBSERVED
-    if ('kind' in raw) return raw.suffix === 'envelope_absent' ? undefined : UNOBSERVED
+    if (!r || !raw) return UNOBSERVED_BODY
+    if ('kind' in raw) return raw.suffix === 'envelope_absent' ? EMPTY_BODY : UNOBSERVED_BODY
     const text = view.read(raw)
-    if (text.trim() === '') return undefined
+    if (text.trim() === '') return EMPTY_BODY
     const walk = view.walkPayload(r, 'request', null)
-    if (walk.kind !== 'unwalked') return policy.decodeJson(text)
+    if (walk.kind !== 'unwalked') return { kind: 'json', value: policy.decodeJson(text) }
     // R3-05: a repeated form key is two readings, like a repeated JSON key.
-    return walk.fact.suffix === 'json_malformed' ? formPayload(view, r, text, policy) : UNOBSERVED
+    const fields = walk.fact.suffix === 'json_malformed' ? formPayload(view, r, text, policy) : null
+    return fields === null ? UNOBSERVED_BODY : { kind: 'form', fields }
+  }
+  const requestPayload = (x: X | null | undefined): unknown => {
+    const b = sealedRequest(x)
+    switch (b.kind) {
+      case 'json':
+        return b.value
+      case 'form':
+        return b.fields
+      case 'empty':
+        return undefined
+      case 'unobserved':
+        return UNOBSERVED
+      default:
+        return assertNeverReading(b)
+    }
   }
   const response = (x: X | null | undefined): ObservedOrAbsentBaseline<SealedResponse> => {
     const r = ref(x)
@@ -307,7 +351,7 @@ export function sealArms<X extends ProtocolStateSealExchange>(
     const value = { text: view.read(raw), json: json.value }
     return { kind: 'observed', value: { ...value, isHtml: isHtmlResponse(view, r) } }
   }
-  return Object.freeze({ precedes, outside, requestPayload, response, policy })
+  return Object.freeze({ precedes, outside, requestPayload, sealedRequest, response, policy })
 }
 
 /**
@@ -363,3 +407,127 @@ export const sealedWriteAccepted = <X extends ProtocolStateSealExchange>(
   av: ArmsView<X>,
 ): boolean =>
   av.policy.writeAccepted(ex) && (okReading(ex.status) === 'not_ok' || sealedAccepted(ex, av))
+
+// ===== C-03 / N-B1-2: one write-outcome reading =====
+
+/**
+ * What one state-changing arm's response proves. `whole_2xx_ok` and `prg_ok` (a same-origin Post-Redirect-Get bounce,
+ * never an auth sink) credit an accepted write; `semantic_refusal` is a definitive data-free refusal; everything else
+ * (a `207`, a cut or self-contradicting `2xx`, a throttle, a `5xx`, a login redirect) proves neither.
+ */
+export type WriteOutcomeReading =
+  | { readonly kind: 'whole_2xx_ok' }
+  | { readonly kind: 'prg_ok' }
+  | { readonly kind: 'semantic_refusal' }
+  | { readonly kind: 'ambiguous_or_other' }
+
+/** The oracle-owned readings {@link readWriteOutcome} folds (`refused` must exclude anything that may have been accepted). */
+export interface WriteOutcomeReadings<X> {
+  /** Credit-side `2xx` acceptance over the sealed raw wire. */
+  readonly sealedAccepted: (ex: X) => boolean
+  /** 2xx or PRG acceptance; read only on a non-2xx arm, where its `2xx` short-circuit cannot skip the seal. */
+  readonly writeAccepted: (ex: X) => boolean
+  readonly refused: (ex: X) => boolean
+}
+export function readWriteOutcome<X extends { readonly status: number | null }>(
+  ex: X,
+  r: WriteOutcomeReadings<X>,
+): WriteOutcomeReading {
+  const ok = okReading(ex.status)
+  switch (ok) {
+    case 'whole_ok':
+      if (r.sealedAccepted(ex)) return { kind: 'whole_2xx_ok' }
+      break
+    case 'not_ok':
+      if (r.writeAccepted(ex)) return { kind: 'prg_ok' }
+      break
+    case 'multi_status':
+      return { kind: 'ambiguous_or_other' }
+    default:
+      return assertNeverOk(ok)
+  }
+  return { kind: r.refused(ex) ? 'semantic_refusal' : 'ambiguous_or_other' }
+}
+/** The reading credits an accepted write (never on its own a persisted effect). */
+export function writeOutcomeCredits(o: WriteOutcomeReading): boolean {
+  switch (o.kind) {
+    case 'whole_2xx_ok':
+    case 'prg_ok':
+      return true
+    case 'semantic_refusal':
+    case 'ambiguous_or_other':
+      return false
+    default:
+      return assertNeverReading(o)
+  }
+}
+
+// ===== C-04 / N-B1-2: one decoded read arm =====
+
+/**
+ * How a readback arm reads. `rest_read`: the caller's own safe verb, read as its whole response body. `rpc_read`: a
+ * `POST` that decodes to one observed, non-batch GraphQL / tRPC query, read as its decoded `data` root (`undefined` =
+ * the response served none). `not_a_read`: anything else (a REST write, a mutation, a batch, an undecodable body).
+ */
+export type ReadArmDecode =
+  | { readonly kind: 'rest_read' }
+  | { readonly kind: 'rpc_read'; readonly transport: 'graphql' | 'trpc'; readonly data: unknown }
+  | { readonly kind: 'not_a_read' }
+
+/** The RPC transport of an arm whose sealed request is one observed, non-batch query; `null` otherwise. */
+export function rpcReadTransport(
+  view: EvidenceView,
+  ref: AttestedExchangeRef,
+): 'graphql' | 'trpc' | null {
+  const op = view.decodedOperation(ref)
+  if (!op.ok || !isObservedOperation(op.value)) return null
+  const { transport, isReadOperation } = op.value
+  if (!isReadOperation || isBatchOperation(op.value)) return null
+  return transport === 'graphql' || transport === 'trpc' ? transport : null
+}
+
+/** Decodes one readback arm; `safeVerb` is the caller's own REST verb rule, `payload` the family's decoded data body. */
+export function decodeReadArm<X extends ProtocolStateSealExchange>(
+  x: X,
+  safeVerb: boolean,
+  payload: (x: X) => unknown,
+): ReadArmDecode {
+  if (safeVerb) return { kind: 'rest_read' }
+  let view: EvidenceView
+  try {
+    view = sealLiveEvidenceView({
+      kind: 'protocol_state_arms',
+      epoch: ARMS_EPOCH,
+      custody: 'legacy_host_window',
+      exchanges: [x],
+    })
+  } catch (err) {
+    if (err instanceof TypeError) return { kind: 'not_a_read' }
+    throw err
+  }
+  const ref = view.ref(x.exchangeId)
+  const transport = 'kind' in ref ? null : rpcReadTransport(view, ref)
+  return transport === null
+    ? { kind: 'not_a_read' }
+    : { kind: 'rpc_read', transport, data: payload(x) }
+}
+
+/**
+ * The read served its reader something. An RPC query answers `200` with null roots to a dead or anonymous session
+ * (`{"data":{"me":null}}`), so it serves only when a data root is non-null; a REST read's status already says so.
+ */
+export function readArmServes(d: ReadArmDecode): boolean {
+  switch (d.kind) {
+    case 'rest_read':
+      return true
+    case 'rpc_read':
+      return servesStructure(d.data)
+    case 'not_a_read':
+      return false
+    default:
+      return assertNeverReading(d)
+  }
+}
+/** The response body a readback consumer reads: an RPC read's decoded data root, else the sealed body unchanged. */
+export const readArmBody = (d: ReadArmDecode, res: SealedResponse): SealedResponse =>
+  d.kind === 'rpc_read' ? { ...res, json: d.data } : res

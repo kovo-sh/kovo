@@ -6670,7 +6670,8 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {

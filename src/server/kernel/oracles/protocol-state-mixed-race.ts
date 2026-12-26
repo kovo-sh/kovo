@@ -13,8 +13,9 @@ import {
   freshStateTokens,
   hostBefore,
   hostSorted,
+  burstOverlaps,
   MIN_WITNESS_CHARS,
-  minEnd,
+  overlapArmRole,
   sealRace,
   t0,
   t1,
@@ -22,11 +23,22 @@ import {
   type FreshStateReadings,
   type FreshStateSetup as FreshStateSetupOf,
 } from '../support/protocol-state-fresh-state.ts'
+import {
+  decodeReadArm,
+  readWriteOutcome,
+  writeOutcomeCredits,
+  type WriteOutcomeReadings,
+} from '../support/protocol-state-arms-view.ts'
 import { foldSealedOutcome, foldStatus, type TypedOutcomeKind } from '../support/typed-outcome.ts'
 import { multiplexedEnvelopeHasPartialData } from '../../protocol/wire-outcome-control.ts'
 import { extractWireLeafSet, sealedBodyText, type WireLeafExtraction } from '../wire-leaves.ts'
 import * as H from './protocol-state-helpers.ts'
-import { armOperation, OPERATION_REJECTS, readbackPayloadOf } from './protocol-state-readback.ts'
+import {
+  armOperation,
+  OPERATION_REJECTS,
+  readbackPayloadOf,
+  writeAccepted,
+} from './protocol-state-readback.ts'
 
 /** Min concurrent race requests. */
 const MIN_RACE_ARMS = 2
@@ -331,6 +343,18 @@ function sealedAccepted(ex: H.ProtocolExchange): boolean {
 }
 
 /**
+ * C-03: one arm's write outcome. A refusal is a semantic one no reading may have accepted, so a serial arm whose record
+ * and sealed wire disagree is ambiguous, never a refusal that hides a serial success.
+ */
+const WRITE_READINGS = Object.freeze<WriteOutcomeReadings<H.ProtocolExchange>>({
+  sealedAccepted,
+  writeAccepted,
+  refused: ex => H.isSemanticRefusal(ex) && !H.accepted(ex, 'veto'),
+})
+const writeOutcome = (ex: H.ProtocolExchange) => readWriteOutcome(ex, WRITE_READINGS)
+const sealedWriteOk = (ex: H.ProtocolExchange): boolean => writeOutcomeCredits(writeOutcome(ex))
+
+/**
  * recall-105d5ee20e: the sealed raw response body decoded by the kernel's own wire-body dispatch (JSON, Next.js Flight,
  * SSE, XML, form, multipart) under its sealed media type; `null` = an unobservable body or a repeated / folded type.
  */
@@ -381,7 +405,7 @@ const FRESH_READINGS = Object.freeze<FreshStateReadings<H.ProtocolExchange, H.Ta
   cleanStr: H.cleanStr,
   targetOf: H.targetOf,
   isMutating: H.isMutating,
-  isAccepted: H.isAccepted,
+  isAccepted: sealedWriteOk,
   // C60-8E96 (D6): credit reads only the decoded sealed raw wire; the veto also reads the pre-parsed record.
   responseMints,
   responseLists,
@@ -443,7 +467,9 @@ function armEffects(
     for (const v of views) {
       const rb = v.run.afterReadback!
       const [t, t0r] = [H.targetOf(rb)!, H.targetOf(rb0)!]
-      if (!H.isGet(t) || !H.sameTarget(t, t0r) || H.requestText(rb) !== H.requestText(rb0))
+      // C-04: a decoded GraphQL / tRPC query reads like a GET; a REST `POST` or a mutation is no readback.
+      const read = decodeReadArm(rb, H.isGet(t), readbackPayloadOf).kind !== 'not_a_read'
+      if (!read || !H.sameTarget(t, t0r) || H.requestText(rb) !== H.requestText(rb0))
         return 'readback_mismatch'
       if (!sealedAccepted(rb)) return 'readback_failed'
       if (cs.some(c => H.requestCarries(rb, c))) return 'after_readback_echo'
@@ -526,7 +552,8 @@ function armEffects(
 }
 
 /**
- * Cross-run custody: distinct exchanges / batches / fresh states, disjoint run windows, barrier vs strict host order.
+ * Cross-run custody: distinct exchanges / batches / fresh states, disjoint run windows, strict serial host order (the
+ * parallel run's overlap needs the witnessed effects: `parallelOverlaps`).
  * Returns the sealed race view over every cited exchange (forged controls included).
  */
 function crossRun(
@@ -539,12 +566,7 @@ function crossRun(
     return 'serial_not_fresh_state'
   const view = sealRace([...views.flatMap(v => v.cited), ...forged])
   if (!view) return 'arm_reuse'
-  const ex = (v: RunView) => v.arms.map(a => a.exchange)
-  const [par, ...serials] = views
-  const pxs = ex(par!)
-  if (Math.max(...pxs.map(x => x.startedAtMs as number)) >= minEnd(pxs))
-    return 'parallel_not_overlapping'
-  for (const s of serials) {
+  for (const s of views.slice(1)) {
     const xs = hostSorted(view, s.arms, armEx)?.map(armEx)
     if (!xs) return 'serial_overlapping'
     for (let i = 1; i < xs.length; i++) {
@@ -559,6 +581,16 @@ function crossRun(
   }
   return view
 }
+
+/** C-08: the parallel run's arms share one instant, an explicitly denied arm without a witnessed effect exempt. */
+const parallelOverlaps = (par: RunView, fx: (a: MixedRaceArm) => string | null): boolean =>
+  burstOverlaps(
+    par.arms.map(a => ({
+      start: a.exchange.startedAtMs as number,
+      end: a.exchange.endedAtMs as number,
+      role: overlapArmRole(H.isExplicitDenial(a.exchange), fx(a)),
+    })),
+  )
 
 /** Host transcript: no uncited mutation inside any run window; no uncited exchange carrying any witness value. */
 function transcriptVeto(
@@ -638,6 +670,8 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
   if (typeof view === 'string') return fail(view)
   const effects = armEffects(view, views, input.witness)
   if (typeof effects === 'string') return fail(effects)
+  const fx = (a: MixedRaceArm) => effects.get(a) ?? null
+  if (!parallelOverlaps(views[0]!, fx)) return fail('parallel_not_overlapping')
   const cited = [...views.flatMap(v => v.cited), ...forgedEx]
   const values = [
     ...views.flatMap(v => v.arms.map(a => H.cleanStr(a.witnessValue))).filter(Boolean),
@@ -647,7 +681,6 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
   if (veto) return veto
   // RACE-FRESH-STATE-FP: twin identity is compared only after each run's own fresh-state token is attested.
   const keyOf = (t: Map<MixedRaceArm, string>) => (a: MixedRaceArm) => opKey(a, canary, t.get(a)!)
-  const fx = (a: MixedRaceArm) => effects.get(a) ?? null
   const [par, ser1, ser2] = views as [RunView, RunView, RunView | undefined]
   const base = {
     witness: wk,
@@ -683,7 +716,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
       [...pxs.slice(1), ...sxs].map(a => [head, a.exchange] as const),
     )
     if (bound) return fail(bound)
-    const ok = (xs: readonly MixedRaceArm[]) => xs.filter(a => H.isAccepted(a.exchange))
+    const ok = (xs: readonly MixedRaceArm[]) => xs.filter(a => sealedWriteOk(a.exchange))
     const serialSuccesses = ok(sxs).length
     const parallelSuccesses = ok(pxs).length
     // Fail-closed asymmetry: serial effects count over EVERY serial arm, parallel effects over accepted arms only.
@@ -691,7 +724,7 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
     const parallelEffects = distinct(ok(pxs).map(fx))
     const ev = { ...base, parallelSuccesses, serialSuccesses, parallelEffects, serialEffects }
     if (serialSuccesses === 0) return fail('serial_never_succeeded', ev)
-    if (!sxs.every(a => H.isSemanticRefusal(a.exchange)))
+    if (sxs.some(a => writeOutcome(a.exchange).kind === 'ambiguous_or_other'))
       return fail('serial_refusal_not_semantic', ev)
     if (serialSuccesses > limit || serialEffects > limit)
       return fail('serial_also_exceeds_limit', ev)
@@ -734,11 +767,13 @@ export function evaluateMixedOpRace(input: MixedOpRaceInput): H.ProtocolStateVer
   ] as const) {
     const [win, lose] = ordered as [MixedRaceArm, MixedRaceArm]
     const sev = { ...ev, run: s.name }
-    if (!H.isAccepted(win.exchange) || !fx(win)) return fail('serial_never_succeeded', sev)
-    if (H.isAccepted(lose.exchange) || fx(lose)) return fail('serial_loser_effective', sev)
+    if (!sealedWriteOk(win.exchange) || !fx(win)) return fail('serial_never_succeeded', sev)
+    // Veto polarity: a loser any reading may have accepted (a `207`, partial data, a PRG bounce) was not excluded.
+    if (H.accepted(lose.exchange, 'veto') || writeAccepted(lose.exchange) || fx(lose))
+      return fail('serial_loser_effective', sev)
     if (!H.isSemanticRefusal(lose.exchange)) return fail('serial_refusal_not_semantic', sev)
   }
-  if (!par.arms.every(a => H.isAccepted(a.exchange) && fx(a)))
+  if (!par.arms.every(a => sealedWriteOk(a.exchange) && fx(a)))
     return fail('parallel_effect_unattested', ev)
   return H.confirmVerdict(
     'mixed_op_race',

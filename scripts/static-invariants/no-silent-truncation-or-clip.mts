@@ -39,7 +39,6 @@ const WALK_DEBT: ReadonlySet<string> = new Set([
   'src/server/kernel/invariants/credential-provenance.ts#affirmativeLeafPaths',
   'src/server/kernel/oracles/effect-typing.ts#collectEcho',
   'src/server/kernel/oracles/field-scope-rls.ts#findObjectNodes/walk',
-  'src/server/kernel/oracles/protocol-state-helpers.ts#leafPathsEqual/walk',
   'src/server/kernel/receipts/proof-receipt-2.ts#extractNumericFields',
   'src/server/kernel/support/hydrate-2.ts#collectLeaves',
   'src/server/kernel/support/hydrate-4.ts#serverEchoedEntityId/walk',
