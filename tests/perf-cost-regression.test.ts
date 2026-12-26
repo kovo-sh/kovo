@@ -135,7 +135,7 @@ test('3 workers never alert; exactly twice the median with 10 does; a thin histo
 })
 
 test('self-check runs are read from tool results, with and without a cost line', () => {
-  // The producer still prints the two lines this parser reads (its real output: worker-self-check-budget.test.ts).
+  // The producer still prints the two lines this parser reads (its real output: worker-self-check-impact-tests.test.ts).
   const producer = readFileSync('scripts/worker-self-check.sh', 'utf8')
   assert.match(producer, /printf 'worker-self-check: %s in %ss\\n'/)
   assert.ok(

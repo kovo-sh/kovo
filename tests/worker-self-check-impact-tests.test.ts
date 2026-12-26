@@ -33,6 +33,7 @@ import {
   type StreamShard,
   streamToken,
 } from '../scripts/lib/pre-enqueue-shard-run.mts'
+import { selfCheckRuns } from '../scripts/lib/worker-cost.mts'
 import {
   forwardToRepo,
   SELF_CHECK_RUN,
@@ -123,6 +124,11 @@ test('real process: green impacted tests (todo failures included) pass with no F
   assert.match(r.stdout, /^running 2 impacted fast test file\(s\)$/m)
   assert.doesNotMatch(r.stdout, /FAILED/)
   assert.match(r.stdout, /worker-self-check: OK in \d+s\s*$/)
+  // The dispatcher's reader gets the cost of this run from the real output.
+  const [run, ...more] = selfCheckRuns(r.stdout)
+  assert.deepEqual(more, [])
+  assert.ok(run?.cost && run.cost.cpuSec > 0, r.stdout)
+  assert.deepEqual([run.cost.tests, run.cost.deferred], [2, 0])
 })
 
 const testFailure = (files: string[]): ShardFailure => ({

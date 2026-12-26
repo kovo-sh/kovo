@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { selfCheckRuns } from '../scripts/lib/worker-cost.mts'
 import { SELF_CHECK_SELECT, selfCheckCheckout } from './helpers/self-check-checkout.ts'
 
 const HUB = 'scripts/lib/hub.mts'
@@ -34,9 +33,6 @@ function cost(out: string) {
   const m = COST.exec(out)
   assert.ok(m, out)
   const [wall, cpu, run, deferred, chosen] = m.slice(1, 6).map(Number) as number[]
-  // The dispatcher's own reader sees the same run.
-  const read = { cpuSec: cpu!, tests: run!, deferred: deferred! }
-  assert.deepEqual(selfCheckRuns(out), [{ wallSec: wall!, cost: read }])
   return { chosen: chosen!, run: run!, deferred: deferred!, wall: wall!, cpu: cpu!, status: m[6] }
 }
 const deferredList = (out: string) =>
