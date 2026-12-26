@@ -1,0 +1,149 @@
+/**
+ * Run timeline, post-loop review, reading: one lead's whole review, a Tier 2 or a Tier 3 one. What the reviewer was
+ * shown, its turns, the verdicts it gave, and the second model's fact check. Pure over the stored records.
+ */
+import {
+  allOf,
+  cleanTexts,
+  lastOf,
+  leadRows,
+  readReviewBodies,
+  type Clean,
+  type LeadReviewRow,
+  type ReviewBody,
+} from './post-loop-review.ts'
+import type {
+  CitedLines,
+  FactCheck,
+  FactCheckAnswer,
+  FactCheckPrompt,
+  SentBackVerdict,
+  VerdictCard,
+} from './post-loop-verdict-records.ts'
+import {
+  NOT_RECORDED,
+  type NotRecorded,
+  type RunTimelineEvent,
+  type StepError,
+} from './step-record.ts'
+
+type BodyOf<K extends ReviewBody['kind']> = Extract<ReviewBody, { kind: K }>
+
+interface FactCheckExchange {
+  readonly kind: 'recorded'
+  readonly startedAt: number
+  /** Null: it did not finish. */
+  readonly durationMs: number | null
+  readonly citations: readonly CitedLines[]
+  /** Empty when no model was asked. */
+  readonly prompts: readonly FactCheckPrompt[]
+  readonly answers: readonly {
+    readonly startedAt: number
+    readonly durationMs: number
+    readonly answer: FactCheckAnswer
+  }[]
+  /** Only `consistent` keeps the verdict; a drop carries its exact reason. */
+  readonly outcome:
+    | FactCheck
+    | { readonly kind: 'failed'; readonly error: StepError }
+    | { readonly kind: 'did_not_finish' }
+}
+
+export interface PostLoopReviewPage {
+  readonly phase: 'post_loop_review'
+  readonly kind: 'lead_review'
+  readonly row: LeadReviewRow
+  /** The two messages the reviewer started from. */
+  readonly opening: { readonly system: string; readonly caseFile: string } | NotRecorded
+  readonly turns: readonly Pick<
+    BodyOf<'review_turn'>,
+    'startedAt' | 'durationMs' | 'transcript' | 'hostMessages' | 'outcome'
+  >[]
+  /** Verdicts Kovo sent back for correction, oldest first. */
+  readonly sentBack: readonly SentBackVerdict[] | NotRecorded
+  /** The verdict the review settled on. Null when it ended without one. */
+  readonly verdict: VerdictCard | NotRecorded | null
+  /** Null when no flaw reached the check. */
+  readonly factCheck: FactCheckExchange | NotRecorded | null
+}
+
+function factCheckOf(own: readonly ReviewBody[], row: LeadReviewRow) {
+  const opened = lastOf(own, 'fact_check_opened')
+  if (!opened) return row.factCheck === null ? null : NOT_RECORDED
+  const ended = lastOf(own, 'fact_check_ended')
+  const exchange: FactCheckExchange = {
+    kind: 'recorded',
+    startedAt: opened.startedAt,
+    durationMs: ended?.durationMs ?? null,
+    citations: opened.citations,
+    prompts: allOf(own, 'fact_check_asked').map(({ prompt }) => prompt),
+    answers: allOf(own, 'fact_check_answered').map(({ startedAt, durationMs, answer }) => ({
+      ...{ startedAt, durationMs, answer },
+    })),
+    outcome: ended?.outcome ?? { kind: 'did_not_finish' },
+  }
+  return exchange
+}
+
+/** Whether a review with this result rests on a verdict the reviewer gave. */
+function restsOnVerdict({ result }: LeadReviewRow): boolean {
+  switch (result.kind) {
+    case 'flaw_seen_live':
+    case 'flaw_source_only':
+    case 'no_violation':
+    case 'not_enough_evidence':
+    case 'verdict_dropped':
+      return true
+    case 'skipped':
+    case 'merged':
+    case 'not_reached':
+    case 'did_not_finish':
+    case 'interrupted':
+    case 'failed_unusable_reply':
+    case 'failed_budget':
+    case 'failed_model':
+    case 'failed_host':
+    case 'failed_timeout':
+      return false
+  }
+}
+
+/** The review `reviewId` names (`LeadReviewRow.reviewId`), or null when no close recorded it. */
+export function buildReviewPage(
+  events: readonly RunTimelineEvent[],
+  reviewId: string,
+  clean: Clean,
+): PostLoopReviewPage | null {
+  for (const [attemptId, bodies] of readReviewBodies(events).attempts) {
+    const row = leadRows(attemptId, bodies).find(lead => lead.reviewId === reviewId)
+    if (!row) continue
+    const own = bodies.filter(
+      body => 'packetSha256' in body && body.packetSha256 === row.packetSha256,
+    )
+    const files = lastOf(bodies, 'case_files_written')
+    const file = files?.cases.find(({ packetSha256 }) => packetSha256 === row.packetSha256)
+    const system = file && files?.systems[file.system]
+    const sentBack = allOf(own, 'verdict_sent_back').map(({ at, transcript, callId, reason }) => ({
+      ...{ at, transcript, callId, reason },
+    }))
+    // Every close that records verdicts records where its leads came from, before the first one.
+    const recordsVerdicts = lastOf(bodies, 'lead_origins') !== undefined
+    const page: PostLoopReviewPage = {
+      ...{ phase: 'post_loop_review', kind: 'lead_review', row },
+      opening:
+        file === undefined || system === undefined
+          ? NOT_RECORDED
+          : { system, caseFile: file.caseFile },
+      turns: allOf(own, 'review_turn').map(
+        ({ startedAt, durationMs, transcript, hostMessages, outcome }) => ({
+          ...{ startedAt, durationMs, transcript, hostMessages, outcome },
+        }),
+      ),
+      sentBack: recordsVerdicts || sentBack.length > 0 ? sentBack : NOT_RECORDED,
+      verdict: lastOf(own, 'verdict_given')?.verdict ?? (restsOnVerdict(row) ? NOT_RECORDED : null),
+      factCheck: factCheckOf(own, row),
+    }
+    return cleanTexts(page, clean)
+  }
+  return null
+}

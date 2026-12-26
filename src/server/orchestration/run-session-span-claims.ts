@@ -10,6 +10,7 @@
  * A claim is held only while its call is live: an identical overlapping claim is refused `unverifiable`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
+import type { FactCheckWatch } from '../observability/post-loop-verdict-records.ts'
 import type { SwarmLlmPort, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
   decodeSpanClaimReport,
@@ -53,32 +54,43 @@ export function liveSpanClaimCheckOf<Input>(
   llmOf: (tool: SpanClaimPiTool, signal: AbortSignal) => SwarmLlmPort,
   messagesOf: (input: Input) => SpanClaimMessages,
 ): {
-  readonly verify: (input: Input, signal: AbortSignal) => Promise<SpanClaimFinding>
+  readonly verify: (
+    input: Input,
+    signal: AbortSignal,
+    watch: FactCheckWatch,
+  ) => Promise<SpanClaimFinding>
 } {
   const live = new Set<string>()
-  const ask = async ({ system, user }: SpanClaimMessages, signal: AbortSignal) => {
-    const res = await llmOf(SPAN_CLAIM_TOOL, signal).complete({
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-      tools: [SPAN_CLAIM_TOOL_DEF],
-      toolChoice: 'required',
-      signal,
-    })
+  const ask = async (
+    { system, user }: SpanClaimMessages,
+    signal: AbortSignal,
+    watch: FactCheckWatch,
+  ) => {
+    const res = await watch({ system, user }, () =>
+      llmOf(SPAN_CLAIM_TOOL, signal).complete({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        tools: [SPAN_CLAIM_TOOL_DEF],
+        toolChoice: 'required',
+        signal,
+      }),
+    )
     const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
     return { reports, finishReason: res.finishReason }
   }
   return {
-    verify: async (input, signal) => {
+    verify: async (input, signal, watch) => {
       const messages = messagesOf(input)
       const claim = JSON.stringify([messages.system, messages.user])
       if (live.has(claim))
         return { kind: 'unverifiable', detail: 'an identical span claim is already being checked' }
       live.add(claim)
       try {
-        let reply = await ask(messages, signal)
-        if (reply.reports.length === 0 && !signal.aborted) reply = await ask(messages, signal)
+        let reply = await ask(messages, signal, watch)
+        if (reply.reports.length === 0 && !signal.aborted)
+          reply = await ask(messages, signal, watch)
         const [report] = reply.reports
         if (report === undefined || reply.reports.length !== 1)
           return {

@@ -26,6 +26,7 @@ import type { Option7TurnRequest } from '../src/server/engine/engine-contracts.t
 import type { V9LiveMetrics } from '../src/server/engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../src/server/engine/live-egress.ts'
 import { createV9TurnDriver } from '../src/server/engine/live-turn-driver.ts'
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import { liveSpanClaimCheckOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
@@ -227,7 +228,8 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
       () => llm,
       (user: string) => ({ system: 's', user }),
     )
-    return { verify: check.verify, calls: () => calls }
+    const verify = (claim: string, on: AbortSignal) => check.verify(claim, on, UNWATCHED_FACT_CHECK)
+    return { verify, calls: () => calls }
   }
   const signal = new AbortController().signal
 

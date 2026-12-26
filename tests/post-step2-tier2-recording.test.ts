@@ -5,45 +5,25 @@
  * `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
-import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
-import { runTimelineResponse, type RunTimeline } from '../src/server/api/routes/run-timeline.ts'
 import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { parseSessionId } from '../src/server/core/ids/custody-ids.ts'
 import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
-import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
-import {
-  POST_LOOP_EVENT_KINDS,
-  PostLoopStepAttempt,
-} from '../src/server/observability/post-loop-timeline.ts'
-import {
-  bindPinnedRepoReviewer,
-  openReviewWall,
-} from '../src/server/orchestration/pinned-repo-reviewer.ts'
+import { PostLoopStepAttempt } from '../src/server/observability/post-loop-timeline.ts'
+import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import { reviewFailureOf, withRefusalCause } from '../src/server/orchestration/review-failure.ts'
 import { reviewTranscriptDir } from '../src/server/orchestration/reviewer-conversation.ts'
-import {
-  closeRunSession,
-  startPostLoopReview,
-} from '../src/server/orchestration/run-session-close.ts'
-import {
-  bindLiveAttorney,
-  startTier2JudgedPass,
-  type Tier2AttorneyBinder,
-} from '../src/server/orchestration/run-session-judged.ts'
+import type { Tier2AttorneyBinder } from '../src/server/orchestration/run-session-judged.ts'
 import { redact } from '../src/server/redact.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider.ts'
 import { createSessionQuery } from '../src/server/session-query/index.ts'
 import {
   runTier2JudgedPass,
-  type AttorneyInvocation,
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
@@ -56,98 +36,24 @@ import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { ACQUITS, closeScan, REVOKE, stripped, type Argue } from './helpers/close-scan.ts'
 import { evidenceOf } from './helpers/lead-witness.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
-import { synthProfile } from './helpers/synth-turn-driver.ts'
-import { withEnv } from './helpers/with-env.ts'
-import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
+import {
+  backendOf,
+  board,
+  close,
+  CONVICTS,
+  liveBinder,
+  modelServer,
+  scripted,
+  served,
+  SHELL,
+  verdict,
+  type Scan,
+  type Session,
+} from './helpers/post-loop-close.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
-type Scan = Awaited<ReturnType<typeof closeScan>>
-type Session = ReturnType<Scan['open']>
-
-const verdict = (patch: Record<string, unknown>): AttorneyInvocation => {
-  assert.ok(ACQUITS.kind === 'submitted')
-  return { kind: 'submitted', args: { ...(ACQUITS.args as object), ...patch } }
-}
-const cite = (line: number, role: string) => ({
-  ...{ path: 'src/keys.js', startLine: line, endLine: line, role },
-})
-const CONVICTS = verdict({
-  executedBranchPolicy: 'restricted_or_bypassed',
-  restrictionBasis: 'same_entity_read_restricted',
-  requirementBasis: 'executable_production_code',
-  label: 'EXPLICIT_RESTRICTION_VIOLATED',
-  citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
-})
-
-const scripted =
-  (argue: Argue, spanClaims: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS) =>
-  (): ReturnType<Tier2AttorneyBinder> => ({
-    ...{ kind: 'bound', model: 'scripted', port: { argue, spanClaims } },
-    ...{ close: async () => undefined, spendUsd: () => 0 },
-  })
-
-/** Closes the run for real with `binder` behind its review. `wallMs` replaces the pass's registered wall. */
-const close = (
-  s: Scan,
-  binder: Tier2AttorneyBinder,
-  {
-    session = s.open(),
-    disposeClones = () => undefined,
-    wallMs,
-  }: { session?: Session; disposeClones?: () => void; wallMs?: number } = {},
-) =>
-  closeRunSession(
-    session,
-    {
-      ...{ workerStatus: 'complete', workerOutcome: 'done', turnsUsed: 1 },
-      ...{ partialReport: true, runStatus: 'complete', threatModel: null, sweep: null },
-    },
-    disposeClones,
-    null,
-    (own, reviewed, parent) =>
-      startPostLoopReview(
-        own,
-        reviewed,
-        (rs, plan, intake, wall) =>
-          startTier2JudgedPass(
-            rs,
-            plan,
-            intake,
-            wallMs === undefined
-              ? wall
-              : openReviewWall({ signal: parent, runtime: liveHostRuntime }, wallMs),
-            binder,
-          ),
-        parent,
-      ),
-  )
-
-/** Every pass, through the API, and the raw records behind them. */
-async function served(s: Scan) {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
-  const response = runTimelineResponse(() => s.storage, { kind: 'timeline', runId: s.runId })
-  assert.equal(response.status, 200)
-  const timeline = (await response.json()) as RunTimeline
-  const phase = timeline.phases.find(row => row.kind === 'post_loop')
-  assert.ok(phase?.kind === 'post_loop')
-  assert.equal(timeline.unreadableRecords, 0)
-  const events = s.storage.eventsOfKinds(s.runId, POST_LOOP_EVENT_KINDS)
-  return { timeline, events, passes: phase.passes, last: phase.passes.at(-1)! }
-}
-
 const states = (steps: readonly { readonly state: { readonly kind: string } }[]) =>
   steps.map(({ state }) => state.kind)
-
-const board = (s: Scan, seq: number, route: string | null, text: string): void =>
-  bindSwarmLeadPersistence(
-    s.storage,
-    s.storage.run(s.runId),
-    [],
-  )({
-    ...{ source: 'board_lead', workerId: 'w1', mode: 'root', area: 'src/keys', targetArea: null },
-    ...{ boardSeq: seq, attachedFrom: null, oracle: 'intra_tenant_rbac', text },
-    ...{ route: route === null ? null : `POST ${route}`, origin: null, routePath: route },
-  })
 
 test('a failed closing step is recorded with its error while the rest go on', async t => {
   const s = await closeScan(t)
@@ -214,6 +120,7 @@ test('each settled review keeps its own result, its time and what was prepared f
     return CONVICTS
   })
   assert.deepEqual(live.row.result, { kind: 'flaw_seen_live' })
+  assert.equal(live.row.advisoryFlaw, 'source_and_live_traffic')
   assert.deepEqual(live.row.factCheck, { kind: 'consistent' })
   assert.ok(live.row.startedAt! > 0 && live.row.durationMs! >= 0)
   assert.deepEqual(live.last.review, { kind: 'succeeded' })
@@ -367,80 +274,6 @@ test('a lost trace write is counted and changes nothing about the review', async
 
 // --- The real reviewer --------------------------------------------------------------------------------------------
 
-interface Reply {
-  readonly text: string
-  readonly calls: readonly { readonly name: string; readonly arguments: Record<string, unknown> }[]
-}
-
-/** A loopback model that answers its n-th request with `replies[n]`; `bodies` are the requests as sent. */
-async function modelServer(t: TestContext, replies: readonly Reply[]) {
-  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1' })
-  const bodies: string[] = []
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = []
-    req.on('data', (chunk: Buffer) => chunks.push(chunk))
-    req.on('end', () => {
-      const seq = bodies.push(Buffer.concat(chunks).toString('utf8')) - 1
-      const { text, calls } = replies[seq % replies.length]!
-      const wire = {
-        ...{ responseId: `resp_${seq}`, model: 'kovo-synth', text },
-        calls: prepareCalls([...calls], seq % replies.length),
-        usage: { input: 10, output: 5, cached: 0 },
-      }
-      void writeSseReply(serverResponseSink(res), wire, undefined, { sleep: async () => undefined })
-    })
-  })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => {
-    server.closeAllConnections()
-    server.close()
-    env[Symbol.dispose]()
-  })
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
-  return {
-    bodies,
-    profile: synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100),
-  }
-}
-
-const backendOf = (shell: () => string) =>
-  stubWorkerBackend({
-    openSession: async () =>
-      stubWorkerSession({
-        shellExec: async () => ({
-          exitCode: 0,
-          signal: null,
-          timedOut: false,
-          durationMs: 1,
-          totalBytes: 0,
-          truncated: false,
-          stdout: shell(),
-          stderr: '',
-        }),
-      }),
-  })
-
-/** The production binder on the loopback model. */
-const liveBinder =
-  (
-    profile: Awaited<ReturnType<typeof modelServer>>['profile'],
-    shell: () => string = () => '',
-  ): Tier2AttorneyBinder =>
-  input =>
-    bindLiveAttorney({
-      ...input,
-      config: { kind: 'run_pool' },
-      session: Object.create(input.session, {
-        graph: {
-          value: Object.create(input.session.graph, {
-            backend: { value: backendOf(shell) },
-            profiles: { value: [profile] },
-          }),
-        },
-      }),
-    })
-
-const SHELL = { name: 'bash', arguments: { command: 'cat /repos/src/keys.js' } }
 const acquittal = {
   name: 'submit_verdict',
   arguments: (ACQUITS as { readonly args: Record<string, unknown> }).args,

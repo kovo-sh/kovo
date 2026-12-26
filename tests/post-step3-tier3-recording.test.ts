@@ -1,0 +1,336 @@
+/**
+ * Run timeline, post-loop review: a source-only (Tier 3) review and the second model's fact check (<10s, no Docker, no
+ * real LLM). The real `closeRunSession` over the real `Store`, git intake and review pass; the reviewer and the fact
+ * checker are scripted, or the real live binder against a loopback model server.
+ */
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { runTimelineResponse } from '../src/server/api/routes/run-timeline.ts'
+import { SwarmTurnRefusedError } from '../src/server/core/budgets/turn-gate.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
+import type { PostLoopReviewPage } from '../src/server/observability/post-loop-review-page.ts'
+import { PostLoopStepAttempt } from '../src/server/observability/post-loop-timeline.ts'
+import { reviewFailureOf, withRefusalCause } from '../src/server/orchestration/review-failure.ts'
+import { bindLiveAttorney } from '../src/server/orchestration/run-session-judged.ts'
+import { redact } from '../src/server/redact.ts'
+import {
+  runTier2JudgedPass,
+  type AttorneyPort,
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import { pinRepoIntake } from '../src/server/verify/policy-corroboration/span-attestor.ts'
+import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { livePhase2Signal } from './helpers/branded-seams.ts'
+import { closeScan, REVOKE, stripped } from './helpers/close-scan.ts'
+import {
+  backendOf,
+  board,
+  close,
+  CONVICTS,
+  liveBinder,
+  modelServer,
+  scripted,
+  served,
+  type Scan,
+} from './helpers/post-loop-close.ts'
+import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
+import { withEnv } from './helpers/with-env.ts'
+
+const SECRET = 'plantedcookievalue51c2d8e0'
+const NOT_RECORDED = { kind: 'not_recorded', label: 'not recorded for this run' }
+const NEW_KINDS = `json_extract(detail, '$.body.kind') IN ('lead_origins', 'verdict_given', 'verdict_sent_back',
+  'fact_check_opened', 'fact_check_asked', 'fact_check_answered', 'fact_check_ended')`
+
+assert.ok(CONVICTS.kind === 'submitted')
+const CONVICTING = CONVICTS.args as Record<string, unknown>
+const submits = (args: Record<string, unknown>, text = '') => ({
+  ...{ text, calls: [{ name: 'submit_verdict', arguments: args }] },
+})
+const reports = (contradictions: readonly object[] = [], text = '') => ({
+  text,
+  calls: [
+    {
+      name: 'report_span_check',
+      arguments: {
+        contradictions,
+        verdict: contradictions.length === 0 ? 'consistent' : 'contradicted',
+      },
+    },
+  ],
+})
+
+/** The review page behind the first lead of the last close, through the API. */
+async function reviewed(s: Scan) {
+  const { last, events, timeline } = await served(s)
+  const [row] = last.leads
+  assert.ok(row?.reviewId)
+  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
+  const query = { kind: 'step', runId: s.runId, stepId: row.reviewId } as const
+  const response = runTimelineResponse(() => s.storage, query)
+  assert.equal(response.status, 200)
+  const page = (await response.json()) as PostLoopReviewPage
+  assert.deepEqual(page.row, row)
+  return { row, page, last, events, timeline }
+}
+
+const recordedFactCheck = ({ factCheck }: PostLoopReviewPage) => {
+  assert.ok(factCheck?.kind === 'recorded')
+  return factCheck
+}
+
+test('a source-only flaw keeps its corrected verdict, its fact check and its origin', async t => {
+  const model = await modelServer(t, [
+    submits({}),
+    submits(CONVICTING, 'The handler never checks a role.'),
+    { text: 'I forgot the report.', calls: [] },
+    reports(),
+  ])
+  const s = await closeScan(t)
+  board(s, 1, REVOKE, 'No role check.')
+  await close(s, liveBinder(model.profile))
+  const { row, page, last } = await reviewed(s)
+  assert.deepEqual(row.result, { kind: 'flaw_source_only' }, JSON.stringify(page))
+  assert.equal(row.advisoryFlaw, 'source_only')
+  assert.equal(s.storage.listSourceEvidencedFindingsForRun(s.runId).length, 1)
+  assert.deepEqual(last.review, { kind: 'succeeded' })
+  assert.ok(row.startedAt! > 0 && row.durationMs! >= 0)
+
+  assert.ok('caseFile' in page.opening && page.opening.caseFile.includes(REVOKE))
+  assert.equal(page.turns.length, 2)
+  assert.ok(Array.isArray(page.sentBack))
+  const [back, ...more] = page.sentBack
+  assert.equal(more.length, 0)
+  assert.deepEqual(back.transcript, row.turns[0], 'it names the turn that submitted it')
+  assert.ok(back.callId.length > 0)
+  const answered = model.bodies[1]!
+  assert.ok(answered.includes(JSON.stringify(back.reason).slice(1, -1)), 'the text the model got')
+  assert.ok(page.verdict && 'label' in page.verdict)
+  assert.equal(page.verdict.label, 'EXPLICIT_RESTRICTION_VIOLATED')
+  assert.equal(page.verdict.violationCase, CONVICTING['violationCase'])
+  assert.deepEqual(
+    page.verdict.citations.map(({ startLine, role, check }) => [startLine, role, check]),
+    [
+      [1, 'unguarded_path', { kind: 'verified' }],
+      [2, 'restriction', { kind: 'verified' }],
+    ],
+  )
+
+  const check = recordedFactCheck(page)
+  assert.deepEqual(check.outcome, { kind: 'consistent' })
+  assert.ok(check.startedAt > 0 && check.durationMs! >= 0)
+  assert.equal(check.citations.length, 2)
+  assert.equal(model.bodies.length, 4)
+  assert.equal(check.prompts.length, 1, 'the claims were asked again unchanged')
+  const [prompt] = check.prompts
+  for (const text of [prompt!.system, prompt!.user])
+    assert.ok(model.bodies[2]!.includes(JSON.stringify(text).slice(1, -1)))
+  assert.deepEqual(
+    check.answers.map(({ answer }) =>
+      answer.kind === 'served' ? [answer.text, answer.toolCalls.map(call => call.name)] : answer,
+    ),
+    [
+      ['I forgot the report.', []],
+      ['', ['report_span_check']],
+    ],
+  )
+
+  assert.deepEqual(row.teamOnly.origin, { agent: 'w1 (root)', from: { kind: 'board_post' } })
+  for (const body of model.bodies) assert.equal(body.includes('w1 (root)'), false)
+})
+
+test('a rejected attempt is named for the team, and no model message carries it', async t => {
+  const model = await modelServer(t, [submits(CONVICTING), reports()])
+  const s = await closeScan(t)
+  const [probe] = s.record([
+    { who: 'member_a', status: 200, method: 'POST', path: '/api/seen', response: '{}' },
+  ])
+  s.storage.client
+    .prepare('UPDATE broker_exchanges SET worker_id = ? WHERE id = ?')
+    .run('worker-seven', probe!)
+  const sealed = stripped()
+  const attempt = s.seal({
+    ...sealed,
+    facts: sealed.facts.map(fact =>
+      fact.exchangeId === sealed.claims.probe ? { ...fact, exchangeId: probe! } : fact,
+    ),
+    claims: { ...sealed.claims, probe: probe! },
+  })
+  await close(s, liveBinder(model.profile))
+  const { row, page } = await reviewed(s)
+  assert.deepEqual(row.result, { kind: 'flaw_source_only' })
+  assert.deepEqual(row.teamOnly.origin, {
+    agent: 'worker-seven',
+    from: { kind: 'rejected_attempts', kisSnapshotIds: [attempt] },
+  })
+  assert.deepEqual(recordedFactCheck(page).outcome, { kind: 'consistent' })
+  assert.equal(model.bodies.length, 2)
+  for (const body of model.bodies)
+    for (const secret of ['worker-seven', attempt]) assert.equal(body.includes(secret), false)
+})
+
+test('a verdict the fact check drops keeps the exact reason, without a planted credential', async t => {
+  const model = await modelServer(t, [
+    submits({ ...CONVICTING, violationCase: `No check. Seen with ${SECRET}.` }),
+    reports([{ claim: 'no guard', evidence: `line 2 guards it for ${SECRET}` }], `See ${SECRET}`),
+  ])
+  const s = await closeScan(t, {
+    personas: [{ handle: 'member_a', roleLabel: 'Member', authKind: 'cookie', secret: SECRET }],
+  })
+  board(s, 1, REVOKE, 'No role check.')
+  await close(s, liveBinder(model.profile))
+  const { row, page, events, timeline } = await reviewed(s)
+  assert.ok(row.result.kind === 'verdict_dropped', JSON.stringify(row.result))
+  assert.equal(row.result.reason, 'span_claim_mismatch')
+  assert.equal(row.advisoryFlaw, null)
+  const { outcome } = recordedFactCheck(page)
+  assert.ok(outcome.kind === 'contradicted')
+  assert.match(outcome.detail, /^no guard -> line 2 guards it for /)
+  assert.equal(outcome.detail, row.result.detail)
+  assert.ok(page.verdict && 'violationCase' in page.verdict)
+  assert.match(page.verdict.violationCase, /^No check\. Seen with /)
+
+  assert.match(recordedFactCheck(page).prompts[0]!.user, /No check\. Seen with /)
+  assert.equal(JSON.stringify([events, timeline, page]).includes(SECRET), false)
+  const dir = join(s.storage.directory, 'agent-sessions')
+  for (const name of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
+    const path = join(dir, name)
+    if (statSync(path).isFile()) assert.equal(readFileSync(path).includes(SECRET), false, path)
+  }
+})
+
+test('a fact check cut off by the budget or the time limit says so', async t => {
+  const prompt = { system: 'Check the claims.', user: 'CLAIMS' }
+  const cutOff = async (run: () => Promise<never>, wallMs?: number) => {
+    const s = await closeScan(t)
+    board(s, 1, REVOKE, 'No role check.')
+    const spanClaims: AttorneyPort['spanClaims'] = {
+      verify: (_input, _signal, watch) => watch(prompt, run),
+    }
+    const limits = wallMs === undefined ? {} : { wallMs }
+    await close(
+      s,
+      scripted(async () => CONVICTS, spanClaims),
+      limits,
+    )
+    assert.equal(s.storage.listSourceEvidencedFindingsForRun(s.runId).length, 0)
+    const { row, page, last } = await reviewed(s)
+    assert.equal(last.review.kind, 'failed')
+    assert.ok(page.verdict && 'label' in page.verdict, 'the verdict it was checking')
+    return { row, check: recordedFactCheck(page) }
+  }
+  const refused = new SwarmTurnRefusedError('the run refused another LLM turn')
+  const spent = await cutOff(async () => {
+    throw withRefusalCause(refused, 'budget_exhausted')
+  })
+  assert.equal(spent.row.result.kind, 'failed_budget')
+  assert.ok(spent.check.outcome.kind === 'failed')
+  assert.equal(spent.check.outcome.error.message, refused.message)
+  assert.deepEqual(
+    spent.check.answers.map(({ answer }) => answer.kind),
+    ['failed'],
+  )
+
+  const late = await cutOff(() => new Promise<never>(() => {}), 100)
+  assert.deepEqual(late.row.result, { kind: 'failed_timeout' })
+  assert.deepEqual(late.check.outcome, { kind: 'did_not_finish' })
+  assert.deepEqual([late.check.prompts, late.check.answers], [[prompt], []])
+})
+
+const consistent: AttorneyPort['spanClaims'] = { verify: async () => ({ kind: 'consistent' }) }
+
+test('a run without these records reads as not recorded', async t => {
+  const s = await closeScan(t)
+  board(s, 1, REVOKE, 'No role check.')
+  await close(
+    s,
+    scripted(async () => CONVICTS, consistent),
+  )
+  s.storage.client.exec(`DELETE FROM events WHERE ${NEW_KINDS}`)
+  const { row, page } = await reviewed(s)
+  assert.deepEqual(row.result, { kind: 'flaw_source_only' })
+  assert.deepEqual(row.factCheck, { kind: 'consistent' }, 'an older run kept the finding alone')
+  assert.deepEqual(row.teamOnly.origin, NOT_RECORDED)
+  assert.deepEqual(
+    [page.sentBack, page.verdict, page.factCheck],
+    [NOT_RECORDED, NOT_RECORDED, NOT_RECORDED],
+  )
+})
+
+test('lost trace writes are counted and change nothing about the review', async t => {
+  const s = await closeScan(t)
+  board(s, 1, REVOKE, 'No role check.')
+  s.storage.client.exec(
+    `CREATE TRIGGER refuse BEFORE INSERT ON events WHEN ${NEW_KINDS.replace('(detail', '(NEW.detail')}
+     BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+  )
+  await close(
+    s,
+    scripted(async () => CONVICTS, consistent),
+  )
+  const { timeline, row } = await reviewed(s)
+  assert.equal(
+    timeline.lostWrites,
+    4,
+    'the origins, the verdict, and the start and end of its check',
+  )
+  assert.deepEqual(row.result, { kind: 'flaw_source_only' })
+  assert.equal(s.storage.listSourceEvidencedFindingsForRun(s.runId).length, 1)
+  assert.equal(s.storage.run(s.runId).status, 'complete')
+})
+
+test('every message to a reviewer and the fact checker is byte-identical with recording on and off', async t => {
+  const model = await modelServer(t, [
+    submits({}),
+    submits(CONVICTING),
+    { text: '', calls: [] },
+    reports(),
+  ])
+  const s = await closeScan(t)
+  board(s, 1, REVOKE, 'No role check.')
+  const session = s.open()
+  const pin = await pinRepoIntake(
+    session.repoDir!,
+    session.intakeSnapshotParent,
+    livePhase2Signal(),
+  )
+  assert.ok(pin.kind === 'pinned')
+  const { repo } = pin
+  const passWith = async (timeline: typeof UNRECORDED_REVIEW) => {
+    const from = model.bodies.length
+    const signal = livePhase2Signal()
+    const binding = bindLiveAttorney({
+      session: Object.create(session, {
+        graph: {
+          value: Object.create(session.graph, {
+            backend: { value: backendOf(() => '') },
+            profiles: { value: [model.profile] },
+          }),
+        },
+      }),
+      ...{ config: { kind: 'run_pool' }, repo, leadCount: 1, signal, timeline },
+      ...{ deadlineMs: Date.now() + 600_000, maxWallMs: 600_000 },
+    })
+    assert.ok(binding.kind === 'bound')
+    const summary = await runTier2JudgedPass({
+      ...{ timeline, repo, leads: [], effects: WIRE_ONLY, attorney: binding.port },
+      source: {
+        ...NO_SOURCE_FACTS,
+        boardLeads: s.storage.listBoardLeads(s.runId),
+        approvedOrigins: session.approvedCandidateOrigins,
+      },
+      ...{ snapshotOf: () => null, authority: NO_RUN_AUTHORITY, observedDenialsOf: () => [] },
+      ...{ record: () => undefined, onAbstain: () => undefined, secrets: [], lanes: 1 },
+      ...{ liveness: LEXICAL_SPAN_LIVENESS, random: { kind: 'seeded', seed: 7 }, signal },
+    })
+    await binding.close()
+    assert.equal(summary.sourceEvidenced, 1)
+    return { bodies: model.bodies.slice(from), summary }
+  }
+  const off = await passWith(UNRECORDED_REVIEW)
+  assert.equal(off.bodies.length, 4)
+  const attempt = new PostLoopStepAttempt(s.storage, s.runId, liveHostRuntime, text => redact(text))
+  assert.deepEqual(await passWith(attempt.review(reviewFailureOf)), off)
+})

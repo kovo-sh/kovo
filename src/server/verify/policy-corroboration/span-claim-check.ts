@@ -18,6 +18,7 @@
  * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). Both mints require the finding.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { FactCheckWatch } from '../../observability/post-loop-verdict-records.ts'
 import type { CaseBody, CaseSlot } from './blindness.ts'
 import {
   UNTRUSTED_DATA_RULE,
@@ -112,9 +113,13 @@ export type SpanClaimFinding =
 /** How one check ended: the model's settled report, or the host error that kept it from reporting. */
 export type SpanClaimOutcome = SpanClaimFinding | HostReviewFault
 
-/** The injected check every would-be conviction passes. */
+/** The injected check every would-be conviction passes. Each model call it makes runs through `watch`, which only observes. */
 export interface SpanClaimCheck {
-  readonly verify: (input: SpanClaimCheckInput, signal: AbortSignal) => Promise<SpanClaimFinding>
+  readonly verify: (
+    input: SpanClaimCheckInput,
+    signal: AbortSignal,
+    watch: FactCheckWatch,
+  ) => Promise<SpanClaimFinding>
 }
 
 /**

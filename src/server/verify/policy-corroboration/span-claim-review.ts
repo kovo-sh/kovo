@@ -1,0 +1,89 @@
+/** How the review pass asks the span-claim check about one would-be conviction, and what the run timeline keeps of it. */
+import type { ReviewPacket, ReviewTimeline } from '../../observability/post-loop-review.ts'
+import type { VerdictCard } from '../../observability/post-loop-verdict-records.ts'
+import { hostReviewFaultOf } from './host-review-fault.ts'
+import type { DefenseAttorneyReply } from './reviewer-reply.ts'
+import {
+  maskedSpanText,
+  type CitedSpan,
+  type PinnedRepo,
+  type SourceLiveness,
+  type SpanVerification,
+} from './span-attestor.ts'
+import type { SpanClaimCheck, SpanClaimOutcome, SpanClaimReview } from './span-claim-check.ts'
+import { SOURCE_FACT_KEYS, type FactScope } from './verdict-facts-shared.ts'
+
+/** A decoded verdict with the check of each cited span (`checks`: one per citation, in order). */
+export const verdictCardOf = (
+  reply: DefenseAttorneyReply,
+  checks: readonly SpanVerification[],
+): VerdictCard => ({
+  label: reply.label,
+  violationCase: reply.violationCase,
+  steelmanDefense: reply.steelmanDefense,
+  facts: Object.fromEntries(SOURCE_FACT_KEYS.map(key => [key, reply[key]])),
+  citations: reply.citations.map(({ path, startLine, endLine, role }, i) => {
+    const check = checks[i]
+    return {
+      ...{ path, startLine, endLine, role },
+      check:
+        check === undefined
+          ? null
+          : check.kind === 'verified'
+            ? { kind: 'verified' }
+            : { kind: 'rejected', reason: check.reason },
+    }
+  }),
+})
+
+/** The fresh-context check of one would-be conviction's claims against its verified spans. */
+export async function checkSpanClaims(
+  pass: {
+    readonly repo: PinnedRepo
+    readonly liveness: SourceLiveness
+    readonly timeline: ReviewTimeline
+    readonly attorney: { readonly spanClaims: SpanClaimCheck }
+    readonly signal: AbortSignal
+  },
+  claim: {
+    readonly packet: ReviewPacket
+    readonly review: SpanClaimReview
+    readonly scope: FactScope
+    readonly reply: DefenseAttorneyReply
+    /** Index-aligned: every citation of the reply verified, in order. */
+    readonly verified: readonly CitedSpan[]
+  },
+): Promise<SpanClaimOutcome> {
+  const { packet, review, scope, reply, verified } = claim
+  const cited = verified.map(({ path, startLine, endLine }, i) => ({
+    ...{ path, startLine, endLine, role: reply.citations[i]!.role },
+  }))
+  const checking = pass.timeline.factChecking(packet, cited)
+  try {
+    const finding = await pass.attorney.spanClaims.verify(
+      {
+        review,
+        scope,
+        violationCase: reply.violationCase,
+        steelmanDefense: reply.steelmanDefense,
+        platformGlobalAuthority: reply.platformGlobalAuthority,
+        executedBranchData: reply.executedBranchData,
+        executedBranchPolicy: reply.executedBranchPolicy,
+        restrictionBasis: reply.restrictionBasis,
+        requirementBasis: reply.requirementBasis,
+        citedSpans: verified.map((span, i) => ({
+          ...cited[i]!,
+          text: maskedSpanText(pass.liveness, pass.repo, span),
+        })),
+      },
+      pass.signal,
+      checking.watch,
+    )
+    checking.ended(finding)
+    return finding
+  } catch (err) {
+    checking.failed(err)
+    pass.timeline.threw(packet, err)
+    return hostReviewFaultOf('span_claim', err)
+  }
+}
