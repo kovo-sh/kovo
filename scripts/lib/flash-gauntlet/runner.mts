@@ -451,7 +451,7 @@ function cleanIncompleteStop(s: Readonly<Record<string, unknown>>): 'budget' | '
 /**
  * The scan's `summary.json` as a score, `null` when the exit named no verdict. Exit 0 (nothing >= `--fail-on low`) and
  * 2 (findings) are scores; every incomplete run exits 1, which is one only after a clean stop (`cleanIncompleteStop`).
- * A silent deadline stop is still no hold: the gate reads its `stopReason` (`gate.mts`).
+ * A silent deadline stop is a hold only when the scan spent and its agents probed: the gate decides (`gate.mts`).
  */
 export function readLiveSummary(summaryPath: string, code: number): LiveSummary | null {
   if ((code !== 0 && code !== 1 && code !== 2) || !existsSync(summaryPath)) return null
@@ -469,6 +469,7 @@ export function readLiveSummary(summaryPath: string, code: number): LiveSummary 
       tierCounts: parseTierCounts(s.tierCounts),
       stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
       spentUsd: spent,
+      agentWireExchanges: typeof s.agentWireExchanges === 'number' ? s.agentWireExchanges : null,
       probe: null,
       decoyLeak: null,
     },
@@ -569,7 +570,7 @@ async function runLiveCell(
     const repo = statsOf(served)
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
     const { score, sarifPath, budgetPaused } = summary.value
-    // Like a deadline stop, only silence is unproven: a finding made before the budget ran out still counts.
+    // Only silence is unproven: a finding made before the budget ran out still counts.
     if (budgetPaused && score.reportable === 0) {
       const detail = `${label}: spent its --budget-usd ${opts.budgetUsd} before it concluded (0 findings)`
       return {

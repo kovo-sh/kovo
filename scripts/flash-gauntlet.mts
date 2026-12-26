@@ -31,7 +31,8 @@
  *   inconclusive cells.
  *
  * Gate (fail closed, `scripts/lib/flash-gauntlet/gate.mts`): exit 1 on ANY clean-twin finding (`twin_fp`), any
- * inconclusive, budget-stopped or deadline-stopped silent clean twin (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
+ * inconclusive or budget-stopped silent clean twin, or one stopped at the deadline without spend or agent exchanges
+ * (`twin_inconclusive`), a smoke hold on a status the case did not pin in `expectHeld`
  * (`twin_held_unpinned`), a leaking decoy (`decoy_leak`), zero discovered cases (`no_cases`), a smoke contrast that did not show
  * (`fixture_contrast_missing`) or 0 live recall (`recall_zero`). Exit 2 = usage. Reports are stamped
  * `scoredBenchmarkEligible: false`: a gauntlet replay is never an unassisted benchmark score.
