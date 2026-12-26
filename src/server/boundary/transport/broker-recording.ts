@@ -311,7 +311,7 @@ export abstract class BrokerRecordingBase {
   /**
    * Detect two personas riding one server-side session: a second persona presenting the same value of
    * a behaviorally classified identity carrier (`IdentityCarrierSet`, never cookie names) on the same
-   * origin. At most one of them is served its declared scope. Returns true on a disagreement.
+   * origin. At most one of them is served its declared scope: only a `distinct` verdict may send.
    */
   protected notePersonaSessionSharing(input: {
     origin: CanonicalOrigin
@@ -319,12 +319,12 @@ export abstract class BrokerRecordingBase {
     cookies: ReadonlyMap<string, string>
     runId?: string | undefined
     storage?: SecondOrderStore | undefined
-  }): boolean {
+  }): ReturnType<typeof notePersonaCookieJar> {
     const runKey = normalizeRunKey(input.runId)
     let ledger = this.personaSessionOwnersByRun.get(runKey)
     if (!ledger) this.personaSessionOwnersByRun.set(runKey, (ledger = new Map()))
-    const shares = notePersonaCookieJar(ledger, input)
-    for (const share of shares) {
+    const verdict = notePersonaCookieJar(ledger, input)
+    for (const share of verdict.kind === 'shared' ? verdict.shares : []) {
       this.notePersonaScopeMismatch({
         origin: input.origin,
         expected: input.persona,
@@ -334,7 +334,7 @@ export abstract class BrokerRecordingBase {
         ...(input.storage ? { storage: input.storage } : {}),
       })
     }
-    return shares.length > 0
+    return verdict
   }
 
   /**

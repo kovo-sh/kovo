@@ -16,9 +16,11 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   admitCustodyCookie,
+  cookieSlotKey,
   custodyHeaderMap,
   defaultCookiePath,
   isTrustworthyCookieOrigin,
+  type CookieSlotKey,
   type CustodyHeaderMap,
   type MintedPersonaSession,
   type PersonaCookieRecord,
@@ -30,7 +32,6 @@ import { bearerToken68, parseAuthCredentials } from '../../core/http/auth-creden
 import {
   canonicalCookieDomain,
   cookieDomainMatchesHost,
-  cookieSlotDomain,
   recordedCookieDomain,
 } from '../../core/http/cookie-scope.ts'
 import {
@@ -204,7 +205,10 @@ export interface ParsedSetCookie {
   expired: boolean
 }
 
-type JarSlot = Pick<PersonaCookieRecord, 'name' | 'domain' | 'path' | 'partitioned'>
+type JarSlot = Pick<
+  PersonaCookieRecord,
+  'name' | 'domain' | 'path' | 'partitioned' | 'partitionKey'
+>
 
 export interface CookieCodec {
   /**
@@ -227,12 +231,12 @@ export interface CookieCodec {
     cookies: Iterable<readonly [string, string]> | readonly PersonaCookieRecord[],
   ): string
   /**
-   * Canonical jar identity: name, scope ({@link cookieSlotDomain}: host-only and `Domain` cookies never collide), path
-   * and CHIPS partition.
+   * The {@link CookieSlotKey} a `Set-Cookie` line can tell: whether the cookie is `Partitioned`, never under which site.
    */
-  jarKey(cookie: JarSlot): string
+  jarKey(cookie: JarSlot): CookieSlotKey
   /**
-   * Overlay `cookies` onto `bundle.cookies` (later wins by {@link CookieCodec.jarKey}); tombstones remove the match. A
+   * Overlay `cookies` onto `bundle.cookies` (later wins per slot); tombstones remove the match. Cookies keyed to two
+   * known sites are two slots; one whose site is not known replaces every partition of its {@link CookieCodec.jarKey}. A
    * held `Cookie`-header pair never had its scope observed, so a cookie of either scope on its host replaces it.
    */
   merge(
@@ -252,10 +256,17 @@ function isTombstone(cookie: PersonaCookieRecord, nowMs = Date.now()): boolean {
   )
 }
 
-function jarKey(cookie: JarSlot): string {
-  const slot = `${cookie.name}\0${cookieSlotDomain(cookie.domain)}\0${cookie.path}`
-  return cookie.partitioned === true ? `${slot}\0partitioned` : slot
+function jarKey({ name, domain, path, partitioned, partitionKey }: JarSlot): CookieSlotKey {
+  const isPartitioned = partitioned === true || partitionKey !== undefined
+  return cookieSlotKey({ name, domain, path, partitioned: isPartitioned })
 }
+
+/** Whether two cookies can be the same one: the same slot, or a partition whose site either side does not know. */
+const isSameSlot = (a: JarSlot, b: JarSlot): boolean =>
+  jarKey(a) === jarKey(b) &&
+  (a.partitionKey === undefined ||
+    b.partitionKey === undefined ||
+    a.partitionKey === b.partitionKey)
 
 /**
  * Whether a held cookie is known only as a `Cookie` request pair (`parseCookieHeader`): one seen being issued, or read
@@ -272,10 +283,10 @@ function merge(
   bundle: PersonaCredentialBundle | undefined,
   cookies: readonly PersonaCookieRecord[],
 ): PersonaCredentialBundle | undefined {
-  const merged = new Map<string, PersonaCookieRecord>()
-  for (const cookie of bundle?.cookies ?? []) merged.set(jarKey(cookie), cookie)
+  const merged = new Map<CookieSlotKey, PersonaCookieRecord>()
+  for (const cookie of bundle?.cookies ?? []) merged.set(cookieSlotKey(cookie), cookie)
   const now = Date.now()
-  const requestPairs = new Map<string, string>()
+  const requestPairs = new Map<string, CookieSlotKey>()
   for (const [key, cookie] of merged)
     if (isRequestPair(cookie)) requestPairs.set(requestPairKey(cookie), key)
   for (const cookie of cookies) {
@@ -283,8 +294,11 @@ function merge(
     const held = requestPairs.get(pairKey)
     if (held !== undefined) merged.delete(held)
     requestPairs.delete(pairKey)
-    if (isTombstone(cookie, now)) merged.delete(jarKey(cookie))
-    else merged.set(jarKey(cookie), cookie)
+    const slot = cookieSlotKey(cookie)
+    const isCleared = isTombstone(cookie, now)
+    for (const [key, prior] of merged)
+      if ((isCleared || key !== slot) && isSameSlot(prior, cookie)) merged.delete(key)
+    if (!isCleared) merged.set(slot, cookie)
   }
   const all = [...merged.values()]
   if (!bundle && !all.length) return undefined

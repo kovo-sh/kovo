@@ -249,6 +249,7 @@ describe('login-capture custody manifest: wire-attested session lifecycle routes
   const exchange = (
     over: Partial<CapturedExchange> & Pick<CapturedExchange, 'method' | 'url'>,
   ): CapturedExchange => ({
+    requestBody: { kind: 'empty' },
     requestHeaders: {},
     status: 200,
     responseHeaders: {},

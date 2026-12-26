@@ -25,6 +25,7 @@ const ROOTS = [
   'src/server/protocol',
   'src/server/core/http',
   'src/server/core/json',
+  'src/server/boundary/identity',
 ] as const
 /** The module that owns `WireHeaderValue`. */
 const HEADER_VALUE_OWNER = 'src/server/kernel/evidence-view/wire-leaf-primitives.ts'

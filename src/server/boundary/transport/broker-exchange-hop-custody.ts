@@ -14,6 +14,7 @@ import { brokerDialOf, egressRefusalReasonCode, type RunEgressSeal } from './liv
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
+import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { resolveJarKey, type SessionJar, type StoredCsrfToken } from './broker-jar.ts'
@@ -332,10 +333,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // the *same* login-minted session cookie are the same server session, so at most one of them
     // can be served its declared scope. Record it, withhold nothing (the credential is the
     // declared persona's own), and mark the exchange evidence-invalid.
-    if (
-      personaHandle &&
-      s.vaultCookies.size > 0 &&
-      this.notePersonaSessionSharing({
+    if (personaHandle && s.vaultCookies.size > 0) {
+      const sharing = this.notePersonaSessionSharing({
         origin: requireCanonicalOrigin(url.origin),
         persona: personaHandle,
         cookies: s.vaultCookies,
@@ -344,12 +343,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
           ? { storage: (this.options.storage ?? grant.storage)! }
           : {}),
       })
-    ) {
-      // Fail closed: the request would be answered from another persona's session, so both the
-      // bytes on the wire and any claim drawn from them belong to the wrong actor. Send nothing.
-      hop.deny(
-        `Persona scope mismatch: the credential for "${personaHandle}" is the session of another persona; no request was sent. Re-mint this persona's login before scanning.`,
-      )
+      // Fail closed: the request would (or, with cookies left uncompared, could) be answered from another persona's
+      // session, so both the bytes on the wire and any claim drawn from them belong to the wrong actor. Send nothing.
+      const refusal = sessionShareRefusal(sharing, personaHandle)
+      if (refusal !== null) hop.deny(refusal)
     }
     // DJ-RCP S2 (CE-6): a refreshed persona credential moves the jar incarnation before this hop's `atSend` read.
     if (jar) bumpJarOnPersonaDrift(this.lineageRegistry, jar, personaUpdatedAtMs)

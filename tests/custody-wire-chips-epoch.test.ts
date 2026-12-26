@@ -19,7 +19,10 @@ import {
 } from '../src/server/boundary/auth/persona-auth-cookies.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import { crossSiteSeedCookies } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import { pageCookieOf } from '../src/server/boundary/browser/browser-session-hydration.ts'
+import {
+  pageCookieOf,
+  projectClientReadableState,
+} from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { epochMs } from '../src/server/boundary/custody/persona-session-snapshot.ts'
 import { decodeCapture } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { scopeToPersona } from '../src/server/boundary/custody/session-snapshot-scope.ts'
@@ -167,6 +170,59 @@ describe('CHIPS Partitioned', () => {
         ['plain', undefined, undefined],
       ],
     )
+  })
+
+  test('a plain cookie and its CHIPS twins of the same name, domain and path are all kept', () => {
+    const at = {
+      name: 'sid',
+      domain: APP.hostname,
+      path: '/',
+      secure: true,
+      sameSite: 'None' as const,
+    }
+    const own = 'https://example.test'
+    const jar = [
+      { ...at, value: 'plain-session' },
+      { ...at, value: 'own-site-session', partitioned: true, partitionKey: own },
+      {
+        ...at,
+        value: 'embedded-session',
+        partitioned: true,
+        partitionKey: 'https://embedder.example',
+      },
+    ]
+    const values = (cookies: readonly { value: string }[] | undefined) => cookies?.map(c => c.value)
+    const all = jar.map(c => c.value)
+    const bundle = normalizePersonaBundle({ cookies: [...jar, { ...jar[1]!, value: 'repeat' }] })
+    assert.deepEqual(values(bundle?.cookies), all)
+    const captured = decodeCapture({ cookies: jar, origins: [] }, ORIGIN)
+    assert.deepEqual(values(captured.cookies), all)
+    assert.deepEqual(values(cookieCodec.merge(bundle, [])?.cookies), all)
+    // A known site replaces its own partition only; a wire line names no site, so it leaves no stale partition behind.
+    const rotated = cookieCodec.merge(bundle, [{ ...jar[1]!, value: 'own-site-rotated' }])
+    assert.deepEqual(values(rotated?.cookies), [
+      'plain-session',
+      'own-site-rotated',
+      'embedded-session',
+    ])
+    const line = 'sid=wire-rotated; Secure; SameSite=None; Path=/; Partitioned'
+    const wire = cookieCodec.merge(bundle, cookieCodec.readSetCookie(responseHeaders(line), APP))
+    assert.deepEqual(values(wire?.cookies), ['plain-session', 'wire-rotated'])
+    // A page has one jar without partitions: it opens with the cookie the HTTP replay sends first.
+    const seed = projectClientReadableState({
+      persona: {
+        ...{ originAllowlist: [ORIGIN], headerName: null },
+        session: {
+          value: '',
+          headerType: 'cookie',
+          adapterUsed: 'browser_session',
+          ...(bundle ? { bundle } : {}),
+        },
+      },
+      jarDeltaOf: () => ({ cleared: [], live: [] }),
+      canRead: () => true,
+    })
+    assert.deepEqual(values(seed.storageState.cookies), ['plain-session'])
   })
 
   test('a clear without Partitioned keeps the partitioned cookie in both jars; the matching clear removes it', () => {

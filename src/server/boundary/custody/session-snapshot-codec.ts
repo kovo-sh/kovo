@@ -24,6 +24,8 @@ import {
 import {
   admitCustodyCookie,
   cleanCookieDomain,
+  type CookieSlotKey,
+  cookieSlotKey,
   isIssuedSameSite,
   type MintedPersonaSession,
   normalizePersonaBundle,
@@ -166,7 +168,7 @@ export function playwrightCookieOf(cookie: CustodyCookie): PlaywrightStorageCook
 // ---------------------------------------------------------------------------------------------
 
 function normalizeCookies(input: unknown): PlaywrightStorageCookie[] {
-  const cookies = new Map<string, PlaywrightStorageCookie>()
+  const cookies = new Map<CookieSlotKey, PlaywrightStorageCookie>()
   for (const c of Array.isArray(input) ? input : []) {
     if (!isRecord(c) || typeof c.name !== 'string' || typeof c.value !== 'string') continue
     if (!admitCustodyCookie(c.name, c.value) || typeof c.domain !== 'string') continue
@@ -176,8 +178,11 @@ function normalizeCookies(input: unknown): PlaywrightStorageCookie[] {
     const isPath = typeof c.path === 'string' && /^\/[^\r\n;]*$/.test(c.path)
     const path = isPath ? String(c.path) : '/'
     const partitionKey = typeof c.partitionKey === 'string' ? c.partitionKey : undefined
-    const partitioned = partitionKey !== undefined || c.partitioned === true
-    const key = JSON.stringify([c.name, domain, path, partitionKey ?? partitioned])
+    const partition = {
+      ...(partitionKey !== undefined || c.partitioned === true ? { partitioned: true } : {}),
+      ...(partitionKey !== undefined ? { partitionKey } : {}),
+    }
+    const key = cookieSlotKey({ name: c.name, domain, path, ...partition })
     if (cookies.has(key)) continue
     cookies.set(key, {
       name: c.name,
@@ -188,8 +193,7 @@ function normalizeCookies(input: unknown): PlaywrightStorageCookie[] {
       httpOnly: c.httpOnly === true,
       secure: c.secure === true,
       sameSite: isSameSite(c.sameSite) ? c.sameSite : 'Lax',
-      ...(partitioned ? { partitioned: true } : {}),
-      ...(partitionKey !== undefined ? { partitionKey } : {}),
+      ...partition,
       ...(isIssuedSameSite(c.issuedSameSite) ? { issuedSameSite: c.issuedSameSite } : {}),
     })
   }

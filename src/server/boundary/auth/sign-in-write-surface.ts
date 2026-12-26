@@ -66,7 +66,7 @@ const lower = (headers: RawCallerHeaders): [string, string][] =>
 async function bodyValues(bytes: Buffer, contentType: string): Promise<string[]> {
   const text = bytes.toString('utf8')
   const slots = requestBodySlots({
-    requestBody: text,
+    requestBody: { kind: 'text', text },
     requestHeaders: { 'content-type': contentType },
   })
   // `name=value` pairs count whatever type the page declared: a string body goes out as `text/plain`.
