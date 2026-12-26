@@ -21,6 +21,7 @@ import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
+import { bindEvidence } from '../support/evidence-binding.ts'
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
@@ -47,7 +48,6 @@ import {
   toEntryResInput,
 } from '../support/protocol-entry-codec.ts'
 import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
-import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import { freshLeaves } from '../support/value-provenance.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzEffectInput } from './authz-effect-witness.ts'
@@ -361,12 +361,18 @@ type EdgePair = {
   readonly capabilityHandle?: string
 }
 
+/** One origin and one non-credential header plane (either side unrecorded: unbound). */
+const onSamePlane = (a: Entry, b: Entry): boolean =>
+  bindEvidence([
+    { dimension: 'origin', claim: a.origin ?? null, citation: b.origin ?? null },
+    { dimension: 'requestPlane', claim: headerPlaneOf(a), citation: headerPlaneOf(b) },
+  ]).bound
 const sameWireRequest = (a: Entry, b: Entry): boolean => {
   const [x, y] = [requestOf(a), requestOf(b)]
   const headers = ({ headers: p }: AddressRequest): string | null =>
     p.kind === 'folded' ? JSON.stringify([...p.entries].sort()) : null
   return (
-    a.origin === b.origin &&
+    onSamePlane(a, b) &&
     x.method === y.method &&
     x.target === y.target &&
     JSON.stringify(x.body) === JSON.stringify(y.body) &&
@@ -382,11 +388,10 @@ function controlScope(
   atoms: readonly string[],
   isObjectId: (value: string) => boolean,
 ): 'same' | 'sibling' | null {
-  const [planes, probed] = [headerPlaneOf(c), headerPlaneOf(term)]
   const [a, b] = [requestOf(c), requestOf(term)]
   const [own, asked] = [askedBy(c), askedBy(term)]
-  if (c.origin !== term.origin || a.method !== b.method || !own || !asked) return null
-  if (planes === null || probed === null || !nonCredHeadersMatch(planes, probed)) return null
+  const isBound = a.method === b.method && onSamePlane(c, term)
+  if (!isBound || !own || !asked) return null
   const wire = (r: AddressRequest): string => JSON.stringify([r.target, r.body])
   if (wire(a) === wire(b)) return 'same'
   const [x, y] = [own, asked].map(o => [...o.address, ...o.args]) as [string[], string[]]
