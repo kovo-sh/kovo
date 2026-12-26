@@ -200,7 +200,7 @@ test('the real queue + pipeline: a kernel ticket stacks on the first rest head, 
       },
       claimableTickets: () => q.claimableTickets(file),
       criticalClaimable: (_f, scope) => q.criticalClaimable(file, scope),
-      passRate: lane => ({ lane, p: 0.9, samples: 10 }),
+      batchPassRate: () => ({ p: 0.9, samples: 10 }),
       releaseClaims: claims => q.releaseClaims(claims, { file }),
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file }),
