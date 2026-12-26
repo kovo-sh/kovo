@@ -64,7 +64,7 @@ const clonedDb = (
 ): WarmPodSidecar => ({
   kind: 'cloned_db',
   engine: 'postgres',
-  resetToTemplate,
+  restore: { kind: 'frozen_s0', resetToTemplate },
   journal: {
     kind: 'journal_attested',
     journal: {

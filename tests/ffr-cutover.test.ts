@@ -210,13 +210,14 @@ describe('one frozen SQLite S_0', () => {
     const fork = forkOf(await h.port.fork(signal()))
     const [s0Name = ''] = readdirSync(h.staging).filter(name => name.endsWith('.sqlite'))
     const file = join(h.staging, fork.forkId, s0Name)
+    assert.ok(fork.warmReset.kind === 'bound')
+    const [store] = fork.warmReset.sidecars
+    assert.ok(store?.kind === 'embedded_sqlite' && store.restore.kind === 'post_boot')
+    await store.restore.takeBaseline(signal())
     const app = open(t, file)
     app.exec("PRAGMA journal_mode=WAL; UPDATE notes SET body = 'drifted'")
     const { ino } = statSync(file)
-    assert.ok(fork.warmReset.kind === 'bound')
-    const [store] = fork.warmReset.sidecars
-    assert.ok(store?.kind === 'embedded_sqlite')
-    await store.resetToTemplate(signal())
+    await store.restore.resetToBaseline(signal())
     assert.deepEqual(rowsOf(app), SEED, 'the handle opened before the reset reads S_0')
     assert.equal(statSync(file).ino, ino)
     assert.equal(app.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok')
