@@ -338,7 +338,12 @@ describe('lease carrier keys share the route-subject gate (no second key vocabul
 })
 
 test('approval header canonicalization keeps names that collide with Object.prototype', () => {
-  const headers = Object.fromEntries([['__proto__', 'a'], ['constructor', 'b'], ['X-Dup', '1'], ['x-dup', '2']])
+  const headers = Object.fromEntries([
+    ['__proto__', 'a'],
+    ['constructor', 'b'],
+    ['X-Dup', '1'],
+    ['x-dup', '2'],
+  ])
   assert.deepEqual(Object.entries(canonicalizeApprovalHeaders(headers)), [
     ['__proto__', 'a'],
     ['constructor', 'b'],

@@ -260,7 +260,10 @@ test('preserved fields fail closed with field-path errors', () => {
 })
 
 test('env keys that collide with Object.prototype round-trip and are synthesized like any other key', () => {
-  assert.deepEqual(Object.entries(parseComposeEnvFile('__proto__=a\nconstructor=b\n')), [['__proto__', 'a'], ['constructor', 'b']])
+  assert.deepEqual(Object.entries(parseComposeEnvFile('__proto__=a\nconstructor=b\n')), [
+    ['__proto__', 'a'],
+    ['constructor', 'b'],
+  ])
   const composeYaml = 'services:\n  web:\n    image: ${constructor}-${__proto__}-${toString}\n'
   const result = synthesizeComposeEnv({ composeYaml, envExample: '__proto__=example\n', seed: 's' })
   assert.deepEqual(result.fromExample, ['__proto__'])

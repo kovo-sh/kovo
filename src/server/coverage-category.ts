@@ -230,18 +230,11 @@ const STATUS_TO_CODE: Readonly<Record<CoverageClosureStatus, string>> = {
   not_applicable: 'a',
 }
 
-const CODE_TO_STATUS: ReadonlyMap<string, CoverageClosureStatus> = new Map([
-  ['r', 'reported'],
-  ['reported', 'reported'],
-  ['f', 'needs_follow_up'],
-  ['needs_follow_up', 'needs_follow_up'],
-  ['n', 'no_issue_found'],
-  ['no_issue_found', 'no_issue_found'],
-  ['x', 'ruled_out'],
-  ['ruled_out', 'ruled_out'],
-  ['a', 'not_applicable'],
-  ['not_applicable', 'not_applicable'],
-])
+/** Inverse of `STATUS_TO_CODE`; a full status name also decodes to itself. */
+const CODE_TO_STATUS: ReadonlyMap<string, CoverageClosureStatus> = new Map(
+  (Object.entries(STATUS_TO_CODE) as Array<[CoverageClosureStatus, string]>)
+    .flatMap(([status, code]) => [[code, status], [status, status]] as const),
+)
 
 function sanitizeTagValue(value: string): string {
   return value.replace(/[\]\r\n]+/g, '').trim()
