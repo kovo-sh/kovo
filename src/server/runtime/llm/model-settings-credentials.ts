@@ -132,9 +132,7 @@ function loadOrCreatePinHmacKey(directory: string, createIfMissing: boolean): Bu
 }
 
 function computePinLedgerHmac(key: Buffer, pins: ReadonlyMap<string, string>): string {
-  const sortedEntries = [...pins.keys()]
-    .sort()
-    .map(k => [k, pins.get(k)!.toLowerCase()])
+  const sortedEntries = [...pins.keys()].sort().map(k => [k, pins.get(k)!.toLowerCase()])
   return createHmac('sha256', key)
     .update(`kovo.model-pin-ledger.v1\0${JSON.stringify(sortedEntries)}`, 'utf8')
     .digest('hex')
