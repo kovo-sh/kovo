@@ -184,6 +184,9 @@ describe('the unproved facts', () => {
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
     const none = ['source_routes', 'cross_persona_2xx', 'delete_beside_collection_403']
     assert.equal(closed.text, `${left} ${getOnly} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
-    assert.equal(renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text, `${left} ${getOnly}`)
+    assert.equal(
+      renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text,
+      `${left} ${getOnly}`,
+    )
   })
 })

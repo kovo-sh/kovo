@@ -59,7 +59,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unproved_delete_beside_collection_403:
     'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
   unsent_mutating_ops: 'discovered state-changing operations no request has reached',
-  get_only_paths: 'paths GET was sent to and no state-changing method was, as <path> [<GET statuses>]',
+  get_only_paths:
+    'paths GET was sent to and no state-changing method was, as <path> [<GET statuses>]',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there, as <path> [<methods>]',
   idle_worker_slots: 'finders you can still spawn (provers never take these)',
