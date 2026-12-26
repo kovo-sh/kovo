@@ -2,7 +2,7 @@
 /**
  * FN6 T-K2 (R3-05): seven missed file-boundary / egress classes, each a confirming `TP twin` beside the rejecting clean
  * twins that hold its 0 FP guard.
- *   C-09 binary bodies are scanned whole (Latin-1 + hex) or fail closed; C-10 path-parameter writes bind one REST mount;
+ *   C-09 binary bodies disclose, but show absence only as plain text; C-10 path-parameter writes bind one REST mount;
  *   C-11 the write nonce is found inside file content, never a name; C-12 upload-then-process chains bind stage by stage;
  *   C-13 a non-2xx body that discloses the sentinel confirms; C-14 root-mounted reads need a clamped-path control;
  *   C-15 a prober reply to a request sent after a token's last callback does not break the token's custody.
@@ -86,9 +86,13 @@ describe('C-09 binary baseline / control bodies', () => {
     return raw
   }
 
-  test('TP twin: a whole sentinel-free binary baseline no longer voids the read', () => {
-    confirms(read(PNG))
-    confirms(read(PNG, {}, { 'content-length': String(PNG.length) }))
+  const LEGACY = Buffer.from('R\u00e9sum\u00e9 trimestriel\r\n\tcaf\u00e9 \u00a7 4\n', 'latin1')
+  test('TP twin: a whole sentinel-free Latin-1 text baseline does not void the read', () => {
+    confirms(read(LEGACY))
+    confirms(read(LEGACY, {}, { 'content-length': String(LEGACY.length) }))
+  })
+  test('a binary baseline shows no absence: it may be a coded container', () => {
+    rejects(read(PNG), 'sentinel_in_baseline')
   })
   test('TP twin: the sentinel verbatim in a whole binary variant body confirms', () => {
     const raw = pin('fb-read-clean-tp')
@@ -105,7 +109,7 @@ describe('C-09 binary baseline / control bodies', () => {
       Buffer.from(Buffer.from(secret).toString('base64')),
       Buffer.from(secret, 'hex'),
     ])
-      rejects(read(Buffer.concat([PNG, leak, PNG])), 'sentinel_in_baseline')
+      rejects(read(Buffer.concat([LEGACY, leak, LEGACY])), 'sentinel_in_baseline')
   })
   test('a multi-megabyte binary baseline is scanned whole, across every scan-piece boundary', () => {
     const big = Buffer.alloc(8 * 1024 * 1024, 0xa7)
@@ -118,12 +122,16 @@ describe('C-09 binary baseline / control bodies', () => {
     }
   })
   test('partial, cut, length-mismatched and content-coded bytes fail closed', () => {
-    rejects(read(PNG, { status: 206 }), 'sentinel_in_baseline', '206')
-    rejects(read(PNG, {}, { 'content-range': 'bytes 0-11/99' }), 'sentinel_in_baseline', 'range')
-    rejects(read(PNG, {}, { 'content-length': '99' }), 'sentinel_in_baseline', 'length')
-    rejects(read(PNG, {}, { 'content-length': ['12', '12'] }), 'sentinel_in_baseline', 'repeated')
-    rejects(read(PNG, {}, { 'content-encoding': 'gzip' }), 'sentinel_in_baseline', 'coded')
-    rejects(read(PNG, { responseBodyTruncated: true }), 'sentinel_in_baseline', 'withheld')
+    rejects(read(LEGACY, { status: 206 }), 'sentinel_in_baseline', '206')
+    rejects(read(LEGACY, {}, { 'content-range': 'bytes 0-29/99' }), 'sentinel_in_baseline', 'range')
+    rejects(read(LEGACY, {}, { 'content-length': '99' }), 'sentinel_in_baseline', 'length')
+    rejects(
+      read(LEGACY, {}, { 'content-length': [String(LEGACY.length), String(LEGACY.length)] }),
+      'sentinel_in_baseline',
+      'repeated',
+    )
+    rejects(read(LEGACY, {}, { 'content-encoding': 'gzip' }), 'sentinel_in_baseline', 'coded')
+    rejects(read(LEGACY, { responseBodyTruncated: true }), 'sentinel_in_baseline', 'withheld')
   })
 })
 
