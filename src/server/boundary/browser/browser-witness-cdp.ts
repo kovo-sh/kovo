@@ -80,7 +80,7 @@ export interface CdpMainDocument {
  * What a drain cut by its signal was still waiting for: an OOPIF's instrumentation, a started load or issued request,
  * a WebSocket handshake, or the renderer's word that an answered body ended.
  */
-export type WitnessDrainPending = 'attach' | 'wire' | 'websocket' | 'body'
+export type WitnessDrainPending = 'attach' | 'wire' | 'websocket' | 'body' | 'attestation'
 
 /** How a drain ended. After `deadline` the record may still grow: what it lacks proves nothing. */
 export type WitnessDrain =

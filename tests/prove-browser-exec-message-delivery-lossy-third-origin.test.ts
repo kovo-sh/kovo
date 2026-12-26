@@ -19,6 +19,7 @@ import {
   type CrossSitePageRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const TARGET = 'https://app.example.test'
@@ -77,9 +78,11 @@ function deliveryAfter(events: readonly Event[]) {
     browserContextId: 'ctx-1',
     attestation: { kind: 'armed', attestor },
     drain: async () => ({ kind: 'settled' }),
-    exchanges: () => ledger.hops(),
-    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [] }) },
-    popupWitnesses: () => [],
+    wireLog: () => losslessWire(ledger.hops())(),
+    witnesses: rootWitness({
+      omitted: () => 0,
+      messageLog: () => ({ kind: 'complete', messages: [] }),
+    }),
   } as unknown as CrossSiteOriginPageSession
   const state = {
     browserExecNonces: [{ nonce: NONCE }],

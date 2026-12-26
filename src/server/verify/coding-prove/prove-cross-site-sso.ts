@@ -31,10 +31,9 @@ import type {
   CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
-  CrossSiteWireLog,
 } from '../../core/ports/browser-witness.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { assertNever } from '../../run-status.ts'
+import { unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -253,6 +252,17 @@ function foreignRedirectLocationFor(
   return null
 }
 
+/** The messages of every witnessed page of the context, each with the kind of page that received it. */
+function witnessedMessagesOf(session: CrossSiteOriginPageSession) {
+  return session.witnesses().flatMap(page =>
+    // An unwitnessed popup shows no message, and a `partial` log is read too: each message is a positive fact, so a lost
+    // one can only lose a finding.
+    page.kind === 'witnessed'
+      ? page.witness.messageLog().messages.map(msg => ({ page: page.target, msg }))
+      : [],
+  )
+}
+
 function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCallbackReceipt[] {
   const receipts: SsoCallbackReceipt[] = []
   const push = (
@@ -274,12 +284,14 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
     }
   }
   for (const page of pages) {
-    // A `partial` log is read too: each receipt is a positive fact, so a lost message can only lose a finding.
-    for (const msg of page.session.witness.messageLog().messages) {
+    for (const { page: receiving, msg } of witnessedMessagesOf(page.session)) {
       // Both witness targets carry Chromium's own `isTrusted`: the root page and every instrumented cross-site OOPIF
       // (an app posting a token into an embedded cross-site frame). The receiver is the reporting frame's own URL.
       if ((msg.target !== 'page' && msg.target !== 'oopif') || msg.data === null) continue
       const receiverOrigin = URL.parse(msg.frameUrl)?.origin ?? page.origin
+      // A popup may be the relying party's own window, whose embedded partner frames get its tokens by design: only the
+      // cross-site origin itself counts as a receiver there.
+      if (receiving === 'popup' && receiverOrigin !== page.origin) continue
       // Reject self-origin postMessage (a cross-site page messaging itself is never a cross-site callback).
       if (msg.origin === receiverOrigin) continue
       const artifacts = new Set<string>()
@@ -290,7 +302,7 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
       push(msg.isTrusted, receiverOrigin, msg.origin, artifacts, msg.receivedAt)
     }
 
-    const entries = page.session.exchanges()
+    const entries = witnessedExchangesOf(page.session.wireLog())
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i]!
       const ex = entry.exchange
@@ -497,24 +509,6 @@ export function judgeCrossSiteSso3A(
   return rejectionOf(leakVeto ?? firstRejection, rejectCodes)
 }
 
-/** Host time no request missing from `log` was sent before (`Infinity`: none is missing; `-Infinity`: unknown). */
-function unseenSinceOf(log: CrossSiteWireLog): number {
-  switch (log.kind) {
-    case 'lossless':
-      return Number.POSITIVE_INFINITY
-    case 'overflow':
-      return log.since
-    case 'incomplete':
-      return Math.min(
-        ...log.gaps.map(g =>
-          g.kind === 'attach_failed' && g.target === 'popup' ? Number.NEGATIVE_INFINITY : g.since,
-        ),
-      )
-    default:
-      return assertNever(log, 'CrossSiteWireLog')
-  }
-}
-
 /**
  * The relying-party cookies the context held before `callback`: what `pre` presented, and how many `Set-Cookie` lines
  * landed after `pre` was sent and before the callback was (an answer still in flight when `pre` left counts; the readback's
@@ -557,8 +551,7 @@ function controlPreCallbackOf(
   url: string,
   callback: CrossSiteWireExchange,
 ): ControlPreCallback {
-  const pre = session
-    .exchanges()
+  const pre = witnessedExchangesOf(session.wireLog())
     .map(e => e.exchange)
     .findLast(
       ex =>
@@ -604,7 +597,7 @@ function collectAttackerCallbacks(
   }
   for (const page of pages) {
     if (!page.session.authenticated) continue
-    for (const entry of page.session.exchanges()) {
+    for (const entry of witnessedExchangesOf(page.session.wireLog())) {
       const ex = entry.exchange
       for (const loc of headerValuesCI(ex.responseHeaders, 'location')) {
         push(page.session.browserContextId, loc, ex.url, null)
@@ -643,7 +636,7 @@ export function judgeCrossSiteSso3B(
   const rejectCodes = new Set<string>()
 
   for (const ownerPage of unauthPages) {
-    const ownerExchanges = ownerPage.session.exchanges().map(e => e.exchange)
+    const ownerExchanges = witnessedExchangesOf(ownerPage.session.wireLog()).map(e => e.exchange)
     const rpGets = ownerExchanges.filter(
       ex => ex.sealed && ex.method === 'GET' && URL.parse(ex.url)?.origin === core.targetOrigin,
     )
@@ -667,7 +660,7 @@ export function judgeCrossSiteSso3B(
           const controls: Array<SsoLoginCsrfInput['invalidCallbackControl']> = []
           for (const ctlPage of unauthPages) {
             if (ctlPage.session.browserContextId === ownerPage.session.browserContextId) continue
-            const ctlExchanges = ctlPage.session.exchanges().map(e => e.exchange)
+            const ctlExchanges = witnessedExchangesOf(ctlPage.session.wireLog()).map(e => e.exchange)
             const ctlCb = ctlExchanges.find(ex => {
               if (!ex.sealed) return false
               const u = URL.parse(ex.url)

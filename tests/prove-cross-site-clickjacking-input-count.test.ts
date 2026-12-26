@@ -17,6 +17,7 @@ import {
   type CrossSiteClickjackingArm,
   type CrossSiteClickjackingRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-clickjacking.ts'
+import { losslessWire } from './helpers/cross-site-session-fake.ts'
 
 const TARGET = 'https://app-a.example.test'
 const EMBEDDER = 'https://framer.example.invalid'
@@ -106,15 +107,13 @@ function arm(opts: {
 }): CrossSiteClickjackingArm {
   const { contextId, frameId, base } = opts
   const click = witnessedClick(frameId, base + 130)
+  const load = framedLoad(frameId, contextId, base + 20, opts.loadFailed)
+  const fetched = { ...load.exchange, resourceType: 'fetch', url: `${TARGET}/api/me` }
   const session = {
     browserContextId: contextId,
     authenticated: opts.authenticated,
     // The framed document's own fetch carries the same frame id: it is no second document.
-    exchanges: () => {
-      const load = framedLoad(frameId, contextId, base + 20, opts.loadFailed)
-      const fetched = { ...load.exchange, resourceType: 'fetch', url: `${TARGET}/api/me` }
-      return [load, { ...load, exchange: fetched }]
-    },
+    wireLog: losslessWire([load, { ...load, exchange: fetched }]),
     dispatchedInputs: () => opts.inputs,
     witness: {
       dispatchedClicks: () => [click],

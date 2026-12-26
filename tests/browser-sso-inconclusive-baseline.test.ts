@@ -17,6 +17,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { testProveHostCore, testProvePersona } from './helpers/prove-host-test-ports.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const RP = 'http://127.0.0.1:4100'
 const RECEIVER = 'https://receiver.example.invalid'
@@ -39,8 +40,8 @@ const page: SsoPageRef = {
   origin: RECEIVER,
   targetOrigin: RP,
   session: {
-    witness: { messageLog: () => ({ kind: 'complete', messages: [rpMessage] }) },
-    exchanges: () => [],
+    witnesses: rootWitness({ messageLog: () => ({ kind: 'complete', messages: [rpMessage] }) }),
+    wireLog: losslessWire([]),
   } as unknown as CrossSiteOriginPageSession,
 }
 

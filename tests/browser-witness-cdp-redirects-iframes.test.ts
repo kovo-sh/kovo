@@ -209,7 +209,7 @@ describe('redirect hops and their ExtraInfo', () => {
     play(order.slice(-1))
     assert.equal(await drained(), true, trace)
     assert.deepEqual(
-      recorder.exchanges().map(factsOf),
+      recorder.wireLog().exchanges.map(factsOf),
       [
         hop('/login', 303, [], 2),
         hop('/mid', 302, ['state'], 0),
@@ -241,7 +241,7 @@ describe('redirect hops and their ExtraInfo', () => {
     test(`${name} leaves every hop of the chain unproven`, async () => {
       const { recorder, play } = await fakePage()
       play([...RENDERER, ...network])
-      assert.deepEqual(recorder.exchanges().map(factsOf), expected)
+      assert.deepEqual(recorder.wireLog().exchanges.map(factsOf), expected)
     })
 
   test('a lost response ExtraInfo never falls back to the redirect view, and only the signal ends its drain', async () => {
@@ -254,7 +254,7 @@ describe('redirect hops and their ExtraInfo', () => {
       pending: ['wire'],
     })
     assert.deepEqual(
-      recorder.exchanges().map(e => [e.exchange.sealed, e.exchange.responseHeaders.kind]),
+      recorder.wireLog().exchanges.map(e => [e.exchange.sealed, e.exchange.responseHeaders.kind]),
       Array(3).fill([false, 'truncated']),
     )
   })
@@ -269,7 +269,7 @@ describe('redirect hops and their ExtraInfo', () => {
     const { recorder, play } = await fakePage()
     play([...RENDERER.slice(0, 3), FAILED, ...NETWORK.slice(0, 4)])
     assert.equal(await watchDrain(recorder)(), true)
-    assert.deepEqual(recorder.exchanges().map(factsOf), [
+    assert.deepEqual(recorder.wireLog().exchanges.map(factsOf), [
       hop('/login', 303, [], 2),
       hop('/mid', 302, ['state'], 0),
       hop('/cb', 0, null, null),
@@ -285,8 +285,8 @@ describe('redirect hops and their ExtraInfo', () => {
       const { recorder, play } = await fakePage()
       play(order)
       assert.equal(await watchDrain(recorder)(), true)
-      assert.deepEqual(recorder.exchanges().map(factsOf), [hop('/login', 200, ['sid'], 0)])
-      const ex = recorder.exchanges()[0]!.exchange
+      assert.deepEqual(recorder.wireLog().exchanges.map(factsOf), [hop('/login', 200, ['sid'], 0)])
+      const ex = recorder.wireLog().exchanges[0]!.exchange
       assert.deepEqual([ex.loadFailed, ex.responseEntity.kind], [true, 'truncated'])
       assert.ok(Number.isFinite(ex.hostSpan.done))
     }
@@ -300,7 +300,7 @@ describe('redirect hops and their ExtraInfo', () => {
     test(`a failed load ${name} stays unsealed`, async () => {
       const { recorder, play } = await fakePage()
       play([issue('/login', 'POST'), ...network, FAILED])
-      const ex = recorder.exchanges()[0]!.exchange
+      const ex = recorder.wireLog().exchanges[0]!.exchange
       assert.deepEqual([ex.sealed, ex.loadFailed], [false, true])
     })
 
@@ -315,7 +315,7 @@ describe('redirect hops and their ExtraInfo', () => {
       gotInfo(200),
     ])
     assert.equal(await watchDrain(recorder)(), true)
-    assert.deepEqual(recorder.exchanges().map(factsOf), [
+    assert.deepEqual(recorder.wireLog().exchanges.map(factsOf), [
       hop('/login', 303, null, null),
       hop('/cb', 200, ['sid'], 0),
     ])
@@ -328,7 +328,7 @@ describe('redirect hops and their ExtraInfo', () => {
     assert.equal(await drained(), false)
     play([gotInfo(200)])
     assert.equal(await drained(), true)
-    assert.equal(recorder.exchanges()[0]?.exchange.sealed, true)
+    assert.equal(recorder.wireLog().exchanges[0]?.exchange.sealed, true)
   })
 
   test('a fetch whose body the page never reads settles on its response head', async () => {
@@ -343,7 +343,7 @@ describe('redirect hops and their ExtraInfo', () => {
     assert.equal(await drained(), false)
     play([sentInfo([]), gotInfo(200), answer(200)])
     assert.equal(await drained(), true)
-    const ex = recorder.exchanges()[0]!.exchange
+    const ex = recorder.wireLog().exchanges[0]!.exchange
     assert.deepEqual([ex.sealed, ex.responseEntity.kind], [true, 'truncated'])
   })
 })
@@ -371,7 +371,7 @@ describe('iframe navigations', () => {
     child(...FINISHED)
     child('Page.frameStoppedLoading', { frameId: 'SINK' })
     assert.equal(await drained(), true)
-    const [only, ...others] = recorder.exchanges()
+    const [only, ...others] = recorder.wireLog().exchanges
     assert.equal(others.length, 0)
     assert.equal(only?.exchange.sealed, true)
     assert.equal(only.exchange.initiatorOrigin, CANARY)
@@ -446,7 +446,6 @@ describe('readers of a wire log with a hole', () => {
     targetOrigin: TARGET,
     session: {
       ...{ browserContextId: id, authenticated, dispatchedInputs: () => 0 },
-      exchanges: () => wireLog.exchanges,
       wireLog: () => wireLog,
     } as unknown as CrossSiteOriginPageSession,
   })
@@ -586,7 +585,7 @@ describe('what the ledger retains', () => {
       const { recorder, play } = await fakePage()
       play(load('/asset', type, mimeType))
       assert.equal(await watchDrain(recorder)(), true)
-      const ex = recorder.exchanges()[0]!.exchange
+      const ex = recorder.wireLog().exchanges[0]!.exchange
       assert.deepEqual([ex.sealed, ex.responseEntity.kind], [true, read ? 'lossless' : 'truncated'])
     })
 })

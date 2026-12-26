@@ -33,6 +33,7 @@ import { HostHop, withHostHop } from '../src/server/verify/coding-prove/prove-ho
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const TARGET = 'http://app-a.test'
 const CANARY = 'http://canary.test'
@@ -226,17 +227,17 @@ test('a round with cross-site pages but no kovo.diff recording never guesses its
 async function ssoRoundAfter(outcome: WitnessDrain) {
   const { state } = round()
   const base = page('ctx-sso', true, 1)
+  const witness = {
+    requests: () => [],
+    messageLog: () => ({ kind: 'complete', messages: [] }),
+    omitted: () => 0,
+  }
   const session = {
     ...base.session,
     drain: async () => outcome,
-    wireLog: () => ({ kind: 'lossless', exchanges: [] }),
-    exchanges: () => [],
-    popupWitnesses: () => [],
-    witness: {
-      requests: () => [],
-      messageLog: () => ({ kind: 'complete', messages: [] }),
-      omitted: () => 0,
-    },
+    wireLog: losslessWire([]),
+    witness,
+    witnesses: rootWitness(witness),
   } as unknown as CrossSiteOriginPageSession
   recordCrossSitePage(state, { ...base, session })
   const { core, counters } = countedCore()

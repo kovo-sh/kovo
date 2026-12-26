@@ -474,9 +474,10 @@ export function sealCrossSiteWsSession(
 export interface CrossSiteWireRecorder {
   /** The page's one CDP session, which the frame witness (`cross-site-cdp-witness.ts`) joins. */
   readonly bus: CdpWitnessBus
-  /** Every hop of the page and its OOPIFs so far, in issue order, sealed iff complete and lossless. */
-  exchanges(): readonly CrossSiteRecordedWireExchange[]
-  /** The same exchanges plus whether any request was dropped or any frame went unwitnessed. */
+  /**
+   * Every hop of the page and its OOPIFs so far, in issue order, sealed iff complete and lossless, plus whether any
+   * request was dropped or any frame went unwitnessed.
+   */
   wireLog(): CrossSiteWireLog
   /** Every WebSocket Chromium opened on this page, in creation order. */
   webSockets(): readonly CrossSiteWsRecord[]
@@ -589,7 +590,6 @@ export async function recordCrossSiteWire(
   ])
   return {
     bus,
-    exchanges: () => bus.wireLog().exchanges,
     wireLog: () => bus.wireLog(),
     webSockets: () => ws.webSockets(),
     teardown: () => ws.teardown(),
