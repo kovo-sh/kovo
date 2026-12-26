@@ -128,10 +128,7 @@ describe('false_arm_error rejections carry the rejecting arms as recorded', () =
   ] as const)
     it(`a ${status} on the false arms: raw status, folded outcome and body`, async () => {
       for (const a of falseArmsOf(await run(String(status))))
-        assert.deepEqual(
-          [a.status, a.outcome, a.body],
-          [status, outcome, JSON.stringify(REFUSAL)],
-        )
+        assert.deepEqual([a.status, a.outcome, a.body], [status, outcome, JSON.stringify(REFUSAL)])
     })
 
   it('a 200 error envelope on the false arms keeps its 200 beside the folded error', async () => {
