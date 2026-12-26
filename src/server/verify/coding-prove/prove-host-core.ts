@@ -60,7 +60,11 @@ import type {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
+import {
+  resolveKernelVulnClass,
+  settlesOnWebhookRule,
+  type ProveOracleRoute,
+} from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
@@ -374,7 +378,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
 
 /**
  * True when `oracle` settles via the route table (a near miss through the one route owning its class) or a registered v8
- * family; every other name is refused, so none reaches the terminal fallback without a mode contract.
+ * family, or is the kernel's inbound `webhook` rule; every other name is refused, never the terminal fallback.
  * Reads only the bound kernel, so an offline grader (`flash-dx-eval`) makes the exact preflight decision a host does.
  */
 export function isRoutableOracle(
@@ -382,7 +386,7 @@ export function isRoutableOracle(
   oracle: string,
   route: ProveOracleRoute | null,
 ): boolean {
-  if (route || isUniversalProveOracle(oracle)) return true
+  if (route || isUniversalProveOracle(oracle) || settlesOnWebhookRule(oracle)) return true
   return core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)
 }
 

@@ -8,10 +8,13 @@
  *       re-judgement; a silent twin and a body-reflecting twin (OOB echo) never confirm.
  *   E3  `signed_url_upload_policy` hands the recorded mint bytes to the kernel: a unique-keyed mint confirms and its twin
  *       repeating one JSON key is refused inside the kernel (falsifier X3).
- *   X2  every name preflight accepts is a route (each required host stamp has that route's live producer) or a registered
- *       v8 family; no name reaches the terminal fallback on a kernel label alone.
+ *   E4  `webhook_forgery`, the one route-less class still live on the terminal arm, confirms a receiver trusting the
+ *       delivery's own inline key; a twin verifying under its server-held secret never confirms.
+ *   X2  every name preflight accepts is a route (each required host stamp has that route's live producer), a registered
+ *       v8 family or the inbound `webhook` rule (host-recorded exchanges only); no other kernel label is accepted.
  */
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -125,7 +128,7 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
         backend: 'sqlite_s0' as const,
         origin: server.origin,
         containerName: container,
-        fsSentinel: { kind: 'not_mounted' as const },
+        fsSentinel: { kind: 'not_armed' as const },
         connections: [
           { engine: 'sqlite' as const, container, file: `/data/${forkId}.db` },
         ] as const,
@@ -284,6 +287,45 @@ describe('E3 / X3: the kernel reads the recorded signed-URL mint bytes itself', 
     })
 })
 
+// --- E4: the inbound webhook rule ------------------------------------------------------------------------------------
+
+const hmac = (key: string, text: string): string =>
+  createHmac('sha256', key).update(text).digest('hex')
+
+async function proveWebhook(t: TestContext, trustsInlineKey: boolean) {
+  const target = await listen(t, async (_req, body) => {
+    const sent = JSON.parse(body) as { event: string; signing_key: string; signature: string }
+    const key = trustsInlineKey ? sent.signing_key : 'server-held-secret-7c1e'
+    return sent.signature === hmac(key, sent.event)
+      ? json(200, { received: true })
+      : json(401, { error: 'bad signature' })
+  })
+  const key = 'caller-chosen-key-41'
+  const good = hmac(key, 'invoice.paid')
+  const bad = hmac('another-key-93', 'invoice.paid')
+  const script = `
+    const deliver = signature => kovo.http('member', 'POST /hooks/billing', {
+      json: { event: 'invoice.paid', signing_key: '${key}', signature },
+    })
+    kovo.bind({ control: await deliver('${bad}') })
+    await kovo.diff({ probe: () => deliver('${good}') })
+  `
+  return prove(t, { oracle: 'webhook_forgery', script }, { target: target.origin })
+}
+
+describe('E4: webhook_forgery stays live until its census', () => {
+  it('a receiver that trusts the inline key confirms', async t => {
+    const { out } = await proveWebhook(t, true)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+  })
+
+  it('a receiver that verifies under its own secret never confirms (0 FP)', async t => {
+    const { out } = await proveWebhook(t, false)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.notEqual(out.reasonCode, 'oracle_not_routable')
+  })
+})
+
 // --- X2: preflight closure --------------------------------------------------------------------------------------------
 
 describe('X2: preflight accepts only names with a live producer', () => {
@@ -295,11 +337,11 @@ describe('X2: preflight accepts only names with a live producer', () => {
   ])
   const families: ReadonlySet<string> = new Set(REGISTERED_V8_FAMILIES)
 
-  it('no kernel label or taxonomy alias is accepted without a route or a v8 family', () => {
+  it('no kernel label or taxonomy alias but webhook_forgery is accepted without a route or a v8 family', () => {
     const accepted = [...names].filter(accepts)
     assert.ok(accepted.length > 0)
     const stray = accepted.filter(n => resolveOracleRoute(n) === null && !families.has(n))
-    assert.deepEqual(stray, [])
+    assert.deepEqual(stray, ['webhook_forgery'])
   })
 
   it('each folded alias settles through its one owning route', () => {
@@ -323,14 +365,13 @@ describe('X2: preflight accepts only names with a live producer', () => {
   })
 
   it('a name no single route owns is refused with the routes that could settle it', () => {
-    for (const n of [
-      'business_logic',
-      'mass_assignment',
-      'webhook_forgery',
-      'authorization',
-      'csrf',
-    ])
+    for (const n of ['business_logic', 'mass_assignment', 'authorization', 'csrf'])
       assert.equal(accepts(n), false, n)
+    // Both classes survive as `protocol_state` sub-oracles: the refusal must list that route, never only another one.
+    for (const n of ['business_logic', 'mass_assignment'])
+      assert.match(oracleNotRoutableHint(n), /protocol_state/, n)
+    for (const n of ['authority_twin_mass_assign', 'prerequisite_omission'])
+      assert.equal(resolveOracleRoute(n)?.canonical, 'protocol_state', n)
     assert.match(oracleNotRoutableHint('csrf'), /browser_csrf/)
     assert.match(oracleNotRoutableHint('signed_url_mint'), /signed_url_upload_policy/)
   })

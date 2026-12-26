@@ -142,6 +142,14 @@ function terminalSpecOf(name: string): OracleSpec | null {
 const terminalSpecIdOf = (name: string): string | null => terminalSpecOf(name)?.id ?? null
 
 /**
+ * Whether route-less `name` settles on the kernel's inbound `webhook` rule (a tampered-signature control refused, the same
+ * delivery signed under an attacker-supplied inline key accepted). Every fact that rule reads is a host-recorded exchange
+ * and no route owns it, so it stays live on the terminal arm until the stored-confirmation census decides its retirement.
+ */
+export const settlesOnWebhookRule = (name: string): boolean =>
+  resolveReceiptRule(normalizeOracleName(name), { oobEventIds: [] }).rule === 'webhook'
+
+/**
  * A browser-contract spec (`browser`, `impact:markup`) can never confirm a prove receipt: its rule needs host browser
  * traces or probe nonces, and no prove receipt (terminal fallback) carries either. Its live
  * settlement is the attested `browser_exec` route.
@@ -155,8 +163,9 @@ function terminalRuleSettles(vulnClass: string): boolean {
 }
 
 /**
- * A name outside the route table: a kernel single-hop label or a name the kernel does not know. No route-less name settles
- * through the terminal fallback; it folds onto the one route owning its class or is refused. A v8 label is no near miss.
+ * A name outside the route table: a kernel single-hop label or a name the kernel does not know. Only the `webhook` rule
+ * ({@link settlesOnWebhookRule}) settles a route-less name through the terminal fallback; every other one folds onto the one
+ * route owning its class or is refused. A v8 label is no near miss.
  */
 function isNearMissName(name: string): boolean {
   if (ROUTE_BY_NAME.has(name)) return false
@@ -188,6 +197,13 @@ interface NearMissRoute {
 
 const isKernelFamily = (name: string): boolean => REGISTERED_V8_FAMILIES.some(f => f === name)
 
+/**
+ * The route-table names standing for a taxonomy class. A kernel family's own name also heads classes its route never settles
+ * (`business_logic` workflow skips are `protocol_state` `prerequisite_omission`), so it stands for none.
+ */
+const routeNamesOfClass = (taxonomyId: string): readonly string[] =>
+  (ROUTE_NAMES_BY_TAXONOMY.get(taxonomyId) ?? []).filter(n => !isKernelFamily(n))
+
 const nameTokens = (n: string): string[] => n.split(/[^a-z0-9]+/).filter(Boolean)
 
 const tokenKey = (n: string): string => nameTokens(n).sort().join('_')
@@ -196,10 +212,7 @@ const tokenKey = (n: string): string => nameTokens(n).sort().join('_')
 function nearMissRouteOf(normalized: string): NearMissRoute | null {
   if (!isNearMissName(normalized)) return null
   const entry = lookupVulnTaxonomy(normalized)
-  // A kernel family's own name also heads classes its route never settles (`business_logic` workflow skips): it lends none.
-  const names = (entry === null ? [] : (ROUTE_NAMES_BY_TAXONOMY.get(entry.id) ?? [])).filter(
-    n => !isKernelFamily(n),
-  )
+  const names = entry === null ? [] : routeNamesOfClass(entry.id)
   const routes = routesOwning(names)
   if (entry === null || routes.length !== 1) return null
   const route = routes[0]!
@@ -260,8 +273,8 @@ export function tenancyRouteForOperation(op: {
 /**
  * The kernel single-hop vulnClass for `oracle`: the name itself when the kernel resolves it, else its route's
  * `kernelVulnClass` when THAT resolves, else `null`. A route-table name keeps that class (every listed name stays
- * `kernel.prove`-routable); a route-less name never resolves to its own single-hop class (only to its route's), nor to a
- * terminal-unsatisfiable or rule-less spec, whose settlement could only ever reject.
+ * `kernel.prove`-routable); a route-less name resolves to its own single-hop class only under the `webhook` rule (else to its
+ * route's), never to a terminal-unsatisfiable or rule-less spec, whose settlement could only ever reject.
  */
 export function resolveKernelVulnClass(
   oracle: string,
@@ -269,7 +282,7 @@ export function resolveKernelVulnClass(
 ): string | null {
   const listed = ROUTE_BY_NAME.has(normalizeOracleName(oracle))
   const settles = (vc: string): boolean => kernelResolves(vc) && (listed || terminalRuleSettles(vc))
-  if (listed && kernelResolves(oracle)) return oracle
+  if ((listed || settlesOnWebhookRule(oracle)) && kernelResolves(oracle)) return oracle
   const fallback = resolveOracleRoute(oracle)?.kernelVulnClass
   return fallback !== undefined && settles(fallback) ? fallback : null
 }
@@ -312,7 +325,7 @@ function nearMissCandidatesOf(name: unknown): readonly ProveOracleDescriptor[] {
   const byKernelClass = ORACLE_MANIFEST.filter(r => r.kernelVulnClass === needle)
   if (byKernelClass.length > 0) return byKernelClass
   const taxonomyId = lookupVulnTaxonomy(needle)?.id
-  const byTaxonomy = taxonomyId === undefined ? [] : (ROUTE_NAMES_BY_TAXONOMY.get(taxonomyId) ?? [])
+  const byTaxonomy = taxonomyId === undefined ? [] : routeNamesOfClass(taxonomyId)
   if (byTaxonomy.length > 0) return routesOwning(byTaxonomy)
   const specId = terminalSpecIdOf(needle)
   if (specId === null) return []
