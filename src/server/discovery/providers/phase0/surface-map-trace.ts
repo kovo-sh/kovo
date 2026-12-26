@@ -21,17 +21,24 @@ type SkipReason =
   | 'live_requests_not_allowed'
 
 /** The steps that can be skipped as a whole; probes are named after their origin and exist only when attempted. */
-const SKIPPABLE_STEPS = [
+type SkippableStep =
+  | 'subdomains_found'
+  | 'mounted_repos_read'
+  | 'declared_surface_loaded'
+  | 'endpoint_map_saved'
+  | 'served_specs_checked'
+
+const SKIPPABLE_STEPS: readonly SkippableStep[] = [
   'subdomains_found',
   'mounted_repos_read',
   'declared_surface_loaded',
   'endpoint_map_saved',
   'served_specs_checked',
-] as const
+]
 
 export function recordSkippedStep(
   { attempt, scrub }: SurfaceMapTimeline,
-  kind: (typeof SKIPPABLE_STEPS)[number],
+  kind: SkippableStep,
   reason: SkipReason,
 ): void {
   attempt.trace({
