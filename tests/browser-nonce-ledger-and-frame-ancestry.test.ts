@@ -16,7 +16,7 @@ import {
   NO_PRIOR_NONCES,
   SettledNonceLedger,
   type PriorNonceLookup,
-} from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+} from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import type { RuntimeBrowserPriorNonceCalls } from '../src/server/core/ports/kovo-scan-runtime.ts'

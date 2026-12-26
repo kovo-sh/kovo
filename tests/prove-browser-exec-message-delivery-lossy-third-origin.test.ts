@@ -53,18 +53,19 @@ function deliveryAfter(events: readonly Event[]) {
   )
   const page = { target: 'page', key: 'page' } as unknown as CdpWitnessSession
   for (const [method, params] of events) ledger.onEvent(page, method, { requestId: 'R', ...params })
+  const callbacks = [
+    {
+      frameUrl: `${TARGET}/embed`,
+      runtimeOrigin: TARGET,
+      attestedAt: 1_000,
+      channel: 'isolated_binding',
+      frameId: 'F-1',
+      target: 'page',
+    },
+  ]
   const attestor = {
     nonce: NONCE,
-    frameBoundCallbacks: () => [
-      {
-        frameUrl: `${TARGET}/embed`,
-        runtimeOrigin: TARGET,
-        attestedAt: 1_000,
-        channel: 'isolated_binding',
-        frameId: 'F-1',
-        target: 'page',
-      },
-    ],
+    settle: async () => ({ kind: 'settled', callbacks, armedNonceRefused: 0 }),
     snapshot: () => ({
       callbackCount: 1,
       rejectedAttempts: 0,

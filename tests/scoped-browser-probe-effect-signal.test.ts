@@ -124,6 +124,7 @@ function attestation(): BrowserExecutionAttestation {
     verified: false,
     callbackCount: 0,
     rejectedAttempts: 0,
+    armedNonceRefused: 0,
     shortAlias: { status: 'unattached' },
     binding: { kind: 'attached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },

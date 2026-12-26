@@ -163,7 +163,7 @@ function pageOver(
 ) {
   const attestor = {
     nonce: NONCE,
-    frameBoundCallbacks: () => callbacks,
+    settle: async () => ({ kind: 'settled', callbacks: callbacks, armedNonceRefused: 0 }),
     snapshot: () => ({
       ...{ callbackCount: callbacks.length, rejectedAttempts: 0, binding: { kind: 'attached' } },
       priorNonceCalls: { settled: 0, unsettled: 0 },

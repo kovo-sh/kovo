@@ -18,7 +18,7 @@ import {
   createHostExecutionAttestor,
   KOVO_EXECUTION_ATTESTATION_BINDING,
 } from '../src/server/boundary/browser/scoped-browser.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import {
   FakeCdpBrowserPage,

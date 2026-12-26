@@ -253,6 +253,11 @@ export interface BrowserExecutionAttestation {
    * presented another armed nonce of the run are tallied in `priorNonceCalls` instead.
    */
   rejectedAttempts: number
+  /**
+   * The `rejectedAttempts` that presented the exact armed nonce but attested nothing (context gone, frame unreadable,
+   * origin not admitted): the payload DID execute, so a twin that reports any is never a clean twin.
+   */
+  armedNonceRefused: number
   /** Distinct verified sink/execution tags reported through the host-attested binding callback, up to the ceiling. */
   attestedSinks: string[]
   /**
@@ -307,6 +312,22 @@ export interface FrameBoundAttestedCallback extends BrowserAttestedCallback {
   /** Which host CDP session carried the call: the visit's page, a popup it opened, or an out-of-process iframe. */
   readonly target: BrowserAttestTarget
 }
+
+/**
+ * An attestor's calls once every one that arrived is judged. `unsettled`: the signal aborted with `pendingReads`
+ * armed-nonce calls still unjudged, so neither silence nor the callback list proves anything.
+ */
+export type AttestedCalls =
+  | {
+      readonly kind: 'settled'
+      readonly callbacks: readonly FrameBoundAttestedCallback[]
+      readonly armedNonceRefused: number
+    }
+  | {
+      readonly kind: 'unsettled'
+      readonly pendingReads: number
+      readonly callbacks: readonly FrameBoundAttestedCallback[]
+    }
 
 /** The host CDP target an attestor session is attached to (`attachToCdp`). */
 export type BrowserAttestTarget = 'page' | 'popup' | 'oopif'
@@ -552,6 +573,11 @@ export interface HostExecutionAttestor {
     session: HostCdpSession,
     target: BrowserAttestTarget,
   ): Promise<RuntimeBrowserBindingAttachment>
+  /**
+   * Wait until every call that arrived is judged (its frame read), bounded by `signal`. Run it before `snapshot`: a
+   * snapshot alone never tells an unjudged armed-nonce call from silence.
+   */
+  settle(signal: AbortSignal): Promise<AttestedCalls>
   /** Immutable host-owned attestation state snapshot. */
   snapshot(): BrowserExecutionAttestation
   /** Every verified callback with its CDP frame binding, in arrival order (the snapshot's `callbacks`, frame-bound). */

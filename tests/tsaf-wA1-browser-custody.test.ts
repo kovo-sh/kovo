@@ -17,7 +17,7 @@ import {
   readContextStorageState,
 } from '../src/server/boundary/auth/context-storage-state.ts'
 import { reportCustodyFailure } from '../src/server/boundary/browser/browser-custody-failure.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import { createHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { PlaywrightStorageState } from '../src/server/boundary/custody/vault-types.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'

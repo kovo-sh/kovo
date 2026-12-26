@@ -15,7 +15,7 @@ import { chromium } from 'playwright-core'
 import type { Browser, Page } from 'playwright-core'
 
 import { createHostExecutionAttestor } from '../../src/server/boundary/browser/scoped-browser.ts'
-import { NO_PRIOR_NONCES } from '../../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import type {
   BrowserExecutionAttestation,
   PlaywrightPage,
@@ -107,7 +107,7 @@ async function visit(
   const settled = page.waitForEvent('console', { predicate: m => m.text() === SETTLED })
   await page.goto(`${server.origin}${path}`)
   await settled
-  await attestor.settleInFlight(AbortSignal.timeout(SETTLE_MS))
+  await attestor.settle(AbortSignal.timeout(SETTLE_MS))
   await assertLayoutGates(page, { label: `runtime-origin fixture ${path}` })
   return { snap: attestor.snapshot(), page }
 }

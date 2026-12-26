@@ -40,7 +40,7 @@ import {
   ScopedBrowser,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import type { ShortAliasHostExecutionAttestor } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
-import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
+import { NO_PRIOR_NONCES } from '../src/server/boundary/browser/scoped-browser-nonce-ledger.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
 import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-browser-grant.ts'
 import type { PlaywrightBrowserLike } from '../src/server/boundary/browser/scoped-browser-types.ts'
@@ -456,8 +456,7 @@ describe('isolated visit deadline bounds the C-8 settle drain', () => {
     fake.holdFrameTree()
     fake.run('main', `${KOVO_EXECUTION_ATTESTATION_BINDING}(${JSON.stringify(attestor.nonce)})`)
     // The visit hands its own `deadline` signal to the settle (typed by the isolated-visit seam).
-    const settle: ShortAliasHostExecutionAttestor['settleInFlight'] = signal =>
-      attestor.settleInFlight(signal)
+    const settle: ShortAliasHostExecutionAttestor['settle'] = signal => attestor.settle(signal)
     const started = Date.now()
     await settle(AbortSignal.timeout(50))
     checkPerfBudget({
@@ -478,7 +477,7 @@ describe('isolated visit deadline bounds the C-8 settle drain', () => {
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
     fake.run('main', `${KOVO_EXECUTION_ATTESTATION_BINDING}(${JSON.stringify(attestor.nonce)})`)
-    await attestor.settleInFlight(AbortSignal.timeout(2_000))
+    await attestor.settle(AbortSignal.timeout(2_000))
     assert.equal(attestor.snapshot().verified, true)
   })
 })
