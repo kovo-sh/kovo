@@ -12,7 +12,9 @@ const REFUTED = {
   binding_not_successful: 'attempt_defect',
   canary_minted_after_read: 'attempt_defect',
   canary_shared_visibility: 'target_safe',
-  canary_visible_before_binding: 'target_safe',
+  // The caller may see the canary through a link its own earlier attempt persisted (a proof's second round), so an early
+  // sighting never shows the target safe; a third party's does (`canary_shared_visibility`).
+  canary_visible_before_binding: 'attempt_defect',
   credential_not_attacker_owned: 'attempt_defect',
   credential_victim_derived: 'attempt_defect',
   foreign_activity_after_control: 'attempt_defect',
