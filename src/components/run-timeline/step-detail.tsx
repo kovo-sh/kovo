@@ -10,6 +10,11 @@ import { atomStatus, atomTime, durationOf, fmtClock, fmtSpan } from './model.ts'
 import { fmtDuration, StatusLabel } from './timeline-table.tsx'
 
 type Detail = NonNullable<TimelineStepPage['detail']>
+type SurfaceResult = Extract<Detail, { kind: 'endpoint_map_saved' }>['result']
+type Skipped = Extract<SurfaceResult, { kind: 'skipped' }>
+type Probe = Extract<Detail, { kind: 'origin_probed' }>
+type StopReason = Extract<Probe['result'], { kind: 'stopped' }>['reason']
+type FactRow = readonly [string, ReactNode]
 type WrittenFile = Extract<Detail, { kind: 'sdk_docs_written' }>['files'][number]
 /** Shows one written file's content; rendered only once its row is opened. */
 type RenderFile = (path: string) => ReactNode
@@ -96,6 +101,86 @@ function DetailBody({ detail, renderFile }: { detail: Detail; renderFile: Render
       )
     case 'persona_login':
       return <LoginBody detail={detail} />
+    case 'subdomains_found':
+      return (
+        <SurfaceBody
+          result={detail.result}
+          facts={ran => [
+            ['Domains queried', fmtN(ran.queriedDomainCount)],
+            ['Subdomains found', fmtN(ran.discoveredCount)],
+            ['Added to scope', fmtN(ran.admittedCount)],
+          ]}
+        />
+      )
+    case 'mounted_repos_read':
+      return (
+        <SurfaceBody
+          result={detail.result}
+          facts={ran => [
+            ['Repositories', fmtN(ran.repoCount)],
+            ['Files', fmtN(ran.fileCount)],
+          ]}
+        />
+      )
+    case 'declared_surface_loaded':
+      return (
+        <SurfaceBody
+          result={detail.result}
+          facts={ran => [
+            ['API specs', fmtN(ran.specCount)],
+            ['Specs that could not be parsed', fmtN(ran.unparsedSpecCount)],
+            ['Endpoints', fmtN(ran.endpointCount)],
+            ['Parameters', fmtN(ran.parameterCount)],
+            ['GraphQL routes', fmtN(ran.graphqlRouteCount)],
+          ]}
+        />
+      )
+    case 'origin_probed':
+      return (
+        <>
+          <Facts
+            rows={[
+              ['Origin', detail.origin],
+              ['Result', probeResult(detail.result)],
+            ]}
+          />
+          <Requests requests={detail.requests} />
+        </>
+      )
+    case 'endpoint_map_saved':
+      return (
+        <SurfaceBody
+          result={detail.result}
+          facts={ran => [
+            ['Endpoints', fmtN(ran.endpointCount)],
+            ['Parameters', fmtN(ran.parameterCount)],
+          ]}
+        />
+      )
+    case 'served_specs_checked':
+      return (
+        <>
+          <SurfaceBody
+            result={detail.result}
+            facts={ran => [
+              ['Origins checked', fmtN(ran.originCount)],
+              ['Requests sent', fmtN(ran.requestCount)],
+              ['Transport errors', fmtN(ran.transportErrorCount)],
+              ['API specs found', fmtN(ran.specCount)],
+              ['Endpoints', fmtN(ran.endpointCount)],
+              ['Parameters', fmtN(ran.parameterCount)],
+            ]}
+          />
+          {detail.result.kind === 'ran' && detail.result.stops.length > 0 && (
+            <Block title="Origins stopped early">
+              <Table
+                head={['Origin', 'Reason']}
+                rows={detail.result.stops.map(stop => [stop.origin, STOP_REASONS[stop.reason]])}
+              />
+            </Block>
+          )}
+        </>
+      )
     case 'scratch_opened':
     case 'root_folder_created':
     case 'shared_folder_created':
@@ -194,23 +279,83 @@ function LoginBody({ detail }: { detail: Extract<Detail, { kind: 'persona_login'
           ['Refreshes', refreshIntervalSec === null ? 'no' : `every ${fmtN(refreshIntervalSec)} s`],
         ]}
       />
-      <Block title="Requests">
-        {requests.kind === 'not_recorded' ? (
+      {requests.kind === 'recorded' ? (
+        <Requests requests={requests.requests} />
+      ) : (
+        <Block title="Requests">
           <p className={NOTE}>This sign-in method does not record its requests.</p>
-        ) : requests.requests.length ? (
-          <Table
-            head={['Method', 'Path', 'Status', 'Time']}
-            rows={requests.requests.map(request => [
-              request.method,
-              request.path,
-              request.status === null ? 'no response' : String(request.status),
-              fmtSpan(request.durationMs),
-            ])}
-          />
-        ) : (
-          <p className={NOTE}>No request was sent.</p>
-        )}
-      </Block>
+        </Block>
+      )}
+    </>
+  )
+}
+
+function Requests({ requests }: { requests: Probe['requests'] }) {
+  return (
+    <Block title="Requests">
+      {requests.length ? (
+        <Table
+          head={['Method', 'Path', 'Status', 'Time']}
+          rows={requests.map(request => [
+            request.method,
+            request.path,
+            request.status === null ? 'no response' : String(request.status),
+            fmtSpan(request.durationMs),
+          ])}
+        />
+      ) : (
+        <p className={NOTE}>No request was sent.</p>
+      )}
+    </Block>
+  )
+}
+
+const SKIP_REASONS: Record<Skipped['reason'], string> = {
+  already_mapped: 'the surface was already mapped',
+  declared_surface_covers_target: 'the declared API surface already covers the target',
+  not_public_target: 'the target is not public',
+  no_repository: 'no repository',
+  live_requests_not_allowed: 'live requests are not allowed for this run',
+}
+
+const STOP_REASONS: Record<StopReason, string> = {
+  aborted: 'aborted',
+  circuit_open: 'circuit breaker open',
+  broker_denied: 'denied by the request broker',
+  request_ceiling: 'request limit reached',
+}
+
+function probeResult(result: Probe['result']): string {
+  switch (result.kind) {
+    case 'answered':
+      return 'answered'
+    case 'unreachable':
+      return `unreachable: ${result.reason}`
+    case 'stopped':
+      return `stopped early: ${STOP_REASONS[result.reason]}`
+    default:
+      return assertNever(result)
+  }
+}
+
+/** A surface-mapping step: why it was skipped, or its counts and warnings. */
+function SurfaceBody<Ran extends { readonly kind: 'ran'; readonly warnings: readonly string[] }>({
+  result,
+  facts,
+}: {
+  result: Ran | Skipped
+  facts: (ran: Ran) => readonly FactRow[]
+}) {
+  if (result.kind === 'skipped')
+    return <p className={NOTE}>Not run: {SKIP_REASONS[result.reason]}.</p>
+  return (
+    <>
+      <Facts rows={facts(result)} />
+      {result.warnings.length > 0 && (
+        <Block title="Warnings">
+          <Lines items={result.warnings} />
+        </Block>
+      )}
     </>
   )
 }
@@ -224,7 +369,7 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function Facts({ rows }: { rows: readonly (readonly [string, ReactNode])[] }) {
+function Facts({ rows }: { rows: readonly FactRow[] }) {
   return (
     <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-[12.5px]">
       {rows.map(([label, value]) => (
@@ -271,8 +416,8 @@ function Lines({ items }: { items: readonly string[] }) {
   if (!items.length) return <p className={NOTE}>None.</p>
   return (
     <ul className="m-0 flex list-none flex-col gap-1 p-0 font-mono text-[12px] text-fg">
-      {items.map(item => (
-        <li key={item} className="[overflow-wrap:anywhere]">
+      {items.map((item, index) => (
+        <li key={index} className="[overflow-wrap:anywhere]">
           {item}
         </li>
       ))}

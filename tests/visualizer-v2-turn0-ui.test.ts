@@ -105,7 +105,7 @@ function failedSignIn() {
 
 const phasesOf = (events: Parameters<typeof buildRunTimeline>[0], executing = false) =>
   buildRunTimeline(events, executing).phases
-const ALL = new Set(['turn0', 'persona_auth', 'code_graph', 'root_brief'])
+const ALL = new Set(['turn0', 'persona_auth', 'surface_map', 'code_graph', 'root_brief'])
 const says = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =>
   timelineRows(phases, open).map(row => `${row.level} ${row.name}: ${row.status.label}`)
 
@@ -155,7 +155,7 @@ test('open rows show every sign-in, its failure, and the steps the run never rea
     '2 Run persona auth preflight: has failure',
     '3 user_a login: ok',
     '3 user_b login: failed',
-    '2 Provision workspaces and shared plane: not reached: a sign-in failed',
+    "2 Map the target's surface: not reached: a sign-in failed",
   ])
   const html = table(phases, ALL)
   assert.ok(html.includes('213 ms') && html.includes('190 ms') && html.includes('403 ms'))
@@ -261,12 +261,68 @@ test('a failed code graph marks its parents while later steps still show', () =>
   )
 })
 
+test('surface-mapping pages show counts, warnings, early stops and why a step was skipped', () => {
+  const rec = recorder()
+  const map = rec.attempt('surface_map')
+  const asIs = { run: ignore, failed: () => null, scrub: String }
+  map.trace({
+    ...asIs,
+    atom: { kind: 'subdomains_found' },
+    succeeded: () => ({
+      kind: 'subdomains_found',
+      result: { kind: 'skipped', reason: 'not_public_target' },
+    }),
+  })
+  map.trace({
+    ...asIs,
+    atom: { kind: 'served_specs_checked' },
+    succeeded: () => ({
+      kind: 'served_specs_checked',
+      result: {
+        kind: 'ran',
+        originCount: 2,
+        requestCount: 1234,
+        transportErrorCount: 0,
+        specCount: 1,
+        endpointCount: 5,
+        parameterCount: 6,
+        stops: [{ origin: ORIGIN, reason: 'circuit_open' }],
+        warnings: ['a spec was too large'],
+      },
+    }),
+  })
+  const unreachable = () => ({
+    kind: 'origin_probed' as const,
+    origin: ORIGIN,
+    requests: [{ method: 'GET', path: '/', status: null, durationMs: 5_000 }],
+    result: { kind: 'unreachable' as const, reason: 'transport_error' },
+  })
+  assert.throws(() =>
+    map.trace({
+      atom: { kind: 'origin_probed', origin: ORIGIN },
+      run: () => {
+        throw new Error('no answer')
+      },
+      succeeded: unreachable,
+      failed: unreachable,
+      scrub: String,
+    }),
+  )
+  assert.ok(stepPage(rec.events, 'find subdomains').includes('Not run: the target is not public.'))
+  const served = stepPage(rec.events, 'look for API specs the target serves')
+  for (const text of ['1,234', ORIGIN, 'circuit breaker open', 'a spec was too large'])
+    assert.ok(served.includes(text), text)
+  const probe = stepPage(rec.events, `probe ${ORIGIN}`)
+  for (const text of ['unreachable: transport_error', 'no response', '5.0 s', 'no answer'])
+    assert.ok(probe.includes(text), text)
+})
+
 test('an older run says so and shows no time, bar or success', () => {
   const phases = phasesOf([])
   assert.equal(timeAxis(phases, START), null)
   const rows = timelineRows(phases, ALL)
-  assert.equal(rows.length, 8)
-  for (const row of rows.slice(0, 6)) {
+  assert.equal(rows.length, 9)
+  for (const row of rows.slice(0, 7)) {
     assert.equal(row.status.label, 'not recorded for this run')
     assert.equal(durationOf(row.time, START), null)
   }
