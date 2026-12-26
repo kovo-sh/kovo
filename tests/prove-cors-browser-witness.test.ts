@@ -47,7 +47,7 @@ const PERSONA = 'principal_b'
 const SESSION = 'sess-b-7f3a9c'
 const VICTIM_EMAIL = 'victim-b@tenant-b.test'
 
-type CorsTwin = 'reflect_credentials' | 'strict'
+type CorsTwin = 'reflect_credentials' | 'null_origin' | 'strict'
 
 /** Loopback `/api/me`: the session cookie reads the victim profile; anonymous reads get a decisive 401. */
 async function startTarget(
@@ -57,6 +57,10 @@ async function startTarget(
     const headers: Record<string, string> = { 'content-type': 'application/json' }
     if (twin === 'reflect_credentials' && req.headers.origin) {
       headers['access-control-allow-origin'] = req.headers.origin
+      headers['access-control-allow-credentials'] = 'true'
+    }
+    if (twin === 'null_origin' && req.headers.origin === 'null') {
+      headers['access-control-allow-origin'] = 'null'
       headers['access-control-allow-credentials'] = 'true'
     }
     const authed = (req.headers.cookie ?? '').split(/;\s*/).includes(`sid=${SESSION}`)
@@ -86,8 +90,9 @@ async function recordArm(
   origin: string,
   principal: string,
   cookie: string | null,
+  from = CANARY,
 ): Promise<WitnessedWireExchange> {
-  const requestHeaders: Record<string, string> = { origin: CANARY, ...(cookie ? { cookie } : {}) }
+  const requestHeaders: Record<string, string> = { origin: from, ...(cookie ? { cookie } : {}) }
   const res = await fetch(`${origin}/api/me`, { headers: requestHeaders })
   const id = `ex-${++seq}`
   return sealWitnessedWireExchange({
@@ -106,11 +111,11 @@ async function recordArm(
   })
 }
 
-async function recordArms(origin: string) {
+async function recordArms(origin: string, from = CANARY) {
   return {
     canaryOrigin: CANARY,
-    victimRead: await recordArm(origin, PERSONA, `sid=${SESSION}`),
-    anonControl: await recordArm(origin, 'anonymous', null),
+    victimRead: await recordArm(origin, PERSONA, `sid=${SESSION}`, from),
+    anonControl: await recordArm(origin, 'anonymous', null, from),
   }
 }
 
@@ -207,6 +212,40 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
     assert.equal(witnessGap, '')
   })
 
+  test('ACAO: null hands the account to a sandboxed frame of the canary page: confirms', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const target = await startTarget('null_origin')
+    targets.push(target)
+    const counters: string[] = []
+    const port = { kind: 'bound', read: readerFor(custodyWith(sessionCookie('None'))) } as const
+    const arms = await recordArms(target.origin, 'null')
+    const { verdict, witnessGap } = await settleCorsRead(hostWith(port, counters), round(), arms)
+    assert.equal(verdict.confirmed, true, `${verdict.reason} ${witnessGap}`)
+    assert.equal(verdict.evidence.authMode, 'browser_witnessed')
+  })
+
+  test('clean twins of ACAO: null: a Lax session stays home, a strict server blocks the frame (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const lax = await startTarget('null_origin')
+    const strict = await startTarget('strict')
+    targets.push(lax, strict)
+    const port = { kind: 'bound', read: readerFor(custodyWith(sessionCookie('Lax'))) } as const
+    const arms = await recordArms(lax.origin, 'null')
+    const { verdict, witnessGap } = await settleCorsRead(hostWith(port, []), round(), arms)
+    assert.equal(verdict.confirmed, false)
+    assert.equal(verdict.rejectedBy, 'cors_browser_witness_missing', witnessGap)
+    assert.match(witnessGap, /cors_browser_read_missing_private_leaf/)
+    const probe = await readerFor(custodyWith(sessionCookie('None')))(PERSONA, {
+      canaryOrigin: CANARY,
+      from: 'opaque_child',
+      targetUrl: `${strict.origin}/api/me`,
+      method: 'GET',
+      universe: CANONICAL_LOGIN,
+      signal: AbortSignal.timeout(15_000),
+    })
+    assert.equal(probe.kind, 'blocked', JSON.stringify(probe))
+  })
+
   test('clean twin: Chromium natively blocks the read, no witness, kernel rejects (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const target = await startTarget('strict')
@@ -215,6 +254,7 @@ describe('header_contract CORS browser witness (real Chromium)', () => {
     const read = readerFor(custodyWith(sessionCookie('None')))
     const probe = await read(PERSONA, {
       canaryOrigin: CANARY,
+      from: 'canary',
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
@@ -302,6 +342,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
       assert.fail('a persona with no browser cookies never launches Chromium'),
     )(PERSONA, {
       canaryOrigin: CANARY,
+      from: 'canary',
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
@@ -313,6 +354,7 @@ describe('header_contract CORS browser witness: no runtime fails closed', () => 
     })
     const sameOrigin = await readerFor(custodyWith(sessionCookie('None')))(PERSONA, {
       canaryOrigin: target.origin,
+      from: 'canary',
       targetUrl: `${target.origin}/api/me`,
       method: 'GET',
       universe: CANONICAL_LOGIN,
@@ -341,6 +383,7 @@ test('an https canary for a non-loopback http target fails closed before launch 
     assert.fail('a canary whose scheme the page cannot run on never launches Chromium'),
   )(PERSONA, {
     canaryOrigin: CANARY,
+    from: 'canary',
     targetUrl: `${target}/api/me`,
     method: 'GET',
     universe: CANONICAL_LOGIN,

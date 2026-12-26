@@ -105,7 +105,11 @@ test('a proof-setup code refutes no sibling attempt, and is itself never a lead'
 })
 
 test('clean twin: a genuine refutation of the same object still holds the lead back', () => {
-  for (const code of ['same_principal', 'probe_empty_data', 'canary_absent_from_probe_data']) {
+  for (const code of [
+    'public_resource',
+    'shared_tenant_resource',
+    'canary_absent_from_probe_data',
+  ]) {
     assert.equal(isKernelRefutation(code), true, code)
     assert.deepEqual(leadsBeside(code), [], code)
   }

@@ -10,6 +10,8 @@
  *     result carries `err.killed === true` plus `idleHang`, so callers treat it as a timeout and can name the hang.
  *   - Normal exit: the group is reaped too (a backgrounded grandchild still holding the stdout pipe would
  *     otherwise keep the child's `close` from ever firing).
+ *   - Escaped process (its own group, e.g. a detached server the test never stopped) still holding a pipe once the
+ *     group is gone: the pipes are drained and dropped, and one stderr line names the leak. It never changes `err`.
  *   - Runner exit / `SIGINT` / `SIGTERM` / `SIGHUP`: every live child group gets a synchronous `SIGKILL` (detached
  *     groups no longer share the runner's group, so the runner reaps them itself).
  *
@@ -20,6 +22,7 @@ import { statSync } from 'node:fs'
 import type { Readable } from 'node:stream'
 import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
+import { drainExitedChild } from './exit-settled-spawn.mts'
 
 /** Group `SIGTERM` -> `SIGKILL` escalation grace on a timed-out test child. */
 export const FAST_TEST_KILL_GRACE_MS = 5_000
@@ -138,6 +141,8 @@ export function spawnTestChild(
     let spawnError: NodeJS.ErrnoException | null = null
     let killError: unknown = null
     let killing: Promise<void> | null = null
+    let exitedAt: number | null = null
+    let heldPipes: readonly string[] = []
     const stopGroup = (start: () => Promise<unknown>): Promise<void> =>
       (killing ??= Promise.resolve()
         .then(start)
@@ -179,6 +184,11 @@ export function spawnTestChild(
         outBytes += chunk.length
         if (outBytes > opts.maxOutputBytes) {
           overflow = true
+          // Already draining: an escaped process that never stops writing must not keep the drain going.
+          if (exitedAt !== null) {
+            child.stdout?.destroy()
+            child.stderr?.destroy()
+          }
           void stopGroup(() => killGroup('SIGTERM'))
           return
         }
@@ -191,11 +201,13 @@ export function spawnTestChild(
       // Never spawned: no `exit` / group to reap, and `close` is not guaranteed.
       if (groupPid === undefined) void finish(null, null)
     })
-    let exitedAt: number | null = null
-    // Exit (not close): a lingering grandchild holding the pipe keeps `close` pending until its group is reaped.
+    // Exit (not close): a lingering grandchild holding the pipe keeps `close` pending until its group is reaped, and
+    // one that left the group keeps it pending for its whole life. Dropping the drained pipes lets `close` fire.
     child.on('exit', () => {
       exitedAt = performance.now()
       void stopGroup(() => Promise.all(teardown.map(fn => fn())))
+        .then(() => (killError === null ? drainExitedChild(child) : []))
+        .then(held => (heldPipes = held))
     })
     let settled = false
     const finish = async (code: number | null, signal: NodeJS.Signals | null): Promise<void> => {
@@ -212,6 +224,14 @@ export function spawnTestChild(
       if (killError)
         stderr += `\nfast-test-spawn: ${String((killError as Error).message ?? killError)}\n`
       const cmd = `${file} ${args.join(' ')}`
+      if (heldPipes.length > 0) {
+        const leak =
+          `fast-test-spawn: leaked process: ${heldPipes.join(' + ')} still held after the test's process group ` +
+          `was gone (a process it started in another group outlived it): ${cmd.replace(/\s+/g, ' ')}\n`
+        stderr += `\n${leak}`
+        // Callers drop a passing child's stderr, so the runner's own log names the leak too.
+        process.stderr.write(leak)
+      }
       let err: TestChildError | null = null
       if (spawnError) {
         const e: NodeJS.ErrnoException = spawnError

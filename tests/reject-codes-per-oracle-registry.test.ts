@@ -58,7 +58,10 @@ test('registries are disjoint, codes are snake_case, and no class value is refut
       for (const [code, value] of Object.entries(r[table])) {
         assert.ok(CODE_RE.test(code), `${r.registry}.${table}: ${code}`)
         if (table === 'refuted')
-          assert.ok(value === true || value === 'target_safe', `${r.registry}.refuted: ${code}`)
+          assert.ok(
+            ['target_safe', 'attempt_defect'].includes(value),
+            `${r.registry}.refuted: ${code}`,
+          )
         else assert.notEqual(value, 'refuted', `${r.registry}.${table}: ${code} belongs in refuted`)
       }
     }
@@ -68,14 +71,14 @@ test('registries are disjoint, codes are snake_case, and no class value is refut
 test('a code or registry id registered twice fails closed', () => {
   const cases: readonly (readonly OracleRejectCodes[])[] = [
     [
-      registry('a', { kernel: { dup_code: 'integrity' } }),
+      registry('a', { kernel: { dup_code: 'script_defect' } }),
       registry('b', { kernel: { dup_code: 'glue' } }),
     ],
     [
-      registry('a', { kernel: { dup_code: 'integrity' } }),
-      registry('b', { refuted: { dup_code: true } }),
+      registry('a', { kernel: { dup_code: 'script_defect' } }),
+      registry('b', { refuted: { dup_code: 'attempt_defect' } }),
     ],
-    [registry('a', { host: { dup_code: 'glue' }, refuted: { dup_code: true } })],
+    [registry('a', { host: { dup_code: 'glue' }, refuted: { dup_code: 'attempt_defect' } })],
     [registry('a', { kernel: { x_code: 'glue' } }), registry('a', { kernel: { y_code: 'glue' } })],
   ]
   for (const regs of cases)
@@ -97,7 +100,8 @@ test('merged tables are frozen, lossless, and classify every registered code to 
   for (const r of ORACLE_REJECT_CODE_REGISTRIES) {
     for (const [code, cls] of [...Object.entries(r.kernel), ...Object.entries(r.host)]) {
       assert.ok(isClassifiedRejectCode(code), code)
-      assert.equal(classifyKernelRejectCode(code), cls, `${r.registry}: ${code}`)
+      const folded = cls === 'script_defect' || cls === 'provenance_taint' ? 'integrity' : cls
+      assert.equal(classifyKernelRejectCode(code), folded, `${r.registry}: ${code}`)
       assert.equal(isKernelRefutation(code), false, code)
     }
     for (const code of Object.keys(r.refuted)) {

@@ -3,20 +3,20 @@ import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from '.
 
 const KERNEL = {
   // Sealed-custody gaps: the host could not bind an arm, a span or a token (never a refutation).
-  address_not_host_minted: 'integrity',
-  probe_token_unbound: 'integrity',
-  window_shape_mismatch: 'integrity',
-  probe_span_unsealed: 'integrity',
-  control_span_unbound: 'integrity',
-  control_span_unsealed: 'integrity',
-  trigger_span_unbound: 'integrity',
-  store_unserved: 'integrity',
-  oob_canary_not_host_minted: 'integrity',
-  oob_control_canary_not_host_minted: 'integrity',
-  oob_arms_malformed: 'integrity',
-  oob_write_not_before_trigger: 'integrity',
-  oob_boundary_planes_unsealed: 'integrity',
-  oob_address_class_unattested: 'integrity',
+  address_not_host_minted: 'script_defect',
+  probe_token_unbound: 'script_defect',
+  window_shape_mismatch: 'script_defect',
+  probe_span_unsealed: 'script_defect',
+  control_span_unbound: 'script_defect',
+  control_span_unsealed: 'script_defect',
+  trigger_span_unbound: 'script_defect',
+  store_unserved: 'script_defect',
+  oob_canary_not_host_minted: 'script_defect',
+  oob_control_canary_not_host_minted: 'script_defect',
+  oob_arms_malformed: 'script_defect',
+  oob_write_not_before_trigger: 'script_defect',
+  oob_boundary_planes_unsealed: 'script_defect',
+  oob_address_class_unattested: 'script_defect',
   // A callback from the host itself (or an unattested peer) is no target egress: an evidence gap, never a refutation.
   oob_self_hit: 'inconclusive',
   // The benign control twin is missing, unserved, after the probe, of another shape or not carrying its own token:
@@ -52,17 +52,17 @@ const KERNEL = {
 
 const REFUTED = {
   // The benign control fired too: a generic prefetcher fetches any URL, so the probe callback proves nothing.
-  oob_benign_control_fired: true,
-  oob_control_window_too_short: true,
-  oob_imds_control_overlap: true,
+  oob_benign_control_fired: 'attempt_defect',
+  oob_control_window_too_short: 'attempt_defect',
+  oob_imds_control_overlap: 'attempt_defect',
   // The carrier's writer is privileged: an admin-configured webhook is the feature, not a boundary violation.
-  oob_internal_writer_privileged: true,
-  oob_internal_control_overlap: true,
+  oob_internal_writer_privileged: 'attempt_defect',
+  oob_internal_control_overlap: 'attempt_defect',
   // Silent target: no connecting listener receipt on the probe canary (and none on any round canary).
   oob_no_connection_hit: 'target_safe',
   // A callback before the trigger is no consequence of the trigger (a create-time prefetcher, an unrelated fetch).
-  oob_pre_trigger_hit: true,
-  oob_readback_echo_not_isolated: true,
+  oob_pre_trigger_hit: 'attempt_defect',
+  oob_readback_echo_not_isolated: 'attempt_defect',
 } as const satisfies Record<string, RefutedReading>
 
 /**

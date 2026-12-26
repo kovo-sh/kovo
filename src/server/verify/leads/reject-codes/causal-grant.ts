@@ -10,7 +10,7 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * window to inspect, which is an integrity fault.
  */
 const KERNEL = {
-  grant_window_unordered: 'integrity',
+  grant_window_unordered: 'script_defect',
   grant_window_write: 'flash_suppliable',
   grant_window_set_cookie: 'flash_suppliable',
   grant_window_redirect_read: 'flash_suppliable',

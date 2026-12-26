@@ -20,6 +20,7 @@ import type { BrowserCrossOriginReadWitness } from '../../kernel/index.ts'
 import {
   extractWireLeafSet,
   privateWireLeaves,
+  requestHeaderValues,
   wireLeafValueDigest,
   type WitnessedWireExchange,
 } from '../../kernel/wire-leaves.ts'
@@ -77,6 +78,15 @@ const readMethodOf = (method: string): 'GET' | 'HEAD' | null => {
   return m === 'GET' || m === 'HEAD' ? m : null
 }
 
+/**
+ * The document the replay reads from: the one whose `Origin` the recorded variant sent. A lone `Origin: null` is a
+ * sandboxed frame of the canary page; every other request is the canary page's own.
+ */
+function readerOf(v: WitnessedWireExchange): PersonaCorsReadTarget['from'] {
+  const origins = requestHeaderValues(v, 'origin')
+  return origins.length === 1 && origins[0] === 'null' ? 'opaque_child' : 'canary'
+}
+
 /** Seeded vs Chromium-attached cookie counts (CDP ExtraInfo; `unobserved` when no ExtraInfo arrived). */
 function cookieCustodyOf(
   outcome: Exclude<CorsCrossOriginReadOutcome, { kind: 'unavailable' }>,
@@ -112,6 +122,7 @@ export async function produceCorsBrowserWitness(
   const privateDigests = new Set(diff.leaves.map(l => wireLeafValueDigest(l.value)))
   const outcome = await port.read(v.principal, {
     canaryOrigin: input.canaryOrigin,
+    from: readerOf(v),
     targetUrl: new URL(v.path, v.origin).href,
     method,
     universe: input.universe,
@@ -145,6 +156,7 @@ export async function produceCorsBrowserWitness(
       isolated: true,
       crossOriginRead: true,
       canaryOrigin: input.canaryOrigin,
+      initiator: outcome.initiator,
       leakedLeafDigest: digest,
     }),
   }

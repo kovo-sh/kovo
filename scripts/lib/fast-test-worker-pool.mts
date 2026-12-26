@@ -59,10 +59,10 @@ import {
   type WarmUnitHistory,
   type WarmUnitRun,
 } from './fast-test-warm-units.mts'
+import { pipedChildExit } from './exit-settled-spawn.mts'
 import {
   type ChildExit,
   childVerdict,
-  closeExit,
   foldInfraVerdict,
   type InfraFault,
 } from './merge-infra-verdict.mts'
@@ -753,20 +753,19 @@ export function spawnIsolatedFastTest(
     })
     const chunks: Buffer[] = []
     let timedOut = ''
-    let settled = false
     const timer = setTimeout(() => {
       timedOut = `no exit within ${timeoutMs}ms; SIGKILL`
       child.kill('SIGKILL')
     }, timeoutMs)
     const settle = (exit: ChildExit): void => {
-      if (settled) return
-      settled = true
       clearTimeout(timer)
       resolve(isolatedResult(exit, file, Buffer.concat(chunks).toString('utf8'), started))
     }
     child.stdout.on('data', (c: Buffer) => chunks.push(c))
-    child.on('error', err => settle({ kind: 'spawn_error', message: err.message }))
-    child.on('close', (code, signal) => settle(closeExit(code, signal, timedOut)))
+    // Its own exit, not `close`: a server the file left behind may hold stdout for its whole life.
+    void pipedChildExit(child).then(exit =>
+      settle(timedOut ? { kind: 'timed_out', detail: timedOut } : exit),
+    )
   })
 }
 

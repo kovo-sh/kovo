@@ -2,15 +2,15 @@ import type { BrowserCswshRejectCode } from '../../../kernel/oracles/browser-csw
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  cswsh_unauth_twin_disclosed: true,
-  cswsh_unauth_twin_changed_state: true,
+  cswsh_unauth_twin_disclosed: 'target_safe',
+  cswsh_unauth_twin_changed_state: 'target_safe',
 } as const satisfies Partial<Record<BrowserCswshRejectCode, RefutedReading>>
 
 const KERNEL = {
-  cswsh_malformed_input: 'integrity',
-  cswsh_custody_unsealed: 'integrity',
-  cswsh_session_unsealed: 'integrity',
-  cswsh_frames_truncated: 'integrity',
+  cswsh_malformed_input: 'script_defect',
+  cswsh_custody_unsealed: 'script_defect',
+  cswsh_session_unsealed: 'script_defect',
+  cswsh_frames_truncated: 'script_defect',
   cswsh_canary_not_cross_site: 'flash_suppliable',
   cswsh_initiator_unbound: 'flash_suppliable',
   cswsh_ambient_cookie_unattested: 'flash_suppliable',
@@ -27,7 +27,7 @@ const KERNEL = {
   // send a client frame; an unplaced round request is a host recording gap. None refutes the claim.
   cswsh_traffic_interleaved: 'flash_suppliable',
   cswsh_idle_socket: 'flash_suppliable',
-  cswsh_traffic_unplaced: 'integrity',
+  cswsh_traffic_unplaced: 'script_defect',
 } as const satisfies Record<
   Exclude<BrowserCswshRejectCode, keyof typeof REFUTED>,
   NonRefutedRejectClass
@@ -43,10 +43,10 @@ export const BROWSER_CSWSH_REJECT_CODES: OracleRejectCodes = {
   registry: 'browser-cswsh',
   kernel: KERNEL,
   host: {
-    cswsh_socket_overflow: 'integrity',
+    cswsh_socket_overflow: 'script_defect',
     cswsh_socket_count: 'flash_suppliable',
     cswsh_handshake_unsettled: 'flash_suppliable',
-    cswsh_socket_unsettled: 'integrity',
+    cswsh_socket_unsettled: 'script_defect',
     cswsh_missing_evidence: 'flash_suppliable',
   },
   refuted: REFUTED,

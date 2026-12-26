@@ -32,6 +32,8 @@
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
  *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing.
+ *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
+ *     never more than this either: a same-site write or read shows no cross-site one.
  *
  * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
  */
@@ -311,8 +313,37 @@ function settledWireOf(
       'intervening_state_pollution',
       `${pollution.code}: the run changed a grant, role or the state under test`,
     )
-  return witnessedReadOf(snapshot, settled)
+  return claimedEffectOf(snapshot, witnessedReadOf(snapshot, settled))
 }
+
+/**
+ * What a settled effect shows of the claim. No sealed fact ties the effect to another site's page, so a cross-site claim
+ * is reviewed from source alone. Asked last: the plane never lifts a refusal.
+ */
+function claimedEffectOf(
+  snapshot: KernelInputSnapshotV1,
+  settled: ThinWireSettlement,
+): ThinWireSettlement {
+  const probe = probeOf(snapshot)
+  if (settled.kind !== 'live_effect' || probe === undefined) return settled
+  const plane = routeEffectPlaneOf(kisOracleIdentityOf(snapshot))
+  switch (plane) {
+    case 'cross_site_boundary':
+      return servedOnlyOf(probe)
+    case 'sink_boundary':
+    case 'state':
+      return settled
+    default:
+      return assertNever(plane, 'RouteEffectPlane')
+  }
+}
+
+/** A served probe whose recorded effect says nothing about the claim. */
+const servedOnlyOf = (probe: KisFact): ThinWireSettlement => ({
+  kind: 'source_only',
+  witness: { kind: 'served_only', probeExchangeId: probe.exchangeId, status: probe.status },
+  bearing: 'fact_not_decisive',
+})
 
 /**
  * An access-control / tenancy READ of an object whose owner named the prober as it set the object up. Being named grants
@@ -391,16 +422,11 @@ function obtainedEffectOf(
     )
   const plane = routeEffectPlaneOf(kisOracleIdentityOf(snapshot))
   switch (plane) {
-    case 'sink_boundary': {
-      const { exchangeId: probeExchangeId, status } = probe
+    case 'sink_boundary':
       return mayStandOnSource(snapshot, probe) || provesLanding(witness, effects)
-        ? {
-            kind: 'source_only',
-            witness: { kind: 'served_only', probeExchangeId, status },
-            bearing: 'fact_not_decisive',
-          }
+        ? servedOnlyOf(probe)
         : notServed()
-    }
+    case 'cross_site_boundary':
     case 'state':
       return stateEffectOf(snapshot, probe, witness, effects, notServed)
     default:

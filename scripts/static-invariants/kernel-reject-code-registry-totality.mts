@@ -200,8 +200,8 @@ const registryOf = (
   kernelType: string,
 ): string => `import type { DemoRejectCode } from '../../../kernel/oracles/demo.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
-const REFUTED = { demo_safe: true } as const satisfies Partial<Record<DemoRejectCode, RefutedReading>>
-const KERNEL = { demo_gap: 'inconclusive', support_only: 'integrity' } as const satisfies ${kernelType}
+const REFUTED = { demo_safe: 'target_safe' } as const satisfies Partial<Record<DemoRejectCode, RefutedReading>>
+const KERNEL = { demo_gap: 'inconclusive', support_only: 'script_defect' } as const satisfies ${kernelType}
 export const DEMO: OracleRejectCodes = { registry: 'demo', kernel: KERNEL, host: {}, refuted: REFUTED }
 `
 

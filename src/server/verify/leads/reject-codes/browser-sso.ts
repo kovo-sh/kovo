@@ -2,15 +2,15 @@ import type { BrowserSsoRejectCode } from '../../../kernel/oracles/browser-sso.t
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  sso_baseline_leaks_canary: true,
-  sso_invalid_callback_accepted: true,
+  sso_baseline_leaks_canary: 'attempt_defect',
+  sso_invalid_callback_accepted: 'attempt_defect',
 } as const satisfies Partial<Record<BrowserSsoRejectCode, RefutedReading>>
 
 const KERNEL = {
   sso_unsupported_class: 'taxonomy_unclassified',
-  sso_malformed_input: 'integrity',
-  sso_weak_canary: 'integrity',
-  sso_callback_untrusted: 'integrity',
+  sso_malformed_input: 'script_defect',
+  sso_weak_canary: 'script_defect',
+  sso_callback_untrusted: 'script_defect',
   sso_receiver_not_cross_site: 'flash_suppliable',
   sso_host_order_broken: 'flash_suppliable',
   sso_redemption_unbound: 'flash_suppliable',

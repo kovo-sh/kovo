@@ -3,9 +3,9 @@ import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from '.
 
 const REFUTED = {
   // G served a self-owned scope, not the superior's object (no grant over the gate).
-  granted_object_not_superior: true,
+  granted_object_not_superior: 'attempt_defect',
   // The granted read is publicly reachable (no privilege boundary was crossed).
-  public_access_veto: true,
+  public_access_veto: 'target_safe',
 } as const satisfies Partial<Record<SelfRoleGrantRejectCode, RefutedReading>>
 
 const KERNEL = {
@@ -19,9 +19,9 @@ const KERNEL = {
   readback_unbound: 'flash_suppliable',
   // R3-05 review 4: the readback cited another principal's record; a self-anchored readback is host-resuppliable.
   readback_not_self_record: 'flash_suppliable',
-  transcript_integrity: 'integrity',
-  missing_exchange: 'integrity',
-  principal_unbound: 'integrity',
+  transcript_integrity: 'script_defect',
+  missing_exchange: 'script_defect',
+  principal_unbound: 'script_defect',
 } as const satisfies Record<
   Exclude<SelfRoleGrantRejectCode, keyof typeof REFUTED>,
   NonRefutedRejectClass

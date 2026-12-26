@@ -10,12 +10,12 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * evidence gap the kernel never judged (`inconclusive`).
  */
 const MISSING_AUTHENTICATION_KERNEL = {
-  missing_arms: 'integrity',
+  missing_arms: 'script_defect',
   probe_denied: 'inconclusive',
-  probe_not_anonymous: 'integrity',
+  probe_not_anonymous: 'script_defect',
   control_not_authenticated: 'inconclusive',
-  non_mutating_method: 'integrity',
-  operation_mismatch: 'integrity',
+  non_mutating_method: 'script_defect',
+  operation_mismatch: 'script_defect',
   credential_lifecycle: 'inconclusive',
   no_persisted_resource: 'inconclusive',
   mutation_not_persisted: 'inconclusive',

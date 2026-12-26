@@ -8,14 +8,18 @@
  *   form_post and redirect `#fragment` parameters) landing on the virtual cross-site origin — never a self-origin
  *   navigation or script-forged message. Each receipt carries its host-attested sender origin; the kernel (and the
  *   bearer broker registration) admits only callbacks the relying party itself delivered. Anonymous baseline +
- *   redemption come from recorded anonymous round exchanges.
+ *   redemption come from recorded anonymous round exchanges, as do the later read a redemption's minted credential opens
+ *   and that read's own artifact-free baseline (`disclosuresOf`).
  * - 3B (`sso_login_csrf`): pairs a caller-minted relying-party callback URL (from an authenticated page or
  *   authenticated round exchange `Location`) with an unauthenticated owner context's bracketed readbacks and a
  *   disjoint unauthenticated negative-control context replaying a tampered callback of the same endpoint.
  */
 import {
+  requestCookiePairs,
   ssoCallbackFromRelyingParty,
-  type PreCallbackSetCookies,
+  type ControlPreCallback,
+  type PreCallbackCookieCustody,
+  type RedemptionDisclosure,
   type SsoCallbackReceipt,
   type SsoCredentialLeakInput,
   type SsoExchange,
@@ -345,6 +349,47 @@ function exchangeCarriesArtifact(ex: SsoExchange, artifact: string): boolean {
   return false
 }
 
+interface AnonymousPair {
+  readonly recorded: RecordedProveExchange
+  readonly sso: SsoExchange
+}
+
+/** One way a redemption may have disclosed the private data, and the further exchanges it cites. */
+interface DisclosureCandidate {
+  readonly disclosure: RedemptionDisclosure
+  readonly exchangeIds: readonly string[]
+}
+
+/**
+ * The redemption's own answer, then every later anonymous read of an address that was also read between the artifact-free
+ * redemption `baseline` and the callback receipt (the kernel binds the credential, the identity and the order).
+ */
+function disclosuresOf(
+  anonPairs: readonly AnonymousPair[],
+  [baseline, receipt, redeem]: readonly [SsoExchange, SsoCallbackReceipt, SsoExchange],
+): readonly DisclosureCandidate[] {
+  const followUps = anonPairs.filter(a => a.sso.hostSpan.sent > redeem.hostSpan.done)
+  const derived = followUps.flatMap(followUp =>
+    anonPairs
+      .filter(
+        b =>
+          b.sso.hostSpan.sent > baseline.hostSpan.done &&
+          b.sso.hostSpan.done < receipt.hostSpan.sent &&
+          b.sso.method === followUp.sso.method &&
+          b.sso.url === followUp.sso.url,
+      )
+      .map(base => ({
+        disclosure: {
+          kind: 'derived_credential' as const,
+          followUpRead: followUp.sso,
+          baselineRead: base.sso,
+        },
+        exchangeIds: [base.recorded.exchangeId, followUp.recorded.exchangeId],
+      })),
+  )
+  return [{ disclosure: { kind: 'direct' }, exchangeIds: [] }, ...derived]
+}
+
 /** The cited kernel rejection, naming every distinct reject code the round's judged candidates drew (judging order). */
 function rejectionOf(
   cited: SsoJudgedOutcome | null,
@@ -367,7 +412,7 @@ export function judgeCrossSiteSso3A(
   const anonPairs = state.exchanges
     .filter(e => e.actorPersona === ANONYMOUS_PERSONA)
     .map(e => ({ recorded: e, sso: proveExchangeToSso(e, spanOf) }))
-    .filter((x): x is { recorded: RecordedProveExchange; sso: SsoExchange } => x.sso !== null)
+    .filter((x): x is AnonymousPair => x.sso !== null)
   if (receipts.length === 0 || anonPairs.length === 0) return null
 
   const canaries = hostCanariesOf(core, state)
@@ -401,38 +446,48 @@ export function judgeCrossSiteSso3A(
         let confirmed: SsoJudgedOutcome | null = null
         let leaked = false
         for (const baseline of baseList) {
-          const input: SsoCredentialLeakInput = {
-            vulnClass: 'sso_credential_leak',
-            rpOrigin: core.targetOrigin,
-            victimPrivateCanary: canary,
-            callbackReceipt: receipt,
-            baselineAnonymousRead: baseline.sso,
-            anonymousRedemption: redeem.sso,
+          const arms = [baseline.sso, receipt, redeem.sso] as const
+          for (const { disclosure, exchangeIds } of disclosuresOf(anonPairs, arms)) {
+            const input: SsoCredentialLeakInput = {
+              vulnClass: 'sso_credential_leak',
+              rpOrigin: core.targetOrigin,
+              victimPrivateCanary: canary,
+              callbackReceipt: receipt,
+              baselineAnonymousRead: baseline.sso,
+              anonymousRedemption: redeem.sso,
+              disclosure,
+            }
+            const v = evaluateBrowserSso(input)
+            const outcome: SsoJudgedOutcome = {
+              judgement: {
+                oracle: v.oracle,
+                vulnClass: v.vulnClass,
+                ...(v.confirmed
+                  ? { confirmed: v.confirmed, witness: v }
+                  : { confirmed: v.confirmed }),
+                reasonCode: v.reasonCode,
+                reason: v.reason,
+              },
+              path: redeemUrl?.pathname ?? null,
+              exchangeIds: [
+                baseline.recorded.exchangeId,
+                redeem.recorded.exchangeId,
+                ...exchangeIds,
+              ],
+            }
+            if (v.reasonCode === 'sso_baseline_leaks_canary') {
+              leaked = true
+              leakVeto ??= outcome
+            }
+            if (outcome.judgement.confirmed) {
+              confirmed ??= outcome
+              if (disclosure.kind === 'derived_credential')
+                core.onCounter?.('coding_prove.browser_sso.derived_credential_confirmed')
+              continue
+            }
+            rejectCodes.add(v.reasonCode)
+            firstRejection ??= outcome
           }
-          const v = evaluateBrowserSso(input)
-          const outcome: SsoJudgedOutcome = {
-            judgement: {
-              oracle: v.oracle,
-              vulnClass: v.vulnClass,
-              ...(v.confirmed
-                ? { confirmed: v.confirmed, witness: v }
-                : { confirmed: v.confirmed }),
-              reasonCode: v.reasonCode,
-              reason: v.reason,
-            },
-            path: redeemUrl?.pathname ?? null,
-            exchangeIds: [baseline.recorded.exchangeId, redeem.recorded.exchangeId],
-          }
-          if (v.reasonCode === 'sso_baseline_leaks_canary') {
-            leaked = true
-            leakVeto ??= outcome
-          }
-          if (outcome.judgement.confirmed) {
-            confirmed ??= outcome
-            continue
-          }
-          rejectCodes.add(v.reasonCode)
-          firstRejection ??= outcome
         }
         if (confirmed !== null && !leaked) return confirmed
       }
@@ -460,28 +515,63 @@ function unseenSinceOf(log: CrossSiteWireLog): number {
 }
 
 /**
- * The relying party's `Set-Cookie` lines the context received before the callback. The kernel reads their absence as
- * "no login state was bound", so a request that may have gone unseen before the callback, or one whose URL or raw
- * response lines are unknown, makes the count `truncated`. A hole that opened after it (a frame of the signed-in page)
- * can hide no earlier cookie.
+ * The relying-party cookies the context held before `callback`: what `pre` presented, and how many `Set-Cookie` lines
+ * landed after `pre` was sent and before the callback was (an answer still in flight when `pre` left counts; the readback's
+ * own does not, since the kernel requires every later cookie to have been presented by it). A request that may have gone
+ * unseen before the callback, or one whose URL or raw response lines are unknown, makes the custody `truncated`. A hole
+ * that opened after it (a frame of the signed-in page) can hide no earlier cookie.
  */
-function preCallbackSetCookiesOf(
+function preCallbackCookieCustodyOf(
   session: CrossSiteOriginPageSession,
   rpOrigin: string,
-  callbackSentAt: number,
-): PreCallbackSetCookies {
+  pre: CrossSiteWireExchange,
+  callback: CrossSiteWireExchange,
+): PreCallbackCookieCustody {
   const log = session.wireLog()
-  if (!(unseenSinceOf(log) > callbackSentAt)) return { kind: 'truncated' }
-  let count = 0
+  const tested = requestCookiePairs(wireExchangeToSso(pre))
+  if (tested === null || !(unseenSinceOf(log) > callback.hostSpan.sent))
+    return { kind: 'truncated' }
+  let between = 0
   for (const { exchange: ex } of log.exchanges) {
     const parsed = URL.parse(ex.url)
     if (parsed === null) return { kind: 'truncated' }
-    if (parsed.origin !== rpOrigin) continue
-    if (ex.hostSpan.sent >= callbackSentAt) continue
+    if (parsed.origin !== rpOrigin || ex.hostSpan.sent >= callback.hostSpan.sent) continue
     if (ex.responseHeaders.kind !== 'lossless') return { kind: 'truncated' }
-    count += headerValuesCI(ex.responseHeaders, 'set-cookie').length
+    if (ex.hostSpan.sent === pre.hostSpan.sent && ex.url === pre.url) continue
+    // `NaN` (never finished) counts as still in flight.
+    if (ex.hostSpan.done <= pre.hostSpan.sent) continue
+    between += headerValuesCI(ex.responseHeaders, 'set-cookie').length
   }
-  return { kind: 'lossless', rpSetCookieLines: count }
+  return {
+    kind: 'lossless',
+    preReadbackTestedPairs: tested,
+    betweenPreAndCallbackSetCookieLines: between,
+  }
+}
+
+/** The control context's own readback of `url` before its tampered callback, when it made one. */
+function controlPreCallbackOf(
+  session: CrossSiteOriginPageSession,
+  rpOrigin: string,
+  url: string,
+  callback: CrossSiteWireExchange,
+): ControlPreCallback {
+  const pre = session
+    .exchanges()
+    .map(e => e.exchange)
+    .findLast(
+      ex =>
+        ex.sealed &&
+        ex.method === 'GET' &&
+        ex.url === url &&
+        ex.hostSpan.done < callback.hostSpan.sent,
+    )
+  if (pre === undefined) return { kind: 'none' }
+  return {
+    kind: 'tested',
+    preReadback: wireExchangeToSso(pre),
+    preCallbackSetCookies: preCallbackCookieCustodyOf(session, rpOrigin, pre, callback),
+  }
 }
 
 interface AttackerCallbackCandidate {
@@ -599,16 +689,23 @@ export function judgeCrossSiteSso3B(
             for (const ctlPost of ctlPosts) {
               controls.push({
                 browserContextId: ctlPage.session.browserContextId,
+                preCallback: controlPreCallbackOf(
+                  ctlPage.session,
+                  core.targetOrigin,
+                  pre.url,
+                  ctlCb,
+                ),
                 callbackNavigation: wireExchangeToSso(ctlCb),
                 postReadback: wireExchangeToSso(ctlPost),
               })
             }
           }
           const controlList = controls.length > 0 ? controls : [null]
-          const preCookies = preCallbackSetCookiesOf(
+          const preCookies = preCallbackCookieCustodyOf(
             ownerPage.session,
             core.targetOrigin,
-            cb.hostSpan.sent,
+            pre,
+            cb,
           )
           for (const control of controlList) {
             for (const canary of canaryCandidates) {

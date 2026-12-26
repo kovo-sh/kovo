@@ -322,7 +322,8 @@ describe('arm-identity-port: reject code wiring', () => {
       arm_identity_caller_principal_reader: 'flash_suppliable',
     }
     for (const [code, cls] of Object.entries(expected)) {
-      assert.equal(IDENTITY_BINDING_REJECT_CODES.kernel[code], cls, code)
+      const reading = cls === 'integrity' ? 'script_defect' : cls
+      assert.equal(IDENTITY_BINDING_REJECT_CODES.kernel[code], reading, code)
       assert.equal(classifyKernelRejectCode(code), cls, code)
       assert.equal(isKernelRefutation(code), false, code)
     }

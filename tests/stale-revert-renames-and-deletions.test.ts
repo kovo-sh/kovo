@@ -126,3 +126,14 @@ test('a branch stacked on a landed one, with main merged in, owns none of main c
     'its own restore still flags',
   )
 })
+
+test('a stale deletion that conflicts with a later edit on main still flags with two merge bases', t => {
+  const h = history()
+  const lower = h.branch('lower', { 'src/lower.ts': 'lower\n' })
+  h.land('add-new', { 'src/new.ts': BODY })
+  const tip = h.stack('upper', lower, { 'src/upper.ts': 'upper\n' })
+  h.landTip(lower, { 'src/lower.ts': 'lower\n' })
+  h.land('edit-new', { 'src/new.ts': `${BODY}export const more = 1\n` })
+  // Modify/delete: merge-tree leaves main's version in the merged tree and only lists the path as conflicted.
+  assert.deepEqual(h.check(t, tip), ['deletion src/new.ts'])
+})

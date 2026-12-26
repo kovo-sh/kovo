@@ -247,27 +247,27 @@ test('predicate 2 scope: a finding covers every oracle, a confirmed capsule not 
   }
 })
 
-test('predicate 3: a refutation in the same oracle, or an integrity failure in ANY oracle, suppresses its scope', () => {
+test('predicate 3: a refutation in the same oracle, or a provenance taint in ANY oracle, suppresses its scope', () => {
   const refuted = [
-    'same_principal',
-    'canary_reflected_from_request',
-    'header_contract',
+    'actor_role_not_below_required',
+    'public_operation_veto',
+    'readback_no_state_delta',
     'oob_no_connection_hit',
     'probe_lacks_canary',
   ]
-  const integrity = 'sandbox_api_misuse' // script error: custody, speaks for every oracle
-  for (const reasonCode of [...refuted, integrity]) {
+  const taint = 'canary_provenance_tainted' // a wire fact of the object: speaks for every oracle
+  for (const reasonCode of [...refuted, taint]) {
     const twin = admissible('r', PATH, { reasonCode })
     assert.deepEqual(
       dropsOf([admissible(), twin]),
       { operation_kernel_refuted: 1, reject_class_not_admissible: 1 },
       reasonCode,
     )
-    // Another oracle's premise refutation never suppresses this oracle; an integrity failure still does.
+    // Another oracle's premise refutation never suppresses this oracle; a provenance taint still does.
     const otherOracle = admissible('o', PATH, { reasonCode, oracle: 'tenancy_canary' })
     assert.deepEqual(
       dropsOf([admissible(), otherOracle]),
-      reasonCode === integrity
+      reasonCode === taint
         ? { operation_kernel_refuted: 1, reject_class_not_admissible: 1 }
         : { reject_class_not_admissible: 1 },
       `${reasonCode} (other oracle)`,
@@ -285,14 +285,16 @@ test('predicate 3: a refutation in the same oracle, or an integrity failure in A
   }
   // A refuted probe that never served (403) still suppresses the same persona on the same path...
   const denied = (persona: string) =>
-    row('d', [{ id: 'd-prb', status: 403, persona }], { reasonCode: 'same_principal' })
+    row('d', [{ id: 'd-prb', status: 403, persona }], {
+      reasonCode: 'actor_role_not_below_required',
+    })
   assert.equal(dropsOf([denied('member_a'), admissible()]).operation_kernel_refuted, 1)
   assert.equal(select([denied('member_a'), admissible()]).refutingCapsules, 1)
   // ...but never another persona's lead on it.
   assert.equal(dropsOf([denied('viewer_a'), admissible()]).operation_kernel_refuted, undefined)
   // A refutation on another operation suppresses nothing here.
   const elsewhere = admissible('e', '/api/orgs/42/api-keys/revoke', {
-    reasonCode: 'same_principal',
+    reasonCode: 'actor_role_not_below_required',
   })
   assert.equal(select([elsewhere, admissible()]).leads.length, 1)
 })

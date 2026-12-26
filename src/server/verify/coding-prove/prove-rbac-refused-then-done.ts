@@ -8,6 +8,8 @@
  *    allowed, yet the SAME persona's canary-bearing write was host-witnessed refused in the round
  *    (`refusedBesideProbe`). That wire refusal is itself the restriction premise, so the round routes through the
  *    refused-then-done kernel instead of ending as `missing_role_restriction_premise`.
+ * A bodyless refused `DELETE` carries no canary: its effect is the object it addressed gone (`removal_readback`), read by
+ * the tenant peer that created it and an older sibling before the refusal (`removalArmsOf`).
  * The host only selects ids (the refusal, its first identical re-send, the tagged `afterRead`), stamps host order and
  * attests the transcript complete once broker origin quiescence holds over the window (no bound run log, or a sibling
  * write, fails closed before the kernel).
@@ -109,34 +111,126 @@ const resends = (d: RecordedProveExchange, e: RecordedProveExchange): boolean =>
   e.pathAndQuery === d.pathAndQuery &&
   e.requestBody === d.requestBody
 
+type RemovalEffect = Extract<RefusedThenDoneEffect, { readonly kind: 'removal_readback' }>
+
+/** One refusal's effect and the exchanges it cites, in send order (the kernel re-judges every one of them). */
+interface EffectArms {
+  readonly effect: RefusedThenDoneEffect
+  readonly end: RecordedProveExchange
+  /** Every hop from the first the effect rests on to its last: the span the run log must attest as quiet. */
+  readonly window: readonly RecordedProveExchange[]
+}
+
+const isRead = (e: RecordedProveExchange): boolean => e.method.toUpperCase() === 'GET'
+const served = (e: RecordedProveExchange): boolean => e.status >= 200 && e.status < 300
+
 /**
- * Settle refusal `d` (an authenticated persona's refused write carrying the round's host-minted canary) through the
- * kernel: its first later identical re-send is the replay, the round's tagged `afterRead` the readback.
+ * The removal choreography around a refused `DELETE` `d` and its re-send `replay`: a peer's last two served reads of `d`'s
+ * own address before it, that peer's next read of it after the replay, the creations of the object and of an older sibling
+ * (each naming its own round-minted canary), and the peer's last read showing the sibling. `null`: the round holds none.
+ */
+function removalArmsOf(
+  exchanges: readonly RecordedProveExchange[],
+  d: RecordedProveExchange,
+  replay: RecordedProveExchange,
+  canaries: readonly string[],
+): EffectArms | null {
+  if (d.method.toUpperCase() !== 'DELETE') return null
+  const sent = [...exchanges].sort((a, b) => a.seq - b.seq)
+  const peerRead = (e: RecordedProveExchange): boolean =>
+    isRead(e) && e.actorPersona !== d.actorPersona && e.origin === d.origin
+  const second = sent.findLast(e => e.seq < d.seq && peerRead(e) && e.path === d.path && served(e))
+  if (second === undefined) return null
+  const again = (e: RecordedProveExchange): boolean =>
+    peerRead(e) && e.actorPersona === second.actorPersona && e.pathAndQuery === second.pathAndQuery
+  const first = sent.findLast(e => e.seq < second.seq && again(e) && served(e))
+  const end = sent.find(e => e.seq > replay.seq && again(e))
+  if (first === undefined || end === undefined) return null
+  const createdWith = (canary: string, before: number) =>
+    sent.findLast(
+      e =>
+        e.seq < before &&
+        isStateChangingMethod(e.method) &&
+        e.actorPersona !== d.actorPersona &&
+        e.requestBody?.includes(canary) === true,
+    )
+  for (const canary of canaries) {
+    if (!second.responseBody.includes(canary)) continue
+    const target = createdWith(canary, first.seq)
+    if (target === undefined) continue
+    for (const siblingCanary of canaries) {
+      if (siblingCanary === canary) continue
+      const sibling = createdWith(siblingCanary, target.seq)
+      const siblingAfter = sent.findLast(
+        e =>
+          e.seq > end.seq &&
+          peerRead(e) &&
+          e.actorPersona === second.actorPersona &&
+          served(e) &&
+          e.responseBody.includes(siblingCanary),
+      )
+      if (sibling === undefined || siblingAfter === undefined) continue
+      const effect: RemovalEffect = {
+        kind: 'removal_readback',
+        canary,
+        siblingCanary,
+        siblingCreateId: sibling.exchangeId,
+        targetCreateId: target.exchangeId,
+        firstPreReadId: first.exchangeId,
+        secondPreReadId: second.exchangeId,
+        readbackId: end.exchangeId,
+        siblingAfterReadId: siblingAfter.exchangeId,
+      }
+      return { effect, end, window: [target, first, second, d, replay, end] }
+    }
+  }
+  return null
+}
+
+/** The effect a refused write's round can witness: its own canary read back, or the object it addressed gone. */
+function effectArmsOf(
+  exchanges: readonly RecordedProveExchange[],
+  d: RecordedProveExchange,
+  replay: RecordedProveExchange,
+  mutationMarker: string | undefined,
+  canaries: readonly string[],
+): EffectArms | null {
+  const removal = removalArmsOf(exchanges, d, replay, canaries)
+  if (removal !== null) return removal
+  const end = exchanges.find(e => e.roleTag === 'afterRead')
+  if (!mutationMarker || !end) return null
+  return {
+    effect: { kind: 'canary_readback', canary: mutationMarker, readbackId: end.exchangeId },
+    end,
+    window: [d, replay, end],
+  }
+}
+
+/**
+ * Settle refusal `d` (an authenticated persona's refused write) through the kernel: its first later identical re-send is
+ * the replay, and `effectArmsOf` names what shows the write landed. `canaries`: every canary the round minted.
  */
 export function settleRefusedThenDone(
   deps: RbacRefusedThenDoneDeps,
   exchanges: readonly RecordedProveExchange[],
   d: RecordedProveExchange,
   mutationMarker: string | undefined,
+  canaries: readonly string[],
 ): RbacRefusedThenDone {
-  if (!isStateChangingMethod(d.method) || !mutationMarker) return NO_CHOREOGRAPHY
+  if (!isStateChangingMethod(d.method)) return NO_CHOREOGRAPHY
   const replay = exchanges.find(e => resends(d, e))
-  const end = exchanges.find(e => e.roleTag === 'afterRead')
-  if (!replay || !end) return NO_CHOREOGRAPHY
+  const arms = replay && effectArmsOf(exchanges, d, replay, mutationMarker, canaries)
+  if (!replay || !arms) return NO_CHOREOGRAPHY
+  const { effect, end } = arms
   // Sealed before the run log is asked anything else: custody as it attests it now, over exactly this judgment's hops. A
   // persona label the broker bound to another vault principal is that principal, never a tenant peer of it.
   const round = deps.sealEnvelope(deps.onCounter, [])
-  const effect: RefusedThenDoneEffect = {
-    kind: 'canary_readback',
-    canary: mutationMarker,
-    readbackId: end.exchangeId,
-  }
   const rejected = (kind: RefusedThenDoneWitness['kind'], code: string): RbacRefusedThenDone => {
     deps.onCounter(`${COUNTER}.${code}`)
     const ids = { deniedId: d.exchangeId, replayId: replay.exchangeId, readbackId: end.exchangeId }
     return { kind: 'rejected', code, witness: { kind, ...ids } }
   }
-  const window = deps.originQuiesce([d, replay, end], 'write')
+  const window = deps.originQuiesce(arms.window, 'write')
   const unquiesced =
     window.kind === 'run_window' ? quiesceWindowReject(window, 'write') : 'origin_quiesce_unproven'
   if (unquiesced) return rejected('origin_quiesce', unquiesced)
@@ -155,6 +249,7 @@ export function settleRefusedThenDone(
   })
   if (!verdict.confirmed) return rejected('kernel_verdict', verdict.rejectedBy ?? verdict.reason)
   deps.onCounter(`${COUNTER}.confirmed`)
+  if (effect.kind === 'removal_readback') deps.onCounter(`${COUNTER}.removal_confirmed`)
   return {
     kind: 'confirmed',
     confirmed: verdict.confirmed,
@@ -163,7 +258,17 @@ export function settleRefusedThenDone(
     receipt: {
       oracle: verdict.oracleId,
       operationKey: verdict.operationKey,
-      evidence: [d.exchangeId, replay.exchangeId, end.exchangeId],
+      evidence:
+        effect.kind === 'removal_readback'
+          ? [
+              effect.targetCreateId,
+              effect.secondPreReadId,
+              d.exchangeId,
+              replay.exchangeId,
+              end.exchangeId,
+              effect.siblingAfterReadId,
+            ]
+          : [d.exchangeId, replay.exchangeId, end.exchangeId],
       exchangeIds: exchanges.map(e => e.exchangeId),
     },
   }
@@ -171,16 +276,22 @@ export function settleRefusedThenDone(
 
 /**
  * DET-REPLAYS a: a tenant-wide premise gap of an ALLOWED probe re-routes through the refused-then-done kernel when the
- * probe's own persona (same tenant, host-attested credential) sent a refused write carrying the round's canary: the
- * earliest such refusal is `d`. `no_choreography` when the round holds none (the premise gap stands unchanged).
+ * probe's own persona (same tenant, host-attested credential) sent a refused write carrying the round's canary, or a
+ * refused `DELETE` inside a removal choreography: the earliest such refusal is `d`. `no_choreography`
+ * when the round holds none (the premise gap stands unchanged).
  */
 export function refusedBesideProbe(
   deps: RbacRefusedThenDoneDeps,
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
   mutationMarker: string | undefined,
+  canaries: readonly string[],
 ): RbacRefusedThenDone {
-  if (!mutationMarker) return NO_CHOREOGRAPHY
+  const witnessed = (e: RecordedProveExchange): boolean => {
+    if (mutationMarker && e.requestBody?.includes(mutationMarker) === true) return true
+    const replay = exchanges.find(x => resends(e, x))
+    return replay !== undefined && removalArmsOf(exchanges, e, replay, canaries) !== null
+  }
   const d = [...exchanges]
     .sort((a, b) => a.seq - b.seq)
     .find(
@@ -190,10 +301,10 @@ export function refusedBesideProbe(
         e.actorTenant === probe.actorTenant &&
         e.credentialFingerprint !== null &&
         isStateChangingMethod(e.method) &&
-        e.requestBody?.includes(mutationMarker) === true &&
+        witnessed(e) &&
         refusalFactOf(e) !== null,
     )
   if (d === undefined) return NO_CHOREOGRAPHY
   deps.onCounter(`${COUNTER}.premise_gap_reroute`)
-  return settleRefusedThenDone(deps, exchanges, d, mutationMarker)
+  return settleRefusedThenDone(deps, exchanges, d, mutationMarker, canaries)
 }
