@@ -62,6 +62,7 @@ import {
   type RoleSlotEvidence,
 } from './prove-rejection-browser-checklist.ts'
 import { clipperOf, traceOf } from './prove-rejection-trace.ts'
+import type { ExchangeHeaderPlane } from './prove-header-planes.ts'
 import type { HostHopCarrier } from './prove-host-hop.ts'
 
 /** Per-exchange trace lines (sibling module; re-exported for existing importers). */
@@ -80,15 +81,15 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly pathAndQuery: string
   readonly query: Readonly<Record<string, string>>
   readonly rawRequestUrl: string
-  readonly rawRequestHeaders: Readonly<Record<string, string>>
+  readonly rawRequestHeaders: ExchangeHeaderPlane<'raw_caller'>
   readonly rawRequestBody: string | undefined
-  readonly requestHeaders: Readonly<Record<string, string>>
+  readonly requestHeaders: ExchangeHeaderPlane<'resolved_request'>
   readonly requestBody: string | undefined
   readonly requestJson: unknown
   /** The structured byte body the hop sent, sealed at record time (replays resend it exactly); absent = a text body. */
   readonly wireRequestBody?: RuntimeWireBody
   readonly status: number
-  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly responseHeaders: ExchangeHeaderPlane<'recorded_response'>
   readonly responseBody: string
   readonly responseJson: unknown
   /** The send port's broker-captured raw response bytes (never script-supplied); absent = none captured. */

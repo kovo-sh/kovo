@@ -41,6 +41,16 @@ const base: RecordedProveExchange = {
   usedHandles: [],
 }
 
+// Compile-time guard: no header plane of a recorded exchange stands in for another.
+const _planeSwaps: RecordedProveExchange[] = [
+  // @ts-expect-error resolved request headers are not the script's raw headers
+  { ...base, rawRequestHeaders: base.requestHeaders },
+  // @ts-expect-error raw script headers are not the resolved request headers
+  { ...base, requestHeaders: base.rawRequestHeaders },
+  // @ts-expect-error request headers are not the response headers
+  { ...base, responseHeaders: base.requestHeaders },
+]
+
 const sentOf = (ex: RecordedProveExchange): string => {
   const [line] = traceOf(
     [ex],
