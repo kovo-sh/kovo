@@ -15,6 +15,7 @@ import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../../src/server/runtime/disposable-handles.ts'
 import { LAB_FORK_SOCKET_FILE } from '../../src/server/runtime/lab/lab-proxy-relay.ts'
+import { WRITE_SURFACE_FORMAT } from '../../src/server/runtime/lab/lab-fork-write-surface.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues } from './pg-fork-server-engine.ts'
 
@@ -100,6 +101,17 @@ export interface ForkIngressEngine {
 const nameOf = (argv: readonly string[]): string => argv[argv.indexOf('--name') + 1] ?? ''
 const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 
+/** What the engine says of a container launched with `run`: its rootfs, and every `--mount` as writable as spelled. */
+function writeSurfaceAnswer(run: readonly string[]): string {
+  const mounts = flagValues(run, '--mount').map(value => {
+    const fields = value.split(',')
+    const field = (key: string): string =>
+      fields.find(f => f.startsWith(`${key}=`))?.slice(key.length + 1) ?? ''
+    return { Type: field('type'), Destination: field('target'), RW: !fields.includes('readonly') }
+  })
+  return JSON.stringify([run.includes('--read-only'), mounts])
+}
+
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
 export function withForkIngress(
   host: TeardownHost,
@@ -110,6 +122,7 @@ export function withForkIngress(
   const served = new Map<string, ForkSocketServer>()
   const state = new Map<string, 'removed' | 'exited'>()
   const routed: ForkSocketServer['routed'][] = []
+  const launched = new Map<string, readonly string[]>()
   const holders = new Set<string>()
   const vitality = (names: readonly string[]): string =>
     names
@@ -122,6 +135,11 @@ export function withForkIngress(
       .join('')
   const docker: DockerRunner = async (args, signal, scope) => {
     if (args[0] === 'inspect' && args[4] === VITALITY_FORMAT) return vitality(args.slice(5))
+    if (args[0] === 'inspect' && args[4] === WRITE_SURFACE_FORMAT) {
+      const run = launched.get(args[5] ?? '')
+      if (run === undefined) throw new Error(`No such container: ${args[5] ?? ''}`)
+      return writeSurfaceAnswer(run)
+    }
     if (args[0] === 'network' && (args.at(-1) ?? '').startsWith('kovo-lab-attachhold-')) {
       if (args[1] === 'create') holders.add(args.at(-1) ?? '')
       if (args[1] === 'rm') holders.delete(args.at(-1) ?? '')
@@ -138,6 +156,7 @@ export function withForkIngress(
       served.set(nameOf(args), server)
       return `${nameOf(args)}-id\n`
     }
+    if (args[0] === 'run') launched.set(nameOf(args), [...args])
     const answered = await inner(args, signal, scope)
     if (args[0] === 'container' && args[1] === 'rm') {
       const name = args.at(-1) ?? ''

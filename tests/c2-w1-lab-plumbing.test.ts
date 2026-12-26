@@ -7,7 +7,6 @@
  *   - the run's sensors (`lab-runner-sensors.ts`, Edge `E2`) own the eBPF collector, not the ext host; a fork's app
  *     container joins the live watched set by `watch_add` and leaves it by `watch_remove` (Edge `E5`).
  *   - cloned PostgreSQL / MySQL servers keep a statement journal the live arguments never switch off.
- *   - Warm Fork Pods: a proof round always checks out a zero-traffic app heap (`heapEpoch === 0`).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -30,10 +29,6 @@ import {
   pgStatementJournalArgs,
 } from '../src/server/runtime/lab/lab-fork-pg-flags.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
-import {
-  checkoutWarmPod,
-  resetOrReuseWarmPod,
-} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openRunSensorJournal } from '../src/server/runtime/lab/lab-runner-sensors.ts'
 import {
   LabPhysicalSensorJournal,
@@ -290,24 +285,4 @@ test('cloned MySQL: general_log TABLE journal; live logging flags never reach it
     'the journal follows every live flag (the last value wins)',
   )
   assert.equal(args[own + 1], '--log-output=TABLE')
-})
-
-test('Warm Fork Pod: a proof round always gets a zero-traffic app heap; explore may reuse a warm one', () => {
-  const warm = {
-    heapEpoch: 3,
-    reset: { kind: 'unbound', reason: 'fork_reset_port_unbound' },
-    persistentMounts: 'unmutated',
-  } as const
-  assert.deepEqual(checkoutWarmPod({ kind: 'proof' }, warm), {
-    kind: 'fresh_app',
-    stateIsolation: 'clean_s0_heap',
-    heapEpoch: 0,
-  })
-  assert.deepEqual(checkoutWarmPod({ kind: 'explore' }, warm), {
-    kind: 'warm',
-    stateIsolation: 'db_reset_dirty_heap',
-    heapEpoch: 3,
-  })
-  const spent = resetOrReuseWarmPod(warm, { kind: 'proof' }, { kind: 'read_only' })
-  assert.deepEqual(spent, { kind: 'cold_fork', reason: 'proof_round_spent' })
 })

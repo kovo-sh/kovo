@@ -117,6 +117,7 @@ function coalescingPlant(plant: DbPlant, seeded: ReadonlyMap<string, DbRowSelect
   return {
     labProvenance: plant.labProvenance,
     introspect: signal => plant.introspect(signal),
+    catalogState: signal => plant.catalogState(signal),
     plant: (req, signal) => plant.plant(req, signal),
     insertOwned: (reqs, signal) => plant.insertOwned(reqs, signal),
     readback: (cell, signal) => plant.readback(cell, signal),

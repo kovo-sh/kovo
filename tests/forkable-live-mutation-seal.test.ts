@@ -31,7 +31,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { liveHopRefusalMessage } from '../src/server/protocol/live-hop-concern.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { CANONICAL_DIAL } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 
 const RUN = 'p0-live-seal'
@@ -97,7 +97,7 @@ async function labOf(t: TestContext, lab: Lab) {
             forkId,
             origin: fork.origin,
             fsSentinel: { kind: 'not_mounted' },
-            warmReset: NO_WARM_RESET,
+            ...FRESH_FORK_POD,
             isAlive: FORK_ALIVE,
             dbSnapshots: NO_FORK_DB,
             dispose,

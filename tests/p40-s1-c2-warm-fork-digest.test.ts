@@ -24,7 +24,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { loneScopeOf } from './helpers/db-scope-read.ts'
 
@@ -140,7 +140,7 @@ function lab(t: TestContext, stack: Stack) {
             forkId,
             origin,
             fsSentinel: { kind: 'not_mounted' },
-            warmReset: NO_WARM_RESET,
+            ...FRESH_FORK_POD,
             isAlive: FORK_ALIVE,
             dbSnapshots,
             dispose,
