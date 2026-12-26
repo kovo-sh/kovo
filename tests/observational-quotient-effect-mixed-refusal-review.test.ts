@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { settleQueryDifferentialRound } from '../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+import { FIRST_ORDER_PAIR_FLOOR } from '../src/server/kernel/causal/effects/observational-quotient-effect.ts'
 import {
   randomizedFixtureRound,
   sixArmRound,
@@ -29,4 +30,16 @@ describe('mixed and partial filter refusals over a coerced lookup (@kernel)', ()
         assert.deepEqual([v.confirmed, v.reasonCode], [false, 'false_arm_error'])
       }
     })
+
+  it('TP twin: r305-oq-mixed-refusal-coerced-lookup-39c9170e33cf-fp / r305-qdiff-status-input-filter-refusal-d958da1fb298-fp', () => {
+    // SYNTHETIC: the same item lookup interpolates the id and nothing refuses: each false predicate answers 200, no row.
+    const { input } = qdiffPins[0]!
+    const answered = (pair: typeof input.pair1) => ({
+      ...pair,
+      falseStep: { ...pair.falseStep, status: 200 },
+    })
+    const vulnerable = { ...input, pair1: answered(input.pair1), pair2: answered(input.pair2) }
+    const v = settleQueryDifferentialRound(randomizedFixtureRound(sixArmRound(vulnerable)))
+    assert.deepEqual([v.confirmed, v.entropyBits], [true, FIRST_ORDER_PAIR_FLOOR], v.reason)
+  })
 })
