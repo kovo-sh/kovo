@@ -113,18 +113,39 @@ const names = (text: string, id: string): boolean =>
 // @syntactic-regex: rfc RFC 3986 3 — the delimiters between path segments and query names / values
 const ADDRESS_DELIMITER = /([/?&=#])/
 
-/** Both control addresses are `anon`'s with its one `target` slot, the only object they still name, swapped. */
+const unjoined = (text: string): string => text.replaceAll('-', '.').replaceAll('_', '.')
+/** `text` names `id`, raw or decoded, also as one part of a `-` / `_` joined token (`item-42`). */
+const carries = (text: string, id: string): boolean =>
+  [text, canonicalizeReflectionText(text).text].some(t => names(unjoined(t), unjoined(id)))
+// @syntactic-regex: rfc RFC 3986 3.2.2 — an IP-literal or IPv4 host: an address whose octets name no object
+const IP_HOST = /^\[|^[\d.]+$/
+/**
+ * What the trio sends beside the address: every header name and value, and the host name. A `Host` header that repeats
+ * the origin is read once, as the origin. `null`: the origin is no URL, so its host may name anything.
+ */
+function besideAddress(trio: readonly FactExchange[]): readonly string[] | null {
+  const url = URL.parse(trio[0]!.origin)
+  if (url === null) return null
+  const headers = trio
+    .flatMap(f => Object.entries(f.requestHeaders))
+    .filter(([k, v]) => k.toLowerCase() !== 'host' || v.trim().toLowerCase() !== url.host)
+  return [...(IP_HOST.test(url.hostname) ? [] : [url.hostname]), ...headers.flat()]
+}
+
+/**
+ * Both control addresses are `anon`'s with its one `target` slot swapped, and that slot is the only place any of the
+ * three requests names a real object: one left anywhere else would let a teaser of it repeat across both controls.
+ */
 function swapsOneSlot(anon: FactExchange, c: readonly FactExchange[], ids: Ids, want: string) {
+  const beside = besideAddress([anon, ...c])
+  if (beside === null) return false
+  const isWant = ids[0].toLowerCase() === want
+  const objects = [ids[0], want, ...(isWant ? [] : anon.objectIds)].filter(id => id !== '')
   const slots = anon.pathAndQuery.split(ADDRESS_DELIMITER)
   return [(id: string) => id, encoded].some(spell => {
     const at = slots.indexOf(spell(ids[0]))
-    const others = slots.filter((_, i) => i !== at)
-    const isWant = ids[0].toLowerCase() === want
-    // Another object left in place would let a teaser of it repeat across both controls.
-    const leavesObject = others.some(
-      s => (want !== '' && names(s, want)) || (!isWant && anon.objectIds.includes(s.toLowerCase())),
-    )
-    if (at < 0 || leavesObject || others.some(s => names(s, ids[0]))) return false
+    const others = [...slots.filter((_, i) => i !== at), ...beside]
+    if (at < 0 || others.some(s => objects.some(id => carries(s, id)))) return false
     return c.every((x, n) => x.pathAndQuery === slots.with(at, spell(ids[n + 1]!)).join(''))
   })
 }

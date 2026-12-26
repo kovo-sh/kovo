@@ -8,7 +8,10 @@ import {
   R305_BE_FACTORIES,
   R305_BE_VARIANTS,
   softReplyBeside,
+  withAbsentTrio,
 } from '../scripts/lib/clean-twin-mutators-r305-be-anon-record-rendering.mts'
+import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
 import type {
   TenancyCanaryExchange,
@@ -200,4 +203,22 @@ test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unre
     const v = judge(softReplyBeside(reply), extra, reply)
     assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
   }
+})
+
+test('@kernel P0 edc5bfe33e28: a target id left beside the swapped slot of both absent controls keeps the veto', () => {
+  const variants = R305_BE_VARIANTS.nameTargetInAbsentControls
+  const confirmed: string[] = []
+  for (const { fixture, subject } of loadAllCorpusSeeds().besideError) {
+    const clean = withAbsentTrio(() => ({ 'x-api-version': '2025-07' }))(subject)
+    if (!clean.applied || !evaluateFuzzSubject(clean.mutated).confirmed) continue
+    confirmed.push(fixture)
+    for (const v of variants) {
+      const twin = R305_BE_FACTORIES.nameTargetInAbsentControls(v)(subject)
+      assert.ok(twin.applied, `${fixture} ${v}`)
+      const verdict = evaluateFuzzSubject(twin.mutated)
+      assert.equal(verdict.confirmed, false, `${fixture} ${v}`)
+      assert.equal(verdict.rejectedBy, 'public_route_or_anon_canary_leak', `${fixture} ${v}`)
+    }
+  }
+  assert.ok(confirmed.length > 0, 'some seed still confirms with controls that name no object')
 })

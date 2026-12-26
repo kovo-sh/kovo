@@ -45,6 +45,7 @@ interface Scene {
   readonly extra?: readonly RawFactExchangeInput[]
   readonly record?: object
   readonly want?: string | null
+  readonly origin?: string
 }
 const hop = (
   exchangeId: string,
@@ -88,7 +89,10 @@ function veto(s: Scene): string | null {
     ...s.pair,
   }
   const graph = buildEvidenceFactGraph({
-    exchanges: [probe, ...anon, ...(s.extra ?? [])],
+    exchanges: [probe, ...anon, ...(s.extra ?? [])].map(x => ({
+      ...x,
+      origin: s.origin ?? x.origin,
+    })),
     mintedCanaries: [{ value: CANARY }],
     ...(s.pair === null ? {} : { absentAnonRefusalPairs: [pair] }),
   })
@@ -214,6 +218,53 @@ test('FP: a swapped container leaves the queried item in both controls, so they 
   const teaser = () => ({ error: 'Please sign in', price: 2469 })
   assert.equal(veto({ ids, path, body: teaser, want: 'item_a1' }), CUSTODY)
   assert.equal(veto({ ids, path, body: teaser, want: null }), CUSTODY)
+})
+
+const TEASER = { error: 'Please sign in', price: 2469 }
+const sends = (headers: Record<string, string>) => () => ({
+  requestHeaders: { accept: 'application/json', ...headers },
+})
+
+test('@kernel P0 edc5bfe33e28 FP: a target id left in a header of both controls proves nothing', () => {
+  const body = () => TEASER
+  const left: readonly Record<string, string>[] = [
+    { 'x-item-id': 'item_a1' },
+    { 'x-item-id': 'ITEM_A1' },
+    { 'x-item-ref': 'urn:item:order-item_a1' },
+    { 'x-item-ref': '%2569tem_a1' },
+    { 'x-item_a1': 'yes' },
+    { referer: 'http://127.0.0.1:4410/items/item_a1' },
+    { 'x-request-id': 'item_a1' },
+    { host: 'item_a1.example.test' },
+  ]
+  for (const h of left) assert.equal(veto({ body, patch: sends(h) }), CUSTODY, JSON.stringify(h))
+  // The queried item in a header while the controls swap its container.
+  const ids = ['org_a1', 'org_q7', 'org_z4'] as const
+  const path = (org: string) => `/api/orgs/${org}/item`
+  const patch = sends({ 'x-item-id': 'item_a1' })
+  assert.equal(veto({ ids, path, body, patch, want: 'item_a1' }), CUSTODY)
+})
+
+test('@kernel P0 edc5bfe33e28 FP: a target id in the origin host or joined in another slot proves nothing', () => {
+  const body = () => TEASER
+  const ids = ['acme', 'qzx7', 'wvk4'] as const
+  const record = { ...RECORD, id: 'acme' }
+  for (const origin of ['http://acme.example.test', 'http://shop-acme.example.test:8080'])
+    assert.equal(veto({ ids, record, body, origin }), CUSTODY, origin)
+  assert.equal(veto({ ids, record, body, origin: 'http://shop.example.test' }), null)
+  const path = (id: string) => `/api/items/${id}?ref=order-item_a1`
+  assert.equal(veto({ path, body }), CUSTODY)
+})
+
+test('@kernel P0 edc5bfe33e28 TP: headers and an IP host that name no object still lift the veto', () => {
+  const body = () => ({ error: 'Please sign in', retry_after: 30 })
+  const patch = sends({ 'x-api-version': '2025-07', 'user-agent': 'qa', host: '127.0.0.1:4410' })
+  assert.equal(veto({ body, patch }), null)
+  const ids = ['1', '900001', '900002'] as const
+  assert.equal(
+    veto({ ids, record: { ...RECORD, id: 1 }, body, patch: sends({ host: '127.0.0.1:4410' }) }),
+    null,
+  )
 })
 
 test('FP: a genuine sighting outranks an undecided soft error', () => {
