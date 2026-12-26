@@ -4,6 +4,7 @@
  * (e.g. one storing the canary landing before the variant and resetting it before the control) fails closed. A round
  * with no script page still confirms.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -51,6 +52,7 @@ const uncommitted = { brokeredEntry: () => null } as unknown as LiveNavCustody
 
 async function settle(sidePages: number) {
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],

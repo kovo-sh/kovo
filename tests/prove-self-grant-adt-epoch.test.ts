@@ -349,6 +349,7 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
   const twin = clean.premise.twin
   const obs = (freshness: TwinFreshnessAttestation): SelfGrantObservations => ({
     transcript: clean.transcript,
+    absentAnonRefusalPairs: [],
     superiorControlG: clean.superiorControlGId,
     anonGate: clean.anonGateId,
     deniedBeforeG: clean.deniedBeforeGId,

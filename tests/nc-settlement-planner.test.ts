@@ -87,6 +87,8 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
       slow({ kind: 'own', persona: probe.actorPersona, detail: premise.kind })(),
     smallIntPath: (probe, premise) =>
       slow({ kind: 'path', persona: probe.actorPersona, detail: premise.kind })(),
+    absentAnonPair: (probe, objectIds) =>
+      slow({ kind: 'absent', persona: probe.actorPersona, detail: objectIds.join() })(),
     redirectTwin: (variant, canaryOrigin) =>
       slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
     hostRoleLeg: (role, send) => slow({ kind: 'role', persona: role, detail: send.kind })(),
@@ -270,6 +272,9 @@ describe('armNegControls', () => {
       },
       smallIntPath: async () => {
         sent.push('path')
+      },
+      absentAnonPair: async () => {
+        sent.push('absent')
       },
       redirectTwin: async () => {
         sent.push('twin')

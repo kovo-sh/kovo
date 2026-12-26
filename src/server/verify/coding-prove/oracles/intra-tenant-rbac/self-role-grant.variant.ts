@@ -83,11 +83,15 @@ import { attestTwinFreshness } from '../../prove-twin-freshness.ts'
 import { replayProveWireBody } from '../../prove-recorded-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
-import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
+import { armAbsentAnonRefusalPair, armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
 import { refetchKnownSchema } from '../../prove-self-grant-schema-refetch.ts'
 import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
-import { authzRoundFacts, sealRoundEnvelope } from '../../prove-round-envelope.ts'
+import {
+  absentAnonRefusalPairsOf,
+  authzRoundFacts,
+  sealRoundEnvelope,
+} from '../../prove-round-envelope.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import {
   factLogMembersOf,
@@ -645,6 +649,7 @@ async function settleSelfGrantSlots(
   // The bound slots are the round's adjudicated probe + slots (receipt attribution, post-settlement write guard).
   adjudicateRoundProbe(state, probe, slot.values())
   await armPlannedAnonReplay(core, state, input, deniedBefore)
+  await armAbsentAnonRefusalPair(core, state, deniedBefore, [])
   const anon = state.exchanges.findLast(
     e =>
       e.actorPersona === ANON &&
@@ -692,6 +697,7 @@ async function settleSelfGrantSlots(
     transcript: authzRoundFacts(round, round.exchanges).map((fact, n) =>
       bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
     ),
+    absentAnonRefusalPairs: absentAnonRefusalPairsOf(round),
     superiorControlG: s('superiorControl').exchangeId,
     anonGate: anon.exchangeId,
     deniedBeforeG: deniedBefore.exchangeId,

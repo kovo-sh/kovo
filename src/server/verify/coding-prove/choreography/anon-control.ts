@@ -431,7 +431,7 @@ async function sendServerErrorAnchorRead(
 }
 
 /** A host control send: a failure is counted, never silent; settlement judges a missing control. */
-async function sendCounted(
+export async function sendCounted(
   core: ProveHostCore,
   sendOnce: () => Promise<RecordedRoundExchange>,
 ): Promise<RecordedRoundExchange | null> {

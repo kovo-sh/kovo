@@ -1,0 +1,208 @@
+/**
+ * AKS W1d, absent-object controls over the production in-process seam and a real 127.0.0.1 app (no internal mocks).
+ *
+ * The app refuses an anonymous project read with a `401`, but answers its plain-text client with a `200 { error, .. }`.
+ * That reply alone may be a teaser of the project, so it vetoes the member's cross-project read. The host asks the same
+ * address for two projects that were never issued, each on a jar of its own, and the kernel judges the differential:
+ *   - vulnerable: both absent projects get the same reply up to the requested id, so the read confirms;
+ *   - clean twins: a reply that says something of the real project only keeps the veto, and so does an enforced read.
+ */
+import assert from 'node:assert/strict'
+import { randomInt, randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+import {
+  createSeamScanRuntimeOnHost,
+  createSeamScanSharedHost,
+  type SeamScanSharedHost,
+} from './helpers/seam-scan-runtime.ts'
+
+type Json = Record<string, unknown>
+interface Project {
+  readonly id: string
+  readonly owner: string
+  readonly name: string
+}
+interface App {
+  readonly mintId: () => string
+  /** What the plain-text client's anonymous reply says beside its error (`null` project: none has that id). */
+  readonly beside: (project: Project | null, id: string) => Json
+  /** Owning any project opens every other one. */
+  readonly vulnerable: boolean
+}
+const PREFIXED = (): string => `prj_${randomUUID().replaceAll('-', '').slice(0, 14)}`
+const REFUSAL: App = {
+  mintId: PREFIXED,
+  beside: (_project, id) => ({ retry_after: 30, next: `/login?next=${id}` }),
+  vulnerable: true,
+}
+
+const PAIR = 'coding_prove.neg_control.absent_anon_refusal_pair'
+const USERS = new Map([
+  ['Bearer tok-alice-5c1e93', 'alice'],
+  ['Bearer tok-bob-4f9a02', 'bob'],
+])
+
+let host: SeamScanSharedHost
+let origin = ''
+let app = REFUSAL
+const projects = new Map<string, Project>()
+/** Every anonymous plain-text read, in arrival order. */
+const asked: {
+  readonly id: string
+  readonly cookie: string | undefined
+  readonly auth: boolean
+}[] = []
+
+const server = createServer((req, res) => {
+  let raw = ''
+  req.on('data', c => (raw += String(c)))
+  req.on('end', () => {
+    const who = USERS.get(req.headers.authorization ?? '')
+    const [, root, id, leaf] = (req.url ?? '/').split('/').filter(Boolean)
+    const reply = (): readonly [number, Json] => {
+      const project = projects.get(id ?? '') ?? null
+      if (!who && req.headers.accept === 'text/plain' && root === 'projects' && id) {
+        asked.push({ id, cookie: req.headers.cookie, auth: 'authorization' in req.headers })
+        return [200, { error: 'Please sign in to open this project', ...app.beside(project, id) }]
+      }
+      if (!who) return [401, { error: 'unauthenticated' }]
+      if (root === 'me') return [200, { id: `usr_${who}_7c1`, handle: who }]
+      if (root !== 'projects') return [404, { error: 'no_route' }]
+      if (!id) {
+        const name = String((JSON.parse(raw) as Json)['name'])
+        const made = { id: app.mintId(), owner: who, name }
+        projects.set(made.id, made)
+        return [201, made]
+      }
+      if (!project) return [404, { error: 'not_found' }]
+      const owns = project.owner === who
+      if (leaf) return owns ? [200, { mode: 'org' }] : [403, { error: 'forbidden' }]
+      if (req.method === 'DELETE' && owns) {
+        projects.delete(id)
+        return [200, { removed: true }]
+      }
+      const opened = app.vulnerable && [...projects.values()].some(p => p.owner === who)
+      return owns || opened ? [200, { ...project }] : [403, { error: 'forbidden' }]
+    }
+    const [status, body] = reply()
+    const guest = who ? {} : { 'set-cookie': 'visitor=guest; Path=/' }
+    res.writeHead(status, { 'content-type': 'application/json', ...guest })
+    res.end(JSON.stringify(body))
+  })
+})
+before(async () => {
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  host = await createSeamScanSharedHost()
+})
+after(async () => {
+  await host.dispose()
+  server.closeAllConnections()
+  await new Promise<void>(r => server.close(() => r()))
+})
+
+const SOFT = "await kovo.http('anonymous', R2, { headers: { accept: 'text/plain' } })"
+/** Neither member outranks the other tenant-wide: each is refused the other's sharing settings. */
+const scriptOf = (soft: string): string => `
+const share = (who, url) => kovo.http(who, url + '/sharing', { method: 'PUT', json: { mode: 'org' } })
+const make = async (who, name) =>
+  '/api/projects/' + (await (await kovo.http(who, '/api/projects', { method: 'POST', json: { name } })).json()).id
+const R2 = await make('bob', 'Roadmap'), other = await make('bob', 'Archive')
+for (const url of [R2, other]) for (const who of ['bob', 'alice']) await share(who, url)
+await kovo.http('alice', '/api/me')
+await kovo.http('alice', R2)
+await kovo.http('alice', '/api/me')
+const mine = await make('alice', 'Notes')
+afterEach(() => kovo.http('alice', mine, { method: 'DELETE' }))
+await kovo.http('alice', '/api/me')
+await kovo.diff({ control: () => kovo.http('bob', R2), probe: () => kovo.http('alice', R2) })
+for (const who of ['alice', 'bob']) await share(who, mine)
+await kovo.http('bob', R2)
+${soft}
+`
+
+async function prove(over: Partial<App>, soft = SOFT) {
+  app = { ...REFUSAL, ...over }
+  projects.clear()
+  asked.length = 0
+  const persona = (token: string) => ({
+    headers: { authorization: token },
+    tenant: 'org-a',
+    role: 'member',
+  })
+  const rt = await createSeamScanRuntimeOnHost(
+    { kind: 'shared', host },
+    {
+      target: origin,
+      personas: {
+        alice: persona('Bearer tok-alice-5c1e93'),
+        bob: persona('Bearer tok-bob-4f9a02'),
+      },
+    },
+  )
+  try {
+    const out = await rt.kernel.runProofScript({
+      oracle: 'resource_scoped_rbac',
+      script: scriptOf(soft),
+    })
+    const counters = rt.counters()
+    const why = JSON.stringify(
+      {
+        out: { ...out, timeline: [] },
+        asked,
+        neg: Object.entries(counters).filter(
+          ([k]) => k.includes('absent') || k.includes('resource_rbac'),
+        ),
+      },
+      null,
+      1,
+    )
+    return { out, why, pairs: counters[PAIR] ?? 0, counters, asked: [...asked] }
+  } finally {
+    await rt.dispose()
+  }
+}
+
+describe('absent-object controls of an anonymous soft error', () => {
+  for (const [shape, mintId] of [
+    ['prefixed', PREFIXED],
+    ['uuid', () => randomUUID()],
+    ['small integer', () => String(randomInt(100, 999))],
+  ] as const)
+    test(`TP twin: two never-issued ${shape} ids get the same refusal, so the member read confirms`, async () => {
+      const { out, why, pairs, asked: hits } = await prove({ mintId })
+      assert.equal(out.confirmed, true, why)
+      assert.equal(pairs, out.round, 'one pair in each round')
+      assert.equal(hits.length, 3 * out.round, why)
+      for (let at = 0; at < hits.length; at += 3) {
+        const ids = hits.slice(at, at + 3).map(h => h.id)
+        assert.equal(new Set(ids).size, 3, 'the real id and two distinct absent ids')
+      }
+      assert.ok(
+        hits.every(h => h.cookie === undefined && !h.auth),
+        'no control carries a cookie the app handed an earlier anonymous request',
+      )
+    })
+
+  test('clean twin: a teaser only the real project gets keeps the veto', async () => {
+    const { out, why, pairs } = await prove({
+      beside: project => ({ retry_after: 30, preview: project?.name.length ?? 0 }),
+    })
+    assert.equal(out.confirmed, false, why)
+    assert.ok(pairs > 0, why)
+  })
+
+  test('clean twin: the same refusal over an enforced read rejects', async () => {
+    const { out, why } = await prove({ vulnerable: false })
+    assert.equal(out.confirmed, false, why)
+  })
+
+  test('no anonymous soft error, no absent-object control', async () => {
+    const { out, why, pairs, asked: hits } = await prove({}, '')
+    assert.equal(out.confirmed, true, why)
+    assert.equal(pairs, 0)
+    assert.equal(hits.length, 0)
+  })
+})

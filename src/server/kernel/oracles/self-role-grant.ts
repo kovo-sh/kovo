@@ -22,7 +22,12 @@ import {
   isHttpAuthDenied,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
+import type {
+  AbsentAnonRefusalPair,
+  EvidenceFactGraph,
+  FactExchange,
+  RawFactExchangeInput,
+} from '../fact-graph/types.ts'
 import {
   bindEvidence,
   evidenceBindingRejectSuffix,
@@ -137,6 +142,8 @@ export type SelfGrantAuthorityPremise = Readonly<
 > & { readonly hostVerified: true }
 export interface SelfRoleGrantInput {
   readonly transcript: readonly RawFactExchangeInput[]
+  /** The host's absent-object controls of the transcript's anonymous soft errors (absent: none sent, each keeps its veto). */
+  readonly absentAnonRefusalPairs?: readonly AbsentAnonRefusalPair[]
   readonly superiorControlGId: string
   readonly anonGateId: string
   readonly deniedBeforeGId: string
@@ -731,7 +738,10 @@ function wellFormed(i: SelfRoleGrantInput): boolean {
 /** C59 M3 self role grant verdict (pure, fail-closed). */
 export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdict {
   if (!isObj(i) || !wellFormed(i)) return reject('malformed_input')
-  const g = buildEvidenceFactGraph({ exchanges: i.transcript })
+  const g = buildEvidenceFactGraph({
+    exchanges: i.transcript,
+    absentAnonRefusalPairs: i.absentAnonRefusalPairs ?? [],
+  })
   if (!g.integrity.ok || g.exchanges.length === 0) return reject('transcript_integrity')
   const v = sealFactCustodyView(g.exchanges)
   if (!v) return reject('transcript_integrity')

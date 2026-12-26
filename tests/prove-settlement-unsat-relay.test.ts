@@ -8,6 +8,7 @@
  *     unmet `Before` leg carries the diff with its typed `not_before` cause and cited arms;
  *     confirmations and rejects no obligation decided carry no `obligationUnsat` key, with unchanged codes.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -130,6 +131,7 @@ async function settleRedirect(arms: readonly RedirectArm[]) {
   const origin = 'https://qa-host.invalid'
   const headers = { 'content-type': 'text/plain', origin: 'null' }
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],

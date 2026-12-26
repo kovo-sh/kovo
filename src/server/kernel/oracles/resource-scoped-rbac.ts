@@ -16,7 +16,12 @@
  */
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { hasPublicAccessVeto, isAuthDenied, servesSubstantive } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange, RawFactExchangeInput } from '../fact-graph/types.ts'
+import type {
+  AbsentAnonRefusalPair,
+  EvidenceFactGraph,
+  FactExchange,
+  RawFactExchangeInput,
+} from '../fact-graph/types.ts'
 import { isBoundAnonDenial, isFollowedLoginBounceRefusal } from '../support/anon-replay-refusal.ts'
 import { boundedCanonicalJson, leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { classifyCapabilityOutcome, exactKey } from '../support/capability-lattice.ts'
@@ -97,6 +102,8 @@ export type DurableEffect = Readonly<
 >
 export interface ResourceScopedRbacInput {
   readonly transcript: readonly RawFactExchangeInput[]
+  /** The host's absent-object controls of the transcript's anonymous soft errors (absent: none sent, each keeps its veto). */
+  readonly absentAnonRefusalPairs?: readonly AbsentAnonRefusalPair[]
   readonly tenant: string
   readonly inferior: string
   readonly superior: string
@@ -770,7 +777,10 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     !Array.isArray(i.inferiorEntitledIds)
   )
     return reject('malformed_input')
-  const g = buildEvidenceFactGraph({ exchanges: i.transcript })
+  const g = buildEvidenceFactGraph({
+    exchanges: i.transcript,
+    absentAnonRefusalPairs: i.absentAnonRefusalPairs ?? [],
+  })
   if (!g.integrity.ok || g.exchanges.length === 0) return reject('transcript_integrity')
   const v = sealFactCustodyView(g.exchanges)
   if (!v) return reject('transcript_integrity')

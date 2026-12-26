@@ -6,6 +6,7 @@
  *   - a real sandbox round keeps its probe and control tags apart through the round's one `kovo.bind` path;
  *   - the `header_contract` gap names its open single and control slots, in order.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -114,6 +115,7 @@ describe('header_contract projects its open slots from the typed map', () => {
       personas: [testProvePersona('alice', 't-a')],
     })
     const state = {
+      choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       round: 1,
       explore: false,

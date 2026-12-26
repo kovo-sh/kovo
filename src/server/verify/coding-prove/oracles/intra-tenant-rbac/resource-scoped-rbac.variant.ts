@@ -32,7 +32,7 @@ import {
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
 import { probeMarkerOf } from '../../support/prove-probe-marker.ts'
-import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
+import { armAbsentAnonRefusalPair, armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 
 /** Registered lattice code (reused: a host slot gap is never a refutation). */
 const SLOT_GAP = 'missing_exchange'
@@ -81,7 +81,10 @@ export async function settleResourceScopedRound(
     )
   if (privControl?.roleTag === 'control')
     core.onCounter?.('coding_prove.resource_rbac.diff_control')
-  await armPlannedAnonReplay(core, state, input, probe)
+  // The controls replay the probe as recorded: `probe` carries the member's credential stamp on its header plane.
+  const asSent = state.exchanges.find(e => e.exchangeId === probe.exchangeId) ?? probe
+  await armPlannedAnonReplay(core, state, input, asSent)
+  await armAbsentAnonRefusalPair(core, state, asSent, [])
   const recorded = [
     ...exchanges,
     ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),

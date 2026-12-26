@@ -97,6 +97,19 @@ export const kernelBodySourceOf = (
   fact: Readonly<HostExchangeFact> | undefined,
 ): KernelBodySource => (fact === undefined ? RECORDED_MASKED : { kind: 'fact_raw', fact })
 
+/** The response header a recording transport stamps its own exchange id on. */
+const EXCHANGE_ID_HEADER = 'x-kovo-exchange-id'
+/**
+ * The response headers the target sent: the recorded ones without the host's own id stamp. That stamp differs on every
+ * hop, so a kernel that compares two replies would read it as target data that varies per request.
+ */
+function targetResponseHeadersOf(
+  ex: RecordedRoundExchange,
+): RecordedRoundExchange['responseHeaders'] {
+  const { [EXCHANGE_ID_HEADER]: stamp, ...sent } = ex.responseHeaders
+  return stamp === ex.exchangeId ? sent : ex.responseHeaders
+}
+
 /** The header and body planes of `ex` read off `source`. */
 function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
   switch (source.kind) {
@@ -104,7 +117,7 @@ function wirePlanesOf(ex: RecordedRoundExchange, source: KernelBodySource) {
       return {
         requestHeaders: ex.requestHeaders,
         requestBody: ex.requestBody,
-        responseHeaders: ex.responseHeaders,
+        responseHeaders: targetResponseHeadersOf(ex),
         responseBody: ex.responseBody,
       }
     case 'fact_raw':

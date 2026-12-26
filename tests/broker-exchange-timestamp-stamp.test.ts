@@ -7,6 +7,7 @@
  *
  * Real `RequestBroker` -> real 127.0.0.1 limiter -> real `HostFactLog` -> real `settleRound` -> untouched kernel.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, RequestListener } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -204,6 +205,7 @@ async function brokeredRound(t: TestContext, keying: Keying, stamped: boolean) {
     onCounter: undefined,
   } as unknown as ProveHostCore
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

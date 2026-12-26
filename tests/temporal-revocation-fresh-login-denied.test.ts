@@ -6,6 +6,7 @@
  * `./helpers/temporal-legacy-causal.ts`) and the prove-host settlement threading `role:'freshLoginGranted'` /
  * `role:'freshLoginDenied'` into the causal `revocationScope` (2B-4).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -227,6 +228,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       onCounter: undefined,
     } as unknown as ProveHostCore
     const state = {
+      choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       ...{ round: 1, exchanges, canaries: [], seq: 100, deltaMints: new Map() },
       bindings: newProveRoundBindings({ revocationKind }),

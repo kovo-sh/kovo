@@ -6,6 +6,7 @@
  * the round's host event-order stamps, and the kernel's window vetoes (foreign activity, confounding transition,
  * consent, hand-off) and custody chronology compare them. A foreign write wholly after R still confirms (clean TP positive).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
@@ -149,6 +150,7 @@ function round(hops: readonly Hop[]): { core: ProveHostCore; state: RoundState }
   const bindings = newProveRoundBindings({})
   bindings.params.set('flawedParameter', 'grantAdmin')
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

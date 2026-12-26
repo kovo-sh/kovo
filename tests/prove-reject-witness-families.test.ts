@@ -13,6 +13,7 @@
  *   - `baseline_readback_unbound`: the econ baseline slot's first failed recorded predicate;
  *   - an `obligation` witness still carries the settlement's typed fact (orthogonal, sanitized).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -97,6 +98,7 @@ function roundState(
   opts: { canaries?: unknown[]; cliArgs?: Record<string, unknown> } = {},
 ): RoundState {
   return {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     explore: false,
@@ -185,6 +187,7 @@ describe('role_slot_gap', () => {
 
   it('tenancy_handle_squat names every open witness slot through its declared-persona port', async () => {
     const deps = {
+      choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       declaredPersonaIds: ['alice'],
     } as unknown as Parameters<typeof settleHandleSquat>[1]

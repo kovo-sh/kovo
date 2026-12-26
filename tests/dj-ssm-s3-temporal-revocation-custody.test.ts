@@ -19,6 +19,7 @@
  *   (e) P2-4: a shared revoker that reads a list before revoking the disposable subject keeps its role (the subject
  *       rides its own login, the revoker the round jar) and the round settles cleanly.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import assert from 'node:assert/strict'
@@ -499,6 +500,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       },
     )
     const state = {
+      choreography: newRoundChoreographyState(),
       hostClock: newRoundOrderClock(),
       round: 1,
       exchanges,

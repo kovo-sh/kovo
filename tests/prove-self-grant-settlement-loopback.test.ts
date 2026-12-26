@@ -155,6 +155,7 @@ const WRITER = {
 function bridged(over: Partial<SelfGrantObservations> = {}): SelfGrantObservations {
   return {
     transcript: bridgedTranscript(),
+    absentAnonRefusalPairs: [],
     superiorControlG: 'sup',
     anonGate: 'anon',
     deniedBeforeG: 'deny',
@@ -185,6 +186,7 @@ function fromKernelInput(
   const c = i.custody
   return {
     transcript: i.transcript,
+    absentAnonRefusalPairs: i.absentAnonRefusalPairs ?? [],
     superiorControlG: i.superiorControlGId,
     anonGate: i.anonGateId,
     deniedBeforeG: i.deniedBeforeGId,

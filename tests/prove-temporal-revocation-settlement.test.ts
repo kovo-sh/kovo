@@ -3,6 +3,7 @@
  * fact-log wire records and judged by the untouched kernel `evaluateUniversalImpact` (in-memory fact log, real kernel,
  * zero network). Clean twins (revocation enforced, re-minted session, no-op logout) must reject (0 FP).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
@@ -130,6 +131,7 @@ function round(arms: readonly Arm[], opts: { factLog?: boolean; scrubbed?: boole
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),

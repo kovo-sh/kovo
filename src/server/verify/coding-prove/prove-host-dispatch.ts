@@ -647,6 +647,19 @@ async function sendHostControl(
   )
 }
 
+/** One absent-object control, on an anonymous jar that is released as soon as the control was answered. */
+export async function sendAbsentAnonControl(
+  core: ProveHostCore,
+  state: RoundState,
+  req: ProveHttpRequest,
+): Promise<RecordedRoundExchange> {
+  try {
+    return await sendHostControl(core, state, ANONYMOUS_PERSONA, req, 'absent', ROUND_DIAL)
+  } finally {
+    core.wire.endSession(roundEphemeralJarSessionKey(state.session, 'absent'))
+  }
+}
+
 /** The universe whose CSRF warm-up a control reads: its probe hop's, else the round's current one. */
 const surfaceDialOf = (state: RoundState, source: HopDialSource): HopDial =>
   source.kind === 'inherit' ? source.dial : activeDialOf(state.fork)

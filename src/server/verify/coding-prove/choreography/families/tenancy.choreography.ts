@@ -65,7 +65,11 @@ import {
   unattestedReadSeedYields,
   type GrantSeedBinding,
 } from '../../prove-grant-seed-binding.ts'
-import { armPlannedNegControls, armThirdTenantDenialControl } from '../neg-controls.ts'
+import {
+  armAbsentAnonRefusalPair,
+  armPlannedNegControls,
+  armThirdTenantDenialControl,
+} from '../neg-controls.ts'
 import { smallIntPathControlPremiseOf } from '../../prove-tenancy-path-int-control.ts'
 import { isSeedVictimMint } from '../../prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from '../../prove-probe-tag.ts'
@@ -366,6 +370,7 @@ async function settleTenancyCanary(
       victimMinted: ownerMint !== undefined,
       keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
     })
+  if (armsDue) await armAbsentAnonRefusalPair(core, state, probe, [victimCanary])
   // The bound resource owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
     state.exchanges,
@@ -511,8 +516,10 @@ export function settleHandleSquatRound(
     declaredPersonaIds: [...core.personaMap.keys()],
     // run-axis stamps: the axis `priorRunGrants` share
     toKernel: roundKernelView(core.evidence, state, (n, d) => core.onCounter?.(n, d)),
-    ensureAnonControl: (probe, keepSecrets) =>
-      armPlannedNegControls(core, state, { family: 'handle_squat', probe, keepSecrets }),
+    ensureAnonControl: async (probe, keepSecrets) => {
+      await armPlannedNegControls(core, state, { family: 'handle_squat', probe, keepSecrets })
+      await armAbsentAnonRefusalPair(core, state, probe, keepSecrets)
+    },
     originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy', []),
     priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
   }
@@ -552,6 +559,7 @@ async function settleSecondaryFk(
     fkControl,
     ownFkControl,
   })
+  await armAbsentAnonRefusalPair(core, state, probe, [])
   const quiesce = roundQuiesceWindowOf(core, state, fkPlan.window, mode, 'tenancy', [])
   const kernelInput = fkPlan.kernelInput(
     priorRunGrantsOf(core, state.exchanges).priorRunGrants,
