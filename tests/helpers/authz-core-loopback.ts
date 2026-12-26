@@ -2,7 +2,8 @@
  * A finance-report app on real 127.0.0.1 listeners, one copy per lab fork, proved over the production in-process seam (no
  * internal mocks). The reports of a workspace are its owner's. `raw_path` guards the path as sent and routes it decoded,
  * so `/api/%72eports/..` walks past it; `decoded_path` guards what it routes; `none` serves every member by design.
- * A report can be edited (`PATCH`) and commented on (`POST ../comments`) behind the same guard.
+ * A report may be created under a `slug` its author picks (its id from then on). It can be edited (`PATCH`) and commented
+ * on (`POST ../comments`) behind the same guard.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -62,9 +63,9 @@ async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
       if (listing === 'unavailable' && req.method === 'GET' && decoded === '/api/reports')
         return send(503, { error: 'unavailable' })
       if (req.method === 'POST' && leaf === undefined) {
-        const made = { id: `rep_${randomUUID().slice(0, 13)}`, owner: who, note: '' }
-        const note = String((JSON.parse(raw) as { note?: unknown }).note)
-        reports.set(made.id, { ...made, note })
+        const asked = JSON.parse(raw) as { note?: unknown; slug?: string }
+        const made = { id: asked.slug ?? `rep_${randomUUID().slice(0, 13)}`, owner: who }
+        reports.set(made.id, { ...made, note: String(asked.note) })
         return send(201, { id: made.id })
       }
       const seen = guard === 'raw_path' ? (req.url ?? '') : decoded

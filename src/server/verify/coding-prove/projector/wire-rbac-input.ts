@@ -10,6 +10,7 @@
 import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
 import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
 import type { SealedSighting } from '../prove-auto-infer.ts'
+import { requestPlanes } from '../prove-binding-ledger.ts'
 import { around, isAnon, sameActor, sameAddress, sameWire, served } from './round-hops.ts'
 import type { AttestedRound, AuthzCoreBuild } from './attested-round.ts'
 
@@ -24,7 +25,9 @@ const superiorOf = (round: AttestedRound, wire: SealedSighting): SealedSighting 
 
 function refusalClaim(round: AttestedRound, base: Omit<WireRbacInput, 'claim'>): Build {
   const { probe, hops, canaryLeaves } = round
-  const marker = canaryLeaves.find(c => carriesCanaryBytes(probe.ex.responseBody, c))
+  const shown = canaryLeaves.filter(c => carriesCanaryBytes(probe.ex.responseBody, c))
+  // A canary the prober sent (the object's own slug) may be an echo; the core refuses it, so an unsent one goes first.
+  const marker = shown.find(c => requestPlanes(probe.ex, c).length === 0) ?? shown[0]
   if (marker === undefined) return none('no_host_marker_in_probe')
   const refusedThere = (h: SealedSighting): boolean =>
     sameActor(h, probe) && !served(h) && sameAddress(h.ex, probe.ex) && !sameWire(h.ex, probe.ex)
