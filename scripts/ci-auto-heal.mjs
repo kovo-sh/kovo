@@ -289,7 +289,7 @@ const HANDED_OFF = new Set(['merged', 'enqueued'])
 
 const clip = (s, n = MAX_LINE_CHARS) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
-/** The first MAX_FAILING_TESTS failing test identities in a block of log messages; exactly that many = there may be more. Pure. */
+/** The first MAX_FAILING_TESTS failing tests in log messages; exactly that many = there may be more. Pure. */
 export function extractFailingTests(messages) {
   const out = new Set()
   const refined = new Set() // files with a listed case: `file :: case` replaces the bare file line
@@ -297,7 +297,11 @@ export function extractFailingTests(messages) {
   for (const raw of messages) {
     const m = redact(raw)
     let hit
-    if ((hit = /^\s*FAIL (tests\/\S+\.test\.tsx?)\b/.exec(m))) { file = hit[1]; out.add(file) } else if ((hit = /^\s*- \[unlisted\] (.+?)(?: \([^()]*\))?$/.exec(m))) { out.add(file ? `${file} :: ${hit[1]}` : hit[1]); refined.add(file) }
+    if ((hit = /^\s*FAIL (tests\/\S+\.test\.tsx?)\b/.exec(m))) { file = hit[1]; out.add(file) }
+    else if ((hit = /^\s*- \[unlisted\] (.+?)(?: \([^()]*\))?$/.exec(m))) {
+      out.add(file ? `${file} :: ${hit[1]}` : hit[1])
+      refined.add(file)
+    }
     else if ((hit = /^\s*not ok \d+ - (.+?)(?:\s+#.*)?$/.exec(m))) out.add(hit[1])
     else if ((hit = /^\s*✖ (.+?)(?: \([\d.]+m?s\))?$/.exec(m))) out.add(hit[1])
   }
