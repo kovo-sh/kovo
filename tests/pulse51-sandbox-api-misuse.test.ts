@@ -83,7 +83,8 @@ await kovo.sync([() => owner.fetch('/dir/go', { redirect: 'follow' }), () => out
 
 describe('2. kovo.user on an id or slot this run does not have', () => {
   it('names the value, the real ids, the filled slots and a usable example', async () => {
-    const roster = /known ids: alice, bob, anonymous; filled slots: owner = "alice", outsider = "bob", anon = "anonymous"\. /
+    const roster =
+      /known ids: alice, bob, anonymous; filled slots: owner = "alice", outsider = "bob", anon = "anonymous"\. /
     for (const [ref, problem] of [
       ['"missing-id"', /unknown persona id "missing-id";/],
       ['""', /unknown persona id "";/],
