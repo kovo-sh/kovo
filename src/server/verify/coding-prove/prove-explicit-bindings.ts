@@ -223,9 +223,9 @@ function bindParamsOf(raw: Readonly<Record<string, unknown>>): ReadonlyMap<strin
     raw[PARAMS_KEY] === undefined
       ? new Map<string, unknown>()
       : normalizeConfigureInput(raw[PARAMS_KEY], 'kovo.bind params')
-  const topLevel: Record<string, unknown> = {}
-  for (const key of CONFIGURE_PARAM_KINDS.keys())
-    if (raw[key] !== undefined) topLevel[key] = raw[key]
+  const topLevel = Object.fromEntries(
+    Array.from(CONFIGURE_PARAM_KINDS.keys(), key => [key, raw[key]]),
+  )
   const merged = new Map(nested)
   for (const [key, value] of normalizeConfigureInput(topLevel, 'kovo.bind')) {
     if (merged.has(key) && !sameJson(merged.get(key), value)) {
