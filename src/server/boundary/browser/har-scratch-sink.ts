@@ -169,15 +169,15 @@ export interface BrowserScratchVisit {
 }
 
 function scrubHeaders(
-  headers: Readonly<Record<string, string>>,
+  headers: ReadonlyMap<string, string>,
   scrub: (text: string) => string,
 ): ScratchScrubbedHeaders {
-  const out: Record<string, string> = {}
-  for (const [name, value] of Object.entries(headers)) {
+  const out = new Map<string, string>()
+  for (const [name, value] of headers) {
     const lower = name.toLowerCase()
-    out[lower] = SENSITIVE_HTTP_HEADER_RE.test(lower) ? REDACTED_HEADER_VALUE : scrub(value)
+    out.set(lower, SENSITIVE_HTTP_HEADER_RE.test(lower) ? REDACTED_HEADER_VALUE : scrub(value))
   }
-  return Object.freeze(out) as ScratchScrubbedHeaders
+  return Object.freeze(Object.fromEntries(out)) as ScratchScrubbedHeaders
 }
 
 /**
@@ -187,7 +187,7 @@ function scrubHeaders(
  * One redaction loop ({@link scrubHeaders}) owns both the HAR record and the template paths.
  */
 function templateHeaders(
-  headers: Readonly<Record<string, string>>,
+  headers: ReadonlyMap<string, string>,
   scrub: (text: string) => string,
 ): ScratchScrubbedHeaders {
   return scrubHeaders(headers, v => redact(scrub(v)))
