@@ -531,7 +531,7 @@ describe('a green GitHub Verify run refreshes a stale timing seed through the me
 const [cmd, , branch, , sha, , priority] = process.argv.slice(2)
 const entries = JSON.parse(readFileSync(${JSON.stringify(queue)}, 'utf8'))
 if (cmd === 'enqueue') {
-  entries.push({ branch, sha, priority, state: 'queued' })
+  entries.push({ branch, sha, priority, lane: process.env.KOVO_JOB_PRIORITY, state: 'queued' })
   writeFileSync(${JSON.stringify(queue)}, JSON.stringify(entries))
 }
 console.log(JSON.stringify({ entries }))
@@ -547,7 +547,7 @@ console.log(JSON.stringify({ entries }))
     green()
     const tickets = () =>
       JSON.parse(readFileSync(queue, 'utf8')) as Record<
-        'branch' | 'sha' | 'priority' | 'state',
+        'branch' | 'sha' | 'priority' | 'lane' | 'state',
         string
       >[]
     const settle = (state: string) =>
@@ -563,7 +563,10 @@ console.log(JSON.stringify({ entries }))
     assert.match(r.stderr, /^TIMINGS_SEED_REFRESH_ENQUEUED .* 2 measured, 0 kept, 1 pruned/m)
     const [ticket, ...rest] = sb.tickets()
     assert.deepEqual(rest, [])
-    assert.deepEqual([ticket?.branch, ticket?.priority], ['agents/timings-seed-refresh', 'low'])
+    assert.deepEqual(
+      [ticket?.branch, ticket?.priority, ticket?.lane],
+      ['agents/timings-seed-refresh', 'low', 'low'],
+    )
     const sha = ticket!.sha
     assert.equal(sb.git('rev-parse', `${sha}^`), sb.tip)
     assert.equal(sb.git('diff', '--name-only', sb.tip, sha), TIMINGS_SEED_REL)

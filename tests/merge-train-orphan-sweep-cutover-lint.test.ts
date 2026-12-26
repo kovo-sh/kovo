@@ -34,7 +34,12 @@ const ORIGINAL_CHECK = [
   '```',
 ].join('\n')
 
-function fixture(t: TestContext, claimedP0s: readonly string[] = []) {
+/** `gateLog`: the ticket failed its landing gate with this log, instead of a static collision. */
+function fixture(
+  t: TestContext,
+  claimedP0s: readonly string[] = [],
+  gateLog: string | null = null,
+) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-orphan-cutover-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -71,12 +76,18 @@ function fixture(t: TestContext, claimedP0s: readonly string[] = []) {
   git('checkout', '-q', 'main')
   const lease = { kind: 'owner', globs: ['src/**'], allowLedgers: false }
   q.enqueueBranch({ branch: BRANCH, sha, stream: STREAM, lease, claimedP0s }, { file, env })
-  q.markFailed(BRANCH, sha, {
-    file,
-    status: 'STATIC_COLLISION',
-    reason: 'collision',
-    mainSha: base,
-  })
+  const ticket = () =>
+    q.readQueue(file).entries.find((e: { branch: string }) => e.branch === BRANCH)
+  const verdict =
+    gateLog === null
+      ? { status: 'STATIC_COLLISION', reason: 'collision' }
+      : { status: 'GATE_FAILED', reason: 'gate failed' }
+  q.markFailed(BRANCH, sha, { file, mainSha: base, ...verdict })
+  if (gateLog !== null) {
+    const logPath = join(root, 'gate.log')
+    writeFileSync(logPath, gateLog)
+    q.withQueue(file, (doc: { entries: object[] }) => Object.assign(doc.entries[0], { logPath }))
+  }
 
   const launches: DispatchLaunch[] = []
   const says: string[] = []
@@ -98,7 +109,7 @@ function fixture(t: TestContext, claimedP0s: readonly string[] = []) {
     assert.equal(manifest.jobs[0].stream, STREAM)
     return manifest.jobs[0].promptFile as string
   }
-  return { root, state, sweep, launches, says, brief }
+  return { root, state, sweep, launches, says, brief, ticket }
 }
 
 const lint = (promptFile: string) =>
@@ -221,4 +232,26 @@ test('the repair of an open post-merge P0 fix names its repeat-patch exemption; 
   assert.deepEqual(exemption(['rv-1', 'pmr-1'], 'open'), ['post-merge-p0', 'pmr-1'])
   assert.deepEqual(exemption(['pmr-1'], 'overridden'), [undefined, undefined])
   assert.deepEqual(exemption(['rv-1'], 'open'), [undefined, undefined])
+})
+
+test('a sweep that meets a red-main lock defers the repair: the same head is repaired once main is green', t => {
+  const f = fixture(
+    t,
+    [],
+    '  FAIL tests/new.test.ts (1 unlisted / 2 cases)\n    - [unlisted] a case (12ms)\n',
+  )
+  const lock = join(f.state, 'main-red.lock')
+  writeFileSync(lock, '{}\n')
+  assert.deepEqual(f.sweep([]), [])
+  assert.ok(
+    f.says.includes(`merge-train: ORPHAN_REPAIR_DEFERRED branch=${BRANCH} reason=red_main_lock`),
+    f.says.join('\n'),
+  )
+  const held = f.ticket()
+  assert.deepEqual(
+    [held.orphanRepairEscalation, held.orphanRepairPendingSha],
+    [undefined, undefined],
+  )
+  rmSync(lock)
+  assert.equal(f.sweep([]).length, 1, f.says.join('\n'))
 })
