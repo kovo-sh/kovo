@@ -219,6 +219,12 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, ReasonClass>> = Obj
   selector_undecodable: 'host_unarmed',
   throttled_429: 'host_unarmed',
   throttled_503: 'host_unarmed',
+
+  // `HostReceiptRefusalCode`: a kernel-confirmed proof the host failed to persist says nothing against the operation.
+  host_receipt_sink_unbound: 'host_unarmed',
+  host_receipt_target_unrecorded: 'host_unarmed',
+  oracle_not_settled_identity: 'host_unarmed',
+  finding_sink_persist_failed: 'host_unarmed',
 })
 
 /** `script_error` is the worker's own script defect: retry with a fixed script, so it stays `open`. */
@@ -302,10 +308,13 @@ export type RolePremiseGapStageOf<S extends string> = RolePremiseGapStage extend
 
 /**
  * The denial witness count of the round's `role_premise_gap` rejection fact. `not_attached`: the round carries no such
- * fact; `malformed`: it carries one whose count is no count, so how much restriction evidence was checked is unknown.
+ * fact; `probe_unserved`: the target served no probe (a `500`, a `429`, a refusal), so there is no observed allow to hold a
+ * restriction against; `malformed`: the fact's count is no count, so how much restriction evidence was checked is unknown.
+ * A recorded fact without `probeServed` predates the field, when only a served probe carried the fact.
  */
 type DenialWitnessReading =
   | { readonly kind: 'not_attached' }
+  | { readonly kind: 'probe_unserved' }
   | { readonly kind: 'counted'; readonly count: number }
   | { readonly kind: 'malformed' }
 
@@ -315,8 +324,9 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
     return { kind: 'not_attached' }
   const fact: unknown = witness.fact
   if (typeof fact !== 'object' || fact === null) return { kind: 'not_attached' }
-  const f = fact as { kind?: unknown; denialWitnessCount?: unknown }
+  const f = fact as { kind?: unknown; probeServed?: unknown; denialWitnessCount?: unknown }
   if (f.kind !== 'role_premise_gap') return { kind: 'not_attached' }
+  if (f.probeServed === false) return { kind: 'probe_unserved' }
   const count = f.denialWitnessCount
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
     ? { kind: 'counted', count }
@@ -325,17 +335,17 @@ function denialWitnessReadingOf(outcome: ProveOutcomeEvidence): DenialWitnessRea
 
 /**
  * The kernel's own premise miss: `premise_absent` only when the host actually checked restriction evidence (>= 1
- * denial witness); zero witnesses leave it `premise_unobserved`, an unreadable count `premise_evidence_malformed`.
+ * denial witness) against a served probe; zero witnesses, an unserved probe or no attached fact leave it
+ * `premise_unobserved`, an unreadable count `premise_evidence_malformed`.
  */
 function kernelPremiseMissOf(outcome: ProveOutcomeEvidence): RolePremiseGap {
   const reading = denialWitnessReadingOf(outcome)
   switch (reading.kind) {
     case 'not_attached':
-      return { kind: 'premise_absent' }
+    case 'probe_unserved':
+      return { kind: 'premise_unobserved' }
     case 'counted':
-      return reading.count > 0
-        ? { kind: 'premise_absent' }
-        : { kind: 'premise_unobserved', denialWitnessCount: reading.count }
+      return { kind: reading.count > 0 ? 'premise_absent' : 'premise_unobserved' }
     case 'malformed':
       return { kind: 'premise_evidence_malformed' }
     default:

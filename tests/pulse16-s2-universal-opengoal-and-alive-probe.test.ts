@@ -304,6 +304,7 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
           probeIsReadOperation: true,
           probePath: REPORT,
           probePersona: 'member',
+          probeServed: true,
           denialWitnessCount: 0,
           unresolved: 'no_witness_for_probe_persona',
           writeDenialWitnesses: 0,

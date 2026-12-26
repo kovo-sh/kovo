@@ -101,7 +101,7 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
   }
   const ownerOk = { status: 200, body: { id: 7, name: 'n' } }
 
-  test('a 403 lower-role probe reaches the kernel; its reject stands with no premise gap facts', async () => {
+  test('a 403 lower-role probe reaches the kernel; its reject stands and its gap facts say it was not served', async () => {
     const { out, calls } = await settle([
       mk('x1', 'lead', 1, ownerOk),
       mk('x2', 'reader', 2, { status: 403, body: { error: 'forbidden' } }, undefined, 'probe'),
@@ -114,7 +114,7 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
       // P40 S3: the target's own denial leads the hint, ahead of the kernel's premise veto.
       /^probe_denied: probe_outcome=denied probe=POST \/api\/settings\/:id status=403 typedDenial=false; /,
     )
-    assert.equal(out.facts, undefined, JSON.stringify(out.facts))
+    assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
     assert.equal(out.intentReview, undefined)
     assert.deepEqual([calls.anon, calls.kernel], [1, 1])
   })
@@ -134,7 +134,7 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
     ])
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(out.hint ?? '', /status=200 typedDenial=true/)
-    assert.equal(out.facts, undefined)
+    assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
     assert.equal(calls.kernel, 1)
   })
 
@@ -156,7 +156,7 @@ describe('intra_tenant_rbac: a target-denied probe settles through the kernel (n
     ])
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
     assert.equal(out.confirmed, false)
-    assert.equal(out.facts, undefined)
+    assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
     assert.equal(calls.kernel, 1)
   })
 })
