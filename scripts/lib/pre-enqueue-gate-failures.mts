@@ -7,8 +7,8 @@
  *
  * The node checks every name with the shard list's path rule (`parseShardTestList`); a malformed argument is a usage
  * error, never an empty history. A node that got the argument never reads its own state. A checkout older than the
- * argument ignores it (both node CLIs look up only the flags they know) and selects as it did before. A coordinator older
- * than `recentOnce` sends none: its `recent` holds every recent failure, and all of them stay must-run.
+ * argument ignores it (both node CLIs look up only the flags they know) and selects as it did before. An empty
+ * `recentOnce` is left out, and an absent one reads as empty. A coordinator older than the field sends none: its `recent` holds every recent failure, and all of them stay must-run.
  */
 import { parseShardTestList } from './gate-batch-dispatch.mts'
 import {
@@ -61,7 +61,8 @@ export function gateFailureArgs(source: GateFailureSource): string[] {
       return []
     case 'sent': {
       const { overlap, recent, recentOnce, unreadable } = source
-      return [FLAG, JSON.stringify({ overlap, recent, recentOnce, unreadable })]
+      const once = recentOnce.length > 0 ? { recentOnce } : {}
+      return [FLAG, JSON.stringify({ overlap, recent, ...once, unreadable })]
     }
     default:
       return assertNever(source)
@@ -77,7 +78,7 @@ export const gateFailureShellArgs = (sent: SentGateFailures): string =>
 /** A sent history's fields back into a SentGateFailures; null when malformed or naming an unsafe path. */
 export function parseSentGateFailures(v: unknown): SentGateFailures | null {
   if (!v || typeof v !== 'object') return null
-  // Absent only from a coordinator older than the field (module doc); a present malformed list is still refused.
+  // Absent when empty, or from a coordinator older than the field (module doc); a present malformed list is still refused.
   const { overlap, recent, recentOnce = [], unreadable } = v as Record<string, unknown>
   const names = (list: unknown) =>
     Array.isArray(list) ? parseShardTestList(JSON.stringify(list), true) : null
