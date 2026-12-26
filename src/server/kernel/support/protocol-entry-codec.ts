@@ -4,6 +4,7 @@
  * `invariants/victim-setup-idor.ts`, which re-exports the public helpers for its importers.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import {
   hasNextActionRequestDifferential,
   nextActionRequestBodiesAgree,
@@ -434,34 +435,44 @@ function protocolArgsFolded(e: HostTranscriptEntry, transport: string): boolean 
   }
   return false
 }
+/** The URL query text of a hop, from its first `?` (`''`: none). */
+const rawQueryOf = (e: HostTranscriptEntry): string => {
+  const rawPath = entryRawPath(e),
+    q = rawPath.indexOf('?')
+  return q < 0 ? '' : rawPath.slice(q + 1)
+}
+/** Whether a query has one reading, as the address planes read it: it decodes, and repeats no case-folded key. */
+const hasOneReading = (query: string): boolean =>
+  !query.includes('?') &&
+  !query.includes('#') &&
+  parseDecodedQueryPlane(query, { caseFoldKeys: true }).kind === 'unique'
+/**
+ * The one reading of a call's arguments, for the control binding and the owner-planted core alike: a call one of them can
+ * read and the other cannot would bind a control outside that core's refusals. JSON-RPC decodes no query pair into `args`,
+ * so its body alone is asked beside a query with one reading; the caller compares or scans that query itself.
+ */
+export function decodeEntryCallArgs(
+  e: HostTranscriptEntry,
+  req: DecodedOperation,
+): ReturnType<typeof decodeRequestArgsMeta> {
+  const input = toEntryReqInput(e)
+  if (req.transport !== 'jsonrpc') return decodeRequestArgsMeta(input, req)
+  const call = decodeRequestArgsMeta({ ...input, path: input.path.split('?', 1)[0]! }, req)
+  return { ...call, decodeSucceeded: call.decodeSucceeded && hasOneReading(rawQueryOf(e)) }
+}
 /**
  * c60-99eabd3ad7: the codec read every argument the tRPC / JSON-RPC request carries. A dropped or cut argument list
  * (multipart tRPC, scalar JSON-RPC params, positional params past the decode bound) leaves `args` empty or a prefix, equal
  * across calls on different objects; a call that carries no argument decodes. GraphQL binds on its per-slot signature.
  */
-const protocolArgsDecoded = (e: HostTranscriptEntry, req: DecodedOperation): boolean => {
-  const input = toEntryReqInput(e)
-  // JSON-RPC decodes no query pair into `args`; `jsonRpcQueriesAgree` compares that plane, so only the body is asked.
-  const path = req.transport === 'jsonrpc' ? input.path.split('?', 1)[0]! : input.path
-  return decodeRequestArgsMeta({ ...input, path }, req).decodeSucceeded
-}
-/** The raw URL query of a hop (`''`: none); `null` when it does not decode or repeats a key. */
-function singleReadingQuery(e: HostTranscriptEntry): string | null {
-  const rawPath = entryRawPath(e),
-    q = rawPath.indexOf('?')
-  const raw = q < 0 ? '' : rawPath.slice(q + 1).split('#', 1)[0]!
-  const plane = decodeUrlencodedPlane(raw, 'form')
-  if (plane.kind === 'unreadable') return null
-  return new Set(plane.pairs.map(([k]) => k)).size === plane.pairs.length ? raw : null
-}
+const protocolArgsDecoded = (e: HostTranscriptEntry, req: DecodedOperation): boolean =>
+  decodeEntryCallArgs(e, req).decodeSucceeded
 /**
  * recall-e86cac805e: a JSON-RPC endpoint may take its scope from the URL (`/rpc?workspace=w1`), which the call's `args`
  * never hold. Both arms must send the same query text: another value, spelling or order may address another object.
  */
-function jsonRpcQueriesAgree(c: HostTranscriptEntry, termEx: HostTranscriptEntry): boolean {
-  const query = singleReadingQuery(c)
-  return query !== null && query === singleReadingQuery(termEx)
-}
+const jsonRpcQueriesAgree = (c: HostTranscriptEntry, termEx: HostTranscriptEntry): boolean =>
+  rawQueryOf(c) === rawQueryOf(termEx)
 /** B1+B2 fail-closed control-vs-probe argument, per-slot GraphQL query text, and persisted-hash matcher. */
 export function protocolControlArgsMatch(
   c: HostTranscriptEntry,
