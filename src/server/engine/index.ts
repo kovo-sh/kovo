@@ -121,7 +121,9 @@ export interface V9Option7ExecutionSeam {
   /** The run's durable `frontier_items` store, or why this seam has none (its ledger then lives in memory only). */
   readonly frontierStore: FrontierStoreBinding
   /** The run's seam event sink; `null` = this seam publishes no seam events. */
-  readonly onEvent: ((kind: string, message: string, detail: Record<string, unknown>) => void) | null
+  readonly onEvent:
+    | ((kind: string, message: string, detail: Record<string, unknown>) => void)
+    | null
   readonly v9RepoDir?: string | null
   readonly routes?: readonly GridRoute[]
   readonly allowedOrigins?: readonly string[]

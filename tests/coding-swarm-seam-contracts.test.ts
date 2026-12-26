@@ -45,7 +45,10 @@ describe('RunTimeHorizon', () => {
   })
 
   it('unbounded_test: names every missing half (a partial horizon is never "bounded")', () => {
-    const none = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: null }, TEST_LIVE_BASE_URL)
+    const none = resolveCodingSwarmSeamContract(
+      { ...UNDECLARED, browser: null },
+      TEST_LIVE_BASE_URL,
+    )
     assert.deepEqual(none.horizon, {
       kind: 'unbounded_test',
       reason: 'seam declares no deadlineMs / signal',
@@ -72,7 +75,9 @@ describe('horizonEngineBounds (engine config projection)', () => {
     const bounded = { kind: 'bounded', deadlineMs: 7, signal } as const
     assert.deepEqual(horizonEngineBounds(bounded, UNDECLARED), { deadlineMs: 7, signal })
     const partial = { kind: 'unbounded_test', reason: 'unit_test' } as const
-    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: 9, signal: null }), { deadlineMs: 9 })
+    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: 9, signal: null }), {
+      deadlineMs: 9,
+    })
     assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: null, signal }), { signal })
     assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: -1, signal: null }), {})
   })
@@ -95,7 +100,10 @@ describe('TargetMode + RunRepoPort', () => {
 
   it('blackbox: no / blank repo dir is an explicit absence', () => {
     for (const v9RepoDir of [undefined, null, '', '   ']) {
-      const c = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: null, v9RepoDir }, TEST_LIVE_BASE_URL)
+      const c = resolveCodingSwarmSeamContract(
+        { ...UNDECLARED, browser: null, v9RepoDir },
+        TEST_LIVE_BASE_URL,
+      )
       assert.deepEqual(c.repo, { kind: 'absent_blackbox' })
       assert.deepEqual(c.targetMode, { kind: 'blackbox', liveBaseUrl: TEST_LIVE_BASE_URL })
       assert.equal(targetModeRepoRoot(c.targetMode), null)
@@ -110,7 +118,10 @@ describe('TargetMode + RunRepoPort', () => {
 
 describe('RunBrowserPort', () => {
   it('available: the bound ScopedBrowser itself', () => {
-    const c = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: BROWSER }, TEST_LIVE_BASE_URL)
+    const c = resolveCodingSwarmSeamContract(
+      { ...UNDECLARED, browser: BROWSER },
+      TEST_LIVE_BASE_URL,
+    )
     assert.equal(c.browser.kind, 'available')
     assert.equal(c.browser.kind === 'available' && c.browser.browser, BROWSER)
   })
