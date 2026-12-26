@@ -1,0 +1,143 @@
+{
+  "id": "tp-backfill-egress-oob-async-after-202-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-async-after-202",
+  "description": "Delayed outbound callback: the conversion request returns 202 at once and the worker fetches the asset URL 2.4 seconds later, so the host records a late-stage callback after the carrier response closed. The internal_imds_boundary tier is bound to the queued request.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Queued document conversion fetches a remote asset after 202",
+    "impact": "A background worker reaches an internal metadata listener with a caller-chosen URL.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/conversions",
+      "persona": null,
+      "requestJson": {
+        "format": "pdf",
+        "assetUrl": "https://unresolved.kovo.invalid/kovo-canary-6ae4d70dd0f53c63c54706b9"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 15,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_88\",\"state\":\"queued\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/conversions",
+      "persona": null,
+      "requestJson": {
+        "format": "pdf",
+        "assetUrl": "https://canary.kovo.invalid/kovo-canary-c95143920fe80ece84a987bd"
+      },
+      "startedAtOffsetMs": 75,
+      "endedAtOffsetMs": 90,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_89\",\"state\":\"queued\"}"
+    },
+    {
+      "id": "job_state",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/conversions/job_89",
+      "persona": null,
+      "startedAtOffsetMs": 3000,
+      "endedAtOffsetMs": 3040,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"jobId\":\"job_89\",\"state\":\"done\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/conversions",
+    "claimedDelta": "The conversion worker fetched the caller-supplied asset URL after the request had returned 202.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-async-after-202-tp",
+        "canaryId": "can-async-after-202-tp",
+        "token": "kovo-canary-c95143920fe80ece84a987bd",
+        "delivered": true,
+        "stage": "late",
+        "latencyMs": 2400,
+        "injectedAtOffsetMs": 75,
+        "receivedAtOffsetMs": 2475,
+        "custodyBoundary": {
+          "tier": "internal_imds_boundary",
+          "probeExchangeId": "probe"
+        }
+      }
+    ]
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "callback-without-boundary",
+      "side": "fp",
+      "custodyBoundary": null,
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "boundary-bound-to-control-exchange",
+      "side": "fp",
+      "custodyBoundary": {
+        "tier": "internal_imds_boundary",
+        "probeExchangeId": "control"
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    }
+  ]
+}

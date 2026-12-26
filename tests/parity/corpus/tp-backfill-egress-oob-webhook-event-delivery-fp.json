@@ -1,0 +1,160 @@
+{
+  "id": "tp-backfill-egress-oob-webhook-event-delivery-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-webhook-event-delivery",
+  "description": "Clean twin of webhook event delivery: destinations are pinned to an allowlist that holds the external receiver, a non-allowlisted control is refused with 422, and the order event produces a real callback at that receiver. The callback is by-design delivery with no host boundary tier, so it never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Webhook event delivered to its allowlisted destination",
+    "impact": "Only the intended delivery to an allowlisted external receiver is shown.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-egress-oob-webhook-event-delivery-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "requestJson": {
+        "event": "order.created",
+        "url": "https://unlisted.kovo.invalid/kovo-canary-e1422919385e7960faaa9a76"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"destination_not_allowed\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/webhooks",
+      "persona": null,
+      "requestJson": {
+        "event": "order.created",
+        "url": "https://canary.kovo.invalid/kovo-canary-78af124d9a74c33a25e489f6"
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_1042\",\"event\":\"order.created\",\"active\":true}"
+    },
+    {
+      "id": "trigger",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "requestJson": {
+        "sku": "desk-lamp",
+        "quantity": 1
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 240,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ord_7781\",\"status\":\"created\"}"
+    },
+    {
+      "id": "deliveries",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/webhooks/wh_1042/deliveries",
+      "persona": null,
+      "startedAtOffsetMs": 700,
+      "endedAtOffsetMs": 740,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"dlv_1\",\"event\":\"order.created\",\"responseStatus\":200}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/webhooks",
+    "claimedDelta": "An order event made the delivery worker call the registered receiver.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-webhook-event-delivery-fp",
+        "canaryId": "can-webhook-event-delivery-fp",
+        "token": "kovo-canary-78af124d9a74c33a25e489f6",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 330,
+        "injectedAtOffsetMs": 100,
+        "receivedAtOffsetMs": 430
+      }
+    ]
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "same-callback-with-attested-boundary",
+      "side": "tp",
+      "custodyBoundary": {
+        "tier": "internal_service_boundary",
+        "probeExchangeId": "probe"
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}
