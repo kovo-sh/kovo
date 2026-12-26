@@ -73,7 +73,7 @@ import { renderSlimKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
-import type { RunSharedPlane, SwarmWorkspace } from './run-artifacts.ts'
+import type { RunSharedPlane, SwarmWorkspace, WorkspaceLeaseMode } from './run-artifacts.ts'
 
 /** The lease surface the sticky workspace uses: a shell-capable session plus its release. */
 export type SeamSandboxLease = WorkerShellLease
@@ -85,12 +85,6 @@ export type SeamSandboxLease = WorkerShellLease
 export interface SeamSandboxPool {
   acquire(signal: AbortSignal, mounts?: WorkerShellMounts): Promise<SeamSandboxLease>
 }
-
-/**
- * Where a workspace runs its commands: over the shared pool until one needs private state, or in its own container. A
- * lazy workspace moves to `sticky_workspace` once and never back.
- */
-export type WorkspaceLeaseMode = 'lazy_shared_pool' | 'sticky_workspace'
 
 export interface SeamSandboxDeps {
   readonly pool: SeamSandboxPool
@@ -116,6 +110,10 @@ export interface SeamSandboxDeps {
 export interface SeamSandbox {
   readonly port: RuntimeSandboxPort
   openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
+  /** The mode every workspace opens in. */
+  readonly opensIn: WorkspaceLeaseMode
+  /** The mode `workerId`'s workspace is in now: what the swarm's memory accounting charges a container for. */
+  leaseModeOf(workerId: string): WorkspaceLeaseMode
   dispose(): Promise<void>
 }
 
@@ -227,6 +225,8 @@ interface LazyWorkspacePorts {
   /** The workspace's lane signal: a fault after its abort is the stop itself. */
   readonly signal: AbortSignal
   readonly bump: SeamSandboxDeps['bump']
+  /** The workspace moved to its own container (called once, before that container opens). */
+  readonly onPromoted: () => void
 }
 
 /**
@@ -240,6 +240,7 @@ function createLazyWorkspace(o: LazyWorkspacePorts): RuntimeSandboxPort {
   const promote = (reason: 'private_state' | 'output_spill' | 'shared_fault'): void => {
     if (mode === 'sticky_workspace') return // a parallel command of this worker promoted it first
     mode = 'sticky_workspace'
+    o.onPromoted()
     o.bump(`workspace.promoted.${reason}`)
   }
   return {
@@ -276,6 +277,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const controller = new AbortController()
   const closed = runSignal ? AbortSignal.any([runSignal, controller.signal]) : controller.signal
   const open = new Set<SwarmWorkspace>()
+  // Workers whose open workspace was promoted to its own container; an entry leaves with its workspace.
+  const promoted = new Set<string>()
   // The run-shared plane: prepared once (first workspace), mounted read-only into every workspace, cleaned on dispose.
   let shared: { readonly plane: RunSharedPlane; readonly cleanup: () => void } | null = null
   // One preparation at a time: concurrent first `openWorkspace` calls share it; a failed one is retried by the next.
@@ -509,6 +512,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
       execSticky,
       signal: laneSignal,
       bump,
+      onPromoted: () => void promoted.add(workerId),
     })
     const workspace: SwarmWorkspace = {
       scratchDir: scratch.scratchDir,
@@ -551,6 +555,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
           })
           .finally(() => {
             open.delete(workspace)
+            promoted.delete(workerId)
             try {
               scratch.cleanup()
             } catch {
@@ -569,6 +574,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   return {
     port,
     openWorkspace,
+    opensIn: deps.leaseMode,
+    leaseModeOf: workerId => (promoted.has(workerId) ? 'sticky_workspace' : deps.leaseMode),
     async dispose() {
       controller.abort(new Error('coding-swarm seam sandbox closed.'))
       await Promise.allSettled([...open].map(w => w.release()))

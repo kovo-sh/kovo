@@ -59,11 +59,11 @@ export const RUN_WORKER_CONCURRENCY_DEFAULTS = {
 } as const
 
 /**
- * Host-memory physical ceiling on concurrently running swarm agents (Root + sub-workers): every running agent may hold
- * one warm sandbox REPL / `repo_bash` container, so the agent width is `floor(hostMemory / bytesPerAgent)` (the worker
- * sandbox's cgroup memory floor), never an invented count. Burn-rate widening stops here (`agent_ceiling`).
+ * Host-memory physical ceiling on concurrently containerized swarm agents: the Root and every sub-worker that holds (or
+ * will open) a container of its own takes one slot of `bytesPerAgent` (the worker sandbox's cgroup memory floor), never
+ * an invented count. An agent on the shared session pool owns no container and takes none.
  */
-// kovo-cap: physical:SWARM_AGENT_HOST_MEMORY (host RAM per live agent's sandbox REPL slot; bounds live agent width)
+// kovo-cap: physical:SWARM_AGENT_HOST_MEMORY (host RAM per live agent's own container; bounds containerized agents)
 export const SWARM_AGENT_HOST_MEMORY_BOUNDS = Object.freeze({
   bytesPerAgent: 512 * 1024 * 1024,
 } as const)
@@ -74,16 +74,30 @@ export interface HostMemoryHeadroom {
   readonly standbyReserveBytes: number
 }
 
+/** Who holds container memory right now, and whether the agent being sized for would take a slot of its own. */
+export interface SwarmContainerCensus {
+  /** Running agents charged one container each, the Root included. */
+  readonly containerized: number
+  /** Running agents on the shared session pool: no container of their own, no charge. */
+  readonly containerless: number
+  readonly nextAgent: 'containerized' | 'containerless'
+}
+
 /**
- * Live agents (Root included, >= 1) the host runs at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): sized from the live
- * `MemAvailable - standbyReserve` headroom, never total RAM (which ignores what is in use). Pure.
+ * Agents (Root included, >= 1) the host can run at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): the container slots of the
+ * `MemAvailable - standbyReserve` headroom (never total RAM, which ignores what is in use), plus every containerless
+ * agent. Memory never refuses a containerless next agent, also not once the slots are full. Pure.
  */
-export function resolveSwarmAgentHostCeiling(hostMemory: HostMemoryHeadroom): number {
+export function resolveSwarmAgentHostCeiling(
+  hostMemory: HostMemoryHeadroom,
+  census: SwarmContainerCensus,
+): number {
   const bytes =
     finiteNonNegative(hostMemory.memAvailableBytes) -
     finiteNonNegative(hostMemory.standbyReserveBytes)
-  const agents = bytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
-  return Math.max(1, Math.floor(agents))
+  const slots = Math.max(1, Math.floor(bytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent))
+  const room = census.nextAgent === 'containerless' ? 1 : 0
+  return Math.max(slots, census.containerized + room) + census.containerless
 }
 
 /** Hard ceiling shared with `maxWorkerConcurrency` in `src/domain.ts`. */

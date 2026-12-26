@@ -15,10 +15,8 @@ import {
   SWARM_AGENT_HOST_MEMORY_BOUNDS,
 } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import { runKovoGraphBuiltin } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
-import {
-  createSeamSandbox,
-  type WorkspaceLeaseMode,
-} from '../src/server/engine/coding-swarm/seam-workspace.ts'
+import type { WorkspaceLeaseMode } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
@@ -197,10 +195,10 @@ describe('swarm agent ceiling from live memory headroom', () => {
   const agent = SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent
   it('sizes from MemAvailable minus the standby reserve, never below the Root itself', () => {
     const ceiling = (available: number, reserve: number) =>
-      resolveSwarmAgentHostCeiling({
-        memAvailableBytes: available * agent,
-        standbyReserveBytes: reserve * agent,
-      })
+      resolveSwarmAgentHostCeiling(
+        { memAvailableBytes: available * agent, standbyReserveBytes: reserve * agent },
+        { containerized: 1, containerless: 0, nextAgent: 'containerized' },
+      )
     assert.equal(ceiling(20, 0), 20)
     assert.equal(ceiling(20, 8), 12)
     assert.equal(ceiling(20.9, 8), 12)

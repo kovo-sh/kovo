@@ -130,7 +130,7 @@ const rootScript = (leadSeq: number): readonly Call[] => [
   ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
 ]
 
-function runEngine(t: TestContext) {
+function runEngine(t: TestContext, availableAgents = 11) {
   const dir = tempDir(t)
   const repo = checkout(dir)
   const counters = new Map<string, number>()
@@ -186,8 +186,11 @@ function runEngine(t: TestContext) {
     llm,
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     vaultSecrets: () => secrets,
-    hostMemory: () => ({ memAvailableBytes: 11 * AGENT, standbyReserveBytes: 4 * AGENT }),
-    workspaces: { kind: 'provisioned', open: sandbox.openWorkspace },
+    hostMemory: () => ({
+      memAvailableBytes: availableAgents * AGENT,
+      standbyReserveBytes: 4 * AGENT,
+    }),
+    workspaces: { kind: 'provisioned', ...sandbox, open: sandbox.openWorkspace },
     broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
     kernel: {
       drainProofs: noOpenRounds,
@@ -249,6 +252,15 @@ describe('the production engine over the W2 wiring', () => {
 
     assert.equal(r.systemPrompts.size, 2, 'one Root prompt, one prompt every child shares')
     for (const prompt of r.systemPrompts) assert.ok(prompt.includes(SCORING_OBJECTIVE))
+  })
+
+  it('a finder on the shared pool still spawns once the Root and a prover hold every container slot', async t => {
+    const r = runEngine(t, 6) // 6 - 4 of standby reserve = 2 container slots
+    await r.run
+    assert.equal(r.counters.get('coding_swarm.root.max_children'), 1)
+    assert.equal(r.counters.get('coding_swarm.root.spawn.prover'), 1)
+    assert.equal(r.counters.get('coding_swarm.root.spawn.finder'), 1)
+    assert.equal(r.counters.get('coding_swarm.root.spawn.refused_full'), undefined)
   })
 })
 

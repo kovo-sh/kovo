@@ -110,7 +110,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
     llm,
-    workspaces: { kind: 'provisioned' as const, open: sandbox.openWorkspace },
+    workspaces: { kind: 'provisioned' as const, ...sandbox, open: sandbox.openWorkspace },
     runScratchDir: tmp(),
     personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
     broker: { send: async () => ({ status: 404, headers: {}, body: '' }), factLogCount: () => 0 },

@@ -11,7 +11,8 @@
  *     (the live open leads: each one's board-bounded text, route and oracle) on every `wait_for_workers` result.
  *     `max_children` is live (Harness Law #2): the opening topology, re-sized at every turn and spawn by the run's
  *     realized USD per agent-second once the burn meter is warm (`resolveBurnBoundMaxSubWorkers`), so an expensive
- *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling.
+ *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling. Only agents with a
+ *     container of their own take host memory: full slots refuse a prover, never a finder on the shared pool.
  *   - `wait_for_workers` / `message_worker`: the Coordinator's wire names; a message is a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
  *   - `stop_worker({ workerId, reason })`: aborts that ONE child's own signal (`SwarmWorkerPool.stop`); siblings and
@@ -211,7 +212,7 @@ const nonEmpty = (v: unknown): string | null =>
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
   private readonly o: RootOrchestratorOptions
-  private readonly topologyResolved: ResolvedMaxSubWorkers
+  private readonly bootTopology: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
   private finished: TerminalDisposition | null = null
@@ -224,26 +225,16 @@ export class RootOrchestrator {
 
   constructor(o: RootOrchestratorOptions) {
     this.o = o
-    const { cfg } = o
-    // Opening wave from the USD budget under the host-memory agent ceiling (never a per-second window clause).
-    this.topologyResolved = resolveMaxSubWorkers(
-      cfg.concurrencyTopology,
-      cfg.budgetUsd,
-      resolveSwarmAgentHostCeiling(o.hostMemory),
-      {
-        RUN_WORKER_CONCURRENCY_DEFAULTS,
-        RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
-      },
-    )
+    this.bootTopology = this.topologyFor('finder')
     this.burnMeter = new AgentBurnMeter(o.host, RUN_WORKER_CONCURRENCY_DEFAULTS.burnWarmupAgentSec)
   }
 
   /**
-   * Resolved sub-worker topology at boot (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses):
-   * the upper bound the live burn-rate sizing (`liveMaxChildren`) never exceeds.
+   * Resolved sub-worker topology at boot (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses).
+   * Every spawn re-resolves it (`topologyFor`): containerless finders free the host-memory slots it assumed.
    */
   get topology(): ResolvedMaxSubWorkers {
-    return this.topologyResolved
+    return this.bootTopology
   }
 
   /** Accepted terminal disposition (`null` while the scan is still running). */
@@ -336,7 +327,7 @@ export class RootOrchestrator {
     const notice = renderNarrationOnlyNotice({
       activeWorkers: active,
       activeModes: o.host.activeModes(),
-      idleSlots: Math.max(0, this.liveMaxChildren().maxChildren - active),
+      idleSlots: Math.max(0, this.liveMaxChildren('finder').maxChildren - active),
       spendUsd: o.host.spendUsd(),
       budgetUsd: o.cfg.budgetUsd,
       elapsedSec,
@@ -352,7 +343,8 @@ export class RootOrchestrator {
       host,
       board,
       budgetUsd: cfg.budgetUsd,
-      maxChildren: this.liveMaxChildren().maxChildren,
+      // The widest spawn still open: a finder's, which full container slots do not refuse.
+      maxChildren: this.liveMaxChildren('finder').maxChildren,
       secondsLeft: this.secondsLeft(),
       routeCoverageFile: this.routeCoverageFile,
     }
@@ -374,8 +366,9 @@ export class RootOrchestrator {
     const focus = parseSpawnFocus(args, board, this.o.leadPacket)
     if (typeof focus === 'string') return focus
     const active = host.activeChildren()
-    const live = this.liveMaxChildren()
-    if (active >= live.maxChildren) return this.refuseSpawn(active, live)
+    const live = this.liveMaxChildren(focus.mode)
+    if (active >= live.maxChildren) return this.refuseSpawn(active, live, focus.mode)
+    const openingWave = this.topologyFor(focus.mode).maxChildren
     const workerId = `w${this.spawned + 1}`
     const lease = this.claimAttempt(workerId, area, focus)
     if (typeof lease === 'string') return lease
@@ -400,7 +393,7 @@ export class RootOrchestrator {
     host.counter('root.spawn')
     host.counter(`root.spawn.${focus.mode}`)
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
-    if (active >= this.topologyResolved.maxChildren) host.counter('root.spawn.burn_widened')
+    if (active >= openingWave) host.counter('root.spawn.burn_widened')
     const forkRoom =
       focus.attempt === null
         ? ''
@@ -542,31 +535,60 @@ export class RootOrchestrator {
     return path
   }
 
-  /** Live sub-worker ceiling: the resolved topology, re-sized by the realized per-agent burn over the live runway. */
-  private liveMaxChildren(): LiveMaxSubWorkers {
+  /**
+   * The topology a `mode` spawn is sized by right now: the opening wave from the USD budget under the host-memory agent
+   * ceiling (never a per-second window clause). Provers are charged a container from the spawn on, finders only while
+   * their workspace owns one.
+   */
+  private topologyFor(mode: WorkerMode): ResolvedMaxSubWorkers {
+    const { cfg, host, hostMemory } = this.o
+    const { containerless, opensIn } = host.finderLeases()
+    const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory, {
+      containerized: 1 + host.activeChildren() - containerless,
+      containerless,
+      nextAgent:
+        mode === 'finder' && opensIn === 'lazy_shared_pool' ? 'containerless' : 'containerized',
+    })
+    return resolveMaxSubWorkers(cfg.concurrencyTopology, cfg.budgetUsd, hostCeiling, {
+      RUN_WORKER_CONCURRENCY_DEFAULTS,
+      RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
+    })
+  }
+
+  /** Live sub-worker ceiling of a `mode` spawn: its topology, re-sized by the realized burn over the live runway. */
+  private liveMaxChildren(mode: WorkerMode): LiveMaxSubWorkers {
     const budget = this.o.cfg.budgetUsd
     const budgetLeftUsd =
       budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - this.o.host.spendUsd()) : null
-    return resolveBurnBoundMaxSubWorkers(this.topologyResolved, this.burnMeter.burn(), {
+    return resolveBurnBoundMaxSubWorkers(this.topologyFor(mode), this.burnMeter.burn(), {
       budgetLeftUsd,
       secondsLeft: this.secondsLeft(),
     })
   }
 
   /** Raw `[host facts]` refusal for a spawn past the live sub-worker bound (counted per bound). */
-  private refuseSpawn(active: number, { maxChildren, bound }: LiveMaxSubWorkers): string {
+  private refuseSpawn(
+    active: number,
+    { maxChildren, bound }: LiveMaxSubWorkers,
+    mode: WorkerMode,
+  ): string {
     const { host } = this.o
     host.counter('root.spawn.refused_full')
+    const topology = this.topologyFor(mode)
     const head = `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
+    if (active < this.liveMaxChildren('finder').maxChildren) {
+      host.counter('root.spawn.refused_container_memory')
+      return `${head} (host container memory full for mode=${mode}; a finder opens no container of its own)`
+    }
     switch (bound) {
       case 'topology':
         return head
       case 'burn_rate':
         host.counter('root.spawn.refused_burn_rate')
-        return `${head} (burn-rate sized: ${this.burnFact()} topology_max_children=${this.topologyResolved.maxChildren})`
+        return `${head} (burn-rate sized: ${this.burnFact()} topology_max_children=${topology.maxChildren})`
       case 'agent_ceiling':
         host.counter('root.spawn.refused_agent_ceiling')
-        return `${head} (host agent ceiling: ${this.burnFact()} ceiling_children=${this.topologyResolved.ceilingChildren})`
+        return `${head} (host agent ceiling: ${this.burnFact()} ceiling_children=${topology.ceilingChildren})`
       default:
         return assertNever(bound, 'LiveSubWorkerBound')
     }

@@ -17,15 +17,15 @@ import { after, describe, it } from 'node:test'
 import type { SynthRequestView } from '../../scripts/lib/synth-llm/types.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { WorkerScratch } from '../../src/server/engine/coding-swarm/run-artifacts.ts'
+import {
+  WorkerScratch,
+  type WorkspaceLeaseMode,
+} from '../../src/server/engine/coding-swarm/run-artifacts.ts'
 import {
   settlementFailsClosed,
   SwarmRunFailedError,
 } from '../../src/server/engine/coding-swarm/run-failure-settlement.ts'
-import {
-  createSeamSandbox,
-  type WorkspaceLeaseMode,
-} from '../../src/server/engine/coding-swarm/seam-workspace.ts'
+import { createSeamSandbox } from '../../src/server/engine/coding-swarm/seam-workspace.ts'
 import { SessionShell } from '../../src/server/engine/coding-swarm/session-shell.ts'
 import {
   emptyShellHealthTally,
@@ -294,7 +294,11 @@ async function runSwarm(label: string, brain: RootBrain, fault: Fault) {
     const wired = {
       ...rt,
       sandbox: l.sandbox.port,
-      workspaces: { kind: 'provisioned' as const, open: l.sandbox.openWorkspace },
+      workspaces: {
+        kind: 'provisioned' as const,
+        ...l.sandbox,
+        open: l.sandbox.openWorkspace,
+      },
     }
     const run = await codingSwarmEngine
       .run(wired, { target: TARGET, budgetUsd: 1, signal: AbortSignal.timeout(8_000) })

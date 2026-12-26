@@ -16,6 +16,7 @@ import {
   type RouteCoverageFacts,
 } from './root-finish-telemetry.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
+import type { FinderLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
@@ -43,6 +44,8 @@ export interface RootSurfaceHost {
   activeChildren(): number
   /** The same running sub-workers, by mode. */
   activeModes(): WorkerModeCounts
+  /** The running finders without a container of their own, and how the next one opens (host-memory accounting). */
+  finderLeases(): FinderLeases
   /** Settled sub-worker reports `waitForWorkers` has not delivered to the Root yet. */
   uncollectedReports(): number
   /** Kernel prove calls the run has made so far (any worker, any verdict). */

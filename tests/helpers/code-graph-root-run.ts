@@ -83,6 +83,8 @@ export async function runRootOverCorpus(rootDir: string, turns: readonly RootCal
     sandbox: { execBash: async () => assert.fail('no sandbox shell expected') },
     workspaces: {
       kind: 'provisioned',
+      opensIn: sandbox.opensIn,
+      leaseModeOf: sandbox.leaseModeOf,
       open: async (id, signal) => {
         const ws = await sandbox.openWorkspace(id, signal)
         planeDir = ws.shared.hostDir
