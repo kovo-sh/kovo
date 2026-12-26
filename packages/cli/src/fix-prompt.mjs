@@ -25,7 +25,7 @@ function capList(list, max) {
 // One sensitive header set (mirrors the host `INLINE_TOKEN_HEADER_RE` names plus the cookie headers in
 // `src/secret-redaction.ts`); it drives both `redactHeaders` and the free-text `HEADER_LINE_RE` below.
 const SENSITIVE_HEADER_NAMES = Object.freeze([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'apikey', 'x-auth-token',
+  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'set-cookie2', 'x-api-key', 'api-key', 'apikey', 'x-auth-token',
   'x-access-token', 'x-refresh-token', 'x-session-token', 'x-session-id', 'x-csrf-token', 'x-xsrf-token',
   'x-amz-security-token', 'x-amz-signature', 'x-amz-credential', 'x-goog-signature', 'x-goog-credential',
 ])
@@ -77,6 +77,7 @@ const KNOWN_TOKEN_RES = [
   /\bglpat-[0-9A-Za-z_-]{16,}/g, // GitLab PAT
   /\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}/g, // Stripe secret / restricted keys
   /\bwhsec_[0-9A-Za-z]{16,}/g, // Stripe webhook signing secret
+  /\bsk-svcacct-[A-Za-z0-9_-]+/g, // OpenAI service-account keys
   /\bsk-[A-Za-z0-9_-]{20,}/g, // OpenAI / Anthropic / OpenRouter API keys
   /\bAIza[0-9A-Za-z_-]{35}/g, // Google API key
   /\bxox[baprs]-[A-Za-z0-9-]{10,}/g, // Slack tokens
@@ -87,6 +88,12 @@ const KNOWN_TOKEN_RES = [
 const PEM_BEGIN = '-----BEGIN '
 const PEM_END = '-----END '
 const PEM_SUFFIX = 'PRIVATE KEY-----'
+// Mirror the host cut-off key grammar: encapsulated headers, base64 body with raw or escaped line breaks, decorated lines.
+const PEM_ENCAPSULATED_HEADER_RE = /(?:\s|\\+[nrt])*(?:Proc-Type|DEK-Info):[^\n\\"'<]*/y
+const PEM_BODY_RE = /[A-Za-z0-9+/=\s\\]*/y
+const PEM_BODY_JOINT_RE = /&#(?:[xX]0*[aAdD]|0*1[03]);|[^A-Za-z0-9]+[A-Za-z0-9+/=]{40}/y
+// Mirrors host `URL_PASSWORD_RE`: the password of `scheme://user:PASS@host` (any scheme, optional user).
+const URL_PASSWORD_RE = /(:(?:\/\/|\\\/\\\/)(?:\[[^\]\s/@]*\])?[^\s/?#:@"'<>`[\]]*:)([^\s/?#"'<>`]+)(?=@)/g
 
 /** Linear `indexOf` scan for `-----BEGIN|END … PRIVATE KEY-----` (no regex backtracking on unclosed markers). */
 function pemMarker(text, prefix, from) {
@@ -103,17 +110,39 @@ function pemMarker(text, prefix, from) {
   }
 }
 
-/** Replace every complete PEM private-key block with `[redacted]` (public certificates are kept). */
+function stickyEnd(re, text, pos) {
+  re.lastIndex = pos
+  return re.test(text) ? re.lastIndex : pos
+}
+
+/** End of the key body after a `BEGIN` marker without `END`, or `from` when no body follows (mirrors the host). */
+function unclosedPemBodyEnd(text, from) {
+  let pos = from
+  for (let next = stickyEnd(PEM_ENCAPSULATED_HEADER_RE, text, pos); next > pos;) {
+    pos = next
+    next = stickyEnd(PEM_ENCAPSULATED_HEADER_RE, text, pos)
+  }
+  for (let joint = pos; ; pos = joint) {
+    pos = stickyEnd(PEM_BODY_RE, text, joint)
+    joint = stickyEnd(PEM_BODY_JOINT_RE, text, pos)
+    if (joint === pos) break
+  }
+  while (pos > from && /[\s\\]/.test(text[pos - 1])) pos -= 1
+  return pos
+}
+
+/** Replace every PEM private-key block, cut-off ones included, with `[redacted]` (public certificates are kept). */
 export function redactPemBlocks(text) {
-  if (!text.includes(PEM_BEGIN) || !text.includes(PEM_END)) return text
+  if (!text.includes(PEM_BEGIN)) return text
   let out = ''
   let pos = 0
-  for (;;) {
-    const begin = pemMarker(text, PEM_BEGIN, pos)
-    const end = begin ? pemMarker(text, PEM_END, begin.end) : null
-    if (!begin || !end) break
-    out += text.slice(pos, begin.start) + REDACTED
-    pos = end.end
+  let endsExhausted = !text.includes(PEM_END)
+  for (let begin = pemMarker(text, PEM_BEGIN, 0); begin; begin = pemMarker(text, PEM_BEGIN, pos)) {
+    const close = endsExhausted ? null : pemMarker(text, PEM_END, begin.end)
+    if (!close) endsExhausted = true
+    const end = close ? close.end : unclosedPemBodyEnd(text, begin.end)
+    out += text.slice(pos, begin.start) + (end > begin.end ? REDACTED : text.slice(begin.start, end))
+    pos = end
   }
   return out + text.slice(pos)
 }
@@ -121,7 +150,8 @@ export function redactPemBlocks(text) {
 /** Redact credentials from free text: header lines, auth schemes, JWTs, secret query params / JSON keys, known token shapes. */
 export function redactText(value, { max = MAX_TEXT } = {}) {
   if (value === undefined || value === null) return ''
-  let text = redactSecrets(String(value))
+  let text = redactPemBlocks(redactSecrets(String(value)))
+    .replace(URL_PASSWORD_RE, (all, lead, password) => (/^\[[^\]]*\]$/.test(password) ? all : `${lead}${REDACTED}`))
     // Values that already start with a placeholder (`[redacted]`, `[persona:…]`) are kept so a second pass is a no-op.
     .replace(HEADER_LINE_RE, (all, prefix) => (all.slice(prefix.length).startsWith('[') ? all : `${prefix}${REDACTED}`))
     .replace(AUTH_SCHEME_RE, (all, scheme, val) => (isTokenShaped(val) ? `${scheme}${REDACTED}` : all))
@@ -129,7 +159,6 @@ export function redactText(value, { max = MAX_TEXT } = {}) {
     .replace(QUERY_PARAM_RE, (all, sep, name, eq, val) => (isSensitiveName(name) && val && !val.startsWith('[') ? `${sep}${name}${eq}${REDACTED}` : all))
     .replace(JSON_SECRET_RE, (all, prefix, name, val) => (isSensitiveName(name) && val ? `${prefix}${REDACTED}"` : all))
   for (const re of KNOWN_TOKEN_RES) text = text.replace(re, REDACTED)
-  text = redactPemBlocks(text)
   return text.length > max ? `${text.slice(0, max)}… [truncated]` : text
 }
 

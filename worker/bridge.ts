@@ -55,7 +55,7 @@ const SECRET_TOKEN_PATTERNS: RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
   /\b(?:sk|rk|pk)_(?:live|test)_[0-9a-zA-Z]{16,}\b/g,
-  /\bsk-(?:or-v1-|proj-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
+  /\bsk-(?:or-v1-|proj-|svcacct-|ant-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
   /\bwhsec_[0-9A-Za-z]{16,}\b/g,
   /\bglpat-[0-9A-Za-z_-]{16,}\b/g,
   /\bnpm_[0-9A-Za-z]{20,}\b/g,
@@ -117,8 +117,9 @@ export function secretMask(input: string): string {
   let out = maskPrivateKeyBlocks(input)
   for (const re of SECRET_TOKEN_PATTERNS) out = out.replace(re, match => maskSecretValue(match))
   out = out.replace(
-    /((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|rediss|amqp):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi,
-    (_m, pre: string, pw: string, at: string) => `${pre}${maskSecretValue(pw)}${at}`,
+    // Mirrors host `URL_PASSWORD_RE`: any scheme, optional user, linear because neither class crosses the next `://`.
+    /(:(?:\/\/|\\\/\\\/)(?:\[[^\]\s/@]*\])?[^\s/?#:@"'<>`[\]]*:)([^\s/?#"'<>`]+)(?=@)/g,
+    (m, pre: string, pw: string) => (/^\[[^\]]*\]$/.test(pw) ? m : `${pre}${maskSecretValue(pw)}`),
   )
   out = out.replace(
     /(\b(?:Authorization|Proxy-Authorization)\s*[:=]\s*(?:Bearer|Basic|Token)\s+)([A-Za-z0-9._~+/=-]{8,})/gi,

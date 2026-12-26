@@ -1,6 +1,8 @@
 import {
   isTokenShaped,
+  redactInlineCookiePairs,
   redactPemPrivateKeys,
+  redactUrlPasswords,
   SECRET_QUERY_PARAM_RE,
   SENSITIVE_HTTP_HEADER_RE,
 } from '../../../secret-redaction.ts'
@@ -59,6 +61,12 @@ const atEqualLength: RenderHit = (match, keep) =>
 
 const PLACEHOLDER = '[redacted]'
 
+/** Opaque v9 capability handles and the public anon probe sentinel are never secrets. */
+const isOpaqueHandleOrSentinel = (value: string): boolean =>
+  OPAQUE_V9_CAP_HANDLE_RE.test(value) ||
+  value.startsWith('cap:hop_') ||
+  isSyntheticProbeSentinelValue(value)
+
 function applyHeuristicRedaction(
   text: string,
   render: RenderHit = withPlaceholder,
@@ -73,6 +81,9 @@ function applyHeuristicRedaction(
     out = out.replace(credentialPatterns[1]!, whole)
   }
   out = redactPemPrivateKeys(out, whole)
+  out = redactUrlPasswords(out, password =>
+    isOpaqueHandleOrSentinel(password) ? password : whole(password),
+  )
   // Structured capability tags are masked from the heuristic header / key-value patterns; replacements always render from
   // the original text, so an unmasked view (no `cap:` tag present) behaves exactly like a plain `replace`.
   if (out.includes(':')) {
@@ -92,6 +103,8 @@ function applyHeuristicRedaction(
           : render(origMatch, line.length - PLACEHOLDER.length, PLACEHOLDER)
       },
     )
+    // The header-line pattern skips a name right after `"`, so quoted cookie headers in saved traffic are scrubbed here.
+    out = redactInlineCookiePairs(out, (prefix, value) => whole(prefix + value))
   }
   out = out.replace(credentialPatterns[3]!, (m: string, index: number, orig: string) =>
     isSyntheticProbeSentinelMatch(orig, m, index) ? m : whole(m),
@@ -150,12 +163,7 @@ export function redactSignedUrlQueryParams(text: string): string {
   return text.replace(
     SECRET_QUERY_PARAM_RE,
     (m: string, lead: string, name: string, value: string) =>
-      value.startsWith('[') ||
-      OPAQUE_V9_CAP_HANDLE_RE.test(value) ||
-      value.startsWith('cap:hop_') ||
-      isSyntheticProbeSentinelValue(value)
-        ? m
-        : `${lead}${name}=[redacted]`,
+      value.startsWith('[') || isOpaqueHandleOrSentinel(value) ? m : `${lead}${name}=[redacted]`,
   )
 }
 

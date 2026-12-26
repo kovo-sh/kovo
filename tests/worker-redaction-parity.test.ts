@@ -19,6 +19,7 @@ const SAMPLES: readonly string[] = [
   'sk-' + 'or-v1-' + body(48),
   'sk-' + 'ant-' + 'api03-' + body(40),
   'sk-' + 'proj-' + body(40),
+  'sk-' + 'svcacct-' + body(40),
   'sk-' + body(40),
   'github' + '_pat_' + body(40),
   'gh' + 'p_' + body(36),
@@ -144,4 +145,33 @@ test('secretMask masks PEM private keys linearly: closed blocks whole, unclosed 
     budgetMs: 1_000,
   })
   assert.equal(masked, '[masked:private-key]\n'.repeat(100_000))
+})
+
+test('secretMask masks the URL userinfo password of any scheme, with or without a user, linearly', () => {
+  const pw = body(20)
+  for (const [lead, tail] of [
+    ['postgres://user:', '@host:5432/db'],
+    ['redis://:', '@host:6379'],
+    ['https://user:', '@host.example.test/x?page=2'],
+  ] as const) {
+    const masked = secretMask(`url=${lead}${pw}${tail} end`)
+    assert.equal(masked.includes(pw), false, masked)
+    assert.ok(masked.startsWith(`url=${lead}`) && masked.endsWith(`${tail} end`), masked)
+  }
+  for (const benign of [
+    'https://example.test:8443/api?mail=a@b.test',
+    'mailto:user@example.test',
+    'postgres://[redacted:dsn]@db/app',
+    'postgres://user:[redacted]@db/app',
+  ])
+    assert.equal(secretMask(benign), benign)
+  const hostile = '://a:'.repeat(100_000)
+  const { value, cpuMs } = cpuTimed(() => secretMask(hostile))
+  assert.equal(value, hostile)
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'secretMask-url-userinfo',
+    ms: cpuMs,
+    budgetMs: 1_000,
+  })
 })

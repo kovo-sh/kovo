@@ -38,9 +38,12 @@ import {
   redactCredentialHeaders, redactCredentialText, SECRET_QUERY_PARAM_RE, SENSITIVE_HTTP_HEADER_RE,
 } from '../src/secret-redaction.ts'
 import {
-  redact, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport, redactProofReceiptDisplayText, redactSignedUrlQueryParams,
+  maskSecretSpans, redact, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport,
+  redactProofReceiptDisplayText, redactSignedUrlQueryParams, scanSecrets,
 } from '../src/server/redact.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
+import { cpuTimed } from './helpers/cpu-time.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -343,5 +346,172 @@ describe('write-time redact() header lines follow the canonical SENSITIVE_HTTP_H
     const mixed = redact(`Content-Type: text/plain Authorization: ${T}abc0a1b2c3 tail`)
     assertNoSecrets('redact mixed header line', mixed)
     assert.ok(mixed.startsWith('Content-Type: text/plain '), mixed)
+  })
+})
+
+describe('URL passwords, service-account keys, cut-off PEM keys and quoted cookie headers, on every surface', () => {
+  const sarif = (text: string): string => {
+    const finding = {
+      id: 'f-1', origin: 'https://api.example.test', title: 't', status: 'confirmed', severity: 'high', reason: text, impact: 'i',
+      remediation: 'r', evidenceIds: [], scopeRevision: 1, verificationTier: 'runtime_confirmed', endpoint: '/x',
+    }
+    const log = buildSarifLog({
+      runId: 'run-1', reportVersion: 1, goal: 'parity', capabilityTier: 2, scopeRevision: 1, goalRevision: 1,
+      approvedOrigins: ['https://api.example.test'], findings: [finding as never],
+    })
+    return JSON.stringify(log)
+  }
+  const textSurfaces: ReadonlyArray<readonly [string, (text: string) => string]> = [
+    ['redact', text => redact(text)],
+    ['redactForExport', text => redactForExport(text)],
+    ['redactCredentialText', redactCredentialText],
+    ['cli redactText', text => cli.redactText(text, { max: 1e7 })],
+  ]
+  const surfaces: typeof textSurfaces = [
+    ...textSurfaces,
+    ['redactJsonValue', text => redactJsonValue({ note: text }).note],
+    ['redactJsonValueForExport', text => redactJsonValueForExport({ note: text }).note],
+    ['redactHeaders', text => redactHeaders({ 'X-Debug': text })['X-Debug']!],
+    ['maskSecretSpans', text => maskSecretSpans(text, [], false)!.text],
+    ['buildSarifLog', sarif],
+  ]
+  const begin = (label: string): string => `-----${'BEGIN'} ${label}-----`
+  const key = `MIIE${T}`.padEnd(64, 'a1B2c3D4')
+  const last = `${T}Zz9`
+
+  it('URL userinfo: the password goes; scheme, user, host, port and path stay', () => {
+    const pw = `${T}pw.9!x`
+    for (const [lead, tail] of [
+      ['postgres://user:', '@host:5432/db'],
+      ['mysql://root:', '@host/app'],
+      ['redis://:', '@host:6379'],
+      ['https://user:', '@host.example.test/x?page=2'],
+      ['mongodb+srv://user:', '@host/app'],
+      ['postgres:\\/\\/user:', '@host\\/db'],
+    ] as const) {
+      for (const [surface, scrub] of textSurfaces) {
+        const out = scrub(`dial ${lead}${pw}${tail} refused`)
+        assert.equal(out, `dial ${lead}[redacted]${tail} refused`, surface)
+        assert.equal(scrub(out), out, `${surface} is idempotent`)
+      }
+      for (const [surface, scrub] of surfaces) assertNoSecrets(surface, scrub(`dial ${lead}${pw}${tail} refused`))
+    }
+    // An unescaped `@` in the password: the last one before the path ends it.
+    for (const [surface, scrub] of textSurfaces) {
+      assert.equal(scrub(`postgres://u:${T}@${T}@host/db`), 'postgres://u:[redacted]@host/db', surface)
+    }
+  })
+
+  it('URLs without a password, placeholders and capability handles are untouched', () => {
+    for (const benign of [
+      'https://example.test/api?page=2',
+      'https://example.test:8443/path?mail=a@b.test',
+      'mailto:user@example.test',
+      'https://user@example.test/path',
+      'http://[::1]:8080/a@b',
+      'postgres://user:[redacted]@host/db',
+      'postgres://user:[persona:user_a:secret]@host/db',
+      'postgres://[redacted:dsn]@host/db',
+    ]) {
+      for (const [surface, scrub] of textSurfaces) assert.equal(scrub(benign), benign, surface)
+    }
+    for (const kept of ['https://u:cap:cap7@example.test/', 'https://u:kovo-invalid-probe@example.test/']) {
+      assert.equal(redact(kept), kept)
+      assert.equal(redactForExport(kept), kept)
+    }
+  })
+
+  it('service-account provider keys', () => {
+    const token = ['sk', 'svcacct', `${T}-0a1b_2c3d`, 'e4f5'].join('-')
+    for (const [surface, scrub] of surfaces) {
+      const out = assertNoSecrets(surface, scrub(`provider ${token} rejected`))
+      assert.equal(out.includes('svcacct'), false, `${surface} kept the key prefix`)
+      assert.ok(out.includes('provider ') && out.includes(' rejected'), surface)
+    }
+  })
+
+  it('a private key cut off before END is redacted through its last body line', () => {
+    const cutOff = [
+      ...['PRIVATE KEY', 'RSA PRIVATE KEY', 'EC PRIVATE KEY'].map(label => `${begin(label)}\n${key}\n${last}`),
+      `${begin('RSA PRIVATE KEY')}\r\n${key}\r\n${last}`,
+      `${begin('RSA PRIVATE KEY')}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00FF\n\n${key}\n${last}`,
+      `${begin('PRIVATE KEY')}\\n${key}\\n${last}`,
+      `${begin('PRIVATE KEY')}&#10;${key}&#10;${last}`,
+      `${begin('PRIVATE KEY')}" +\n  "${key}" +\n  "${key}`,
+      `${begin('PRIVATE KEY')} ${key} ${last}`,
+    ]
+    for (const block of cutOff) {
+      for (const [surface, scrub] of surfaces) assertNoSecrets(surface, scrub(`log: ${block}`))
+      for (const [surface, scrub] of textSurfaces) {
+        const out = scrub(`log: ${block}`)
+        assert.equal(out, 'log: [redacted]', surface)
+        // Text after the key body stays readable, and serialized JSON stays parseable.
+        assert.ok(scrub(`${block}</textarea><p id="total">42</p>`).endsWith('</textarea><p id="total">42</p>'), surface)
+        const json = JSON.stringify({ key: block, id: 42 })
+        assert.equal((JSON.parse(scrub(json)) as { id: number }).id, 42, surface)
+      }
+    }
+    // A cut-off key after a complete one.
+    const closed = `${begin('PRIVATE KEY')}\n${key}\n${begin('PRIVATE KEY').replace('BEGIN', 'END')}`
+    for (const [surface, scrub] of textSurfaces) {
+      assert.equal(scrub(`${closed}\n${begin('PRIVATE KEY')}\n${key}`), '[redacted]\n[redacted]', surface)
+    }
+    // Fingerprints are evidence: only a complete key has a digest that identifies it.
+    assert.deepEqual(scanSecrets(cutOff[0]!).filter(m => m.kind === 'private_key'), [])
+    assert.equal(scanSecrets(closed).filter(m => m.kind === 'private_key').length, 1)
+  })
+
+  it('bare markers and public blocks stay readable', () => {
+    for (const benign of [
+      `<textarea placeholder="${begin('PRIVATE KEY')}"></textarea><p id="total">42</p>`,
+      JSON.stringify({ hint: begin('RSA PRIVATE KEY'), id: 42, owner: 'user_b' }),
+      `${begin('CERTIFICATE')}\nMIIC0a1b2c3d`,
+      `${begin('PUBLIC KEY')}\nMIIB0a1b2c3d`,
+    ]) {
+      for (const [surface, scrub] of textSurfaces) assert.equal(scrub(benign), benign, surface)
+    }
+  })
+
+  it('quoted and inline cookie headers lose every pair', () => {
+    const pairs = `a=${T}one; b=${T}two`
+    for (const line of [
+      `{"line":"Cookie: ${pairs}","status":200}`,
+      `{"line":"Set-Cookie: sid=${T}sid; Path=/; HttpOnly","status":200}`,
+      `{"line":"Set-Cookie2: sid=${T}sid; b=${T}two","status":200}`,
+      `replayed with Cookie: ${pairs}`,
+      `curl -H "Cookie: ${pairs}" https://example.test/`,
+    ]) {
+      for (const [surface, scrub] of surfaces) assertNoSecrets(surface, scrub(line))
+      for (const [surface, scrub] of textSurfaces) {
+        const out = scrub(line)
+        assert.equal(scrub(out), out, `${surface} is idempotent`)
+        if (line.startsWith('{')) assert.equal((JSON.parse(out) as { status: number }).status, 200, surface)
+      }
+    }
+    // JSON inside a JSON string: the escaped closing quote survives in stored evidence.
+    const nested = JSON.stringify({ line: JSON.stringify({ h: `Cookie: ${pairs}` }), status: 200 })
+    for (const [surface, scrub] of surfaces) assertNoSecrets(surface, scrub(nested))
+    const stored = JSON.parse(redact(nested)) as { line: string }
+    assert.deepEqual(JSON.parse(stored.line), { h: '[redacted]' })
+    for (const benign of ['the cookie: disabled by policy', '"Cookie: [persona:user_a:secret]"']) {
+      assert.equal(redactCredentialText(benign), benign)
+    }
+  })
+
+  it('repeated unclosed markers, URL leads and cookie names stay linear', () => {
+    const hostile = {
+      markers: `${begin('PRIVATE KEY')}\n`.repeat(40_000),
+      blocks: `${begin('PRIVATE KEY')}\n${'A'.repeat(39)}"`.repeat(20_000),
+      urls: '://a:'.repeat(200_000),
+      cookies: 'x cookie: '.repeat(100_000),
+    }
+    for (const [name, text] of Object.entries(hostile)) {
+      for (const [surface, scrub] of [['shared', redactCredentialText], ['server', redact]] as const) {
+        const { cpuMs } = cpuTimed(() => scrub(text))
+        checkPerfBudget({ file: import.meta.filename, name: `${surface}-${name}`, ms: cpuMs, budgetMs: 1_000 })
+      }
+    }
+    const { cpuMs } = cpuTimed(() => cli.redactText(hostile.markers + hostile.blocks))
+    checkPerfBudget({ file: import.meta.filename, name: 'cli-pem', ms: cpuMs, budgetMs: 1_000 })
   })
 })
