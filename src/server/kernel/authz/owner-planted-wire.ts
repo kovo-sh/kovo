@@ -2,6 +2,7 @@
  * Wire readings of one host transcript entry for the owner-planted AuthZ core (`composite-authz-adapter.ts`): the request as
  * its server reads it, the answer's leaves and records, and how two requests relate. Pure and sync; it decides no verdict.
  */
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { isBatchOperation, type DecodedOperation } from '../../protocol/operation-ir.ts'
 import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
 import { hasShareOrGrantInput, isObjectIdKey } from '../fact-graph/predicates.ts'
@@ -22,6 +23,7 @@ import {
   entryRequestJson,
   headerPlaneOf,
   isFoldedJsonParam,
+  isProtocolSucceedingEntry,
 } from '../support/protocol-entry-codec.ts'
 import { hostPartFields } from '../support/object-binding-prg-mention.ts'
 import { jsonText, readResponseJson, walkJson } from '../support/response-json.ts'
@@ -151,30 +153,49 @@ export function isOwnLink(leaf: string, id: string, setup: Entry, term: Entry): 
   const isFollowed = segments.join('/') === probed.join('/')
   return !isFollowed || own.every((s, i) => s === probed[i])
 }
-/** An ISO 8601 date or date-time. */
+/** A calendar date, alone or with a clock and its zone or numeric offset. */
+const INSTANT =
+  // @syntactic-regex: wire-grammar RFC 3339 — full-date or date-time, its seconds and its offset colon optional
+  /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?: ?(?:[Zz]|UTC|[+-]\d{2}:?\d{2}))?)?$/
+/** An ISO 8601 date or date-time. Its date is a real one where its own clock stands, not necessarily the UTC date. */
 const isIsoInstant = (v: string): boolean => {
-  const at = new Date(v)
+  if (!INSTANT.test(v) || Number.isNaN(Date.parse(v))) return false
+  const day = new Date(`${v.slice(0, 10)}T00:00:00Z`)
+  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(v.slice(0, 10))
+}
+/** Seconds since 1970 reached this in 2001: no counter, quota or lifetime does. */
+const EPOCH_FLOOR_SEC = 1_000_000_000
+const hasSpace = (v: string): boolean => [...v].some(ch => ch.trim() === '')
+/** Whether a value moved as one only a response carries: a clock that ran on, or one minted id in another's place. */
+function isPerResponse(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return a >= EPOCH_FLOOR_SEC && a < b
+  const isMinted = (v: unknown): boolean =>
+    typeof v === 'string' && !hasSpace(v) && contentOf([v]).size > 0
+  return isMinted(a) && isMinted(b)
+}
+type RecordTest = (o: Record<string, unknown>) => boolean
+/** `isOwn`: which object is the record itself; `null`: `a` and `b` are the record, or lie inside it. */
+function alike(a: unknown, b: unknown, isOwn: RecordTest | null): boolean {
+  if (a === b) return true
+  if (typeof a === 'string' && typeof b === 'string' && isIsoInstant(a) && isIsoInstant(b))
+    return Date.parse(a) < Date.parse(b)
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object')
+    return isOwn !== null && isPerResponse(a, b)
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>]
+  const inside = isOwn === null || isOwn(x) || isOwn(y) ? null : isOwn
+  const members = new Map<string, unknown>(Object.entries(y))
+  const was = Object.entries(x)
   return (
-    v.length >= 10 && !Number.isNaN(at.getTime()) && at.toISOString().startsWith(v.slice(0, 10))
+    Array.isArray(a) === Array.isArray(b) &&
+    was.length === members.size &&
+    was.every(([k, v]) => members.has(k) && alike(v, members.get(k), inside))
   )
 }
 /**
  * Whether two successive answers are one, member by member: only an instant may move, and only forward. No key name excuses
  * a change: a read counter, a used flag or a shortened lifetime shows that reading uses the object up.
  */
-export function answersAlike(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a === 'string' && typeof b === 'string')
-    return isIsoInstant(a) && isIsoInstant(b) && Date.parse(a) < Date.parse(b)
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
-  const members = new Map<string, unknown>(Object.entries(b))
-  const was = Object.entries(a)
-  return (
-    Array.isArray(a) === Array.isArray(b) &&
-    was.length === members.size &&
-    was.every(([k, v]) => members.has(k) && answersAlike(v, members.get(k)))
-  )
-}
+export const answersAlike = (a: unknown, b: unknown): boolean => alike(a, b, null)
 /** The members of `values` that can only be content or an id: prose, or a minted-id shape, never a flag or an enum. */
 export const contentOf = (values: readonly string[]): ReadonlySet<string> =>
   freshLeaves({
@@ -347,3 +368,121 @@ export const sentAuthoredWord = (
 
 export const onSameOrigin = (a: Entry, b: Entry): boolean =>
   bindEvidence([{ dimension: 'origin', claim: a.origin ?? null, citation: b.origin ?? null }]).bound
+
+/** Whether any text or decoded leaf of `e`'s answer carries one of `values`. */
+export const showsAny = (e: Entry, values: readonly string[]): boolean => {
+  const sought = values.map(v => v.toLowerCase())
+  // The decoded leaves too: a JSON encoder may escape what the owner wrote.
+  return [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
+    sought.some(v => shown.toLowerCase().includes(v)),
+  )
+}
+/** The answer's whole text when it is no JSON at all: a page, a note, a file (`null`: JSON-shaped, cut or empty). */
+export function plainTextOf(e: Entry): string | null {
+  const isCut =
+    readResponseJson(e).kind !== 'absent' || carriesBrokerCutMark(e.step.responseHeaders)
+  return isCut ? null : e.step.body?.trim() || null
+}
+
+/**
+ * Whether reading the object `setup` created neither removes nor changes it: `reads` (at least two) follow each other
+ * strictly between the create and `to`, and each serves the object in one state. One served read may use the object up. An
+ * answer serves it as a record that names one of `ids`, or, with no id of its own, as what the owner wrote: a stub that says
+ * neither is no reading of it. Beside the record, a member only the response carries may move ({@link isPerResponse}), when
+ * the state fingerprint does not count it as state either; inside it, only an instant may.
+ */
+export function survivesReading<E extends Entry>(
+  reads: readonly E[],
+  ids: readonly string[],
+  { setup, to, before }: { setup: E; to: E; before: (a: E, b: E) => boolean },
+): boolean {
+  const inTurn = [...reads].sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0))
+  const chain = [setup, ...inTurn, to]
+  // Prose the create only answered (a notice) is the owner's own only when no request body says what they wrote.
+  const isUnsaid = entryRequestBody(setup).kind === 'none'
+  const written = isUnsaid ? answeredProseOf(setup) : plantedContentOf(setup)
+  const planned = sentMembers(setup)
+  const isWritten = (k: string, v: unknown): boolean =>
+    typeof v === 'string' &&
+    (written.has(v.trim().toLowerCase()) || sentAuthoredWord(planned, k, v))
+  const isOwn: RecordTest = o =>
+    Object.entries(o).some(([k, v]) => ids.includes(String(v)) || isWritten(k, v))
+  const isServed = (e: E): boolean => {
+    const text = plainTextOf(e)?.toLowerCase()
+    if (text !== undefined) return [...written].some(v => text.includes(v))
+    let isFound = false
+    const skipObj = (o: Record<string, unknown>): boolean => {
+      isFound ||= isOwn(o)
+      return false
+    }
+    const reading = readResponseJson(e)
+    const walk = reading.kind === 'parsed' && walkJson(reading.value, () => {}, { skipObj })
+    return walk === 'complete' && isFound
+  }
+  const isOneState = (a: E, b: E): boolean => {
+    const [was, now] = [readResponseJson(a), readResponseJson(b)]
+    if (was.kind !== 'parsed' || now.kind !== 'parsed')
+      return plainTextOf(a) !== null && plainTextOf(a) === plainTextOf(b)
+    return (
+      readbackStateFingerprint(a.step) === readbackStateFingerprint(b.step) &&
+      alike(was.value, now.value, isOwn)
+    )
+  }
+  return (
+    inTurn.length >= 2 &&
+    chain.every((e, i) => i === 0 || before(chain[i - 1]!, e)) &&
+    inTurn.every(e => isProtocolSucceedingEntry(e) && isServed(e)) &&
+    inTurn.every((e, i) => isOneState(inTurn[i - 1] ?? e, e))
+  )
+}
+
+/** The runs of ASCII letters and digits of lower-case `v`. */
+const wordsIn = (v: string): readonly string[] => {
+  const isWordChar = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+  return Array.from(v, ch => (isWordChar(ch) ? ch : ' '))
+    .join('')
+    .split(' ')
+    .filter(Boolean)
+}
+/** Every leaf of a JSON answer, a number too, or the text as served. */
+function shownText(e: Entry): string {
+  const reading = readResponseJson(e)
+  const leaves: string[] = []
+  if (reading.kind !== 'parsed') return e.step.body ?? ''
+  const walk = walkJson(reading.value, v => void leaves.push(String(v)))
+  return walk === 'complete' ? leaves.join('\n') : (e.step.body ?? '')
+}
+
+/**
+ * Whether `e` only hands back a link its own request sent (a login page and its return address): the request names no
+ * object, for each of `ids` sits inside a link it passes along, and the answer shows neither a record of the object nor
+ * what the owner wrote. Each word of a value is sought on its own, for a page may escape what stands between them.
+ */
+export function echoesOwnLink(e: Entry, ids: readonly string[], setup: Entry): boolean {
+  const asked = askedBy(e)
+  if (asked === null || ids.some(id => entryRawPath(e).split('?')[0]!.includes(id))) return false
+  const carriers = [...asked.address, ...asked.args].filter(v => ids.some(id => v.includes(id)))
+  const isLink = (v: string): boolean =>
+    !ids.includes(v) && linkSegments(v)?.some(s => ids.includes(s)) === true
+  if (carriers.length === 0 || !carriers.every(isLink)) return false
+  const leaves = responseLeaves(e)
+  const shown = (leaves === null ? plainTextOf(e) : [...leaves].join('\n'))?.toLowerCase()
+  if (shown === undefined || recordsNaming(e, ids).length > 0) return false
+  const written = [...plantedContentOf(setup), ...answeredProseOf(setup)]
+  if (written.some(v => wordsIn(v).every(word => shown.includes(word)))) return false
+  // A short word or an amount the owner sent, or a value the create minted, is the object's too, wherever it stands as words
+  // of its own beside the link. A value with no such word cannot be sought, so it counts as shown.
+  const sent = askedBy(setup)?.args ?? documentLeaves(setup)
+  if (sent === null) return false
+  const minted = [...contentOf([...(responseLeaves(setup) ?? [])])]
+  const beside = carriers
+    .flatMap(v => [v, encodeURIComponent(v)])
+    .reduce((text, link) => text.replaceAll(link.toLowerCase(), ' '), shownText(e).toLowerCase())
+  const words = new Set(wordsIn(beside))
+  const isFlag = (v: string): boolean =>
+    v.trim() === '' || v === 'true' || v === 'false' || v === 'null'
+  const isOwnId = (v: string): boolean => ids.some(id => v.includes(id.toLowerCase()))
+  return ![...sent.filter(v => !isFlag(v)), ...minted.filter(v => !isOwnId(v))].some(v =>
+    wordsIn(v.toLowerCase()).every(word => words.has(word)),
+  )
+}

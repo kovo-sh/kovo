@@ -137,7 +137,7 @@ describe('clean-twin Family BP: an owner-planted chain with no violation', () =>
   const seeds = corpus.filter(
     c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
   )
-  assert.equal(points.length, 14)
+  assert.equal(points.length, 16)
   for (const p of points)
     it(`${p.name} (${p.variant}): every applicable owner-planted chain rejects`, () => {
       const mutants = seeds.flatMap(c => {

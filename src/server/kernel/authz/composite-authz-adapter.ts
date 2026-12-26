@@ -19,7 +19,6 @@ import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.t
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
-import { readbackStateFingerprint } from '../support/json-leaves.ts'
 import { readResponseJson } from '../support/response-json.ts'
 import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import {
@@ -57,10 +56,12 @@ import {
   askedBy,
   askedVerbatim,
   contentOf,
+  echoesOwnLink,
   hopActor,
   isOwnLink,
   isWhollyRead,
   openingFlagsOf,
+  plainTextOf,
   plantedContentOf,
   recordsNaming,
   requestDocumentOf,
@@ -70,6 +71,8 @@ import {
   sameWireRequest,
   sentAuthoredWord,
   sentMembers,
+  showsAny,
+  survivesReading,
   targetsOf,
   type Entry,
 } from './owner-planted-wire.ts'
@@ -344,13 +347,13 @@ type EdgePair = {
   readonly capabilityHandle?: string
 }
 
-/** Whether a credential-free exchange was served the terminal's operation, the object's id or what its owner wrote. */
-function isPublicSighting(e: Entry, term: Entry, secrets: readonly string[]): boolean {
+/** Whether a credential-free exchange was served the terminal's operation or a secret (`null`: `echoesOwnLink`). */
+function isPublicSighting(e: Entry, term: Entry, secrets: readonly string[] | null): boolean {
   const [asked, probed] = [decodeEntryRequest(e), decodeEntryRequest(term)]
   if (!isHttp2xx(e.step.status)) return false
   const whole = responseLeaves(e) !== null
   const served = isProtocolSucceedingEntry(e, asked)
-  if (served && (!whole || namesAny(e, secrets) || showsAny(e, secrets))) return true
+  if (served && secrets && (!whole || namesAny(e, secrets) || showsAny(e, secrets))) return true
   if (asked.transport !== probed.transport) return false
   if (probed.transport === 'rest') {
     const depth = (x: Entry): number => entryRawPath(x).split('?')[0]!.split('/').length
@@ -392,41 +395,11 @@ interface PlantedClaim<E extends Entry> {
   readonly control: E | undefined
   /** Whether a value names one object, never a static route or a named setting. */
   readonly isObjectId: (value: string) => boolean
+  /** The object's ids. */
+  readonly atoms: readonly string[]
   readonly secrets: readonly string[]
   readonly before: (a: E, b: E) => boolean
   readonly isCredentialless: (e: E) => boolean
-}
-
-/** Whether any text or decoded leaf of `e`'s answer carries one of `values`. */
-const showsAny = (e: Entry, values: readonly string[]): boolean => {
-  const sought = values.map(v => v.toLowerCase())
-  // The decoded leaves too: a JSON encoder may escape what the owner wrote.
-  return [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
-    sought.some(v => shown.toLowerCase().includes(v)),
-  )
-}
-
-/**
- * Whether reading the object neither removes nor changes it: `reads` (at least two) follow each other strictly between
- * `from` and `to`, and each serves a record that names one of `ids`, in one state. One served read may use the object up.
- */
-function survivesReading<E extends Entry>(
-  reads: readonly E[],
-  ids: readonly string[],
-  { from, to, before }: { from: E; to: E; before: (a: E, b: E) => boolean },
-): boolean {
-  const inTurn = [...reads].sort((a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0))
-  const chain = [from, ...inTurn, to]
-  return (
-    inTurn.length >= 2 &&
-    chain.every((e, i) => i === 0 || before(chain[i - 1]!, e)) &&
-    inTurn.every(e => isProtocolSucceedingEntry(e) && recordsNaming(e, ids).length > 0) &&
-    new Set(inTurn.map(e => readbackStateFingerprint(e.step))).size === 1 &&
-    inTurn.every((e, i) => {
-      const [was, now] = [readResponseJson(inTurn[i - 1] ?? e), readResponseJson(e)]
-      return was.kind === 'parsed' && now.kind === 'parsed' && answersAlike(was.value, now.value)
-    })
-  )
 }
 
 /**
@@ -472,7 +445,7 @@ function mayBeUsedUp<E extends Entry>({ entries, setup, term, before }: PlantedC
   return (
     isStillServed ||
     reads.some(isUnvouched) ||
-    !survivesReading(ownReads, address, { from: setup, to: term, before })
+    !survivesReading(ownReads, ids, { setup, to: term, before })
   )
 }
 
@@ -492,7 +465,7 @@ type PlantedClaimRefusal =
 export function evidenceAgainstPlantedClaim<E extends Entry>(
   claim: PlantedClaim<E>,
 ): PlantedClaimRefusal | null {
-  const { setup, term, control, secrets, before, isCredentialless } = claim
+  const { setup, term, control, atoms, secrets, before, isCredentialless } = claim
   const others = claim.entries.filter(e => e !== setup && e !== term && e !== control)
   const isOwnRefusal =
     control !== undefined &&
@@ -509,7 +482,8 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
     !before(last, e) &&
     !(isRefusedFirst && before(e, control))
   if (others.some(mayGrant)) return 'owner_planted_chain_unlisted_hop'
-  const isShown = (e: E): boolean => isHttp2xx(e.step.status) && showsAny(e, secrets)
+  const isShown = (e: E): boolean =>
+    isHttp2xx(e.step.status) && showsAny(e, secrets) && !echoesOwnLink(e, atoms, setup)
   if (others.some(e => isCredentialless(e) && isShown(e))) return 'owner_planted_object_public'
   return mayBeUsedUp(claim) ? 'owner_planted_delete_needs_two_alike_owner_reads' : null
 }
@@ -599,12 +573,15 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     const asked = askedBy(e)
     return asked !== null && targetsOf(asked, atoms).length > 0
   }
+  const isDelete =
+    decodeEntryRequest(term).transport === 'rest' && requestOf(term).method === 'DELETE'
+  // Only a `DELETE` is judged by reads that serve the object as a page or a file: it needs no member of a record.
   const isOwnerRead = (e: E): boolean =>
     isPlainMember(h, e) &&
     h.sameAccount(e, setup) &&
     isEntryReadOperation(e) &&
     isProtocolSucceedingEntry(e) &&
-    responseLeaves(e) !== null &&
+    (responseLeaves(e) !== null || (isDelete && plainTextOf(e) !== null)) &&
     namesObject(e)
   const showsObject = (e: E): boolean => recordsNaming(e, atoms).length > 0
   // The prober's own read shows a write too, once they were refused it: the object's record beside what its owner wrote.
@@ -623,8 +600,6 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const ownerReadbacks = readbacks.filter(isOwnerRead)
   const shown = ownerReadbacks.find(showsObject)
   // An owner read that still shows the object, or leaves it unobserved, outranks any that answers not-found.
-  const isDelete =
-    decodeEntryRequest(term).transport === 'rest' && requestOf(term).method === 'DELETE'
   const gone =
     isDelete && ownerReadbacks.length === 0
       ? cited(post ?? []).find(
@@ -644,7 +619,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     return isBetween && isOwnerRead(e) && sameWireRequest(e, readback)
   })
   const [baseline] = baselines
-  const isReread = isDelete && survivesReading(baselines, atoms, { from: setup, to: term, before })
+  const isReread = isDelete && survivesReading(baselines, atoms, { setup, to: term, before })
   const listed = [setup, term, control, readback, ...(isReread ? baselines : [baseline])]
   const strays = rows.filter(e => !listed.includes(e))
   // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover.
@@ -654,6 +629,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     term,
     control,
     isObjectId: chain.isObjectId,
+    atoms,
     secrets,
     before,
     isCredentialless: h.isCredentialless,
@@ -688,12 +664,16 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       return namesAny(e, atoms) && !isProtocolSucceedingEntry(e) && !isGoneAgain()
     return namesAny(e, atoms) || readResponseJson(e).kind === 'unread' || showsAny(e, secrets)
   }
+  const isEcho = (e: E): boolean => echoesOwnLink(e, atoms, setup)
   const isStray = (e: E): boolean => {
-    if (isMutationPossiblyLanded(e)) return h.isCredentialless(e) || mayExplainAsWrite(e)
+    if (isMutationPossiblyLanded(e))
+      return h.isCredentialless(e)
+        ? !(isEcho(e) && before(readback ?? term, e))
+        : mayExplainAsWrite(e)
     return !h.isCredentialless(e) && !isHttpAuthDenied(e.step.status) && mayExplainAsRead(e)
   }
   if (strays.some(isStray)) return unproven('owner_planted_unexplained_hop')
-  if (anonymous.some(e => isPublicSighting(e, term, secrets)))
+  if (anonymous.some(e => isPublicSighting(e, term, isEcho(e) ? null : secrets)))
     return unproven('owner_planted_public_route')
 
   const qualified: CompositeAuthzTerminal<E> = {
