@@ -207,7 +207,8 @@ export type SealInput = SealInputExchange | SealInputRequestedExchange | SealInp
  *   - `legacy_host_window`: unmigrated (pre-H0b) host transcripts. `kernel/support/host-window.ts`'s rule: wholly
  *     unstamped arms keep its completion-seq fallback, wholly (validly) stamped arms compare stamps, and a mixed
  *     comparison, including any malformed stamp, fails closed as `unordered` / `unplaced`. No stamp is ever fabricated.
- *     A `FactExchange` whose `hostOrderStamp` is `malformed` seals as a malformed stamp, never as an unstamped arm.
+ *     A `FactExchange` whose `hostOrderStamp` is `malformed` seals as a malformed stamp, never as an unstamped arm;
+ *     only a comparison of wholly zero-width arms (`hostInstant`) orders, strictly by stamp.
  */
 export type SealCustody = 'live_custody' | 'legacy_host_window'
 

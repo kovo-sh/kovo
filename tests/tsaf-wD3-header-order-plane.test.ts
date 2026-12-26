@@ -155,6 +155,42 @@ test('a malformed stamp is unordered and may lie in any window; an unstamped arm
   )
 })
 
+test('wholly zero-width arms order strictly as host instants; beside a span one orders nothing', () => {
+  const at = (id: string, seq: number, n: number) => raw(id, seq, { sentOrder: n, doneOrder: n })
+  const facts = factsOf(
+    at('open', 1, 3),
+    at('close', 2, 5),
+    at('inside', 3, 4),
+    at('after', 4, 6),
+    at('tied', 5, 5),
+    raw('inverted', 6, { sentOrder: 9, doneOrder: 8 }),
+    raw('span', 7, { sentOrder: 7, doneOrder: 8 }),
+  )
+  const [open, close, inside, after, tied, inverted, span] = facts as [
+    FactExchange,
+    FactExchange,
+    FactExchange,
+    FactExchange,
+    FactExchange,
+    FactExchange,
+    FactExchange,
+  ]
+  const cv = sealFactCustodyView(facts)
+  assert.ok(cv)
+  assert.deepEqual(
+    [open.hostOrder, open.hostOrderStamp, open.hostInstant, inverted.hostInstant],
+    [null, 'malformed', 3, null],
+  )
+  assert.deepEqual(
+    [inside, after, tied, inverted, span].map(x => cv.before(close, x)),
+    [false, true, false, false, false],
+  )
+  assert.deepEqual(
+    [inside, after, tied, inverted, span].map(x => cv.mayLieIn(x, open, close, [])),
+    [true, false, true, true, true],
+  )
+})
+
 describe('no-absence-collapse', () => {
   const shapesOf = (files: FixtureFiles): readonly string[] => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-absence-'))

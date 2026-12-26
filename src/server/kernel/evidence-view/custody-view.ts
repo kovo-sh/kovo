@@ -131,7 +131,10 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
   const mayLieIn: FactCustodyView['mayLieIn'] = (x, open, close, cited) => {
     const arms = [open, close, ...cited]
     // A malformed stamp orders nothing: `x` is never proven outside the window.
-    if ([x, ...arms].some(c => c.hostOrderStamp === 'malformed')) return true
+    // Only wholly zero-width arms (host instants) still order, strictly by stamp.
+    const instants = [x, ...arms].every(c => c.hostInstant !== null)
+    if (!instants && [x, ...arms].some(c => c.hostOrderStamp === 'malformed')) return true
+    if (instants) return !arms.every(c => before(x, c)) && !arms.every(c => before(c, x))
     if (arms.every(c => c.hostOrder === null)) {
       const [rx, ro, rc] = [refOf(x), refOf(open), refOf(close)]
       if (x.hostOrder !== null || rx === null || ro === null || rc === null) return true

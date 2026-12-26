@@ -109,6 +109,10 @@ function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
     : 'malformed'
 }
 
+/** The event number of a zero-width stamp; every other refused stamp names no single instant. */
+const hostInstantOf = (sent: unknown, done: unknown): number | null =>
+  typeof sent === 'number' && sent === done && Number.isSafeInteger(sent) && sent >= 0 ? sent : null
+
 const HTTP_ACCEPTED = 202,
   HTTP_SWITCHING_PROTOCOLS = 101 // C91 SG-6/M1: an accepted WS upgrade is success; its reply frames are the data
 const UUID_SEG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -615,6 +619,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
         : null,
     hostOrder: hostOrderOf(raw.sentOrder, raw.doneOrder),
     hostOrderStamp: hostOrderStampOf(raw.sentOrder, raw.doneOrder),
+    hostInstant: hostInstantOf(raw.sentOrder, raw.doneOrder),
     hostMs: hostMsOf(raw.startedAtMs, raw.endedAtMs),
     origin,
     method,

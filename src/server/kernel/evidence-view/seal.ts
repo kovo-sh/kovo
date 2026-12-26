@@ -436,6 +436,7 @@ function sealView(
   custody: Custody,
   excluded: ReadonlyMap<string, UnobservedRejectSuffix>,
   auth: ReadonlyMap<string, SealedWireAuthCustody>,
+  instants: ReadonlyMap<string, number>,
 ): EvidenceView {
   const exchanges = inheritRevalidatedContent(sealed)
   const slots = new WeakMap<object, Slot>()
@@ -492,6 +493,21 @@ function sealView(
         return assertNeverCustody(custody)
     }
   }
+  /**
+   * `a` surely completed before `b` was sent, over the compared arms (`null` = no order). Wholly zero-width arms of one
+   * epoch are host instants and order strictly by stamp, in `seq` order; one beside a span or an unstamped arm is
+   * malformed and orders nothing.
+   */
+  const orderOver = (arms: readonly Placed[]): ((a: Placed, b: Placed) => boolean) | null => {
+    if (orderable(arms)) return (a, b) => precedes(a.arm, b.arm)
+    const at = new Map<Placed, WindowArm>()
+    for (const p of arms) {
+      const instant = instants.get(p.x.exchangeId)
+      if (instant === undefined || p.x.epoch.id !== arms[0]?.x.epoch.id) return null
+      at.set(p, { seq: p.x.seq, hostOrder: { sent: instant, done: instant } })
+    }
+    return (a, b) => precedes(at.get(a)!, at.get(b)!)
+  }
   const read = <T>(att: Attested<T>): T => {
     const slot = slots.get(att)
     if (slot?.kind !== 'value') throw new EvidenceViewForeignRefError('read')
@@ -500,19 +516,21 @@ function sealView(
   const order = (a: AttestedExchangeRef, b: AttestedExchangeRef): HostOrderRelation => {
     const pa = placed(a, 'order')
     const pb = placed(b, 'order')
-    if (!orderable([pa, pb])) return 'unordered'
-    if (precedes(pa.arm, pb.arm)) return 'before'
-    return precedes(pb.arm, pa.arm) ? 'after' : 'concurrent'
+    const lies = orderOver([pa, pb])
+    if (lies === null) return 'unordered'
+    if (lies(pa, pb)) return 'before'
+    return lies(pb, pa) ? 'after' : 'concurrent'
   }
   const placeIn = (handle: AttestedExchangeRef, window: HostWindow): WindowPlacement => {
     const x = placed(handle, 'placeIn')
     const open = window.open === null ? null : placed(window.open, 'placeIn')
     const close = window.close === null ? null : placed(window.close, 'placeIn')
-    if (!orderable([x, ...(open ? [open] : []), ...(close ? [close] : [])])) return 'unplaced'
-    if (open && precedes(x.arm, open.arm)) return 'before'
-    if (close && precedes(close.arm, x.arm)) return 'after'
-    const afterOpen = open === null || precedes(open.arm, x.arm)
-    const beforeClose = close === null || precedes(x.arm, close.arm)
+    const lies = orderOver([x, ...(open ? [open] : []), ...(close ? [close] : [])])
+    if (lies === null) return 'unplaced'
+    if (open && lies(x, open)) return 'before'
+    if (close && lies(close, x)) return 'after'
+    const afterOpen = open === null || lies(open, x)
+    const beforeClose = close === null || lies(x, close)
     return afterOpen && beforeClose ? 'inside' : 'overlapping'
   }
   // C95 K2-W0-A: the delta dimension judges sealed events (`delta.ts`) the seal decodes from its own raw custody.
@@ -773,8 +791,11 @@ interface Admitted {
   readonly excluded: ReadonlyMap<string, UnobservedRejectSuffix>
   /** C104a W0-A1: sealed wire-auth custody per admitted exchange id (absent = unattested). */
   readonly auth: ReadonlyMap<string, SealedWireAuthCustody>
+  /** Host event number of each admitted exchange with a zero-width stamp (`FactExchange.hostInstant`). */
+  readonly instants: ReadonlyMap<string, number>
 }
 const NO_AUTH: ReadonlyMap<string, SealedWireAuthCustody> = new Map()
+const NO_INSTANTS: ReadonlyMap<string, number> = new Map()
 
 /**
  * Header lines of a recorded header record: one line per string value, a multi-value entry expanded in recorded order.
@@ -996,7 +1017,7 @@ function admitWitnessedExchanges(
       },
     })
   }
-  return { inputs, excluded, auth: NO_AUTH }
+  return { inputs, excluded, auth: NO_AUTH, instants: NO_INSTANTS }
 }
 
 /** A stamp `hostOrderOf` always refuses: the arm stays unordered / unplaced and never takes the `seq` fallback. */
@@ -1010,6 +1031,11 @@ function admitFactExchanges(
   const inputs: SealInput[] = []
   const excluded = new Map<string, UnobservedRejectSuffix>()
   const auth = new Map(exchanges.map(f => [f.exchangeId, f.wireAuthCustody] as const))
+  const instants = new Map(
+    exchanges.flatMap(f =>
+      f.hostInstant === null ? [] : [[f.exchangeId, f.hostInstant] as const],
+    ),
+  )
   for (const f of exchanges) {
     if (f.status === null) {
       excluded.set(f.exchangeId, 'envelope_absent')
@@ -1049,7 +1075,7 @@ function admitFactExchanges(
       },
     })
   }
-  return { inputs, excluded, auth }
+  return { inputs, excluded, auth, instants }
 }
 
 /**
@@ -1118,7 +1144,7 @@ function admitHydratableEntries(
       },
     })
   }
-  return { inputs, excluded, auth: NO_AUTH }
+  return { inputs, excluded, auth: NO_AUTH, instants: NO_INSTANTS }
 }
 
 /**
@@ -1198,7 +1224,7 @@ function admitOutcomeOracleExchanges(
       },
     })
   }
-  return { inputs, excluded, auth: NO_AUTH }
+  return { inputs, excluded, auth: NO_AUTH, instants: NO_INSTANTS }
 }
 
 function admitSource(source: LiveSealSource): Admitted {
@@ -1239,9 +1265,9 @@ function assertNeverSource(s: never): never {
  * custody (see `SealCustody`).
  */
 export function sealLiveEvidenceView(source: readonly SealInput[] | LiveSealSource): EvidenceView {
-  if (!('kind' in source)) return sealView(source, 'live_custody', new Map(), NO_AUTH)
-  const { inputs, excluded, auth } = admitSource(source)
-  return sealView(inputs, source.custody, excluded, auth)
+  if (!('kind' in source)) return sealView(source, 'live_custody', new Map(), NO_AUTH, NO_INSTANTS)
+  const { inputs, excluded, auth, instants } = admitSource(source)
+  return sealView(inputs, source.custody, excluded, auth, instants)
 }
 
 /**
@@ -1249,7 +1275,7 @@ export function sealLiveEvidenceView(source: readonly SealInput[] | LiveSealSour
  * brand registry restricts it: no `src/**` or `scripts/**` file outside this one may reference it.
  */
 export function sealOfflineSnapshotForTests(exchanges: readonly SealInput[]): EvidenceView {
-  return sealView(exchanges, 'offline_snapshot', new Map(), NO_AUTH)
+  return sealView(exchanges, 'offline_snapshot', new Map(), NO_AUTH, NO_INSTANTS)
 }
 
 /** Non-throwing ownership fold over every cited handle (the first foreign index, if any). */

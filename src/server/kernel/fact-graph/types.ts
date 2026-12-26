@@ -142,6 +142,12 @@ export interface FactExchange {
    */
   readonly hostOrderStamp: HostOrderStamp
   /**
+   * The host event number of a zero-width stamp (`sent === done`, a non-negative safe integer), which `hostOrder` drops
+   * and `hostOrderStamp` calls `malformed`. The seal orders wholly zero-width arms strictly by it; beside a span or an
+   * unstamped arm it stays malformed and orders nothing. `null` = no zero-width stamp.
+   */
+  readonly hostInstant: number | null
+  /**
    * Host wall-clock ms window (latency, listener receipts; `startedAtMs <= endedAtMs`, so a 0 ms loopback exchange
    * stays stamped). Never causal order: `hostOrder` alone orders exchanges (`null` = unstamped).
    */
