@@ -202,6 +202,8 @@ async function liveRun(whitebox: boolean) {
     target: TARGET,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 3 },
+    deadlineMs: undefined,
+    signal: undefined,
   }
   await codingSwarmEngine.run(rt, cfg)
   return { rt, counters, seen: llm.seen }

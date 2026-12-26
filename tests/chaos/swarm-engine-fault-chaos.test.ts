@@ -122,7 +122,7 @@ async function runEngine(
       target: extra.target ?? TARGET,
       budgetUsd: 1,
       signal: runSignal(),
-      ...(extra.deadlineMs !== undefined ? { deadlineMs: extra.deadlineMs } : {}),
+      deadlineMs: extra.deadlineMs,
     })
     return { kind: 'completed' as const, result, ms: performance.now() - started }
   } catch (error) {

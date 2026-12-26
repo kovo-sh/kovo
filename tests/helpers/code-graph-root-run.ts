@@ -102,7 +102,7 @@ export async function runRootOverCorpus(rootDir: string, turns: readonly RootCal
     runScratchDir: null,
   }
   try {
-    const result = await codingSwarmEngine.run(rt, { target: `${ORIGIN}/`, budgetUsd: 1 })
+    const result = await codingSwarmEngine.run(rt, { target: `${ORIGIN}/`, budgetUsd: 1, deadlineMs: undefined, signal: undefined })
     return { seen, coverage, summary, result }
   } finally {
     await surface.drainCodeGraph()

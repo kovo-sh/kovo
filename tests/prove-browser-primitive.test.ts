@@ -261,7 +261,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
         e instanceof ProveSandboxApiMisuseError && e.reasonCode === 'browser_persona_denied',
     )
     await assert.rejects(
-      runtime.visitPage('alice', 'http://127.0.0.1:1/app', { requestGuard: UNGUARDED_REQUESTS }),
+      runtime.visitPage('alice', 'http://127.0.0.1:1/app', { requestGuard: UNGUARDED_REQUESTS, signal: undefined }),
       /off-scope origin/,
     )
     assert.equal(stats.signals.length, 0)
@@ -292,6 +292,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
       runtime.visitPage('alice', `${origin}/slow`, {
         requestGuard: UNGUARDED_REQUESTS,
         timeoutMs: 100,
+        signal: undefined,
       }),
     )
     assert.equal(stats.closes, 1)

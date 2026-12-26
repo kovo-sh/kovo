@@ -430,6 +430,7 @@ describe('(b) kovo.browser caller-minted attestation nonce + #fragment', () => {
       runtime.visitPage('owner', `${APP}/`, {
         requestGuard: UNGUARDED_REQUESTS,
         attestationNonce: 'short',
+        signal: undefined,
       }),
       TypeError,
     )

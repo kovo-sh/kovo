@@ -37,7 +37,7 @@ export interface RuntimeBrowserScratch {
   readonly shared: RuntimeSharedPlaneBinding
   /** The round's run-shared bundle archive: every in-scope script chunk the visit loads is persisted into it. */
   readonly bundles: PageBundleArchive
-  readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+  readonly onCounter: ((name: string, delta?: number) => void) | undefined
 }
 
 export interface RuntimeBrowserVisitOptions {
@@ -46,7 +46,7 @@ export interface RuntimeBrowserVisitOptions {
   /** Request host-minted isolated-world execution attestation (C-8) for this visit. */
   readonly attest?: boolean
   /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
-  readonly signal?: AbortSignal
+  readonly signal: AbortSignal | undefined
   /** Persist every captured wire frame (`<visitId>.jsonl`) and DOM snapshot under this scratch dir. */
   readonly scratch?: RuntimeBrowserScratch
 }

@@ -149,6 +149,7 @@ async function runToAbort(runScratchDir: string | null) {
     budgetUsd: 5,
     signal: stop.signal,
     concurrencyTopology: { explicitOverride: 2 },
+    deadlineMs: undefined,
   })
   assert.ok(coverageFile.endsWith('/shared/route-coverage.json'), coverageFile)
   const root = dirname(dirname(coverageFile))

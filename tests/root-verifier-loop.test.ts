@@ -91,6 +91,7 @@ it('Verifiers pull board leads and give them back', async () => {
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 4 },
     signal: AbortSignal.timeout(4_000),
+    deadlineMs: undefined,
   })
 
   const [explorerText, verifierText] = [textOf('w1'), textOf('w2')]

@@ -212,7 +212,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
     },
     runScratchDir: join(dir, 'scratch'),
   }
-  const run = codingSwarmEngine.run(rt, { target: `${TARGET}/`, budgetUsd: 50 })
+  const run = codingSwarmEngine.run(rt, { target: `${TARGET}/`, budgetUsd: 50, deadlineMs: undefined, signal: undefined })
   return { run, counters, openings, transcript, systemPrompts, pool }
 }
 

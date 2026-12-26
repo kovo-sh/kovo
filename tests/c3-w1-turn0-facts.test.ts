@@ -131,7 +131,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
   } as unknown as MinimalSwarmRuntime
   try {
     await codingSwarmEngine
-      .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal })
+      .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined })
       .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
   } finally {
     await surface.drainCodeGraph()

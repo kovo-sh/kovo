@@ -283,6 +283,7 @@ async function runEngine(
     target: TARGET,
     budgetUsd: 1,
     signal: AbortSignal.timeout(4_000),
+    deadlineMs: undefined,
   })
   return { result, c }
 }

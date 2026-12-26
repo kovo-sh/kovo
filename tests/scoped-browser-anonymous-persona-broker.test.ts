@@ -183,13 +183,13 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
 
   test('the bound seam browser runtime strips the alias too', async t => {
     const { trace, app, runtime } = await harness(t)
-    await runtime.visitPage('anon', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS })
+    await runtime.visitPage('anon', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
     assert.deepEqual([trace.visit, trace.broker, trace.routes], [['-'], ['-', '-'], OK_ROUTES])
   })
 
   test('a configured persona still rides every same-origin request to the broker', async t => {
     const { trace, app, runtime } = await harness(t)
-    await runtime.visitPage('owner', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS })
+    await runtime.visitPage('owner', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
     assert.deepEqual(
       [trace.visit, trace.broker, trace.routes],
       [['owner'], ['owner', 'owner'], OK_ROUTES],
@@ -198,7 +198,7 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
 
   test('an unapproved handle reaching the binding is still denied by the broker (fail closed)', async t => {
     const { trace, app, runtime } = await harness(t)
-    await runtime.visitPage('mallory', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS })
+    await runtime.visitPage('mallory', `${app}/home`, { requestGuard: UNGUARDED_REQUESTS, signal: undefined })
     assert.deepEqual(trace.routes, ['aborted:document', 'aborted:fetch'])
     assert.deepEqual(trace.broker, [], 'the real broker denied before any request reached the wire')
   })

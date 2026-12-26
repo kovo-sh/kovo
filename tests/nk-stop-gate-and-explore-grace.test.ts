@@ -62,6 +62,7 @@ function harness() {
     target: 'http://127.0.0.1:9',
     budgetUsd: 1,
     deadlineMs: T0 + RUN_MS,
+    signal: undefined,
   })
   const settle = (n: string) => counters.get(`coding_swarm.deadline_settle.${n}`)
   return { clock, gate, kernel: gate.observe(rt).kernel, explore, proof, settle }

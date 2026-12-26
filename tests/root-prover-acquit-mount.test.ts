@@ -91,6 +91,7 @@ async function runEngine(o: {
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 2 },
     signal: AbortSignal.timeout(4_000),
+    deadlineMs: undefined,
   })
   return { c, rootText: rootMessages.join('\n'), kvPrefixDriftCount }
 }

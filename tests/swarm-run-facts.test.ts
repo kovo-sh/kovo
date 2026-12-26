@@ -287,7 +287,7 @@ describe('production coding swarm emits the passive host summary', () => {
     await assert.rejects(
       codingSwarmEngine.run(
         { ...rt, broker: { ...rt.broker, send } },
-        { target: 'http://127.0.0.1:9', budgetUsd: 1 },
+        { target: 'http://127.0.0.1:9', budgetUsd: 1, deadlineMs: undefined, signal: undefined },
       ),
       /NO_LLM_RETIRED/,
     )
@@ -340,7 +340,7 @@ describe('production coding swarm emits the passive host summary', () => {
     const { rt, counters } = engineRuntime(llm)
     // Two operator-pinned lanes: the Root + one sub-worker (`max_children === 1`).
     await withEnv({ KOVO_WORKER_CONCURRENCY: '2' }, () =>
-      codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1 }),
+      codingSwarmEngine.run(rt, { target: 'http://127.0.0.1:9', budgetUsd: 1, deadlineMs: undefined, signal: undefined }),
     )
     assert.equal(counters[HOST_SUMMARY_EMITTED_COUNTER], 1)
     assert.ok((counters['host_summary.workers_spawned'] ?? 0) >= 1)

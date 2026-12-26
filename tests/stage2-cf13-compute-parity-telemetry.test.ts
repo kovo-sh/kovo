@@ -366,7 +366,8 @@ describe('runs end on operator budgets, never on a turn count', () => {
       const gate = new RunStopGate(rt, {
         target: 'http://127.0.0.1:9',
         budgetUsd: 1,
-        ...(deadlineMs === undefined ? {} : { deadlineMs }),
+        deadlineMs,
+        signal: undefined,
       })
       const admit = createTurnGate({
         withinBudget: () => gate.open(),

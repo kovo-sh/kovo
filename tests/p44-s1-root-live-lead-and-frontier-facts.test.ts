@@ -126,6 +126,8 @@ test('(a) a bash-only Root with every slot busy reads the lead and live route co
     target: `${target}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 2 },
+    deadlineMs: undefined,
+    signal: undefined,
   })
 
   const progress = transcript.map(textOf).filter(c => c.startsWith('[host progress]'))
@@ -177,7 +179,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
     counter: name => void counters.push(name),
   }
   const orchestrator = new RootOrchestrator({
-    cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 } },
+    cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 }, deadlineMs: undefined },
     ...{ board, host, rootId: 'root', leadPacket, now: () => 0 },
     hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
   })

@@ -659,7 +659,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     const result = await drive({
       ...valid.port,
       ...roundBoundedTimeout(valid.port.timeoutMs, custody.remainingRoundMs(), emitCounter),
-      ...(signal ? { signal } : {}),
+      signal,
       ...(scratch ? { scratch } : {}),
       requestGuard: seal.requestGuard,
     }).catch((err: unknown) => {

@@ -91,6 +91,8 @@ await kovo.http('bob', { method: 'POST', url: '/notes/7/title' })`
       target: `${target}/`,
       budgetUsd: 50,
       concurrencyTopology: { explicitOverride: 1 },
+      deadlineMs: undefined,
+      signal: undefined,
     })
     const seen = transcript
       .filter(m => m.role !== 'system')
