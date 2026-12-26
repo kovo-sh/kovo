@@ -22,6 +22,14 @@ import {
   uwords,
 } from '../support/hydrated-entry-primitives.ts'
 import { readBodyJson, type StepJsonSource } from '../support/json-leaves.ts'
+import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  leafVisitor,
+  walkJsonBounded,
+  type BoundedJsonResult,
+  type BoundedJsonWalk,
+  type JsonEntryDecision,
+} from '../support/bounded-json-walk.ts'
 
 export {
   hasOwnSafe,
@@ -145,27 +153,45 @@ export const lbls = (control: string, variant: string, readback?: string, prime?
 })
 export const stepRt = (e: HEntry): string => e.step.route ?? e.step.pathAndQuery ?? ''
 export const entryFam = (e: HEntry): string => routeFamily(stepRt(e))
+/** The `ownEntries` key rule for a bounded walk: a prototype-named key is never read. */
+export const isPlainKey = (k: string): boolean => hasOwnSafe({ [k]: 0 }, k)
+/** What a search does at one object or entry: a hit ends it, else the value is walked or pruned. */
+export type JsonSearchStep<R> = { readonly hit: R } | 'descend' | 'skip'
+/**
+ * L7-02: first hit of a pre-order object search over the registered kernel walk budget (every array element, no private
+ * depth or prefix cage). `onObject` sees each object before its entries. `ok(null)` only after a whole walk; past a
+ * ceiling with no hit it is `exhausted`, never "absent".
+ */
 export function findInJson<R>(
-  node: unknown,
-  maxD: number,
-  maxA: number,
-  visit: (
-    obj: Record<string, unknown>,
-    es: [string, unknown][],
-    step: (c: unknown) => R | null,
-  ) => R | null,
-  d = 0,
-): R | null {
-  if (d > maxD || node == null || typeof node !== 'object') return null
-  const step = (c: unknown): R | null => findInJson(c, maxD, maxA, visit, d + 1)
-  if (Array.isArray(node)) {
-    for (const x of node.slice(0, maxA)) {
-      const h = step(x)
-      if (h !== null) return h
-    }
-    return null
-  }
-  return isObj(node) ? visit(node, ownEntries(node), step) : null
+  root: unknown,
+  onObject: (es: [string, unknown][], obj: Record<string, unknown>) => JsonSearchStep<R>,
+  onEntry: (key: string, value: unknown) => JsonSearchStep<R>,
+): BoundedJsonResult<R | null> {
+  let found: { readonly hit: R } | null = null
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(() => undefined, {
+      skipObject: obj => {
+        if (found !== null) return true
+        const next = onObject(ownEntries(obj), obj)
+        if (typeof next !== 'string') found = next
+        return next !== 'descend'
+      },
+      onEntry: (k, v): JsonEntryDecision => {
+        if (found !== null) return 'halt'
+        if (!isPlainKey(k)) return 'skip'
+        const next = onEntry(k, v)
+        if (typeof next === 'string') return next
+        found = next
+        return 'halt'
+      },
+    }),
+  )
+  const got = found as { readonly hit: R } | null
+  if (got !== null) return { kind: 'ok', value: got.hit }
+  return walk.kind === 'budget_exhausted'
+    ? { kind: 'exhausted', reason: walk.ceiling }
+    : { kind: 'ok', value: null }
 }
 export const originErr = (
   a: OriginBearing | null | undefined,
@@ -262,7 +288,13 @@ export const S_LOG = 128,
   S_PEND = 4096
 export const S_ANCHOR = S_HID | S_URL | S_TOK | S_LOG,
   S_SIGNAL = S_URL | S_TOK | S_TS | S_ST | S_LOG | S_BOOL | S_PEND
-export type StubScan = { n: number; dom: number; f: number }
+/** `walk` is shared by nested scans: one registered node budget per payload; `clipped` once anything went unread. */
+export type StubScan = {
+  n: number
+  dom: number
+  f: number
+  readonly walk: { nodes: number; clipped: boolean }
+}
 export const isHttpSt = (k: string, v: number): boolean =>
   Number.isInteger(v) && v >= 100 && v <= 599 && HTTP_ST_KEY_RE.test(k)
 export const isEpochMs = (v: number): boolean => v >= 1_000_000_000 && v <= 9_999_999_999_999
@@ -291,19 +323,25 @@ const isBatchDataKey = (k: string): boolean => {
   const lk = k.trim().toLowerCase()
   return !BATCH_DENIAL_KEYS.has(lk) && !BATCH_NON_DATA_KEYS.has(lk)
 }
-function hasNonErrorDataVal(v: unknown, d: number): boolean {
-  if (d > 3 || v == null || v === '') return false
-  if (typeof v === 'string') return v.trim().length > 0
-  if (typeof v === 'number' || typeof v === 'boolean') return true
-  if (Array.isArray(v)) return v.some(x => hasNonErrorDataVal(x, d + 1))
-  return (
-    isObj(v) &&
-    !isErrorOrDeniedBatchObj(v) &&
-    ownEntries(v).some(([k, sv]) => isBatchDataKey(k) && hasNonErrorDataVal(sv, d + 1))
+/** Positive witness: a data leaf outside every error / denied sub-object (one past a walk ceiling is never credited). */
+function hasNonErrorDataVal(root: unknown): boolean {
+  let seen = false
+  walkJsonBounded(
+    root,
+    leafVisitor(
+      v => {
+        if (typeof v !== 'string' || v.trim().length > 0) seen = true
+      },
+      {
+        skipObject: o => seen || isErrorOrDeniedBatchObj(o),
+        onEntry: k => (seen ? 'halt' : isPlainKey(k) && isBatchDataKey(k) ? 'descend' : 'skip'),
+      },
+    ),
   )
+  return seen
 }
 const hasDataField = (obj: Record<string, unknown>, idKey?: string): boolean =>
-  ownEntries(obj).some(([k, v]) => k !== idKey && isBatchDataKey(k) && hasNonErrorDataVal(v, 0))
+  ownEntries(obj).some(([k, v]) => k !== idKey && isBatchDataKey(k) && hasNonErrorDataVal(v))
 export function findNonErrorBatchRecord(
   json: unknown,
   body: string | undefined,
@@ -314,47 +352,61 @@ export function findNonErrorBatchRecord(
     needle = targetId.trim(),
     root = reading.kind === 'parsed' ? reading.value : undefined
   if (!needle || !root) return null
-  return findInJson(root, 5, 64, (obj, es, step) => {
-    if (isErrorOrDeniedBatchObj(obj)) return null
-    for (const [k, v] of es) {
-      const sv = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : null
-      if (sv === needle && bindsBatchId(obj, k, needle) && hasDataField(obj, k)) return obj
-    }
-    for (const [k, v] of es) {
-      if (BATCH_DENIAL_KEYS.has(k.trim().toLowerCase()) || !v || typeof v !== 'object') continue
-      if (k.trim() === needle && isObj(v) && !isErrorOrDeniedBatchObj(v) && hasDataField(v))
-        return v
-      const h = step(v)
-      if (h) return h
-    }
-    return null
-  })
+  const found = findInJson<Record<string, unknown>>(
+    root,
+    (es, obj) => {
+      if (isErrorOrDeniedBatchObj(obj)) return 'skip'
+      for (const [k, v] of es) {
+        const sv = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : null
+        if (sv === needle && bindsBatchId(obj, k, needle) && hasDataField(obj, k))
+          return { hit: obj }
+      }
+      return 'descend'
+    },
+    (k, v) => {
+      if (BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())) return 'skip'
+      return k.trim() === needle && isObj(v) && !isErrorOrDeniedBatchObj(v) && hasDataField(v)
+        ? { hit: v }
+        : 'descend'
+    },
+  )
+  // Positive witness: a record past a walk ceiling is never bound.
+  return found.kind === 'ok' ? found.value : null
 }
-export function extractTenantMarkers(
+/** `walk` tells an own-tenant-only veto whether the markers are all of them (`budget_exhausted`: some may be unseen). */
+export interface TenantMarkerScan {
+  readonly markers: Set<string>
+  readonly walk: BoundedJsonWalk
+}
+export const extractTenantMarkers = (
   json: unknown,
   body?: string,
   skipDenied = false,
   known?: ReadonlySet<string>,
-): Set<string> {
+): Set<string> => scanTenantMarkers(json, body, skipDenied, known).markers
+export function scanTenantMarkers(
+  json: unknown,
+  body?: string,
+  skipDenied = false,
+  known?: ReadonlySet<string>,
+): TenantMarkerScan {
   // c60-f7910c6032: an `unread` body yields no markers and never falls through to the text-marker scan below.
   const out = new Set<string>(),
     reading = readBodyJson({ json, body }),
     val = reading.kind === 'parsed' ? reading.value : undefined
-  const walk = (v: unknown, d: number): void => {
-    if (d > 4 || out.size > 32 || v == null || typeof v !== 'object') return
-    if (Array.isArray(v)) {
-      for (const x of v) walk(x, d + 1)
-      return
-    }
-    if (skipDenied && isErrorOrDeniedBatchObj(v as Record<string, unknown>)) return
-    for (const [k, x] of ownEntries(v)) {
-      if (skipDenied && BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())) continue
-      if (typeof x === 'string' && x.trim() && TENANT_MARKER_KEYS.has(k.toLowerCase()))
-        out.add(x.trim().toLowerCase())
-      else if (x && typeof x === 'object') walk(x, d + 1)
-    }
-  }
-  walk(val, 0)
+  const walk = walkJsonBounded(
+    val,
+    leafVisitor(() => undefined, {
+      skipObject: obj => skipDenied && isErrorOrDeniedBatchObj(obj),
+      onEntry: (k, x) => {
+        if (!isPlainKey(k)) return 'skip'
+        if (skipDenied && BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())) return 'skip'
+        if (typeof x === 'string' && x.trim() && TENANT_MARKER_KEYS.has(k.toLowerCase()))
+          out.add(x.trim().toLowerCase())
+        return 'descend'
+      },
+    }),
+  )
   if (reading.kind === 'absent' && known?.size && typeof body === 'string') {
     const kn = new Set([...known].map(normKey)),
       cand = new Set<string>()
@@ -390,7 +442,7 @@ export function extractTenantMarkers(
       }
     if ([...cand].some(v => kn.has(v))) for (const v of cand) out.add(v)
   }
-  return out
+  return { markers: out, walk }
 }
 const SIGNED_AUTH_QUERY_KEYS: ReadonlySet<string> = new Set([
   ...'sig signature hmac mac token access_token code state nonce ts timestamp expires exp googleaccessid x-amz-security-token'.split(
@@ -431,23 +483,23 @@ export function extractIssuedSignedUrl(rec: StepJsonSource): string {
   const reading = readBodyJson(rec), // an `unread` (a cut too) body issues no signed URL (fail closed)
     root = reading.kind === 'parsed' ? reading.value : undefined
   let fb = ''
-  const hit = findInJson<string>(root, 4, 32, (obj, es, step) => {
-    if (isErrorOrDeniedBatchObj(obj)) return null
-    for (const [k, x] of es) {
-      const lk = k.trim().toLowerCase(),
-        s = typeof x === 'string' ? x.trim() : ''
-      if (!s || BATCH_DENIAL_KEYS.has(lk) || !/^(?:https?:\/\/|\/)/i.test(s)) continue
-      if (SIGNED_URL_PRIMARY_KEYS.has(lk)) return s
-      if (!fb && SIGNED_URL_FALLBACK_KEYS.has(lk) && SIGNED_URL_SIG_QUERY_RE.test(s)) fb = s
-    }
-    for (const [k, x] of es)
-      if (!BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())) {
-        const h = step(x)
-        if (h) return h
+  const found = findInJson<string>(
+    root,
+    (es, obj) => {
+      if (isErrorOrDeniedBatchObj(obj)) return 'skip'
+      for (const [k, x] of es) {
+        const lk = k.trim().toLowerCase(),
+          s = typeof x === 'string' ? x.trim() : ''
+        if (!s || BATCH_DENIAL_KEYS.has(lk) || !/^(?:https?:\/\/|\/)/i.test(s)) continue
+        if (SIGNED_URL_PRIMARY_KEYS.has(lk)) return { hit: s }
+        if (!fb && SIGNED_URL_FALLBACK_KEYS.has(lk) && SIGNED_URL_SIG_QUERY_RE.test(s)) fb = s
       }
-    return null
-  })
-  return hit || fb
+      return 'descend'
+    },
+    k => (BATCH_DENIAL_KEYS.has(k.trim().toLowerCase()) ? 'skip' : 'descend'),
+  )
+  // Past a ceiling a primary URL may be unseen, so the fallback guess is not the issued URL (fail closed).
+  return found.kind === 'ok' ? found.value || fb : ''
 }
 export interface HostAuthzDimension {
   tenant: string
@@ -506,22 +558,23 @@ export function deriveRecordAuthzDimension(
 export function extractResponseScope(rec: StepJsonSource): string {
   const reading = readBodyJson(rec), // an `unread` (a cut too) body grants no scope (fail closed)
     root = reading.kind === 'parsed' ? reading.value : undefined
-  return (
-    findInJson<string>(root, 4, 32, (_o, es, step) => {
+  const found = findInJson<string>(
+    root,
+    es => {
       for (const [k, x] of es)
         if (k.toLowerCase() === 'scope' && typeof x === 'string' && x.trim())
-          return x.trim().toLowerCase()
-      for (const [, x] of es) {
-        const h = step(x)
-        if (h) return h
-      }
-      return null
-    }) ?? ''
+          return { hit: x.trim().toLowerCase() }
+      return 'descend'
+    },
+    () => 'descend',
   )
+  return found.kind === 'ok' ? (found.value ?? '') : '' // past a ceiling: no scope is granted (fail closed)
 }
+/** No difference between `a` and `b` (key order aside): a subtree past the walk depth is an unproven difference. */
 export function shapeEqual(a: unknown, b: unknown, d = 0): boolean {
-  if (d > 4 || a === b) return a === b
+  if (a === b) return true
   if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (d >= KERNEL_JSON_WALK_MAX_DEPTH) return true
   if (Array.isArray(a) !== Array.isArray(b)) return false
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((x, i) => shapeEqual(x, b[i], d + 1))

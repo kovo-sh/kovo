@@ -12,6 +12,7 @@
  */
 import {
   carrierEchoesSignedUrlNeedles,
+  differingParams,
   hasTraversalOrSeparatorDifferential,
   normalizeRequestCarrier,
   type NormalizedRequestCarrier,
@@ -278,8 +279,8 @@ function scanKeyTraversalEscapes(
 }
 
 /**
- * Path components the request can steer: every path component of a parameter whose value differs from the control's
- * (raw and decoded). Headers never enter `params`, so a per-request header id the server reuses as the folder (an
+ * Path components the request can steer: every path component of every copy of a parameter whose copies differ from the
+ * control's (raw and decoded; a server may read any copy of a repeated name). Headers never enter `params`, so a per-request header id the server reuses as the folder (an
  * idempotency key, a request id) is not a steered segment.
  * Malformed carriers never reach here: `assessSignedUrlMintDifferential` rejects them before any variant runs.
  */
@@ -288,8 +289,9 @@ function steeredDirSegments(
   ctlCarrier: NormalizedRequestCarrier,
 ): ReadonlySet<string> {
   const out = new Set<string>()
-  for (const [k, v] of Object.entries(carrier.params)) {
-    if ((ctlCarrier.params[k] ?? '') === v) continue
+  for (const v of differingParams(ctlCarrier.params, carrier.params).flatMap(
+    k => carrier.params[k] ?? [],
+  )) {
     for (const text of [v, normalizeRequestCarrier(v).combinedDecoded]) {
       for (const part of text.toLowerCase().split(/[\\/]/))
         if (part && part !== '.' && part !== '..') out.add(part)

@@ -1,0 +1,77 @@
+{
+  "id": "r305-tsafd2-auth-bypass-walk-overflow-fp",
+  "side": "fp",
+  "archetype": "r305-tsafd2-auth-bypass-bounded-walk",
+  "description": "Rejecting twin (NA-01): the body nests past the registered kernel walk depth and no private field is seen before the ceiling. The clipped walk reports overflow and never credits the unread remainder.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Body past the kernel walk ceiling proves no private data",
+    "impact": "Body past the kernel walk ceiling proves no private data",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Body past the kernel walk ceiling proves no private data"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "body": "{\"status\":\"ok\",\"message\":\"Export page is ready to read\",\"page\":{\"n19\":{\"n18\":{\"n17\":{\"n16\":{\"n15\":{\"n14\":{\"n13\":{\"n12\":{\"n11\":{\"n10\":{\"n9\":{\"n8\":{\"n7\":{\"n6\":{\"n5\":{\"n4\":{\"n3\":{\"n2\":{\"n1\":{\"n0\":{\"note_ref\":\"deep-private-value\"}}}}}}}}}}}}}}}}}}}}}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/ledger/export",
+    "claimedDelta": "Forged x-forwarded-user header passed the 401 gate on the ledger export."
+  }
+}

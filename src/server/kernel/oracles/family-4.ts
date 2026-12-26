@@ -28,7 +28,7 @@ import {
   type WithVerifier,
   type HRec,
   findNonErrorBatchRecord,
-  extractTenantMarkers,
+  scanTenantMarkers,
   type HEntry,
   ownStr,
   stepRt,
@@ -166,9 +166,12 @@ export function accessReadImpactError(input: AccessDifferentialInput): string | 
   const own = new Set((input.ownTenants ?? []).map(normKey).filter(Boolean))
   const ownOnly = (json: unknown, body?: string): boolean => {
     if (own.size === 0) return false
-    const okM = extractTenantMarkers(json, body, true, own)
-    const ms = okM.size > 0 ? okM : extractTenantMarkers(json, body, false, own)
-    return ms.size > 0 && [...ms].every(m => own.has(m))
+    const ok = scanTenantMarkers(json, body, true, own)
+    const { markers, walk } = ok.markers.size > 0 ? ok : scanTenantMarkers(json, body, false, own)
+    // A foreign marker seen is conclusive; past a walk ceiling an own marker may be unseen, so the veto holds.
+    return (
+      (markers.size > 0 || walk.kind === 'budget_exhausted') && [...markers].every(m => own.has(m))
+    )
   }
   if (ownOnly(v.json, v.body) || (rec !== null && ownOnly(rec))) return 'own_tenant_only_response'
   // The masked veto scopes to the cited protected record too: clear sibling rows never unmask it.
@@ -299,7 +302,7 @@ export function evaluateOwnScopeTerminalGuard(p: OwnScopeGuardParams): string | 
     !DYNAMIC_SEG_RE.test(lastSeg) &&
     !flip &&
     !hasStTrans &&
-    (termUnread || (sh.arr && !sh.sens))
+    (termUnread || sh.clipped || (sh.arr && !sh.sens))
   ) {
     if (ownScoped || (!hasForeign && !pathForeign && attackerTenants.size > 0 && !escCap))
       return OWN_COLLECTION_GET_ERR
@@ -340,10 +343,15 @@ const isCleanDeniedControl = <T extends GuardChronoEntry>(
     all,
     Boolean(eid && !entityRefs(c, normKey(eid))),
   )
-const hasPrivMutKey = (node: unknown): boolean =>
-  findInJson<true>(node, 2, 16, (_o, es, step) =>
-    es.some(([k, v]) => PRIV_MUT_KEY_RE.test(k.trim()) || step(v) === true) ? true : null,
-  ) === true
+/** Positive witness: a privilege key past a walk ceiling is never credited. */
+const hasPrivMutKey = (node: unknown): boolean => {
+  const found = findInJson<true>(
+    node,
+    () => 'descend',
+    k => (PRIV_MUT_KEY_RE.test(k.trim()) ? { hit: true } : 'descend'),
+  )
+  return found.kind === 'ok' && found.value === true
+}
 function mutationLogicalEntityId(
   fromEx: HEntry,
   fromHopEntityId: string | undefined,

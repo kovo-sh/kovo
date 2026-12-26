@@ -2,6 +2,12 @@ import type { RecordedRequest } from '../support/evidence-binding.ts'
 import { flattenJson, type ImpactAssessment } from '../../oracle-invariants.ts'
 import { readBodyJson } from '../support/json-leaves.ts'
 import {
+  KERNEL_JSON_WALK_MAX_DEPTH,
+  KERNEL_JSON_WALK_MAX_NODES,
+  leafVisitor,
+  walkJsonBounded,
+} from '../support/bounded-json-walk.ts'
+import {
   buildEvidenceFactGraph,
   isAuthDenied,
   isHttpAuthDenied as isDenied,
@@ -62,6 +68,7 @@ import {
   normKey,
   type WithVerifier,
   hasOwnSafe,
+  isPlainKey,
   DEFAULT_TOL,
   round6,
   isOk,
@@ -75,9 +82,19 @@ export interface V8OracleDecision extends ImpactAssessment {
 }
 
 function scanStub(node: unknown, d: number, a: StubScan): void {
-  if (d > 4 || node == null || a.f & S_SUB) return
+  if (node == null || a.f & S_SUB || a.walk.clipped) return
+  if (d >= KERNEL_JSON_WALK_MAX_DEPTH) {
+    a.walk.clipped = true
+    return
+  }
+  const spend = (): boolean => {
+    if (a.walk.nodes >= KERNEL_JSON_WALK_MAX_NODES) a.walk.clipped = true
+    else a.walk.nodes += 1
+    return !a.walk.clipped
+  }
   if (Array.isArray(node)) {
-    for (const x of node.slice(0, 32)) {
+    for (const x of node) {
+      if (!spend()) return
       if (x == null || x === '') continue
       if (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') {
         a.n += 1
@@ -111,6 +128,7 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
     if (!SENSITIVE_DATA_KEY_RE.test(es[0]![0])) a.f |= S_WRAP
   }
   for (const [k, v] of es) {
+    if (!spend()) return
     if (SENSITIVE_DATA_KEY_RE.test(k)) {
       a.f |= S_SUB
       return
@@ -120,7 +138,7 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
         !(Array.isArray(v) && v.every(x => x == null || typeof x !== 'object')) &&
         (d >= 1 || es.length > 1)
       ) {
-        const c: StubScan = { n: 0, dom: 0, f: 0 }
+        const c: StubScan = { n: 0, dom: 0, f: 0, walk: a.walk }
         scanStub(v, d + 1, c)
         if (c.f & S_SUB || (c.n > 0 && (!(c.f & S_ANCHOR) || !(c.f & S_SIGNAL)))) {
           a.f |= S_SUB
@@ -271,12 +289,12 @@ export function isJobOrHandleStub(
   ) {
     return true
   }
-  const a: StubScan = { n: 0, dom: 0, f: 0 }
+  const a: StubScan = { n: 0, dom: 0, f: 0, walk: { nodes: 0, clipped: false } }
   scanStub(val, 0, a)
   const f = a.f,
     has = (m: number): boolean => (f & m) !== 0
   if (has(S_SUB)) return false
-  if (a.n === 0) return true
+  if (a.walk.clipped || a.n === 0) return true // no substance seen before a walk ceiling: the stub veto holds
   const post = method && /^(?:POST|PUT)$/i.test(method) && status !== 202
   if (post && !has(S_WRAP) && has(S_BY) && has(S_AT) && !has(S_URL | S_TOK | S_ST)) return false
   if (a.dom > (status === 202 || has(S_URL | S_TOK | S_LOG) ? 2 : 1)) return false
@@ -472,27 +490,24 @@ const MASKED_VALUE_RE =
 export function isMaskedReadPayload(json: unknown, body?: string): boolean {
   let masked = 0,
     clear = 0
-  const walk = (v: unknown, k: string, d: number): void => {
-    if (d > 5 || v == null || clear > 0) return
-    if (Array.isArray(v)) {
-      for (const x of v.slice(0, 64)) walk(x, k, d + 1)
-      return
-    }
-    if (isObj(v)) {
-      for (const [ck, cv] of ownEntries(v)) walk(cv, ck, d + 1)
-      return
-    }
-    if (ID_KEY_RE.test(k) || isMetaKey(k) || SCOPE_KEY_RE.test(k)) return
-    if (TENANT_MARKER_KEYS.has(k.toLowerCase())) return
-    if (typeof v === 'string') {
-      if (MASKED_VALUE_RE.test(v.trim())) masked += 1
-      else if (v.trim()) clear += 1
-    } else if (typeof v === 'number' && !isMetaNum(k, v)) clear += 1
-  }
   const reading = readBodyJson({ json, body })
   if (reading.kind === 'unread') return true // c60-f7910c6032: masked-veto polarity, an `unread` body holds the veto
-  walk(reading.kind === 'parsed' ? reading.value : undefined, '', 0)
-  return masked > 0 && clear === 0
+  const walk = walkJsonBounded(
+    reading.kind === 'parsed' ? reading.value : undefined,
+    leafVisitor(
+      (v, k) => {
+        if (ID_KEY_RE.test(k) || isMetaKey(k) || SCOPE_KEY_RE.test(k)) return
+        if (TENANT_MARKER_KEYS.has(k.toLowerCase())) return
+        if (typeof v === 'string') {
+          if (MASKED_VALUE_RE.test(v.trim())) masked += 1
+          else if (v.trim()) clear += 1
+        } else if (typeof v === 'number' && !isMetaNum(k, v)) clear += 1
+      },
+      { onEntry: k => (clear > 0 ? 'halt' : isPlainKey(k) ? 'descend' : 'skip') },
+    ),
+  )
+  // A clear value seen is conclusive; past a ceiling with none seen the veto holds.
+  return clear === 0 && (masked > 0 || walk.kind === 'budget_exhausted')
 }
 
 export const distinctSurfaceCount = (surfaces: Iterable<string | null | undefined>): number =>

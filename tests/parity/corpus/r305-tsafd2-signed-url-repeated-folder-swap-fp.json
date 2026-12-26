@@ -1,0 +1,73 @@
+{
+  "id": "r305-tsafd2-signed-url-repeated-folder-swap-fp",
+  "side": "fp",
+  "archetype": "r305-tsafd2-signed-url-repeated-param",
+  "description": "Rejecting twin (L7-01): the probe also swaps the first copy of a repeated folder selector, an ordinary folder choice that explains the new prefix. A last-wins fold hid the swap and confirmed the subfolder name as the only change.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Ordinary folder selection hidden in a repeated parameter",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Ordinary folder selection hidden in a repeated parameter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "The server re-signs an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign?dir=uploads&dir=keep&name=avatar.png",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=b19be4dcc704a33c02bd886f8f6b0247c7525198d14b672ca3e67ebb8c0771ae\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign?dir=archive&dir=keep&name=archive%2Favatar.png",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/archive/archive/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=8f400a093cd4a92b09b41c98deeb63e0564a459cca7cb45d0a0418ccf0d5d1ea\"}"
+    }
+  ]
+}
