@@ -147,7 +147,7 @@ async function settledScan(t: TestContext, deadline: 'passed' | 'ahead'): Promis
         },
         () => undefined,
         null,
-        (s, reviewed, parent) => {
+        (s, reviewed, parent, released) => {
           const pass = startPostLoopReview(
             s,
             reviewed,
@@ -156,6 +156,7 @@ async function settledScan(t: TestContext, deadline: 'passed' | 'ahead'): Promis
               await startTier2JudgedPass(rs, plan, intake, wall, binder)
             },
             parent,
+            released,
           )
           if (pass !== null) log.push('pinning')
           return pass

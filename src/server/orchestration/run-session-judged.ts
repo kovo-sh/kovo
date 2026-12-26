@@ -88,6 +88,8 @@ type EmptyLeadSetReason =
 export type Tier2SkipReason =
   | 'no_mounted_repo'
   | 'repo_unpinned'
+  /** The review's signal aborted after the pin, before its wall opened (`startPostLoopReview`). */
+  | 'aborted_before_review'
   | EmptyLeadSetReason
   | ReviewerUnavailable['reason']
 
@@ -263,7 +265,8 @@ export interface Tier2JudgedPlan extends ReviewedRun {
   readonly maxWallMs: number
 }
 
-function skipJudged(
+/** Record why no pass ran. */
+export function skipJudged(
   session: Tier2JudgedSession,
   timeline: ReviewTimeline,
   reason: Tier2SkipReason,
@@ -375,7 +378,7 @@ function sourceFactsOf(
 
 /**
  * Run the review over the run's pinned intake under the pass's one wall (`run-session-close.ts` pins the intake, opens
- * the wall after the seal and owns both releases). Settles within `plan.maxWallMs`; an unpinned intake is the `repo_unpinned`
+ * the wall after the seal and the target teardown, and owns both releases). Settles within `plan.maxWallMs`; an unpinned intake is the `repo_unpinned`
  * skip. Never rejects: a fault is `policy.tier2_judged.failed`.
  */
 export async function startTier2JudgedPass(

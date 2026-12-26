@@ -478,6 +478,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
         spendUsd: () => 0,
       })),
     brandPhase2AbortSignal(graph.signal),
+    Promise.resolve(),
   )
   assert.ok(review !== null)
   await review
