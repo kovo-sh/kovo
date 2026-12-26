@@ -50,9 +50,7 @@ export function authenticatedPersonaSends(
 ): PersonaSendTally[] {
   return (personas ?? []).flatMap(p => {
     const cell = p.authenticated ? byPersona.get(p.id) : undefined
-    return cell === undefined
-      ? []
-      : [{ persona: p.id, ...cell }]
+    return cell === undefined ? [] : [{ persona: p.id, ...cell }]
   })
 }
 

@@ -87,7 +87,8 @@ async function harness(t: TestContext) {
   const dialOf = (forkId: string, copy: { origin: string }): RuntimeForkDial => ({
     forkId,
     loopbackOrigin: copy.origin,
-    canonicalOrigin: origin, s0Epoch: null,
+    canonicalOrigin: origin,
+    s0Epoch: null,
   })
   const forkA = dialOf('fork-a', a)
   const forkB = dialOf('fork-b', b)
@@ -310,7 +311,8 @@ describe('fork hops under an active canonical exclusive hold', () => {
     const dial = (forkId: string, port: number): RuntimeForkDial => ({
       forkId,
       loopbackOrigin: `http://127.0.0.1:${port}`,
-      canonicalOrigin: origin, s0Epoch: null,
+      canonicalOrigin: origin,
+      s0Epoch: null,
     })
     const own = dial('fork-a', 4101)
     const token = await quiesce.acquireLease({

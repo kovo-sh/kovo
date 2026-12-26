@@ -18,7 +18,12 @@ import {
 const LAB = 'http://127.0.0.1:4013'
 const CANONICAL: DisposableEgressHop = {}
 const FORK: DisposableEgressHop = {
-  forkDial: { forkId: 'fork-1', loopbackOrigin: 'http://127.0.0.1:59001', canonicalOrigin: LAB, s0Epoch: null },
+  forkDial: {
+    forkId: 'fork-1',
+    loopbackOrigin: 'http://127.0.0.1:59001',
+    canonicalOrigin: LAB,
+    s0Epoch: null,
+  },
 }
 
 function tracked(): { port: RunDisposableObjectPort; ledger: RunDisposableObjectLedger } {

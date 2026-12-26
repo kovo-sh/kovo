@@ -60,7 +60,8 @@ test('a lab-fork or host-scrubbed answer is no live exemplar; a later canonical 
   const forkDial = {
     forkId: 'f1',
     loopbackOrigin: 'http://127.0.0.1:9',
-    canonicalOrigin: 'http://app-a.test', s0Epoch: null,
+    canonicalOrigin: 'http://app-a.test',
+    s0Epoch: null,
   }
   send('GET', '/items/6', 200, { req: { forkDial } })
   send('GET', '/items/7', 200, { wireRoute: '/items/:id' })

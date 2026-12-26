@@ -114,7 +114,12 @@ async function harness(t: TestContext, gate: number) {
     factLog,
   } as unknown as V9EgressCtx)
   const forkDials = forks.map((f, i): RuntimeForkDial => ({
-    ...{ forkId: `kovo_fork_${i}`, loopbackOrigin: f.origin, canonicalOrigin: origin, s0Epoch: null },
+    ...{
+      forkId: `kovo_fork_${i}`,
+      loopbackOrigin: f.origin,
+      canonicalOrigin: origin,
+      s0Epoch: null,
+    },
   }))
   const dialOf = (fork: number | null): HopDial =>
     fork === null ? CANONICAL_DIAL : { kind: 'fork', role: 'probe', fork: forkDials[fork]! }
@@ -259,7 +264,12 @@ describe('fork-isolated state plane', () => {
     const origin = 'http://127.0.0.1:4100'
     const sibling = 'http://localhost:4100'
     const core = testProveHostCore({ targetOrigin: origin, allowedOrigins: [origin, sibling] })
-    const good = { forkId: 'f', loopbackOrigin: 'http://127.0.0.1:4200', canonicalOrigin: origin, s0Epoch: null }
+    const good = {
+      forkId: 'f',
+      loopbackOrigin: 'http://127.0.0.1:4200',
+      canonicalOrigin: origin,
+      s0Epoch: null,
+    }
     const lanes = (fork: RuntimeForkDial) =>
       roundPlaneLanesOf(core, origin, { kind: 'fork', role: 'probe', fork })
     assert.equal(forkIsolatedPlaneOf(good).kind, 'fork_isolated_plane')

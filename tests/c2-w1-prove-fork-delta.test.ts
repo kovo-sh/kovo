@@ -401,7 +401,8 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     fork: {
       forkId: fork.forkId,
       loopbackOrigin: fork.origin,
-      canonicalOrigin: 'http://127.0.0.1:4201', s0Epoch: null,
+      canonicalOrigin: 'http://127.0.0.1:4201',
+      s0Epoch: null,
     },
   } as const
 

@@ -284,7 +284,12 @@ describe('broker jar snapshot custody', () => {
     assert.equal(JSON.stringify(handle), '{}')
     assert.deepEqual(Reflect.ownKeys(handle), [])
     assert.deepEqual(pinnedJarEntriesOf(pinned), { kind: 'pinned', entries: [entry] })
-    const forkDial = { forkId: 'f1', loopbackOrigin: read.origin, canonicalOrigin: read.origin, s0Epoch: null }
+    const forkDial = {
+      forkId: 'f1',
+      loopbackOrigin: read.origin,
+      canonicalOrigin: read.origin,
+      s0Epoch: null,
+    }
     for (const other of [
       { ...pinned, runKey: 'run-2' },
       { ...pinned, persona: 'peer' },

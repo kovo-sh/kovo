@@ -290,7 +290,12 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
   const fork = await startCopy(t, 'fork')
   for (const [sid, who] of live.sessions) fork.sessions.set(sid, who)
   const dial: RuntimeForkDial = {
-    ...{ forkId: 'fork-1', loopbackOrigin: fork.origin, canonicalOrigin: live.origin, s0Epoch: null },
+    ...{
+      forkId: 'fork-1',
+      loopbackOrigin: fork.origin,
+      canonicalOrigin: live.origin,
+      s0Epoch: null,
+    },
   }
   const send = (
     persona: Handle,
@@ -486,7 +491,12 @@ describe('a session that expires inside a lab fork', () => {
       startCopy(t, 'fork'),
       startCopy(t, 'live'),
     ])
-    const dial = { forkId: 'f', loopbackOrigin: fork.origin, canonicalOrigin: live.origin, s0Epoch: null }
+    const dial = {
+      forkId: 'f',
+      loopbackOrigin: fork.origin,
+      canonicalOrigin: live.origin,
+      s0Epoch: null,
+    }
     const egress = forkLoginEgress(defaultEgressBoundary, dial)
     await assert.rejects(egress.fetch(`${other.origin}/api/me`), { code: 'ORIGIN_REFUSED' })
     assert.equal((await egress.fetch(`${live.origin}/api/me`)).status, 401)

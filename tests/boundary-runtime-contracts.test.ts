@@ -4,8 +4,6 @@
  * seams run for real where a loopback socket or a pure call reaches them.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 import {
   ForkLoginLatches,
@@ -39,6 +37,7 @@ import { promiseHooksActive } from '../src/server/verify/coding-prove/prove-real
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { vetoDisjointSelection } from '../src/server/verify/leads/lead-admission-contracts.ts'
 import type { WireLeadSelection } from '../src/server/verify/leads/lead-admission.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
 const strict = (): ContractScope => createContractScope({ kind: 'enforce', expectDiagnostics: [] })
 const idsOf = (scope: ContractScope): ContractId[] => scope.trips().map(t => t.first.id)
@@ -93,15 +92,17 @@ describe('boundary.egress.pinned_dial_matches_policy', () => {
   })
 
   it('stays silent on a real loopback exchange', async t => {
-    const server = createServer((_req, res) => void res.end('ok'))
-    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    t.after(() => server.close())
-    const url = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`)
+    const { origin } = await listenDisposable(t, (_req, res) => void res.end('ok'))
+    const url = new URL(origin)
     const scope = strict()
     const res = await withContractScope(scope, () =>
-      egressRawHttp1(url, { address: '127.0.0.1', family: 4 }, {
-        signal: AbortSignal.timeout(4_000),
-      }),
+      egressRawHttp1(
+        url,
+        { address: '127.0.0.1', family: 4 },
+        {
+          signal: AbortSignal.timeout(4_000),
+        },
+      ),
     )
     assert.equal(res.status, 200)
     scope.assertClean()

@@ -213,7 +213,12 @@ describe('a round vault login signs in to its own universe', () => {
       return { headers: { Authorization: `Bearer gen-${minted.length}-0123456789abcdef` } }
     })
     const dial: RuntimeForkDial = {
-      ...{ forkId: FORK_ID, loopbackOrigin: fork.origin, canonicalOrigin: live.origin, s0Epoch: null },
+      ...{
+        forkId: FORK_ID,
+        loopbackOrigin: fork.origin,
+        canonicalOrigin: live.origin,
+        s0Epoch: null,
+      },
     }
     const login = async (forkDial: RuntimeForkDial | null): Promise<string> => {
       const out = await broker.mintRoundPersonaLogin({

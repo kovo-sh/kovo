@@ -99,7 +99,8 @@ let broker: RequestBroker
 const dialOf = () => ({
   forkId: 'kovo_fork_00000000000000a1',
   loopbackOrigin: lab.origin,
-  canonicalOrigin: logical, s0Epoch: null,
+  canonicalOrigin: logical,
+  s0Epoch: null,
 })
 
 const HOP = {

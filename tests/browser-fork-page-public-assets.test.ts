@@ -57,7 +57,12 @@ async function loadScript(origin: string) {
     abort: async () => void (answer = 'refused'),
     fulfill: async res => void (answer = String(res.body)),
   }
-  const forkDial = { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:41001', canonicalOrigin: LIVE, s0Epoch: null }
+  const forkDial = {
+    forkId: 'f1',
+    loopbackOrigin: 'http://127.0.0.1:41001',
+    canonicalOrigin: LIVE,
+    s0Epoch: null,
+  }
   const site: WireTapSite = {
     ...{ broker, tier: 3, allowLocalLab: true, assetScope: { origins: [CDN, ALIAS] } },
     grant: {

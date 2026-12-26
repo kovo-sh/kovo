@@ -903,7 +903,8 @@ describe('case 13: fork === live universe under seeded mutations', () => {
     forkDial: {
       forkId: 'kovo_fork_00000000000000c1',
       loopbackOrigin: forkOrigin,
-      canonicalOrigin: origin, s0Epoch: null,
+      canonicalOrigin: origin,
+      s0Epoch: null,
     },
   })
   for (const seed of [1, 2, 3, 4]) {
