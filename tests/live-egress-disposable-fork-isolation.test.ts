@@ -212,6 +212,21 @@ describe('a read whose IDs the host could not see taints its collection (find-or
     assert.equal(lookup(ledger, '/api/notes/8'), 'not_disposable')
   })
 
+  it('a rounded ID below the exact created ID never blocks the bind; one beside or above it does', () => {
+    const { port, ledger } = tracked()
+    const post = (path: string, body: string) =>
+      feed(port, CANONICAL, { ...FIND, pathAndQuery: path, status: 201 }, JSON.parse(body))
+    post('/api/items', '{"id":7,"owner":{"id":9007199254740993}}')
+    post('/api/notes', '{"data":{"id":8,"author":{"id":9007199254740993}}}')
+    assert.equal(lookup(ledger), 'disposable_run_created')
+    assert.equal(lookup(ledger, '/api/notes/8'), 'disposable_run_created')
+    post('/api/tags', '{"tag":{"id":9},"owner":{"id":9007199254740993}}')
+    post('/api/carts', '{"id":9007199254740993,"cart":{"id":10}}')
+    assert.equal(lookup(ledger, '/api/tags/9'), 'not_disposable')
+    assert.equal(lookup(ledger, '/api/carts/10'), 'not_disposable')
+    assert.equal(lookup(ledger, '/api/items/9007199254740992'), 'not_disposable')
+  })
+
   it('still binds what is proven new: a 201, an echoed round mint, another collection', () => {
     const { port, ledger } = tracked()
     feed(port, CANONICAL, { ...GET, body: '[{"i', bodyTruncated: true }, undefined)

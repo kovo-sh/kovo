@@ -155,16 +155,17 @@ function allSelfIds(root: unknown): string[] {
   return objectLayers(root).flatMap(layer => layer.flatMap(ownSelfIds))
 }
 
+/** Does `obj` itself hold a self-ID number the JSON decode may have rounded? */
+function holdsInexactSelfId(obj: Record<string, unknown>): boolean {
+  return Object.entries(obj).some(
+    ([key, v]) =>
+      isSelfIdKey(key) && typeof v === 'number' && Math.abs(v) > Number.MAX_SAFE_INTEGER,
+  )
+}
+
 /** The reading of a decoded response body, noting any self-ID number the JSON decode may have rounded. */
 export function decodedIdReading(json: unknown): ResponseIdReading {
-  const inexactIds = objectLayers(json).some(layer =>
-    layer.some(obj =>
-      Object.entries(obj).some(
-        ([key, v]) =>
-          isSelfIdKey(key) && typeof v === 'number' && Math.abs(v) > Number.MAX_SAFE_INTEGER,
-      ),
-    ),
-  )
+  const inexactIds = objectLayers(json).some(layer => layer.some(holdsInexactSelfId))
   return { kind: 'decoded', json, inexactIds }
 }
 
@@ -185,10 +186,12 @@ function observedIds(response: ResponseIdReading): { ids: string[]; complete: bo
 
 /**
  * The created object's ID: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. Fails closed
- * (`null`) unless that depth holds exactly one distinct ID (`{ item: {id}, owner: {id} }` is ambiguous).
+ * (`null`) unless that depth holds exactly one distinct ID (`{ item: {id}, owner: {id} }` is ambiguous). A rounded ID
+ * counts as an ID the host cannot name: it stops the walk at its depth, and says nothing about a shallower one.
  */
 function shallowestSelfId(root: unknown): string | null {
   for (const layer of objectLayers(root)) {
+    if (layer.some(holdsInexactSelfId)) return null
     const ids = new Set(layer.flatMap(ownSelfIds))
     if (ids.size === 0) continue
     return ids.size === 1 ? [...ids][0]! : null
@@ -294,9 +297,8 @@ export class RunDisposableObjectLedger {
     const located = this.#locatedObject(exchange, postSegments)
     if (located) bind(located.collection, located.resourceId)
     if (!jsonStatus || exchange.response.kind !== 'decoded') return
-    const { json, inexactIds } = exchange.response
-    // A rounded ID is skipped by the walk, which would then bind a deeper (foreign) object's ID.
-    const selfId = inexactIds ? null : shallowestSelfId(json)
+    const { json } = exchange.response
+    const selfId = shallowestSelfId(json)
     if (selfId !== null) bind(postSegments, selfId)
     if (exchange.roundMints.length === 0) return
     const echoed = new Set(allSelfIds(json))
