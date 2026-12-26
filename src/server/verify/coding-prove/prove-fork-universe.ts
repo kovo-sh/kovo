@@ -371,7 +371,7 @@ async function exploreHopDialOf(
   return roundHopDialOf(state, origin)
 }
 
-/** The round's explore fork: its worker's idle one, else a fresh checkout; the round's release settles the lease. */
+/** The round's explore fork: an idle one of the run (its worker's first), else a fresh one; its release settles the lease. */
 async function checkoutExploreFork(
   core: ExploreForkCore,
   state: ExploreForkRound,
@@ -391,8 +391,8 @@ async function checkoutExploreFork(
 /**
  * Release a round's one fork once the round fully drained (settlement and cleanups included): the plan turns
  * `fork_released` first (a straggling hop then fails closed), then the fork is disposed, also one whose checkout the
- * round's end overtook. An explore round's lease settles instead: a read-only round hands its fork back to its worker's
- * slot (`prove-explore-fork-warm.ts`). A proof round never waits for its fork's removal: the teardown it starts here
+ * round's end overtook. An explore round's lease settles instead: a read-only round hands its fork back to the run's
+ * idle pool (`prove-explore-fork-warm.ts`). A proof round never waits for its fork's removal: the teardown it starts here
  * ended the fork's ingress and host reads already, and the run's own teardown awaits the rest. A round that never checked one out releases nothing, and a teardown failure is
  * counted and warned, never voiding the settled verdict (`disposeExploreFork`).
  */
