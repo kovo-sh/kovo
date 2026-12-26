@@ -39,7 +39,6 @@
  * CLI (prints one JSON `PreflightTestSelection`; exit 0 on a computed result, 2 on usage errors):
  *   node scripts/lib/preflight-test-select.ts --changed a.ts,b.ts [--root <dir>] [--budget-ms N] [--jobs N]
  *   node scripts/lib/preflight-test-select.ts --base <sha>   # changed = base...HEAD + working tree
- *   ... --pre-enqueue   # also every scoped `selectPreEnqueueTests` suite (worker-self-check.sh; `withPreEnqueueTests`)
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -488,32 +487,8 @@ export function selectGatePreflightTests(
   })
 }
 
-/**
- * The worker self-check selection (`worker-self-check.sh` -> `--pre-enqueue`): the budgeted preflight closure plus,
- * when the enqueue selection is scoped, EVERY suite `selectPreEnqueueTests` will run on the branch (never budgeted),
- * so a local run fails on exactly the impacted suites that would bounce the pre-enqueue check. A FULL enqueue
- * selection (the whole fast inventory) stays sharded on the pool: only the budgeted closure runs locally and the
- * deferred list is printed (truncation telemetry).
- */
-export function withPreEnqueueTests(
-  preflight: PreflightTestSelection,
-  enqueue: { readonly tests: readonly string[]; readonly selection: string },
-): PreflightTestSelection {
-  if (preflight.mode === 'error' || !enqueue.selection.startsWith('scoped:')) return preflight
-  const selectedTests = [...new Set([...preflight.selectedTests, ...enqueue.tests])]
-  const chosen = new Set(selectedTests)
-  return {
-    ...preflight,
-    mode: selectedTests.length ? 'scoped' : preflight.mode,
-    reason: `${preflight.reason}; pre-enqueue impacted suites: ${enqueue.tests.length} (${enqueue.selection})`,
-    selectedTests,
-    deferredTests: preflight.deferredTests.filter(t => !chosen.has(t)),
-  }
-}
-
 function main(argv: readonly string[]): number {
   let root = process.cwd()
-  let preEnqueue = false
   let changed: string[] = []
   let base: string | null = null
   let budgetMs: number | null = null
@@ -530,7 +505,6 @@ function main(argv: readonly string[]): number {
     else if (a === '--base') base = val()
     else if (a === '--budget-ms') budgetMs = Number(val())
     else if (a === '--jobs') jobs = Number(val())
-    else if (a === '--pre-enqueue') preEnqueue = true
     else {
       process.stderr.write(`preflight-test-select: unknown option ${a}\n`)
       return 2
@@ -548,15 +522,12 @@ function main(argv: readonly string[]): number {
     return 2
   }
   const files = base === null ? changed : [...changed, ...changedFilesSince(root, base)]
-  const preflight = selectPreflightTests(root, files, {
+  const selection = selectPreflightTests(root, files, {
     budgetMs: budgetMs ?? preflightBudgetMs(),
     jobs: jobs ?? resolveFastTestJobs(root),
     expectedMs: readExpectedTimings(root),
     gateFailures: readGateFailureHistory(root, process.env),
   })
-  const selection = preEnqueue
-    ? withPreEnqueueTests(preflight, selectPreEnqueueTests(root, files, process.env))
-    : preflight
   process.stdout.write(`${JSON.stringify(selection)}\n`)
   return 0
 }

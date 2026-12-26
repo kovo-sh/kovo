@@ -55,7 +55,7 @@ function checkout(t: { after(fn: () => void): void }) {
   put('scripts/check-zero-contention-registries.ts', ZC_STUB)
   put('node_modules/typescript/bin/tsc', stub([], 0))
   put(
-    'scripts/lib/preflight-test-select.ts',
+    'scripts/lib/worker-self-check-select.mts',
     stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0),
   )
   put('scripts/check-kernel-purity.ts', stub(['kernel purity: OK'], 0))

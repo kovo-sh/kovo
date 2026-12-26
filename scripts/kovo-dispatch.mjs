@@ -70,6 +70,7 @@ import { analyzeDagCriticalPath, formatCriticalPathSummary } from './lib/dag-par
 import { ALLOW_DEEP_DAG_FLAG, DAG_PARALLELISM_VIOLATION, dagParallelismGate } from './lib/dag-parallelism-lint.mts'
 import { formatDagParallelismHint, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
+import { jobGateFailureLines, workerGateFailuresEnv } from './lib/worker-self-check-select.mts'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
 import { formatInjectedRulesSection, selectMatchingRuleFiles } from './lib/dispatch-lease-rules.mts'
 import { formatLeaseBriefTelemetry, injectLeaseWithTurn0Neighborhood } from './lib/dispatch-lease-prompt-inject.mts'
@@ -941,7 +942,7 @@ export function buildWorkerArgv({ mode, model, worktree, promptFile, labels, eff
  */
 export function buildJobCommand({
   stream, mode, model, baseSha, localWorktree, promptB64, resumeTip = null, targetMirror = null, serviceTier = null, labels = {},
-  effort = null, timeoutSec = null, external = false, auditBranch = null, attach = [],
+  effort = null, timeoutSec = null, external = false, auditBranch = null, attach = [], gateFailureLines = [],
 }) {
   const args = [
     'worker-exec',
@@ -968,6 +969,7 @@ export function buildJobCommand({
     // The resume tip rides a local-only env var, never a CLI flag: a remote worktree is a fresh checkout of the
     // branch tip whose (possibly older) worker-exec rejects unknown flags, and it never needs re-attaching.
     ...(timeoutSec ? [deadlineEnvShellLine(timeoutSec)] : []), // dispatch-worker checkpoints WIP before the kill
+    ...gateFailureLines, // the train's failure history for the worker's self-check (worker-self-check-select.mts)
     ...(resumeTip ? [`if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${RESUME_TIP_ENV}=${resumeTip}; export ${RESUME_TIP_ENV}; fi`] : []),
     'if [ -z "${KOVO_DISPATCH_CLAUDE_BIN:-}" ]; then KOVO_DISPATCH_CLAUDE_BIN="$(command -v claude || echo claude)"; export KOVO_DISPATCH_CLAUDE_BIN; fi',
     ...(localWorktree ? [jobWorktreeShellLine(localWorktree)] : []),
@@ -1097,6 +1099,7 @@ export function buildJobPlan(job, ctx, opts = {}) {
     stream: job.stream, mode: job.mode, model: job.model, baseSha: ctx.headSha, localWorktree: implement ? localWorktree : null, promptB64,
     resumeTip: resume?.branchTipSha ?? null, targetMirror: job.targetMirror ?? null, serviceTier: job.serviceTier ?? null, labels,
     effort, timeoutSec, external: Boolean(ctx.external), auditBranch: job.auditBranch ?? null, attach: job.attach ?? [],
+    gateFailureLines: opts.gateFailureLines ?? [],
   }
   const cmd = buildJobCommand(cmdArgs)
   // Remote codex: Opus-medium overflow variant on the non-attested workers (lib/codex-headroom-spill.mts), never built
@@ -1290,6 +1293,12 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     jobOpts.reviewEffort = opts.reviewEffort // R3-05 reviewer --effort default (a per-job "reviewEffort" wins)
     jobOpts.reviewModel = opts.reviewModel // R3-05 reviewer --review-model default (a per-job "reviewModel" wins)
     jobOpts.syncKernelReview = opts.syncKernelReview === true // a per-job "syncKernelReview" wins in buildJobPlan
+    if (job.mode === 'implement' && !ctx.external) {
+      const branch = `${BRANCH_PREFIX}${job.stream}`
+      const tip = ctx.branchExists(branch) ? ctx.branchTip(branch) : null
+      const at = { repoRoot: ctx.repoRoot, env: ctx.env ?? process.env, branch, main: ctx.headSha, tip, git: defaultGit }
+      jobOpts.gateFailureLines = jobGateFailureLines(at)
+    }
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort: opts.effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (landWithLeaseGate)
     const leased = lease
@@ -1558,7 +1567,7 @@ export async function runWorkerExec(argv, deps = {}) {
   // Per-job KOVO_JOB_* vars stay readable in-process; every worker child spawn drops them (dispatch-job-env.mts).
   // KOVO_WORKER_BRIEF + KOVO_WORKER_STREAM: scripts/worker-self-check.sh runs the brief's `## Deliverable Check`
   // manifest against the worktree (a cutover-shaped stream requires one); both survive the KOVO_JOB_* strip.
-  const workerEnv = { ...env, KOVO_WORKER_BRIEF: promptFile, [WORKER_SELF_CHECK_STREAM_ENV]: o.stream }
+  const workerEnv = { ...env, KOVO_WORKER_BRIEF: promptFile, [WORKER_SELF_CHECK_STREAM_ENV]: o.stream, ...workerGateFailuresEnv(env) }
   let handle = null
   let res = { exitCode: 1 }
   try {
