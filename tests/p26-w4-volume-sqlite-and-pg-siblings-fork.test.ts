@@ -354,9 +354,15 @@ for (const [label, env] of [
     // Its host-side reads see the file the forked app writes, never the untouched `S_0` beside it.
     const own = { ...LIVE_SQLITE, container: outcome.fork.containerName }
     assert.deepEqual(outcome.fork.connections, [own])
-    // Files the app writes beside its database outlive a DB reset, so the cloned volume ends reuse.
-    const { dataDir } = VOLUME
-    assert.deepEqual(outcome.fork.writeSurface, { rootfs: 'read_only', writableMounts: [dataDir] })
+    // Files the app writes beside its database outlive a DB reset, so the cloned volume has a reset of its own.
+    const clonedMounts = [VOLUME.dataDir]
+    const surface = { rootfs: 'read_only', writableMounts: [], clonedMounts }
+    assert.deepEqual(outcome.fork.writeSurface, surface)
+    const { warmReset } = outcome.fork
+    assert.deepEqual(warmReset.kind === 'bound' && warmReset.sidecars.map(s => s.kind), [
+      'embedded_sqlite',
+      'cloned_mounts',
+    ])
     await outcome.fork.dispose()
     const removed = h.calls.findIndex(argv => argv[0] === 'volume' && argv[1] === 'rm')
     assert.deepEqual(h.engine.removedVolumes, [cloneName])

@@ -38,6 +38,8 @@ import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
 import { forkBoundExecutor, readForkVitality } from './lab-fork-lifetime.ts'
 import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
+import { openForkMountSnapshot, withClonedMounts } from './lab-fork-mount-snapshot.ts'
+import type { ClonedForkMount } from './lab-fork-mount-snapshot.ts'
 import { admitIsolatedFork, readmitIsolatedFork } from './lab-fork-pg-route.ts'
 import type { IsolatedForkInput } from './lab-fork-pg-route.ts'
 import type {
@@ -267,12 +269,10 @@ async function runLaunchStages(
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...isolation.clones.map(c => c.container)]
   const writeSurface = await timed('attest', async () => {
-    const clonedTargets = [
-      ...(volume.kind === 'clone' ? [volume.live.dataDir] : []),
-      ...ownMounts.map(m => m.live.target),
-    ]
     const owners: ForkMountOwner[] = [
-      ...clonedTargets.map(clone => ({ kind: 'app_volume_clone', target: clone }) as const),
+      ...clones.map(({ volume: { dataDir, volumeName } }) => {
+        return { kind: 'app_volume_clone', target: dataDir, volumeName } as const
+      }),
       ...stagedTargetOf(staged).map(db => ({ kind: 'host_staged_db', target: db }) as const),
     ]
     if (sentinelDir !== null) owners.push({ kind: 'host_sentinel', target: sentinelDir.writeDir })
@@ -282,10 +282,17 @@ async function runLaunchStages(
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
     return surface
   })
+  const writableClones = clonedMountsOf(clones, writeSurface.clonedMounts, bound)
+  const dbReset = openForkWarmReset(forkBoundExecutor(exec, lifetime), stores)
+  const mountSnapshot = () =>
+    openForkMountSnapshot(deps, {
+      ...{ runId, imageName: app.bindImage, user: target.forkUser },
+      ...{ mounts: writableClones, clones, lifetime },
+    })
   const universe: LaunchedForkUniverse = {
     ...{ forkId, backend: backendOf(db), origin, containerName, connections },
     fsSentinel: forkFsSentinelOf(sentinel),
-    warmReset: openForkWarmReset(forkBoundExecutor(exec, lifetime), stores),
+    warmReset: writableClones.length === 0 ? dbReset : withClonedMounts(dbReset, mountSnapshot()),
     ...{ writeSurface, heap: CLEAN_S0_HEAP },
   }
   // Without its proxy a fork answers nobody, so its proxy counts as part of it.
@@ -349,6 +356,23 @@ function bindClonedServers(target: ForkTarget, db: ForkDb, isolation: ForkIsolat
     staged: { kind: 'none' },
     stores: { kind: 'cloned_servers', servers, isolation },
   }
+}
+
+/** The fork's clones the engine reports writable at `targets`, and where each one's content sits. */
+function clonedMountsOf(
+  clones: readonly AttachForkVolumeClone[],
+  targets: readonly string[],
+  { volume, stores }: BoundForkDb,
+): readonly ClonedForkMount[] {
+  return clones.flatMap(({ volume: { volumeName, dataDir: target } }): ClonedForkMount[] => {
+    if (!targets.includes(target)) return []
+    if (volume.kind !== 'clone' || volume.cloneName !== volumeName)
+      return [{ target, volumeName, content: { kind: 'subpath' } }]
+    if (stores.kind !== 'sqlite' || stores.store.kind !== 'in_container')
+      throw new Error(`lab fork: the data volume at ${target} holds no SQLite file of the fork`)
+    const { file: liveFile } = stores.store.conn
+    return [{ target, volumeName, content: { kind: 'sqlite_volume', liveFile } }]
+  })
 }
 
 /** In-container target of a staged SQLite mount. */

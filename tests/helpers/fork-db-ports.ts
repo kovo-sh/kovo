@@ -38,7 +38,7 @@ export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
 /** A fake fork's pod facts: nobody dialed it, its app can persist nothing, and nothing puts its DB back. */
 export const FRESH_FORK_POD = Object.freeze({
   warmReset: NO_WARM_RESET,
-  writeSurface: { rootfs: 'read_only', writableMounts: [] },
+  writeSurface: { rootfs: 'read_only', writableMounts: [], clonedMounts: [] },
   heap: CLEAN_S0_HEAP,
 } satisfies Pick<LaunchedForkUniverse, 'warmReset' | 'writeSurface' | 'heap'>)
 
