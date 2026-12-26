@@ -20,7 +20,7 @@ const HEADERS = { 'content-type': 'application/json' }
 type Ex = {
   id: string
   at: readonly [number, number]
-  status?: number
+  status?: number | null
   balance?: number
   capLimit?: number
 } & (
@@ -40,7 +40,7 @@ function exchange(e: Ex, seq: number): ScriptProofExchange {
     method: write || e.body ? 'POST' : 'GET',
     pathAndQuery: e.path ?? (write ? '/api/withdraw' : '/api/wallet'),
     origin: ORIGIN,
-    status: e.status ?? 200,
+    status: e.status === undefined ? 200 : e.status,
     personaHandle: 'member_a',
     requestHeaders: HEADERS,
     ...(e.body ? { requestBody: e.body } : {}),
@@ -152,6 +152,35 @@ test('conserved_balance rejects an uncited writer inside the baseline..post wind
   const peek: Ex = { id: 'peek', kind: 'read', at: [200, 210], balance: 90 }
   const twin = verdict(rest({}, [later, peek]), CITE)
   assert.equal(twin.confirmed, true, twin.reason)
+})
+
+test('conserved_balance rejects a pending uncited write acknowledged before the baseline (c60-2b9e538ff8)', () => {
+  // A correct server applies both debits (100 -> 80); a queued deposit of 10 commits before the post readback (90).
+  const deposit = (at: readonly [number, number], status: number | null): Ex => ({
+    id: 'dep',
+    kind: 'write',
+    path: '/api/deposit',
+    body: W10,
+    at,
+    status,
+  })
+  for (const status of [202, null]) {
+    const v = verdict(rest({}, [deposit([-50, -40], status)]), CITE)
+    assert.equal(v.confirmed, false, `a ${status} deposit must not confirm under_debit`)
+    assert.match(v.reason, /Exchange dep may change the balance/)
+    // Between the burst window and the serial window it may still land in the serial window.
+    assert.equal(verdict(rest({}, [deposit([350, 360], status)]), CITE).confirmed, false)
+  }
+  // Clean twins: a settled or refused deposit before the baseline, and a queued one sent after every window.
+  for (const dep of [
+    deposit([-50, -40], 200),
+    deposit([-50, -40], 409),
+    deposit([900, 910], 202),
+  ]) {
+    const twin = verdict(rest({}, [dep]), CITE)
+    assert.equal(twin.confirmed, true, twin.reason)
+    assert.equal(twin.evidence?.violationKind, 'under_debit')
+  }
 })
 
 test('conserved_balance rejects a cited serial mutation between the burst and the post readback', () => {

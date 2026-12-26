@@ -33,6 +33,7 @@
       "rank": 1,
       "globs": [
         "src/server/core/**",
+        "src/server/observability/**",
         "src/server/protocol/**"
       ],
       "fileAcyclic": true,
@@ -154,7 +155,8 @@
     "app": {
       "rank": 9,
       "globs": [
-        "src/server/app/**"
+        "src/server/app/**",
+        "src/server/api/**"
       ],
       "description": "Composition root (AppRuntime, lifecycle, RPC, exports)."
     },

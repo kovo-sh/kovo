@@ -15,11 +15,12 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const SCRIPT = join(REPO_ROOT, 'scripts/release-smoke-vm.sh')
 
-function bash(t: TestContext, args: string[], env: NodeJS.ProcessEnv = {}, input = '') {
+/** Without `input` stdin is `/dev/null`: a pipe to a child that never reads it (`bash -n`) races its exit (`EPIPE`). */
+function bash(t: TestContext, args: string[], env: NodeJS.ProcessEnv = {}, input?: string) {
   return spawnAsync(t, 'bash', args, {
     cwd: REPO_ROOT,
     env: { ...process.env, ...env },
-    input,
+    ...(input === undefined ? {} : { input }),
     signal: t.signal,
   })
 }
@@ -174,4 +175,9 @@ test('hard gate: requires signed-out 401, a runId and run page 200, and fails cl
   for (const [name, input] of Object.entries(rejected)) {
     assert.notEqual((await gate(input)).status, 0, `${name} must fail the smoke gate`)
   }
+})
+
+test('a child that exits without reading its input settles on its exit status, never on EPIPE', async t => {
+  const r = await bash(t, ['-c', 'exec 0<&-; exit 7'], {}, 'x'.repeat(4 << 20))
+  assert.equal(r.status, 7)
 })

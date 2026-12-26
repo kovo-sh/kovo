@@ -167,7 +167,8 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (unassigned_leads, unsent_operations, refused_writes, anchored_dirs, live_routes; ' +
+          'the open surface in [host progress] (unassigned_leads, unproved_*, unsent_operations, refused_writes, ' +
+          'anchored_dirs, live_routes; ' +
           'route_coverage is the jq-able file with one raw row per operation).',
       },
       summary: { type: 'string', description: 'What was covered, confirmed and left open.' },

@@ -200,15 +200,77 @@ function handleVetoReject(
 }
 
 /**
- * WCC-05: the data view of a whole REST `2xx` read that serves the victim canary beside an error member, else `null`.
- * The view drops error objects and envelope prose, so a canary named only there never credits; an anonymous reply of the
- * same shape mints a public veto (`servedBesideRefusal`).
+ * Each `[member, value]` pair under `node` whose string value carries `canary` (an array entry reads under the array's
+ * own member; a value under no member names none).
  */
-function restDataBesideError(f: FactExchange, canary: string): unknown {
+function canaryMembers(
+  node: unknown,
+  canary: string,
+  member: string | null = null,
+  d = 0,
+): string[] {
+  if (typeof node === 'string')
+    return member !== null && node.includes(canary) ? [JSON.stringify([member, node])] : []
+  if (d > 8 || typeof node !== 'object' || node === null) return []
+  const listed = Array.isArray(node)
+  return Object.entries(node).flatMap(([k, v]) =>
+    canaryMembers(v, canary, listed ? member : k, d + 1),
+  )
+}
+
+/**
+ * The exact position (member names and list indexes from the root) of each string under `node` that is the canary itself.
+ * Iterative and total: a slot skipped at some depth would weaken the every-slot check.
+ */
+function canarySlots(node: unknown, canary: string): string[] {
+  const slots: string[] = []
+  const work: (readonly [unknown, readonly string[]])[] = [[node, []]]
+  for (let w = work.pop(); w; w = work.pop()) {
+    const [value, path] = w
+    if (value === canary) slots.push(JSON.stringify(path))
+    else if (typeof value === 'object' && value !== null)
+      for (const [k, v] of Object.entries(value)) work.push([v, [...path, k]])
+  }
+  return slots
+}
+
+/**
+ * The probe's data `view` serves a member the owner's admitted (`ok`) anchor was served. An owner reply with an error
+ * member at any depth may hold refusal prose of its own, so only a field whose whole value is the canary counts there,
+ * never a sentence: a top-level data member, or nested fields when the view serves every canary slot the owner was
+ * served (a refusal that repeats one failed sub-entry misses the owner's record itself).
+ */
+function servesAnchorMember(view: unknown, anchor: FactExchange, canary: string): boolean {
+  const served = canaryMembers(view, canary)
+  const beside = dataBesideError(anchor.responseJson)
+  if (beside === undefined) {
+    const owned = isSubstantiveSuccess(anchor) ? canaryMembers(anchor.responseJson, canary) : []
+    return owned.some(m => served.includes(m))
+  }
+  if (!statusAdmitsOk(anchor.status, 'credit') || anchor.isMasked || anchor.isJobStub) return false
+  if (typeof beside !== 'object' || beside === null) return false
+  const topLevel = Array.isArray(beside) ? [] : Object.entries(beside)
+  if (topLevel.some(([k, v]) => v === canary && served.includes(JSON.stringify([k, v]))))
+    return true
+  const slots = canarySlots(beside, canary)
+  const viewSlots = canarySlots(view, canary)
+  return slots.length > 0 && slots.every(slot => viewSlots.includes(slot))
+}
+
+/**
+ * WCC-05: the data view of a whole REST `2xx` read that serves the victim canary beside an error member, else `null`.
+ * The view drops error objects and envelope prose, but refusal prose may sit under any member name, so the view credits
+ * only a member that repeats, name and exact value, one the owner's anchor sent or was cleanly served: a sentence that
+ * names the canary is no record. An anonymous reply of the same shape mints a public veto (`servedBesideRefusal`).
+ */
+function restDataBesideError(f: FactExchange, anchor: FactExchange, canary: string): unknown {
   if (f.transport !== 'rest' || f.isMasked || f.isJobStub || isSubstantiveSuccess(f)) return null
   if (!statusAdmitsOk(f.status, 'credit')) return null
   const view = dataBesideError(f.responseJson)
-  return hasSubstantiveJson(view) && subtreeContainsCanary(view, canary, 0) ? view : null
+  if (!hasSubstantiveJson(view)) return null
+  const sent = canaryMembers(anchor.args, canary)
+  const repeatsSent = canaryMembers(view, canary).some(m => sent.includes(m))
+  return repeatsSent || servesAnchorMember(view, anchor, canary) ? view : null
 }
 
 /**
@@ -239,7 +301,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
   // REST beside-error credit is for a seed canary only: a baseline id may be echoed by the refusal itself.
   const partial =
     mode === 'read' && !isBaseline && gqlSurviving === null
-      ? restDataBesideError(probeFact, input.victimCanary)
+      ? restDataBesideError(probeFact, anchorFact, input.victimCanary)
       : gqlSurviving
   if ((probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError) && partial === null) {
     // A non-ok probe whose data view carries the unreflected seed canary is no enforced-control witness.

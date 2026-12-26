@@ -7,7 +7,8 @@
  *     `controls: [res]`. Binding (and a `kovo.diff` arm, which binds through this path) rewrites the round's slot
  *     tags, so tenancy, RBAC and secondary-FK settlement (and every rejection diagnostic) read ONE authoritative slot
  *     assignment. An id that is not a recorded exchange of the round, or an exchange already
- *     holding a different slot, fails closed at bind time (`ProveSandboxApiMisuseError`).
+ *     holding a different slot, fails closed at bind time (`ProveSandboxApiMisuseError`); only `plant` and the generic
+ *     `victimSetup` name the same owner write, so one exchange takes both and keeps `plant` (`restatedSlotOf`).
  *   - `fkLeafPath` (JSON pointer `/a/b`, dotted `a.b` or `['a', 'b']`) names the probe body leaf carrying the other
  *     tenant's foreign key; it becomes the kernel's `secondaryFkField` verbatim (no host name canonicalization).
  *   - `params` (and the same keys top-level: `fkLeafPath`, `statePath`, ...) is the settlement-param store
@@ -23,8 +24,10 @@ import {
   HOST_CONTROL_TAGS,
   isExclusiveTag,
   isOwnKey,
+  restatedSlotOf,
   SINGLE_SLOT_KEYS,
   SINGLE_SLOTS,
+  slotOrderHint,
 } from './prove-explicit-binding-keys.ts'
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -43,6 +46,7 @@ const EXTRA_BIND_KEYS: ReadonlySet<string> = new Set([
 export const KOVO_BIND_USAGE =
   'kovo.bind({ <slot>? (any KovoBindSlot of kovo.d.ts: a settlement role tag such as probe, privilegedControl), control?, ' +
   'setup? (an owner canary-planting write binds victimSetup; other preparation stays unbound), ' +
+  'one exchange fills one slot (only plant may restate victimSetup): send a separate request per slot, ' +
   `${[...ARRAY_SLOTS.keys()].map(k => `${k}?: [..]`).join(', ')}, fkLeafPath?: '/a/b' | 'a.b' | ['a', 'b'], ` +
   'params?: { .. } }) — each slot an ' +
   'exchangeId or a kovo.http response of this round (binding a slot again in a later kovo.bind call adds that ' +
@@ -157,7 +161,7 @@ export function applyProveBindCall(
     mergeProveParams(bindings, params, 'kovo.bind', KOVO_BIND_USAGE)
     bindings.explicit = true
   }
-  const assign = (slot: string, key: string, value: unknown): void => {
+  const assign = (named: string, key: string, value: unknown): void => {
     const where = `kovo.bind ${key}`
     const i = indexOfRecorded(
       exchanges,
@@ -173,10 +177,19 @@ export function applyProveBindCall(
           'it never binds a slot; bind a user.fetch / page exchange the host brokered',
         KOVO_BIND_USAGE,
       )
+    const restated = held === undefined ? null : restatedSlotOf(held, named)
+    const slot = restated ?? named
     const hostControl = slot === CONTROL_SLOT && held !== undefined && HOST_CONTROL_TAGS.has(held)
-    if (held !== undefined && held !== slot && !hostControl && isExclusiveTag(held)) {
+    if (
+      held !== undefined &&
+      held !== slot &&
+      restated === null &&
+      !hostControl &&
+      isExclusiveTag(held)
+    ) {
       throw new ProveSandboxApiMisuseError(
-        `${where}: ${ex.exchangeId} already holds slot "${held}"`,
+        `${where}: ${ex.exchangeId} already holds slot "${held}": send a separate request for "${slot}"` +
+          `${slotOrderHint(held, slot)}; no retry or fork lets one exchange fill both`,
         KOVO_BIND_USAGE,
       )
     }

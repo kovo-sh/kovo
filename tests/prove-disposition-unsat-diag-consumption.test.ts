@@ -29,7 +29,7 @@ const verdict = (o: Partial<ProofScriptOutcome>): ProofScriptOutcome => ({
 })
 
 describe('(a) the disposition forwards no second class beside kind', () => {
-  it('is exactly { kind, operation, origin, oracle, reasonCode, scope } with or without a script position', () => {
+  it('is exactly { kind, operation, origin, targetPath, oracle, reasonCode, scope } with or without a script position', () => {
     const bare = proveDispositionOf(op, verdict({ reasonCode: 'no_isolated_id' }))
     const d = proveDispositionOf(
       op,
@@ -42,6 +42,7 @@ describe('(a) the disposition forwards no second class beside kind', () => {
       'origin',
       'reasonCode',
       'scope',
+      'targetPath',
     ])
     assert.deepEqual(d, bare)
   })

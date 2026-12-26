@@ -131,13 +131,13 @@ describe('C60 tiny batch 3: deferred modules keep their fail-closed readings', (
     seq?: number
     startedAt?: number
     endedAt?: number
-    step: object
+    step: { status: number | null }
   }
   const timed = (exchangeId: string, seq: number, startedAt?: number, endedAt?: number): Timed => ({
     exchangeId,
     seq,
     ...(startedAt === undefined ? {} : { startedAt, endedAt }),
-    step: {},
+    step: { status: 200 },
   })
   const writer = (w: Timed) => {
     const open = timed('open', 1, 0, 10),

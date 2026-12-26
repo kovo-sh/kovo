@@ -30,6 +30,7 @@ import {
   type EnvelopeReading,
   type OkReading,
 } from '../support/protocol-state-arms-view.ts'
+import { isUnsettledWriteStatus } from '../support/unsettled-write.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 
 // Moved below the EvidenceView seal (`v8-family-evidence.ts` imports `canonicalJson`; the seal imports it).
@@ -699,7 +700,8 @@ const MT = 'missing_transcript'
  * exchange not provably outside the boundary arms `s` / `e` by host order (C60: stamps when every placed arm is stamped,
  * completion seq only when none is; a mixed / one-sided stamp is unplaced and straddles in), or whose span overlaps
  * the span of EVERY cited arm in `[s.seq, e.seq]` (seq is completion-ordered, so a concurrent write can straddle the
- * window and a cited arm can start before `s`), else `null`. `'missing_transcript'` (fail closed) on an absent
+ * window and a cited arm can start before `s`), or (c60-2b9e538ff8) that precedes the window unsettled (`202` /
+ * unanswered: its effect may still land inside), else `null`. `'missing_transcript'` (fail closed) on an absent
  * transcript, a malformed / duplicate-id / duplicate-seq entry, an entry aliasing a cited arm's id or seq, or, when
  * `timed`, missing host timing on an in-window cited arm or on an out-of-window uncited mutation. Seq identity and
  * order are read only through two sealed ledgers (stamps dropped / kept) over the cited arms, `s`, `e` and the entries.
@@ -737,7 +739,8 @@ export function windowMutation(
     if (!isMutating(t)) continue
     // QA-A66FA24EF n2: only a host placement provably outside the window clears a mutation; an unplaced one (mixed /
     // one-sided / malformed stamps) straddles in, never cleared by the completion-seq placement or a skipped span check.
-    if (!outside(host.placeIn(j, S, E))) return ex
+    const at = host.placeIn(j, S, E)
+    if (!outside(at) || (at === 'before' && isUnsettledWriteStatus(ex.status))) return ex
     if (!span(ex) || !span(s) || !span(e) || !finite(lo) || !finite(hi)) {
       if (timed) return MT
       continue

@@ -1,0 +1,114 @@
+/**
+ * The operations of the run's surface no kernel round has judged yet, as three raw reads of the ledger's records: the
+ * routes a worker read in source, the ones two or more personas were answered `2xx` on, and the item `DELETE`s whose
+ * parent collection answered `403`. An operation may sit in several. Nothing is ranked, clipped or gated (Harness Law
+ * 3), and no path is guessed: a collection is the item's own template without its last parameter, on the same origin.
+ */
+import type {
+  SurfaceAnswer,
+  SurfaceOperationRecord,
+} from '../../core/coverage/surface-ledger-types.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+
+/** One unproved operation, spelled as its `route-coverage.json` `operations` row spells it. */
+export interface UnprovedOperationRow {
+  readonly op: string
+  readonly origin: CanonicalOrigin
+}
+
+/** An unproved operation two or more personas were answered `2xx` on. */
+export interface CrossPersonaRow extends UnprovedOperationRow {
+  readonly access: 'read' | 'write'
+  /** Every persona answered `2xx`, first-seen order. */
+  readonly personas: readonly string[]
+}
+
+/** An unproved item `DELETE` and the personas its parent collection answered `403`. */
+export interface RefusedCollectionRow extends UnprovedOperationRow {
+  readonly collection: string
+  readonly refusedPersonas: readonly string[]
+}
+
+/** The three lists, each in first-seen operation order. */
+export interface UnprovedOperations {
+  readonly sourceRoutes: readonly UnprovedOperationRow[]
+  readonly crossPersona2xx: readonly CrossPersonaRow[]
+  readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
+}
+
+/** The counts of {@link UnprovedOperations} (the footer's `unproved_*` segments). */
+export interface UnprovedTally {
+  readonly sourceRoutes: number
+  readonly crossPersonaReads: number
+  readonly crossPersonaWrites: number
+  readonly deleteBesideCollection403: number
+}
+
+/** The last segment of an item's canonical template (every parameter reads `:id`). */
+const ITEM_SUFFIX = '/:id'
+
+/** Distinct personas this session saw answered with a status `is` admits. */
+const personasAnswered = (
+  answers: readonly SurfaceAnswer[],
+  is: (status: number) => boolean,
+): string[] => [
+  ...new Set(answers.filter(a => a.phase === 'live' && is(a.status)).map(a => a.persona)),
+]
+
+/** Whether a kernel round of this run settled on the operation, whatever its verdict (another run's never counts). */
+const wasProved = (o: SurfaceOperationRecord): boolean =>
+  o.proofs.some(p => p.phase !== 'prior_run')
+
+const placeOf = (origin: CanonicalOrigin, template: string): string => `${origin} ${template}`
+
+/** Personas answered `403` per origin and path template, any method. */
+function refusalsByPlace(operations: readonly SurfaceOperationRecord[]): Map<string, Set<string>> {
+  const refusals = new Map<string, Set<string>>()
+  for (const { identity, answers } of operations) {
+    const refused = personasAnswered(answers, status => status === 403)
+    if (refused.length === 0) continue
+    const place = placeOf(identity.origin, identity.operation.template)
+    refusals.set(place, new Set([...(refusals.get(place) ?? []), ...refused]))
+  }
+  return refusals
+}
+
+export function unprovedOperationsOf(
+  operations: readonly SurfaceOperationRecord[],
+): UnprovedOperations {
+  const refusals = refusalsByPlace(operations)
+  const sourceRoutes: UnprovedOperationRow[] = []
+  const crossPersona2xx: CrossPersonaRow[] = []
+  const deleteBesideCollection403: RefusedCollectionRow[] = []
+  for (const o of operations) {
+    if (wasProved(o)) continue
+    const { origin, operation } = o.identity
+    const { method, template } = operation
+    const row = { op: operation.key, origin }
+    if (o.sources.includes('source_attested')) sourceRoutes.push(row)
+    const personas = personasAnswered(o.answers, status => status >= 200 && status < 300)
+    if (personas.length >= 2)
+      crossPersona2xx.push({
+        ...row,
+        access: isStateChangingMethod(method) ? 'write' : 'read',
+        personas,
+      })
+    if (method !== 'DELETE' || !template.endsWith(ITEM_SUFFIX)) continue
+    const collection = template.slice(0, -ITEM_SUFFIX.length) || '/'
+    const refused = refusals.get(placeOf(origin, collection))
+    if (refused !== undefined)
+      deleteBesideCollection403.push({ ...row, collection, refusedPersonas: [...refused] })
+  }
+  return { sourceRoutes, crossPersona2xx, deleteBesideCollection403 }
+}
+
+export function unprovedTallyOf(u: UnprovedOperations): UnprovedTally {
+  const writes = u.crossPersona2xx.filter(r => r.access === 'write').length
+  return {
+    sourceRoutes: u.sourceRoutes.length,
+    crossPersonaReads: u.crossPersona2xx.length - writes,
+    crossPersonaWrites: writes,
+    deleteBesideCollection403: u.deleteBesideCollection403.length,
+  }
+}

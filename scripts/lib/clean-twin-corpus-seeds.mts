@@ -66,6 +66,8 @@ const CORPUS_DIR = fileURLToPath(new URL(`../../${CORPUS_REL}/`, import.meta.url
 const PIN_KEY = '"causalSealerPins"'
 /** A tenancy-pinned case whose sealed host binding ledger carries a DB-plane owner-create span. */
 const DB_CREATE_KEY = '"db_create_span"'
+/** The archetype of a tenancy-pinned REST read answered with data beside an error member. */
+const BESIDE_ERROR_KEY = '"rest-data-beside-error"'
 
 const kernel = createKernel()
 
@@ -284,6 +286,8 @@ export interface CorpusSeeds {
    * mutators (`clean-twin-mutators-dbrow.mts`) rewrite.
    */
   readonly dbCreate: FuzzFixture[]
+  /** Every confirming TP `tenancyPin` input of the `rest-data-beside-error` archetype: Family BD's seeds. */
+  readonly besideError: FuzzFixture[]
   /** Every confirming `prerequisiteOmissionPins` input (`clean-twin-corpus-prereq-seeds.mts`): Family N's seeds. */
   readonly prerequisite: FuzzFixture[]
   /** Every confirming TP `browserCswshPins` input (`clean-twin-corpus-cswsh-seeds.mts`): Family Q's seeds. */
@@ -313,7 +317,7 @@ export interface CorpusSeeds {
  * pin's run-grant custody pair rides outside `TenancyCanaryInput` (a `Set` no JSON-plain mutator walk preserves) and the
  * oracle confirms without it, so the subject is exactly the oracle's own input shape.
  */
-function dbCreateSeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | null {
+function tenancySeedOf(file: string, parsed: PinnedCorpusCase): FuzzFixture | null {
   if (!isRec(parsed) || parsed.side !== 'tp' || parsed.tenancyPin === undefined) return null
   const { runGrantCustody: _custody, ...input } = corpusTenancyInput(parsed)
   try {
@@ -338,6 +342,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const causal: FuzzFixture[] = []
   const lifecycle: FuzzFixture[] = []
   const dbCreate: FuzzFixture[] = []
+  const besideError: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
   const fieldMask: FuzzFixture[] = []
@@ -353,8 +358,12 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     const text = readFileSync(join(dir, file), 'utf8')
     if (text.includes(DB_CREATE_KEY)) {
       // A corpus case is a JSON object by contract; the seed check re-reads `side` and `tenancyPin` before use.
-      const seed = dbCreateSeedOf(file, JSON.parse(text) as PinnedCorpusCase)
+      const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
       if (seed !== null) dbCreate.push(seed)
+    }
+    if (text.includes(BESIDE_ERROR_KEY)) {
+      const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
+      if (seed !== null) besideError.push(seed)
     }
     if (text.includes(PREREQUISITE_PIN_KEY))
       prerequisite.push(...prerequisiteSeedsOf(file, JSON.parse(text) as unknown))
@@ -400,6 +409,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     causal,
     lifecycle,
     dbCreate,
+    besideError,
     prerequisite,
     cswsh,
     fieldMask,
