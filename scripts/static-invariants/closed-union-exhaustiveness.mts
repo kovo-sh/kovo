@@ -238,7 +238,9 @@ function check(ctx: RepoInvariantContext): readonly string[] {
     const judgeSwitch = (n: ts.SwitchStatement): void => {
       const clause = n.caseBlock.clauses.find(ts.isDefaultClause)
       if (rel.startsWith(REPLAY) && clause !== undefined && returnsFalse(clause)) {
-        out.push(`${at(clause)} \`default: return false\` in a replay decoder: use closedTagOf + assertNever`)
+        out.push(
+          `${at(clause)} \`default: return false\` in a replay decoder: use closedTagOf + assertNever`,
+        )
         return
       }
       const unions = switchedUnions(n.expression, names, index)
