@@ -272,12 +272,13 @@ const SIBLING_GUARD_ARM = 'sibling_guard' satisfies MissingControlArm
 
 /**
  * A role premise gap the role-dominance broker can serve: the resolver lacks a dominance pair or a same-handler denial
- * (never a liveness or shape miss) and the probe is a decoded read operation (a `POST`-carried GraphQL `query` included).
+ * (never a liveness or shape miss) and the probe is a served, decoded read operation (a `POST`-carried GraphQL `query` included).
  * A write probe is never re-sent, so its gap opens no goal. The broker re-sends only once the settlement minted a new
  * witness, else the loop ends `no_new_role_witness`.
  */
 const dominanceWitnessOpen = (facts: RoundExecutionResult['facts']): boolean =>
   facts?.kind === 'role_premise_gap' &&
+  facts.probeServed &&
   facts.probeIsReadOperation &&
   roleWitnessCloses(facts.unresolved)
 

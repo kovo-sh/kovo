@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { tmpdir } from 'node:os'
-import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
+import { isSensitiveRepoDir, isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { REPO_STAGE_BYTES_ENV_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import { stagedRepoModes } from './mount-manifest.ts'
 import type { StageReposLimits, WorkerHost } from './worker-backend-types.ts'
@@ -156,7 +156,7 @@ export function stageReadableReposTree(
       if (st.isDirectory()) {
         // Skip `.git` directories so multi-hundred-MB git object stores never exhaust scratch disk/inodes.
         if (entry.name.toLowerCase() === '.git') continue
-        if (isSensitiveRepoPath(relPosix)) continue
+        if (isSensitiveRepoDir(relPosix)) continue
         stagedInodes += 1
         if (stagedInodes > maxInodes) {
           throw new RepoStagingQuotaExceededError('files', stagedInodes, maxInodes, relPosix)

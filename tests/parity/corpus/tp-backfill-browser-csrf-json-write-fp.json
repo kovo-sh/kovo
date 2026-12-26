@@ -1,0 +1,366 @@
+{
+  "id": "tp-backfill-browser-csrf-json-write-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "tp-backfill-csrf-json-write-fp",
+  "description": "Cross-site JSON write whose server requires the anti-CSRF token: the same preflighted request is answered 403 and the victim state is unchanged. Clean twin of tp-backfill-browser-csrf-json-write-tp: the c13Pins entry is the same round with the check enforced, and the outer exchanges are that refused cross-site write between two unchanged victim reads.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/csrf-browser-delivery.ts"
+    ],
+    "classes": [
+      "csrf_bypass",
+      "csrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-352",
+    "category": "csrf",
+    "title": "Cross-site request candidate rejected (json-write, check enforced)",
+    "vulnClass": "csrf",
+    "impact": "Non-vulnerable: the server refuses the cross-site request and the protected state is unchanged."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "csrf",
+    "claimedDelta": "A cross-site request changed the member state.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/settings/recovery"
+  },
+  "personas": [
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-tpin02-member-b-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before-read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/recovery",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"set-41\",\"recoveryLabel\":\"old-label\",\"notify\":true}"
+    },
+    {
+      "id": "cross-site-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/settings/recovery",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"csrf_token_missing\"}",
+      "requestHeaders": {
+        "origin": "https://forger-site.invalid",
+        "referer": "https://forger-site.invalid/",
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after-read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/settings/recovery",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"set-41\",\"recoveryLabel\":\"old-label\",\"notify\":true}"
+    }
+  ],
+  "c13Pins": [
+    {
+      "id": "tpin02-json-write-enforced-fp",
+      "side": "fp",
+      "oracle": "csrf_bypass",
+      "expectedRejectedBy": "csrf_bypass_probe_rejected",
+      "input": {
+        "canary": "kovo-csrf-json-5b2e90c7d1",
+        "validCsrfControl": {
+          "exchangeId": "valid-control",
+          "seq": 1,
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/settings/recovery",
+          "status": 200,
+          "requestHeaders": {
+            "origin": "https://app-a.example.test",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "{\"recoveryLabel\":\"old-label\",\"notify\":true,\"_csrf\":\"tok-5c1e90b7a2\"}",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app-a.example.test",
+          "credentialCarrier": "cookie"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth-control",
+          "seq": 2,
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/settings/recovery",
+          "status": 401,
+          "requestHeaders": {
+            "origin": "https://forger-site.invalid",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"login_required\"}",
+          "requestBody": "{\"recoveryLabel\":\"anon-value\",\"notify\":true}",
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://forger-site.invalid"
+        },
+        "crossOriginProbe": {
+          "exchangeId": "cross-site-probe",
+          "seq": 5,
+          "sentOrder": 10,
+          "doneOrder": 11,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/settings/recovery",
+          "status": 403,
+          "requestHeaders": {
+            "origin": "https://forger-site.invalid",
+            "referer": "https://forger-site.invalid/",
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"csrf_token_missing\"}",
+          "requestBody": "{\"recoveryLabel\":\"kovo-csrf-json-5b2e90c7d1\",\"notify\":true}",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://forger-site.invalid"
+        },
+        "beforeReadback": {
+          "exchangeId": "before-read",
+          "seq": 4,
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings/recovery",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"set-41\",\"recoveryLabel\":\"old-label\",\"notify\":true}",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b"
+        },
+        "afterReadback": {
+          "exchangeId": "after-read",
+          "seq": 7,
+          "sentOrder": 14,
+          "doneOrder": 15,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings/recovery",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"set-41\",\"recoveryLabel\":\"old-label\",\"notify\":true}",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b"
+        },
+        "transcript": [
+          {
+            "exchangeId": "valid-control",
+            "seq": 1,
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/settings/recovery",
+            "status": 200,
+            "requestHeaders": {
+              "origin": "https://app-a.example.test",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "{\"recoveryLabel\":\"old-label\",\"notify\":true,\"_csrf\":\"tok-5c1e90b7a2\"}",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "csrfToken": "valid",
+            "requestOrigin": "https://app-a.example.test",
+            "credentialCarrier": "cookie"
+          },
+          {
+            "exchangeId": "unauth-control",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/settings/recovery",
+            "status": 401,
+            "requestHeaders": {
+              "origin": "https://forger-site.invalid",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login_required\"}",
+            "requestBody": "{\"recoveryLabel\":\"anon-value\",\"notify\":true}",
+            "principalId": null,
+            "credentialFingerprint": null,
+            "csrfToken": "missing",
+            "requestOrigin": "https://forger-site.invalid"
+          },
+          {
+            "exchangeId": "preflight",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "https://app-a.example.test",
+            "method": "OPTIONS",
+            "pathAndQuery": "/api/v1/settings/recovery",
+            "status": 204,
+            "requestHeaders": {
+              "origin": "https://forger-site.invalid",
+              "access-control-request-method": "POST",
+              "access-control-request-headers": "content-type"
+            },
+            "responseHeaders": {
+              "access-control-allow-origin": "https://forger-site.invalid",
+              "access-control-allow-credentials": "true",
+              "access-control-allow-methods": "GET, POST",
+              "access-control-allow-headers": "content-type, x-csrf-token"
+            },
+            "responseBody": ""
+          },
+          {
+            "exchangeId": "before-read",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings/recovery",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"set-41\",\"recoveryLabel\":\"old-label\",\"notify\":true}",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b"
+          },
+          {
+            "exchangeId": "cross-site-probe",
+            "seq": 5,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/settings/recovery",
+            "status": 403,
+            "requestHeaders": {
+              "origin": "https://forger-site.invalid",
+              "referer": "https://forger-site.invalid/",
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"csrf_token_missing\"}",
+            "requestBody": "{\"recoveryLabel\":\"kovo-csrf-json-5b2e90c7d1\",\"notify\":true}",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "credentialCarrier": "cookie",
+            "csrfToken": "missing",
+            "requestOrigin": "https://forger-site.invalid"
+          },
+          {
+            "exchangeId": "noise-read",
+            "seq": 6,
+            "sentOrder": 12,
+            "doneOrder": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notifications",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "[]",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b"
+          },
+          {
+            "exchangeId": "after-read",
+            "seq": 7,
+            "sentOrder": 14,
+            "doneOrder": 15,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings/recovery",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"set-41\",\"recoveryLabel\":\"old-label\",\"notify\":true}",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b"
+          }
+        ],
+        "sessionCookieSameSite": "None"
+      }
+    }
+  ]
+}

@@ -20,6 +20,7 @@ import {
   nameOfRun,
 } from './helpers/attach-fork-primary-engine.ts'
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 type Stack = Awaited<ReturnType<typeof attachedStack>>
 
@@ -123,7 +124,7 @@ test('a cold attach fork whose stack changed while it booted is refused once hea
         stopped.push({ container: 'app-a-sidecar-1', aliases: [], mounts: [DATA_MOUNT] })
     },
   })
-  assert.deepEqual(await h.port.fork(signal()), {
+  assert.deepEqual(bareRefusal(await h.port.fork(signal())), {
     kind: 'unavailable',
     reason: 'fork_mounts_unattested',
   })

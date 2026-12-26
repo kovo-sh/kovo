@@ -12,6 +12,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 import { FrontierStore } from '../src/server/storage/repos/frontier-store.ts'
+import { judgedSettlementOf } from './helpers/proof-settlement.ts'
 
 const TARGET = 'http://app-a.test'
 const OTHER = 'http://svc-b.test:8080'
@@ -44,9 +45,11 @@ function recorded(): RunSurfaceLedger {
     reasonCode: null,
     receiptId: null,
   }
-  ledger.recordProve({ ...prove, persona: 'bob', outcome: 'open' })
-  ledger.recordProve({ ...prove, persona: 'bob', outcome: 'enforced_control' })
-  ledger.recordProve({ ...prove, persona: 'eve', outcome: 'transient_error' })
+  const settle = (persona: string, outcome: 'open' | 'enforced_control' | 'transient_error') =>
+    ledger.recordProve({ ...prove, persona, outcome, settlement: judgedSettlementOf(outcome) })
+  settle('bob', 'open')
+  settle('bob', 'enforced_control')
+  settle('eve', 'transient_error')
   ledger.recordMount({ kind: 'served_spec', origin: TARGET, path: '/api' })
   return ledger
 }

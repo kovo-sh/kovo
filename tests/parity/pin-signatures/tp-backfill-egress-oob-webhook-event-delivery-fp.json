@@ -1,0 +1,4 @@
+{
+  "id": "tp-backfill-egress-oob-webhook-event-delivery-fp",
+  "signature": "proof_receipt/oob:oracle_disagreement:oob_external_blind_webhook_only"
+}

@@ -24,7 +24,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import { mintScopedScratchPath } from '../../core/fs/scoped-path.ts'
-import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
+import { isSensitiveRepoDir, isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { parseUnifiedDiff } from '../../unified-diff.ts'
 
 // ===========================================================================
@@ -122,7 +122,8 @@ function copyTreeCowAt(
     const relPath = relDir ? `${relDir}/${entry}` : entry
     const st = lstatSync(srcPath)
     if (!st.isDirectory() && !st.isFile()) continue
-    if (opts.sanitize && isSensitiveRepoPath(relPath)) continue
+    const sensitive = st.isDirectory() ? isSensitiveRepoDir(relPath) : isSensitiveRepoPath(relPath)
+    if (opts.sanitize && sensitive) continue
     if (st.isDirectory()) {
       copyTreeCowAt(srcPath, dstPath, relPath, opts, stats)
     } else {

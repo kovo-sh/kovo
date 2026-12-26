@@ -140,8 +140,17 @@ const vaultCustodyOf = (persona: string): HostWireAuthCustody => {
   }
 }
 
+/** The same hop with no persona-vault atom on its wire (a caller-minted credential). */
+const unboundCustodyOf = (persona: string): HostWireAuthCustody => ({
+  ...vaultCustodyOf(persona),
+  hostPersonaBinding: { kind: 'unbound' },
+})
+
 /** Loopback send recording every hop (persona bearer credential, host start / duration) into `factLog`. */
-function loopbackSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
+function loopbackSend(
+  factLog: HostFactLog,
+  custodyOf: (persona: string) => HostWireAuthCustody,
+): CodingProveHostOptions['send'] {
   let seq = 0
   return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
@@ -176,7 +185,7 @@ function loopbackSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
         bodyTruncated: false,
         durationMs: hostNow() - startedAt,
       } as never,
-      { actorTenant: 't-a', startedAt, wireAuthCustody: vaultCustodyOf(persona) },
+      { actorTenant: 't-a', startedAt, wireAuthCustody: custodyOf(persona) },
     )
     return {
       status: res.status,
@@ -193,12 +202,16 @@ const imp = source => kovo.http('alice', '/api/import', { method: 'POST', json: 
 kovo.bind({ control: await imp('notes.txt') })
 kovo.bind({ probe: await imp(s.path) })`
 
-async function proveSentinelEgress(id: string, targetMode: TargetMode) {
+async function proveSentinelEgress(
+  id: string,
+  targetMode: TargetMode,
+  custodyOf: (persona: string) => HostWireAuthCustody = vaultCustodyOf,
+) {
   mode = targetMode
   runId = id
   const counters: string[] = []
   const factLog = createProveHostFactLog()
-  const recording = bindRecordedEvidence(factLog, loopbackSend(factLog))
+  const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, custodyOf))
   const ports = proveHostTestPorts()
   const host = createCodingProveHost({
     runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
@@ -236,6 +249,13 @@ async function proveSentinelEgress(id: string, targetMode: TargetMode) {
 }
 
 describe('egress_exfil fs_sentinel_egress: host sentinel echo on the probe callback -> assessSentinelEgress', () => {
+  it('arms the broker bound to no persona share one unattested sender: vulnerable confirms, contained twin rejects', async () => {
+    const vuln = await proveSentinelEgress('a12-unbound-vuln', 'uncontained', unboundCustodyOf)
+    assert.equal(vuln.outcome.confirmed, true, JSON.stringify(vuln.outcome))
+    const clean = await proveSentinelEgress('a12-unbound-clean', 'contained', unboundCustodyOf)
+    assert.equal(clean.outcome.confirmed, false, JSON.stringify(clean.outcome))
+  })
+
   it('an uncontained import that posts the out-of-root sentinel confirms in both rounds, digest only', async () => {
     const { outcome, counters } = await proveSentinelEgress('a12-sentinel-vuln', 'uncontained')
     assert.equal(outcome.confirmed, true, JSON.stringify(outcome))

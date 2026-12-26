@@ -43,6 +43,7 @@ import {
   reportCanaryStageFailure,
   toCorruptPayloadError,
 } from './canary-broker-second-order.ts'
+import { registerLabDnsSink } from './canary-broker-lab-dns.ts'
 import type {
   CanaryCheckResult,
   CanaryDnsListenerOptions,
@@ -135,6 +136,7 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     const configuredPublic = oobRelayModulePort().normalizePublicBaseUrl(
       process.env.KOVO_CANARY_PUBLIC_URL ?? process.env.KOVO_CANARY_BASE_URL,
     )
+    registerLabDnsSink(this)
     this.adoptPublicBaseUrl(configuredPublic)
     this.dnsDomain = inferDnsDomain(options.dnsDomain, configuredPublic)
     this.configuredImdsBaseUrl = canaryImdsBaseUrl()
@@ -193,8 +195,10 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
     // late delivery can promote a pending_oob subscription (and survive a restart). Only a hit the broker's own
     // AF_UNIX relay listener accepted carries the reserved relay source class (no IP peer can), so only it is attested.
     // The relay's protocol domain is HTTP-family / DNS: a TLS callback is `http`; raw internal TCP sentinel hits stay
-    // broker-custody evidence for the OOB custody kernel only (never a durable pending_oob promotion).
-    if (hit.protocol === 'tcp') {
+    // broker-custody evidence for the OOB custody kernel only (never a durable pending_oob promotion), and so are the
+    // lab sinkhole's DNS hits (their private bridge source is outside every relay allowlist).
+    const labDns = hit.protocol === 'dns' && hit.peerAttestation?.kind === 'attested'
+    if (hit.protocol === 'tcp' || labDns) {
       return firstFault ? stageFault('canary.promote_oob', firstFault) : stageOk('canary.promote_oob', 'promoted')
     }
     const relay = this.relaySocket

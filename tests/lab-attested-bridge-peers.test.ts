@@ -41,6 +41,7 @@ import {
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { idOf, pgForkEngine, type PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'kovo-abp-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
@@ -212,7 +213,7 @@ test('an attested external sidecar is admitted and dual-homed only onto the --in
   const stack = await liveStack(t, [SIDECAR])
   const id = idOf(SIDECAR.container)
   // Without the descriptor's attestation the sidecar is a live sibling: the fork is refused.
-  assert.deepEqual(await stack.admit(new Set()), {
+  assert.deepEqual(bareRefusal(await stack.admit(new Set())), {
     kind: 'unavailable',
     reason: 'fork_peers_unattested',
   })
@@ -281,7 +282,7 @@ test('spoofed harness labels never attest; attested peers fronting a clone or la
     })),
     unattested: [],
   })
-  assert.deepEqual(await stack.admit(listed), {
+  assert.deepEqual(bareRefusal(await stack.admit(listed)), {
     kind: 'unavailable',
     reason: 'fork_peers_unattested',
   })
@@ -296,6 +297,6 @@ test('a peer set that changed under an admitted fork is a failed checkout, never
   if (admission.kind !== 'admitted') return
   assert.deepEqual(await stack.readmit(attested, admission.peers), { kind: 'admitted' })
   // The carried sidecar was not there at admission; then a live sibling that arrived after it.
-  assert.deepEqual(await stack.readmit(attested, []), drifted)
-  assert.deepEqual(await stack.readmit(new Set(), admission.peers), drifted)
+  assert.deepEqual(bareRefusal(await stack.readmit(attested, [])), drifted)
+  assert.deepEqual(bareRefusal(await stack.readmit(new Set(), admission.peers)), drifted)
 })

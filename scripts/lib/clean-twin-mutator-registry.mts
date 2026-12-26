@@ -12,12 +12,17 @@
  *     interface MutatorCategories extends CategoriesOf<typeof MUTATOR_FAMILY_MODULE> {}
  *   }
  *
+ * Every entry carries a {@link MutatorPolarity}, implied by the family `kind`: `plain` / `parameterized` families rewrite a
+ * true positive into a clean twin the kernel must reject; a `noise_preserve` family adds benign wire noise the verdict must
+ * survive.
+ *
  * Discovery fails closed: a missing or malformed registration, or a mutator name registered twice, throws at load.
  */
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { assertNever } from '../../src/shared/run-status.ts'
 import { isRec, type FuzzSubject, type MutationResult } from './clean-twin-subject.mts'
 
 type Mutate = (subject: FuzzSubject) => MutationResult
@@ -42,10 +47,33 @@ export interface ParameterizedMutatorFamily<N extends string = string> extends F
   readonly factories: { readonly [K in N]: (variant: never) => Mutate }
   readonly families: { readonly [K in N]: `r305_${string}` }
 }
-export type MutatorFamilyModule = PlainMutatorFamily | ParameterizedMutatorFamily
+/**
+ * Benign wire noise: every mutant of a confirming subject must still confirm. `over: 'any'` noise carries no fact a verdict
+ * may rest on either way, so it must also leave a rejecting clean twin rejected; `over: 'confirmed'` is judged on true
+ * positives only.
+ */
+export interface NoisePreserveMutatorFamily<N extends string = string> extends FamilyOrder {
+  readonly kind: 'noise_preserve'
+  readonly over: PreservedVerdicts
+  readonly category: `noise_${string}`
+  readonly mutators: readonly { readonly name: N; readonly mutate: Mutate }[]
+}
+export type MutatorFamilyModule =
+  | PlainMutatorFamily
+  | ParameterizedMutatorFamily
+  | NoisePreserveMutatorFamily
+
+/** Which unmutated verdicts a noise mutant must keep: a confirmation only, or a rejection as well. */
+export type PreservedVerdicts = 'confirmed' | 'any'
+/** What the untouched kernel owes a mutant of a confirming subject. */
+export type MutatorPolarity =
+  | { readonly kind: 'must_reject' }
+  | { readonly kind: 'must_preserve'; readonly over: PreservedVerdicts }
 
 /** Mutator name -> category of one registration, for merging into `MutatorCategories`. */
-export type CategoriesOf<M extends MutatorFamilyModule> = M extends PlainMutatorFamily
+export type CategoriesOf<M extends MutatorFamilyModule> = M extends
+  | PlainMutatorFamily
+  | NoisePreserveMutatorFamily
   ? { readonly [N in M['mutators'][number]['name']]: M['category'] }
   : M extends ParameterizedMutatorFamily
     ? M['families']
@@ -64,6 +92,7 @@ export interface MutatorEntry {
   readonly name: string
   readonly variant: string | null
   readonly mutate: Mutate
+  readonly polarity: MutatorPolarity
 }
 export interface MutatorRegistry {
   readonly entries: readonly MutatorEntry[]
@@ -76,6 +105,8 @@ const CATEGORY = /^[a-z][a-z0-9_]*$/
 const isMutate = (v: unknown): v is Mutate => typeof v === 'function'
 const isFactory = (v: unknown): v is (variant: string) => Mutate => typeof v === 'function'
 const isName = (v: unknown): v is string => typeof v === 'string' && v !== ''
+const isNoise = (v: unknown): v is `noise_${string}` =>
+  typeof v === 'string' && CATEGORY.test(v) && v.startsWith('noise_')
 const isR305 = (v: unknown): v is `r305_${string}` =>
   typeof v === 'string' && CATEGORY.test(v) && v.startsWith('r305_')
 
@@ -87,17 +118,23 @@ function parseFamily(file: string, exported: unknown): MutatorFamilyModule {
   if (!isRec(exported)) return fail('is not exported')
   const { kind, order } = exported
   if (typeof order !== 'number' || !Number.isFinite(order)) return fail('has no finite `order`')
-  if (kind === 'plain') {
-    const { category, mutators } = exported
+  if (kind === 'plain' || kind === 'noise_preserve') {
+    const { category, mutators, over } = exported
     if (typeof category !== 'string' || !CATEGORY.test(category))
       return fail(`has an invalid category ${JSON.stringify(category)}`)
+    // The `noise_` prefix and the kind imply each other, so a category alone always tells the polarity.
+    if (isNoise(category) !== (kind === 'noise_preserve'))
+      return fail(`has category ${JSON.stringify(category)} under kind ${JSON.stringify(kind)}`)
     if (!Array.isArray(mutators) || mutators.length === 0) return fail('registers no mutator')
     const parsed = mutators.map((m: unknown) =>
       isRec(m) && isName(m.name) && isMutate(m.mutate)
         ? { name: m.name, mutate: m.mutate }
         : fail('has a mutator without a name or a `mutate` function'),
     )
-    return { kind, order, category, mutators: parsed }
+    if (kind === 'plain') return { kind, order, category, mutators: parsed }
+    if (!isNoise(category) || (over !== 'confirmed' && over !== 'any'))
+      return fail(`has an invalid \`over\` ${JSON.stringify(over)}`)
+    return { kind, order, over, category, mutators: parsed }
   }
   if (kind === 'parameterized') {
     const { variants, factories, families } = exported
@@ -144,18 +181,39 @@ export async function discoverMutatorFamilies(dir: string): Promise<MutatorFamil
   )
 }
 
+/** The polarity a family's kind implies (no module declares one). */
+function polarityOf(family: MutatorFamilyModule): MutatorPolarity {
+  switch (family.kind) {
+    case 'plain':
+    case 'parameterized':
+      return { kind: 'must_reject' }
+    case 'noise_preserve':
+      return { kind: 'must_preserve', over: family.over }
+    default:
+      return assertNever(family)
+  }
+}
+
 function entriesOf(family: MutatorFamilyModule): (MutatorEntry & { readonly category: string })[] {
-  if (family.kind === 'plain')
+  const polarity = polarityOf(family)
+  if (family.kind !== 'parameterized')
     return family.mutators.map(({ name, mutate }) => ({
       name,
       variant: null,
       mutate,
+      polarity,
       category: family.category,
     }))
   return Object.entries(family.variants).flatMap(([name, variants]) => {
     const factory = family.factories[name] as (variant: string) => Mutate
     const category = family.families[name]!
-    return variants.map(variant => ({ name, variant, mutate: factory(variant), category }))
+    return variants.map(variant => ({
+      name,
+      variant,
+      mutate: factory(variant),
+      polarity,
+      category,
+    }))
   })
 }
 

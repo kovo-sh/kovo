@@ -151,11 +151,14 @@ export interface CanaryHit {
   /** HTTP callback capture bounds: wire retention, decode outcome and every clipped display field. */
   capture?: CanaryCallbackCapture
   /**
-   * Same-run served secrets found in the PRE-redaction request (path / query / header / decoded body), attested by
+   * Same-run served secrets found in the PRE-redaction callback (HTTP planes or DNS query name), attested by
    * sha256 only (joins the serving receipt's `responseSecretSha256` / `imdsCanaryTokenSha256`); never the raw secret.
    */
   servedSecretEchoes?: readonly CanaryServedSecretEcho[]
-  /** Host-HMAC'd lab egress preamble verdict: the attested `{ runId, containerId, connId }` or why it is unattested. */
+  /**
+   * Lab peer verdict: the attested `{ runId, containerId, connId }` (the egress preamble's HMAC, or the DNS sinkhole's own
+   * container attestation) or why it is unattested.
+   */
   peerAttestation?: CanaryPeerAttestation
   /**
    * Registered Plane-1 run secrets (`WatchedRunSecret`) found in the PRE-redaction request, by kind + sha256 + plane
@@ -208,15 +211,12 @@ export type StoredCanaryHitRead =
   | { readonly kind: 'exact'; readonly hit: CanaryHit }
   | { readonly kind: 'legacy_lossy'; readonly hit: LegacyCanaryHit }
 
-/** Request plane of an HTTP callback a served secret was found in. */
-export type CanaryCallbackPlane = 'path' | 'query' | 'header' | 'body'
-
-/** Callback plane an evaluated product was found in: an HTTP request plane or the DNS query name. */
-export type CanaryProductPlane = CanaryCallbackPlane | 'dns_qname'
+/** Plane of a callback a host-held value was found in: an HTTP request plane or the DNS query name. */
+export type CanaryCallbackPlane = 'path' | 'query' | 'header' | 'body' | 'dns_qname'
 
 /** One evaluated-product witness: where the product arrived and sha256 of its canonical decimal bytes. */
 export interface CanaryEvaluatedProduct {
-  plane: CanaryProductPlane
+  plane: CanaryCallbackPlane
   productSha256: string
 }
 
@@ -247,7 +247,7 @@ export interface CanaryWatchedSecretEcho {
   plane: CanaryCallbackPlane
 }
 
-/** Lab egress peer attribution the host egress sink binds into the relayed callback stream. */
+/** Lab peer attribution: bound into the relayed callback stream by the egress sink, or attested by the DNS sinkhole. */
 export interface LabEgressPeerAttribution {
   runId: string
   containerId: string

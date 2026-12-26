@@ -31,6 +31,7 @@ import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
 import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
+import { isCredentialStanding } from './kis-causal-standing.ts'
 import {
   ANON_MUTATIONS,
   AUTHZ_EFFECTS,
@@ -173,12 +174,6 @@ const isIntraEntitlement = (v: unknown): boolean =>
   isStr(v.victim) &&
   isTenancy(v.victimTenancy) &&
   (isPeerEntitlement(v) || isWithheldEntitlement(v))
-
-/** C104a W1: a cited `credential_custody` standing (a forgery cites no arm; a revoked grant cites two). */
-const isCredentialStanding = (v: unknown): boolean =>
-  isRec(v) &&
-  (v.kind === 'never_issued' ||
-    (v.kind === 'revoked_grant' && isStr(v.revoke) && isStr(v.deniedAfter)))
 
 function isBoundary(v: unknown): boolean {
   if (!isRec(v) || !isStr(v.probe) || !isRec(v.control) || !isRec(v.entitlement)) return false

@@ -484,6 +484,7 @@ function refreshObserver(allowedOrigins: string[], target: string, allowLocalLab
     recordCustody: false,
     onNavigationOrigin: undefined,
     publicHeaders: [],
+    provenHeaderNames: new Set(),
   })
   return Object.assign(observer, {
     onRequest: (req: AuthPwRequest) => observer.observeRouted(req),

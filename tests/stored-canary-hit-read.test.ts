@@ -66,6 +66,17 @@ test('exact: every recorded field survives the JSON row, on each of the four pro
     assert.equal(readStoredCanaryHit(TOKEN, stored({ ...uncaptured, protocol })).kind, 'exact')
 })
 
+test('exact: a DNS callback keeps the echoes its query name carried and its attested peer', () => {
+  const { capture: _none, ...uncaptured } = FULL
+  const hit: CanaryHit = {
+    ...uncaptured,
+    protocol: 'dns',
+    servedSecretEchoes: [{ token: TOKEN, plane: 'dns_qname', servedSecretSha256: HASH }],
+    watchedSecretEchoes: [{ secretKind: 'fs_sentinel', secretSha256: HASH, plane: 'dns_qname' }],
+  }
+  assert.deepEqual(readStoredCanaryHit(TOKEN, stored(hit)), { kind: 'exact', hit })
+})
+
 test('exact: each decode outcome round-trips and a refused decode stays cut', () => {
   const encodings = ['gzip']
   for (const [decode, echoScan] of [

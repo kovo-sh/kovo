@@ -13,8 +13,9 @@
  * guards (`core/budgets/run-safety-budgets-repo-topology.ts`). Every dropped entry (file ceiling, depth ceiling,
  * unlistable directory, unreadable file) is counted in `truncated`; nothing is dropped silently. Pruned dependency /
  * VCS / tool-cache trees, gitignored paths (build output included), symlinks, binaries (NUL byte in the sniff window)
- * and `isSensitiveRepoPath` paths are excluded from both docs by design, not truncation. The declared-spec candidates among the sensitive paths go to
- * the host's spec readers only (`withheldSpecPaths`, `withheldSdlPaths`). The pruned trees are listed in `repo-tree.md`, because their name
+ * and withheld paths (`workspacePathCustodyOf`) are excluded from both docs by design, not truncation; the withheld files are
+ * counted per cause and never named. The declared-spec candidates among them go to the host's spec readers only
+ * (`withheldSpecPaths`, `withheldSdlPaths`). The pruned trees are listed in `repo-tree.md`, because their name
  * table (`PRUNED_DIRS` / `NOISE_DIRS`) is a Residual Heuristic (Debt) that can hide first-party source. An unreadable
  * repository root fails fast.
  */
@@ -35,7 +36,12 @@ import {
   REPO_TOPOLOGY_TREE_MAX_BYTES,
 } from '../core/budgets/run-safety-budgets-repo-topology.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
-import { isSensitiveRepoPath } from '../core/repo-sensitive-filter.ts'
+import {
+  bumpWithheld,
+  emptyWithheldTally,
+  workspacePathCustodyOf,
+  type WithheldTally,
+} from '../core/fs/secret-workspace-path.ts'
 import { isSdlSourcePath } from './route-ir/graphql-sdl.ts'
 import type { RouteIRBudget } from './route-ir/types.ts'
 import {
@@ -60,6 +66,8 @@ export interface RepoTopologyTelemetry {
   readonly files: number
   /** Entries dropped by a walk ceiling or an unreadable entry (lower bound: a depth-pruned dir counts once). */
   readonly truncated: number
+  /** Files kept out of the docs by custody, per cause (counts only: a withheld path is never published). */
+  readonly withheld: WithheldTally
 }
 
 export interface RepoTopologyDigest {
@@ -151,7 +159,7 @@ export function buildRepoTopologyDigest(
 export interface RepoTopologyWalk {
   readonly digest: RepoTopologyDigest
   /**
-   * JSON / YAML files the digest withholds because `isSensitiveRepoPath` names them (`services/credentials/openapi.yaml`).
+   * JSON / YAML files the digest withholds by path custody (`services/credentials/openapi.yaml`).
    * For the host's declared-spec reader only, which keeps nothing but documents carrying a spec version marker; never
    * published as a file list.
    */
@@ -180,6 +188,7 @@ export function walkRepoTopology(
   const withheldSpecPaths: string[] = []
   const withheldSdlPaths: string[] = []
   const prunedDirs: string[] = []
+  const withheld = emptyWithheldTally()
   let truncated = 0
   const visit = (relDir: string, depth: number, scopes: readonly IgnoreScope[]): void => {
     const abs = relDir ? join(repoRoot, relDir) : repoRoot
@@ -201,10 +210,10 @@ export function walkRepoTopology(
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name
-      const sensitive = isSensitiveRepoPath(rel)
+      const custody = workspacePathCustodyOf(rel)
       if (entry.isDirectory()) {
         if (PRUNED_DIRS.has(entry.name) || NOISE_DIRS.has(entry.name)) {
-          if (!sensitive) prunedDirs.push(`${rel}/`)
+          if (custody.kind === 'admitted') prunedDirs.push(`${rel}/`)
           continue
         }
         if (isIgnored(local, rel, true)) continue
@@ -214,7 +223,10 @@ export function walkRepoTopology(
       }
       if (!entry.isFile() || isIgnored(local, rel, false)) continue
       const sdl = isSdlSourcePath(rel)
-      if (sensitive && !sdl && !isDeclaredSpecPath(rel)) continue
+      if (custody.kind === 'withheld') {
+        withheld[custody.cause] += 1
+        if (!sdl && !isDeclaredSpecPath(rel)) continue
+      }
       const admitted = files.length + withheldSpecPaths.length + withheldSdlPaths.length
       if (admitted >= budget.maxFiles) {
         truncated += 1
@@ -223,7 +235,7 @@ export function walkRepoTopology(
       let text: boolean
       try {
         stamper.stamp(rel)
-        if (sensitive) {
+        if (custody.kind === 'withheld') {
           // The spec / SDL reader opens it and reports a failed read itself.
           ;(sdl ? withheldSdlPaths : withheldSpecPaths).push(rel)
           continue
@@ -237,7 +249,7 @@ export function walkRepoTopology(
     }
   }
   visit('', 0, [])
-  const telemetry: RepoTopologyTelemetry = { files: files.length, truncated }
+  const telemetry: RepoTopologyTelemetry = { files: files.length, truncated, withheld }
   const digest: RepoTopologyDigest = {
     repoFiles: files.map(f => `${f}\n`).join(''),
     repoTree: renderRepoTree(files, telemetry, prunedDirs),
@@ -328,7 +340,7 @@ function treeRows(dirs: ReadonlyMap<string, DirNode>): TreeRow[] {
  */
 export function renderRepoTree(
   files: readonly string[],
-  t: RepoTopologyTelemetry,
+  t: Pick<RepoTopologyTelemetry, 'files' | 'truncated'>,
   prunedDirs: readonly string[],
 ): string {
   const rows = treeRows(dirTree(files))
@@ -391,7 +403,10 @@ export function renderRepoTree(
  * atomically at `SHARED_FILE_MODE` regardless of host umask: `outDir` is the run-shared `/kovo-shared` plane the
  * container uid 10001 reads (a umask-0077 host would otherwise leave them 0600 => container EACCES).
  */
-export function writeRepoTopologyDocs(digest: RepoTopologyDigest, outDir: string): void {
+export function writeRepoTopologyDocs(
+  digest: Pick<RepoTopologyDigest, 'repoFiles' | 'repoTree'>,
+  outDir: string,
+): void {
   writeFileAtomic(join(outDir, REPO_FILES_DOC), digest.repoFiles, SHARED_FILE_MODE)
   writeFileAtomic(join(outDir, REPO_TREE_DOC), digest.repoTree, SHARED_FILE_MODE)
 }
@@ -403,4 +418,5 @@ export function bumpRepoTopology(
 ): void {
   bump('surface.repo_topology.files', t.files)
   if (t.truncated > 0) bump('surface.repo_topology.truncated', t.truncated)
+  bumpWithheld(bump, 'surface.repo_topology.withheld', t.withheld)
 }

@@ -12,8 +12,16 @@
  * {@link SAMPLER}.combos hash-ranked cross-axis pairs runs on the first fixture both transforms rewrite, and each top-10
  * empirical stack (`tp-invariance-stacks.mts`) runs on the first perStackTp / perStackFp fixtures it applies to.
  * `exhaustive` (off the merge train) runs every single transform and stack on every fixture it applies to.
+ * `--seed` redraws the sampled fixtures; {@link GATE_SEED} is the draw the baseline is keyed to.
  * Every transformed case passes the wire-conservation invariants (`tp-invariance-conservation.mts`).
+ *
+ * Benign-noise lane ({@link runNoiseLane}): every `must_preserve` mutator of the clean-twin registry over recorded capsules
+ * (KIS-native corpus seeds or cassettes), settled by `judgeObligation`. Its cells join the same baseline and mirror-decoy
+ * gate as the wire transforms.
  */
+import type { NoisePreserveMutator } from './clean-twin-mutator.mts'
+import { judgeObligation, jointVerdict, type Observation } from './clean-twin-obligation.mts'
+import type { FuzzSubject } from './clean-twin-subject.mts'
 import {
   replayCase,
   replayRoute,
@@ -39,6 +47,11 @@ export const SAMPLER = {
   perStackFp: 5,
 } as const
 
+/** The sampler seed the merge gate and the shrink-only baseline use. */
+export const GATE_SEED = 0x2f0a1505
+/** Capsules the gate draws per mutator, side and proof family (`exhaustive` runs them all). */
+export const NOISE_PER_FAMILY = 1
+
 export type FixtureSide = 'tp' | 'fp'
 export interface Fixture {
   readonly id: string
@@ -58,7 +71,7 @@ export interface IdentityMiss {
 /** One transformed replay. `cell` = `<transformKey>::<fixtureId>` (the baseline ratchet key). */
 export interface CellResult {
   readonly cell: string
-  readonly kind: 'single' | 'combo' | 'stack'
+  readonly kind: 'single' | 'combo' | 'stack' | 'noise'
   readonly transformKey: string
   readonly fixtureId: string
   readonly side: FixtureSide
@@ -137,9 +150,14 @@ export function applyStack(f: Fixture, s: TransformStack): CorpusCase | null {
   return effective < STACK_MIN_EFFECTIVE ? null : conserve(f, current)
 }
 
-const rankBy = (key: string, pool: readonly Fixture[]): Fixture[] =>
+/** Rendezvous ranking of `pool` for `key`; every seed but the gate's salts the hash, so it draws other fixtures. */
+const rankBy = <F extends { readonly id: string }>(
+  key: string,
+  pool: readonly F[],
+  seed: number,
+): F[] =>
   pool
-    .map(f => ({ f, r: fnv1a(`${key}|${f.id}`) }))
+    .map(f => ({ f, r: fnv1a(`${seed === GATE_SEED ? '' : `${seed}|`}${key}|${f.id}`) }))
     .sort((a, b) => a.r - b.r || (a.f.id < b.f.id ? -1 : 1))
     .map(x => x.f)
 
@@ -159,7 +177,7 @@ export interface FuzzRun {
 export function runFuzz(
   fixtures: readonly Fixture[],
   evaluate: Evaluate,
-  opts: { readonly combos: boolean; readonly exhaustive: boolean },
+  opts: { readonly combos: boolean; readonly exhaustive: boolean; readonly seed: number },
 ): FuzzRun {
   // The identity gate covers every fixture up front: gating only unexpected transformed verdicts would hide a confirming
   // clean twin whose transformed replays all reject, or that the sampler never draws.
@@ -198,7 +216,7 @@ export function runFuzz(
           ? SAMPLER.perTransformTp
           : SAMPLER.perTransformFp
       let taken = 0
-      for (const f of rankBy(tr.id, pools[side])) {
+      for (const f of rankBy(tr.id, pools[side], opts.seed)) {
         if (taken >= want) break
         const out = applyToFixture(f, [tr])
         applicable.set(`${tr.id}|${f.id}`, out !== null)
@@ -215,7 +233,7 @@ export function runFuzz(
   for (const [rank, pair] of pairs.entries()) {
     const side: FixtureSide = rank % SAMPLER.comboFpEvery === SAMPLER.comboFpEvery - 1 ? 'fp' : 'tp'
     const [a, b] = pair.transforms
-    const hit = rankBy(pair.id, pools[side]).find(f => {
+    const hit = rankBy(pair.id, pools[side], opts.seed).find(f => {
       if (knownInapplicable(a, f) || knownInapplicable(b, f)) return false
       const out = applyToFixture(f, pair.transforms)
       if (out === null) return false
@@ -232,7 +250,7 @@ export function runFuzz(
           ? SAMPLER.perStackTp
           : SAMPLER.perStackFp
       let taken = 0
-      for (const f of rankBy(st.id, pools[side])) {
+      for (const f of rankBy(st.id, pools[side], opts.seed)) {
         if (taken >= want) break
         const out = applyStack(f, st)
         if (out === null) continue
@@ -253,6 +271,114 @@ export function runFuzz(
     identityMisses,
   }
 }
+
+// ---------------------------------------------------------------- benign-noise lane
+/** One recorded capsule, sealed on demand (a sampled run captures only the seeds it draws). */
+export interface NoiseSeed {
+  readonly id: string
+  readonly side: FixtureSide
+  readonly family: string
+  readonly capture: () => FuzzSubject
+}
+export interface NoiseLane {
+  readonly cells: readonly CellResult[]
+  /** Seeds whose unmutated capsule the kernel judges against its label (an `fp` one is a false positive). */
+  readonly identityMisses: readonly IdentityMiss[]
+  /** Seeds with no kernel verdict of their own (unreadable or malformed as recorded): never fuzzed. */
+  readonly unreadable: readonly string[]
+  /** Mutants the kernel reached no verdict on: the lane is incomplete. */
+  readonly unjudged: readonly { readonly cell: string; readonly why: string }[]
+  /** Mutators no seed realized: their silence proves nothing. */
+  readonly idle: readonly string[]
+}
+
+interface ReadySeed {
+  readonly subject: FuzzSubject
+  readonly baseline: readonly Observation[]
+}
+
+/** Every noise mutator over the capsules it applies to, one draw per proof family and side unless `exhaustive`. */
+export function runNoiseLane(
+  seeds: readonly NoiseSeed[],
+  mutators: readonly NoisePreserveMutator[],
+  observeSubject: (s: FuzzSubject) => readonly Observation[],
+  opts: { readonly exhaustive: boolean; readonly seed: number },
+): NoiseLane {
+  const identityMisses: IdentityMiss[] = []
+  const unreadable: string[] = []
+  const unjudged: { cell: string; why: string }[] = []
+  const cells: CellResult[] = []
+  const ready = new Map<string, ReadySeed | null>()
+  /** The seed's capsule and unmutated verdict, observed once; `null` when it cannot anchor a mutant. */
+  const prepare = (s: NoiseSeed): ReadySeed | null => {
+    const known = ready.get(s.id)
+    if (known !== undefined) return known
+    let out: ReadySeed | null = null
+    try {
+      const subject = s.capture()
+      const baseline = observeSubject(subject)
+      const v = jointVerdict(baseline)
+      const falsePositive = s.side === 'fp' && baseline.some(o => o.kind === 'confirmed')
+      if (falsePositive) identityMisses.push(missOf(s, true, 'confirmed'))
+      else if (v.kind === 'none') unreadable.push(`${s.id}: ${v.why}`)
+      else if (v.kind === 'rejected' && s.side === 'tp')
+        identityMisses.push(missOf(s, false, v.guard))
+      else out = { subject, baseline }
+    } catch (err) {
+      unreadable.push(`${s.id}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    ready.set(s.id, out)
+    return out
+  }
+  const pools = Map.groupBy(seeds, s => `${s.side}/${s.family}`)
+  const idle: string[] = []
+  for (const m of mutators) {
+    const key = `noise.${m.name}`
+    let realized = 0
+    for (const pool of pools.values()) {
+      if (pool[0]!.side === 'fp' && m.over === 'confirmed') continue
+      let taken = 0
+      for (const s of rankBy(key, pool, opts.seed)) {
+        if (!opts.exhaustive && taken >= NOISE_PER_FAMILY) break
+        const anchor = prepare(s)
+        if (anchor === null) continue
+        const mutant = m.mutate(anchor.subject)
+        if (!mutant.applied) continue
+        taken++
+        realized++
+        const cell = `${key}::${s.id}`
+        const settled = judgeObligation(
+          { kind: 'must_preserve', over: m.over },
+          anchor.baseline,
+          observeSubject(mutant.mutated),
+        )
+        if (settled.kind === 'unjudged') {
+          unjudged.push({ cell, why: settled.why })
+          continue
+        }
+        cells.push({
+          cell,
+          kind: 'noise',
+          transformKey: key,
+          fixtureId: s.id,
+          side: s.side,
+          family: s.family,
+          confirmed: (settled.kind === 'held') === (s.side === 'tp'),
+          reason: settled.reason,
+        })
+      }
+    }
+    if (realized === 0) idle.push(m.name)
+  }
+  return { cells, identityMisses, unreadable, unjudged, idle }
+}
+
+const missOf = (s: NoiseSeed, confirmed: boolean, reason: string): IdentityMiss => ({
+  id: s.id,
+  side: s.side,
+  confirmed,
+  reason,
+})
 
 /** The production evaluator: the untouched kernel through the parity-pin replay paths. */
 export const kernelEvaluate: Evaluate = replayCase
@@ -278,6 +404,8 @@ export interface BaselineDiff {
   readonly healed: readonly CellResult[]
   /** FN cells the baseline never evaluated (new fixture / transform / pair): reported, recorded on the next update. */
   readonly unbaselined: readonly CellResult[]
+  /** Surviving cells of a TP fixture whose UNtransformed replay now drops: the fixture left the pool, and its cells with it. */
+  readonly lost: readonly string[]
 }
 
 export function diffBaseline(run: FuzzRun, baseline: TpInvarianceBaseline | null): BaselineDiff {
@@ -292,14 +420,16 @@ export function diffBaseline(run: FuzzRun, baseline: TpInvarianceBaseline | null
     else if (!c.confirmed && !fn.has(c.cell)) unbaselined.push(c)
     else if (c.confirmed && fn.has(c.cell)) healed.push(c)
   }
-  return { regressions, healed, unbaselined }
+  const dropped = new Set(run.identityMisses.filter(m => m.side === 'tp').map(m => m.id))
+  const lost = [...ok].filter(cell => dropped.has(cell.slice(cell.indexOf('::') + 2)))
+  return { regressions, healed, unbaselined, lost }
 }
 
 /** The regenerated baseline; refuses a regression (shrink-only: an `ok` cell never becomes `fn`). */
 export function nextBaseline(run: FuzzRun, diff: BaselineDiff): TpInvarianceBaseline {
-  if (diff.regressions.length > 0)
+  if (diff.regressions.length + diff.lost.length > 0)
     throw new Error(
-      `refusing to record ${diff.regressions.length} TP regression(s) into the shrink-only baseline`,
+      `refusing to record ${diff.regressions.length + diff.lost.length} TP regression(s) into the shrink-only baseline`,
     )
   const tp = run.cells.filter(c => c.side === 'tp')
   const keys = (confirmed: boolean): string[] =>

@@ -6,13 +6,19 @@ import { redact, redactHeaders } from '../../redact.ts'
 import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 import type {
   CanaryCallbackCapture,
+  CanaryCallbackClippedField,
   CanaryCallbackDecode,
+  CanaryCallbackPlane,
   CanaryEvaluatedProduct,
   CanaryHit,
+  CanaryPeerAttestation,
+  CanaryReceiptKind,
+  CanaryResponseBodyMode,
   CanaryServedSecretEcho,
   CanaryWatchedSecretEcho,
   LegacyCanaryHit,
   StoredCanaryHitRead,
+  WatchedRunSecretKind,
 } from './canary-broker-types.ts'
 
 // Full-width grammar: exactly the broker's 128-bit (32 hex digit) digest, never a prefix of a longer hex run, so an
@@ -77,8 +83,16 @@ export function formatHostForUrl(host: string): string {
 /** One schema per member of `T`, optional ones included: a field added to the hit type fails `tsc` until it is read. */
 type FieldSchemas<T> = { readonly [K in keyof T]-?: z.ZodType<T[K]> }
 
-const hitProtocol = z.enum(['http', 'https', 'dns', 'tcp'])
-const callbackPlane = z.enum(['path', 'query', 'header', 'body'])
+/** Every member of a string union, by name: a member added to (or dropped from) the union fails `tsc`. */
+type Members<T extends string> = { readonly [K in T]: K }
+
+const hitProtocol = z.enum({
+  ...{ http: 'http', https: 'https', dns: 'dns', tcp: 'tcp' },
+} satisfies Members<CanaryHit['protocol']>)
+const CALLBACK_PLANES = {
+  ...{ path: 'path', query: 'query', header: 'header', body: 'body', dns_qname: 'dns_qname' },
+} as const satisfies Members<CanaryCallbackPlane>
+const callbackPlane = z.enum(CALLBACK_PLANES)
 const encodings = z.array(z.string())
 
 const decodeArms = {
@@ -100,7 +114,12 @@ const captureSchema = z.strictObject({
   retainedWireBytes: z.number(),
   wireTruncated: z.boolean(),
   decode: z.union(Object.values(decodeArms)),
-  clippedFields: z.array(z.enum([...callbackPlane.options, 'user_agent'])),
+  clippedFields: z.array(
+    z.enum({
+      ...CALLBACK_PLANES,
+      user_agent: 'user_agent',
+    } satisfies Members<CanaryCallbackClippedField>),
+  ),
 } satisfies FieldSchemas<CanaryCallbackCapture>)
 
 const servedEchoSchema = z.strictObject({
@@ -108,13 +127,18 @@ const servedEchoSchema = z.strictObject({
 } satisfies FieldSchemas<CanaryServedSecretEcho>)
 
 const watchedEchoSchema = z.strictObject({
-  secretKind: z.enum(['fs_sentinel', 'oidc_code', 'principal_b_canary', 'ephemeral_credential']),
+  secretKind: z.enum({
+    fs_sentinel: 'fs_sentinel',
+    oidc_code: 'oidc_code',
+    principal_b_canary: 'principal_b_canary',
+    ephemeral_credential: 'ephemeral_credential',
+  } satisfies Members<WatchedRunSecretKind>),
   secretSha256: z.string(),
   plane: callbackPlane,
 } satisfies FieldSchemas<CanaryWatchedSecretEcho>)
 
 const productSchema = z.strictObject({
-  plane: z.enum([...callbackPlane.options, 'dns_qname']),
+  plane: callbackPlane,
   productSha256: z.string(),
 } satisfies FieldSchemas<CanaryEvaluatedProduct>)
 
@@ -125,7 +149,11 @@ const peerAttestationSchema = z.union([
   }),
   z.strictObject({
     kind: z.literal('unattested'),
-    reason: z.enum(['missing', 'forged', 'foreign_run']),
+    reason: z.enum({
+      missing: 'missing',
+      forged: 'forged',
+      foreign_run: 'foreign_run',
+    } satisfies Members<Extract<CanaryPeerAttestation, { kind: 'unattested' }>['reason']>),
   }),
 ])
 
@@ -150,10 +178,20 @@ const storedHitSchema = z.strictObject({
   evaluatedProducts: z.array(productSchema).exactOptional(),
   artifact: z.string().exactOptional(),
   receiptKind: z
-    .enum(['readback_served', 'internal_hit', 'imds_hit', 'redirect_served'])
+    .enum({
+      readback_served: 'readback_served',
+      internal_hit: 'internal_hit',
+      imds_hit: 'imds_hit',
+      redirect_served: 'redirect_served',
+    } satisfies Members<CanaryReceiptKind>)
     .exactOptional(),
   responseBodyMode: z
-    .enum(['secret_readback', 'imds_json', 'declared_reply', 'default'])
+    .enum({
+      secret_readback: 'secret_readback',
+      imds_json: 'imds_json',
+      declared_reply: 'declared_reply',
+      default: 'default',
+    } satisfies Members<CanaryResponseBodyMode>)
     .exactOptional(),
   responseSecretSha256: z.string().exactOptional(),
   imdsCanaryTokenSha256: z.string().exactOptional(),

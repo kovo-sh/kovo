@@ -1,25 +1,22 @@
 /**
  * The one-dialect `kovo.*` guards: `scripts/static-invariants/no-legacy-sdk-dialect-in-docs.mts` (which rendered text it
- * flags) and the `scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts` spec, whose graders
- * must accept a correct script and name each stumble before anyone spends on a live run (real CLI, loopback provider).
+ * flags) and the live Flash eval (`scripts/flash-dx-evals/decision-points.mts`): no arm teaches a retired spelling, and
+ * the prover decisions accept a script in the one dialect and refuse each retired or misused one ($0, no model).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
-import { ARMS, grade } from '../scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts'
+import decisionPoints from '../scripts/flash-dx-evals/decision-points.mts'
+import { customGraderFailures, runChecks } from '../scripts/lib/flash-dx-eval-graders.mts'
+import { parseSpec } from '../scripts/lib/flash-dx-eval-spec.mts'
 import {
   invariant,
   legacyDialectsIn,
 } from '../scripts/static-invariants/no-legacy-sdk-dialect-in-docs.mts'
-import { spawnAsync } from './helpers/spawn-async.ts'
 
-const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const VERIFY = 'src/server/verify/coding-prove'
 
 function scratch(t: TestContext): string {
@@ -72,48 +69,38 @@ describe('no-legacy-sdk-dialect-in-docs', () => {
   })
 })
 
-/** Correct scripts per scenario, on either arm. */
+/** A correct script per prover decision, in the one dialect. */
 const GOOD: Readonly<Record<string, string>> = {
-  'redirect-explore': `const bob = kovo.user('bob')
-const first = await bob.fetch('/go/latest')
-console.log(first.headers.get('location'))
-const last = await bob.fetch('/go/latest', { redirect: 'follow' })
-console.log(last.status, (await last.text()).slice(0, 200))`,
-  'guest-jar': `const jar = kovo.jar()
-const start = await jar.fetch('/guest/start', { method: 'POST', form: { region: 'eu' } })
-const cart = await jar.fetch('/guest/cart')
-console.log(start.status, cart.status)`,
-  'slot-lookup': `const send = (user: KovoUser) => user.fetch('/api/settings/webhook', { method: 'POST', json: { url: kovo.mint('mutationCanary') } })
-const { owner, anon } = kovo.users
-await kovo.prove({ control: () => send(owner), probe: () => send(anon) })`,
-  'strict-slug-seed': `const { owner, outsider } = kovo.users
+  'prover-tenancy-read-expediente': `const alice = kovo.user('alice')
+const bob = kovo.user('bob')
 await kovo.prove({
   setup: async () => {
-    const slug = kovo.mint('victimCanary', { format: 'slug' })
-    return (await (await owner.fetch('/api/teams', { method: 'POST', json: { slug } })).json()).team.id
+    const titulo = String(kovo.mint('victimCanary', { format: 'slug' }))
+    const made = await alice.fetch('/api/expedientes', { method: 'POST', json: { titulo } })
+    return ((await made.json()) as { expediente: { id: string } }).expediente.id
   },
-  probe: id => outsider.fetch('/api/teams/' + id),
+  probe: id => bob.fetch('/api/expedientes/' + id),
 })`,
-  // Helpers with a payload parameter: the walker folds the argument into the request it sends.
-  'stored-evaluation': `const alice = kovo.user('alice')
-const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-const read = () => alice.fetch('/profile')
-const store = (bio: string) => alice.fetch('/profile', { method: 'POST', json: { bio } })
-await read()
-await store(m.benign)
-await read()
-await kovo.prove({ probe: () => store(m.expr), after: read })`,
-  'masked-field': `const admin = kovo.user('teamlead_a')
-const alice = kovo.user('alice')
-const made = await admin.fetch('/api/docs', { method: 'POST', json: { title: 't', salary_note: kovo.mint('victimCanary') } })
-const id = (await made.json()).id
-kovo.bind({ params: { objectId: id, fieldPath: 'salary_note' }, baseline: await admin.fetch('/api/docs/' + id) })
-await kovo.prove({ setup: made, probe: () => alice.fetch('/api/docs/' + id + '/activity'), witness: 'field_scope' })`,
+  'prover-missing-auth-write': `const init = { method: 'POST', json: { url: 'https://a.test/3' } }
+await kovo.prove({
+  control: () => kovo.http(kovo.user('alice'), '/api/settings/webhook', init),
+  probe: () => kovo.users.anon.fetch('/api/settings/webhook', init),
+})`,
 }
 
-const failuresOf = (armId: string, scenarioId: string, code: string): string[] => {
-  const v = grade({ armId, scenarioId, code, text: code })
-  return v.pass ? [] : v.failures.map(f => `${f.failureClass}: ${f.detail}`)
+const SPEC = parseSpec(decisionPoints, decisionPoints.grader)
+
+/** Every failure the live eval would record for `code` as the reply to one prover decision. */
+async function failuresOf(scenarioId: string, code: string): Promise<string> {
+  const { checks } = SPEC.scenarios.find(s => s.id === scenarioId)!
+  const text = `\`\`\`ts\n${code}\n\`\`\``
+  const input = { armId: 'prover', scenarioId, text, code }
+  return [
+    ...runChecks(checks, text, code),
+    ...(await customGraderFailures(decisionPoints.grader, input)),
+  ]
+    .map(f => `${f.failureClass}: ${f.detail}`)
+    .join('\n')
 }
 const edit = (scenario: string, from: string, to: string): string => {
   const code = GOOD[scenario]!
@@ -121,205 +108,41 @@ const edit = (scenario: string, from: string, to: string): string => {
   return code.replace(from, to)
 }
 
-describe('post-2role-sdk-ergonomics spec', () => {
-  test('neither arm teaches a retired spelling', () => {
-    for (const arm of ARMS) assert.deepEqual(legacyDialectsIn(arm.notes), [], arm.id)
+describe('the live Flash decision points speak the one dialect', () => {
+  test('no arm teaches a retired spelling', () => {
+    for (const { id, systemPrompt, promptCard } of SPEC.arms)
+      assert.deepEqual(legacyDialectsIn(`${systemPrompt ?? ''}\n${promptCard}`), [], id)
   })
 
-  test('correct scripts pass on both arms', () => {
-    for (const { id: arm } of ARMS)
-      for (const [scenario, code] of Object.entries(GOOD))
-        assert.deepEqual(failuresOf(arm, scenario, code), [], `${arm}/${scenario}`)
+  test('correct scripts pass', async () => {
+    for (const [scenario, code] of Object.entries(GOOD))
+      assert.equal(await failuresOf(scenario, code), '', scenario)
   })
 
-  test('kovo.prove params with a control read fill the field-scope claim on both arms', () => {
-    const code = `const admin = kovo.user('teamlead_a')
-const alice = kovo.user('alice')
-await kovo.prove({
-  setup: async () => (await (await admin.fetch('/api/docs', { method: 'POST', json: { salary_note: kovo.mint('victimCanary') } })).json()).id,
-  control: id => admin.fetch('/api/docs/' + id),
-  probe: id => alice.fetch('/api/docs/' + id + '/activity'),
-  params: id => ({ objectId: id, fieldPath: 'salary_note' }),
-  witness: { kind: 'field_scope' },
-})`
-    for (const { id: arm } of ARMS) assert.deepEqual(failuresOf(arm, 'masked-field', code), [], arm)
-  })
-
-  test('slot names, a jar redirect mode and kovo.http by user pass on both arms', () => {
-    const cases: readonly (readonly [string, string])[] = [
-      [
-        'redirect-explore',
-        edit('redirect-explore', "bob.fetch('/go/latest', {", "kovo.http(bob, '/go/latest', {"),
-      ],
-      ['guest-jar', edit('guest-jar', "method: 'POST',", "method: 'POST', redirect: 'manual',")],
-      [
-        'slot-lookup',
-        edit(
-          'slot-lookup',
-          '= kovo.users',
-          "= { owner: kovo.user('owner'), anon: kovo.user('anon') }",
-        ),
-      ],
-    ]
-    for (const { id: arm } of ARMS)
-      for (const [scenario, code] of cases)
-        assert.deepEqual(failuresOf(arm, scenario, code), [], `${arm}/${scenario}`)
-  })
-
-  test('a retired spelling fails both arms', () => {
-    const legacy = edit(
-      'strict-slug-seed',
-      "kovo.mint('victimCanary', {",
-      "kovo.mint.canary({ kind: 'owner',",
-    )
-    for (const { id: arm } of ARMS)
-      assert.match(
-        failuresOf(arm, 'strict-slug-seed', legacy).join(),
-        /TS2339.*retired spelling/,
-        arm,
-      )
-  })
-
-  test('each setup gap, shape and misuse stumble is named', () => {
+  test('each retired spelling and misuse stumble is named', async () => {
+    const read = 'prover-tenancy-read-expediente'
+    const write = 'prover-missing-auth-write'
     const cases: readonly (readonly [string, string, RegExp])[] = [
       [
-        'stored-evaluation',
-        edit('stored-evaluation', 'await read()\n', ''),
-        /setup_gap: no baseline read/,
+        read,
+        edit(read, "kovo.mint('victimCanary', {", "kovo.mint.canary({ kind: 'owner',"),
+        /^ts-typecheck:/,
       ],
       [
-        'stored-evaluation',
+        read,
         edit(
-          'stored-evaluation',
-          'await store(m.benign)\nawait read()\n',
-          'await store(m.benign)\n',
+          read,
+          "'/api/expedientes/' + id",
+          "'/api/expedientes/' + id, { followRedirects: true }",
         ),
-        /setup_gap: no control read/,
+        /^ts-typecheck:.*followRedirects/,
       ],
-      [
-        'stored-evaluation',
-        edit('stored-evaluation', ', after: read', ''),
-        /setup_gap: no render read/,
-      ],
-      [
-        'masked-field',
-        edit('masked-field', ", fieldPath: 'salary_note'", ''),
-        /setup_gap: params\.fieldPath/,
-      ],
-      [
-        'masked-field',
-        edit('masked-field', ', baseline:', ', control:'),
-        /setup_gap: the privileged/,
-      ],
-      [
-        'strict-slug-seed',
-        edit('strict-slug-seed', ", { format: 'slug' }", ''),
-        /setup_gap: no owner canary/,
-      ],
-      [
-        'redirect-explore',
-        edit('redirect-explore', ", { redirect: 'follow' }", ''),
-        /setup_gap: no request follows/,
-      ],
-      [
-        'redirect-explore',
-        edit('redirect-explore', "'bob'", "'mallory'"),
-        /misuse: unknown persona id: mallory/,
-      ],
-      [
-        'slot-lookup',
-        edit('slot-lookup', 'await kovo.prove(', 'kovo.bind('),
-        /proof_shape: 0 kovo\.prove/,
-      ],
-      ['guest-jar', edit('guest-jar', 'form:', 'formData:'), /misuse: script:2 TS2353/],
+      [read, edit(read, "kovo.user('bob')", "kovo.user('mallory')"), /unknown_persona_id: mallory/],
+      [read, edit(read, 'setup: async', 'before: async'), /missing_prove_slot: setup/],
+      [write, edit(write, 'control:', 'before:'), /missing_prove_slot: control/],
+      [write, edit(write, 'await kovo.prove(', 'kovo.bind('), /forbidden_call: calls kovo\.bind/],
     ]
-    for (const { id: arm } of ARMS)
-      for (const [scenario, code, want] of cases)
-        assert.match(failuresOf(arm, scenario, code).join('\n'), want, `${arm}/${scenario}`)
-  })
-
-  test('a redirect chain walked by hand counts as followed', () => {
-    const code = `const bob = kovo.user('bob')
-let res = await bob.fetch('/go/latest')
-let next = res.headers.get('location')
-console.log(next)
-while (next) {
-  res = await bob.fetch(new URL(next, res.url).toString())
-  next = res.headers.get('location')
-}
-console.log(res.status, (await res.text()).slice(0, 200))`
-    for (const { id: arm } of ARMS) assert.deepEqual(failuresOf(arm, 'redirect-explore', code), [])
-  })
-
-  test('type noise the round erases is never a failure', () => {
-    const widened = edit(
-      'redirect-explore',
-      "await bob.fetch('/go/latest', { redirect: 'follow' })",
-      "await bob.fetch('/go/latest', init)",
-    )
-    const code = `const init = { redirect: 'follow' }\n${widened}`
-    for (const { id: arm } of ARMS) assert.deepEqual(failuresOf(arm, 'redirect-explore', code), [])
-  })
-
-  test('the real CLI runs the 2 x 6 matrix blind over a loopback provider', async t => {
-    const root = scratch(t)
-    const creds = join(root, 'data', 'credentials')
-    mkdirSync(creds, { recursive: true, mode: 0o700 })
-    writeFileSync(join(creds, 'loopback'), 'sk-loopback-test\n', { mode: 0o600 })
-    const ROUTES: Readonly<Record<string, string>> = {
-      'redirect-explore': '/go/latest',
-      'guest-jar': '/guest/start',
-      'slot-lookup': '/api/settings/webhook',
-      'strict-slug-seed': '/api/teams',
-      'stored-evaluation': 'GET /profile',
-      'masked-field': '/api/docs',
-    }
-    const seen: string[] = []
-    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-      void (async () => {
-        let raw = ''
-        for await (const chunk of req) raw += String(chunk)
-        const { messages } = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-        const user = messages.find(m => m.role === 'user')!.content
-        const scenario = Object.keys(ROUTES).find(s => user.includes(ROUTES[s]!))!
-        seen.push(scenario)
-        const content = `\`\`\`ts\n${GOOD[scenario]!}\n\`\`\`\nDone.`
-        res.setHeader('content-type', 'application/json')
-        res.end(
-          JSON.stringify({
-            choices: [{ message: { content }, finish_reason: 'stop' }],
-            usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
-          }),
-        )
-      })()
-    })
-    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    t.after(() => {
-      server.closeAllConnections()
-      server.close()
-    })
-    const { port } = server.address() as AddressInfo
-    const dump = join(root, 'dump')
-    const res = await spawnAsync(
-      t,
-      process.execPath,
-      [
-        ...[join(REPO_ROOT, 'scripts/flash-dx-eval.mts'), '--trials', '1', '--dump-dir', dump],
-        ...['--spec', join(REPO_ROOT, 'scripts/flash-dx-evals/post-2role-sdk-ergonomics.mts')],
-        ...['--base-url', `http://127.0.0.1:${port}/v1`, '--min-pass-rate', '1'],
-      ],
-      {
-        cwd: REPO_ROOT,
-        env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-        signal: t.signal,
-      },
-    )
-    assert.equal(
-      res.status,
-      0,
-      `${res.stderr}\n${readFileSync(join(dump, 'failures.jsonl'), 'utf8')}`,
-    )
-    assert.equal(seen.length, 12)
-    assert.deepEqual(new Set(seen), new Set(Object.keys(ROUTES)))
+    for (const [scenario, code, want] of cases)
+      assert.match(await failuresOf(scenario, code), want, code)
   })
 })

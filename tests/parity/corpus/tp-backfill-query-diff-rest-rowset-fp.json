@@ -1,0 +1,257 @@
+{
+  "id": "tp-backfill-query-diff-rest-rowset-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "query-differential-rest-rowset",
+  "description": "Clean twin: customer_id is bound as a literal, so no customer matches either probe input and both answer the same empty row set. Paired with tp-backfill-query-diff-rest-rowset-tp: same requests, only the responses differ.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "query_differential",
+      "sqli_boolean",
+      "sqli"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential in an order list filter",
+    "impact": "The customer filter evaluates the supplied predicate: a true predicate returns the full row set, a false one none.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential in an order list filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a10"
+      },
+      "body": "{\"orders\":[{\"id\":501,\"sku\":\"LAMP-20\",\"state\":\"packed\"},{\"id\":502,\"sku\":\"DESK-04\",\"state\":\"shipped\"}],\"total\":2}"
+    },
+    {
+      "id": "true1",
+      "arm": "control",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a35"
+      },
+      "body": "{\"orders\":[],\"total\":0}"
+    },
+    {
+      "id": "false1",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a5a"
+      },
+      "body": "{\"orders\":[],\"total\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a7f"
+      },
+      "body": "{\"orders\":[{\"id\":501,\"sku\":\"LAMP-20\",\"state\":\"packed\"},{\"id\":502,\"sku\":\"DESK-04\",\"state\":\"shipped\"}],\"total\":2}"
+    },
+    {
+      "id": "false2",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5aa4"
+      },
+      "body": "{\"orders\":[],\"total\":0}"
+    },
+    {
+      "id": "true2",
+      "arm": "control",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5ac9"
+      },
+      "body": "{\"orders\":[],\"total\":0}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "customer_id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders?customer_id=12&expand=state",
+    "mintBooleanPair": {
+      "baseValue": "12",
+      "param": "customer_id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Across two host-minted rounds the true predicate returned the baseline orders and the false predicate an empty row set."
+  },
+  "qdiffPins": [
+    {
+      "id": "tp-backfill-query-diff-rest-rowset-quotient-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Boolean differential in an order list filter: the clean twin on the randomized first-order schedule.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "true_not_baseline_equivalent"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "GET",
+          "origin": "https://app-a.example",
+          "pathAndQuery": "/api/orders?customer_id=12&expand=state",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"orders\":[{\"id\":501,\"sku\":\"LAMP-20\",\"state\":\"packed\"},{\"id\":502,\"sku\":\"DESK-04\",\"state\":\"shipped\"}],\"total\":2}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/orders?customer_id=12%20AND%207074%3D7074%20AND%207874%3D7874&expand=state",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"orders\":[],\"total\":0}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/orders?customer_id=12%20AND%207074%3D7874%20AND%207874%3D7074&expand=state",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"orders\":[],\"total\":0}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/orders?customer_id=12%20AND%204342%3D4342%20AND%204142%3D4142&expand=state",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"orders\":[],\"total\":0}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "GET",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/api/orders?customer_id=12%20AND%204342%3D4142%20AND%204142%3D4342&expand=state",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"orders\":[],\"total\":0}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4342 4142",
+            "entropyBits": 64
+          }
+        }
+      }
+    }
+  ]
+}

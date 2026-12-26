@@ -1,7 +1,8 @@
 /**
- * The code-graph half of the run's raw surface facts: which files the Tree-sitter graph indexed that no verified
- * `file:line` anchor on the run's `RunSurfaceLedger` names yet, and the directories none of whose files is anchored. A
- * set difference over the graph's `files` table: no name is judged, nothing is ranked or clipped, and nothing gates.
+ * The code-graph half of the run's raw surface facts: which source files the Tree-sitter graph indexed, or has no
+ * grammar for (`coverage_gaps` `no_grammar`), that no verified `file:line` anchor on the run's `RunSurfaceLedger` names
+ * yet, and the directories none of whose files is anchored. A set difference over the graph's own file lists: no name
+ * is judged, nothing is ranked or clipped, and nothing gates.
  *
  * The published graph is immutable and anchors only accumulate, so both lists only shrink. A graph still building when
  * the run binds it is asked for again on the next read, until it is ready or known never to come.
@@ -15,7 +16,7 @@ export type CodeGraphIndexRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'ready'; readonly files: readonly string[] }
 
-/** The indexed files and directories, and the ones no anchor names, each sorted (directories spelled as `dirOf`). */
+/** The graph's source files and their directories, and the ones no anchor names, each sorted (directories spelled as `dirOf`). */
 export interface UnvisitedCodeGraph {
   readonly indexedDirs: number
   readonly indexedFiles: number

@@ -70,6 +70,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     ...{ profile: 'form_login', targetUrl: new URL(origin), allowlist: [origin] },
     ...{ allowLocalLab: true, idpOrigins: ['https://sso.example.test'], assetOrigins: undefined },
     ...{ scopePolicy: undefined, custodyManifest: undefined },
+    declaredRefreshUrl: undefined,
   })
   const { signInWrites: writes } = policy
   assert.ok(writes)
@@ -80,6 +81,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
     ...{ policy, exactOriginHeadersOnly: false, recordCustody: true },
     onNavigationOrigin: undefined,
     publicHeaders: [],
+    provenHeaderNames: new Set(),
   })
   const did: string[] = []
   const replies = new Map<string, (what: string) => void>()
@@ -344,6 +346,7 @@ describe('a form login in a page that writes in the background', () => {
           ...{ policy, exactOriginHeadersOnly: false, recordCustody: false },
           onNavigationOrigin: undefined,
           publicHeaders: [],
+          provenHeaderNames: new Set(),
         }),
         vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: [] },
       },
