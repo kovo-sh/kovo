@@ -24,8 +24,8 @@ import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-ro
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { differentialSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import { ensureParentCollectionWitness } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  type AutoArmerPlan,
   runOpenGoalTactics,
   settlementTacticTableOf,
   type SettledCandidate,

@@ -13,7 +13,7 @@
 import {
   resolveAutoArmerPlan,
   type ArmerDispatchKey,
-} from '../../src/server/verify/coding-prove/choreography/spine.ts'
+} from '../../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import type { SubbucketAutopsy } from './proof-gt-autopsy.mts'
 
 /** The replay row fields the audit reads. */

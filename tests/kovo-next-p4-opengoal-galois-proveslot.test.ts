@@ -9,8 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  type AutoArmerPlan,
   goalStateOf,
   settlementTacticTableOf,
   type DischargerTactic,

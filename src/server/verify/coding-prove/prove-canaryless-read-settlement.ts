@@ -66,7 +66,7 @@ import {
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
-import type { AnonControlCall } from './choreography/spine.ts'
+import type { AnonControlCall } from './choreography/arm-plan.ts'
 import { isWireOk } from './support/wire-reading.ts'
 
 /** The canary-less settlement of one read round (the write settlement's own two-state result). */
