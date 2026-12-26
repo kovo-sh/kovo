@@ -59,6 +59,8 @@
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
+    "src/server/kernel/support/session-custody.ts::ablationCustodyOf",
+    "src/server/kernel/support/session-custody.ts::creditsClean",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
@@ -136,6 +138,18 @@
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/support/session-custody.ts::ablationCustodyOf",
+      "owner": "l905-k1-session-custody",
+      "ticket": "L9-05-K1-W1-CUSTODY-CUTOVER",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/support/session-custody.ts::creditsClean",
+      "owner": "l905-k1-session-custody",
+      "ticket": "L9-05-K1-W1-CUSTODY-CUTOVER",
       "expires": "2027-01-31"
     },
     {

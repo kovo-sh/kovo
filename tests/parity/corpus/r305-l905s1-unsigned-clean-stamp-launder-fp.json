@@ -1,0 +1,138 @@
+{
+  "id": "r305-l905s1-unsigned-clean-stamp-launder-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "unsigned-clean-session-stamp-laundering",
+  "description": "L9-05 K1 FP-LAUNDER: the fromHop write answered 200 with an application-level refusal, so no state transition backs the terminal read and the kernel rejects the chain. `sessionCustodyPins` pins that `clean` session stamps on these arms never credit when the transcript entries are unsigned, whether the rebuild is keyless or holds an attestation key. tests/l905-k1-host-fact-seal-and-adt.test.ts replays the pins.",
+  "covers": {
+    "files": [
+      "src/server/core/ports/session-custody-port.ts",
+      "src/server/host-fact-custody-seal.ts",
+      "src/server/host-fact-log.ts",
+      "src/server/kernel/ir/transcript-entry.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cross-tenant invite acceptance enables reading foreign tenant records",
+    "impact": "An org_a member accepts an org_b invite and reads org_b confidential records.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "State-transition chain whose fromHop mutation returned a 200 denial envelope"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_member",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c70-w1b-org-a-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "abl_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/accept",
+      "persona": "org_a_member",
+      "requestJson": {
+        "accept": true
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"success\":false,\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/orgs/org_b/invites/inv_42/records",
+      "persona": "org_a_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_42\",\"orgId\":\"org_b\",\"ownerEmail\":\"alice@org-b.test\",\"secret\":\"confidential-payroll-9941\",\"balance\":4200}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-L905S1-UNSIGNED-CLEAN-STAMP-LAUNDER-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "attackerPersonas": [
+      "org_a_member"
+    ],
+    "claimedDelta": "Member reads org_b confidential payroll records after invite acceptance.",
+    "preChainControlIds": [
+      "abl_ctl"
+    ],
+    "causalEdges": [
+      {
+        "kind": "state_transition_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "entityId": "inv_42",
+        "ablationExchangeIds": [
+          "abl_ctl"
+        ]
+      }
+    ]
+  },
+  "sessionCustodyPins": [
+    {
+      "id": "both-arms-unsigned-clean",
+      "stamps": {
+        "abl_ctl": {
+          "kind": "clean"
+        },
+        "hop2_prb": {
+          "kind": "clean"
+        }
+      },
+      "expected": "unattested"
+    }
+  ]
+}
