@@ -265,6 +265,16 @@ test('failed, cut off and skipped leads are rows, and one failure marks the step
     ...['Review the leads', 'has failure', '1 advisory flaw, 2 failed, 2 skipped'],
   ])
   assert.equal(says(phases, 1)[0]![1], 'has failure')
+  const containers = rowsOf(phases).filter(({ name }) =>
+    ['Post-loop review', 'Review the leads'].includes(name),
+  )
+  assert.deepEqual(
+    containers.map(({ name, status }) => [name, status.tone]),
+    [
+      ['Post-loop review', 'has_failure'],
+      ['Review the leads', 'has_failure'],
+    ],
+  )
 })
 
 test('the time limit reads "time ran out", and every other result has its own words', async t => {

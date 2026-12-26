@@ -15,7 +15,7 @@ type AtomRow = PostLoopPhase['steps'][number]['steps'][number] | PostLoopPhase['
 
 const OK: RowStatus = { tone: 'ok', label: 'ok' }
 const FAILED: RowStatus = { tone: 'failed', label: 'failed' }
-const HAS_FAILURE: RowStatus = { tone: 'failed', label: 'has failure' }
+const HAS_FAILURE: RowStatus = { tone: 'has_failure', label: 'has failure' }
 const NOT_RUN: RowStatus = { tone: 'none', label: 'not run' }
 const NOT_REACHED: RowStatus = { tone: 'none', label: 'not reached' }
 const NOT_RECORDED: RowStatus = { tone: 'none', label: 'not recorded for this run' }

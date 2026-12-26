@@ -27,6 +27,7 @@ import {
   turnTimeTexts,
   turnUsage,
   type ChatBlock,
+  type RowStatus,
   type StepResult,
   type ToolCallCard,
 } from './model.ts'
@@ -553,7 +554,7 @@ function ToolCard({
         <span className="flex-none">
           <StatusLabel status={status} />
         </span>
-        {row.result && <ResultChip result={row.result} />}
+        <ResultChip result={row.result} status={status} />
       </span>
       <span
         data-raw-text=""
@@ -616,8 +617,11 @@ function previewOf(name: string, detail: ToolCallCard['call']['detail']) {
     : { text: saved.reason, isCode: false }
 }
 
-function ResultChip({ result }: { result: StepResult }) {
+/** What came of a call, unless its status already says it (`exit 1`). */
+function ResultChip({ result, status }: { result: StepResult | null; status: RowStatus }) {
+  if (!result) return null
   const label = resultLabel(result)
+  if (label === status.label) return null
   return (
     <span className={cn(WF_CHIP, 'ml-auto min-w-0')} title={`Result: ${label}`}>
       <span className="truncate">{label}</span>
@@ -649,7 +653,7 @@ function RelayedLine({
       </PageLink>
       <StatusLabel status={status} />
       <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
-      {row.result && <ResultChip result={row.result} />}
+      <ResultChip result={row.result} status={status} />
     </span>
   )
 }
