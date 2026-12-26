@@ -31,6 +31,7 @@ import { Store } from '../../src/server/store.ts'
 import { recordWireExchange } from '../../src/server/verify/exchange-recorder.ts'
 import type {
   AttorneyBrief,
+  AttorneyPort,
   AttorneyInvocation,
 } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
@@ -162,6 +163,8 @@ export async function closeScan(
     session: ReturnType<typeof open>,
     runStatus: RunStatus,
     argue: Argue = async () => ({ kind: 'failed', detail: 'scripted abstain' }),
+    /** The default checks no source-only conviction, so none is ever stored. */
+    spanClaims: AttorneyPort['spanClaims'] = SCRIPTED_SPAN_CLAIMS,
   ) => {
     const argued: string[] = []
     const cursor = storage.eventsAfter(runId, 0).length
@@ -182,7 +185,7 @@ export async function closeScan(
               kind: 'bound',
               model: 'scripted',
               port: {
-                spanClaims: SCRIPTED_SPAN_CLAIMS,
+                spanClaims,
                 argue: (brief, signal) => {
                   argued.push(brief.leadId)
                   return argue(brief, signal)

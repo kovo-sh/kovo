@@ -414,7 +414,7 @@ export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
  * The one question a review argues on its operation:
  *   - `access_control`: who may run it, about the actors the class names;
  *   - `defect`: how the code treats its input or state, under the contract of its own oracle route or class;
- *   - `unspecified`: no class was stated, or none any registry knows.
+ *   - `unspecified`: no class was stated, or none any registry knows: which fact set answers it is not known.
  */
 export type ReviewQuestion =
   | { readonly kind: 'access_control'; readonly actor: ReviewActorScope }
@@ -422,6 +422,12 @@ export type ReviewQuestion =
   | { readonly kind: 'unspecified' }
 
 const UNSPECIFIED = Object.freeze({ kind: 'unspecified' }) satisfies ReviewQuestion
+
+/** A question whose fact set is known. */
+export type SettledQuestion = Exclude<ReviewQuestion, { readonly kind: 'unspecified' }>
+
+/** The class the defect review of a claim that states no known class is stored under ({@link reviewClassesOf}). */
+const UNTYPED_DEFECT_CLASS = 'unspecified_input_handling'
 
 /** The class a lead is labeled with: the oracle it names, else the `unspecified` question by name. */
 export const reviewLabelOf = (oracle: string | null): string =>
@@ -437,6 +443,7 @@ export const reviewLabelOf = (oracle: string | null): string =>
  */
 export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   if (vulnClass === null) return UNSPECIFIED
+  if (vulnClass === UNTYPED_DEFECT_CLASS) return { kind: 'defect', contract: vulnClass }
   // A registered class resolves alike however it is spelled (`mass-assignment`).
   const label = vulnTaxonomyKey(vulnClass) ?? vulnClass.trim().toLowerCase()
   const entry = lookupVulnTaxonomy(label)
@@ -461,34 +468,86 @@ export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   return terminal === null && entry === null && routes.length === 0 ? UNSPECIFIED : accessControl
 }
 
+/** Which fact set answers a question; `undetermined`: the claim names no known class, so each set is its own review. */
+export type ReviewScope =
+  | { readonly kind: 'known'; readonly scope: FactScope }
+  | { readonly kind: 'undetermined' }
+
 /** The facts a question answers, the contract its verdict settles and the actors it concerns. */
 interface ReviewTerms {
-  readonly scope: FactScope
+  readonly scope: ReviewScope
   readonly contract: string
   readonly actor: ReviewActorScope
 }
 
 /**
  * Every access-control class is the one contract of who may run the operation (`bola` and `intra_tenant_rbac` are one).
- * An `unspecified` question fails closed to it: it answers the full fact set, about no named actors.
+ * An `unspecified` question is a contract of its own: it never joins an access-control group (`reviewClassesOf`).
  */
 export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
   switch (question.kind) {
     case 'access_control':
-      return { scope: 'access_control', contract: 'access_control', actor: question.actor }
+      return {
+        scope: { kind: 'known', scope: 'access_control' },
+        contract: 'access_control',
+        actor: question.actor,
+      }
     case 'defect':
-      return { scope: 'not_access_control', contract: question.contract, actor: 'unscoped' }
+      return {
+        scope: { kind: 'known', scope: 'not_access_control' },
+        contract: question.contract,
+        actor: 'unscoped',
+      }
     case 'unspecified':
-      return { scope: 'access_control', contract: 'access_control', actor: 'unscoped' }
+      return { scope: { kind: 'undetermined' }, contract: 'unspecified', actor: 'unscoped' }
     default:
       return assertNever(question, 'ReviewQuestion')
   }
 }
 
-const termsOfClass = (vulnClass: string | null): ReviewTerms =>
-  reviewTermsOf(reviewedQuestionOf(vulnClass))
+const settledScopeOf = ({ kind }: SettledQuestion): FactScope => {
+  switch (kind) {
+    case 'access_control':
+      return 'access_control'
+    case 'defect':
+      return 'not_access_control'
+    default:
+      return assertNever(kind, 'SettledQuestion')
+  }
+}
 
-export const factScopeOf = (vulnClass: string | null): FactScope => termsOfClass(vulnClass).scope
+/**
+ * The classes a claim naming `oracle` is reviewed, deduplicated and stored under: its own label, and for a claim whose
+ * fact set is undetermined a second one of the other scope (`factScopeOf` tells the two apart, and they never share a row
+ * or a dedup key). Every claim of one contract has the same number of them.
+ */
+export function reviewClassesOf(oracle: string | null): readonly [string, ...string[]] {
+  const label = reviewLabelOf(oracle)
+  const { scope } = reviewTermsOf(reviewedQuestionOf(oracle))
+  switch (scope.kind) {
+    case 'known':
+      return [label]
+    case 'undetermined':
+      return [label, UNTYPED_DEFECT_CLASS]
+    default:
+      return assertNever(scope, 'ReviewScope')
+  }
+}
+
+/**
+ * The question of a class the HOST settled something under: a sealed capsule's oracle, a finding, a reviewed case. Never
+ * `unspecified`: a sealed label no registry names keeps the access-control reading (a session, the anonymous veto and
+ * the full fact set are asked of it), as does the access-control review of an untyped claim, stored under its own label.
+ */
+export function settledQuestionOf(vulnClass: string): SettledQuestion {
+  const question = reviewedQuestionOf(vulnClass)
+  return question.kind === 'unspecified' ? { kind: 'access_control', actor: 'unscoped' } : question
+}
+
+const termsOfClass = (vulnClass: string): ReviewTerms => reviewTermsOf(settledQuestionOf(vulnClass))
+
+export const factScopeOf = (vulnClass: string): FactScope =>
+  settledScopeOf(settledQuestionOf(vulnClass))
 export const reviewedContractOf = (vulnClass: string): string => termsOfClass(vulnClass).contract
 
 function routeActorScopeOf(route: ProveOracleDescriptor): ReviewActorScope {
@@ -552,7 +611,7 @@ const classNamesOf = (vulnClass: string): readonly string[] => {
  * and the two need not resolve to one contract by name alone. Within one contract the actors alone decide.
  */
 export function settlesReviewOf(settled: string, claimed: string): boolean {
-  const [answered, asked] = [reviewedQuestionOf(settled), reviewedQuestionOf(claimed)]
+  const [answered, asked] = [settledQuestionOf(settled), settledQuestionOf(claimed)]
   if (reviewTermsOf(answered).contract === reviewTermsOf(asked).contract)
     return answersQuestion(answered, asked)
   const names = classNamesOf(claimed)

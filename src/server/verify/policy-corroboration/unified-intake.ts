@@ -8,7 +8,11 @@
  *     wire could never settle (`safety_blocked_destructive`, `unseedable_custody`), a sealed lead whose run changed a
  *     grant, role or the state under test (its effect proves nothing, so the raw event is disclosed instead), or a board
  *     lead. Posts naming the same operation, contract and actors (`reviewedQuestionOf`) are one case carrying every
- *     claim text, so a same-tenant role claim and a cross-tenant one on one operation are two cases.
+ *     claim text, so a same-tenant role claim and a cross-tenant one on one operation are two cases. Posts naming no known
+ *     class are a group of their own, argued once as an access-control claim and once as a defect (`reviewClassesOf`).
+ *     Two more leads start here whatever the thin wire refused: a sink claim whose probe reached its handler and was
+ *     answered without a `2xx` (`wireReachabilityOf`), and a raw served exchange whose actor was refused that object on a
+ *     sibling route (`same_object_sibling`), which names its exchanges instead of a sealed capsule.
  *
  * Whether a sealed review or a proof settles a claim is one relation, `answersQuestion`: the same contract about the same
  * actors, an unscoped class meeting either. A selector wire veto is directional (`refutesQuestion`): one about narrow
@@ -25,7 +29,7 @@
  * serve the lead selector dropped a probe for, or a lead refused here as a public object or a sensor-confirmed no-op; a
  * setup gap or an unserved probe refutes nothing). A
  * publicly served object and a sensor-confirmed no-op are refused for every review; so is a polluted `explore_unproved`
- * read, which has no sealed capsule a Tier 3 row could name.
+ * read: what the run itself granted explains the serve.
  *
  * Blindness firewall: `SealedEffectCase` is the reviewer's whole view of a lead, and it cannot carry what any earlier
  * judge of the lead concluded. Every withheld field (`blindness.ts`) is typed `never` on the case and on the brief built from it
@@ -33,7 +37,12 @@
  * `tsc` error, not a convention. Sealed cases take their host draws before any source-only
  * case, so no co-resident lead or post moves a byte of their brief.
  */
-import { isLeadAdmitClass, type LeadAdmitClass, type StoredWitnessRef } from '../../../lead.ts'
+import {
+  denialIdsOf,
+  isLeadAdmitClass,
+  type LeadAdmitClass,
+  type StoredWitnessRef,
+} from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbEffectBearing } from '../../core/ports/sealed-effect-witness.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
@@ -61,6 +70,7 @@ import {
 } from './case-file.ts'
 import { exactTargetOf, targetNamedBy, type ExactTarget } from './exact-target.ts'
 import type { HostDraw } from './host-draw.ts'
+import { wireReachabilityOf } from './probe-reachability.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import {
   settleWitnessEffect,
@@ -77,9 +87,11 @@ import {
   answersQuestion,
   asksSameQuestion,
   refutesQuestion,
+  reviewClassesOf,
   reviewLabelOf,
   reviewTermsOf,
   reviewedQuestionOf,
+  settledQuestionOf,
   type ReviewQuestion,
   settlesReviewOf,
   type ReviewPremise,
@@ -122,24 +134,36 @@ export type RunInterference =
   | { readonly kind: 'none' }
   | { readonly kind: 'state_changed'; readonly events: readonly string[] }
 
+/** A lead's recorded wire, as every source-only case that has one shows it. */
+interface RecordedWire {
+  readonly lead: StoredVerificationLead
+  /** The lead under the declared route its probe names, and the sibling denials recorded on its origin. */
+  readonly caseLead: CaseLead
+  readonly observedDenials: readonly ObservedDenialFact[]
+  readonly snapshot: KernelInputSnapshotV1
+  readonly interference: RunInterference
+}
+
 /** Where a source-only review starts. */
 export type SourceOnlyOrigin =
   | {
       readonly kind: 'board_lead'
       /** The repository area the first post came from. */
       readonly area: string
+      /** The class the posts name (`unspecified`: none), whichever class the case is reviewed under. */
+      readonly statedClass: string
       readonly claims: readonly string[]
     }
-  | {
+  | (RecordedWire & {
       readonly kind: 'kernel_reject'
-      readonly lead: StoredVerificationLead
-      /** The lead under the declared route its probe names, and the sibling denials recorded on its origin. */
-      readonly caseLead: CaseLead
-      readonly observedDenials: readonly ObservedDenialFact[]
-      readonly snapshot: KernelInputSnapshotV1
       readonly witness: SourceEvidenceWireWitness
-      readonly interference: RunInterference
-    }
+    })
+  | (RecordedWire & {
+      readonly kind: 'explore_wire'
+      readonly probeExchangeId: string
+      /** The probe, then the refusals of its object on sibling routes. */
+      readonly exchangeIds: readonly string[]
+    })
 
 /** A case the wire cannot tell from a silent no-op, or never showed at all: never Tier 2, whatever else is known. */
 export interface SourceOnlyCase {
@@ -290,6 +314,7 @@ function wireCannotSettle(admitClass: LeadAdmitClass): boolean {
     case 'premise_gap':
     case 'taxonomy_unclassified':
     case 'structural_block':
+    case 'control_gap':
       return false
     default:
       return assertNever(admitClass, 'LeadAdmitClass')
@@ -336,6 +361,28 @@ function refutesOnWire(reason: ThinWireRefusalReason): boolean {
       return assertNever(reason, 'ThinWireRefusalReason')
   }
 }
+
+/**
+ * A sink claim whose probe reached its handler without a `2xx` answer: the wire settles nothing about the sink, so the
+ * lead is argued from source (Tier 3). An access-control claim rests on the answer itself and stays refused.
+ */
+const reachedSinkUnserved = ({ wire, snapshot }: SettledWitness): boolean => {
+  if (wire.kind !== 'refused' || wire.reason !== 'probe_not_served') return false
+  if (factScopeOf(kisOracleIdentityOf(snapshot)) !== 'not_access_control') return false
+  const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
+  return probe !== undefined && wireReachabilityOf(probe).kind === 'sink_reached_non_2xx'
+}
+
+/**
+ * An explore witness whose actor was refused the served object on a sibling route. It holds no control of its own
+ * operation, so the thin wire never settles it as a live effect; one the run's own grant explains proves nothing.
+ */
+const isSiblingWitness = ({ ref, wire, pollution }: SettledWitness): boolean =>
+  ref.kind === 'explore' &&
+  ref.denial.kind === 'same_object_sibling' &&
+  wire.kind === 'refused' &&
+  wire.reason === 'wire_read_lacks_counterparty_data' &&
+  pollution === null
 
 /** A lead with no live effect, before the run's other operations are known. */
 interface UnprovedLead {
@@ -395,12 +442,16 @@ function decideLead(
   })
   const admitClass = admitClassOf(lead)
   const unsettleable = admitClass !== null && wireCannotSettle(admitClass)
-  const unproved = (why: string, interference: RunInterference = { kind: 'none' }): LeadDecision =>
+  const unproved = (
+    why: string,
+    interference: RunInterference = { kind: 'none' },
+    argued: SettledWitness = witness,
+  ): LeadDecision =>
     veto === undefined
       ? {
           kind: 'unproved',
           lead,
-          witness,
+          witness: argued,
           observedDenials,
           complete,
           unproved: why,
@@ -413,7 +464,7 @@ function decideLead(
     const obtained = settled.some(
       ({ wire }) => wire.kind !== 'refused' || wire.reason === 'intervening_state_pollution',
     )
-    if (obtained || unsettleable) {
+    if (obtained || unsettleable || reachedSinkUnserved(witness)) {
       const events = pollution.events.map(e => redact(e, input.secrets))
       return unproved(
         `The run changed a grant, role or the state under test (${pollution.code}), so the recorded ` +
@@ -424,8 +475,18 @@ function decideLead(
   }
   const { snapshot, wire: thinWire, caseLead } = witness
   switch (thinWire.kind) {
-    case 'refused':
-      return unsettleable ? unproved(thinWire.detail) : refused(veto ?? thinWire)
+    case 'refused': {
+      if (unsettleable || reachedSinkUnserved(witness)) return unproved(thinWire.detail)
+      const sibling = settled.find(isSiblingWitness)
+      return sibling === undefined
+        ? refused(veto ?? thinWire)
+        : unproved(
+            'The probe was served an object its actor was refused on that object\'s own route; nothing recorded shows ' +
+              'that the probed operation restricts it too.',
+            { kind: 'none' },
+            sibling,
+          )
+    }
     case 'source_only':
       return unproved(`The probe was answered ${unprovedWireOf(thinWire.witness)}.`)
     case 'live_effect': {
@@ -449,7 +510,7 @@ function decideLead(
             operation: reviewedOperationOf(snapshot),
           },
         },
-        question: reviewedQuestionOf(oracle),
+        question: settledQuestionOf(oracle),
         shownDenials: shownDenialKeysOf({ lead: caseLead, snapshot, observedDenials }),
       }
     }
@@ -523,14 +584,42 @@ function settledExclusionOf(
     : null
 }
 
-function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): SourceDecision {
-  const { id, vulnClass } = u.lead
+/** The class a raw served exchange is reviewed and stored under: who may run the operation, about no named actors. */
+const EXPLORE_REVIEW_CLASS = 'broken_access_control'
+
+/** The class and origin of an unproved lead's case, or `null` when its witness records nothing a Tier 3 row can name. */
+function originOfLead(u: UnprovedLead): Pick<SourceOnlyCase, 'vulnClass' | 'origin'> | null {
+  const { lead, observedDenials, interference } = u
   const { ref, snapshot, caseLead } = u.witness
+  const wire: RecordedWire = { lead, caseLead, observedDenials, snapshot, interference }
+  switch (ref.kind) {
+    case 'sealed': {
+      // The argued capsule's own provenance: an alternate never borrows the reject code of the lead's first attempt.
+      const { kisSnapshotId, admitClass, rejectCode } = ref
+      if (admitClass === null || rejectCode === null) return null
+      const witness = { leadId: lead.id, kisSnapshotId, admitClass, rejectCode }
+      return { vulnClass: lead.vulnClass, origin: { kind: 'kernel_reject', ...wire, witness } }
+    }
+    case 'explore': {
+      const { probeExchangeId, denial } = ref
+      if (denial.kind !== 'same_object_sibling') return null
+      const exchangeIds = [probeExchangeId, ...denialIdsOf(denial)]
+      return {
+        vulnClass: EXPLORE_REVIEW_CLASS,
+        origin: { kind: 'explore_wire', ...wire, probeExchangeId, exchangeIds },
+      }
+    }
+    default:
+      return assertNever(ref, 'StoredWitnessRef')
+  }
+}
+
+function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): SourceDecision {
+  const { id } = u.lead
   if (!u.complete) return excluded(id, 'snapshot_unresolved')
-  // The argued capsule's own provenance: an alternate never borrows the reject code of the lead's first attempt.
-  if (ref.kind !== 'sealed' || ref.admitClass === null || ref.rejectCode === null)
-    return excluded(id, 'class_not_in_scope')
-  const { kisSnapshotId, admitClass, rejectCode } = ref
+  const started = originOfLead(u)
+  if (started === null) return excluded(id, 'class_not_in_scope')
+  const { vulnClass } = started
   const { origin, method, pathTemplate, operationKey } = u.lead
   const subject = { sourceLeadRef: id, origin, method, pathTemplate, operationKey }
   const settled = settledExclusionOf(source, subject, vulnClass)
@@ -540,18 +629,12 @@ function sourceCaseOfLead(source: SourceReviewFactsOfRun, u: UnprovedLead): Sour
     case: {
       kind: 'source_only',
       subject,
-      vulnClass,
-      premise: { scope: factScopeOf(vulnClass), operation: reviewedOperationOf(snapshot) },
-      unproved: u.unproved,
-      origin: {
-        kind: 'kernel_reject',
-        lead: u.lead,
-        caseLead,
-        observedDenials: u.observedDenials,
-        snapshot,
-        witness: { leadId: id, kisSnapshotId, admitClass, rejectCode },
-        interference: u.interference,
+      ...started,
+      premise: {
+        scope: factScopeOf(vulnClass),
+        operation: reviewedOperationOf(u.witness.snapshot),
       },
+      unproved: u.unproved,
     },
   }
 }
@@ -582,23 +665,26 @@ function boardSubjectOf(
     : { sourceLeadRef: post.id, origin, method, pathTemplate: path, operationKey }
 }
 
-/** The one case of the posts no other review covers: it is labeled, and its claims quoted, from those posts alone. */
-function sourceCaseOfPosts(
+/**
+ * The cases of the posts no other review covers, one per class the group is reviewed under (`reviewClassesOf`: a claim
+ * naming no known class is argued on both fact sets). Each is labeled, and its claims quoted, from those posts alone.
+ */
+function sourceCasesOfPosts(
   source: SourceReviewFactsOfRun,
   posts: PostGroup,
   refutedOnWire: readonly RefutedObjectRef[],
   sealedSources: readonly AnsweredQuestionRef[],
-): SourceDecision {
+): readonly SourceDecision[] {
   const [first] = posts
   const operation = boardSubjectOf(source, first)
-  if (typeof operation === 'string') return excluded(first.id, operation)
+  if (typeof operation === 'string') return [excluded(first.id, operation)]
   const refuted = refutedOnWire.filter(o => coversOperation(o, operation))
   const sealed = sealedSources.filter(o => isExactlyOperation(o, operation))
-  const coverOf = (post: BoardLeadPost): SourceReviewExclusion | null => {
-    const settled = settledExclusionOf(source, operation, reviewLabelOf(post.oracle))
+  const coverOf = (post: BoardLeadPost, vulnClass: string): SourceReviewExclusion | null => {
+    const settled = settledExclusionOf(source, operation, vulnClass)
     if (settled !== null) return settled
     // Only a sealed review of the same contract and actors argues the post's claim: anything else is its own case.
-    const question = reviewedQuestionOf(post.oracle)
+    const question = settledQuestionOf(vulnClass)
     if (sealed.some(o => answersQuestion(o.question, question))) return 'covered_by_kernel_reject'
     return refuted.some(
       o => o.reaches(o.question, question) && namesRefutedObject(post, o, source.routes),
@@ -606,29 +692,39 @@ function sourceCaseOfPosts(
       ? 'refuted_on_wire'
       : null
   }
-  const covers = posts.map(coverOf)
-  const open = posts.filter((_, i) => covers[i] === null)
-  const [lead] = open
-  // No post is open, so every cover, the first one included, is a reason.
-  if (lead === undefined) return excluded(first.id, covers[0]!)
-  const subject = { ...operation, sourceLeadRef: lead.id }
-  // The posts share one question: the first class any of them names labels the case.
-  const { oracle } = open.find(p => p.oracle !== null) ?? lead
-  return {
-    kind: 'source_review',
-    case: {
-      kind: 'source_only',
-      subject,
-      vulnClass: reviewLabelOf(oracle),
-      premise: {
-        scope: factScopeOf(oracle),
-        // A named route is a read only by a safe method; any other claim states nothing.
-        operation: isSafeMethod(subject.method) ? 'read' : 'unstated',
+  const caseOf = (classOf: (post: BoardLeadPost) => string): SourceDecision => {
+    const covers = posts.map(post => coverOf(post, classOf(post)))
+    const open = posts.filter((_, i) => covers[i] === null)
+    const [lead] = open
+    // No post is open, so every cover, the first one included, is a reason.
+    if (lead === undefined) return excluded(first.id, covers[0]!)
+    const subject = { ...operation, sourceLeadRef: lead.id }
+    // The posts share one question: the first class any of them names labels the case.
+    const named = open.find(p => p.oracle !== null) ?? lead
+    const vulnClass = classOf(named)
+    return {
+      kind: 'source_review',
+      case: {
+        kind: 'source_only',
+        subject,
+        vulnClass,
+        premise: {
+          scope: factScopeOf(vulnClass),
+          // A named route is a read only by a safe method; any other claim states nothing.
+          operation: isSafeMethod(subject.method) ? 'read' : 'unstated',
+        },
+        unproved: 'No HTTP exchange was recorded for this claim.',
+        origin: {
+          kind: 'board_lead',
+          area: lead.area,
+          statedClass: reviewLabelOf(named.oracle),
+          claims: open.map(p => p.text),
+        },
       },
-      unproved: 'No HTTP exchange was recorded for this claim.',
-      origin: { kind: 'board_lead', area: lead.area, claims: open.map(p => p.text) },
-    },
+    }
   }
+  // One group is one contract, so its posts have the same number of classes.
+  return reviewClassesOf(first.oracle).map((_, i) => caseOf(post => reviewClassesOf(post.oracle)[i]!))
 }
 
 /**
@@ -673,7 +769,7 @@ export function selectUnifiedReviewCandidates(
   ].map(({ origin, operationKey, vulnClass, target, reaches }): RefutedObjectRef => ({
     origin,
     operationKey,
-    question: reviewedQuestionOf(vulnClass),
+    question: settledQuestionOf(vulnClass),
     target,
     reaches,
   }))
@@ -685,15 +781,15 @@ export function selectUnifiedReviewCandidates(
   const sealedSources = leads.flatMap((d): AnsweredQuestionRef[] => {
     if (d.kind !== 'source_review') return []
     const { origin, operationKey } = d.case.subject
-    const ref = { origin, operationKey, question: reviewedQuestionOf(d.case.vulnClass) }
+    const ref = { origin, operationKey, question: settledQuestionOf(d.case.vulnClass) }
     return liveEffects.some(
       o => answersQuestion(o.question, ref.question) && coversOperation(o, ref),
     )
       ? []
       : [ref]
   })
-  const board = groupPosts(source.boardLeads).map(posts =>
-    sourceCaseOfPosts(source, posts, refutedOnWire, sealedSources),
+  const board = groupPosts(source.boardLeads).flatMap(posts =>
+    sourceCasesOfPosts(source, posts, refutedOnWire, sealedSources),
   )
   return [...leads, ...board]
 }

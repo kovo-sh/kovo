@@ -12,8 +12,8 @@
  *                  under (`settleWitnessEffect`): the capsules themselves are never marked;
  *   - `snapshotOf` one lead witness's capsule. A sealed one is hydrated from its row. An `explore_unproved` one seals
  *                  none, so it is built strictly from the raw broker rows the lead cites (the served probe, then the
- *                  recorded refusals of the probe's own operation; a sibling refusal reaches the case file only through
- *                  the denial index) and the earlier writes of the same universe that touch its probe
+ *                  recorded refusals of the probe's own operation as its controls, or the refusals of its object on a
+ *                  sibling route as plain exchanges) and the earlier writes of the same universe that touch its probe
  *                  (`claims.priorRunGrants`). No model claim, label or prior judgment enters it. Either one also carries
  *                  the run's own reads that rank a same-operation principal above the probe actor (`withRunDominance`):
  *                  one round rarely records them. Every fact names the universe its broker row ran on
@@ -22,9 +22,12 @@
  */
 import {
   EXPLORE_UNPROVED_ORACLE,
+  denialIdsOf,
+  type ExploreDenialWitness,
   type ExploreWitnessRef,
   type StoredWitnessRef,
 } from '../../lead.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import { splitOperationSuffix } from '../protocol/operation-key.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -124,6 +127,28 @@ function kept<T>(read: () => T): { readonly get: () => T; readonly drop: () => v
   return { get: () => (held ??= { value: read() }).value, drop: () => void (held = null) }
 }
 
+/**
+ * The cited refusals an explore capsule shows, and those it claims as controls. A refusal of another operation is no
+ * control: a sibling's is shown as the raw exchange it is, and any other one is left out. With no control the thin wire
+ * holds no live effect (`exploreFloorHolds`), so a sibling witness can never reach Tier 2.
+ */
+function exploreRefusalsOf(
+  denial: ExploreDenialWitness,
+  cited: readonly KisFact[],
+  isOfProbedOperation: (f: KisFact) => boolean,
+): { readonly shown: readonly KisFact[]; readonly controls: readonly KisFact[] } {
+  switch (denial.kind) {
+    case 'same_operation_peer': {
+      const controls = cited.filter(isOfProbedOperation)
+      return { shown: controls, controls }
+    }
+    case 'same_object_sibling':
+      return { shown: cited, controls: [] }
+    default:
+      return assertNever(denial, 'ExploreDenialWitness')
+  }
+}
+
 /** The recorded evidence of `runId`. Nothing is read here: every part reads on first use. */
 export function readRunEvidence(
   { storage, trace }: { readonly storage: RunEvidenceStore } & Pick<LiveRunGraph, 'trace'>,
@@ -218,7 +243,11 @@ export function readRunEvidence(
       readAlone: read =>
         exploreSnapshotOf(
           operationKeyOf(read, null),
-          { kind: 'explore', probeExchangeId: read.exchangeId, denialExchangeIds: [] },
+          {
+            kind: 'explore',
+            probeExchangeId: read.exchangeId,
+            denial: { kind: 'same_operation_peer', denialExchangeIds: [] },
+          },
           new Map(),
         ),
     })
@@ -233,17 +262,20 @@ export function readRunEvidence(
 
   function exploreSnapshotOf(
     operationKey: string,
-    { probeExchangeId, denialExchangeIds }: ExploreWitnessRef,
+    { probeExchangeId, denial }: ExploreWitnessRef,
     personas: EvidencePersonas,
   ): KernelInputSnapshotV1 | null {
     const opId = splitOperationSuffix(operationKey).opId || null
-    const facts: KisFact[] = []
-    for (const id of [probeExchangeId, ...denialExchangeIds]) {
+    const probe = readExchange(probeExchangeId)
+    if (probe === null) return null
+    const cited: KisFact[] = []
+    for (const id of denialIdsOf(denial)) {
       const fact = readExchange(id)
       if (fact === null) return null
-      // A cited exchange of any other operation is left out: it is a sibling's, never a control.
-      if (facts.length === 0 || isSameOperation(fact, facts[0]!, opId)) facts.push(fact)
+      cited.push(fact)
     }
+    const refusals = exploreRefusalsOf(denial, cited, f => isSameOperation(f, probe, opId))
+    const facts = [probe, ...refusals.shown]
     const personasOf = (sent: readonly KisFact[]): KisPersona[] =>
       [...new Set(sent.flatMap(f => f.actorPersona ?? []))].map(handle => {
         const p = personas.get(handle)
@@ -266,7 +298,7 @@ export function readRunEvidence(
         probe: probeExchangeId,
         anchor: null,
         anonControls: [],
-        controls: facts.slice(1).map(f => f.exchangeId),
+        controls: refusals.controls.map(f => f.exchangeId),
         transcript: null,
         ...(prior.length === 0 ? {} : { priorRunGrants: prior.map(f => f.exchangeId) }),
       },

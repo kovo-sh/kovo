@@ -187,10 +187,10 @@ test('F-10 A: a settled live effect takes its same-question siblings with it, co
 })
 
 test('a claim the sealed live effect does not answer is argued, whichever post comes first', async t => {
-  const posts = [post('tenant', 'tenancy'), post('role', 'intra_tenant_rbac')]
+  const posts = [post('tenant', 'auth_bypass'), post('role', 'intra_tenant_rbac')]
   for (const board of [posts, posts.toReversed()]) {
     const { argued, outcomes } = await siblingRun(t, OPEN, 'bola', board)
-    // The sealed cross-tenant acquittal settles its sibling and the tenancy post, never the same-tenant role claim.
+    // The sealed cross-tenant acquittal settles its sibling and the post naming no actors, never the same-tenant role claim.
     assert.deepEqual(argued.toSorted(), ['role', 'sealed'])
     assert.deepEqual(outcomes, {
       'abstain.label_intentionally_open': 1,
@@ -199,7 +199,7 @@ test('a claim the sealed live effect does not answer is argued, whichever post c
     })
   }
   // Clean twin: every post answered by the sealed review opens nothing.
-  const { argued } = await siblingRun(t, OPEN, 'bola', [post('a', 'tenancy'), post('b', 'bola')])
+  const { argued } = await siblingRun(t, OPEN, 'bola', [post('a', 'auth_bypass'), post('b', 'bola')])
   assert.deepEqual(argued, ['sealed'])
 })
 
@@ -269,11 +269,11 @@ test('F-17: a sibling of another contract on the operation is argued whatever th
     [OPEN, 'abstain.label_intentionally_open', 'covered_by_live_effect'],
   ] as const) {
     const { argued, outcomes } = await siblingRun(t, label, 'query_differential', board)
-    assert.deepEqual(argued.toSorted(), ['render', 'sealed', 'sibling'])
+    assert.deepEqual(argued.toSorted(), ['render', 'sealed', 'sibling', 'untagged'])
     assert.deepEqual(outcomes, {
       [key]: 1,
-      source_evidenced: 2,
-      // The untagged post is an access-control claim: the settled sealed review answered it.
+      source_evidenced: 3,
+      // The settled sealed review answered the untagged post as an access-control claim, never as a defect.
       [`source_excluded.${untagged}`]: 1,
     })
   }
@@ -337,13 +337,17 @@ test('F-10 B: board posts on one operation are one case per contract and actors,
   ]
   assert.deepEqual(boardIntake(posts), [
     ['unspecified', 'claim a'],
+    ['unspecified_input_handling', 'claim a'],
     ['bola', 'claim b', 'claim h'],
     ['query_differential', 'claim c', 'claim f'],
     ['intra_tenant_rbac', 'claim d', 'claim i'],
     ['xss_stored', 'claim e'],
     ['bola', 'claim g'],
   ])
-  assert.deepEqual(boardIntake([post('a', null)]), [['unspecified', 'claim a']])
+  assert.deepEqual(boardIntake([post('a', null)]), [
+    ['unspecified', 'claim a'],
+    ['unspecified_input_handling', 'claim a'],
+  ])
 })
 
 test('F-10 B: an earlier close settles its question, whichever of its classes labelled the row', () => {
@@ -358,6 +362,7 @@ test('F-10 B: an earlier close settles its question, whichever of its classes la
     ['bola', 'claim c'],
     // Nor did it argue the untagged claim: a stored row settles the identical question only.
     ['unspecified', 'claim d'],
+    ['unspecified_input_handling', 'claim d'],
   ])
 })
 

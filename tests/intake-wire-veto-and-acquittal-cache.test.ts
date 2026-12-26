@@ -122,7 +122,7 @@ test('the selector vetoes an operation only where a strict wire fact left no lea
   assert.deepEqual(vetoes(refuting, stripped, viewer), [])
 })
 
-/** The board post's decision beside one sealed lead on the operation. */
+/** The board post's decision (an untyped one's access-control review) beside one sealed lead on the operation. */
 function besideLead(
   snapshot: KernelInputSnapshotV1,
   board: BoardLeadPost,
@@ -147,8 +147,8 @@ function besideLead(
     },
     hostDrawOf({ kind: 'seeded', seed: 1 }),
   )
-  const last = intake.at(-1)!
-  return last.kind === 'excluded' ? last.reason : last.kind
+  const decided = intake[1]!
+  return decided.kind === 'excluded' ? decided.reason : decided.kind
 }
 
 test('a wire-refuted lead takes the board post of its question along; a setup gap never does', () => {

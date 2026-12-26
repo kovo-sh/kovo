@@ -44,24 +44,34 @@ const ROUTE = 'GET /api/docs/:id'
 const vetoOf = (oracle: string) => vetoesOf({ ...publicObject(DOC), oracle })
 const boardWith = (vetoedAs: string, oracle: string | null) =>
   boardOf({ wireVetoes: vetoOf(vetoedAs), boardLeads: [{ ...post(ROUTE, DOC), oracle }] })
-const ARGUED = [['No role check (post-1).']]
+const CLAIM = ['No role check (post-1).']
+/** The defect review of a post naming no known class is never settled by a fact about who was served. */
+const DEFECT_ARM = (oracle: string | null) => (oracle === 'bola' || oracle === 'intra_tenant_rbac' ? [] : [CLAIM])
 
 test('a narrow cross-tenant wire veto leaves a post naming no actors, or other actors, open', () => {
   assert.equal(vetoOf('cross_tenant_read').length, 1)
   for (const oracle of [null, 'unspecified', 'authz', 'intra_tenant_rbac'])
-    assert.deepEqual(boardWith('cross_tenant_read', oracle), ARGUED, String(oracle))
+    assert.deepEqual(
+      boardWith('cross_tenant_read', oracle),
+      [CLAIM, ...DEFECT_ARM(oracle)],
+      String(oracle),
+    )
 })
 
 test('clean twin: the veto still drops the question it judged, and an unscoped one every actor pairing', () => {
   for (const oracle of ['cross_tenant_read', 'bola'])
     assert.deepEqual(boardWith('cross_tenant_read', oracle), ['refuted_on_wire'], oracle)
   for (const oracle of [null, 'bola', 'intra_tenant_rbac'])
-    assert.deepEqual(boardWith('authz', oracle), ['refuted_on_wire'], String(oracle))
+    assert.deepEqual(
+      boardWith('authz', oracle),
+      ['refuted_on_wire', ...DEFECT_ARM(oracle)],
+      String(oracle),
+    )
 })
 
 test('clean twin: a lead refused as a public object still drops a post naming no actors', () => {
   const boardLeads = [{ ...post(ROUTE, DOC), oracle: null }]
-  assert.deepEqual(boardOf({ boardLeads }, [publicObject(DOC)]), ['refuted_on_wire'])
+  assert.deepEqual(boardOf({ boardLeads }, [publicObject(DOC)]), ['refuted_on_wire', CLAIM])
 })
 
 /** SYNTHETIC: a member's served read whose only reject is the missing role premise (admissible). */

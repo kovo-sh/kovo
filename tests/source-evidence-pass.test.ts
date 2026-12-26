@@ -487,7 +487,7 @@ const WEBHOOK_LEAD = [
   '--route',
   'POST /api/webhooks/billing',
   '--oracle',
-  'authz',
+  'auth_bypass',
   'Trusts req.body.accountId <without> verifying the provider signature.',
 ]
 const SINK = { path: 'src/webhooks.js', startLine: 4, endLine: 4 }
@@ -584,7 +584,7 @@ describe('Wave-0 falsification cases through the production close', () => {
         intakeSource: 'board_lead',
         wireWitness: null,
         operation: 'POST /api/webhooks/billing',
-        vulnClass: 'authz',
+        vulnClass: 'auth_bypass',
         origin: ORIGIN,
         exportedTier: 'tier_3_source_evidenced',
         wireProven: false,
@@ -664,7 +664,10 @@ describe('Wave-0 falsification cases through the production close', () => {
   test('TN-1a: a route guarded in source abstains and persists nothing', async t => {
     const run = await closeScan(t, {
       leads: scan =>
-        scan.board('lead', 'src', '--route', 'POST /api/admin/purge', 'purge has no owner check'),
+        scan.board(
+          ...['lead', 'src', '--route', 'POST /api/admin/purge', '--oracle', 'auth_bypass'],
+          'purge has no owner check',
+        ),
       model: {
         tier3: ctx =>
           ctx.toolOutputs.length === 0
@@ -952,7 +955,7 @@ describe('intake exclusions and limits', () => {
       'covered_by_kernel_reject',
     ])
     // Another name for the question, or a class naming no actors, is no second review of it.
-    for (const oracle of ['bfla', 'tenancy'])
+    for (const oracle of ['bfla', 'auth_bypass'])
       assert.deepEqual(kindsOf('safety_blocked_destructive', oracle), [
         'kernel_reject',
         'covered_by_kernel_reject',
@@ -1256,7 +1259,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
             area: 'src',
             route: `POST /decoys/${'x'.repeat(i + 1)}`,
             routePath: null,
-            oracle: 'authz',
+            oracle: 'auth_bypass',
             text: 'The documented check is missing.',
           })),
           approvedOrigins: [g4OriginOf(app)],

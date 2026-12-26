@@ -48,9 +48,7 @@ function promotedLeadKeys(reviewed: LeadsWire | null): ReadonlySet<string> {
   return new Set(
     [
       ...reviewed.judgedAssessments.map(j => j.leadId),
-      ...reviewed.sourceEvidencedFindings.flatMap(f =>
-        f.wireWitness ? [f.wireWitness.leadId] : [],
-      ),
+      ...reviewed.sourceEvidencedFindings.flatMap(f => f.reviewedLeadId ?? []),
     ].map(storedLeadKey),
   )
 }

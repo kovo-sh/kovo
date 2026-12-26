@@ -124,7 +124,9 @@ test('posts group by operation, contract and actors, whatever their order', () =
   const cases = [
     'bola: claim bola, claim idor',
     'intra_tenant_rbac: claim intra_tenant_rbac, claim bfla',
+    // A claim naming no class is argued on both fact sets.
     'unspecified: claim null',
+    'unspecified_input_handling: claim null',
   ]
   assert.deepEqual(decide(posts), cases)
   // Every rotation yields the same three claim sets (the label is the first class named in board order).
@@ -243,12 +245,23 @@ test('a stored source review settles its identical question only', () => {
     decide([post(null), post('bola'), post('bfla')], {
       source: { reviewed: reviewed('unspecified') },
     }),
-    ['already_source_reviewed', 'bola: claim bola', 'bfla: claim bfla'],
+    [
+      'already_source_reviewed',
+      'unspecified_input_handling: claim null',
+      'bola: claim bola',
+      'bfla: claim bfla',
+    ],
   )
   assert.deepEqual(decide([post(null), post('idor')], { source: { reviewed: reviewed('bola') } }), [
     'unspecified: claim null',
+    'unspecified_input_handling: claim null',
     'already_source_reviewed',
   ])
+  // Each review of an untyped claim is settled by its own row alone.
+  assert.deepEqual(
+    decide([post(null)], { source: { reviewed: reviewed('unspecified_input_handling') } }),
+    ['unspecified: claim null', 'already_source_reviewed'],
+  )
 })
 
 const SENTINEL = 'SENTINEL-prior-judgment'

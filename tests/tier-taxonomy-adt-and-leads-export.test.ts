@@ -327,6 +327,7 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     ciExitPolicy: 0,
     sourceFindingId: boardRow.id,
     intakeSource: 'board_lead',
+    reviewedLeadId: null,
     wireWitness: null,
     title: 'Source-evidenced authz defect on POST /api/webhooks/billing',
     vulnClass: 'authz',
@@ -342,6 +343,7 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     citedSpans: [{ spanId: 'span-t3', path: 'src/routes/webhooks.ts', startLine: 42, endLine: 68 }],
   })
   assert.deepEqual(recordOf(witnessed.id).wireWitness, wireWitness)
+  assert.equal(recordOf(witnessed.id).reviewedLeadId, witnessRow.id)
   assert.equal(json.includes(rejected.id), false, 'an unreviewed lead is only counted')
   assert.equal(json.includes('explore_unproved'), false)
 

@@ -20,6 +20,7 @@
  * `settleSourceEvidencedVerdict`). A `clean_twin_fp` that gate would also mint is counted as `gate_fp` too. The live
  * span-claim check is not run (it is taken as consistent), so `gate_fp` is an upper bound of what production would mint.
  */
+import { intakeRefOf } from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -142,10 +143,11 @@ function sourceCasesOf(
     hostDrawOf({ kind: 'seeded', seed: 0 }),
   )
   return intake.flatMap(entry => {
-    if (entry.kind !== 'source_review') return []
+    // An untyped claim is also argued as a defect; the fixtures label the access-control question alone.
+    if (entry.kind !== 'source_review' || entry.case.premise.scope !== 'access_control') return []
     const { case: sourceCase } = entry
     const { origin: from, subject } = sourceCase
-    const id = from.kind === 'board_lead' ? subject.sourceLeadRef : from.witness.kisSnapshotId
+    const id = from.kind === 'kernel_reject' ? from.witness.kisSnapshotId : subject.sourceLeadRef
     return [{ item: items.find(c => c.id === id)!, sourceCase }]
   })
 }
@@ -212,15 +214,12 @@ const REPOS: ReadonlyMap<string, PinnedRepo> = new Map(
 
 /** What the production host gate settles for one decoded reply, were the span-claim check to agree with it. */
 function settlementOf(s: Scenario, reply: DefenseAttorneyReply): SourceEvidenceSettlement {
-  const { origin, vulnClass, unproved } = s.sourceCase
+  const { vulnClass, premise, unproved } = s.sourceCase
   const repo = REPOS.get(s.item.app)!
   return settleSourceEvidencedVerdict({
-    intake:
-      origin.kind === 'board_lead'
-        ? { intakeSource: 'board_lead', wireWitness: null }
-        : { intakeSource: 'kernel_reject_unreviewed', wireWitness: origin.witness },
+    intake: intakeRefOf(s.sourceCase),
     vulnClass,
-    operation: s.offer.operation,
+    premise,
     unproved,
     intakeCommitSha: repo.intakeHeadSha,
     packetSha256: createHash('sha256').update(s.prompt).digest('hex'),

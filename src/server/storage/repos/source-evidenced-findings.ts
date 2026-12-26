@@ -100,7 +100,7 @@ interface StoredSourceEvidencedFindingCore {
 
 export type StoredSourceEvidencedFinding = StoredSourceEvidencedFindingCore &
   (
-    | { readonly intakeSource: 'board_lead'; readonly wireWitness: null }
+    | { readonly intakeSource: 'board_lead' | 'explore_wire'; readonly wireWitness: null }
     | {
         readonly intakeSource: 'kernel_reject_unreviewed'
         readonly wireWitness: StoredSourceEvidenceWireWitness
@@ -184,9 +184,10 @@ function fromRow(row: FindingRow): StoredSourceEvidencedFinding {
   }
   switch (row.intakeSource) {
     case 'board_lead':
+    case 'explore_wire':
       if (row.kisSnapshotId !== null || row.admitClass !== null || row.rejectCode !== null)
         return malformedIntake(row)
-      return { ...core, intakeSource: 'board_lead', wireWitness: null }
+      return { ...core, intakeSource: row.intakeSource, wireWitness: null }
     case 'kernel_reject_unreviewed':
       if (row.kisSnapshotId === null || row.admitClass === null || row.rejectCode === null)
         return malformedIntake(row)
