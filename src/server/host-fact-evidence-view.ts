@@ -32,7 +32,7 @@ import type {
   WireHeaderLines,
 } from './kernel/evidence-view/types.ts'
 import { frameResponseWireBody } from './kernel/evidence-view/wire-completeness.ts'
-import { verifyHostRecordSignature } from './kernel/invariants/crypto-forgery.ts'
+import { verifyHostRecordSignature } from './core/receipts/host-record-hmac.ts'
 import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
 
 /** Why a rebuilt exchange stays a claim. */

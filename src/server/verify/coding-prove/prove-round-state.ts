@@ -28,11 +28,9 @@ import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
 import type { KernelHandleCollision } from '../../kernel/primitives/index.ts'
 import type { ObligationUnsat } from '../../kernel/primitives/index.ts'
 import type { HostMintedBooleanPair } from '../../kernel/support/boolean-pair.ts'
-import type {
-  HostMintedBooleanPairChallenge,
-  HostMintedExpressionChallenge,
-  HostMintedOracle,
-} from '../../proof-receipt.ts'
+import type { HostMintedExpressionChallenge } from '../../core/receipts/receipt-records.ts'
+import type { HostMintedBooleanPairChallenge } from '../../kernel/support/boolean-parity-core.ts'
+import type { HostMintedOracle } from '../../kernel/support/host-mint-oracle.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
 import {
@@ -47,7 +45,7 @@ import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts
 import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
-import { machineCode } from './prove-terminal-evidence.ts'
+import { machineCode } from './settlement-result.ts'
 import { wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'

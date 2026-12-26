@@ -22,7 +22,8 @@
  *     distinct configured persona's), else `direct`. `email_write` is never derived
  *     from hop order: the host records no token-delivery or redemption fact to rest it on.
  */
-import { sha256Hex, type CausalEdgeBinding, type HopReceipt } from '../../composite-receipt.ts'
+import { sha256Hex } from '../../composite-receipt.ts'
+import type { CausalEdgeBinding, HopReceipt } from '../../core/receipts/receipt-schemas.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { assertNever } from '../../run-status.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'

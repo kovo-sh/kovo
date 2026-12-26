@@ -16,7 +16,7 @@ import { isCurrentGoalRevisionFinding, projectRunFindings } from '../findings-vi
 import type { FindingsViewInputRow } from '../findings-view.ts'
 import { buildCoverageGapReport } from './app/export/coverage-gaps/coverage-gaps.ts'
 import { FindingCodec } from './core/dedup/finding-codec.ts'
-import type { ProofReceipt } from './proof-receipt.ts'
+import type { ProofReceipt } from './core/receipts/receipt-schemas.ts'
 import { brokerExchanges, facts as factsTable, findings as findingsTable, replaySpecs, retestRuns } from './storage/schema.ts'
 import { canonicalJson } from './core/scope/policy.ts'
 import type { Store } from './store.ts'

@@ -13,7 +13,7 @@
  * (`composite-grade.ts`).
  */
 import type { Finding, HttpMethod } from '../../domain.ts'
-import type { RoleName } from '../oracle-invariants.ts'
+import type { RoleName } from '../kernel/ir/oracle-invariants-types.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import type { ReplayProofReceiptRow } from '../storage/schema.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'

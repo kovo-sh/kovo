@@ -4,7 +4,7 @@
  * workspace-scoped config + subpath/symbol reachability, and host-verified live vs sibling control agree.
  * Defensive QA framing: falsifies dependency-only alerts, backport mismatches, and soft-404s.
  */
-import { createHash } from 'node:crypto'
+
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { foldSealedOutcome, foldStatus, type SealedOutcome } from '../support/typed-outcome.ts'
 import {
@@ -15,6 +15,29 @@ import {
   normalizeHttpOrigin,
   type HostVerifiedExchangeWitness,
 } from '../support/host-exchange-witness.ts'
+import {
+  type ScaSeverity,
+  type ModernSaasOracleVerdict,
+  CONTROL_CHAR_RE,
+  HTTP_METHOD_RE,
+  rejectModernSaasVerdict,
+  isSafeRepoRelativePath,
+  normalizeCleanPath,
+  extractContentTypeMime,
+} from '../support/modern-saas-custody-bind.ts'
+export {
+  type ModernSaasOracleId,
+  type ScaSeverity,
+  type ModernSaasOracleVerdict,
+  CONTROL_CHAR_RE,
+  HTTP_METHOD_RE,
+  type HostExchangeDigestInput,
+  computeHostExchangeContentDigest,
+  rejectModernSaasVerdict,
+  isSafeRepoRelativePath,
+  normalizeCleanPath,
+  extractContentTypeMime,
+} from '../support/modern-saas-custody-bind.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/sca.ts` must classify (it fails `tsc` on a gap). */
 export type ScaRejectCode =
@@ -75,12 +98,6 @@ export {
   normalizeHttpOrigin,
   type HostVerifiedExchangeWitness,
 }
-
-export type ModernSaasOracleId =
-  | 'sca_corroborated_cve'
-  | 'signed_url_upload_policy'
-  | 'xff_ratelimit_bypass'
-export type ScaSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info'
 export type ScaConfigMatchStatus =
   | 'confirmed_config_match'
   | 'plausible_only'
@@ -92,31 +109,6 @@ export type ScaReachabilityStatus =
   | 'imported_only'
   | 'declared_only'
   | 'not_applicable'
-
-export interface ModernSaasOracleVerdict {
-  readonly confirmed: boolean
-  readonly oracleId: ModernSaasOracleId
-  readonly severity?: ScaSeverity
-  readonly reason: string
-  readonly rejectedBy: string | null
-  readonly missingEvidence: readonly string[]
-  readonly evidence: Readonly<Record<string, unknown>>
-}
-
-export const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
-export const HTTP_METHOD_RE = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/i
-
-export interface HostExchangeDigestInput {
-  readonly exchangeId: string
-  readonly origin: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly status: number | null
-  readonly requestHeaders?: Readonly<Record<string, string>> | null
-  readonly responseHeaders?: Readonly<Record<string, string>> | null
-  readonly rawRequestBody?: string | null
-  readonly rawResponseBody?: string | null
-}
 export interface ScaVulnerableRangeBound {
   readonly introduced?: string | null
   readonly fixed?: string | null
@@ -182,14 +174,19 @@ interface ParsedComparator {
 const ADVISORY_ID_RE = /^(?:CVE-\d{4}-\d{4,}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/i
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._/-]{0,213}$/i
 const SEMVER_RE =
+  // @syntactic-regex: lexer SemVer 2.0.0 §2
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$/
+// @syntactic-regex: lexer SemVer 2.0.0 §9
 const NUMERIC_IDENT_RE = /^(?:0|[1-9]\d*)$/
+// @syntactic-regex: lexer SemVer 2.0.0 §9
 const LEADING_ZERO_DIGITS_RE = /^0\d+$/
+// @syntactic-regex: lexer SemVer 2.0.0 §9
 const PRERELEASE_IDENT_RE = /^[0-9A-Za-z-]+$/
+// @syntactic-regex: lexer SemVer 2.0.0 §11 comparator
 const RANGE_TOKEN_RE = /^(<=|>=|<|>|=)?\s*([^\s,]+)\s*(?:,\s*)?/
-const WINDOWS_DRIVE_RE = /^[A-Za-z]:/
-const PERCENT_TRAVERSAL_RE = /%(?:2e|2f|5c|3b)/i
+// @syntactic-regex: wire-grammar WHATWG HTML §13.1 document start
 const HTML_BODY_START_RE = /^(?:<!doctype\s+html\b|<html\b)/i
+// @syntactic-regex: wire-grammar WHATWG HTML §13.1 document start
 const HTML_FRAGMENT_START_RE = /^(?:<!doctype\s+html\b|<(?:html|head|body|script|div)\b)/i
 /**
  * R3-05 (C84-W2 review): the live-handler credit stays these exact wire statuses, never the whole typed `2xx` band. A
@@ -221,50 +218,6 @@ const SEVERITY_MAP: ReadonlyMap<string, ScaSeverity> = new Map([
 const hasText = (v: unknown): boolean => v != null && String(v).trim() !== ''
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
 const splitSegs = (p: string): string[] => (p === '/' ? [] : p.slice(1).split('/'))
-
-function canonicalHeaderEntries(headers: Readonly<Record<string, string>> | null | undefined) {
-  if (!headers || typeof headers !== 'object') return [] as Array<readonly [string, string]>
-  return Object.entries(headers)
-    .map(([k, v]) => [k.toLowerCase(), String(v)] as const)
-    .sort((a, b) =>
-      a[0] !== b[0] ? (a[0] < b[0] ? -1 : 1) : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0,
-    )
-}
-
-export function computeHostExchangeContentDigest(input: HostExchangeDigestInput): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify({
-        exchangeId: input.exchangeId.trim(),
-        origin: input.origin.trim().toLowerCase(),
-        method: input.method.trim().toUpperCase(),
-        pathAndQuery: input.pathAndQuery,
-        status: input.status,
-        requestHeaders: canonicalHeaderEntries(input.requestHeaders),
-        responseHeaders: canonicalHeaderEntries(input.responseHeaders),
-        rawRequestBody: input.rawRequestBody ?? '',
-        rawResponseBody: input.rawResponseBody ?? '',
-      }),
-    )
-    .digest('hex')
-}
-
-export function rejectModernSaasVerdict(
-  oracleId: ModernSaasOracleId,
-  rejectedBy: string,
-  missingEvidence: readonly string[],
-  reason: string,
-  evidence: Record<string, unknown> = {},
-): ModernSaasOracleVerdict {
-  return Object.freeze({
-    confirmed: false,
-    oracleId,
-    reason,
-    rejectedBy,
-    missingEvidence: Object.freeze([...missingEvidence]),
-    evidence: Object.freeze({ ...evidence }),
-  })
-}
 
 const rej = (
   suffix: ScaRejectCode,
@@ -482,47 +435,9 @@ function evaluateVulnerableRange(installed: ParsedSemver, range: string | ScaVul
   return err('unsupported_range_type')
 }
 
-export function isSafeRepoRelativePath(raw: unknown): raw is string {
-  if (typeof raw !== 'string') return false
-  const p = raw.trim()
-  if (
-    !p ||
-    p !== raw ||
-    CONTROL_CHAR_RE.test(p) ||
-    p.startsWith('/') ||
-    p.endsWith('/') ||
-    p.includes('\\') ||
-    p.includes('://')
-  )
-    return false
-  if (WINDOWS_DRIVE_RE.test(p) || PERCENT_TRAVERSAL_RE.test(p)) return false
-  return p.split('/').every(s => s.length > 0 && s !== '.' && s !== '..')
-}
-
 const isUnderLockfileWorkspace = (file: string, lockfilePath: string) => {
   const slash = lockfilePath.lastIndexOf('/')
   return slash < 0 || file.startsWith(`${lockfilePath.slice(0, slash)}/`)
-}
-
-export function normalizeCleanPath(raw: unknown, allowQuery: boolean): string | null {
-  const t = cleanStr(raw)
-  if (
-    !t ||
-    !t.startsWith('/') ||
-    t.startsWith('//') ||
-    CONTROL_OR_SPACE_RE.test(t) ||
-    t.includes('\\') ||
-    PERCENT_TRAVERSAL_RE.test(t)
-  )
-    return null
-  const qIdx = t.indexOf('?'),
-    hIdx = t.indexOf('#')
-  if (!allowQuery && (qIdx >= 0 || hIdx >= 0)) return null
-  const pathOnly = t.slice(0, Math.min(qIdx >= 0 ? qIdx : t.length, hIdx >= 0 ? hIdx : t.length))
-  const segs = pathOnly.split('/').slice(1)
-  if (pathOnly.length > 1 && segs[segs.length - 1] === '') segs.pop()
-  if (segs.some(s => s === '' || s === '.' || s === '..' || s.includes(';'))) return null
-  return segs.length === 0 ? '/' : `/${segs.join('/')}`
 }
 
 const isParamSegment = (s: string) =>
@@ -558,22 +473,6 @@ function isTrueSiblingPath(live: string, neg: string): boolean {
     !isParamSegment(nf) &&
     !isWildcardSegment(nf)
   )
-}
-
-export function extractContentTypeMime(
-  contentType: unknown,
-  headers: Readonly<Record<string, string>> | null | undefined,
-): string | null {
-  let raw = cleanStr(contentType) || null
-  if (!raw && headers && typeof headers === 'object') {
-    for (const [k, v] of Object.entries(headers)) {
-      if (k.toLowerCase() === 'content-type' && typeof v === 'string' && v.trim()) {
-        raw = v.trim()
-        break
-      }
-    }
-  }
-  return raw ? raw.split(';')[0]!.trim().toLowerCase() : null
 }
 
 function stripLeadingHtmlComments(body: string): string {
