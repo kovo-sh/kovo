@@ -100,7 +100,8 @@ function followRef(
   for (const raw of pointer.split('/').slice(1)) {
     const verbatim = pointerKey(raw)
     // A pointer in a URI fragment is percent-encoded (`#/~1users~1%7Bid%7D`); a key spelled verbatim wins.
-    const step = pointerStep(value, verbatim) ?? pointerStep(value, pointerKey(percentDecoded(raw) ?? raw))
+    const step =
+      pointerStep(value, verbatim) ?? pointerStep(value, pointerKey(percentDecoded(raw) ?? raw))
     if (!step) return null
     value = step.value
   }
