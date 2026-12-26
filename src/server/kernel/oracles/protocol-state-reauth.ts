@@ -24,7 +24,8 @@
  * `forced_session_invalidation` (`isolated_generation_target`): a non-elevated actor's probe ends ANOTHER principal's
  * live session. principal_b's read is served before the probe and the byte-identical replay on the same credential is
  * auth-denied after it; an older bystander session of a third principal is served before principal_b's reads and again
- * after principal_b's denial (a global expiry, restart or key rotation would end it too); the probe never presents the
+ * after principal_b's denial (a global expiry, restart or key rotation would end it too), on a read the target denies
+ * `401` / `403` without credentials (data it serves to anyone shows no live session); the probe never presents the
  * principal_b's fingerprint, and no actor exchange (probe, baseline or in-window call) carries, in any plane, a token only
  * principal_b or bystander session holds; and every exchange the host recorded inside the principal_b window is the actor's
  * own (a principal_b self-logout, an admin kill or any other principal's call there may be what ended the session).
@@ -639,6 +640,17 @@ function boundOperation(
 
 // ===== forced_session_invalidation =====
 
+/**
+ * P0 8d621c6af1: `x` is the bystander's exact read sent with no credential. Its `401` / `403` is what makes a served
+ * bystander replay evidence of a live session: public data, or an optional-auth viewer beside it, is served to an
+ * expired session too, whatever its JSON shape or verb. principal_b's own `401` never stands in for it (a server may
+ * refuse a revoked session and still treat an expired one as anonymous).
+ */
+const isAnonymousReplay = (read: ProtocolReadArm, x: ProtocolReadArm): boolean =>
+  credentialFree(x) &&
+  controlArmBound(read, x, 'credential_free') &&
+  bindEvidence([armOperation(read, x)]).bound
+
 /** Floor of a session-held token (the host's exact-scrub persona-secret needle floor): shorter runs are vocabulary. */
 const MIN_HELD_TOKEN_CHARS = 8
 /** Separators around an opaque token (RFC 6750 b64token alphabet plus `%`; `=` splits a cookie pair / padding). */
@@ -809,6 +821,10 @@ const FSI_REJECTS = {
     'bystander_alive_after',
     'The bystander session also ended (global expiry).',
   ],
+  bystander_read_unproven: [
+    'anonymous_bystander_read_denied',
+    "The bystander's exact read sent without credentials was not recorded as denied 401/403.",
+  ],
   missing_transcript: ['host_transcript', 'Host transcript missing or malformed.'],
   foreign_window_exchange: [
     'actor_only_window',
@@ -911,13 +927,20 @@ export function evaluateForcedSessionInvalidation(
   ])
   if (held === 'unobserved') return fail('missing_transcript', ev)
   if (held !== null) return fail('probe_presents_victim_credential', ev)
+  // Every recorded anonymous replay of the bystander read is denied: a served one voids the control (no cherry-picking).
+  const anon = input.transcript.filter(
+    (x): x is ProtocolReadArm => !!x && isAnonymousReplay(ctrl, x),
+  )
+  if (anon.length === 0 || !anon.every(authDeniedOnWire)) return fail('bystander_read_unproven', ev)
   // R3-05 P0-6: the bystander credential was live at `ctrl`, so only a mint that may precede `ctrl` can make it younger
   // than the victim's (whose session then simply expires first): an uncited exchange on no attested principal (a login
-  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes.
+  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes. A
+  // denied anonymous replay of the bystander read mints nothing.
   const mint = input.transcript.find(
     x =>
       !!x &&
       !cited.has(x.exchangeId) &&
+      !anon.includes(x) &&
       !H.spanPrecedes(ctrl, x) &&
       (!H.principal(x) ||
         (H.principal(x) === bystander && H.fingerprint(x) !== H.fingerprint(ctrl))),

@@ -14,6 +14,8 @@ const REFUTED = {
   // token endpoint accepts a wrong secret, or the actor's own redeemed credential reaches it too (no escalation).
   baseline_not_denied: 'attempt_defect',
   anon_control_not_denied: 'attempt_defect',
+  // C104a forced_session_invalidation: the bystander's exact read sent without credentials is missing or served: the read shows no live session.
+  bystander_read_unproven: 'attempt_defect',
   wrong_secret_accepted: 'attempt_defect',
   own_credential_reaches_probe: 'attempt_defect',
   // C56 M8: an echoed (not minted) artifact, an open redeemer, parallel 200s without distinct witnessed effects

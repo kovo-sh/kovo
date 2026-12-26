@@ -334,6 +334,29 @@
             "endedAtMs": 55,
             "requestBody": "{\"query\":\"query Home { __typename viewer { __typename user { id muted } } posts { __typename id } }\"}",
             "responseBody": "{\"data\":{\"__typename\":\"Query\",\"viewer\":{\"__typename\":\"Viewer\",\"user\":{\"id\":\"carol\",\"muted\":false}},\"posts\":[{\"__typename\":\"Post\",\"id\":\"p1\"},{\"__typename\":\"Post\",\"id\":\"p2\"}]}}"
+          },
+          {
+            "exchangeId": "anon-read",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": "{\"query\":\"query Home { __typename viewer { __typename user { id muted } } posts { __typename id } }\"}",
+            "responseBody": "{\"errors\":[{\"message\":\"unauthenticated\"}]}"
           }
         ]
       }
