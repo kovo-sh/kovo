@@ -133,7 +133,7 @@
     "src/server/proof-receipt.ts::verifyReceipt": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/proof-receipt.ts::verifyRedirectRule": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/proof-receipt.ts::verifyTimingRule": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
-    "src/server/proof-receipt.ts::verifyWebhookRule": "BH86-KERNEL-SELECTION-BINDING: 4 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
+    "src/server/kernel/causal/adapters/webhook-causal-adapter.ts::adaptWebhookForgery": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/protocol/operation-ir.ts::protocolOperationsOverlapForPublicVeto": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/retry-governor.ts::deriveImpactRemediationCode": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them."
   },
