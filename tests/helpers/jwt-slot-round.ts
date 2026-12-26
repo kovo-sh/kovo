@@ -150,8 +150,17 @@ export function slotCorpusPins() {
       expected: { confirmed: false, reason },
     })
     return [
-      { id: `${name}-tp`, side: 'tp' as const, request: slotRequestOf(s), expected: { confirmed: true } },
-      fp('clean-verifier', 'probe_not_served', slotRequestOf(s, r => void (r.probe.status = 401))),
+      {
+        id: `${name}-tp`,
+        side: 'tp' as const,
+        request: slotRequestOf(s),
+        expected: { confirmed: true },
+      },
+      fp(
+        'clean-verifier',
+        'probe_not_served',
+        slotRequestOf(s, r => void (r.probe.status = 401)),
+      ),
       fp(
         'target-served-token',
         'probe_token_target_served',
