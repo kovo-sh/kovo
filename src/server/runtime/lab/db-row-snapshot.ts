@@ -48,13 +48,21 @@ export interface DbRowTarget {
   readonly owner: { readonly principal: string; readonly tenant: string } | null
 }
 
-/** A keyed row to read: plain, or with its last present observation (a gone row then keeps its surviving links). */
-export type DbReadTarget = DbRowTarget | ObservedRowTarget
-
 /** The round's personas (owners AND outsiders) whose live identities the capture resolves custody against. */
 export interface DbSnapshotOwnershipContext {
   readonly personas: readonly LabPlantPersona[]
 }
+
+/**
+ * A later read of one bracket: `lastPresent` holds each keyed row as the latest earlier read that found it present saw
+ * it, so a row gone by this read keeps its surviving grant frontier (`classifyDepartedFrontier`, read live).
+ */
+export interface DbBracketReadContext extends DbSnapshotOwnershipContext {
+  readonly lastPresent: readonly DbRowObservation[]
+}
+
+/** What a keyed capture is read under: a lone read, or a later read of a bracket. */
+export type DbReadContext = DbSnapshotOwnershipContext | DbBracketReadContext
 
 /**
  * A capture's rows as read (`complete`: every keyed row, sorted, plus their grant frontier `links`), or why none ride.
@@ -152,8 +160,8 @@ export type DbSnapshotPort =
   | {
       readonly kind: 'bound'
       readonly capture: (
-        targets: readonly DbReadTarget[],
-        ownership: DbSnapshotOwnershipContext,
+        targets: readonly DbRowTarget[],
+        ownership: DbReadContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
       readonly locate: (
@@ -189,8 +197,8 @@ export type DbSnapshotPort =
        */
       readonly capturePlant: (
         plantIndex: number,
-        targets: readonly DbReadTarget[],
-        ownership: DbSnapshotOwnershipContext,
+        targets: readonly DbRowTarget[],
+        ownership: DbReadContext,
         signal: AbortSignal,
       ) => Promise<DbSnapshotReadOutcome>
       /** DB-BINDING S2: the owner-create span's pre-create read of every lab database (`captureCreatePreSnapshot`). */
@@ -260,10 +268,10 @@ const truncated = (cause: Extract<DbSnapshotCapture, { kind: 'truncated' }>['cau
 async function readTargets(
   plant: DbPlant,
   graph: DbSchemaGraph,
-  targets: readonly DbReadTarget[],
+  targets: readonly (DbRowTarget | ObservedRowTarget)[],
   signal: AbortSignal,
 ): Promise<Read> {
-  type Spec = { target: DbReadTarget; columns: [string, ...string[]] }
+  type Spec = { target: DbRowTarget | ObservedRowTarget; columns: [string, ...string[]] }
   const specs: (Spec & Extract<ReturnType<typeof keyedRowSelect>, { kind: 'select' }>)[] = []
   for (const target of targets) {
     const t = graph.tables.get(target.table)
@@ -311,10 +319,23 @@ function observationsOf(
 }
 
 /** Distinct targets in `(table, pk)` order: one read per key (a repeated key never reads twice). */
-function distinctTargets(targets: readonly DbReadTarget[]): DbReadTarget[] {
-  const byKey = new Map<string, DbReadTarget>()
+function distinctTargets(targets: readonly DbRowTarget[]): DbRowTarget[] {
+  const byKey = new Map<string, DbRowTarget>()
   for (const t of targets) byKey.set(JSON.stringify([t.table, t.pk]), t)
   return [...byKey.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
+}
+
+/** `targets`, each with the row its bracket last read present (`DbBracketReadContext`). */
+function observedTargets(
+  targets: readonly DbRowTarget[],
+  context: DbReadContext,
+): readonly (DbRowTarget | ObservedRowTarget)[] {
+  if (!('lastPresent' in context)) return targets
+  const seen = new Map(context.lastPresent.map(r => [JSON.stringify([r.table, r.pk]), r] as const))
+  return targets.map(t => {
+    const lastPresent = seen.get(JSON.stringify([t.table, t.pk]))
+    return lastPresent === undefined ? t : { ...t, lastPresent }
+  })
 }
 
 /**
@@ -324,12 +345,12 @@ function distinctTargets(targets: readonly DbReadTarget[]): DbReadTarget[] {
  */
 export async function captureDbRowSnapshot(
   plant: DbPlant,
-  targets: readonly DbReadTarget[],
-  ownershipContext: DbSnapshotOwnershipContext,
+  targets: readonly DbRowTarget[],
+  ownershipContext: DbReadContext,
   signal: AbortSignal,
   knownGraph: DbSchemaGraph,
 ): Promise<DbSnapshotReadOutcome> {
-  const keyed = distinctTargets(targets)
+  const keyed = observedTargets(distinctTargets(targets), ownershipContext)
   const tables = [...new Set(keyed.map(t => t.table))].sort(byText)
   const none = new Map<string, LiveOwnershipProof>()
   const outcome = (

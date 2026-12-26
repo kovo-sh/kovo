@@ -163,10 +163,9 @@ export function changedTablesOf(
   after: HostDbRowSnapshotFact,
 ): readonly string[] | null {
   if (before.capture.kind !== 'complete' || after.capture.kind !== 'complete') return null
-  const moved = mutatedRowsOf(
-    observedRowsOf(before.capture),
-    observedRowsOf(after.capture),
-  ).map(r => r.table)
+  const moved = mutatedRowsOf(observedRowsOf(before.capture), observedRowsOf(after.capture)).map(
+    r => r.table,
+  )
   return [...new Set(moved)].sort()
 }
 

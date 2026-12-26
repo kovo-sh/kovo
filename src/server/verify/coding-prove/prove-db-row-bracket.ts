@@ -43,7 +43,7 @@ import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/a
 import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { DbReadTarget, DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
+import type { DbBracketReadContext, DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   controlDemandKeyOf,
@@ -263,18 +263,16 @@ async function sendPeerTransitionWindow(
 }
 
 /**
- * The scope's rows, each with the latest bracket read that saw it present: a row the probe deleted keeps its surviving
- * ancestors and siblings in `links` (read live again), so the kernel's frame check compares the same frontier.
+ * The scope's ownership context plus each row as the latest bracket read that saw it present: a row the probe deleted
+ * keeps its surviving ancestors and siblings in `links` (read live again), so the kernel's frame check compares the
+ * same frontier.
  */
-function observedTargetsOf(state: RoundState, scope: DbBracketScope): DbReadTarget[] {
+function bracketReadContextOf(state: RoundState, scope: DbBracketScope): DbBracketReadContext {
   const seen = new Map<string, DbRowObservation>()
   for (const { fact } of state.dbRowSnapshots.snapshots)
     for (const row of fact.capture.kind === 'complete' ? fact.capture.rows : [])
       if (row.presence === 'present') seen.set(JSON.stringify([row.table, row.pk]), row)
-  return scope.targets.map(t => {
-    const lastPresent = seen.get(JSON.stringify([t.table, t.pk]))
-    return lastPresent === undefined ? t : { ...t, lastPresent }
-  })
+  return { ...scope.ownership, lastPresent: [...seen.values()] }
 }
 
 /**
@@ -296,7 +294,7 @@ export async function captureRoundDbSnapshot(
   if (have.has(phase) || (prior !== null && !have.has(prior))) return null
   const slot = { kind: 'phase', phase: kernelPhaseOf(phase) } as const
   const signed = await signRoundDbRead(core, state, slot, 'round_tick', () =>
-    captureOn(bound, scope.plant, observedTargetsOf(state, scope), scope.ownership, signal),
+    captureOn(bound, scope.plant, scope.targets, bracketReadContextOf(state, scope), signal),
   )
   // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
   if (signed === null) return null

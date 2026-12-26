@@ -685,8 +685,7 @@ function tasksLab(guard: TaskGuard, planting: TaskPlanting) {
               "UPDATE projects SET title = title || '.' WHERE id = (SELECT project_id FROM tasks WHERE id = ?)",
             ).run(id)
           db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
-        }
-        else db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(sent.title, id)
+        } else db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(sent.title, id)
         return json(200, { ok: true })
       } finally {
         db.close()

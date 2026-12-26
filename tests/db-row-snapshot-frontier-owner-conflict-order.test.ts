@@ -16,7 +16,7 @@ import { after, describe, it } from 'node:test'
 import { createDbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   captureDbRowSnapshot,
-  type DbReadTarget,
+  type DbReadContext,
   type DbRowTarget,
 } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import {
@@ -151,8 +151,11 @@ async function aroundWrite(sql: string, setup = '') {
   const plant = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, sqliteExecutor())
   const signal = new AbortController().signal
   const graph = await plant.introspect(signal)
-  const read = async (phase: 's1' | 's2', target: DbReadTarget): Promise<HostDbRowSnapshotFact> => {
-    const out = await captureDbRowSnapshot(plant, [target], { personas: PERSONAS }, signal, graph)
+  const read = async (
+    phase: 's1' | 's2',
+    context: DbReadContext,
+  ): Promise<HostDbRowSnapshotFact> => {
+    const out = await captureDbRowSnapshot(plant, [TASK], context, signal, graph)
     const at = phase === 's1' ? 1 : 3
     return signHostDbRowSnapshotFact(
       {
@@ -168,11 +171,10 @@ async function aroundWrite(sql: string, setup = '') {
       KEY,
     )
   }
-  const pre = await read('s1', TASK)
-  const lastPresent = rowsOf(pre, 'rows')[0]!
+  const pre = await read('s1', { personas: PERSONAS })
   exec(`PRAGMA foreign_keys = ${sql.includes('projects WHERE') ? 'OFF' : 'ON'}; ${sql}`)
-  const post = await read('s2', { ...TASK, lastPresent })
-  return { pre, post, unhinted: await read('s2', TASK) }
+  const post = await read('s2', { personas: PERSONAS, lastPresent: rowsOf(pre, 'rows') })
+  return { pre, post, unhinted: await read('s2', { personas: PERSONAS }) }
 }
 
 function rowsOf(fact: HostDbRowSnapshotFact, part: 'rows' | 'links'): readonly DbRowObservation[] {
