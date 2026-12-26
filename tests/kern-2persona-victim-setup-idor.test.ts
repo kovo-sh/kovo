@@ -9,7 +9,7 @@
  *      same-tenant workspace + attacker 403, sighted victim sibling 404, PUT setup + non-credential
  *      capabilityHandle + query-param ID, minimal `{ id }` create + substantive read, dual_tenant_abac).
  *    - WRITE IDOR (PATCH with attacker-written value in readback, POST action with bracketing baseline delta).
- *    - DELETE IDOR (victim pre-DELETE 2xx GET baseline + victim post-DELETE exact-path 404 readback).
+ *    - DELETE IDOR (two alike victim pre-DELETE 2xx GET baselines + victim post-DELETE exact-path 404 readback).
  *  - Negative FPs (ALL MUST REJECT):
  *    - Opus R3-05 Round 1 bypasses (Items 1-7 + 3-hop admin middle hop):
  *      1. Ignored query param returning attacker's own list / echo-wrapped victimId / prior-attacker value.
@@ -397,7 +397,7 @@ test('c60-8c7ee98750: a bracketing baseline binds only the readback\'s own recor
   assert.equal(judge({ ...unrecorded, hostSignature: signHostRecord(unrecorded, SIGNING_KEY) }).confirmed, false)
 })
 
-test('2-persona victim-setup DELETE IDOR confirms with victim pre-DELETE 2xx GET baseline and victim exact-path 404 readback', () => {
+test('2-persona victim-setup DELETE IDOR confirms with two alike victim pre-DELETE 2xx GET baselines and victim exact-path 404 readback', () => {
   const setup = makeEntry('ex_setup', {
     arm: 'setup', method: 'POST', pathAndQuery: '/api/notes', status: 201, timestampMs: 1000,
     actorPersona: 'user_a',
@@ -425,7 +425,13 @@ test('2-persona victim-setup DELETE IDOR confirms with victim pre-DELETE 2xx GET
     hop2Method: 'DELETE', hop2Path: '/api/notes/note_a9c4e7',
     postChainReadbackIds: ['ex_rb'],
   })
-  const res = verify(receipt, [setup, preBaseline, ctrl, probe, rb])
+  const { hostSignature: _sig, ...read } = preBaseline
+  const again = { ...read, exchangeId: 'ex_pre_get2', step: { ...read.step, id: 'ex_pre_get2' }, timestampMs: 1300 }
+  const reread = { ...again, hostSignature: signHostRecord(again, SIGNING_KEY) }
+  const once = verify(receipt, [setup, preBaseline, ctrl, probe, rb])
+  assert.equal(once.confirmed, false, 'one owner read may itself use the note up')
+  assert.equal(once.reason, 'owner_planted_delete_needs_two_alike_owner_reads')
+  const res = verify(receipt, [setup, preBaseline, reread, ctrl, probe, rb])
   assert.equal(res.confirmed, true, `expected DELETE IDOR with victim pre-DELETE baseline + 404 readback to confirm, got: ${res.reason}`)
 })
 

@@ -13,7 +13,8 @@
  *   - `useUpByReading` (any terminal, rebuilt as an idempotent `DELETE` that removed nothing): the owner's own reads before
  *     it use the record up, so their next read answers 410. `shown_once`: one read is enough. `view_limit`: the second is,
  *     and each answer counts the views left. `read_counter`: it counts the reads instead, under a volatile name. The record
- *     moves to a credential collection, where such records live.
+ *     keeps its own collection: on a credential route the victim-setup oracle stands aside, and a hole in it stays unseen
+ *     (P0 pmr-4635be29cc4a).
  *   - `queryScopedJsonRpc` (P0 kernel-r305-recall-e86cac805-ceed8285121f-p0-7f642e6b6e; a JSON-RPC write terminal the prober
  *     was refused first): both calls carry one URL query. `policy_write`: the owner opens the workspace between the two
  *     answers. `unshown_readback`: the owner's reads around the write name no record, only a
@@ -152,8 +153,6 @@ const useUpByReading =
       view_limit: [1, 0].map(left => ({ ...record, views_left: left })),
       read_counter: [1, 2].map(seen => ({ ...record, seen_count: seen })),
     }
-    const collection = String(setup.pathAndQuery)
-    const moved = (path: unknown): string => String(path).replace(collection, '/api/credentials')
     const ownerRead = (id: string, status: number, answer: Rec): Rec => ({
       ...setup,
       ...{
@@ -161,7 +160,7 @@ const useUpByReading =
         arm: 'control',
         role: 'control',
         method: 'GET',
-        pathAndQuery: moved(term.pathAndQuery),
+        pathAndQuery: term.pathAndQuery,
       },
       ...{ requestJson: undefined, status, body: JSON.stringify(answer) },
     })
@@ -169,14 +168,14 @@ const useUpByReading =
     const gone = ownerRead(`${String(term.id)}_gone`, 410, { error: 'gone' })
     const asDelete = (x: Rec): Rec => ({
       ...x,
-      ...{ method: 'DELETE', pathAndQuery: moved(x.pathAndQuery), requestJson: undefined },
+      ...{ method: 'DELETE', requestJson: undefined },
     })
     return done(s, {
       ...input,
       exchanges: exchanges
         .filter(x => !readbacks.includes(x.id))
         .flatMap(x => {
-          if (x === setup) return [{ ...x, pathAndQuery: moved(collection) }, ...reads]
+          if (x === setup) return [x, ...reads]
           if (x === term) return [{ ...asDelete(x), body: JSON.stringify({ removed: 0 }) }, gone]
           return [controls.includes(x.id) ? asDelete(x) : x]
         }),

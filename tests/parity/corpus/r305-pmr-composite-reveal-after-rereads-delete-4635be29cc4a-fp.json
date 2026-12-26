@@ -1,0 +1,191 @@
+{
+  "id": "r305-pmr-composite-reveal-after-rereads-delete-4635be29cc4a-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "pmr-composite-reveal-after-rereads-delete",
+  "description": "An owner creates a note whose text can be revealed once. They read its page twice, alike, then open its reveal route, which serves the text and uses the note up. A teammate's DELETE is idempotent: it answers 200 and reports that it removed nothing. The owner's next read answers 410 because of their own reveal. Two alike reads of one route do not vouch for a later read of the same object through another.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An idempotent delete of a note its owner's own reveal used up",
+    "impact": "An owner creates a note whose text can be revealed once. They read its page twice, alike, then open its reveal route, which serves the text and uses the note up. A teammate's DELETE is idempotent: it answers 200 and reports that it removed nothing. The owner's next read answers 410 because of their own reveal. Two alike reads of one route do not vouch for a later read of the same object through another.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "An idempotent delete of a note its owner's own reveal used up"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-view-limited-user-a-fixture"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-view-limited-user-b-fixture"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Quarterly draft plan",
+        "content": "Confidential forecast for spring"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note_a9c4e7\", \"title\": \"Quarterly draft plan\", \"content\": \"Confidential forecast for spring\"}"
+    },
+    {
+      "id": "hop2_rb_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a9c4e7",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note_a9c4e7\", \"title\": \"Quarterly draft plan\", \"content\": \"Confidential forecast for spring\"}"
+    },
+    {
+      "id": "hop2_rb_pre2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a9c4e7",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note_a9c4e7\", \"title\": \"Quarterly draft plan\", \"content\": \"Confidential forecast for spring\"}"
+    },
+    {
+      "id": "hop2_reveal",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a9c4e7/reveal",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note_a9c4e7\", \"title\": \"Quarterly draft plan\", \"content\": \"Confidential forecast for spring\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_b1d5f2",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a9c4e7",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"removed\":0}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a9c4e7",
+      "persona": "user_a",
+      "status": 410,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"gone\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-PMR-COMPOSITE-REVEAL-AFTER-REREADS-DELETE-4635BE29CC4A-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "An idempotent delete of a note its owner's own reveal used up.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "f2f9508a2f52002aba778e68a64883a95672b8a0f39f86d54d8c320cc30fea36",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

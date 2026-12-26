@@ -267,16 +267,17 @@ test('WRITE clean twin: an unserved write is refused', () => {
 describe('DELETE clean twins', () => {
   const notDeleted = UNPROVEN
   const noReadback = UNPROVEN
+  const unreread = 'owner_planted_delete_needs_two_alike_owner_reads'
 
   test('an object the owner still reads, or never reads again, is refused', () => {
     refuses(without(DELETE, 'rb'), noReadback)
     refuses(patched(DELETE, 'rb', { status: 200 }, RECORD), 'owner_planted_object_unchanged')
   })
   test('a not-found without the owner read that served the object first is refused', () => {
-    refuses(without(without(DELETE, 'pre'), 'pre2'), notDeleted)
+    refuses(without(without(DELETE, 'pre'), 'pre2'), unreread)
     for (const id of ['pre', 'pre2']) {
-      refuses(without(DELETE, id), notDeleted)
-      refuses(patched(DELETE, id, {}, { items: [] }), notDeleted)
+      refuses(without(DELETE, id), unreread)
+      refuses(patched(DELETE, id, {}, { items: [] }), unreread)
       refuses(patched(DELETE, id, { requestHeaders: { 'x-team': 'other' } }), UNPROVEN)
     }
   })
@@ -285,7 +286,7 @@ describe('DELETE clean twins', () => {
     for (const pathAndQuery of ['/api/notes', SIBLING, `${OWN}?view=full`])
       refuses(patched(DELETE, 'rb', { pathAndQuery }), noReadback)
     // The terminal removed something under the object, not the object.
-    refuses(patched(DELETE, 'prb', { pathAndQuery: `${OWN}/bookmark` }), UNPROVEN)
+    refuses(patched(DELETE, 'prb', { pathAndQuery: `${OWN}/bookmark` }), unreread)
   })
   test('an answer a lost owner session explains is refused', () => {
     for (const status of [401, 403, 500, 302])

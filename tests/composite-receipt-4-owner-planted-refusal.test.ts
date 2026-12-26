@@ -35,11 +35,11 @@ const noShare = (e: Exchange): readonly Exchange[] => (e.id === SHARE ? [] : [e]
 /** The control's refusal as a `404`, which only the victim-setup arm reads as a denial. */
 const hidden = (e: Exchange): Exchange =>
   e.id === CONTROL ? { ...e, status: 404, body: '{"error":"not_found"}' } : e
-/** The same chain with a `DELETE` terminal, the owner's read before it and the owner's `404` after it. */
+/** The same chain with a `DELETE` terminal, the owner's two reads before it and the owner's `404` after it. */
 const deletion = (e: Exchange): readonly Exchange[] => {
   if (e.id === CONTROL) {
     const seen = { ...e, id: 'owner_before', persona: 'user_a', status: 200, body: OWNED }
-    return [seen, { ...e, method: 'DELETE' }]
+    return [seen, { ...seen, id: 'owner_again' }, { ...e, method: 'DELETE' }]
   }
   if (e.arm !== 'probe') return [e]
   const gone = {
