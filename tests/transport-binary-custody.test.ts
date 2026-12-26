@@ -1,7 +1,7 @@
 /**
  * Broker binary response custody (council c54 M1/M3, Gate 1): non-UTF-8 bodies round-trip byte-exact through
- * `rawResponseBodyBase64` (HTTP/1 + HTTP/2), UTF-8 bodies carry no base64, a non-UTF-8 body holding an effective
- * secret fails closed (no base64, digest over the redacted text), duplicate `Location` lines report `locationCount`,
+ * `rawResponseBodyBase64` (HTTP/1 + HTTP/2), UTF-8 bodies carry no base64, an effective secret in a non-UTF-8 body is
+ * masked in place at equal length, duplicate `Location` lines report `locationCount`,
  * and an over-ceiling header surfaces `headerTruncated`. Real 127.0.0.1 HTTP/1.1 and h2c servers (no stubbed transport).
  */
 import assert from 'node:assert/strict'
@@ -39,6 +39,7 @@ const ZIP_BODY = zipOf([
 ])
 const SECRET_BODY = Buffer.concat([highBits.subarray(0, 40), Buffer.from(SECRET), highBits])
 const JSON_BODY = '{"ok":true,"name":"café"}'
+const NO_SHIELD = { canaries: [], clipped: false } as const
 const LONG_HEADER = 'v'.repeat(3000)
 
 let h1Origin = ''
@@ -198,30 +199,27 @@ describe('broker binary response custody', () => {
     assert.deepEqual(events, [])
   })
 
-  test('non-UTF-8 body holding an effective secret fails closed: no base64, digest never over the secret', async () => {
+  test('non-UTF-8 body holding an effective secret keeps every other byte: the secret is masked in place', async () => {
     assert.equal(isUtf8(SECRET_BODY), false)
     const { res, events } = await exchange(false, h1Origin, '/secret-bin', {
       secrets: [{ value: SECRET, placeholder: '[caller-secret]' }],
     })
-    assert.equal(res.rawResponseBodyBase64, undefined)
+    const masked = Buffer.from(res.rawResponseBodyBase64 ?? '', 'base64')
+    const at = SECRET_BODY.indexOf(SECRET)
+    const expected = Buffer.from(SECRET_BODY).fill('*', at, at + SECRET.length)
+    assert.deepEqual(masked, expected)
     assert.equal(res.body.includes(SECRET), false)
     assert.notEqual(res.bodySha256, sha256(SECRET_BODY))
     assert.notEqual(res.bodySha256, sha256(SECRET_BODY.toString('utf8')))
-    assert.equal(res.bodySha256, sha256(res.body), 'digest covers the redacted projection only')
-    assert.equal(
-      res.bodyTruncated,
-      true,
-      'a lossy scrubbed binary capture is flagged, never silent',
-    )
-    assert.deepEqual(res.secretScrubbedBody, { ceilingCut: false })
-    assert.equal(
-      responseBodyCeilingCut(res),
-      false,
-      'a scrubbed body is not a response-body ceiling cut',
-    )
+    assert.equal(res.bodySha256, sha256(masked), 'digest covers the masked bytes only')
+    assert.equal(res.bodyTruncated, false, 'every byte was captured')
+    assert.equal(res.secretScrubbedBody, undefined)
     assert.deepEqual(
       events.map(e => [e.kind, e.detail?.outcome]),
-      [['broker.response.binary_secret_scrub_checked', 'secret_scrubbed']],
+      [
+        ['broker.response.binary_secret_scrub_checked', 'masked'],
+        ['broker.response.binary_masked', 'masked'],
+      ],
     )
   })
 
@@ -254,25 +252,35 @@ describe('projectResponseBodyCustody', () => {
       rawBody,
       safeBody: rawBody,
       effectiveSecrets: [],
+      ...NO_SHIELD,
     })
     assert.deepEqual(c, { outcome: 'utf8', bodySha256: sha256(rawBody) })
   })
 
-  test('an exact-byte secret hit fails closed even when the text redaction missed it', () => {
+  test('an exact-byte secret hit is masked even when the text redaction missed it', () => {
     const bytes = Buffer.concat([highBits, Buffer.from(SECRET)])
     const text = bytes.toString('utf8')
     const c = projectResponseBodyCustody(bytes, {
       rawBody: text,
       safeBody: text,
       effectiveSecrets: [{ value: SECRET, placeholder: '[s]' }],
+      ...NO_SHIELD,
     })
-    assert.equal(c.outcome, 'secret_scrubbed')
-    assert.equal('rawResponseBodyBase64' in c, false)
+    assert.ok(c.outcome === 'masked')
+    assert.equal(c.maskedSpanCount, 1)
+    const out = Buffer.from(c.rawResponseBodyBase64, 'base64')
+    assert.deepEqual(out, Buffer.concat([highBits, Buffer.alloc(SECRET.length, '*')]))
   })
 
-  test('any span the text redaction scrubbed fails closed even without an exact-byte hit', () => {
+  test('a span the text redaction scrubbed but the byte mask cannot find fails closed', () => {
     const safeBody = rawBody.replace('tail', '[redacted]')
-    const c = projectResponseBodyCustody(rawBytes, { rawBody, safeBody, effectiveSecrets: [] })
+    const c = projectResponseBodyCustody(rawBytes, {
+      rawBody,
+      safeBody,
+      effectiveSecrets: [],
+      canaries: [],
+      clipped: false,
+    })
     assert.deepEqual(c, {
       outcome: 'secret_scrubbed',
       bodySha256: sha256(safeBody),
@@ -285,6 +293,7 @@ describe('projectResponseBodyCustody', () => {
       rawBody: 'other',
       safeBody: 'other',
       effectiveSecrets: [],
+      ...NO_SHIELD,
     })
     assert.equal(c.outcome, 'secret_scrubbed')
   })
@@ -294,6 +303,7 @@ describe('projectResponseBodyCustody', () => {
       rawBody,
       safeBody: rawBody,
       effectiveSecrets: [{ value: 'ail', placeholder: '[x]' }],
+      ...NO_SHIELD,
     })
     assert.equal(c.outcome, 'preserved')
   })

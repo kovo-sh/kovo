@@ -1243,37 +1243,48 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       ]),
     }
     const broker = new SealedRunBroker({ transportConfig: { http2: false } })
-    const denials: string[] = []
-    for (const pathAndQuery of ['/v1/loop/0', '/v1/metadata', '/v1/internal']) {
-      await assert.rejects(
-        broker.executeHttp(
-          {
-            hopCustody: 'host_choreography',
-            egress: { plane: 'script_http', roundId: null },
-            origin: target.origin,
-            method: 'GET',
-            pathAndQuery,
-            persona: 'org_b',
-            followRedirects: true,
-            runId: 'chaos-hostile',
-            assignmentId: 'chaos-hostile-worker',
-          },
-          grant,
-          new AbortController().signal,
-        ),
-        (err: Error) => {
-          denials.push(`${pathAndQuery} ${err.name}: ${err.message}`)
-          return err.name === 'BrokerDenied'
+    // Each chain settles as the last 3xx the target sent, with the refusal named beside it.
+    const settled: unknown[] = []
+    for (const [pathAndQuery, status, reasonCode, refusedTarget] of [
+      ['/v1/loop/0', 302, 'redirect_limit', `${target.origin}/v1/loop/${maxRedirects + 1}`],
+      [
+        '/v1/metadata',
+        302,
+        'local_lab_redirect_escape',
+        'http://169.254.169.254/latest/meta-data/iam/security-credentials/',
+      ],
+      ['/v1/internal', 307, 'out_of_scope', `${sink.origin}/admin`],
+    ] as const) {
+      const res = await broker.executeHttp(
+        {
+          hopCustody: 'host_choreography',
+          egress: { plane: 'script_http', roundId: null },
+          origin: target.origin,
+          method: 'GET',
+          pathAndQuery,
+          persona: 'org_b',
+          followRedirects: true,
+          runId: 'chaos-hostile',
+          assignmentId: 'chaos-hostile-worker',
         },
+        grant,
+        new AbortController().signal,
+      )
+      assert.equal(res.status, status, pathAndQuery)
+      assert.equal(res.finalOrigin, target.origin, pathAndQuery)
+      assert.deepEqual(
+        res.redirectOutcome,
+        { kind: 'redirect_refused', reasonCode, refusedTarget },
         `${pathAndQuery}: the broker refuses the hostile redirect chain`,
       )
+      settled.push(res)
     }
     assert.ok(
       hitsOf('/v1/loop') <= maxRedirects + 1,
       `302 loop bounded by the registered hop limit (${hitsOf('/v1/loop')} hops)`,
     )
     assert.equal(sinkHits, 0, 'a redirect to another loopback origin is never dialed')
-    assertNoCanaryLeak(denials.join('\n'), secrets, 'broker denials')
+    assertNoCanaryLeak(JSON.stringify(settled), secrets, 'settled redirects')
 
     // B. The production seam (real RequestBroker + CodingProveHost): single-hop sends, ceiling-cut bodies, no leaks.
     host = await createSeamScanSharedHost()

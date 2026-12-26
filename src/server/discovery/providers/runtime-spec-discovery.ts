@@ -324,15 +324,13 @@ export async function walkMountedSpecPlan<Hit, Stop>(
 }
 
 /**
- * A denial refuses only one location iff the origin had already answered it (the redirect it named was refused, e.g.
- * to an out-of-scope single sign-on host) or admission matched the path-prefix denylist
- * rule. `explicit_denylist` alone is ambiguous (an origin-wide denylist entry shares the reason code), so any other
+ * A denial refuses only one location iff admission matched the path-prefix denylist rule (a refused redirect is no
+ * denial: it settles as the origin's own 3xx). `explicit_denylist` alone is ambiguous (an origin-wide denylist entry shares the reason code), so any other
  * pre-wire denial fails closed and ends the walk. An origin-wide revocation mid-exchange ends it at the next location.
  */
 const EXPLICIT_DENYLIST: AdmissionReasonCode = 'explicit_denylist'
 const isPathLevelDenial = (err: BrokerDenied): boolean =>
-  err.answered ||
-  (err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE)
+  err.reasonCode === EXPLICIT_DENYLIST && err.matchedRule === EXPLICIT_DENYLIST_PATH_RULE
 
 /**
  * Probe one origin: the locations its root `Link` header declares (the well-known API catalog read as a catalog), one walk
@@ -407,7 +405,7 @@ async function probeOrigin(
       switch (failure.kind) {
         case 'circuit_open':
           return { kind: 'stop', reason: 'circuit_open' }
-        // A refused redirect or a path-prefix operator denylist refuses only this location: skip it and keep walking the
+        // A path-prefix operator denylist refuses only this location: skip it and keep walking the
         // origin. Every other denial (origin denylist, scope, tier, egress) is origin-wide or unscoped and ends the walk.
         case 'denied':
           return isPathLevelDenial(failure.denial)

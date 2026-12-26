@@ -44,6 +44,7 @@ import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
+import type { RedirectOutcome } from './broker-redirect-outcome.ts'
 import { forkHopSessionOf } from './broker-fork-session.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { JarLineage, WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
@@ -137,6 +138,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     hops: {
       redirectOrigins: string[]
       redirectPaths: readonly string[]
+      redirectOutcome: RedirectOutcome
       injectedCsrfHeaderName?: string | undefined
       /** Broker-observed CSRF carriers of the exchange (`broker-csrf-wire-binding.ts`). */
       csrfCarriers: CsrfWireCarriers
@@ -214,6 +216,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       rawBody,
       safeBody,
       effectiveSecrets,
+      canaries: [
+        ...(req.roundMints ?? []),
+        ...[...(grant.personas?.values() ?? [])].flatMap(p => p.canaryMarkers ?? []),
+      ],
+      clipped: response.bodyTruncated === true,
     })
     const store = this.options.storage ?? grant.storage
     emitBinaryCustodyEvents(store, runKey, custody, bodyBytes)
@@ -264,6 +271,13 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       redirectOrigins: hops.redirectOrigins,
       finalPathAndQuery: redact(`${url.pathname}${url.search}`, effectiveSecrets),
       redirectPaths: hops.redirectPaths.map(p => redact(p, effectiveSecrets)),
+      redirectOutcome:
+        hops.redirectOutcome.kind === 'final'
+          ? hops.redirectOutcome
+          : {
+              ...hops.redirectOutcome,
+              refusedTarget: redact(hops.redirectOutcome.refusedTarget, effectiveSecrets),
+            },
       method: req.method,
       pathAndQuery: redact(req.pathAndQuery, effectiveSecrets),
       personaHandle: personaHandle ?? null,
@@ -278,7 +292,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       bodySha256: custody.bodySha256,
       bodyBytes,
       ...responseBodyCaptureProjection(custody, response.bodyTruncated === true),
-      ...(custody.outcome === 'preserved'
+      ...(custody.outcome === 'preserved' || custody.outcome === 'masked'
         ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
         : {}),
       ...(response.locationCount !== undefined ? { locationCount: response.locationCount } : {}),

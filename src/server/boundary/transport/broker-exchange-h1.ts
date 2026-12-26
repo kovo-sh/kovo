@@ -33,6 +33,12 @@ import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { mintRedirectHopArmIdentity } from './broker-arm-identity.ts'
+import { rawWirePathOf } from './admitted-request-target.ts'
+import {
+  FINAL_REDIRECT_OUTCOME,
+  type RedirectOutcome,
+  type RedirectRefusalCode,
+} from './broker-redirect-outcome.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 type H1Options = Parameters<RequestBroker['executePreparedHttp']>[4]
@@ -61,6 +67,7 @@ interface H1HopState extends ExchangeHopState {
   readonly redirectHopArmIdentities: Readonly<HostArmIdentity>[]
   stripSensitiveHeaders: boolean
   redirect: number
+  redirectOutcome: RedirectOutcome
 }
 
 /** HTTP/1.1 layer of `RequestBroker`. */
@@ -86,6 +93,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       csrfWireBinding: null,
       stripSensitiveHeaders: false,
       redirect: 0,
+      redirectOutcome: FINAL_REDIRECT_OUTCOME,
     }
     const s = fresh as H1HopState
     const stages: ExchangeHooks['stages'] = {
@@ -129,14 +137,43 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const hop = this.admissionEngine.admitScopeHop(s.url, grant, {
       allowQuery: true,
       redirectHop: s.redirect > 0,
-      ...(s.redirect === 0 && s.prepared.rawPath !== undefined ? { rawWirePath: true } : {}),
+      target: s.redirect === 0 ? s.prepared.target : undefined,
     })
     if (!hop.allowed) {
-      const runId = runScopeKey(this.resolveScopeRunKey(req, grant))
-      const scope = { kind: 'run_origin', runId, origin: s.url.origin } as const
-      this.purgeSessionJars(scope, this.options.storage ?? grant.storage)
+      this.purgeHopOriginJars(req, grant, s.url)
       this.denyH1Hop(s, req, grant, hop.reason)
     }
+  }
+
+  private purgeHopOriginJars(req: BrokerHttpRequest, grant: Grant, url: URL): void {
+    const runId = runScopeKey(this.resolveScopeRunKey(req, grant))
+    const scope = { kind: 'run_origin', runId, origin: url.origin } as const
+    this.purgeSessionJars(scope, this.options.storage ?? grant.storage)
+  }
+
+  /** Why the broker will not follow a redirect to `target` (`null`: it may). Reads the exchange, never changes it. */
+  private redirectTargetRefusal(
+    s: H1HopState,
+    grant: Grant,
+    target: URL,
+  ): { readonly reasonCode: RedirectRefusalCode; readonly message: string } | null {
+    if (s.redirect === maxRedirects)
+      return {
+        reasonCode: 'redirect_limit',
+        message: 'The response could not be followed within the redirect limit.',
+      }
+    // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
+    // redirect must never carry it to an external host — even if that host was (mis)scoped.
+    if (s.localLab && !whenCanonicalOrigin(isLocalLabRedirectTargetOrigin)(target.origin))
+      return {
+        reasonCode: 'local_lab_redirect_escape',
+        message: 'Local-lab requests may not follow redirects outside the isolated lab network.',
+      }
+    const hop = this.admissionEngine.admitScopeHop(target, grant, {
+      allowQuery: true,
+      redirectHop: true,
+    })
+    return hop.allowed ? null : { reasonCode: hop.reasonCode, message: hop.reason }
   }
 
   /**
@@ -345,7 +382,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
 
   /**
    * Follow a `Location` redirect (3xx without `Location`, e.g. a Next.js Server Action 303 +
-   * `x-action-redirect`, is not followable: it is the final recorded exchange, never a tool error).
+   * `x-action-redirect`, is not followable: it is the final recorded exchange, never a tool error). A refused target
+   * (limit, malformed, lab containment, scope) settles the received 3xx with its `redirectOutcome`; a state-changing
+   * redirect that needs an approval still throws (`authorizeH1RedirectTarget`).
    */
   private async followH1Redirect(
     s: H1HopState,
@@ -364,20 +403,34 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       location: response.headers.location ?? null,
     })
     if (next.kind === 'final') return
+    // Every refusal is decided before the exchange advances: the received 3xx then settles as its own response.
+    if (next.kind === 'malformed_location') {
+      const refusedTarget = String(response.headers.location)
+      this.auditRefusedHop(s, req, grant, {
+        ...{ method: s.activeMethod, url: s.url },
+        message: 'The redirect destination is invalid.',
+      })
+      s.redirectOutcome = {
+        kind: 'redirect_refused',
+        reasonCode: 'malformed_location',
+        refusedTarget,
+      }
+      return
+    }
+    // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
+    // redirect is not mistaken for an out-of-scope hop.
+    next.url.hash = ''
+    const refusal = this.redirectTargetRefusal(s, grant, next.url)
+    if (refusal !== null) {
+      const { reasonCode, message } = refusal
+      this.auditRefusedHop(s, req, grant, { method: s.activeMethod, url: next.url, message })
+      if (reasonCode === 'out_of_scope') this.purgeHopOriginJars(req, grant, next.url)
+      s.redirectOutcome = { kind: 'redirect_refused', reasonCode, refusedTarget: next.url.href }
+      return
+    }
     // Per-hop identity: this hop's own sent bytes, before `s.url` / headers advance to the next hop.
     s.redirectHopArmIdentities.push(this.mintRedirectHopIdentity(s, req, grant))
-    const deny = (message: string): never => this.denyH1Hop(s, req, grant, message)
-    if (s.redirect === maxRedirects)
-      return deny('The response could not be followed within the redirect limit.')
-    if (next.kind === 'malformed_location') return deny('The redirect destination is invalid.')
-    // A `#fragment` is client-side only and never reaches the wire: drop it before hop admission so a fragment
-    // redirect is not mistaken for an out-of-scope hop (which would purge the run's session jars).
-    next.url.hash = ''
     s.url = next.url
-    // Local-lab containment: Tier-3 auto-approval is bound to the isolated lab origin, so a
-    // redirect must never carry it to an external host — even if that host was (mis)scoped.
-    if (s.localLab && !whenCanonicalOrigin(isLocalLabRedirectTargetOrigin)(s.url.origin))
-      return deny('Local-lab requests may not follow redirects outside the isolated lab network.')
     if (next.body === 'drop') {
       s.activeMethod = 'GET'
       s.activeBody = undefined
@@ -392,7 +445,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           await req.egress.admitRepeatedWrite({ method: s.activeMethod, url: s.url.href })
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err)
-        return deny(`The redirected write was refused: ${reason}`)
+        return this.denyH1Hop(s, req, grant, `The redirected write was refused: ${reason}`)
       }
     }
     s.activeHeaders = Object.fromEntries(next.headers)
@@ -432,7 +485,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           plane: s.redirect === 0 ? req.egress.plane : 'broker_redirect',
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
         })
-        const hopRawPath = s.redirect === 0 ? s.prepared.rawPath : undefined
+        const hopRawPath = s.redirect === 0 ? rawWirePathOf(s.prepared.target) : undefined
         ctx.hop.method = s.activeMethod
         if (s.redirect === 0) s.wireRequestBody = s.hopBody ?? null
         ctx.hop.wire = {
@@ -502,6 +555,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         ctx.result = this.projectExchangeResult(s, req, grant, {
           redirectOrigins: [...s.redirectOrigins],
           redirectPaths: s.redirectPaths,
+          redirectOutcome: s.redirectOutcome,
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
           csrfCarriers: s.csrfCarriers,
           csrfWireBinding: s.csrfWireBinding,

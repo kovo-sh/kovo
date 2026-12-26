@@ -10,13 +10,14 @@
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
-  canonicalPathAndQuery,
   hasUnsafeAdmissionPath,
+  isRouteDenylisted,
   originRoleFor,
 } from '../../core/scope/policy.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import { computeHostApprovalRiskFloor, detectMultipartRequest } from './approval-judge.ts'
 import { isLocalLabRedirectTargetOrigin } from './approval-judge-stages.ts'
+import { classifyRequestTarget, targetReadings } from './admitted-request-target.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 import {
   admitRequestPayload,
@@ -64,14 +65,14 @@ const URL_FRAGMENT_RULE = 'admission.denied.url_fragment_forbidden'
 const URL_FRAGMENT_REASON =
   'HTTP wire paths must not include a #fragment; pass protocol operations in headers/body.'
 
-/** True only for single-hop, non-burst local-lab HTTP requests explicitly stamped with `rawWirePath`. */
-function isRawWirePathEligible(
+/** Whether the request may carry an `ambiguous` target: a single, non-burst local-lab HTTP hop only. */
+function admitsAmbiguousTarget(
   request: AdmissionRequest,
   localLab: boolean,
   kind: AdmissionRequestKind,
 ): boolean {
   return (
-    request.rawWirePath === true &&
+    request.singleHop === true &&
     localLab &&
     kind === 'http' &&
     request.redirectHop !== true &&
@@ -101,11 +102,10 @@ export function admitRequest(
   if (isAdmissionDecision(headers)) return headers
   const payload = admitRequestPayload(core.host, headers)
   if (isAdmissionDecision(payload)) return payload
-  const allowRawWirePath = isRawWirePathEligible(request, prelude.localLab, prelude.kind)
+  const { hasDestructiveContent } = core.host
   if (
-    allowRawWirePath &&
-    prelude.rawPath !== payload.canonical &&
-    core.host.hasDestructiveContent(prelude.rawPath)
+    payload.target.kind === 'ambiguous' &&
+    [payload.target.raw, ...targetReadings(payload.target)].some(hasDestructiveContent)
   ) {
     return prelude.build(
       'deny',
@@ -126,11 +126,9 @@ export function admitRequest(
   const contract = admitScopeContract(classified)
   if (isAdmissionDecision(contract)) return contract
   const decision = admitStateChange(classified, contract)
-  // The target-URL stage already denied raw wire paths outside the request-target range: never silently drop.
-  if (decision.allowed && allowRawWirePath) {
-    return { ...decision, rawPath: prelude.rawPath }
-  }
-  return decision
+  return decision.allowed
+    ? { ...decision, target: payload.target, uploadBody: payload.uploadBody }
+    : decision
 }
 
 /** Grant, kill switch, Tier 0 offline gate, and origin/URL parsing (steps 0-2). */
@@ -382,10 +380,8 @@ function admitTargetUrl(
     effectiveScopePolicy,
   } = ctx
   // 4. Path & URL safety + origin scope + explicit denylist
-  const allowRawWirePath = isRawWirePathEligible(request, localLab, kind)
-  const rawIsAbsolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawPath)
-  const rawHasUnsafePath = hasUnsafeAdmissionPath(rawPath)
-  if (!allowRawWirePath && rawHasUnsafePath) {
+  const target = classifyRequestTarget(rawPath, url, admitsAmbiguousTarget(request, localLab, kind))
+  if (target === null && hasUnsafeAdmissionPath(rawPath)) {
     return build(
       'deny',
       'malformed_path',
@@ -394,13 +390,11 @@ function admitTargetUrl(
       { normalizedOrigin: initialOrigin, normalizedPath: rawPath, localLab },
     )
   }
+  const rawIsAbsolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawPath)
   if (
-    ((allowRawWirePath || !rawIsAbsolute) && !rawPath.startsWith('/')) ||
+    (!rawIsAbsolute && !rawPath.startsWith('/')) ||
     rawPath.startsWith('//') ||
-    (allowRawWirePath && (rawPath.startsWith('/\\') || rawPath.includes('#'))) ||
-    rawPath.length > MAX_ADMISSION_PATH_LENGTH ||
-    // Raw wire targets fail closed outside Node's visible request-target range (space, controls, DEL, > 0xff).
-    (allowRawWirePath ? /[^\u0021-\u007e\u0080-\u00ff]/ : /[\r\n\0]/).test(rawPath)
+    rawPath.length > MAX_ADMISSION_PATH_LENGTH
   ) {
     return build(
       'deny',
@@ -412,7 +406,6 @@ function admitTargetUrl(
       { normalizedOrigin: initialOrigin, normalizedPath: rawPath, localLab },
     )
   }
-  const canonical = canonicalPathAndQuery(`${url.pathname}${url.search}`)
   if (url.origin !== initialOrigin) {
     return build(
       'deny',
@@ -422,12 +415,7 @@ function admitTargetUrl(
       { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
     )
   }
-  if (
-    !allowRawWirePath &&
-    (canonical === null ||
-      hasUnsafeAdmissionPath(canonical) ||
-      canonical !== `${url.pathname}${url.search}`)
-  ) {
+  if (target === null) {
     return build(
       'deny',
       'malformed_path',
@@ -436,7 +424,6 @@ function admitTargetUrl(
       { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
     )
   }
-  const effectiveCanonical = canonical ?? normalizedPath
 
   // An exact granted loopback origin (scheme + host + port) admits plaintext + its own port without local-lab.
   const grantedLoopback = isGrantedLoopbackOrigin(initialOrigin, o =>
@@ -509,16 +496,31 @@ function admitTargetUrl(
     )
   }
 
-  const explicitDenied = checkExplicitDenylist(core.options, initialOrigin, effectiveCanonical)
-  if (explicitDenied) {
-    return build('deny', 'explicit_denylist', explicitDenied.matchedRule, explicitDenied.reason, {
-      normalizedOrigin: initialOrigin,
-      normalizedPath,
-      localLab,
-      parsedUrl: url,
-    })
+  for (const reading of targetReadings(target)) {
+    const denied = checkExplicitDenylist(core.options, initialOrigin, reading)
+    if (denied) {
+      return build('deny', 'explicit_denylist', denied.matchedRule, denied.reason, {
+        normalizedOrigin: initialOrigin,
+        normalizedPath,
+        localLab,
+        parsedUrl: url,
+      })
+    }
+    if (
+      target.kind === 'ambiguous' &&
+      effectiveScopePolicy &&
+      isRouteDenylisted(effectiveScopePolicy, reading)
+    ) {
+      return build(
+        'deny',
+        'staging_denylist',
+        'scope_policy:staging_denylist',
+        'A reading of the ambiguous request path is on the staging denylist.',
+        { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
+      )
+    }
   }
-  return { ...ctx, canonical: effectiveCanonical }
+  return { ...ctx, canonical: normalizedPath, target }
 }
 
 /** Caller header validation, plus the complete WebSocket admission branch (step 5). */
@@ -751,12 +753,15 @@ function admitClassification(
     environmentMode: effectiveScopePolicy?.mode ?? null,
     ...(confirmedGraphqlEndpoints !== undefined ? { confirmedGraphqlEndpoints } : {}),
   }
-  const leaseEligibleForRequest = isDurableRouteLeaseEligible(classification, {
-    isRaceBurst: request.isRaceBurst === true,
-    scope: 'any',
-    pathAndQuery: canonical,
-    context: leaseMatchContext,
-  })
+  // A durable lease covers a route; an ambiguous target names more than one.
+  const leaseEligibleForRequest =
+    ctx.target.kind === 'canonical' &&
+    isDurableRouteLeaseEligible(classification, {
+      isRaceBurst: request.isRaceBurst === true,
+      scope: 'any',
+      pathAndQuery: canonical,
+      context: leaseMatchContext,
+    })
   return {
     ...ctx,
     decisionHeaders,

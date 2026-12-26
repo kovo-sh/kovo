@@ -174,7 +174,6 @@ describe('per-hop fork dial on the broker', () => {
           origin: logical,
           method: 'GET',
           pathAndQuery: raw,
-          rawWirePath: true,
           followRedirects: false,
           forkDial: dialOf(),
         },

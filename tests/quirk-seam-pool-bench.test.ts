@@ -407,7 +407,7 @@ describe('in_process_only seam pool', () => {
             origin: lease.origin,
             method: 'GET',
             pathAndQuery: path,
-            rawWirePath: true,
+            followRedirects: false,
             maxBodyBytes: 100,
             wholeBodyMaxBytes: 10_000,
             onRawResponse: raw => void (whole = raw.wholeBytes?.length),

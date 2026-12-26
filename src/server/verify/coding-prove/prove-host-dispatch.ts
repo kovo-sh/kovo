@@ -106,6 +106,7 @@ import {
   anonControlJarOf,
 } from './choreography/csrf-surface-custody.ts'
 import { custodyMintsOf, type RoundState } from './prove-round-state.ts'
+import { execMintsWireOf } from './prove-exec-mints.ts'
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
 import {
   forkDialWireOf,
@@ -480,6 +481,7 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
+          ...execMintsWireOf(state),
           ...routeStampOf(state, p),
           // A round-0 explore hop rides its dial's `ExploreCustody`: shared recon (non-destructive) or an S_0 fork.
           hopCustody: hopCustodyOf(core, state.explore, p.dial),

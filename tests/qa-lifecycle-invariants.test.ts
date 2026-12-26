@@ -40,7 +40,7 @@ import {
   isTerminalRunStatus as isArtifactTtlTerminalRunStatus,
   purgeExpiredArtifacts,
 } from '../src/server/storage/artifact-ttl.ts'
-import { BrokerCircuitOpen, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { BrokerCircuitOpen, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { EgressGateway } from '../src/server/boundary/egress/gateway.ts'
 import {
@@ -1079,20 +1079,20 @@ describe('Matrix 4: Real loopback network-edge fixtures (308 apex->www, uniform 
     assert.deepEqual(brokerRes.redirectOrigins, [apexLoopbackOrigin, wwwLocalhostOrigin])
     assert.deepEqual(brokerRes.redirectPaths, ['/pricing?plan=pro'])
 
-    // (e) RequestBroker refuses out-of-scope 308 redirect target fail-closed
+    // (e) RequestBroker never follows an out-of-scope 308: the received redirect settles, refused
     const apexOnlyGrant = makeBrokerGrant([apexLoopbackOrigin])
-    await assert.rejects(
-      broker.executeHttp({
-        hopCustody: 'host_choreography',
-        egress: { plane: 'script_http', roundId: null },
-        origin: apexLoopbackOrigin,
-        method: 'GET',
-        pathAndQuery: '/pricing',
-        followRedirects: true,
-      }, apexOnlyGrant, signal),
-      (err: unknown) => err instanceof BrokerDenied,
-      'Out-of-scope 308 redirect target must fail closed with BrokerDenied',
-    )
+    const refused = await broker.executeHttp({
+      hopCustody: 'host_choreography',
+      egress: { plane: 'script_http', roundId: null },
+      origin: apexLoopbackOrigin,
+      method: 'GET',
+      pathAndQuery: '/pricing',
+      followRedirects: true,
+    }, apexOnlyGrant, signal)
+    assert.equal(refused.status, 308)
+    assert.equal(refused.finalOrigin, apexLoopbackOrigin)
+    assert.ok(refused.redirectOutcome?.kind === 'redirect_refused')
+    assert.equal(refused.redirectOutcome.reasonCode, 'out_of_scope')
   })
 
   test('uniform 401 edge wall: does not trip circuit breaker and bounds auto-reauth to a single retry', async t => {

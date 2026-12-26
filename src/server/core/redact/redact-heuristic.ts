@@ -50,16 +50,29 @@ function replacePatternOnView(
 
 export const MAX_REDACT_INPUT_BYTES = 4_194_304
 
-function applyHeuristicRedaction(text: string): RedactedWireBody {
+/** Renders one matched run: its first `keep` characters stay, the rest is the secret. */
+type RenderHit = (match: string, keep: number, placeholder: string) => string
+
+const withPlaceholder: RenderHit = (match, keep, placeholder) => match.slice(0, keep) + placeholder
+const atEqualLength: RenderHit = (match, keep) =>
+  match.slice(0, keep) + '*'.repeat(match.length - keep)
+
+const PLACEHOLDER = '[redacted]'
+
+function applyHeuristicRedaction(
+  text: string,
+  render: RenderHit = withPlaceholder,
+): RedactedWireBody {
+  const whole = (match: string): string => render(match, 0, PLACEHOLDER)
   const { credentialPatterns, maskStructuredCapabilityTags, redactHeaderLineMatch } = redactHost()
   // Shorter than the smallest credential pattern: nothing to scrub, the text is already wire-safe.
   if (!text || text.length < 7) return text as RedactedWireBody
   let out = text
-  out = out.replace(credentialPatterns[0]!, '[redacted]')
+  out = out.replace(credentialPatterns[0]!, whole)
   if (out.includes('eyJ')) {
-    out = out.replace(credentialPatterns[1]!, '[redacted]')
+    out = out.replace(credentialPatterns[1]!, whole)
   }
-  out = redactPemPrivateKeys(out)
+  out = redactPemPrivateKeys(out, whole)
   // Structured capability tags are masked from the heuristic header / key-value patterns; replacements always render from
   // the original text, so an unmasked view (no `cap:` tag present) behaves exactly like a plain `replace`.
   if (out.includes(':')) {
@@ -71,15 +84,20 @@ function applyHeuristicRedaction(text: string): RedactedWireBody {
         const origMatch = orig.slice(m.index, m.index + m[0].length)
         const colon = origMatch.indexOf(':')
         const hdrVal = colon >= 0 ? origMatch.slice(colon + 1).trim() : ''
-        return OPAQUE_V9_CAP_HEADER_RE.test(hdrVal) ? origMatch : redactHeaderLineMatch(origMatch)
+        if (OPAQUE_V9_CAP_HEADER_RE.test(hdrVal)) return origMatch
+        // A redacted line is a verbatim prefix of the match, then the placeholder.
+        const line = redactHeaderLineMatch(origMatch)
+        return line === origMatch
+          ? line
+          : render(origMatch, line.length - PLACEHOLDER.length, PLACEHOLDER)
       },
     )
   }
   out = out.replace(credentialPatterns[3]!, (m: string, index: number, orig: string) =>
-    isSyntheticProbeSentinelMatch(orig, m, index) ? m : '[redacted]',
+    isSyntheticProbeSentinelMatch(orig, m, index) ? m : whole(m),
   )
   out = out.replace(BASIC_AUTH_TOKEN_RE, (m: string, value: string) =>
-    isTokenShaped(value) ? '[redacted]' : m,
+    isTokenShaped(value) ? whole(m) : m,
   )
   if (out.includes(':') || out.includes('=')) {
     out = replacePatternOnView(
@@ -104,13 +122,15 @@ function applyHeuristicRedaction(text: string): RedactedWireBody {
           if (OPAQUE_V9_CAP_HANDLE_RE.test(kvVal)) return origMatch
           if (/^bearer$/i.test(kvVal) && OPAQUE_V9_CAP_FOLLOWING_RE.test(following))
             return origMatch
-          return '[redacted]'
+          return whole(origMatch)
         }
         const origPrefix = orig.slice(m.index, m.index + jsonPrefix.length)
         const origValue = orig.slice(m.index + jsonPrefix.length, m.index + m[0].length)
         if (OPAQUE_V9_CAP_HANDLE_QUOTED_RE.test(origValue)) return `${origPrefix}${origValue}`
         const preserved = m[2]
-        return `${origPrefix}${preserved !== undefined ? preserved : '"[redacted]"'}`
+        return preserved !== undefined
+          ? `${origPrefix}${preserved}`
+          : render(origMatch, origPrefix.length, `"${PLACEHOLDER}"`)
       },
     )
   }
@@ -179,6 +199,29 @@ export function redactClipped(
   if (!text) return text
   const matcher = secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }) : undefined
   return redactClippedWithMatcher(text, matcher, clipped)
+}
+
+/**
+ * Equal-length twin of {@link redactClipped} for a byte view: the same exact and credential-shaped runs, overwritten with
+ * `*`. `exactText` has only the exact secrets masked. Repeated until the redactor finds nothing more, so the result
+ * passes a later redaction unchanged; each pass only adds `*`, which ends the loop. `null`: over the input ceiling or
+ * the matcher's secret cap, where no result can be vouched for.
+ */
+export function maskSecretSpans(
+  text: string,
+  secrets: readonly NamedSecret[],
+  clipped: boolean,
+): { readonly text: string; readonly exactText: string } | null {
+  if (text.length > MAX_REDACT_INPUT_BYTES) return null
+  const exactText =
+    secrets.length > 0 ? compileSecretMatcher(secrets, { minLength: 4 }).mask(text, clipped) : text
+  if (exactText === null) return null
+  let masked = exactText
+  for (;;) {
+    const next: string = applyHeuristicRedaction(masked, atEqualLength)
+    if (next === masked) return { text: masked, exactText }
+    masked = next
+  }
 }
 
 /**

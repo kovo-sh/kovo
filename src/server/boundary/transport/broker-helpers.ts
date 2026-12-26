@@ -19,7 +19,6 @@ import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { encodeWireMultipart } from '../../core/http/multipart-rfc2046.ts'
 import { multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
-import { containsWebshellSignature } from '../../../replay-spec.ts'
 import type { CsrfCarrierHop } from './broker-jar-csrf.ts'
 import { isBehavioralIdentityCookie } from '../identity/cookie-ablation.ts'
 import {
@@ -117,9 +116,6 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
     const serialized = `${part.name}\n${part.filename ?? ''}\n${part.contentType}\n${text}`
     if (hasDestructiveContent(serialized)) {
       throw new BrokerDenied('Multipart upload blocked by Kovo destructive-payload denylist.')
-    }
-    if (containsWebshellSignature(serialized)) {
-      throw new BrokerDenied('Multipart upload blocked by Kovo webshell signature filter.')
     }
   }
   return frameMultipartParts(parts, mintMultipartBoundary())

@@ -14,7 +14,6 @@ import {
 import { headerCI, hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
 import type { WireRequestBody } from '../../core/http/wire-contracts.ts'
 import { setContentType } from '../../protocol/request-body-encoder.ts'
-import { containsWebshellSignature } from '../../../replay-spec.ts'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import { wireMultipartClose, wireMultipartHead } from '../../core/http/multipart-rfc2046.ts'
 import { multipartBoundaryOf } from '../../protocol/multipart-envelope.ts'
@@ -64,7 +63,7 @@ export function brokerBodyFields(req: BodyRequest): BrokerBody {
 
 /**
  * Strictly decode `bodyBase64` (canonical, non-empty base64; exclusive with `body` / `multipartParts`) and run the
- * content gates over both decodings. `null` when the request carries no raw binary body. A batch-pre-admitted request
+ * destructive-payload gate over both decodings (server-side code in it is admission's decision: `admitUploadBody`). `null` when the request carries no raw binary body. A batch-pre-admitted request
  * (race burst) is refused: its batch admission never saw the decoded bytes.
  */
 export function decodeBrokerBodyBase64(req: BrokerBody, preAdmitted: boolean): Buffer | null {
@@ -85,9 +84,6 @@ export function decodeBrokerBodyBase64(req: BrokerBody, preAdmitted: boolean): B
   const views = `${bytes.toString('utf8')}\n${bytes.toString('latin1')}`
   if (hasDestructiveContent(views)) {
     throw new BrokerDenied('Binary body blocked by Kovo destructive-payload denylist.')
-  }
-  if (containsWebshellSignature(views)) {
-    throw new BrokerDenied('Binary body blocked by Kovo webshell signature filter.')
   }
   return bytes
 }

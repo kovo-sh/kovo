@@ -61,6 +61,8 @@ import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broke
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import type { CustodyDenialCode } from './persona-principal-vetoes.ts'
 import type { Grant, RequestBroker } from './broker.ts'
+import type { AdmittedRequestTarget } from './admitted-request-target.ts'
+import { recordAdmittedExecUpload } from './admitted-upload-body.ts'
 
 /**
  * Closed `reasonCode` on every broker-local `BrokerDenied` (the seam refusal / prove telemetry surface it, never null):
@@ -78,6 +80,8 @@ export type BrokerLocalDenialCode =
   | 'isolated_session_mint_failed'
   | 'auth_mutation_refused'
   | 'exchange_hop_refused'
+  | 'redirect_limit'
+  | 'malformed_location'
   | 'fork_scope_unsupported'
   | 'fork_unavailable'
 
@@ -109,7 +113,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   ): {
     initialOrigin: CanonicalOrigin
     url: URL
-    rawPath?: string
+    target: AdmittedRequestTarget | undefined
     localLab: boolean
     personaHandle: string | undefined
     resolvedPersonaHeaders: Record<string, string> | undefined
@@ -177,7 +181,12 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
 
     const initialOrigin = requireCanonicalOrigin(decision.normalizedOrigin)
     const url = decision.parsedUrl
-    const rawPath = decision.rawPath
+    const target = decision.target
+    recordAdmittedExecUpload(
+      grant.storage ?? this.options.storage,
+      this.resolveScopeRunKey(req, grant),
+      decision.uploadBody,
+    )
     const localLab = Boolean(decision.localLab)
     const hasCompressedBody = Boolean(decision.classification?.hasCompressedBody)
 
@@ -218,16 +227,16 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
 
     const timeoutMs = Math.max(1_000, Math.min(req.timeoutMs ?? defaultRequestTimeoutMs, 60_000))
     const secrets = this.collectRequestSecrets(req, grant)
-    // A raw binary body is never replayed onto a redirect hop (hop admission cannot read it).
+    // A raw binary body is never replayed onto a redirect hop (hop admission cannot read it); an ambiguous target is one hop.
     const followRedirects =
-      rawPath !== undefined || binaryBody ? false : (req.followRedirects ?? true)
+      target?.kind === 'ambiguous' || binaryBody ? false : (req.followRedirects ?? true)
     const defaultRps = tier === 3 ? 3 : defaultMaxRpsPerOrigin
     const maxRps = resolveGrantMaxRps(grant, defaultRps)
 
     return {
       initialOrigin,
       url,
-      ...(rawPath !== undefined ? { rawPath } : {}),
+      target,
       localLab,
       personaHandle,
       resolvedPersonaHeaders,

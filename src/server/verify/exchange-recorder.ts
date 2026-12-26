@@ -16,6 +16,7 @@
 import { projectResponseBodyCustody } from '../boundary/transport/broker-response-custody.ts'
 import type { BrokerExchangeResult } from '../boundary/transport/broker-types.ts'
 import { redact, type NamedSecret } from '../redact.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import type { Run, Store } from '../store.ts'
 
 /** A wire exchange as the broker returned it, or a host replay-transcript row projected onto the same fields. */
@@ -53,18 +54,31 @@ interface RecordWireExchangeInput {
 }
 
 /**
- * The preserved bytes of a binary response body, or `null` for a text one. The recorder may hold more run secrets than the
- * broker did, so the bytes pass the one binary custody check again under them; a hit archives the redacted text instead.
+ * The preserved or secret-masked bytes of a binary response body, or `null` for a text one. The recorder may hold more run secrets than the
+ * broker did, so the bytes pass the one binary custody check again under them: a further hit is masked in place, and bytes
+ * it cannot mask (an archive) are archived as the redacted text instead.
  */
 function binaryBodyOf(ex: WireExchange, secrets: readonly NamedSecret[]): Uint8Array | null {
   if (ex.rawResponseBodyBase64 === undefined) return null
   const bytes = Buffer.from(ex.rawResponseBodyBase64, 'base64')
-  const { outcome } = projectResponseBodyCustody(bytes, {
-    rawBody: ex.body,
-    safeBody: redact(ex.body, secrets),
+  const rawBody = bytes.toString('utf8')
+  const custody = projectResponseBodyCustody(bytes, {
+    rawBody,
+    safeBody: redact(rawBody, secrets),
     effectiveSecrets: secrets,
+    canaries: [],
+    clipped: false, // the broker already masked a secret its ceiling cut
   })
-  return outcome === 'preserved' ? bytes : null
+  switch (custody.outcome) {
+    case 'preserved':
+    case 'masked':
+      return Buffer.from(custody.rawResponseBodyBase64, 'base64')
+    case 'utf8':
+    case 'secret_scrubbed':
+      return null
+    default:
+      return assertNever(custody)
+  }
 }
 
 /** Persist one wire exchange under the canonical row shape and return its host exchange id. */

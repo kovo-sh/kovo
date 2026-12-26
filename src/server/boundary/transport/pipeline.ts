@@ -251,7 +251,6 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
   } catch (error) {
     const out = await unwindOnError(ctx, entered, error)
     if (out instanceof BrokerCircuitOpen && ctx.hop.origins.length > 0) out.markWireSent()
-    if (isBrokerDenied(out) && ctx.response !== null) out.markAnswered()
     throw out
   } finally {
     try {

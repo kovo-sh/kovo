@@ -131,13 +131,14 @@ export function findPemPrivateKeySpans(text: string, maxSpans = Infinity): Array
   return spans
 }
 
-export function redactPemPrivateKeys(text: string): string {
+/** `replace` renders one key block (default: the placeholder). */
+export function redactPemPrivateKeys(text: string, replace: (block: string) => string = () => REDACTED): string {
   const spans = findPemPrivateKeySpans(text)
   if (spans.length === 0) return text
   const parts: string[] = []
   let cursor = 0
   for (const span of spans) {
-    parts.push(text.slice(cursor, span.start), REDACTED)
+    parts.push(text.slice(cursor, span.start), replace(text.slice(span.start, span.end)))
     cursor = span.end
   }
   parts.push(text.slice(cursor))

@@ -10,6 +10,7 @@
  *
  * Every helper takes the bridge's `SeamBridgeState`; the bridge's `close()` releases what they allocate.
  */
+import { hasUnsafeAdmissionPath } from '../../core/scope/policy.ts'
 import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import { BrokerCircuitOpen, BrokerThrottled } from '../../boundary/transport/broker-types.ts'
 import type {
@@ -291,6 +292,8 @@ export function createSeamSend(
     if (req.skipOrigin) refuse(new SeamBrokerRefusal('SKIP_ORIGIN_UNSUPPORTED', url.origin, null))
     // Prove-host hops are single-hop unless an explore hop opts in; a custody-stamped (proof) exchange never follows.
     const follow = proveHop && req.followRedirects === true
+    // A path the target may read differently than the host goes out verbatim, on one hop (`admitted-request-target.ts`).
+    const singleHop = hasUnsafeAdmissionPath(url.pathname)
     if (follow && custody) {
       throw new TypeError(
         'coding-swarm seam bridge: a custody-stamped proof exchange is single-hop.',
@@ -318,8 +321,8 @@ export function createSeamSend(
       ...(anonymous ? {} : { principalId: persona }),
       // A shared send follows by the broker default; an explicit `followRedirects: false` keeps it single-hop.
       ...(proveHop
-        ? { followRedirects: follow }
-        : req.followRedirects === false
+        ? { followRedirects: follow && !singleHop }
+        : singleHop || req.followRedirects === false
           ? { followRedirects: false }
           : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
@@ -333,6 +336,7 @@ export function createSeamSend(
       hopCustody,
       // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
+      ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).
       ...(hold ? { quiesce: hold } : {}),
       // C93 M1: the hop's caller (a swarm worker sends under its own worker-scoped broker assignment).

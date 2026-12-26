@@ -19,30 +19,32 @@ test('toBrokerDenied carries the admission reasonCode', () => {
   assert.equal(toBrokerDenied({ kind: 'denied', message: 'm' }).reasonCode, undefined)
 })
 
-test('rawWirePath admission fails closed on request-target bytes outside \\u0021-\\u00ff (never silently dropped)', () => {
+test('single-hop admission fails closed on request-target bytes outside \\u0021-\\u00ff (never silently dropped)', () => {
   const engine = new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
   const grant = { canRead: (o: string) => o === ORIGIN, allowLocalLab: true, tier: 3 as const }
   const admit = (p: string) =>
     engine.admit(
-      { kind: 'http', origin: ORIGIN, method: 'GET', pathAndQuery: p, rawWirePath: true },
+      { kind: 'http', origin: ORIGIN, method: 'GET', pathAndQuery: p, singleHop: true },
       grant,
     )
   for (const bad of [
-    '/static/a b',
-    '/static/a\tb',
-    '/static/a\u007fb',
-    '/static/Āx',
-    '/static/\u{1f600}',
+    '/static/..%2fa b',
+    '/static/..%2fa\tb',
+    '/static/..%2fa\u007fb',
+    '/static/..%2fĀx',
+    '/static/..%2f\u{1f600}',
   ]) {
     const dec = admit(bad)
     assert.equal(dec.allowed, false, `expected reject for ${JSON.stringify(bad)}`)
     assert.equal(dec.reasonCode, 'malformed_path', JSON.stringify(bad))
-    assert.equal(dec.rawPath, undefined)
+    assert.equal(dec.target, undefined)
   }
   for (const ok of ['/static/..%2fsecret', '/static/a%20b', RAW_PATH]) {
     const dec = admit(ok)
     assert.equal(dec.allowed, true, `${ok}: ${dec.reason}`)
-    assert.equal(dec.rawPath, ok)
+    // A path every parser reads alike needs no verbatim target: its URL is already it.
+    const sent = dec.target?.kind === 'ambiguous' ? dec.target.raw : dec.target?.path
+    assert.equal(sent, ok)
   }
 })
 

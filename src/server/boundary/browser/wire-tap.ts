@@ -57,7 +57,9 @@ import {
   type NavigationRequestFacts, type TappedNavigation,
 } from './browser-session-hydration.ts'
 import { spendsPersonaRefresh } from './persona-refresh-custody.ts'
-import { affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts } from './wire-tap-navigation.ts'
+import {
+  affordanceFingerprint, documentRedirectTarget, refusedSubresourceRedirect, requestPageUrl, requestStateParts,
+} from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
 
@@ -666,7 +668,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     if (responseBodyCeilingCut(exchange)) {
       admitCutResponse(req.resourceType, requireCanonicalOrigin(req.url.origin), exchange, capture.raw)
     }
-    tap?.('sent', persona)
+    const refused = refusedSubresourceRedirect(resourceType, exchange)
+    if (refused === null) tap?.('sent', persona)
+    else tap?.('denied_policy', persona, 'broker_denied')
     const page = pageResponseOf(exchange, capture.raw)
     admitVisitSecrets(site.secrets, page.secrets)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
@@ -691,6 +695,12 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       url, exchange, assetHydration, redirect: redirectTarget ?? null,
       hop: { ...facts, admission }, ...(frame ? { frame } : {}),
     }, assetHydration ? null : capture.raw)
+    if (refused !== null) {
+      // Chromium would follow the raw 3xx itself, on a hop the broker never saw: the page gets a failed request.
+      site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: refused.reasonCode }))
+      await route.abort('blockedbyclient').catch(onAbortFailed)
+      return
+    }
     if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
       site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
       await route.abort('blockedbyclient').catch(onAbortFailed)

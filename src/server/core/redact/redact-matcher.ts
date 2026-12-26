@@ -266,6 +266,30 @@ export class SecretMatcher {
     )
   }
 
+  /**
+   * Equal-length twin of {@link redactPreview}: every needle occurrence (and, on clipped text, a needle cut by the end)
+   * overwritten with `*`. `null` when live secrets were dropped past the count cap: nothing can be vouched for.
+   */
+  mask(text: string, clipped: boolean): string | null {
+    if (this.failClosedOverflow) return null
+    if (!text || this.needleCount === 0) return text
+    const tail = clipped ? this.clippedNeedleTail(text) : null
+    const spans: { readonly start: number; readonly end: number }[] = [
+      ...this.collectSpans(text),
+      ...(tail ? [{ start: tail.start, end: text.length }] : []),
+    ].sort((a, b) => a.start - b.start)
+    const parts: string[] = []
+    let cursor = 0
+    for (const { start, end } of spans) {
+      if (end <= cursor) continue
+      const from = Math.max(start, cursor)
+      parts.push(text.slice(cursor, from), '*'.repeat(end - from))
+      cursor = end
+    }
+    parts.push(text.slice(cursor))
+    return parts.join('')
+  }
+
   /** Earliest start of a tail of `text` that is a prefix of some needle (the longest such tail), else null. */
   private clippedNeedleTail(text: string): { start: number; needle: number } | null {
     for (let p = Math.max(0, text.length - this.maxNeedleLength); p < text.length; p += 1) {

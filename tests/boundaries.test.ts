@@ -162,25 +162,25 @@ test('enforces DNS public-IP check, 8-hop redirect scope, abort-before-dial, and
       return { status: 302, headers: { location: `/?hop=${step + 1}` } }
     },
   })
-  await assert.rejects(
-    nineHopBroker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
-    /redirect limit/,
-  )
+  const nineRes = await nineHopBroker.executeHttp({
+    hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
+    origin: northstar, method: 'GET', pathAndQuery: '/?hop=0', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000))
+  assert.deepEqual(nineRes.redirectOutcome, {
+    kind: 'redirect_refused', reasonCode: 'redirect_limit', refusedTarget: `${northstar}/?hop=9`,
+  })
 
   const escapeBroker = new RequestBroker({
     resolve: async () => [publicAddr],
     transport: async () => ({ status: 302, headers: { location: 'https://unapproved.example/leak' } }),
   })
-  await assert.rejects(
-    escapeBroker.executeHttp({
-      hopCustody: 'host_choreography',
-      egress: { plane: 'script_http', roundId: null },
-      origin: northstar, method: 'GET', pathAndQuery: '/', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000)),
-    /outside.*scope/,
-  )
+  const escapeRes = await escapeBroker.executeHttp({
+    hopCustody: 'host_choreography',
+    egress: { plane: 'script_http', roundId: null },
+    origin: northstar, method: 'GET', pathAndQuery: '/', followRedirects: true }, makeGrant(), AbortSignal.timeout(5_000))
+  assert.deepEqual(escapeRes.redirectOutcome, {
+    kind: 'redirect_refused', reasonCode: 'out_of_scope', refusedTarget: 'https://unapproved.example/leak',
+  })
 
   // Path > 8 KiB and raw Authorization/Cookie headers are rejected
   await assert.rejects(

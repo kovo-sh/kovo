@@ -119,8 +119,13 @@ export function hasUnsafeAdmissionPath(pathAndQuery: string): boolean {
   return UNSAFE_PATH_RE.test(pathPart)
 }
 
+declare const canonicalPathBrand: unique symbol
+
+/** A path + query every parser reads alike, minted only by {@link canonicalPathAndQuery}. */
+export type CanonicalPathAndQuery = string & { readonly [canonicalPathBrand]: true }
+
 /** Canonical path + query view. All scope/approval/denylist consumers must use this form. */
-export function canonicalPathAndQuery(pathAndQuery: string): string | null {
+export function canonicalPathAndQuery(pathAndQuery: string): CanonicalPathAndQuery | null {
   const raw = (pathAndQuery || '/').trim()
   if (raw.length > 8192 || hasUnsafeAdmissionPath(raw)) return null
   let pathname: string
@@ -148,7 +153,7 @@ export function canonicalPathAndQuery(pathAndQuery: string): string | null {
     INVALID_PATH_CHARS_RE.test(search)
   )
     return null
-  return `${pathname}${search}`
+  return `${pathname}${search}` as CanonicalPathAndQuery
 }
 
 declare const routePatternBrand: unique symbol
