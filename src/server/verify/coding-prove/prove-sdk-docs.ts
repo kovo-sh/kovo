@@ -6,7 +6,7 @@
  */
 import { PROVE_TWIN_KINDS } from './prove-sealed-round-facts.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
-import type { SdkMintSpec } from './sdk-surface-types.ts'
+import type { SdkMemberSpec, SdkMintSpec } from './sdk-surface-types.ts'
 
 /** The topic docs' directory under the run-shared plane (`/kovo-shared/docs`). */
 export const PROVE_SDK_DOCS_DIRNAME = 'docs'
@@ -35,6 +35,13 @@ const page = (title: string, ...lines: readonly string[]): string =>
   [`# ${title}`, '', ...lines, ''].join('\n')
 
 const fence = (...code: readonly string[]): readonly string[] => ['```ts', ...code, '```']
+
+/** The spec of one `kovo.<name>` member; a page naming a member the spec dropped throws instead of rendering a gap. */
+const memberOf = (name: string): SdkMemberSpec => {
+  const spec = SDK_SURFACE_SPEC.members[name]
+  if (spec === undefined) throw new Error(`SDK_SURFACE_SPEC has no member kovo.${name}`)
+  return spec
+}
 
 const mintOptsOf = ({ opts, optsRequired }: SdkMintSpec): string =>
   opts === 'Record<string, never>' ? '' : `, opts${optsRequired ? '' : '?'}: ${opts}`
@@ -381,9 +388,9 @@ const browserPlaywright = (): string =>
     '',
     '## Cross-site pages (`kovo.crossSite`)',
     '',
-    ...SDK_SURFACE_SPEC.members.crossSite.doc,
+    ...memberOf('crossSite').doc,
     '',
-    `Type: \`${SDK_SURFACE_SPEC.members.crossSite.type}\``,
+    `Type: \`${memberOf('crossSite').type}\``,
     '',
     "`routes` maps a path to HTML (or `{ status, headers, body, contentType }`). `xs.newPage(user)` carries that user's",
     'own cookies, `xs.newPage(anon)` none; `xs.waitForRequest(matcher)` also returns a request captured earlier.',
