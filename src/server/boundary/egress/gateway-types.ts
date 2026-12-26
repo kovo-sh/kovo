@@ -6,7 +6,7 @@ import type { IncomingHttpHeaders, request as httpRequest } from 'node:http'
 import type { request as httpsRequest } from 'node:https'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import type { SseCaptureSummary } from '../../core/http/wire-contracts.ts'
+import type { SseCaptureSummary, WireBodyCaptureFlag } from '../../core/http/wire-contracts.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
 import type {
   EgressPolicy,
@@ -113,19 +113,19 @@ export const socketEgressIp = (sock: unknown): string | undefined => {
   const a = (sock as { localAddress?: unknown } | null | undefined)?.localAddress
   return typeof a === 'string' && a ? a.replace(/^::ffff:/i, '') : undefined
 }
-export interface EgressRawHttp1Response<TTls = unknown> extends ResponseWireCustody {
-  status: number
-  headers: IncomingHttpHeaders
-  body: string
-  bodyBytes: number
-  bodyTruncated: boolean
-  /** Trailer fields of a read body (`CappedResponseBody.trailers`); absent on a bodyless (HEAD / no-read) settle. */
-  trailers?: IncomingHttpHeaders
-  /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
-  sseCapture?: SseCaptureSummary
-  tls?: TTls
-  egressIp?: string | null
-}
+export type EgressRawHttp1Response<TTls = unknown> = ResponseWireCustody &
+  WireBodyCaptureFlag & {
+    status: number
+    headers: IncomingHttpHeaders
+    body: string
+    bodyBytes: number
+    /** Trailer fields of a read body (`CappedResponseBody.trailers`); absent on a bodyless (HEAD / no-read) settle. */
+    trailers?: IncomingHttpHeaders
+    /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
+    sseCapture?: SseCaptureSummary
+    tls?: TTls
+    egressIp?: string | null
+  }
 
 // ---------------------------------------------------------------------------
 // Loopback Proxy Types

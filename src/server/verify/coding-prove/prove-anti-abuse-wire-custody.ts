@@ -83,7 +83,7 @@ export function projectAntiAbuseWireParityFacts(
       setCookieTransitions: wire.setCookieTransitions,
       responseSetCookieHeaderTruncated: truncated,
       nonCookieContextHeaderDigest: computeNonCookieContextHeaderDigest({
-        headers: fact.requestHeaders,
+        headers: Object.entries(fact.requestHeaders),
         requestOrigin: fact.origin,
         browserOriginated: false,
         injectedCsrfHeaderName: fact.csrfWireBinding?.headerName ?? undefined,

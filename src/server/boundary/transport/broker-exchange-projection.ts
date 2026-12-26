@@ -33,6 +33,7 @@ import { parseSetCookieHeaderEntries } from './broker-jar.ts'
 import {
   type BrokerExchangeResult,
   type BrokerHttpRequest,
+  brokerHeaderFields,
   collectExchangeSecretMatches,
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
@@ -265,8 +266,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       personaHandle: personaHandle ?? null,
       status: response.status,
       mediaType: obs.mediaType,
-      reqHeaders: { ...reqPlane.headers },
-      respHeaders: redactHeaders(rawResponseHeaders, effectiveSecrets),
+      reqHeaders: brokerHeaderFields(reqPlane.headers),
+      respHeaders: brokerHeaderFields(redactHeaders(rawResponseHeaders, effectiveSecrets)),
       ...brokerTrailerProjection(response.trailers, effectiveSecrets),
       setCookies: parseSetCookies(response.headers),
       bodyPreview: safeBody.slice(0, bodyPreviewLimit),

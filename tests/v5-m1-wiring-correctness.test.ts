@@ -10,6 +10,7 @@
  *
  * No benchmark/app/route/param hardcoding: every fixture below is generic and synthetic.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
@@ -205,7 +206,7 @@ test('M1.1: Execution constructs broker/browser with the run store and hydrates 
 // 1.5 Enriched inline feedback + bounded Phase-3 refinement
 // ============================================================================
 
-function makeExchange(overrides: Partial<BrokerExchangeResult> = {}): BrokerExchangeResult {
+function makeExchange(): BrokerExchangeResult {
   return {
     origin: fakeOrigin,
     finalOrigin: fakeOrigin,
@@ -215,8 +216,8 @@ function makeExchange(overrides: Partial<BrokerExchangeResult> = {}): BrokerExch
     personaHandle: 'user_a',
     status: 302,
     mediaType: 'text/html',
-    reqHeaders: {},
-    respHeaders: {
+    reqHeaders: brokerHeaderFields({}),
+    respHeaders: brokerHeaderFields({
       'content-type': 'text/html; charset=utf-8',
       location: '/login?next=%2Faccount',
       'cache-control': 'no-store',
@@ -225,7 +226,7 @@ function makeExchange(overrides: Partial<BrokerExchangeResult> = {}): BrokerExch
       vary: 'Accept-Encoding',
       'access-control-allow-origin': fakeOrigin,
       'access-control-allow-credentials': 'true',
-    },
+    }),
     setCookies: [{ name: 'sid', secure: true, httpOnly: true, sameSite: 'Lax' }],
     bodyPreview: '',
     body: `<html>session=SUPERSECRETVALUE ${'x'.repeat(2000)}</html>`,
@@ -234,7 +235,6 @@ function makeExchange(overrides: Partial<BrokerExchangeResult> = {}): BrokerExch
     bodyTruncated: false,
     durationMs: 12,
     observation: {} as never,
-    ...overrides,
   }
 }
 

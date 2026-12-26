@@ -22,7 +22,12 @@ import type { PersonaRoutingAttestation } from '../custody/vault-secret-needles.
 import { assertNever } from '../../../shared/run-status.ts'
 import { factRequestHeadersWithDeclaredRouting } from './broker-request-send.ts'
 import { encodeMultipartParts } from './broker-helpers.ts'
-import { BrokerDenied, type BrokerHttpRequest, type BrokerMultipartPart } from './broker-types.ts'
+import {
+  BrokerDenied,
+  type BrokerHttpRequest,
+  type BrokerMultipartPart,
+  type StagedOutboundHeaders,
+} from './broker-types.ts'
 import { hasDestructiveContent } from './request-admission.ts'
 
 type BodyRequest = Pick<RuntimeHttpRequest, 'body' | 'multipartParts' | 'bodyBase64'>
@@ -99,7 +104,7 @@ export function admissionViewOf(req: BrokerHttpRequest, binary: Buffer | null): 
 export function sealWireRequestBody(
   req: BrokerBody,
   binary: Buffer | null,
-  headers: Record<string, string>,
+  headers: StagedOutboundHeaders,
 ): WireRequestBody {
   if (binary) {
     setContentType(headers, 'application/octet-stream', false)

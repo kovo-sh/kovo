@@ -8,7 +8,11 @@ import type { Duplex } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
+import type {
+  SseCaptureSummary,
+  WireBodyCapture,
+  WireBodyCaptureFlag,
+} from '../../core/http/wire-contracts.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { assertPinnedPeer } from '../transport/broker-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
@@ -89,22 +93,18 @@ export function rawHeaderCustody(
 }
 
 /** Capped, decompressed body of one HTTP response (shared by every Layer-1 reader). */
-export interface CappedResponseBody {
+export type CappedResponseBody = CappedResponsePayload & WireBodyCaptureFlag
+
+interface CappedResponsePayload {
   body: string
   /** Exact capped post-decompression bytes; `body` is their UTF-8 decoding. */
   rawBytes: Buffer
   bodyBytes: number
-  bodyTruncated: boolean
   headers: IncomingHttpHeaders
   /** Response trailer fields (H1 chunked trailer section / H2 trailing HEADERS); `{}` when none or the body was cut. */
   trailers: IncomingHttpHeaders
   /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
   sseCapture?: SseCaptureSummary
-  /**
-   * The whole decoded body behind a cut capture, for a browser page to load: never evidence (`bodyTruncated` is true).
-   * Absent when the capture is whole, was not asked for (`wholeBodyMaxBytes`) or the body is past that limit too.
-   */
-  wholeBytes?: Buffer
 }
 
 /** {@link WireBodyRead} hooks of a caller that settles the flat {@link CappedResponseBody} projection. */
@@ -130,7 +130,7 @@ export function readCappedResponseBody(read: CappedBodyRead): void {
 
 function cappedBodyOf(
   capture: Exclude<WireBodyCapture, { kind: 'decode_error' }>,
-): Omit<CappedResponseBody, 'headers'> {
+): Omit<CappedResponsePayload, 'headers'> & WireBodyCaptureFlag {
   const empty = { body: '', rawBytes: Buffer.alloc(0), bodyBytes: 0 }
   switch (capture.kind) {
     case 'bodiless':

@@ -54,6 +54,7 @@ import {
   type BrokerAuditMeta,
   BrokerDenied,
   type BrokerHttpRequest,
+  stageOutboundHeaders,
   toBrokerDenied,
 } from './broker-types.ts'
 import { PersonaAuthTally, type QuiesceHopGrant, quiesceWorkerId } from './broker-origin-quiesce.ts'
@@ -192,8 +193,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
         : undefined
     const servedGeneration = this.servedGenerationOf(grant, personaHandle)
 
-    const cleanHeaders = {
-      ...(decision.normalizedHeaders ??
+    const cleanHeaders = stageOutboundHeaders(
+      decision.normalizedHeaders ??
         canonicalizeCallerHeaders(req.headers, {
           allowSelfMintedBearer: true,
           allowSyntheticInvalidProbe: !personaHandle,
@@ -206,8 +207,8 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
           ...(admissionReq.isRedeemedToken
             ? { isRedeemedToken: admissionReq.isRedeemedToken }
             : {}),
-        })),
-    }
+        }),
+    )
     const ephemeralObservedAuth = Boolean(decision.ephemeralObservedAuth)
     const sealed = this.auditedBodyStage(req, grant, initialOrigin, personaHandle, () =>
       sealWireRequestBody(req, binaryBody, cleanHeaders),
@@ -386,7 +387,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     if (req.personaHeaders && Object.keys(req.personaHeaders).length > 0) {
       // Persona headers are an approved credential source, not caller headers. They are still
       // canonicalized/validated before transport, but may intentionally carry Authorization/Cookie.
-      return { ...req.personaHeaders }
+      return stageOutboundHeaders(req.personaHeaders)
     }
     deny('persona_unresolved', `Persona "${personaHandle}" could not be resolved from run grant.`)
   }
