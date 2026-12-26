@@ -20,6 +20,7 @@ import { renameDurable } from '../../../scripts/lib/atomic-write.mts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import { verifyCopy } from './collect-run.ts'
 import {
+  isOlderFormatEntry,
   type Manifest,
   type ManifestEntry,
   manifestPath,
@@ -110,7 +111,7 @@ function receiveEntry(dest: string, inbox: string, runId: string, entry: Manifes
   const copy = join(inbox, 'runs', runId)
   const target = join(dest, 'runs', runId)
   if (entry.status === 'not_copied') {
-    if (listed === undefined) recordRun(dest, entry)
+    if (listed === undefined && !isOlderFormatEntry(entry)) recordRun(dest, entry)
     return false
   }
   if (listed?.status === 'collected') {

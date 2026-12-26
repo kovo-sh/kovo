@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
+  chmodSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -11,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
@@ -20,7 +22,7 @@ import { test, type TestContext } from 'node:test'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { parseRemoteDest } from '../tools/run-viewer/collect/deliver.ts'
-import { type Manifest, readManifest } from '../tools/run-viewer/collect/manifest.ts'
+import { type Manifest, readManifest, recordRun } from '../tools/run-viewer/collect/manifest.ts'
 import { destProblem, storageReport } from '../tools/run-viewer/collect/sweep-runs.ts'
 
 const VIEWER = join(import.meta.dirname, '../tools/run-viewer')
@@ -166,19 +168,123 @@ test('runs that cannot be copied are listed with the reason and do not stop the 
   assert.equal(status, 0, stderr)
   assert.match(
     stdout,
-    /^collected: 1, already_collected: 0, not_copied: 3 \(older format: 1, logins could not be loaded: 1, run database could not be read: 1\), refused: 0/,
+    /^collected: 1, already_collected: 0, not_copied: 2 \(logins could not be loaded: 1, run database could not be read: 1\), refused: 0/,
   )
-  assert.match(stderr, new RegExp(`^not_copied: older format \\(${older}\\)`, 'm'))
+  assert.match(stdout, /^skipped, in an older format: 1$/m)
+  assert.ok(!(stdout + stderr).includes(older))
   const { runs } = readManifest(m.dest)
   assert.equal(runs[fine]?.status, 'collected')
-  for (const [id, reason] of [
-    [older, 'older format'],
-    [locked, 'logins could not be loaded'],
-  ] as const) {
-    const entry = runs[id]
-    assert.equal(entry?.status, 'not_copied')
-    assert.equal(entry.reason, reason)
+  assert.deepEqual(Object.keys(runs).sort(), [locked, fine].sort())
+  const entry = runs[locked]
+  assert.equal(entry?.status, 'not_copied')
+  assert.equal(entry.reason, 'logins could not be loaded')
+})
+
+test('runs are found however deep a benchmark put them, and named after their place', t => {
+  const m = machine(tempDir(t))
+  const root = join(m.home, 'runs')
+  const cell = addRun(root, 'bench-a/cells/cells/cell-1/out')
+  const agentic = addRun(root, 'org-bench/batch-1/app-b/white_box/agentic')
+  const beside = addRun(root, 'bench-a/cells/cells/cell-1/out/again')
+  const direct = addRun(root, 'nightly/cell-2')
+  // Finished only by the summary beside `data/`.
+  edit(root, 'bench-a/cells/cells/cell-1/out', "UPDATE runs SET status = 'budget_paused'")
+  writeFileSync(join(root, 'bench-a/cells/cells/cell-1/out/summary.json'), '{}')
+  const before = snapshot(root)
+
+  const swept = sweepJson({ ...m, root })
+  assert.deepEqual([swept.collected, swept.refused, swept.olderFormatSkipped], [4, 0, 0])
+  assert.deepEqual(snapshot(root), before)
+  const { runs } = readManifest(m.dest)
+  const labels = (id: string) => [runs[id]?.benchmark, runs[id]?.app]
+  assert.deepEqual(labels(cell), ['bench-a', 'cell-1'])
+  assert.deepEqual(labels(agentic), ['org-bench', 'app-b'])
+  assert.deepEqual(labels(beside), ['bench-a', 'again'])
+  assert.deepEqual(labels(direct), ['nightly', 'cell-2'])
+  assert.equal(existsSync(join(m.dest, 'runs', cell, 'summary.json')), true)
+  // The same folder by two names is read once.
+  const twice = sweepJson({ ...m, root: `${root},${join(root, 'nightly')}` })
+  assert.deepEqual([twice.collected, twice.already_collected], [0, 4])
+})
+
+test('a sweep enters no skipped folder, no link, no run folder and no cleaned copy', t => {
+  const m = machine(tempDir(t))
+  const id = addRun(m.root, 'cell-1')
+  addRun(m.home, 'outside')
+  for (const place of [
+    ...['node_modules/x', '.git/x', '.cache/x', 'credentials/x', 'worktrees/x', 'repo/x', 'src/x'],
+    ...['checkout/x', 'checkouts/x', 'dist/x', 'build/x', 'scratch/x', 'artifacts/x'],
+    ...['sessions/x', 'transcripts/x', '.incoming/x', '.staging/x', 'cell-1/data/below', 'copied/x'],
+  ])
+    cpSync(join(m.home, 'outside'), join(m.root, place), { recursive: true })
+  writeFileSync(join(m.root, 'copied/x/data/.viewer-cleaned.json'), '{}')
+  symlinkSync(join(m.home, 'outside'), join(m.root, 'linked'))
+  symlinkSync(m.root, join(m.root, 'loop'))
+
+  const { collected, not_copied, refused } = sweepJson(m)
+  assert.deepEqual([collected, not_copied, refused], [1, 0, 0])
+  assert.deepEqual(Object.keys(readManifest(m.dest).runs), [id])
+})
+
+test('a folder that may not be read is reported and does not stop the sweep', t => {
+  const m = machine(tempDir(t))
+  addRun(m.root, 'cell-1')
+  const closed = join(m.root, 'a-closed')
+  mkdirSync(closed, { mode: 0 })
+  if (process.getuid?.() === 0) return t.skip('root reads every folder')
+  const { status, stdout, stderr } = sweep(m, ['--json'])
+  chmodSync(closed, 0o700) // so the test's own cleanup can remove it
+  assert.equal(status, 0, stderr)
+  assert.match(stderr, /^passed over: .*a-closed/m)
+  const { collected, unreadableFolders } = JSON.parse(stdout)
+  assert.deepEqual([collected, unreadableFolders], [1, 1])
+})
+
+test('older-format runs are counted, and the lines earlier sweeps gave them are dropped', t => {
+  const { worker, shared, toShared } = twoMachines(t)
+  // One lacks what the viewer needs, one only what reading the logins needs, one is no Kovo database any more.
+  const older = addRun(worker.root, 'cell-1')
+  edit(worker.root, 'cell-1', 'ALTER TABLE assignments DROP COLUMN session_id')
+  addRun(worker.root, 'cell-2')
+  edit(worker.root, 'cell-2', 'DROP TABLE personas')
+  addRun(worker.root, 'cell-3')
+  edit(worker.root, 'cell-3', 'ALTER TABLE runs RENAME COLUMN id TO old_id')
+  // A newer Kovo's database only has more, which is worth a line.
+  const newer = addRun(worker.root, 'cell-4')
+  edit(worker.root, 'cell-4', 'ALTER TABLE runs ADD COLUMN from_the_future TEXT')
+  const locked = randomUUID()
+  const line = (runId: string, reason: string) => ({
+    ...{ status: 'not_copied' as const, runId, from: 'worker-1', reason, benchmark: null },
+    ...{ app: null, kovoVersion: null, result: null, costUsd: null, startedAt: null },
+    recordedAt: '2026-01-01T00:00:00.000Z',
+  })
+  const inbox = join(shared.dest, '.incoming/worker-1')
+  for (const list of [worker.dest, shared.dest, inbox]) {
+    mkdirSync(list, { recursive: true })
+    recordRun(list, line(older, 'older format'))
+    recordRun(list, line(randomUUID(), 'run database is damaged or from another Kovo version'))
+    recordRun(list, line(locked, 'logins could not be loaded'))
   }
+
+  const swept = sweepJson(worker, toShared)
+  assert.deepEqual([swept.olderFormatSkipped, swept.not_copied, swept.collected], [3, 1, 0])
+  const reasons = (dest: string) =>
+    Object.values(readManifest(dest).runs).map(run => [
+      run.runId,
+      run.status === 'not_copied' && run.reason,
+    ])
+  assert.deepEqual(reasons(worker.dest), [
+    [locked, 'logins could not be loaded'],
+    [newer, 'run database is damaged or from a newer Kovo version'],
+  ])
+  // A machine whose sweep is not updated yet still sends such a line.
+  recordRun(inbox, line(older, 'older format'))
+  sweepJson(shared, ['--bench-host', hostname()])
+  assert.ok(reasons(shared.dest).every(([id]) => id === locked || id === newer))
+  assert.equal(readManifest(shared.dest).runs[locked]?.status, 'not_copied')
+  const after = snapshot(shared.dest)
+  sweepJson(shared, ['--bench-host', hostname()])
+  assert.deepEqual(snapshot(shared.dest), after)
 })
 
 test('the storage report counts copies and spreads their size over the days since the first', t => {

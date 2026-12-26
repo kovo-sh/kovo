@@ -254,6 +254,24 @@ test('a damaged run database is listed when the run is named', t => {
   assert.equal(notCopiedReason(f.dest, f.runId), 'run database could not be read')
 })
 
+test('a run in an older format is refused as such and never listed', t => {
+  for (const sql of [
+    'ALTER TABLE assignments DROP COLUMN session_id',
+    'DROP TABLE personas',
+  ]) {
+    const f = fixture(t)
+    const db = new DatabaseSync(join(f.data, 'kovo.sqlite'))
+    db.exec('PRAGMA foreign_keys = OFF')
+    db.exec(sql)
+    db.close()
+    const result = collectRun({ ...f.request, runId: f.runId })
+    assert.equal(result.status, 'not_copied', sql)
+    assert.equal(result.reason, 'older format')
+    assertNoneCopied(f)
+    assert.deepEqual(readManifest(f.dest).runs, {})
+  }
+})
+
 test('logins, checkouts, lab data, lock files, links and non-text files stay behind', t => {
   const f = fixture(t)
   const scratch = join(f.data, 'scratch', f.runId)
