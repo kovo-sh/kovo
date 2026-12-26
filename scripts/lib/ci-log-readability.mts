@@ -6,6 +6,8 @@
  * from it, ledgers one `ci_log_unreadable` row per run attempt and takes the real-failure path (heal, escalation).
  */
 import { failedJobsOf, splitLogLine } from './ci-heal-local-verify.mts'
+import { redact } from './log-redact.mts'
+import { type ChildExit, closeExit } from './merge-infra-verdict.mts'
 
 export type CiLogUnreadableReason = 'exit' | 'empty' | 'truncated' | 'job_missing'
 
@@ -58,4 +60,41 @@ export function classifyFailedLogRead({
  */
 export function keepsRunnerLost(read: CiLogRead, transientReason: string | null): boolean {
   return read.kind === 'unreadable' && read.reason === 'empty' && transientReason === 'runner_lost'
+}
+
+const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
+export type JobsRead =
+  | { readonly kind: 'ok'; readonly value: { readonly jobs: readonly unknown[] } }
+  | { readonly kind: 'fault'; readonly detail: string }
+
+/**
+ * `gh run view --json jobs` -> its parsed `{ jobs: [...] }`, or a fault: a non-zero / killed / timed-out gh or output
+ * that is no jobs document is no answer about the run (never an empty dossier).
+ */
+export function readJobsJson(res: {
+  readonly code: number
+  readonly stdout: string
+  readonly stderr: string
+  /** Absent from an injected exec that only reports a code. */
+  readonly childExit?: ChildExit
+}): JobsRead {
+  const fault = (what: string): JobsRead => ({
+    kind: 'fault',
+    detail: `gh run view --json jobs: ${what}`,
+  })
+  const exit = res.childExit ?? closeExit(res.code, null, '')
+  if (exit.kind !== 'exited' || exit.code !== 0) {
+    const how = exit.kind === 'exited' ? `exit ${exit.code}` : exit.kind
+    const why = clip(redact(String(res.stderr ?? '').trim().split('\n').pop() ?? ''), 200)
+    return fault(`${how}${why ? `: ${why}` : ''}`)
+  }
+  let doc: unknown
+  try {
+    doc = JSON.parse(res.stdout)
+  } catch (err) {
+    return fault(`unparsable output: ${clip((err as Error).message, 120)}`)
+  }
+  const jobs = (doc as { jobs?: unknown } | null)?.jobs
+  return Array.isArray(jobs) ? { kind: 'ok', value: { jobs } } : fault('no jobs array')
 }

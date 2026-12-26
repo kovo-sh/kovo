@@ -25,12 +25,13 @@
  * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended only once the tip
  * is published (the --push `follow` stage after origin accepted it, or a `full` landing once the base moved; a rejected
  * push ledgers nothing). Ledger I/O, missing-object retirement and compaction: post-merge-full-sweep-ledger.mts.
- * Landings never spawn a runner: the
+ * Landings never spawn a runner. The standing runner is GitHub's Verify workflow on main: the ci-auto-heal poll records
+ * each completed run as a `github_verify` row (ci-heal-sweep-settle.mts). The local runner is optional: while installed, the
  * hourly systemd user timer `kovo-merge-hourly-sweep.timer` (installed on the train host by
  * scripts/install-merge-hourly-sweep-timer.sh) runs `run` (below), which sweeps the newest owed base head (local or
- * origin, so a published landing whose local <base> did not follow is still swept). A missed hour shows up as the
+ * origin, so a published landing whose local <base> did not follow is still swept). A landing no run covers in time shows up as the
  * `FULL_SWEEP_OVERDUE` line of `merge-queue-daemon.mjs --status` (merge-queue-full-sweep-overdue.mts). The obligation settles only on a conclusive row (`passed` / `regression` /
- * `not_reproduced`) for a head containing it; an `inconclusive` sweep leaves it pending for the next runner. The runner
+ * `not_reproduced` / `github_verify`) for a head containing it; an `inconclusive` sweep leaves it pending for the next runner. The runner
  * holds `<state>/post-merge-full-sweep.lock` (a live holder => `coalesced`; it re-reads the base heads after each
  * sweep and once more after releasing, even after an inconclusive one), so rapid landings sweep the newest base head
  * once instead of piling up; a head whose sweep was inconclusive is not retried within the same run (no spin). One
@@ -74,6 +75,7 @@ import {
   appendConclusiveSweepRow,
   appendSweepRow,
   containsCommit,
+  isConclusive,
   reachableFrom,
   readSweepLedger,
 } from './post-merge-full-sweep-ledger.mts'
@@ -420,8 +422,6 @@ export async function admitFastImpactGate(
   }
 }
 
-const COVERING: ReadonlySet<SweepEvent> = new Set(['passed', 'regression', 'not_reproduced'])
-
 const contains = containsCommit
 
 /** The base heads a landing counts as landed on: local `<base>` and/or `origin/<base>` (both when diverged). */
@@ -457,7 +457,7 @@ function sweepTarget(repo: string, base: string, stateDir: string): string | nul
 
 /**
  * Every still-owed `scheduled` row of `<state>/post-merge-full-sweep.jsonl` in ledger (append) order: no conclusive row
- * (`passed` / `regression` / `not_reproduced`) names a head containing it. The runner's `sweepTarget` and the
+ * (`isConclusive`) names a head containing it. The runner's `sweepTarget` and the
  * merge-queue `--status` FULL_SWEEP_OVERDUE line both read the obligation here. Coverage is one `rev-list` walk over
  * every covering head, then a set lookup per row (git spawns stay constant in the ledger size). A git fault throws.
  */
@@ -470,7 +470,7 @@ export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[]
   if (!open.length) return []
   const covered = reachableFrom(
     repo,
-    rows.filter(r => COVERING.has(r.event) && !retired.has(r.sha)).map(r => r.sha),
+    rows.filter(r => isConclusive(r) && !retired.has(r.sha)).map(r => r.sha),
   )
   return open.filter(r => !covered.has(r.sha))
 }

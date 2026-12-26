@@ -6,8 +6,9 @@
  *     shard list), or skipped >= 1 test unit on an enforced gate unit cache hit (`unit_cache_hit`, even on `full`).
  * Skipped test units (gate-unit-cache.mts `enforce`, one `GATE_UNIT test:<file> outcome=hit` line each) are recorded
  * per tip in `refs/notes/gate-unit-skips` (`recordGateUnitSkips`, either lane), so a post-merge full sweep that fails
- * one of them is a cache disagreement (`skippedUnitDisagreement`: the sweep latches every consult off).
- * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers the sweep (the hourly timer runs it); an unmarked tip
+ * one of them is a cache disagreement (`skippedUnitDisagreement`: the sweep latches every consult off). Only the local
+ * sweep compares files; a red GitHub Verify run latches the consult off as a whole until a green one covers main.
+ * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers the sweep (GitHub Verify on main settles it); an unmarked tip
  * (its gate ran the full suite) owes nothing. A mark that cannot be written leaves the PASS unusable (the caller
  * reports the gate unavailable), so a scoped landing can never lose its sweep.
  */

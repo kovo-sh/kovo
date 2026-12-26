@@ -8,7 +8,7 @@
  *          unavailable: a scoped landing never loses its sweep).
  *   landed --repo <dir> --base-ref <ref> --sha <sha>
  *          after the base fast-forwarded to <sha>: `scheduleFullSweepAfterLanding` ledgers the sweep a marked tip owes
- *          (an unmarked tip owes nothing); the hourly `kovo-merge-hourly-sweep.timer` runs it.
+ *          (an unmarked tip owes nothing); GitHub Verify on main settles it.
  */
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'

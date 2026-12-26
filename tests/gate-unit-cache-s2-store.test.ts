@@ -295,7 +295,7 @@ test('backstop: the sweep forces KOVO_GATE_UNIT_CACHE=off; FULL_SWEEP_OVERDUE la
 
   const c = coordinator()
   const lines: string[] = []
-  syncConsultLatch({ kind: 'on_time' }, c.env, l => lines.push(l))
+  syncConsultLatch({ kind: 'on_time', backstop: { kind: 'green' } }, c.env, l => lines.push(l))
   assert.deepEqual(readConsultLatch(c.env), { kind: 'open' })
   const overdue = {
     kind: 'overdue',

@@ -1,7 +1,7 @@
 /**
  * QA 6552abd0b: the gate unit cache consult latch follows the full-sweep state instead of sticking. Real process:
  * `merge-queue-daemon.mjs --status` on a temp repo + gate state dir + custody dir, driven ok -> overdue -> ok, and an
- * unreadable sweep ledger (typed `FULL_SWEEP_STATUS_UNREADABLE fault=ledger` line, latch closes once readable). The
+ * unreadable sweep ledger (typed `FULL_SWEEP_STATUS_UNREADABLE fault=ledger` line, latch closes on a green covering run). The
  * daemon tick path (`withFullSweepLatchSync`, wrapped around every consume cycle) runs the same sequence in process,
  * and memoizes the owed read: a steady ledger + base re-walks nothing, a ledger write or a base move is seen next cycle.
  */
@@ -98,7 +98,7 @@ test('--status: ok -> overdue -> ok latches the consult off, then closes the lat
   assert.deepEqual(f.latch(), { kind: 'open' })
 })
 
-test('--status: an unreadable ledger is a typed fault line and latches; the latch closes once it reads on time', t => {
+test('--status: an unreadable ledger is a typed fault line and latches; the latch closes on a green covering run', t => {
   const f = fixture(t)
   f.breakLedger()
   const bad = f.status()
@@ -111,6 +111,10 @@ test('--status: an unreadable ledger is a typed fault line and latches; the latc
 
   f.writeLedger(30 * 60_000, false) // owed, but not yet overdue
   assert.doesNotMatch(f.status().stdout, /FULL_SWEEP_/)
+  assert.equal(f.latch().kind, 'latched', 'an uncovered landing never opens the latch')
+
+  f.writeLedger(30 * 60_000, true)
+  f.status()
   assert.deepEqual(f.latch(), { kind: 'open' }, 'the unreadable latch is not stuck')
 })
 

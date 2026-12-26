@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SWEEP-CADENCE a (pmr-ef5296c3a3e7) — install the hourly post-merge full sweep as a systemd USER timer on the train host.
 #
-# Landings only ledger an owed sweep (`scheduled` rows in <gate state>/post-merge-full-sweep.jsonl); this timer is the
-# one thing that runs them. Writes ~/.config/systemd/user/kovo-merge-hourly-sweep.{service,timer} (oneshot service
-# running scripts/lib/post-merge-full-sweep.mts `run` from the PRIMARY checkout, never an ephemeral worktree), then
+# OPTIONAL: GitHub Verify on main settles owed sweeps (`scheduled` rows in <gate state>/post-merge-full-sweep.jsonl) by
+# default (LOCAL-SWEEP a); installing this timer turns the local sweep back on beside it, with no code change.
+# Writes ~/.config/systemd/user/kovo-merge-hourly-sweep.{service,timer} (oneshot service running
+# scripts/lib/post-merge-full-sweep.mts `run` from the PRIMARY checkout, never an ephemeral worktree), then
 # `systemctl --user daemon-reload` + `enable --now` the timer. `--dry-run` prints the units and the systemctl commands
-# and writes nothing. Re-running is idempotent (units are rewritten in place). A missed tick shows up as the
+# and writes nothing. Re-running is idempotent (units are rewritten in place). A landing neither covers in time is the
 # FULL_SWEEP_OVERDUE line of `node scripts/merge-queue-daemon.mjs --status`.
 #
 # Usage:
@@ -25,7 +26,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,13p' "$0"
       exit 0
       ;;
     *)
