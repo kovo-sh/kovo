@@ -1,7 +1,8 @@
 /**
  * A diff touching a warm-fork lab runtime file runs the real PostgreSQL reset suite before it lands: merge-stream.sh
- * run_docker_fidelity invokes it with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, returns
- * 75 (no verdict) without a Docker daemon, and costs an unrelated diff nothing.
+ * run_docker_fidelity invokes it with KOVO_REQUIRE_DOCKER_TESTS=1 whatever the state of the kovo-worker image, hands it
+ * to a pool node when this host has no Docker daemon (its exit is the verdict, 75 none), and costs an unrelated diff
+ * nothing.
  * Real processes: the real function text (extracted exactly as merge-batch-landing.mts does) and a real git repo, with
  * `docker` and `node` shims that log each call (< 5s, no Docker daemon).
  */
@@ -22,6 +23,8 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 
 const MS = resolve(import.meta.dirname, '../scripts/merge-stream.sh')
+const SUITE_RUNNER = resolve(import.meta.dirname, '../scripts/lib/merge-docker-suite.mts')
+const RUNNER_STUB = '// run only through the node shim\n'
 const LAB = 'src/server/runtime/lab'
 const WARM_FILES = [
   `${LAB}/lab-fork-warm-pod.ts`,
@@ -63,6 +66,7 @@ const workerHash = git('rev-parse', 'HEAD:worker')
 const calls = join(tmp, 'calls.log')
 const scriptDir = join(tmp, 'scripts')
 put(join(scriptDir, 'lib/prefer-mise-node.sh'), 'prefer_mise_node() { :; }\n')
+put(join(scriptDir, 'lib/merge-docker-suite.mts'), RUNNER_STUB)
 
 // The PATH holds only the shims and the tools the function needs, so a host docker is never found.
 const tools = join(tmp, 'tools')
@@ -158,13 +162,74 @@ for (const file of WARM_FILES) {
 }
 
 for (const docker of ['down', 'absent'] as const) {
-  test(`docker ${docker}: no verdict (75), never a skip`, () => {
-    const got = gate(WARM_FILES, { docker })
-    assert.equal(got.rc, 75, got.err)
-    assert.deepEqual(got.suites, [])
-    for (const named of [...WARM_FILES, WARM_SUITE]) assert.ok(got.err.includes(named), got.err)
+  test(`docker ${docker}: the suite runs on a pool node, whose exit is the verdict and never a skip`, () => {
+    for (const warmRc of [0, 1, 75]) {
+      const got = gate(WARM_FILES, { docker, warmRc })
+      assert.equal(got.rc, warmRc, got.err)
+      const [run, ...rest] = got.suites
+      assert.deepEqual(rest, [])
+      const images = 'postgres:16-alpine postgres:12-alpine node:24-bookworm-slim'
+      const at = `${join(scriptDir, 'lib/merge-docker-suite.mts')} --root ${repo}`
+      assert.ok(run?.endsWith(` ${at} --images ${images} --test ${WARM_SUITE}`), run)
+      for (const named of WARM_FILES) assert.ok(got.err.includes(named), got.err)
+    }
   })
 }
+
+test('no Docker daemon and no pool runner beside the script: no verdict (75)', () => {
+  const runner = join(scriptDir, 'lib/merge-docker-suite.mts')
+  rmSync(runner)
+  const got = gate(WARM_FILES, { docker: 'absent' })
+  put(runner, RUNNER_STUB)
+  assert.equal(got.rc, 75, got.err)
+  assert.deepEqual(got.suites, [])
+})
+
+test('the pool runner reads the suite exit; a missing daemon or image is no verdict, never a pass or a failure', () => {
+  const run = (host: Partial<Host>, images = 'postgres:16-alpine node:24-bookworm-slim') => {
+    const h = { ...HOST, image: 'stale' as const, ...host }
+    writeFileSync(calls, '')
+    const r = spawnSync(
+      process.execPath,
+      [SUITE_RUNNER, '--root', repo, '--images', images, '--test', WARM_SUITE],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          PATH: `${h.docker === 'absent' ? '' : `${dockerBin}${delimiter}`}${tools}`,
+          HOME: tmp,
+          KOVO_STATE_DIR: join(tmp, 'state'),
+          KOVO_POOL_OFF: '1',
+          NODE_TEST_CONTEXT: 'child-v8',
+          CALLS: calls,
+          INFO_RC: h.docker === 'up' ? '0' : '1',
+          IMAGE: h.image,
+          WARM_RC: String(h.warmRc),
+          FIDELITY_RC: '0',
+        },
+      },
+    )
+    const suites = readFileSync(calls, 'utf8')
+      .split('\n')
+      .filter(l => l.startsWith('node '))
+    return { rc: r.status, suites, err: r.stderr }
+  }
+  for (const warmRc of [0, 1]) {
+    const got = run({ warmRc })
+    assert.equal(got.rc, warmRc, got.err)
+    assert.deepEqual(got.suites, [WARM_RUN])
+  }
+  for (const [host, why] of [
+    [{ docker: 'down' }, /no Docker daemon/],
+    [{ docker: 'absent' }, /no Docker daemon/],
+    [{ image: 'missing' }, /image postgres:16-alpine is missing/],
+  ] as const) {
+    const got = run(host)
+    assert.equal(got.rc, 75, got.err)
+    assert.deepEqual(got.suites, [])
+    assert.match(got.err, why)
+  }
+})
 
 test('a merged tree without the reset suite fails closed', () => {
   const got = gate([WARM_FILES[0]!], {}, [WARM_SUITE])

@@ -1,0 +1,64 @@
+/**
+ * A real-Docker suite of the merged tree, run for a landing host that has no Docker daemon (merge-stream.sh
+ * `run_docker_fidelity`): the merge train's host only orchestrates, every pool worker has a daemon. It rides the row
+ * tools' own route (merge-train-manifest-conflict.mts `runRowTool`: the worktree's exact tree on one pool node, the
+ * attested exit read back), so an unplaced run or a lost transport is never the suite's verdict.
+ *
+ * Exit: 0 the suite passed, 1 it failed, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
+ * usage error). The suite fails on an image its node lacks and never pulls one, so a missing image is checked first.
+ */
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+import { runRowTool, toolFail } from './merge-train-manifest-conflict.mts'
+
+/** `$1` the suite, `$2..` its images. */
+const RUN_SUITE = [
+  'suite="$1"; shift',
+  `docker info >/dev/null 2>&1 || { echo "no Docker daemon on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  'for image in "$@"; do',
+  '  docker image inspect "$image" >/dev/null 2>&1 ||',
+  `    { echo "image $image is missing on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  'done',
+  // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
+  'exec env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 node --test "$suite"',
+].join('\n')
+
+function main(argv: readonly string[]): number {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: {
+      root: { type: 'string' },
+      images: { type: 'string' },
+      test: { type: 'string' },
+    },
+  })
+  const { root, images, test } = values
+  if (!root || !images || !test)
+    throw new Error(
+      'usage: merge-docker-suite.mts --root <worktree> --images "<ref> ..." --test <file>',
+    )
+  const refs = images.split(' ').filter(Boolean)
+  const tool = {
+    envKey: 'KOVO_MERGE_DOCKER_SUITE_CMD',
+    argv: ['bash', '-c', RUN_SUITE, 'merge-docker-suite', test, ...refs],
+    host: { label: 'merge-docker-suite', jobKind: 'merge-train-check', writes: [] },
+  }
+  const fail = toolFail(runRowTool(tool, resolve(root), process.env))
+  if (fail === null) return 0
+  const isVerdict = fail.kind === 'violation'
+  process.stderr.write(
+    `merge-docker-suite: ${test} ${isVerdict ? `failed: ${fail.note}` : `no verdict: ${fail.detail}`}\n`,
+  )
+  return isVerdict ? 1 : INFRA_FAULT_EXIT
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    process.exitCode = main(process.argv.slice(2))
+  } catch (err) {
+    process.stderr.write(`merge-docker-suite: ${(err as Error).message}\n`)
+    process.exitCode = INFRA_FAULT_EXIT
+  }
+}

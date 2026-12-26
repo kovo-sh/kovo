@@ -357,7 +357,7 @@ export function runGeneratedJsonCheck(
 const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
 
 /** A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. */
-function runRowTool(tool: RowTool, wt: string, env: Env): RowToolOutcome {
+export function runRowTool(tool: RowTool, wt: string, env: Env): RowToolOutcome {
   return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, stderrSay)
 }
 
