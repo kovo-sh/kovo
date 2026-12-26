@@ -113,6 +113,8 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
       'CREATE TABLE app.audit (n INT)',
       'CREATE TRIGGER app.s_ai AFTER INSERT ON app.sessions FOR EACH ROW INSERT INTO app.audit VALUES (NEW.id)',
       "CREATE TABLE app2.cache (k VARCHAR(32), v TEXT); INSERT INTO app2.cache VALUES ('k', 'v')",
+      'CREATE TABLE app2.readings (f FLOAT, d DOUBLE, b BIT(64), p POINT)',
+      "INSERT INTO app2.readings VALUES (0.5, 0.5, b'1', ST_GeomFromText('POINT(1 2)'))",
     ].join('; '),
   )
   const root = join(homedir(), '.cache', 'kovo', 'tmp')
@@ -157,6 +159,23 @@ async function roundTrip(t: TestContext, flavor: (typeof FLAVORS)[number]): Prom
   const japan = await digest()
   await sqlOn(clone, "UPDATE app.users SET name = CONVERT(X'E4B8ADE59BBD' USING utf8mb4)")
   assert.notEqual(await digest(), japan, 'a non-ASCII change is seen')
+  // Adjacent values the plain text cast renders alike (a FLOAT), or as NULL (bytes that are no UTF-8), or refuses.
+  for (const [column, x, y] of [
+    ['f', '1234567', '1234568'],
+    ['f', '0.1', '0.10000001'],
+    ['d', '0.1', '0.10000000000000002'],
+    ['b', '200', '201'],
+    ['b', '18446744073709551614', '18446744073709551615'],
+    ['p', "ST_GeomFromText('POINT(1 200)')", "ST_GeomFromText('POINT(1 201)')"],
+  ] as const) {
+    const write = (v: string) => sqlOn(clone, `UPDATE app2.readings SET ${column} = ${v}`)
+    await write(x)
+    const was = await digest()
+    await write(x)
+    assert.equal(await digest(), was, `${column} = ${x} again keeps one digest`)
+    await write(y)
+    assert.notEqual(await digest(), was, `${column}: ${x} -> ${y} is seen`)
+  }
   const readers = "SELECT COUNT(*) FROM information_schema.processlist WHERE USER = 'app'"
   assert.notEqual(await sqlOn(clone, readers), '0', 'the persistent sessions are open')
   await (db.kind === 'bound' ? db.drainSessions('all') : assert.fail('unbound'))
