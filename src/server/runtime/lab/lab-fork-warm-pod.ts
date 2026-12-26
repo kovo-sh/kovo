@@ -15,6 +15,7 @@
  *     anything but success, or an attested statement journal that no longer reads `complete`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { defineContract, invariant, maskedFact, tokenFact } from '../../core/contracts/index.ts'
 import { readForkStatements } from './lab-fork-statement-journal.ts'
 import type { ForkStatementSource } from './lab-fork-statement-journal.ts'
 
@@ -99,6 +100,9 @@ export type WarmPodSettle =
     }
   | { readonly kind: 'cold_fork'; readonly reason: string }
 
+/** A kept pod's app writes nowhere but in the fork's own mounts; the target's mounts can break it, so it only records. */
+const WRITABLE_MOUNTS = defineContract('runtime.lab_fork.warm_pod_writable_mounts', 'diagnostic')
+
 /** Whether every place the app can persist a write is the fork's own. */
 export const mountsAttestable = ({ writableMounts }: ForkWriteSurface): boolean =>
   writableMounts.length === 0
@@ -109,11 +113,16 @@ export const mountsAttestable = ({ writableMounts }: ForkWriteSurface): boolean 
  */
 export function resetOrReuseWarmPod(pod: WarmPodView, effect: WarmPodRoundEffect): WarmPodSettle {
   const heap: DirtyHeap = { kind: 'db_reset_dirty_heap', heapEpoch: pod.heap.heapEpoch + 1 }
-  if (!mountsAttestable(pod.writeSurface))
-    return {
-      kind: 'cold_fork',
-      reason: `writable_mounts:${pod.writeSurface.writableMounts.join(',')}`,
-    }
+  const { rootfs, writableMounts } = pod.writeSurface
+  const targets = writableMounts.join(',')
+  const isolated = invariant(WRITABLE_MOUNTS, mountsAttestable(pod.writeSurface), {
+    mounts: writableMounts.length,
+    targets: maskedFact(targets),
+    rootfs: tokenFact(['read_only', 'writable'], rootfs),
+    effect: tokenFact(['read_only', 'dirty'], effect.kind),
+    heap_epoch: pod.heap.heapEpoch,
+  })
+  if (!isolated) return { kind: 'cold_fork', reason: `writable_mounts:${targets}` }
   if (effect.kind === 'read_only') return { kind: 'reuse', heap }
   const { reset } = pod
   if (reset.kind === 'unbound') return { kind: 'cold_fork', reason: reset.reason }
