@@ -79,7 +79,7 @@ export const close = (
     },
     disposeClones,
     null,
-    (own, reviewed, parent) =>
+    (own, reviewed, parent, released) =>
       startPostLoopReview(
         own,
         reviewed,
@@ -94,6 +94,7 @@ export const close = (
             binder,
           ),
         parent,
+        released,
       ),
   )
 

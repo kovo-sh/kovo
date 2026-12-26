@@ -33,8 +33,14 @@ async function closed(s: Scan) {
     },
     () => undefined,
     null,
-    (session, reviewed, parent) =>
-      startPostLoopReview(session, reviewed, async (_s, plan) => void plans.push(plan), parent),
+    (session, reviewed, parent, released) =>
+      startPostLoopReview(
+        session,
+        reviewed,
+        async (_s, plan) => void plans.push(plan),
+        parent,
+        released,
+      ),
   )
   const detailsOf = (kind: string) =>
     s.storage

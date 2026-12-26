@@ -609,6 +609,7 @@ export async function openTwoRoleRun(
         { leadSet, evidence, timeline: UNRECORDED_REVIEW },
         pass,
         livePhase2Signal(),
+        Promise.resolve(),
       )
       return briefs
     },
@@ -665,11 +666,9 @@ export async function openTwoRoleRun(
           startPostLoopReview(
             s,
             leads,
-            async (...args) => {
-              await released
-              await pass(...args)
-            },
+            pass,
             parent,
+            released,
           ),
       )
       const [report] = storage.runDetail(run.id).reports

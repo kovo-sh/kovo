@@ -369,6 +369,7 @@ test('the live review: only a standing row settles its question; a retracted one
         spendUsd: () => 0,
       })),
     brandPhase2AbortSignal(graph.signal),
+    Promise.resolve(),
   )
   assert.ok(review !== null)
   await review

@@ -1,9 +1,9 @@
 /**
- * T23 (Rung 1, hermetic, `$0`, < 5s): open work stays in the Root's sight, and no review lane idles while a case can run.
+ * T23 (Rung 1, hermetic, `$0`, < 5s): open work stays in the Root's sight, and the review pass argues its cases in order.
  *   (a) non-zero `open_leads` / `idle_worker_slots` ride every footer delta, a zero is stated once;
  *   (b) open leads split by the oracle they name;
  *   (c) `anchored_dirs=<n>/<total>` counts git-tracked directories with a live code line, whatever they are called;
- *   (d) the review pass argues an independent source case while a dependent one waits for its sealed review.
+ *   (d) the review pass settles every sealed review first, then argues an independent source case before a dependent one.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
@@ -160,7 +160,7 @@ describe('(d) review lane order', () => {
     ])
   })
 
-  test('the pass argues the independent source case while the sealed review is still open', async t => {
+  test('with a free lane, no source case opens until the sealed review settled; the independent one goes first', async t => {
     const cases = loadG4Cases()
     const caseOf = (id: string) => cases.find(c => c.id === id)!
     const own = caseOf('catalog-address-cross-tenant')
@@ -173,7 +173,7 @@ describe('(d) review lane order', () => {
     }
     const leads = [leadFor(own, 'sealed'), leadFor(own, 'dependent'), leadFor(other, 'independent')]
     const argued: string[] = []
-    const independentArgued = Promise.withResolvers<void>()
+    let sealedEnded = false
     const wall = AbortSignal.timeout(4_000)
     const summary = await runTier2JudgedPass({
       timeline: UNRECORDED_REVIEW,
@@ -190,9 +190,12 @@ describe('(d) review lane order', () => {
         spanClaims: SCRIPTED_SPAN_CLAIMS,
         argue: async ({ leadId }) => {
           argued.push(leadId)
-          // The sealed review ends only once the independent one ran: a lane idling on `dependent` hits the wall.
-          if (leadId === 'sealed') await independentArgued.promise
-          if (leadId === 'independent') independentArgued.resolve()
+          if (leadId === 'sealed') {
+            // Turns of the event loop in which the free second lane could have opened a source case.
+            for (let i = 0; i < 20; i += 1) await new Promise(resolve => setImmediate(resolve))
+            assert.deepEqual(argued, ['sealed'])
+            sealedEnded = true
+          } else assert.ok(sealedEnded, `${leadId} opened behind the sealed review`)
           return { kind: 'no_verdict', detail: 'the scripted reviewer declines' }
         },
       },
@@ -202,5 +205,6 @@ describe('(d) review lane order', () => {
     })
     assert.deepEqual(argued, ['sealed', 'independent', 'dependent'])
     assert.equal(summary.wallExhausted, 0)
+    assert.equal(summary.faulted, 0)
   })
 })

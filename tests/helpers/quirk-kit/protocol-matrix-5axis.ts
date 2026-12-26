@@ -1063,6 +1063,7 @@ export async function reviewProtocolRow(
       { leadSet, evidence, timeline: UNRECORDED_REVIEW },
       pass,
       livePhase2Signal(),
+      Promise.resolve(),
     )
     return {
       ...ledger(),
