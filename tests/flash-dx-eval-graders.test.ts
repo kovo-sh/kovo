@@ -21,12 +21,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  main,
-  modelFacingChanges,
-  modelFacingClosure,
-  type TrialRecord,
-} from '../scripts/flash-dx-eval.mts'
+import { main, modelFacingClosure, type TrialRecord } from '../scripts/flash-dx-eval.mts'
+import { modelFacingChanges } from '../scripts/lib/flash-dx-eval-discovery.mts'
 import {
   dsmlBashCommandsOf,
   outputShapeOf,

@@ -199,6 +199,12 @@ export const DYNAMIC_IMPORT_RESOLUTIONS: Readonly<Record<string, DynamicImportRe
     reason:
       'discoverMutatorFamilies imports every clean-twin-mutators-*.mts family module beside it',
   },
+  'scripts/lib/flash-dx-eval-discovery.mts': {
+    kind: 'scope',
+    dirs: ['scripts/lib/flash-decision-eval/scenarios'],
+    files: /\.mts$/,
+    reason: 'discoverDecisionPoints imports every decision-point module of the dir the one committed spec names',
+  },
   'scripts/serve.ts': {
     kind: 'modules',
     entries: ['src/server.ts', 'src/router.tsx'],

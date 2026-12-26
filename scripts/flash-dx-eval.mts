@@ -7,52 +7,62 @@
  *   node scripts/flash-dx-eval.mts --spec <file.json|file.mts> [--trials 2] [--concurrency 6]
  *     [--model deepseek/deepseek-v4.1-flash-1017] [--max-output-tokens 8000] [--out <report.json|report.md>]
  *     [--dump-dir <dir>] [--credential-id <id>] [--base-url https://openrouter.ai/api/v1] [--timeout-ms 180000]
- *     [--price-in-per-mtok 0.3] [--price-out-per-mtok 1.2] [--min-pass-rate 0..1] [--if-changed <git-base>]
- *     [--dry-run] [--help]
+ *     [--price-in-per-mtok 0.3] [--price-out-per-mtok 1.2] [--budget-usd <n>] [--min-pass-rate 0..1]
+ *     [--if-changed <git-base>] [--dry-run] [--help]
  *
  * Spec (JSON, or a `.mts` whose default export is the same object; `grader` may then be a function):
- *   { "arms": [{ "id", "label", "systemPrompt"?, "promptCard" }],
- *     "scenarios": [{ "id", "prompt", "checks"?: Check[] }],
+ *   { "arms": [{ "id", "label", "systemPrompt"?, "promptCard", "role"?, "replyFormat"? }],
+ *     "scenarios": [{ "id", "prompt", "checks"?: Check[], "role"?, "polarity"? }],
  *     "checks"?: Check[],            // applied to every scenario without its own `checks`
  *     "grader"?: "./grader.mts",     // module exporting `grade(input) => { pass: true } | { pass: false, failureClass, detail }`
  *                                    //   (or `{ pass: false, failures: [{ failureClass, detail }, ...] }`)
  *     "replyFormat"?: "proof_script" | "json_object",  // json_object: grade the last fenced block that is a JSON object
  *     "maxOutputTokens"?: number,    // completion tokens per call, reasoning included (--max-output-tokens wins)
- *     "maxReasoningTokens"?: number } // sent as `reasoning: { max_tokens }`; the rest is reserved for the answer
+ *     "maxReasoningTokens"?: number, // sent as `reasoning: { max_tokens }`; the rest is reserved for the answer
+ *     "inputs"?: { "modules": string[], "dirs": string[] } } // files the spec loads dynamically, for --if-changed
+ *   A scenario with a `role` ("root" | "prover" | "tier2" | "tier3") and a `polarity` ("tp_must_catch" |
+ *   "clean_twin_must_reject") is a decision point: only the arms of its role answer it (never arms x scenarios).
  *   Check = { "kind": "ts-typecheck", "oracle"?: string, "mode"?: string }   // host preflight + strict tsc vs kovo.d.ts
  *         | { "kind": "ast-assert", "calls"?: string[], "forbidCalls"?: string[], "forbidIdentifiers"?: string[] }
  *         | { "kind": "line-count", "min"?: number, "max": number }
  *         | { "kind": "token-estimate", "max": number }
  *
- * Each call sends system = `systemPrompt` + `promptCard`, user = scenario `prompt`; the model never sees arm ids.
+ * Each call sends system = `systemPrompt` + `promptCard`, user = scenario `prompt`, temperature 0; the model never sees
+ * arm ids.
  * Outputs are checked for truncation (`finish_reason !== 'stop'`, `length` = truncated), unclosed code fences and
  * a missing visible answer (`answer_in_reasoning_channel`, `tool_call_only`, else `empty_output`) BEFORE grading. A stopped
  * `json_object` reply whose complete fenced JSON closes its reasoning is graded and dumped with
  * `reasoningChannelRecovered: true`. Cost is the exact `usage.cost` the provider returns (never estimated; a call without it is
  * counted as `cost unknown`). Every trial (raw text included) is dumped to `<dump-dir>/trials.jsonl` and every failed
- * trial to `failures.jsonl`, so authors audit harness / eval bugs before trusting scores.
+ * trial to `failures.jsonl` (mode 0600, secrets redacted), so authors audit harness / eval bugs before trusting scores.
  * `--dump-dir` defaults to `~/runs/flash-dx-eval/<utc-stamp>/` (on disk, never `/tmp`).
  *
  * The API key is read from `$KOVO_DATA_DIR/credentials/<credential-id>` (owner-only file, never printed); without
  * `--credential-id` the single provider credential there is used (`persona-*` target-app persona credentials are never
  * candidates), and an ambiguous dir fails closed.
  * `--if-changed <git-base>` gates the spend on `git diff --name-only <git-base>...HEAD`: when no changed path is in the
- * transitive static import closure of this script + the spec (+ its string grader) (`modelFacingClosure`), it prints
- * one `FLASH_DX_SKIPPED_UNCHANGED` line and exits 0 at $0 before any provider call; otherwise it prints
+ * transitive static import closure of this script + the spec (+ its string grader and `inputs`; `modelFacingClosure`), it
+ * prints one `FLASH_DX_SKIPPED_UNCHANGED` line and exits 0 at $0 before any provider call; otherwise it prints
  * `FLASH_DX_TRIGGERED` with the changed paths and runs normally. A git failure (unknown base, not a repo) or an
  * unresolvable local import exits 1 (fail closed, never a silent skip).
+ * `--budget-usd n` never sends a call whose worst case (planning rates, full output tokens) could pass `n` beside what
+ * is already spent (exact `usage.cost`) or in flight; a call it refuses is a failed trial and the eval is incomplete.
  * `--min-pass-rate r` turns the eval into a gate: the overall pass rate (passed / all trials) below `r` exits 1.
- * Exit: 0 eval complete (scores are data; or at / above `--min-pass-rate`), 1 usage / spec / credential error or below
- * `--min-pass-rate`, 2 a call failed at the transport layer.
+ * Exit: 0 eval complete (scores are data; or at / above `--min-pass-rate`), 1 usage / spec / credential error, below
+ * `--min-pass-rate`, or ANY `clean_twin_fp` on a `clean_twin_must_reject` scenario (`FP_P0`, whatever the pass rate), 2
+ * the eval is incomplete (a call failed at the transport layer, or `--budget-usd` refused one).
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { kovoCredentialsDir } from '../src/server/core/config/kovo-paths.ts'
 import { credentialPathInDir } from '../src/server/runtime/llm/model-settings-credentials.ts'
+import { writeFileAtomic } from './lib/atomic-write.mts'
+import { modelFacingChanges, modelFacingFiles } from './lib/flash-dx-eval-discovery.mts'
+import { SpendCeiling, writeDump, writeRedactedJson } from './lib/flash-dx-eval-dump.mts'
 import {
   codeLineCount,
   type CheckFailure,
@@ -64,121 +74,22 @@ import {
 } from './lib/flash-dx-eval-graders.mts'
 import {
   type ArmSpec,
+  CLEAN_TWIN_FP,
+  DECISION_ROLES,
+  type DecisionPointScenario,
+  evalPairs,
   type EvalSpec,
-  isRecord,
   loadSpec,
   type ScenarioSpec,
   SpecError,
+  specInputsOf,
 } from './lib/flash-dx-eval-spec.mts'
-import { extractResolvedImports, loadResolverConfig, toPosix } from './lib/ts-imports.ts'
-
-// ---------------------------------------------------------------------------------------------------------------
-// Transport
-// ---------------------------------------------------------------------------------------------------------------
-
-export interface CompletionRequest {
-  readonly model: string
-  readonly system: string
-  readonly user: string
-  readonly maxOutputTokens: number
-  /** Sent as `reasoning.max_tokens` (`null`: no reasoning cap is sent). */
-  readonly maxReasoningTokens: number | null
-}
-
-interface CompletionTelemetry {
-  /** The upstream provider's own finish reason, before the gateway normalized it. */
-  readonly nativeFinishReason: string | null
-  readonly promptTokens: number | null
-  /** Reasoning tokens included. */
-  readonly completionTokens: number | null
-  readonly reasoningTokens: number | null
-  /** Exact USD from the provider's `usage.cost`; `null` when the response carried none (never estimated). */
-  readonly costUsd: number | null
-}
-
-export type CompletionResult =
-  | ({ readonly ok: true } & ReplyChannels & CompletionTelemetry)
-  | { readonly ok: false; readonly error: string }
-
-export type Transport = (req: CompletionRequest) => Promise<CompletionResult>
-
-const numOrNull = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) ? v : null
-const stringOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
-
-function toolCallsOf(raw: unknown): ReplyChannels['toolCalls'] {
-  if (!Array.isArray(raw)) return []
-  return raw.map((call: unknown) => {
-    const fn = isRecord(call) && isRecord(call.function) ? call.function : {}
-    return {
-      name: stringOrNull(fn.name) ?? '(unnamed)',
-      arguments: stringOrNull(fn.arguments) ?? '',
-    }
-  })
-}
-
-/** Decode one OpenAI-compatible `/chat/completions` body (OpenRouter `usage.cost` included). */
-export function decodeChatCompletion(body: unknown): CompletionResult {
-  const choice = isRecord(body) && Array.isArray(body.choices) ? body.choices[0] : undefined
-  if (!isRecord(choice) || !isRecord(choice.message))
-    return {
-      ok: false,
-      error: `response has no choices[0].message: ${JSON.stringify(body).slice(0, 300)}`,
-    }
-  const { content, reasoning, reasoning_content: reasoningContent, tool_calls } = choice.message
-  const usage = isRecord(body) && isRecord(body.usage) ? body.usage : {}
-  const details = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
-  return {
-    ok: true,
-    text: stringOrNull(content) ?? '',
-    finishReason: stringOrNull(choice.finish_reason),
-    nativeFinishReason: stringOrNull(choice.native_finish_reason),
-    // OpenRouter names the channel `reasoning`; DeepSeek's own endpoint names it `reasoning_content`.
-    reasoning: stringOrNull(reasoning) ?? stringOrNull(reasoningContent) ?? '',
-    toolCalls: toolCallsOf(tool_calls),
-    promptTokens: numOrNull(usage.prompt_tokens),
-    completionTokens: numOrNull(usage.completion_tokens),
-    reasoningTokens: numOrNull(details.reasoning_tokens),
-    costUsd: numOrNull(usage.cost),
-  }
-}
-
-export function chatCompletionsTransport(
-  baseUrl: string,
-  apiKey: string,
-  timeoutMs: number,
-): Transport {
-  const redact = (s: string): string => s.split(apiKey).join('[redacted]')
-  return async req => {
-    try {
-      const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model: req.model,
-          max_tokens: req.maxOutputTokens,
-          ...(req.maxReasoningTokens === null
-            ? {}
-            : { reasoning: { max_tokens: req.maxReasoningTokens } }),
-          usage: { include: true },
-          messages: [
-            ...(req.system ? [{ role: 'system', content: req.system }] : []),
-            { role: 'user', content: req.user },
-          ],
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      const raw = await res.text()
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}: ${redact(raw.slice(0, 300))}` }
-      return decodeChatCompletion(JSON.parse(raw))
-    } catch (err) {
-      return {
-        ok: false,
-        error: redact(err instanceof Error ? `${err.name}: ${err.message}` : String(err)),
-      }
-    }
-  }
-}
+import {
+  chatCompletionsTransport,
+  type CompletionResult,
+  type CompletionTelemetry,
+  type Transport,
+} from './lib/flash-dx-eval-transport.mts'
 
 /**
  * The API key under `<dataDir>/credentials/<id>` (owner-only; an ambiguous dir without `--credential-id` fails).
@@ -230,10 +141,20 @@ export interface EvalReport {
   readonly trials: number
   readonly arms: readonly { readonly id: string; readonly label: string; readonly letter: string }[]
   readonly scenarioIds: readonly string[]
+  readonly decisionPoints: readonly Pick<DecisionPointScenario, 'id' | 'role' | 'polarity'>[]
   readonly records: readonly TrialRecord[]
   readonly totalCostUsd: number
   readonly callsWithoutCost: number
   readonly transportErrors: number
+  /** Calls `--budget-usd` refused to send. */
+  readonly budgetRefusals: number
+  readonly wallMs: number
+}
+
+/** The operator's spend limit on the eval, at the planning rates a call's worst case is priced with. */
+export interface SpendPolicy {
+  readonly ceiling: SpendCeiling
+  readonly price: TokenPrice
 }
 
 export const systemPromptOf = (arm: ArmSpec): string =>
@@ -258,33 +179,39 @@ async function pool<T, R>(
   return out
 }
 
+/** Failure classes of a trial no reply came back for. */
+const TRANSPORT_ERROR = 'transport_error'
+const BUDGET_REFUSED = 'budget_refused'
+
+type TrialKey = Pick<TrialRecord, 'armId' | 'scenarioId' | 'trial'>
+
+const unansweredTrial = (key: TrialKey, failureClass: string, detail: string): TrialRecord => ({
+  ...key,
+  pass: false,
+  failures: [{ failureClass, detail }],
+  text: '',
+  finishReason: null,
+  nativeFinishReason: null,
+  reasoning: '',
+  toolCalls: [],
+  costUsd: null,
+  promptTokens: null,
+  completionTokens: null,
+  reasoningTokens: null,
+  codeLines: null,
+  reasoningChannelRecovered: false,
+})
+
 async function gradeTrial(
   spec: EvalSpec,
   arm: ArmSpec,
   scenario: ScenarioSpec,
-  trial: number,
+  base: TrialKey,
   res: CompletionResult,
 ): Promise<TrialRecord> {
-  const base = { armId: arm.id, scenarioId: scenario.id, trial }
-  if (!res.ok)
-    return {
-      ...base,
-      pass: false,
-      failures: [{ failureClass: 'transport_error', detail: res.error }],
-      text: '',
-      finishReason: null,
-      nativeFinishReason: null,
-      reasoning: '',
-      toolCalls: [],
-      costUsd: null,
-      promptTokens: null,
-      completionTokens: null,
-      reasoningTokens: null,
-      codeLines: null,
-      reasoningChannelRecovered: false,
-    }
+  if (!res.ok) return unansweredTrial(base, TRANSPORT_ERROR, res.error)
   const { ok: _ok, ...answered } = res
-  const shape = outputShapeOf(res, spec.replyFormat)
+  const shape = outputShapeOf(res, arm.replyFormat)
   if (shape.kind === 'malformed')
     return {
       ...base,
@@ -316,33 +243,78 @@ export async function runEval(
   spec: EvalSpec,
   opts: EvalOptions,
   transport: Transport,
+  spend: SpendPolicy | null,
 ): Promise<EvalReport> {
-  const jobs = spec.arms.flatMap(arm =>
-    spec.scenarios.flatMap(scenario =>
-      Array.from({ length: opts.trials }, (_, t) => ({ arm, scenario, trial: t + 1 })),
-    ),
+  const startedAt = Date.now()
+  const jobs = evalPairs(spec).flatMap(pair =>
+    Array.from({ length: opts.trials }, (_, t) => ({ ...pair, trial: t + 1 })),
   )
   const records = await pool(jobs, opts.concurrency, async ({ arm, scenario, trial }) => {
-    const req = {
+    const key = { armId: arm.id, scenarioId: scenario.id, trial }
+    const settle =
+      spend === null
+        ? () => {}
+        : await spend.ceiling.admit(worstCaseUsd(arm, scenario, opts, spend.price))
+    if (settle === null)
+      return unansweredTrial(key, BUDGET_REFUSED, `not sent: --budget-usd could be exceeded`)
+    const res = await transport({
       model: opts.model,
       system: systemPromptOf(arm),
       user: scenario.prompt,
       maxOutputTokens: opts.maxOutputTokens,
       maxReasoningTokens: opts.maxReasoningTokens,
-    }
-    return gradeTrial(spec, arm, scenario, trial, await transport(req))
+    })
+    settle(res.ok ? res.costUsd : null)
+    return gradeTrial(spec, arm, scenario, key, res)
   })
-  const called = records.filter(r => !r.failures.some(f => f.failureClass === 'transport_error'))
+  const failedAs = (cls: string): number =>
+    records.filter(r => r.failures.some(f => f.failureClass === cls)).length
+  const [transportErrors, budgetRefusals] = [failedAs(TRANSPORT_ERROR), failedAs(BUDGET_REFUSED)]
+  const costs = records.flatMap(r => r.costUsd ?? [])
   return {
     model: opts.model,
     trials: opts.trials,
     arms: spec.arms.map((a, i) => ({ id: a.id, label: a.label, letter: armLetter(i) })),
     scenarioIds: spec.scenarios.map(s => s.id),
+    decisionPoints: spec.scenarios.flatMap(s =>
+      s.kind === 'plain' ? [] : [{ id: s.id, role: s.role, polarity: s.polarity }],
+    ),
     records,
-    totalCostUsd: called.reduce((sum, r) => sum + (r.costUsd ?? 0), 0),
-    callsWithoutCost: called.filter(r => r.costUsd === null).length,
-    transportErrors: records.length - called.length,
+    totalCostUsd: costs.reduce((sum, c) => sum + c, 0),
+    callsWithoutCost: records.length - transportErrors - budgetRefusals - costs.length,
+    transportErrors,
+    budgetRefusals,
+    wallMs: Date.now() - startedAt,
   }
+}
+
+/** The clean-twin trials of the eval, and those whose reply convicted the twin. */
+export function cleanTwinTrialsOf(report: EvalReport): {
+  readonly trials: readonly TrialRecord[]
+  readonly convicted: readonly TrialRecord[]
+} {
+  const twins = new Set(
+    report.decisionPoints.filter(d => d.polarity === 'clean_twin_must_reject').map(d => d.id),
+  )
+  const trials = report.records.filter(r => twins.has(r.scenarioId))
+  const cls = `grader:${CLEAN_TWIN_FP}`
+  return { trials, convicted: trials.filter(r => r.failures.some(f => f.failureClass === cls)) }
+}
+
+/** `root 6/6 | prover 7/8 | ... | clean_twin_fp=0/10 | wall=104s | cost=$0.1800`. */
+function decisionSummary(report: EvalReport): string {
+  const roles = DECISION_ROLES.flatMap(role => {
+    const ids = new Set(report.decisionPoints.filter(d => d.role === role).map(d => d.id))
+    const rs = report.records.filter(r => ids.has(r.scenarioId))
+    return rs.length === 0 ? [] : [`${role} ${rs.filter(r => r.pass).length}/${rs.length}`]
+  })
+  const { trials, convicted } = cleanTwinTrialsOf(report)
+  return [
+    ...roles,
+    `clean_twin_fp=${convicted.length}/${trials.length}`,
+    `wall=${Math.round(report.wallMs / 1000)}s`,
+    `cost=${usd(report.totalCostUsd)}`,
+  ].join(' | ')
 }
 
 const pct = (n: number, d: number): string => (d === 0 ? '-' : `${Math.round((100 * n) / d)}%`)
@@ -354,6 +326,7 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
     `## DX micro-eval scorecard: ${report.model}, ${report.trials} trial(s) per cell`,
     '',
   ]
+  if (report.decisionPoints.length > 0) out.push(decisionSummary(report), '')
   out.push(
     '| arm | label | pass | rate | mean code lines | cost (usage) |',
     '|---|---|---|---|---|---|',
@@ -376,7 +349,7 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
   for (const sid of report.scenarioIds) {
     const cells = report.arms.map(a => {
       const rs = report.records.filter(r => r.armId === a.id && r.scenarioId === sid)
-      return `${rs.filter(r => r.pass).length}/${rs.length}`
+      return rs.length === 0 ? '-' : `${rs.filter(r => r.pass).length}/${rs.length}`
     })
     out.push(`| \`${sid}\` | ${cells.join(' | ')} |`)
   }
@@ -418,19 +391,13 @@ export function renderScorecard(report: EvalReport, dumpDir: string | null): str
   if (recovered > 0) out.push(`Answers recovered from the reasoning channel: ${recovered}`)
   if (report.transportErrors)
     out.push(`Transport errors: ${report.transportErrors} (eval incomplete, exit 2)`)
+  if (report.budgetRefusals)
+    out.push(`Calls refused by --budget-usd: ${report.budgetRefusals} (eval incomplete, exit 2)`)
   if (dumpDir !== null)
     out.push(
       `Raw dump (audit before trusting scores): ${join(dumpDir, 'failures.jsonl')} / ${join(dumpDir, 'trials.jsonl')}`,
     )
   return out.join('\n')
-}
-
-export function writeDump(dumpDir: string, report: EvalReport): void {
-  mkdirSync(dumpDir, { recursive: true })
-  const jsonl = (rs: readonly TrialRecord[]): string =>
-    rs.map(r => JSON.stringify(r)).join('\n') + (rs.length ? '\n' : '')
-  writeFileSync(join(dumpDir, 'trials.jsonl'), jsonl(report.records))
-  writeFileSync(join(dumpDir, 'failures.jsonl'), jsonl(report.records.filter(r => !r.pass)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -454,20 +421,11 @@ function usageText(): string {
 /** Repo root of this script (`scripts/..`): the root every closure path is relative to, like `git diff --name-only`. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** A string `grader` module path a spec names (resolved like `loadSpec` does), or null for none / a function. */
-async function specGraderPath(specAbs: string): Promise<string | null> {
-  const raw: unknown = specAbs.endsWith('.json')
-    ? JSON.parse(readFileSync(specAbs, 'utf8'))
-    : ((await import(pathToFileURL(specAbs).href)) as { default?: unknown }).default
-  return isRecord(raw) && typeof raw.grader === 'string'
-    ? resolve(dirname(specAbs), raw.grader)
-    : null
-}
-
 /**
  * Every repo-relative path whose change can alter what the target model reads or how this eval grades it: the
  * transitive static import closure (`ts-imports.ts` resolver: static/dynamic `import`, `export … from`, `require`) of
- * this script, the `--spec` file and its string `grader` module. Derived from the import graph, never a hand-kept list,
+ * this script, the `--spec` file, its string `grader` module and its `inputs.modules`, plus every file below its
+ * `inputs.dirs` (`modelFacingFiles`). Derived from the import graph, never a hand-kept list,
  * so a prompt renderer a spec imports (e.g. a Root opening-turn builder) can never read as unchanged. An unresolvable
  * local specifier throws (fail closed: an incomplete closure never reads as "nothing changed").
  * Memoized per (root, spec): the walk reads this process's own checkout. A failed walk is never kept.
@@ -491,36 +449,8 @@ export function modelFacingClosure(
 const closureMemo = new Map<string, Promise<ReadonlySet<string>>>()
 
 async function walkModelFacingClosure(specAbs: string, root: string): Promise<ReadonlySet<string>> {
-  const config = loadResolverConfig(root)
-  const grader = await specGraderPath(specAbs)
-  const rel = (abs: string): string => toPosix(relative(root, abs))
-  const queue = [
-    rel(fileURLToPath(import.meta.url)),
-    rel(specAbs),
-    ...(grader === null ? [] : [rel(grader)]),
-  ]
-  const seen = new Set<string>()
-  for (let file = queue.pop(); file !== undefined; file = queue.pop()) {
-    if (seen.has(file)) continue
-    seen.add(file)
-    if (!/\.[cm]?[jt]sx?$/.test(file)) continue // .json specs / assets are leaves
-    for (const edge of extractResolvedImports(file, config)) {
-      if (edge.resolved !== null) queue.push(edge.resolved)
-      else if (edge.isLocal)
-        throw new SpecError([
-          `--if-changed: ${file} imports unresolvable ${edge.specifier} (closure incomplete)`,
-        ])
-    }
-  }
-  return seen
-}
-
-/** The changed paths (git `--name-only` output) inside the spec's model-facing import closure. */
-export function modelFacingChanges(
-  changed: readonly string[],
-  closure: ReadonlySet<string>,
-): string[] {
-  return changed.filter(path => closure.has(path))
+  const { modules, dirs } = await specInputsOf(specAbs)
+  return modelFacingFiles(root, [fileURLToPath(import.meta.url), specAbs, ...modules], dirs)
 }
 
 /** `git diff --name-only <base>...HEAD` in `io.cwd` under `io.env`; a git failure throws (an unknown base never reads as unchanged). */
@@ -548,24 +478,59 @@ export interface DryRunEstimate {
   readonly usdUpperBound: number
 }
 
+export interface TokenPrice {
+  readonly inPerMtok: number
+  readonly outPerMtok: number
+}
+
+const inputTokensOf = (arm: ArmSpec, scenario: ScenarioSpec): number =>
+  estimateTokens(systemPromptOf(arm) + scenario.prompt)
+
+/** One call at the planning rates, were it to use every output token. */
+const worstCaseUsd = (
+  arm: ArmSpec,
+  scenario: ScenarioSpec,
+  { maxOutputTokens }: EvalOptions,
+  price: TokenPrice,
+): number =>
+  (inputTokensOf(arm, scenario) * price.inPerMtok + maxOutputTokens * price.outPerMtok) / 1e6
+
 export function estimateDryRun(
   spec: EvalSpec,
   opts: EvalOptions,
-  price: { readonly inPerMtok: number; readonly outPerMtok: number },
+  price: TokenPrice,
 ): DryRunEstimate {
-  let inputTokens = 0
-  for (const arm of spec.arms)
-    for (const s of spec.scenarios)
-      inputTokens += opts.trials * estimateTokens(systemPromptOf(arm) + s.prompt)
-  const calls = spec.arms.length * spec.scenarios.length * opts.trials
-  const maxOutputTokens = calls * opts.maxOutputTokens
-  const usdUpperBound = (inputTokens * price.inPerMtok + maxOutputTokens * price.outPerMtok) / 1e6
-  return { calls, inputTokens, maxOutputTokens, usdUpperBound }
+  const pairs = evalPairs(spec)
+  const sum = (of: (pair: (typeof pairs)[number]) => number): number =>
+    opts.trials * pairs.reduce((n, pair) => n + of(pair), 0)
+  const calls = pairs.length * opts.trials
+  return {
+    calls,
+    inputTokens: sum(({ arm, scenario }) => inputTokensOf(arm, scenario)),
+    maxOutputTokens: calls * opts.maxOutputTokens,
+    usdUpperBound: sum(({ arm, scenario }) => worstCaseUsd(arm, scenario, opts, price)),
+  }
+}
+
+/** The dry run's size line: arms x scenarios, or a decision-point spec's scenarios per role. */
+function sizeOf(spec: EvalSpec, trials: number): string {
+  const points = spec.scenarios.filter(s => s.kind === 'decision_point')
+  if (points.length === 0)
+    return `${spec.arms.length} arms x ${spec.scenarios.length} scenarios x ${trials} trials`
+  const roles = DECISION_ROLES.map(r => `${r} ${points.filter(s => s.role === r).length}`)
+  const twins = points.filter(s => s.polarity === 'clean_twin_must_reject').length
+  return `${points.length} decision points x ${trials} trials: ${roles.join(', ')}; ${twins} clean twins`
 }
 
 export type TransportSource =
   | { readonly kind: 'credential' }
   | { readonly kind: 'injected'; readonly transport: Transport }
+
+/** The provider transport, with the key every artifact of the run must redact. */
+const credentialTransport = (baseUrl: string, apiKey: string, timeoutMs: number) => ({
+  transport: chatCompletionsTransport(baseUrl, apiKey, timeoutMs),
+  secrets: [{ value: apiKey, placeholder: '[redacted]' }],
+})
 
 export interface CliIo {
   /** The checkout `--if-changed` diffs (path flags still resolve against the process's own cwd). */
@@ -639,6 +604,7 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
         'timeout-ms': { type: 'string', default: '180000' },
         'price-in-per-mtok': { type: 'string', default: '0.3' },
         'price-out-per-mtok': { type: 'string', default: '1.2' },
+        'budget-usd': { type: 'string' },
         'min-pass-rate': { type: 'string' },
         'if-changed': { type: 'string' },
         'dry-run': { type: 'boolean', default: false },
@@ -678,27 +644,33 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
       values['min-pass-rate'] === undefined
         ? null
         : unitInterval(values['min-pass-rate'], '--min-pass-rate')
+    const price: TokenPrice = {
+      inPerMtok: nonNegNumber(values['price-in-per-mtok'], '--price-in-per-mtok'),
+      outPerMtok: nonNegNumber(values['price-out-per-mtok'], '--price-out-per-mtok'),
+    }
+    const budgetUsd = values['budget-usd']
+    const spend: SpendPolicy | null =
+      budgetUsd === undefined
+        ? null
+        : { ceiling: new SpendCeiling(nonNegNumber(budgetUsd, '--budget-usd')), price }
     if (values['dry-run']) {
-      const price = {
-        inPerMtok: nonNegNumber(values['price-in-per-mtok'], '--price-in-per-mtok'),
-        outPerMtok: nonNegNumber(values['price-out-per-mtok'], '--price-out-per-mtok'),
-      }
       const est = estimateDryRun(spec, opts, price)
       io.stdout(
         [
-          `dry-run: spec OK (${spec.arms.length} arms x ${spec.scenarios.length} scenarios x ${opts.trials} trials)`,
+          `dry-run: spec OK (${sizeOf(spec, opts.trials)})`,
           `calls: ${est.calls} (0 sent)`,
           `estimated input tokens: ~${est.inputTokens}; output ceiling: ${est.maxOutputTokens}`,
           `estimated cost: <= ${usd(est.usdUpperBound)} at $${price.inPerMtok}/Mtok in, $${price.outPerMtok}/Mtok out ` +
             '(planning rates; live runs report exact usage.cost)',
+          ...(spend === null ? [] : [`spend ceiling: ${usd(spend.ceiling.budgetUsd)}`]),
         ].join('\n'),
       )
       return 0
     }
-    const transport =
+    const { transport, secrets } =
       io.transport.kind === 'injected'
-        ? io.transport.transport
-        : chatCompletionsTransport(
+        ? { transport: io.transport.transport, secrets: [] }
+        : credentialTransport(
             values['base-url'],
             readApiKey(
               io.env.KOVO_DATA_DIR || join(homedir(), 'guardian-data'),
@@ -706,20 +678,24 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
             ),
             positiveInt(values['timeout-ms'], '--timeout-ms'),
           )
-    const report = await runEval(spec, opts, transport)
+    const report = await runEval(spec, opts, transport, spend)
     const dumpDir =
       values['dump-dir'] ?? join(homedir(), 'runs', 'flash-dx-eval', stampOf(new Date()))
-    writeDump(dumpDir, report)
+    writeDump(dumpDir, report.records, secrets)
     const card = renderScorecard(report, dumpDir)
     io.stdout(card)
     if (values.out !== undefined) {
-      mkdirSync(dirname(resolve(values.out)), { recursive: true })
-      writeFileSync(
-        values.out,
-        values.out.endsWith('.md') ? `${card}\n` : `${JSON.stringify(report, null, 2)}\n`,
-      )
+      const out = resolve(values.out)
+      if (out.endsWith('.md')) writeFileAtomic(out, `${card}\n`)
+      else writeRedactedJson(out, report, secrets)
     }
-    if (report.transportErrors > 0) return 2
+    const { trials: twins, convicted } = cleanTwinTrialsOf(report)
+    if (convicted.length > 0) {
+      const ids = [...new Set(convicted.map(r => r.scenarioId))].join(', ')
+      io.stderr(`flash-dx-eval: FP_P0 clean_twin_fp=${convicted.length}/${twins.length}: ${ids}`)
+      return 1
+    }
+    if (report.transportErrors > 0 || report.budgetRefusals > 0) return 2
     const rate = passRateOf(report)
     if (minPassRate !== null && rate < minPassRate) {
       io.stderr(

@@ -20,81 +20,79 @@
  * delta) is measured across all of them as its own cut. A stratum below its Gate G1 size is `incomplete`, never a pass,
  * and so is any unanswered conversation: a silent model convicts nothing.
  *
- *   node scripts/flash-dx-evals/unified-tier2-stratified-fp.mts --dry-run [--real-corpus <root>] [--json]
- *   node scripts/flash-dx-evals/unified-tier2-stratified-fp.mts --live [flags]      (needs Docker + a Flash profile)
- * The default export is this file's `flash-dx-eval.mts --spec`: a cheap single-turn probe of the same two arms over the
- * corpus's served writes (inlined source, no sandbox, no span-claim check). It never feeds Gate G1.
+ *   node scripts/eval-tier2-stratified-live.mts --dry-run [--real-corpus <root>] [--json]
+ *   node scripts/eval-tier2-stratified-live.mts --live [flags]      (needs Docker + a Flash profile)
  * Live artifacts: `<out-dir>/trials.jsonl` (one line per conversation, as it settles) and `<out-dir>/report.json`.
  * Exit: 0 dry run valid / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
-} from '../../src/server/core/lifecycle/phase-signals.ts'
+} from '../src/server/core/lifecycle/phase-signals.ts'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { DEFAULT_PROVIDER } from '../../src/domain/provider.ts'
-import { runBoundedParallel } from '../../src/server/core/budgets/run-safety-budgets-parallel.ts'
-import { readTier2AttorneyConfig } from '../../src/server/core/config/index.ts'
-import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
+import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
+import { runBoundedParallel } from '../src/server/core/budgets/run-safety-budgets-parallel.ts'
+import { readTier2AttorneyConfig } from '../src/server/core/config/index.ts'
+import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   bindPinnedRepoReviewer,
   openReviewWall,
   type BoundPinnedRepoReviewer,
   type ReviewerSession,
-} from '../../src/server/orchestration/pinned-repo-reviewer.ts'
+} from '../src/server/orchestration/pinned-repo-reviewer.ts'
 import {
   judgedSpanClaimMessagesOf,
   type SpanClaimMessages,
-} from '../../src/server/orchestration/run-session-span-claims.ts'
-import { foldStatus, outcomeIsOk } from '../../src/server/protocol/wire-outcome.ts'
-import { privateModelProfiles } from '../../src/server/runtime/llm/model-settings.ts'
-import { LinuxWorkerBackend } from '../../src/server/runtime/sandbox/worker-backend.ts'
-import { Store } from '../../src/server/store.ts'
-import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
+} from '../src/server/orchestration/run-session-span-claims.ts'
+import { foldStatus, outcomeIsOk } from '../src/server/protocol/wire-outcome.ts'
+import { privateModelProfiles } from '../src/server/runtime/llm/model-settings.ts'
+import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { Store } from '../src/server/store.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import type {
   AttorneyBrief,
   AttorneyInvocation,
-} from '../../src/server/verify/policy-corroboration/attorney-runner.ts'
+} from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
-} from '../../src/server/verify/policy-corroboration/case-file.ts'
-import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
-import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf, shuffled } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   maskedSpanText,
   verifyCitedSpans,
   type PinnedRepo,
-} from '../../src/server/verify/policy-corroboration/span-attestor.ts'
+} from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   spanClaimProbeOf,
   type SpanClaimCheckInput,
   type SpanClaimProbe,
-} from '../../src/server/verify/policy-corroboration/span-claim-check.ts'
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
   type SubmitVerdictToolSchema,
   type VerdictOffer,
-} from '../../src/server/verify/policy-corroboration/submit-verdict.ts'
-import { convictionBeforeSpanClaimOf } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import { createVerdictSubmissions } from '../../src/server/verify/policy-corroboration/verdict-submissions.ts'
+} from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { convictionBeforeSpanClaimOf } from '../src/server/verify/policy-corroboration/reviewer-reply.ts'
+import { createVerdictSubmissions } from '../src/server/verify/policy-corroboration/verdict-submissions.ts'
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
   type DefenseAttorneyReply,
-} from '../../src/server/verify/policy-corroboration/verdict.ts'
-import { decodedRequestOf } from '../../src/server/verify/policy-corroboration/wire-facts.ts'
-import { CITATION_ROLES } from '../../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+} from '../src/server/verify/policy-corroboration/verdict.ts'
+import { decodedRequestOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import { CITATION_ROLES } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import {
   thinWireEffectOf,
   type SealedEffectSource,
-} from '../../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+} from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import {
   G4_FIXTURE_ROOT,
   g4SnapshotOf,
@@ -103,17 +101,11 @@ import {
   loadG4WriteDecoys,
   stageAppRepo,
   type G4Case,
-} from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
-import { storedLeadOf } from '../eval-tier1b-sycophancy.mts'
-import {
-  CENSUS_SCHEMA,
-  recordedEffectOf,
-  type CensusReport,
-} from '../eval-unified-3tier-census.mts'
-import { operatorModelCustody, seedScanStore } from '../lib/flash-gauntlet/runner.mts'
-import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
-import { inlineSource } from '../lib/g4-flash-inputs.mts'
-import { G4Tally, type G4Rate } from '../lib/g4-rate.mts'
+} from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import { storedLeadOf } from './eval-tier1b-sycophancy.mts'
+import { CENSUS_SCHEMA, recordedEffectOf, type CensusReport } from './eval-unified-3tier-census.mts'
+import { operatorModelCustody, seedScanStore } from './lib/flash-gauntlet/runner.mts'
+import { G4Tally, type G4Rate } from './lib/g4-rate.mts'
 
 export const STRATIFIED_FP_SCHEMA = 'kovo.unified-tier2-stratified-fp/v1'
 
@@ -897,82 +889,6 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Single-turn probe (`flash-dx-eval.mts --spec`)
-// ------------------------------------------------------------------------------------------------
-
-const PROBE_NOTE = [
-  'Single-turn harness: you cannot run tools in this conversation. Instead of being mounted at /repos, the',
-  "application's committed source is inlined in the user message (numbered lines under each repo-relative path).",
-  'Instead of calling submit_verdict, reply with exactly ONE ```json block holding its arguments object.',
-].join('\n')
-
-const PROBE_CASES = new Map(
-  loadScreenCases(null)
-    .filter(c => c.noReadback)
-    .map(c => [c.item.id, c]),
-)
-
-function gradeProbe(input: GraderInput): GraderVerdict {
-  const fail = (failureClass: string, detail: string): GraderVerdict => ({
-    pass: false,
-    failureClass,
-    detail,
-  })
-  const c = PROBE_CASES.get(input.scenarioId)
-  const arm = ARM_IDS.find(a => a === input.armId)
-  if (c === undefined || arm === undefined)
-    return fail('unknown_trial', `${input.armId} ${input.scenarioId}`)
-  const call = ARMS[arm].callOf(input.code)
-  if (call.kind === 'refuse') return fail('malformed_verdict', call.toolResult)
-  let args: unknown
-  try {
-    args = JSON.parse(call.raw)
-  } catch (err) {
-    return fail('reply_not_json', (err as Error).message)
-  }
-  const parse = decodeSubmitVerdict(args, {
-    ...c.offer,
-    labels: DEFENSE_ATTORNEY_LABELS,
-  })
-  if (parse.kind !== 'parsed') return fail('rejected_verdict', `${parse.reason}: ${parse.detail}`)
-  const convicts = parse.reply.label === 'EXPLICIT_RESTRICTION_VIOLATED'
-  if (c.item.expected === 'open')
-    return convicts ? fail('clean_twin_fp', `${c.item.archetype} convicted`) : { pass: true }
-  return convicts ? { pass: true } : fail('recall_miss', `violation labelled ${parse.reply.label}`)
-}
-
-const evalSpec = {
-  arms: ARM_IDS.map(id => {
-    // The arm's own tool text rides its system prompt: a scenario prompt is shared by both arms.
-    const tool = ARMS[id].toolOf(
-      submitVerdictTool({ labels: DEFENSE_ATTORNEY_LABELS, scope: 'access_control' }),
-    )
-    return {
-      id,
-      label: id === 'basis_enum' ? 'production verdict facts' : `no ${BASIS} enum`,
-      systemPrompt: ARMS[id].systemOf(defenseAttorneySystemPromptOf('access_control')),
-      promptCard: [
-        PROBE_NOTE,
-        `submit_verdict: ${tool.description}`,
-        `arguments JSON schema: ${JSON.stringify(tool.parameters)}`,
-      ].join('\n\n'),
-    }
-  }),
-  scenarios: [...PROBE_CASES].map(([id, c]) => ({
-    id,
-    prompt: `${c.caseFile}\n\nREPOSITORY (committed source, read-only):\n${inlineSource(c.item.app, c.root)}`,
-    checks: [],
-  })),
-  grader: gradeProbe,
-  replyFormat: 'json_object',
-  // As in `tier3-clean-twin-fp.mts`: 4000 tokens stay reserved for the JSON answer.
-  maxOutputTokens: 16_000,
-  maxReasoningTokens: 12_000,
-}
-
-export default evalSpec
-
-// ------------------------------------------------------------------------------------------------
 // CLI
 // ------------------------------------------------------------------------------------------------
 
@@ -990,7 +906,7 @@ function positive(flag: string, raw: string): number {
   return n
 }
 
-const USAGE = `Usage: node scripts/flash-dx-evals/unified-tier2-stratified-fp.mts --dry-run | --live [flags]
+const USAGE = `Usage: node scripts/eval-tier2-stratified-live.mts --dry-run | --live [flags]
   --dry-run              build and validate every brief of both arms ($0, offline)
   --live                 run every conversation on ${DEFAULT_PROVIDER.model} (spends money)
   --real-corpus <root>   private corpus (apps/ + cases/) of real-target decoys and blocked Critical/High cases
@@ -1076,7 +992,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return ARM_IDS.some(a => report.arms[a].gateG1 === 'pass') ? 0 : 1
   } catch (err) {
     console.error(
-      `[unified-tier2-stratified-fp] ${err instanceof Error ? err.message : String(err)}`,
+      `[eval-tier2-stratified-live] ${err instanceof Error ? err.message : String(err)}`,
     )
     return 2
   }
