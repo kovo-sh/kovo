@@ -2,7 +2,7 @@
  * Host-isolation M2 state-plane contract: which target state plane one `HostFactLog`'s exchanges mutate, and what
  * the host has attested about that plane's isolation.
  *
- * Owner module of the `StatePlaneId` / `IdentityLaneId` brands (`src/shared/brands.ts`, registry
+ * Owner module of the `StatePlaneId` / `IdentityLaneId` / `ForkId` / `S0EpochId` brands (`src/shared/brands.ts`, registry
  * `scripts/brand-registry.json`).
  *   - `unattested_shared_plane`: every identity lane of the run may mutate the same backing store, and a reader must
  *     treat any foreign lane's write as able to interleave. A whole `HostFactLog` always binds this one.

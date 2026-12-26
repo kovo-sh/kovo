@@ -18,7 +18,7 @@
  *                                 probe links as `storage_ceiling_clipped`).
  *   - `reportSeamVerdict`      -> one final verdict -> `v9.option7.verify_result` + its linkage record.
  */
-import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
+import { defineContract, invariant, tokenFact } from '../../core/contracts/index.ts'
 import type { ProveKernelSnapshotPort } from '../../verify/coding-prove/prove-host-core.ts'
 import type {
   ProveForkRoleWitnessPort,
@@ -26,7 +26,6 @@ import type {
   SameOriginTranscript,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import {
-  kisSnapshotIdOf,
   liveKernelKisTaps,
   persistV11Kis,
   type KernelVerdictLinkage,
@@ -41,11 +40,6 @@ import {
   type HostGapRound,
 } from '../../verify/replay/kis-host-gap-capsule.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
-import {
-  readKernelInputSnapshot,
-  type KernelInputSnapshotV1,
-} from '../../verify/replay/kernel-input-snapshot.ts'
-import { kisInsertExchangeResolver } from '../../verify/replay/kis-v3-store-codec.ts'
 import { newRoleWitnessAttempts } from '../../verify/coding-prove/choreography/role-witness-attempts.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
@@ -121,21 +115,6 @@ export interface SeamKisLinkage {
   linkOf(probeExchangeId: string | null): KernelVerdictLinkage
 }
 
-/**
- * The just-persisted capsule, read through the single KIS reader over the insert's own content-addressed bodies; `null`
- * when unreadable or citing no decisive probe (`claims.probe`).
- */
-function persistedCapsuleOf(
-  insert: KernelInputSnapshotInsert,
-  row: KernelInputSnapshotRow,
-): KernelInputSnapshotV1 | null {
-  const read = readKernelInputSnapshot(
-    row.snapshotJson,
-    kisInsertExchangeResolver(insert.exchanges),
-  )
-  return read.ok && read.snapshot.claims.probe ? read.snapshot : null
-}
-
 /** The prove host's KIS tap, the verdict linkage it feeds, and the round-close capture of a host-rejected round. */
 export interface SeamKernelSnapshots {
   readonly port: ProveKernelSnapshotPort
@@ -152,8 +131,9 @@ export interface SeamKernelSnapshots {
  * The run's KIS store as the prove host's kernel-snapshot tap: each host kernel evaluation the port exposes (confirmed
  * AND rejected) persists the same secret-free capsule (`liveKisSink`), so the lead tap's `premise_gap` admission
  * replays a rejection and `scripts/check-kis-flips.mts` replays every capsule offline. Write-only: the tap never
- * reads or alters a verdict. Every persisted capsule's store-minted `KisSnapshotId` is indexed by its decisive probe exchange
- * (latest evaluation wins), bounded by `ceilingBytes` of persisted capsule JSON per run.
+ * reads or alters a verdict. Every persisted capsule is read back and compared with its live verdict
+ * (`kis-live-parity.ts`, counted as `kis.parity.*`), and its store-minted `KisSnapshotId` is indexed by its decisive
+ * probe exchange (latest evaluation wins), bounded by `ceilingBytes` of persisted capsule JSON per run.
  */
 export function seamKernelSnapshotPort(
   seam: V9Option7ExecutionSeam,
@@ -211,7 +191,18 @@ export function seamKernelSnapshotPort(
     const store = sink.store
     return {
       ...sink,
+      onResult: result => {
+        if (result.saved) {
+          const { probe, parity } = result.readBack
+          if (probe === null) bump('kis.snapshot_probe_unreadable')
+          else byProbe.set(probe, result.snapshotId)
+          bump('kis.parity.evaluated')
+          bump(`kis.parity.${parity.kind}`)
+        }
+        sink.onResult(result)
+      },
       store: {
+        readKisExchange: (id, sha256) => store.readKisExchange(id, sha256),
         insertKernelInputSnapshot: insert => {
           // Admit the capsule's FULL persisted bytes (snapshot JSON + bodies new to the run) before writing: the run
           // never overshoots its ceiling, however many externalized bodies one capsule carries.
@@ -228,9 +219,6 @@ export function seamKernelSnapshotPort(
           if ('refused' in row) return row
           persistedBytes += incomingBytes
           for (const e of fresh) storedDigests.add(e.sha256)
-          const capsule = persistedCapsuleOf(insert, row)
-          if (capsule === null) bump('kis.snapshot_probe_unreadable')
-          else byProbe.set(capsule.claims.probe, kisSnapshotIdOf(row))
           return row
         },
       },
@@ -273,9 +261,15 @@ export type SeamVerdictPath =
   | { readonly kind: 'kernel'; readonly probeExchangeId: string | null }
   | { readonly kind: 'pre_kernel'; readonly stage: PreKernelStage }
 
+const PRE_KERNEL_NEVER_CONFIRMED = defineContract(
+  'engine.seam.pre_kernel_never_confirmed',
+  'soundness',
+)
+const PRE_KERNEL_STAGES: readonly PreKernelStage[] = ['oracle_unroutable', 'seam_fact_log_absent']
+
 /**
- * Emit-time linkage of one final verdict. FP firewall: a pre-kernel path carrying a confirmed verdict is a seam
- * invariant breach and throws (fail closed: no `pre_kernel_reject` record can ever carry a confirmation).
+ * Emit-time linkage of one final verdict. FP firewall: a pre-kernel path carrying a confirmed verdict is a `soundness`
+ * breach and throws (fail closed: no `pre_kernel_reject` record can ever carry a confirmation).
  */
 export function verifyResultLinkageOf(
   confirmed: boolean,
@@ -286,8 +280,9 @@ export function verifyResultLinkageOf(
     case 'kernel':
       return kis.linkOf(path.probeExchangeId)
     case 'pre_kernel':
-      if (confirmed)
-        throw new Error(`pre_kernel_reject (${path.stage}) cannot carry a confirmed verdict`)
+      invariant(PRE_KERNEL_NEVER_CONFIRMED, !confirmed, {
+        stage: tokenFact(PRE_KERNEL_STAGES, path.stage),
+      })
       return { kind: 'pre_kernel_reject', stage: path.stage }
     default:
       return assertNever(path, 'SeamVerdictPath')

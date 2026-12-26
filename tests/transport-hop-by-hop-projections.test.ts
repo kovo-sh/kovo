@@ -175,7 +175,7 @@ describe('header profile rejects PROFILE_FORBIDDEN', () => {
       'profile',
     )
     assert.equal(profile.userAgent, 'ua')
-    assert.equal(Object.keys(profile.headers).length, 2)
+    assert.equal(profile.headers.size, 2)
   })
 })
 

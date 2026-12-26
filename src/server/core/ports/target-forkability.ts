@@ -30,7 +30,7 @@ export type StandingUnforkableReason =
   /** ONLY attested live peers the fork bridge can never carry. */
   | 'fork_peers_unreachable'
 
-/** Why forkability (or one checkout) could not be settled now. Proves nothing standing: callers fail closed. */
+/** Why forkability (or one checkout) could not be attested now. Proves nothing standing: callers fail closed. */
 export type TransientForkFaultReason =
   | 'fork_engine_locality_unattested'
   /** A mount could not be read or inspected, or no service of the target's own compose project shares it. */
@@ -42,8 +42,12 @@ export type TransientForkFaultReason =
   /** A peer could not be inspected, or no uncarriable peer is a service of the target's own compose project. */
   | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
-  | 'fork_dials_live_target'
   | 'db_discovery_incomplete'
+  /**
+   * An attached stack answered "no database" and its observed topology has not changed since: asking the same stack again
+   * answers the same. Still no standing fact (no label lists an attached stack whole), so the live target stays closed.
+   */
+  | 'attach_databaseless_settled'
   | 'db_sibling_discovery_gap'
   | 'not_started'
   | 'run_disposed'
@@ -125,5 +129,11 @@ export type ForkabilityReading =
       readonly fault: TransientForkFaultReason
       readonly detail?: string
     }
+
+/**
+ * What a checkout's fork came from: a standby that had booted when the checkout asked, one still booting then, or a
+ * launch started after it asked.
+ */
+export type ForkServedFrom = 'ready_standby' | 'booting_standby' | 'cold_launch'
 
 export type ForkabilityResolver = (signal: AbortSignal) => Promise<ForkabilityReading>

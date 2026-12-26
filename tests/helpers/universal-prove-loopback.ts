@@ -27,12 +27,12 @@ import { sendBrokerProveHop } from '../../src/server/verify/replay/broker-prove-
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
-  type KisStoreLike,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import { listenDisposable } from './disposable.ts'
 import { recordingWsSend } from './recording-ws-send.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
+import type { KisReadBackStore } from '../../src/server/verify/replay/kis-live-parity.ts'
 
 type T = Pick<TestContext, 'after'>
 
@@ -295,7 +295,8 @@ export function loopbackKisCapture(origin: string, personas: readonly LoopbackPe
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
-  const store: KisStoreLike = {
+  const store: KisReadBackStore = {
+    readKisExchange: (_runId, sha256) => bodies.get(sha256) ?? null,
     insertKernelInputSnapshot: row => {
       for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
       const id = `kis-${rows.length + 1}`

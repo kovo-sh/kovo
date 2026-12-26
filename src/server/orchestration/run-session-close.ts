@@ -517,6 +517,9 @@ export function closeRunSession(
           turnSource: session.turnSource,
           trace: graph.trace.snapshot(),
           stepsFailed: [...failed],
+          contractTrips: graph.contracts
+            .trips()
+            .map(({ first: { id, severity }, count }) => ({ id, severity, count })),
         },
       ),
     )

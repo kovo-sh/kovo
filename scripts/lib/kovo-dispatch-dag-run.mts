@@ -45,7 +45,10 @@ export type UpstreamsSettled =
 export interface DagNodeStart {
   /** Upstreams the node started ahead of (empty = every upstream landed). */
   readonly unlanded: readonly (CheckedTip & { readonly id: string })[]
-  /** Settles once every upstream landed, one failed for good, or the DAG aborted. */
+  /**
+   * The upstreams' state as of this read, once none is pending: landed (a landed retry counts), one failed, or the DAG
+   * aborted. A failure may be followed by a landed retry, so read it again when the answer is acted on.
+   */
   readonly upstreams: Promise<UpstreamsSettled>
   /** This node's head passed its pre-enqueue check and waits to land; null = it no longer does. */
   readonly setChecked: (tip: CheckedTip | null) => void
@@ -103,28 +106,48 @@ export function runDag<N extends RunNode>(
   const skipLogged = new Set<string>()
   const checked = new Map<string, CheckedTip>() // unlanded heads that passed their pre-enqueue check
   const startedEarly = new Set<string>()
-  const upstreamWaits = new Map<string, (o: UpstreamsSettled) => void>()
+  const upstreamWaits = new Map<string, Array<(o: UpstreamsSettled) => void>>()
+  /** Failed upstreams of the early-started nodes still running: a landed retry must reach them too. */
+  const failedUnderRunning = () =>
+    nodes.flatMap(n => {
+      if (!startedEarly.has(n.id) || !started.has(n.id) || results.has(n.id)) return []
+      const order = nodeReadiness(n, results)
+      return order.kind === 'skip' ? [order.upstream] : []
+    })
+  const retryable = () => retryableUpstreams(results, failedUnderRunning())
   const readiness = (n: N) => nodeReadiness(n, results, earlyRule.mayStart(n) ? checked : undefined)
   let running = 0
   let retryTimer: ReturnType<typeof setInterval> | null = null
   return new Promise(resolveAll => {
+    /** null = an upstream is still pending. */
+    const upstreamsNow = (n: N): UpstreamsSettled | null => {
+      if (isAborted()) return { kind: 'aborted' }
+      const order = nodeReadiness(n, results) // landed upstreams only
+      if (order.kind === 'skip') return { kind: 'failed', upstream: order.upstream }
+      return order.kind === 'ready' ? { kind: 'landed' } : null
+    }
     const settleUpstreamWaits = () => {
       for (const n of nodes) {
-        const settle = upstreamWaits.get(n.id)
-        if (!settle) continue
-        const order = nodeReadiness(n, results) // landed upstreams only
-        if (isAborted()) settle({ kind: 'aborted' })
-        else if (order.kind === 'skip') settle({ kind: 'failed', upstream: order.upstream })
-        else if (order.kind === 'ready') settle({ kind: 'landed' })
-        else continue
+        const waits = upstreamWaits.get(n.id)
+        const now = waits ? upstreamsNow(n) : null
+        if (!waits || !now) continue
         upstreamWaits.delete(n.id)
+        for (const settle of waits) settle(now)
       }
+    }
+    const readUpstreams = (n: N): Promise<UpstreamsSettled> => {
+      if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryable(), retryLanded, say)
+      const now = upstreamsNow(n)
+      if (now) return Promise.resolve(now)
+      return new Promise(settle => {
+        upstreamWaits.set(n.id, [...(upstreamWaits.get(n.id) ?? []), settle])
+      })
     }
     const startOf = (n: N, unlanded: readonly string[]): DagNodeStart => ({
       unlanded: unlanded.map(id => ({ id, ...checked.get(id)! })),
-      upstreams: unlanded.length
-        ? new Promise(settle => upstreamWaits.set(n.id, settle))
-        : Promise.resolve({ kind: 'landed' }),
+      get upstreams() {
+        return unlanded.length ? readUpstreams(n) : Promise.resolve({ kind: 'landed' as const })
+      },
       setChecked: tip => {
         if (tip === null) checked.delete(n.id)
         else if (startedEarly.has(n.id) || !earlyRule.mayRelease(n)) return
@@ -133,7 +156,7 @@ export function runDag<N extends RunNode>(
       },
     })
     const pump = () => {
-      if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryLanded, say)
+      if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryable(), retryLanded, say)
       if (isAborted()) {
         for (const n of nodes) {
           if (started.has(n.id) || results.has(n.id)) continue
@@ -194,15 +217,23 @@ export function runDag<N extends RunNode>(
                   : 'ok'
             const lost = startedEarly.has(n.id) && !isAborted() ? nodeReadiness(n, results) : null
             checked.delete(n.id)
+            // What the job said about its branch after `DAG_SKIPPED: `; null = it did not end on a failed upstream.
+            const skipNote = r?.detail?.startsWith(DAG_SKIPPED)
+              ? r.detail.slice(DAG_SKIPPED.length)
+              : null
             if (lost?.kind === 'skip') {
               // its upstream failed for good: skipped like a never-started dependent (a landed retry restarts it)
               const upstream = lost.upstream
-              const detail = `upstream ${upstream}`
+              const detail = `upstream ${upstream}${skipNote ?? ''}`
               results.set(n.id, { status: DAG_SKIPPED, exit: null, detail, upstream })
               started.delete(n.id)
               say(
                 `[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${upstream} started_early=1`,
               )
+            } else if (lost && skipNote !== null) {
+              // the retry landed after the job had read the failure: the pump starts it again
+              started.delete(n.id)
+              say(`[kovo-dispatch] DAG_RESTART id=${n.id} reason=upstream-retry-landed`)
             } else {
               results.set(n.id, { ...r, exit, status })
               say(`[kovo-dispatch] DAG_DONE id=${n.id} exit=${exit}`)
@@ -214,7 +245,7 @@ export function runDag<N extends RunNode>(
       settleUpstreamWaits()
       live?.sync() // --append inbox (kovo-dispatch-dag-inbox.mts): meta.json mirrors node states
       // While the DAG is alive, re-check skipped dependents periodically: a retry of their failed upstream may land.
-      if (running > 0 && retryTimer === null && retryableUpstreams(results).size)
+      if (running > 0 && retryTimer === null && retryable().size)
         retryTimer = setInterval(pump, retryPollMs)
       if (running > 0) return
       if (retryTimer !== null) clearInterval(retryTimer)
@@ -235,15 +266,20 @@ export function runDag<N extends RunNode>(
   })
 }
 
-/** Failed upstreams that skipped >= 1 dependent and are not yet satisfied: the retry-landing re-check's targets. */
-function retryableUpstreams(results: DagResults): Set<string> {
-  const ids = new Set<string>()
-  for (const r of results.values()) {
-    if (r.status !== DAG_SKIPPED || r.upstream === undefined) continue
-    const up = results.get(r.upstream)
-    if (up?.status === 'failed' && up.satisfiedByRetry === undefined) ids.add(r.upstream)
-  }
-  return ids
+/**
+ * Failed upstreams that skipped >= 1 dependent, or that a running node started ahead of (`underRunning`), and are not
+ * yet satisfied: the retry-landing re-check's targets.
+ */
+function retryableUpstreams(results: DagResults, underRunning: readonly string[]): Set<string> {
+  const skippedBy = [...results.values()].flatMap(r =>
+    r.status === DAG_SKIPPED && r.upstream !== undefined ? [r.upstream] : [],
+  )
+  return new Set(
+    [...skippedBy, ...underRunning].filter(id => {
+      const up = results.get(id)
+      return up?.status === 'failed' && up.satisfiedByRetry === undefined
+    }),
+  )
 }
 
 /**
@@ -254,11 +290,12 @@ function retryableUpstreams(results: DagResults): Set<string> {
 function reviveRetriedUpstreams<N extends RunNode>(
   nodes: readonly N[],
   results: DagResults,
+  candidates: ReadonlySet<string>,
   retryLanded: RetryLanded<N>,
   say: Say,
 ): void {
   let revived = false
-  for (const id of retryableUpstreams(results)) {
+  for (const id of candidates) {
     const node = nodes.find(n => n.id === id)
     const branch = node ? retryLanded(node) : null
     if (!branch) continue

@@ -11,6 +11,7 @@
  * has ZERO optional `?` members — a missing service fails at composition time, never as a silent `?? new X()`.
  */
 import type { Phase1AbortSignal } from '../lifecycle/phase-signals.ts'
+import type { ContractScope } from '../contracts/index.ts'
 import type { HostRuntime } from '../fx/host-runtime.ts'
 import type { RunScope as NativeRunScope } from '../fx/run-scope.ts'
 import type { NamedSecret } from '../redact/redact-types.ts'
@@ -116,6 +117,8 @@ const SEAM_COUNTERS = [
   'seam.coverage_summary.persisted',
   'seam.breaker.observed',
   'seam.session.closed',
+  // The run session drove under its own contract scope (`core/contracts`).
+  'contract.scope.bound',
   'seam.scope.registered',
   'seam.scope.disposed',
   'swarm.exchange.host_id_passthrough',
@@ -392,4 +395,6 @@ export interface RunGraph<T extends RunGraphBindings> {
   readonly capturedWireVault: CapturedWireVaultPort
   readonly scope: RunScope
   readonly trace: SeamTrace
+  /** The run's ONE contract scope: `runRunSession` binds it, and every trip is a `contract.violation` run event. */
+  readonly contracts: ContractScope
 }

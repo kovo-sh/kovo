@@ -3,6 +3,7 @@
  * brokered byte transport, and `kovo.ws(persona, urlOrReq)` / `kovo.ws({ ... })` call-shape symmetry with `messages[]`.
  * Hermetic and pure: no sockets; the byte path is checked through the broker's own body staging.
  */
+import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -24,6 +25,7 @@ import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/pr
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { consoleTextOf } from './helpers/console-notes.ts'
 import { multipartWireOf } from './helpers/multipart-wire.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80])
 
@@ -38,7 +40,7 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   assert.deepEqual(parts[1], { name: 'note', value: 'alias text' })
   assert.equal(parts[2]!.contentType, 'image/png')
   assert.equal(parts[3]!.contentType, 'application/octet-stream')
-  const headers: Record<string, string> = {}
+  const headers = stageOutboundHeaders({})
   const staged = sealWireRequestBody(brokerBodyFields({ multipartParts: parts }), null, headers)
   assert.ok(staged.kind === 'bytes', 'binary parts seal as raw bytes')
   assert.ok(staged.wireBytes.includes(PNG), 'PNG magic + high bytes arrive unmodified')
@@ -173,13 +175,13 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
           pathAndQuery: req.pathAndQuery,
           personaHandle: persona,
           originHeader: req.originHeader ?? null,
-          requestHeaders: {
+          requestHeaders: recordedWsHeaders({
             ...req.headers,
             ...(req.originHeader ? { origin: req.originHeader } : {}),
-          },
+          }),
           connected: true,
           upgradeStatus: 101,
-          upgradeHeaders: {},
+          upgradeHeaders: recordedWsHeaders(),
           subprotocol: null,
           sentFrames: req.sendMessages?.length ?? 0,
           receivedFrames: 1,

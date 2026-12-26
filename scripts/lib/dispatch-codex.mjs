@@ -56,13 +56,11 @@ import {
   WORKTREE_CHECKPOINT_EXCLUDES,
 } from './kovo-dispatch-timeout-rescue.mjs'
 import {
-  CODEX_BIN_ENV,
   CODEX_CAPABILITY,
-  CODEX_MISE_SHIM_REL,
-  CODEX_MISE_WRAPPER_REL,
   codexEligibleNodes,
   isCodexAttested,
   localCodexAvailable,
+  resolveCodexBin,
 } from './pool-capabilities.mts'
 
 export { WORKTREE_CHECKPOINT_EXCLUDES }
@@ -257,19 +255,6 @@ const codexArgvFor = (mode, c, cwd) => buildCodexExecArgv({ mode, cwd, ...c })
 export function codexPrompt(mode, prompt) {
   const directive = `${CODEX_LOCAL_RUNTIME_NOTE}${MODE_DIRECTIVES[mode] ?? ''}`
   return withDefensiveQaBanner(`${directive}${prompt}`, { mode }).prompt
-}
-
-/**
- * codex binary: `$KOVO_DISPATCH_CODEX_BIN`, else the mise command wrapper, else the mise shim, else `codex` on PATH
- * (the same candidates pool-capabilities `localCodexAvailable` probes for the node's `codex` capability).
- */
-export function resolveCodexBin(env = process.env, { exists = existsSync, home = homedir() } = {}) {
-  const fromEnv = env[CODEX_BIN_ENV]?.trim()
-  if (fromEnv) return fromEnv
-  const found = [CODEX_MISE_WRAPPER_REL, CODEX_MISE_SHIM_REL]
-    .map(rel => join(home, rel))
-    .find(p => exists(p))
-  return found ?? 'codex'
 }
 
 const firstLine = v => String(v ?? '').split('\n')[0]

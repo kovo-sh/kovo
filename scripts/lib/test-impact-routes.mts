@@ -82,6 +82,13 @@ const GATE_RUNNER_FILES: readonly string[] = [
   'docs/reverify-v5.sh',
   'scripts/run-fast-tests.mjs',
   'scripts/pool-scheduler.mjs', // run-fast-tests.sh --pool; the gate/shard placement path
+  // pool-scheduler.mjs's own body, split by responsibility: probe, placement, remote scripts and remote runs
+  'scripts/lib/pool-node-probe.mts',
+  'scripts/lib/pool-node-select.mts',
+  'scripts/lib/pool-remote-gate.mts',
+  'scripts/lib/pool-remote-job.mts',
+  'scripts/lib/pool-remote-script.mts',
+  'scripts/lib/pool-remote-ship.mts',
   'scripts/runtime-profile.ts', // run-fast-tests.sh hermetic env
   'scripts/test-tiers.ts', // run-fast-tests.sh tiers + the lane's kernel/critical test classification
   'scripts/gen-kernel-manifest.ts', // worker-gate.sh kernel-membership check

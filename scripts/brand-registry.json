@@ -119,6 +119,12 @@
     },
     "IdentityLaneId": {
       "ownerFile": "src/server/core/ids/state-plane.ts"
+    },
+    "ForkId": {
+      "ownerFile": "src/server/core/ids/state-plane.ts"
+    },
+    "S0EpochId": {
+      "ownerFile": "src/server/core/ids/state-plane.ts"
     }
   }
 }

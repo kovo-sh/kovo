@@ -8,7 +8,7 @@ import { defaultMaxRpsPerOrigin, type HttpMethod } from '../../../domain.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { hasFieldValueCtl } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
+import { type NamedSecret, redact } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import {
   hasDestructiveContent,
@@ -27,7 +27,11 @@ import type {
 } from './broker-ws-plane1-custody.ts'
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
 import { type WsReaderStop, wsScriptStop } from './broker-ws-frame-horizon.ts'
-import { wsRedactionSecrets } from './broker-ws-redaction.ts'
+import {
+  type RedactedWsHeaders,
+  redactWsHeaders,
+  wsRedactionSecrets,
+} from './broker-ws-redaction.ts'
 import {
   admitBrokerWsHop,
   admitWsFrame,
@@ -164,10 +168,10 @@ export interface BrokerWebsocketResult extends WsCaptureAccounting {
    * The upgrade request headers the broker put on the wire (canonicalized caller headers, pinned `Origin`, host-owned
    * persona credentials), redacted: the recorded request view, never the caller's planned header set.
    */
-  requestHeaders: Record<string, string>
+  requestHeaders: RedactedWsHeaders
   connected: boolean
   upgradeStatus: number | null
-  upgradeHeaders: Record<string, string>
+  upgradeHeaders: RedactedWsHeaders
   subprotocol: string | null
   sentFrames: number
   receivedFrames: number
@@ -755,10 +759,10 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           pathAndQuery: redact(decision.normalizedPath, secrets),
           personaHandle: personaHandle ?? null,
           originHeader: redact(effectiveOriginHeader, secrets),
-          requestHeaders: redactHeaders(normalizeHeaders(wsHeaders), secrets),
+          requestHeaders: redactWsHeaders(normalizeHeaders(wsHeaders), secrets),
           connected: raw.connected,
           upgradeStatus: raw.upgradeStatus,
-          upgradeHeaders: redactHeaders(normalizeHeaders(raw.upgradeHeaders), secrets),
+          upgradeHeaders: redactWsHeaders(normalizeHeaders(raw.upgradeHeaders), secrets),
           subprotocol: raw.subprotocol ? redact(raw.subprotocol, secrets) : null,
           sentFrames,
           receivedFrames,

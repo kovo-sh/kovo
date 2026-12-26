@@ -40,8 +40,8 @@ import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-/** A fault the lab itself answers (`fork_dials_live_target` is the proof host's own check of a served fork). */
-export type LabForkFault = Exclude<TransientForkFaultReason, 'fork_dials_live_target'>
+/** A fault the lab itself answers. */
+export type LabForkFault = TransientForkFaultReason
 
 /** An attested standing reason with the topology that proves it. */
 type StandingFinding = {

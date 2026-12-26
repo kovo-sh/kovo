@@ -270,7 +270,7 @@ describe('discovery and startup plant', () => {
 })
 
 describe('attestation producers', () => {
-  async function unsettledDetail(t: TestContext, peers: ReadonlySet<string>): Promise<string> {
+  async function unsettledOf(t: TestContext, peers: ReadonlySet<string>) {
     const exec = engine(mailApp, relay())
     const runner = new LabRunner({
       docker: (args, s) => exec.run([...args], s ?? signal()),
@@ -281,14 +281,17 @@ describe('attestation producers', () => {
     const port = runner.forkPortFor('run-p33', { kind: 'attach_origin', origin: ORIGIN })
     const reading = await port.forkability(signal())
     assert.ok(reading.kind === 'unsettled', JSON.stringify(reading))
-    assert.equal(reading.fault, 'db_discovery_incomplete')
-    return reading.detail
+    return reading
   }
 
   test('LabRunner attach fork: the attested sidecar is no discovery gap', async t => {
-    assert.match(await unsettledDetail(t, new Set()), /no_engine_env/)
+    const gap = await unsettledOf(t, new Set())
+    assert.equal(gap.fault, 'db_discovery_incomplete')
+    assert.match(gap.detail, /no_engine_env/)
     // This app has no database at all: the next gate is the DB selection itself, which freezes nothing.
-    assert.match(await unsettledDetail(t, attested), /no attested forkable database/)
+    const none = await unsettledOf(t, attested)
+    assert.equal(none.fault, 'attach_databaseless_settled')
+    assert.match(none.detail, /no attested forkable database/)
   })
 
   function descriptor(origin: string): string {

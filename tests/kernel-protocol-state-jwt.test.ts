@@ -47,6 +47,7 @@ import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 type PinCase = {
   id: string
@@ -760,7 +761,10 @@ function settleWithKis(request: ArmedJwt) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(store, 'run-jwt-read'), new Map())
+  const taps = liveKernelKisTaps(
+    () => liveKisSink(withKisReadBack(store), 'run-jwt-read'),
+    new Map(),
+  )
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },

@@ -40,6 +40,7 @@ import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/pr
 import { listenDisposable } from './helpers/disposable.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 } as const
@@ -257,10 +258,10 @@ test('the run fact is recorded from Plane-1 and a cut capture carries the trunca
     pathAndQuery: '/socket',
     personaHandle: null,
     originHeader: ORIGIN,
-    requestHeaders: { origin: ORIGIN },
+    requestHeaders: recordedWsHeaders({ origin: ORIGIN }),
     connected: true,
     upgradeStatus: 101,
-    upgradeHeaders: { 'x-trace': 'projection-view' },
+    upgradeHeaders: recordedWsHeaders({ 'x-trace': 'projection-view' }),
     subprotocol: null,
     sentFrames: 1,
     receivedFrames: 1,

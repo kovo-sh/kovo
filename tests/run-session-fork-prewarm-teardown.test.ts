@@ -10,7 +10,7 @@
  * - Pause / resume: a second session on the same run id prewarms and forks again.
  * - No wasted prewarm: a `--no-llm` session and a remote target trigger no freeze and no fork boot.
  * - No false ready: a prewarm whose universe cannot fork emits `fork_prewarm.unavailable` with its reason.
- * - Round trip: the `fork_prewarm.*` events are read back from the run's SQLite store with their fields.
+ * - Round trip: the `fork_prewarm.*` events and one `fork_launch.settled` per fork boot are read back from the run's SQLite store with their fields.
  */
 import assert from 'node:assert/strict'
 import {
@@ -321,7 +321,8 @@ async function turnOneFork(h: Harness, session: RunSession) {
   const outcome = await session.forkUniverse.port.fork(new AbortController().signal)
   const during = h.calls().slice(before)
   if (outcome.kind !== 'forked') return { kind: outcome.kind, reason: outcome.reason, during }
-  return { kind: outcome.kind, containerName: outcome.fork.containerName, during }
+  const { containerName, forkId } = outcome.fork
+  return { kind: outcome.kind, containerName, forkId, during }
 }
 
 test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks out the hot standby', async t => {
@@ -369,6 +370,25 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   assert.deepEqual(prewarm[0]!.detail, { runId: h.runId })
   assert.equal(prewarm[1]!.detail.runId, h.runId)
   assert.equal(typeof prewarm[1]!.detail.elapsedMs, 'number')
+
+  // One launch record per fork, boots the teardown cut off included; the standby Turn 1 took is the first.
+  const launches = h.events().filter(e => e.kind === 'fork_launch.settled')
+  assert.ok(launches.length >= runs.length)
+  assert.equal(new Set(launches.map(e => e.detail.forkId)).size, launches.length)
+  const { forkId, mode, backend, outcome, phases } = launches[0]!.detail
+  assert.deepEqual(
+    { forkId, mode, backend, outcome },
+    {
+      ...{ forkId: turn.kind === 'forked' && turn.forkId, mode: 'attach' },
+      ...{ backend: 'sqlite_s0', outcome: 'launched' },
+    },
+  )
+  const stages = phases as { phase: string; startMs: number; ms: number }[]
+  assert.deepEqual(stages.map(p => p.phase).sort(), [
+    ...['admit', 'app_boot', 'attest', 'db_copy', 'expose'],
+    ...['health', 'ingress', 'isolation', 'mounts', 'readmit'],
+  ])
+  assert.ok(stages.every(p => p.startMs >= 0 && p.ms >= 0))
 })
 
 test('a session closing mid-freeze removes S_0 only after the blocked VACUUM INTO exits', async t => {
@@ -419,6 +439,8 @@ test('a session closing mid-standby-boot stops and removes the standby container
     'the blocked standby boot exited',
   )
   assertNothingLeft(calls)
+  const [launch, ...others] = h.events().filter(e => e.kind === 'fork_launch.settled')
+  assert.deepEqual([launch?.detail.outcome, others.length], ['aborted', 0])
   assert.deepEqual(kindsOf(h, 'fork_prewarm.'), ['fork_prewarm.started', 'fork_prewarm.aborted'])
 })
 

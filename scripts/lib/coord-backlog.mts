@@ -422,16 +422,21 @@ export function claimItems(
   })
 }
 
-/** claimed (by `by`) -> open: hand back a claim whose stream never started (any other state is rejected). */
+/**
+ * claimed (by `by`; null = whoever holds it) -> open: hand back a claim whose stream never started or was abandoned
+ * (any other state is rejected).
+ */
 export function releaseItems(
   items: readonly BacklogItem[],
   ids: readonly string[],
-  by: string,
+  by: string | null,
   now: string,
 ) {
   return transition(items, ids, i => {
-    if (i.status !== 'claimed' || i.claimedBy !== by)
-      fail(`${i.id} is ${i.status}${i.claimedBy ? ` by ${i.claimedBy}` : ''}, not claimed by ${by}`)
+    if (i.status !== 'claimed' || (by !== null && i.claimedBy !== by))
+      fail(
+        `${i.id} is ${i.status}${i.claimedBy ? ` by ${i.claimedBy}` : ''}, not claimed${by === null ? '' : ` by ${by}`}`,
+      )
     const { claimedBy: _, ...rest } = i
     return { ...rest, status: 'open', updatedAt: now }
   })

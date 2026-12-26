@@ -5,9 +5,7 @@
       "spawns",
       "slow"
     ],
-    "tests/brief-lease-caller-gap.test.ts": [
-      "spawns"
-    ],
+    "tests/brief-lease-caller-gap.test.ts": [],
     "tests/check-contract-change-history.test.ts": [
       "spawns",
       "slow"
@@ -61,9 +59,7 @@
     "tests/kovo-dispatch-worker-exec-inbox.test.ts": [
       "spawns"
     ],
-    "tests/kovo-steer-cli.test.ts": [
-      "spawns"
-    ],
+    "tests/kovo-steer-cli.test.ts": [],
     "tests/lossless-binding-firewall-ts7-parity.test.ts": [
       "slow"
     ],

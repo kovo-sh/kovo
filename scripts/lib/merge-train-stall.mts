@@ -30,6 +30,7 @@ import { hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
+import { earlyStartRefusal } from './kovo-dispatch-dag-early-record.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
@@ -569,6 +570,8 @@ export function defaultFastLaneDeps(
     },
     admission: branch => branchAdmission(readQueue(queuePath(process.env)), branch),
     runMergeBatch: (branch, pin) => {
+      const early = earlyStartRefusal(opts.repo, branch, pin) // this lane lands without an enqueue
+      if (early !== null) return (io.log(early), { status: 'EARLY_START_UNRESOLVED', sha: '' })
       const gate = opts.remoteGate === 'local' ? 'off' : 'auto'
       const args = [
         MERGE_BATCH_SCRIPT,

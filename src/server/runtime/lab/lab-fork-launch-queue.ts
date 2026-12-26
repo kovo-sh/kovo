@@ -16,7 +16,9 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { LabForkStandbySizing } from '../../run-safety-budgets.ts'
+import { inRunContracts } from './lab-fork-contracts.ts'
 import { hold } from './lab-fork-lifetime.ts'
 import type {
   BootedFork,
@@ -61,6 +63,7 @@ export interface LaunchQueueOwner<
     run: ReadyRun<S, K, F>,
     id: number,
     fork: BootedFork<K, F>,
+    servedFrom: ForkServedFrom,
     signal: AbortSignal,
   ): Promise<ForkHandOver<F>>
   /** Close a fork nobody holds; never rejects. */
@@ -158,7 +161,15 @@ export class LabForkLaunchQueue<
     signal.throwIfAborted()
     const { promise, resolve, reject } = Promise.withResolvers<PoolForkOutcome<F>>()
     const askedAt = ++this.#sequence
-    const waiter: ForkWaiter<K, F> = { askedAt, key, signal, failed: [], resolve, reject }
+    const bootedStock = new Set(
+      [...run.supply].flatMap(([id, f]) =>
+        f.kind === 'ready' || f.kind === 'checking' ? [id] : [],
+      ),
+    )
+    const waiter: ForkWaiter<K, F> = {
+      ...{ askedAt, bootedStock, key, signal, failed: [] },
+      ...{ resolve, reject },
+    }
     // A checkout in its hand-over is not queued: the checks it waits for end on the same signal.
     const onAbort = (): void => {
       const at = run.waiters.indexOf(waiter)
@@ -350,8 +361,11 @@ export class LabForkLaunchQueue<
     inflightCharged.publish({ runId, launching: this.#hostForks('launching') })
     const signal = AbortSignal.any([run.life.lifetime.signal, cancel.signal])
     const startedAt = this.#engine.now()
-    const settled = this.#launch(runId, run, key, signal).then(outcome =>
-      this.#settle(runId, run, { id, key, startedAt }, outcome),
+    // Another run's caller may have woken this pass: the boot belongs to `run`.
+    const settled = inRunContracts(run.life.contracts, () =>
+      this.#launch(runId, run, key, signal).then(outcome =>
+        this.#settle(runId, run, { id, key, startedAt }, outcome),
+      ),
     )
     hold(run.work, settled)
   }
@@ -439,7 +453,7 @@ export class LabForkLaunchQueue<
     const fromStock = id < waiter.askedAt
     let handed: ForkHandOver<F>
     try {
-      handed = await this.#owner.handOver(runId, run, id, fork, signal)
+      handed = await this.#owner.handOver(runId, run, id, fork, servedFromOf(waiter, id), signal)
     } catch (error) {
       if (signal.aborted && this.#owner.holds(runId, run.life)) {
         run.supply.set(id, { kind: 'ready', key: fork.key, lease })
@@ -474,6 +488,18 @@ export class LabForkLaunchQueue<
         return assertNever(handed)
     }
   }
+}
+
+/** What launch `id` is to the checkout it is handed to. */
+function servedFromOf(
+  {
+    askedAt,
+    bootedStock,
+  }: Pick<ForkWaiter<ForkTemplateKey, PooledUniverse>, 'askedAt' | 'bootedStock'>,
+  id: number,
+): ForkServedFrom {
+  if (bootedStock.has(id)) return 'ready_standby'
+  return id < askedAt ? 'booting_standby' : 'cold_launch'
 }
 
 /** The oldest waiting checkout that no boot in flight on its template will serve. */

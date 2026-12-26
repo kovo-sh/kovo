@@ -39,6 +39,7 @@ import {
   defaultTerminalOracleRegistry,
 } from '../src/server/terminal-oracle-registry.ts'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
+import { mulberry32 } from '../scripts/lib/seeded-rng.mts'
 
 const ORIGIN = 'https://app.example.invalid'
 const SIGNING_KEY = 'host-fact-log-test-signing-key-32b'
@@ -443,17 +444,6 @@ test('receipt gate: strict default proofReceiptMode, oracleDeclared fixes', () =
 // ============================================================================
 // 5. Property-based mutation tests: untrusted worker claim scalars NEVER flip verdicts
 // ============================================================================
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a |= 0
-    a = (a + 0x6D2B79F5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
 
 test('property-based: mutating untrusted worker claim scalars (requiredRole, resourceTenant, requestBody, ambient, unitDebit, oracleEvents) NEVER flips an oracle verdict', () => {
   const rng = mulberry32(0x5eed2026)

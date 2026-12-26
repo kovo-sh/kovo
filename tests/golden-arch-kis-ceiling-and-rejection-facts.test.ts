@@ -11,6 +11,7 @@ import * as roleWitnessPort from '../src/server/engine/coding-swarm/seam-role-wi
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../src/server/run-safety-budgets.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
@@ -74,7 +75,7 @@ function memorySeam() {
   const rows: (KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>)[] = []
   const counters = new Map<string, number>()
   const events: string[] = []
-  const storage = {
+  const storage = withKisReadBack({
     insertKernelInputSnapshot: (insert: KernelInputSnapshotInsert) => {
       const row = {
         ...insert,
@@ -86,7 +87,7 @@ function memorySeam() {
       return row
     },
     event: (_runId: string, kind: string) => void events.push(kind),
-  }
+  })
   const seam = {
     storage,
     swarmRuntime: { personas: new Map() },

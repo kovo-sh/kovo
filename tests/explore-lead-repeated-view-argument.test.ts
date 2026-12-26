@@ -4,6 +4,7 @@
  *   TP     the lead probes the refused object and passes the wire floor, however many copies the view argument has;
  *   CLEAN  another path id, or another id only the query names, is another object and passes no floor.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -67,8 +68,8 @@ async function judged(t: TestContext, reads: readonly string[], refused: string)
       secrets: [],
       exchange: {
         ...{ origin: ORIGIN, method: 'GET', pathAndQuery, personaHandle, status },
-        reqHeaders: {},
-        respHeaders: JSON_TYPE,
+        reqHeaders: brokerHeaderFields({}),
+        respHeaders: brokerHeaderFields(JSON_TYPE),
         mediaType: 'application/json',
         body: status === 200 ? '{"total":4217,"memo":"quarterly retainer"}' : '',
         reqBody: null,

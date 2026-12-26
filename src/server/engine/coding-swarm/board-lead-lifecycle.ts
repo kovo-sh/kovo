@@ -22,11 +22,12 @@
  * claim (its holder, wire cursor) and the Prover slot move along, whoever attached: no append listener ever sees both
  * leads waiting for a Prover.
  *
- * Every live lead has one host Prover slot, keyed by its seq alone (two leads on one `(origin, route, oracle)` are two
+ * Every live lead a session authored has one host Prover slot, keyed by its seq alone (two leads on one `(origin, route, oracle)` are two
  * hypotheses and two slots): `queued` until a Prover is spawned on it, `held` while that Prover has the claim, then
  * `spent`, so a lead whose Prover stopped without settling it reopens but never queues a second one. `proverQueue()`
  * lists the waiting leads, `claimForSpawn` takes one, and `onProverCancelled` reports each lead that closed with its slot
- * queued or held.
+ * queued or held. A wire-fact lead is a raw host observation, no hypothesis: its slot is `none`, so the host never starts
+ * a Prover on it. A session that reads a flaw in one posts its own lead (or claims the fact itself).
  *
  * A prover holds its one lead through the same claim from its start on (`worker-dispatch-queue.ts`); an Explorer
  * (`finder`) settles no lead, so it never holds one. Any session may still `claim` a queued lead: that takes it off the
@@ -81,8 +82,11 @@ type LeadAcquittalBasis =
       readonly summary: string
     }
 
-/** The lead's one host Prover: not spawned yet, holding the claim, or gone (never spawned twice). */
-type ProverSlot = 'queued' | 'held' | 'spent'
+/**
+ * The lead's one host Prover: not spawned yet, holding the claim, or gone (never spawned twice). `none`: a wire-fact lead,
+ * which never gets one.
+ */
+type ProverSlot = 'queued' | 'held' | 'spent' | 'none'
 
 type BoardLeadState =
   | {
@@ -148,6 +152,13 @@ export interface BoardLeadRow {
   readonly origin: LeadOrigin
   readonly state: BoardLeadState
 }
+
+/** A lead the host may start a Prover on: one a session authored, never a raw wire fact. */
+export interface ProvableLeadRow extends BoardLeadRow {
+  readonly origin: Extract<LeadOrigin, { readonly kind: 'board_lead' }>
+}
+
+const isProvable = (r: BoardLeadRow): r is ProvableLeadRow => r.origin.kind === 'board_lead'
 
 /** The board seqs a reader is already past. */
 interface OpenLeadCursor {
@@ -295,9 +306,11 @@ export class BoardLeadLifecycle {
     this.proverCancelListener = listener
   }
 
-  /** The open leads still waiting for their one host Prover, board order. */
-  proverQueue(): readonly BoardLeadRow[] {
-    return this.rows().filter(r => r.state.kind === 'open' && r.state.prover === 'queued')
+  /** The open leads still waiting for their one host Prover, board order (never a wire-fact lead). */
+  proverQueue(): readonly ProvableLeadRow[] {
+    return this.rows()
+      .filter(isProvable)
+      .filter(r => r.state.kind === 'open' && r.state.prover === 'queued')
   }
 
   /**
@@ -311,11 +324,17 @@ export class BoardLeadLifecycle {
     for (const r of rounds) this.rejectedRounds.add(r.includes(':') ? r : `${workerId}:${r}`)
   }
 
-  /** Lead `seq` is the host's own report of a wire anomaly: source reading alone never retires it. */
+  /**
+   * Lead `seq` is the host's own report of a wire anomaly: source reading alone never retires it, and it leaves the
+   * Prover queue for good.
+   */
   bindWireFact(seq: number, anomaly: WireAnomalyKind): void {
     const row = this.leads.get(seq)
     if (row === undefined) return leadMissingFromBoard(seq)
-    this.leads.set(seq, { ...row, origin: { kind: 'wire_fact', anomaly } })
+    const { state } = row
+    const unqueued: BoardLeadState =
+      isLive(state) && state.prover === 'queued' ? { ...state, prover: 'none' } : state
+    this.leads.set(seq, { ...row, origin: { kind: 'wire_fact', anomaly }, state: unqueued })
   }
 
   /** Every lead of the run with its state, board order. */
@@ -340,12 +359,14 @@ export class BoardLeadLifecycle {
     return { openLeadCount: rows.length, opened }
   }
 
-  /** Claim a queued lead for the Prover the host is starting on it. */
+  /** Claim a queued lead for the Prover the host is starting on it; a wire-fact lead is refused. */
   claimForSpawn(
     workerId: string,
     seq: number,
     host: Pick<BoardLeadHost, 'readWire'>,
   ): LeadClaimResult {
+    if (this.leads.get(seq)?.origin.kind === 'wire_fact')
+      return refused(`#${seq} is a host wire fact: the host starts no prover on it`)
     const claim = this.claim(seq, workerId, host)
     if (claim.kind === 'refused' || claim.row.state.kind !== 'claimed') return claim
     return { ...claim, row: this.move(claim.row, { ...claim.row.state, prover: 'held' }) }
@@ -565,7 +586,7 @@ export class BoardLeadLifecycle {
   private close(row: BoardLeadRow, closed: ClosedLeadState, closedBy: string): void {
     const { state: prior, lead } = row
     this.move(row, closed)
-    if (!isLive(prior) || prior.prover === 'spent') return
+    if (!isLive(prior) || prior.prover === 'spent' || prior.prover === 'none') return
     const fact = { seq: lead.seq, closedBy, reason: leadStateLabel(closed) }
     this.cancelled.push(
       prior.kind === 'claimed' && prior.prover === 'held'
@@ -603,13 +624,13 @@ export const unroutedLeadHint = ({ seq, route }: Pick<BoardLeadEvent, 'seq' | 'r
       `kovo-board attach ${seq} --route 'METHOD /path'.`
     : ''
 
-/** The line closing a prover's brief: its claim, and that every other lead has a prover of its own. */
+/** The line closing a prover's brief: its claim, and that every other session-authored lead has a prover of its own. */
 export const heldLeadLine = (lead: Pick<BoardLeadEvent, 'seq' | 'route'>): string =>
   [
     `[board] You hold the claim on lead #${lead.seq}.`,
     unroutedLeadHint(lead),
-    'It is your one lead: the host starts another prover on every other open lead. A claim you still hold when you stop ' +
-      'reopens the lead for the Root.',
+    'It is your one lead: the host starts another prover on every other open lead except [wire_fact] ones. A claim you ' +
+      'still hold when you stop reopens the lead for the Root.',
   ]
     .filter(Boolean)
     .join(' ')

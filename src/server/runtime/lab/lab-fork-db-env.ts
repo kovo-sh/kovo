@@ -268,10 +268,7 @@ export function pgClonedServerLaunch(input: {
 } {
   const connections = pgForkConnections(input.live, input.isolation)
   const pairs = forkDbPairs(input.live, connections)
-  const rewrite =
-    pairs === null
-      ? REFUSED_UNREWRITABLE
-      : rewriteForkDbEnv({ ...input, pairs, primaryData: { kind: 'none' } })
+  const rewrite = rewriteForkDbEnv({ ...input, pairs, primaryData: { kind: 'none' } })
   if (rewrite.kind !== 'cloned_server')
     throw new Error(`lab fork: a cloned-server fork's env rewrite is ${rewrite.kind}`)
   return { rewrite, connections }

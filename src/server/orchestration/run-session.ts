@@ -10,6 +10,7 @@
  * engine) or `createNullTurnSource` (`$0`-LLM matrix sweep + host confirmation kernel). `RunSession.close` settles
  * the worker, coverage, seeded steps and run status for both, and `runRunSession` always drains `graph.scope`.
  */
+import { defineContract, invariant, withContractScope } from '../core/contracts/index.ts'
 import type { ProveStatementJournalPort } from '../verify/coding-prove/prove-statement-probe.ts'
 import { join } from 'node:path'
 import type { PersonaSessionClone } from '../boundary/auth/persona-auth.ts'
@@ -97,6 +98,7 @@ import {
   renderPreflightRefusal,
   type PreflightTargetHealth,
 } from './preflight-target-health.ts'
+import { recordRunForkLaunches } from './run-fork-launch-log.ts'
 import {
   disposeRunForksThenDrain,
   labForkDbSnapshots,
@@ -591,6 +593,12 @@ function digestSession(session: RunSession): RunSessionDigest {
   }
 }
 
+/** `diagnostic`: how much Phase 0 captures is the target's doing. */
+const PHASE0_ZERO_EVICTIONS = defineContract(
+  'orchestration.session.phase0_zero_evictions',
+  'diagnostic',
+)
+
 /** Secret-free Plane-1 vault tier telemetry (`vault.phase0_evictions` must stay 0) at Phase-0 seal and session close. */
 function emitVaultTiers(
   graph: LiveRunGraph,
@@ -600,6 +608,8 @@ function emitVaultTiers(
 ): void {
   const counters = capturedWireTierCounters(graph.capturedWireVault)
   if (!counters) return
+  const evictions = counters['vault.phase0_evictions']
+  invariant(PHASE0_ZERO_EVICTIONS, evictions === 0, { evictions, closed: stage === 'closed' })
   try {
     graph.storage.event(
       runId,
@@ -614,14 +624,23 @@ function emitVaultTiers(
   }
 }
 
-/** Open the session, drive it with `source`, and ALWAYS close + drain the graph's scope (both modes). */
-export async function runRunSession<R>(
+/**
+ * Open the session, drive it with `source`, and ALWAYS close + drain the graph's scope (both modes), all of it under the
+ * run's own contract scope.
+ */
+export function runRunSession<R>(graph: LiveRunGraph, run: Run, source: TurnSource<R>): Promise<R> {
+  graph.trace.count('contract.scope.bound')
+  return withContractScope(graph.contracts, () => driveRunSession(graph, run, source))
+}
+
+async function driveRunSession<R>(
   graph: LiveRunGraph,
   run: Run,
   source: TurnSource<R>,
 ): Promise<R> {
   let session: RunSession | null = null
   let forkPrewarm: ReturnType<typeof startRunForkPrewarm> | null = null
+  let stopLaunchLog: (() => void) | null = null
   let releaseLabExt: ReleaseRunLabExt | null = null
   try {
     releaseLabExt = await borrowRunLabExt(graph, run)
@@ -637,6 +656,9 @@ export async function runRunSession<R>(
       execFor: signal => createLabDbExecutor(runtimeConfigEnv(), signal),
       event: (kind, message, detail) => graph.storage.event(run.id, kind, message, detail),
     })
+    stopLaunchLog = recordRunForkLaunches(run.id, (kind, message, detail) =>
+      graph.storage.event(run.id, kind, message, detail),
+    )
     // Post-seed t=0: S_0 freeze + one hot standby fork in the background (released on close).
     forkPrewarm = startRunForkPrewarm({
       runId: run.id,
@@ -653,6 +675,7 @@ export async function runRunSession<R>(
       if (session) await session.dispose()
       else await graph.scope.drainAndDispose()
     } finally {
+      stopLaunchLog?.() // the session's teardown ended every launch
       // After the session: its close still reads the records (the sensor envelope, late proofs).
       await releaseLabExt?.()
     }

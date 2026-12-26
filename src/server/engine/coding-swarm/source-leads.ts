@@ -179,6 +179,7 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : (handler ?? area)
   const post = board.postLead(workerId, targetArea, text, anchor)
   if (post.kind === 'duplicate') return
+  // Same synchronous step as the post: the dispatch wake is a microtask, so it never sees this lead queued for a prover.
   board.leads.bindWireFact(post.event.seq, a.kind)
   rt.kernel.postSourceLead({
     workerId,

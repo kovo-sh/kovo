@@ -59,6 +59,12 @@ const GATE_TOOLING_FILES: ReadonlySet<string> = new Set([
   'scripts/worker-gate.sh',
   'scripts/merge-batch.mjs',
   'scripts/pool-scheduler.mjs',
+  'scripts/lib/pool-node-probe.mts',
+  'scripts/lib/pool-node-select.mts',
+  'scripts/lib/pool-remote-gate.mts',
+  'scripts/lib/pool-remote-job.mts',
+  'scripts/lib/pool-remote-script.mts',
+  'scripts/lib/pool-remote-ship.mts',
   'scripts/test-tiers.ts',
 ])
 const GATE_TOOLING_PREFIXES = [

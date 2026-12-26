@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { assertWitness, ddmin, type ShrinkRepro } from '../../../scripts/lib/shrink-core.mts'
 
 /**
  * Quirk-kit ratchet + shrink (zero-LLM matrix v2, Wave 0).
@@ -72,6 +73,8 @@ export interface ShrinkOptions {
   readonly knobFloors: Readonly<Record<string, number>>
   /** Hard ceiling on candidate executions (operator budget); the shrinker stops and reports `exhausted` past it. */
   readonly maxRuns: number
+  /** Printed when the minimal counterexample fails its independent re-check. */
+  readonly repro: ShrinkRepro
 }
 
 export interface ShrinkResult {
@@ -82,6 +85,8 @@ export interface ShrinkResult {
   /** Candidates that threw (counted, never accepted: a crash is a different failure than the locked one). */
   readonly erroredCandidates: number
   readonly exhausted: boolean
+  /** `reproduced`: replayed once more after shrinking. `not_rechecked`: the run budget was already spent. */
+  readonly witness: 'reproduced' | 'not_rechecked'
 }
 
 class ShrinkBudgetExhausted extends Error {}
@@ -127,50 +132,22 @@ export async function shrinkQuirkCounterexample(
     if (!(err instanceof ShrinkBudgetExhausted)) throw err
     exhausted = true
   }
+  const minimal: QuirkCounterexample = { quirks, knobs }
+  const recheck = runs < opts.maxRuns
+  if (recheck) {
+    runs++
+    const replayed = signatureOf(await opts.run(minimal))
+    assertWitness(sameSignature(replayed, lockedSignature), lockedSignature.reasonCode, opts.repro)
+  }
   return {
     original,
-    minimal: { quirks, knobs },
+    minimal,
     lockedSignature,
     runs,
     erroredCandidates,
     exhausted,
+    witness: recheck ? 'reproduced' : 'not_rechecked',
   }
-}
-
-/** Zeller-Hildebrandt ddmin over an ordered stack; the result is 1-minimal w.r.t. `test`. */
-async function ddmin(items: string[], test: (xs: string[]) => Promise<boolean>): Promise<string[]> {
-  if (items.length > 0 && (await test([]))) return []
-  let n = 2
-  while (items.length >= 2) {
-    const size = Math.ceil(items.length / n)
-    const chunks: string[][] = []
-    for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size))
-    let reduced = false
-    for (const chunk of chunks) {
-      if (chunk.length < items.length && (await test(chunk))) {
-        items = chunk
-        n = 2
-        reduced = true
-        break
-      }
-    }
-    if (!reduced && chunks.length > 2) {
-      for (const chunk of chunks) {
-        const rest = items.filter(x => !chunk.includes(x))
-        if (await test(rest)) {
-          items = rest
-          n = Math.max(n - 1, 2)
-          reduced = true
-          break
-        }
-      }
-    }
-    if (!reduced) {
-      if (n >= items.length) break
-      n = Math.min(items.length, n * 2)
-    }
-  }
-  return items
 }
 
 /** Per-knob: jump to the floor if it reproduces, else binary-search the lowest reproducing value; repeat to fixpoint. */

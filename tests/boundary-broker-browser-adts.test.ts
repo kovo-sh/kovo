@@ -108,7 +108,7 @@ describe('broker route + credential readers over HeaderBag', () => {
   test('header profile application reads a null caller bag as empty', () => {
     assert.deepEqual({ ...canonicalizeUniqueHeaders(null, 'test headers') }, {})
     const merged = applyHeaderProfile(
-      { http2: false, headerProfile: { userAgent: 'ua/1', headers: { Accept: 'x' } } },
+      { http2: false, headerProfile: { userAgent: 'ua/1', headers: new Map([['Accept', 'x']]) } },
       null,
     )
     assert.deepEqual({ ...merged }, { 'user-agent': 'ua/1', accept: 'x' })

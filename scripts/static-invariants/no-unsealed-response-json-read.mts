@@ -147,7 +147,6 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/invariants/oracle-invariants-6.ts',
   'src/server/kernel/invariants/oracle-invariants-7.ts',
   'src/server/kernel/invariants/readback-record-binding.ts',
-  'src/server/kernel/invariants/victim-setup-idor.ts',
   'src/server/kernel/oracles/family-4.ts',
   'src/server/kernel/receipts/composite-receipt-1.ts',
   'src/server/kernel/receipts/composite-receipt-6.ts',
@@ -165,6 +164,7 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/support/hydrate-5.ts',
   // Moved verbatim from `src/server/proof-kernel/publicness.ts` (outside this rule's root); the same debt, not a new reader.
   'src/server/kernel/support/non-public-wire-stage.ts',
+  'src/server/kernel/support/protocol-entry-codec.ts',
   'src/server/kernel/support/stale-privilege-guard.ts',
   'src/server/kernel/support/transcript-host-view.ts',
 ])

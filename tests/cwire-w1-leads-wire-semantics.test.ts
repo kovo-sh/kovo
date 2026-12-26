@@ -5,6 +5,7 @@
  *   CLEAN  an expired session, a refusal of another document, an untyped error body, and a redirect that commits nothing
  *          admit no lead.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -166,8 +167,8 @@ describe('real store: settlement and the judged capsule', () => {
           pathAndQuery: r.pathAndQuery,
           personaHandle: r.personaHandle,
           status: r.status!,
-          reqHeaders: { ...r.requestHeaders } as Record<string, string>,
-          respHeaders: { ...r.responseHeaders } as Record<string, string>,
+          reqHeaders: brokerHeaderFields({ ...r.requestHeaders } as Record<string, string>),
+          respHeaders: brokerHeaderFields({ ...r.responseHeaders } as Record<string, string>),
           mediaType: 'application/json',
           body: r.responseBody ?? '',
           reqBody:

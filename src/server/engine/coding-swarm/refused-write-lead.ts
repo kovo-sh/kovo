@@ -14,7 +14,10 @@ import type {
   RefusedWriteForkFact,
   RefusedWriteSink,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { checkoutFailureReasonOf } from '../../verify/coding-prove/prove-fork-checkout.ts'
+import {
+  checkoutFailureOf,
+  checkoutFailureText,
+} from '../../verify/coding-prove/prove-fork-checkout.ts'
 import type { ProveForkUniversePort } from '../../verify/coding-prove/prove-host-ports.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
@@ -82,14 +85,15 @@ export function recordingForkUniverse(
     kind: 'bound',
     port: {
       forkability: signal => universe.port.forkability(signal),
-      async fork(signal) {
+      async fork(signal, purpose) {
         try {
-          const out = await universe.port.fork(signal)
+          const out = await universe.port.fork(signal, purpose)
           if (out.kind === 'forked') record({ kind: 'fork_available' })
           else record({ kind: 'fork_unavailable', reason: out.reason })
           return out
         } catch (err) {
-          record({ kind: 'fork_unavailable', reason: checkoutFailureReasonOf(err, signal) })
+          const reason = checkoutFailureText(checkoutFailureOf(err, signal))
+          record({ kind: 'fork_unavailable', reason })
           throw err
         }
       },

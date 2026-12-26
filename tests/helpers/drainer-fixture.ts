@@ -17,13 +17,15 @@ export function compileCacheEnv(): NodeJS.ProcessEnv {
   return dir ? { NODE_COMPILE_CACHE: dir } : {}
 }
 
-/** Run `node <args>` with `env`; the process group is torn down with the test. */
+/** Run `node <args>` with `env` (in `cwd`, default this process's); the process group is torn down with the test. */
 export async function runNode(
   t: Pick<TestContext, 'after'>,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
+  cwd: string = process.cwd(),
 ): Promise<NodeRun> {
   const { child } = spawnDisposable(t, process.execPath, args, {
+    cwd,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })

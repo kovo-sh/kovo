@@ -18,7 +18,6 @@
  * fuzzed `**` / `*` / `?` / brace / trailing-`/` lease globs, and throw like it on unsupported glob shapes.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -38,6 +37,9 @@ import {
   kernelLeaseOf,
   leaseEntryOverlaps,
 } from '../scripts/lib/coord-backlog-drainer-kernel.mts'
+import { fastImportRepo, fixtureCommit } from './helpers/git-fixture-template.ts'
+import { type CliMain, runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const greening = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-greening.mjs')).href
@@ -47,6 +49,10 @@ const { fileInLease } = (await import(greening)) as {
 const { loadKernelManifest } = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-kernel-review.mjs')).href
 )) as { loadKernelManifest(root: string): Set<string> }
+const CHECK_WORKER_BRIEF = join(REPO_ROOT, 'scripts/check-worker-brief.mjs')
+const { main: checkWorkerBrief } = (await import(pathToFileURL(CHECK_WORKER_BRIEF).href)) as {
+  main: CliMain
+}
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
 const tmp = () => {
@@ -66,19 +72,11 @@ const FILES: Record<string, string> = {
   'tests/parity/p.test.ts': "import { kept } from '../../src/lib/target'\nvoid kept\n",
 }
 
-function fixtureRepo(): string {
-  const repo = tmp()
-  for (const [rel, text] of Object.entries(FILES)) {
-    mkdirSync(dirname(join(repo, rel)), { recursive: true })
-    writeFileSync(join(repo, rel), text)
-  }
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo })
-  git('init', '-q')
-  git('add', '.')
-  git('commit', '-qm', 'base')
-  return repo
-}
+/** One committed repo for every case: the scans only read it (each caches its symbol map elsewhere). */
+const repo = fastImportRepo(
+  `${fixtureCommit('main', 'base', FILES)}done\n`,
+  join(tmp(), 'repo'),
+).repo
 
 const brief = (lease: readonly string[], mustNotExist: readonly object[]) =>
   [
@@ -101,7 +99,6 @@ const MEMBER = { kind: 'member', file: 'src/lib/target.ts', container: 'Port', n
 const FILE = { kind: 'file', path: 'src/lib/target.ts' }
 
 async function scan(lease: readonly string[], rules: readonly object[]) {
-  const repo = fixtureRepo()
   return scanLeaseCallerGaps({
     briefText: brief(lease, rules),
     lease,
@@ -159,31 +156,35 @@ describe('scanLeaseCallerGaps', () => {
   })
 })
 
-describe('check-worker-brief CLI (real process)', () => {
-  const run = (lease: readonly string[], ...flags: string[]) => {
-    const repo = fixtureRepo()
-    const home = tmp()
+describe('check-worker-brief CLI', () => {
+  const invocation = (lease: readonly string[], ...flags: string[]) => {
     const file = join(tmp(), 'brief.md')
     writeFileSync(file, brief(lease, [CALL]))
-    return spawnSync(
-      process.execPath,
-      [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file, '--repo-root', repo, ...flags],
-      { encoding: 'utf8', env: { ...process.env, HOME: home }, timeout: 30_000 },
-    )
+    return { args: [file, '--repo-root', repo, ...flags], env: { HOME: tmp() } }
+  }
+  const run = (lease: readonly string[], ...flags: string[]) => {
+    const { args, env } = invocation(lease, ...flags)
+    return runCliInProcess(checkWorkerBrief, args, { env })
   }
 
-  it('warns (advisory exit 0; exit 1 under --strict-callers) on an unleased kernel caller', () => {
-    const r = run(['src/lib/target.ts', 'src/app/**'])
+  it('warns (advisory exit 0, real process; exit 1 under --strict-callers) on an unleased kernel caller', async t => {
+    const { args, env } = invocation(['src/lib/target.ts', 'src/app/**'])
+    const r = await spawnAsync(t, process.execPath, [CHECK_WORKER_BRIEF, ...args], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, ...env },
+      timeout: 30_000,
+    })
     assert.equal(r.status, 0, r.stderr)
     assert.match(
       r.stderr,
       /LEASE_CALLER_GAP_WARNING call oldFn\(\.\.\.\) in src\/\*\*\/\*\.ts: 1 unleased direct caller\(s\): src\/server\/kernel\/k\.ts hard-fenced/,
     )
-    assert.equal(run(['src/lib/target.ts', 'src/app/**'], '--strict-callers').status, 1)
+    const strict = await run(['src/lib/target.ts', 'src/app/**'], '--strict-callers')
+    assert.equal(strict.status, 1)
   })
 
-  it('stays quiet when every caller is leased', () => {
-    const r = run(['src/**'], '--strict-callers')
+  it('stays quiet when every caller is leased', async () => {
+    const r = await run(['src/**'], '--strict-callers')
     assert.equal(r.status, 0, r.stderr)
     assert.doesNotMatch(r.stderr, /LEASE_CALLER_GAP/)
   })
@@ -303,14 +304,15 @@ describe('Design-Jam Deliverable Check enforcement', () => {
     )
   })
 
-  it('check-cutover-manifest (real process) fails a jam brief missing its block or dropping a deliverable', () => {
+  it('check-cutover-manifest (real process) fails a jam brief missing its block or dropping a deliverable', async t => {
     const dir = writeTree({
       'src/widget.ts': EXPORTER,
       'absent.md': `${JAM_HEAD}\n\n## Goal\nship it\n`,
       'dropped.md': manifestBrief([PC_RULE, { kind: 'file', path: 'src/dropped.ts' }], JAM_HEAD),
     })
     const cli = (b: string) =>
-      spawnSync(
+      spawnAsync(
+        t,
         process.execPath,
         [
           join(REPO_ROOT, 'scripts/check-cutover-manifest.mts'),
@@ -321,32 +323,23 @@ describe('Design-Jam Deliverable Check enforcement', () => {
           '--stream',
           'feat-widget',
         ],
-        { encoding: 'utf8', timeout: 30_000 },
+        { cwd: REPO_ROOT, timeout: 30_000 },
       )
-    const absent = cli('absent.md')
+    const [absent, dropped] = await Promise.all([cli('absent.md'), cli('dropped.md')])
     assert.equal(absent.status, 1, absent.stderr)
     assert.match(
       absent.stderr,
       /Design-Jam stream \(`DESIGN-JAM-WIDGET: a`\) requires a "## Deliverable Check"/,
     )
-    const dropped = cli('dropped.md')
     assert.equal(dropped.status, 1, dropped.stderr)
     assert.match(dropped.stderr, /DELIVERABLE_MISSING production_caller of mintWidget/)
     assert.match(dropped.stderr, /DELIVERABLE_MISSING file src\/dropped\.ts/)
   })
 
-  it('check-worker-brief (real process) rejects a jam brief without a Deliverable Check', () => {
+  it('check-worker-brief rejects a jam brief without a Deliverable Check', async () => {
     const file = join(tmp(), 'brief.md')
     writeFileSync(file, `${JAM_HEAD}\n\n## Goal\nship it\n`)
-    const r = spawnSync(
-      process.execPath,
-      [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file],
-      {
-        encoding: 'utf8',
-        env: { ...process.env, HOME: tmp() },
-        timeout: 30_000,
-      },
-    )
+    const r = await runCliInProcess(checkWorkerBrief, [file], { env: { HOME: tmp() } })
     assert.equal(r.status, 1, r.stderr)
     assert.match(`${r.stdout}${r.stderr}`, /\[deliverable-check-required\]/)
   })

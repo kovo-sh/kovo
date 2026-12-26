@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { loadavg, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { availableParallelism, loadavg, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
 import {
@@ -19,21 +19,29 @@ import {
   main,
   type OutsideLoadProbe,
   planHostSlotCapacity,
+  readProcStatCpu,
 } from '../scripts/lib/dynamic-test-slots.mts'
 import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
-import { createTestSlotCustody, type HostSlotPool } from '../scripts/lib/test-slot-custody.mts'
+import {
+  createTestSlotCustody,
+  type HostSlotPool,
+  type TestSlotCustody,
+} from '../scripts/lib/test-slot-custody.mts'
 import { formatTestSlotStats } from '../scripts/run-fast-tests.mjs'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
   createTestSlotPool(o: {
     dir: string
     slots: number
-    capacity: () => number
-    reservedSlots: number
-    pid: number
-    isAlive: (pid: number) => boolean
+    capacity?: () => number
+    reservedSlots?: number
+    pid?: number
+    isAlive?: (pid: number) => boolean
   }): HostSlotPool & { releaseAll(): void }
+  createHostTestSlotPool(env: NodeJS.ProcessEnv): TestSlotCustody | null
 }
+const ROOT = resolve(import.meta.dirname, '..')
 const onLinux = { skip: existsSync('/proc/self/stat') ? false : 'needs procfs' }
 const tick = () => new Promise(res => setTimeout(res, 30))
 
@@ -181,8 +189,9 @@ test('procTreeTicks counts each process once, for its nearest root', onLinux, ()
   const me = process.pid
   const own = (roots: number[]) => procTreeTicks(new Set(roots)).get(me) ?? 0
   const before = own([me])
-  const until = performance.now() + 200
-  while (performance.now() < until);
+  // Burn until the tree shows it (USER_HZ ticks of 10 ms), however little of a loaded host's CPU this process gets.
+  const until = performance.now() + 10_000
+  while (own([me]) - before < 5 && performance.now() < until);
   assert.ok(own([me]) - before >= 5, 'CPU burnt by the holder shows up in its tree')
   const parentOnly = procTreeTicks(new Set([process.ppid])).get(process.ppid) ?? 0
   const split = procTreeTicks(new Set([process.ppid, me]))
@@ -191,9 +200,19 @@ test('procTreeTicks counts each process once, for its nearest root', onLinux, ()
   assert.equal(procTreeTicks(new Set()).size, 0)
 })
 
-test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, async () => {
+test('the CLI prints the live host pool; KOVO_TEST_SLOTS fixes it', onLinux, async t => {
+  // The CLI sleeps one CPU window between its two readings. Only that clock is moved: /proc/stat stays the host's own.
+  const realNow = performance.now.bind(performance)
+  let skipped = 0
+  t.mock.method(performance, 'now', () => realNow() + skipped)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   let out = ''
-  const code = await main(['--requested', '21'], s => (out += s))
+  const running = main(['--requested', '21'], s => (out += s))
+  const opened = readProcStatCpu()!.total
+  while (readProcStatCpu()!.total === opened) await new Promise(res => setImmediate(res))
+  skipped = CPU_SAMPLE_MS
+  t.mock.timers.tick(CPU_SAMPLE_MS)
+  const code = await running
   assert.equal(code, 0)
   const { hostPool } = JSON.parse(out) as { hostPool: HostSlotReading }
   if (hostPool.kind === 'live') {
@@ -213,7 +232,7 @@ test(
     const dead = 4_194_305 // above Linux PID_MAX_LIMIT (2^22): no live process can hold it
     const dir = join(tempDir(), 'test-slots')
     mkdirSync(dir)
-    const claims = 4096 // far above any load average, so counting them as holders would zero the outside load
+    const claims = 1024 // far above any load average, so counting them as holders would zero the outside load
     for (let i = 0; i < claims; i++) writeFileSync(join(dir, `slot-${i}`), `${dead}\n`)
     const pool = hostTestSlots({ KOVO_CACHE_DIR: dirname(dir) })
     const r = pool.read() // inside the first CPU window: the load1 warmup reading
@@ -222,3 +241,61 @@ test(
     assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
   },
 )
+
+// A runner nested in a plain `node --test` suite (worker-self-check.sh, a shell) leaves the host's shared resources to
+// the outer run, as in the gate, whose hermetic suites carry a sandboxed cache dir. It used to queue on the host pool,
+// past its caller's 60 s cap on a busy node.
+test('a nested runner finishes while every host slot is held, and leaves the inherited compile cache alone', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'nested-runner-'))
+  const slots = hostTestSlotCount({ nproc: availableParallelism() })
+  const pool = fast.createTestSlotPool({ dir: join(home, '.cache/kovo/test-slots'), slots })
+  t.after(() => {
+    pool.releaseAll()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const suites = join(home, 'tests')
+  const compileCache = join(home, 'compile-cache')
+  for (const d of [suites, compileCache]) mkdirSync(d)
+  writeFileSync(
+    join(suites, 'one.test.ts'),
+    "import { test } from 'node:test'\ntest('ok', () => {})\n",
+  )
+
+  assert.equal((await pool.acquire(slots)).indices.length, slots, 'every host slot is held')
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    NODE_TEST_CONTEXT: 'child-v8', // what a plain `node --test` hands its suites
+    NODE_COMPILE_CACHE: compileCache,
+    KOVO_FAST_TEST_TIMINGS: '0',
+  }
+  for (const key of ['KOVO_CACHE_DIR', 'KOVO_TEST_SLOTS', 'KOVO_FAST_TEST_COMPILE_CACHE'])
+    delete env[key]
+  const args = ['--suites-only', '--json', '--jobs', '1', '--tests-dir', suites]
+  const res = await spawnAsync(t, 'bash', [join(ROOT, 'scripts/run-fast-tests.sh'), ...args], {
+    cwd: ROOT,
+    env,
+    signal: AbortSignal.any([t.signal, AbortSignal.timeout(20_000)]),
+  })
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+  assert.equal(JSON.parse(res.stdout).ok, true)
+  assert.equal(existsSync(join(compileCache, '.kovo-prune.stamp')), false, 'no host-wide prune')
+})
+
+test('only a nested runner without its own cache dir skips the host slot pool', t => {
+  const home = mkdtempSync(join(tmpdir(), 'nested-runner-pool-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  assert.equal(fast.createHostTestSlotPool({ HOME: home, NODE_TEST_CONTEXT: 'child-v8' }), null)
+  assert.notEqual(
+    fast.createHostTestSlotPool({ HOME: home }),
+    null,
+    'a top-level runner is metered',
+  )
+  const sandboxed = { HOME: home, NODE_TEST_CONTEXT: 'child-v8', KOVO_CACHE_DIR: join(home, 'c') }
+  assert.notEqual(
+    fast.createHostTestSlotPool(sandboxed),
+    null,
+    'a sandboxed cache dir has its own pool',
+  )
+})

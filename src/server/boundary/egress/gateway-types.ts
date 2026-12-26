@@ -6,7 +6,7 @@ import type { IncomingHttpHeaders, request as httpRequest } from 'node:http'
 import type { request as httpsRequest } from 'node:https'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import type { SseCaptureSummary } from '../../core/http/wire-contracts.ts'
+import type { SseCaptureSummary, WireBodyCaptureFlag } from '../../core/http/wire-contracts.ts'
 import type { ObservedWsHandshake } from './ws-handshake-wire-observer.ts'
 import type {
   EgressPolicy,
@@ -107,14 +107,7 @@ export type CompleteOrTruncatedBody = {
   bodyBytes: number
   /** Exact capped post-decompression bytes. */
   rawBytes: Buffer
-} & (
-  | { readonly bodyTruncated: false; readonly wholeBytes?: never }
-  | {
-      readonly bodyTruncated: true
-      /** The whole decoded body for browser fulfillment only, when retained under `wholeBodyMaxBytes`. */
-      readonly wholeBytes?: Buffer
-    }
-)
+} & WireBodyCaptureFlag
 
 /** Lossless wire custody every Layer-1 reader settles beside the decoded body (read by `RequestBroker`). */
 export type ResponseWireCustody = ResponseHeaderCustody &

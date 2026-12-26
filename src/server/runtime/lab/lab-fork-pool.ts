@@ -17,7 +17,10 @@
  */
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import { currentContractScope } from '../../core/contracts/index.ts'
+import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
+import { checkLeasesReaped } from './lab-fork-contracts.ts'
 import { asThrown, forksIn, LabForkLaunchQueue, standbyLive } from './lab-fork-launch-queue.ts'
 import { hold } from './lab-fork-lifetime.ts'
 import type {
@@ -103,7 +106,7 @@ export class LabForkPool<
     this.#engine = engine
     this.#queue = new LabForkLaunchQueue(engine, {
       holds: (runId, life) => this.#holds(runId, life),
-      handOver: (runId, run, id, fork, signal) => this.#handOver(runId, run, id, fork, signal),
+      handOver: (...delivery) => this.#handOver(...delivery),
       discard: (runId, run, lease) => this.#discard(runId, run, lease),
     })
   }
@@ -367,6 +370,7 @@ export class LabForkPool<
       lifetime: new AbortController(),
       origin: this.#originOf(runId), // read before the start is
       meter: new ContainerSpawnMeter(),
+      contracts: currentContractScope(),
       callers: new Set(),
       ended: RUN_DISPOSED,
     }
@@ -508,6 +512,11 @@ export class LabForkPool<
     this.#queue.forget(runId)
     const owned = [...run.supply.values()].flatMap(f => (f.kind === 'launching' ? [] : [f.lease]))
     const failures = await this.#closeAll(runId, run, owned)
+    try {
+      checkLeasesReaped(run.supply.size, run.life.contracts)
+    } catch (error) {
+      failures.push(error) // recorded already: the universe is dropped all the same, then the teardown rejects
+    }
     await this.#drop(runId, run.started, [...run.failures, ...failures])
   }
 
@@ -568,6 +577,7 @@ export class LabForkPool<
     run: ReadyRun<S, K, F>,
     id: number,
     { key, lease }: BootedFork<K, F>,
+    servedFrom: ForkServedFrom,
     signal: AbortSignal,
   ): Promise<ForkHandOver<F>> {
     const { life } = run
@@ -589,6 +599,7 @@ export class LabForkPool<
     handoverAlive.publish({ runId, forkId })
     const fork: PooledFork<F> = {
       ...universe,
+      servedFrom,
       lifetime,
       isAlive: lease.vitality,
       markReclaimable: evict => this.#queue.offer(run, id, evict),

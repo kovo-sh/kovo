@@ -3,12 +3,12 @@
  * run's candidate live DBs (each server-engine DB expanded to its sibling databases, a listing gap failing closed), the
  * index-aligned `(live_i, fork_i)` pairs of one fork's databases, and a caller-abortable wait on shared work.
  */
-import { assertInvariant } from '../../core/fx/assert-invariant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import type { KovoLabDbScope } from './lab-db-scope-kovo.ts'
 import { expandServerSiblingDatabases } from './lab-db-anchor.ts'
 import { surveyDbCandidates } from './lab-db-server-candidates.ts'
+import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
 import type { LabForkDbPair } from './lab-fork-db-env.ts'
 import type { LabUniverseMembers } from './lab-runner-types.ts'
 
@@ -59,26 +59,17 @@ export async function discoverLabForkLiveDbs(
     : { kind: 'discovered', conns: served.conns }
 }
 
-/**
- * Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ (a violated host
- * invariant: every live server has one clone).
- */
+/** Index-aligned `(live_i, fork_i)` pairs of one universe tuple; a tuple of another shape is a host bug and throws. */
 export function forkDbPairs(
   live: LabUniverseMembers,
   forks: LabUniverseMembers,
-): readonly [LabForkDbPair, ...LabForkDbPair[]] | null {
-  assertInvariant(live.length === forks.length, 'lab_fork.universe_tuple_aligned', {
-    live: live.length,
-    forks: forks.length,
-  })
-  if (live.length !== forks.length) return null
+): readonly [LabForkDbPair, ...LabForkDbPair[]] {
+  checkUniverseTupleAligned(live.length, forks.length)
   const [liveHead, ...liveRest] = live
   const [forkHead, ...forkRest] = forks
-  const rest: LabForkDbPair[] = []
-  for (const [at, conn] of liveRest.entries()) {
+  const rest = liveRest.flatMap((conn, at): LabForkDbPair[] => {
     const fork = forkRest[at]
-    if (fork === undefined) return null
-    rest.push({ live: conn, fork })
-  }
+    return fork === undefined ? [] : [{ live: conn, fork }]
+  })
   return [{ live: liveHead, fork: forkHead }, ...rest]
 }

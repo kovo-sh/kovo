@@ -3,9 +3,10 @@
  *   - `composeStartBase`: main plus the checked tips of the unlanded upstreams, the commit the job branches from;
  *   - `replayOwnChange`: once the upstreams landed, the job's own change as ONE commit on the current main. The merge
  *     base is the start base, so whatever the upstreams were when the job started never reads as the job's diff, also
- *     when a repair rewrote or dropped part of them. A conflict changes nothing.
+ *     when a repair rewrote or dropped part of them, or when they never landed. A conflict changes nothing.
  */
 import { existsSync } from 'node:fs'
+import { commitOf } from './kovo-dispatch-dag-early-record.mts'
 import { mergedCommit } from './pre-enqueue-merged-commit.mts'
 
 export type Git = (
@@ -15,12 +16,6 @@ export type Git = (
 ) => { code: number; stdout: string; stderr: string }
 
 const MAIN = 'refs/heads/main'
-
-/** `ref`'s commit, or null when it does not resolve. */
-export function commitOf(git: Git, repoRoot: string, ref: string): string | null {
-  const r = git(repoRoot, ['rev-parse', '--verify', '-q', '--end-of-options', `${ref}^{commit}`])
-  return r.code === 0 && r.stdout ? r.stdout : null
-}
 
 /** Does the branch tip `b` contain commit `a`? null = git named no verdict. */
 function tipContains(git: Git, repoRoot: string, a: string, b: string): boolean | null {
@@ -58,8 +53,11 @@ export interface ReplayInput {
   /** The branch's local worktree path (may not exist). */
   readonly worktree: string
   readonly startBase: string
-  /** main when the last upstream landed: a tip containing it already resolved its own merge with the landed code. */
-  readonly landedMain: string
+  /**
+   * main when the last upstream landed: a tip containing it already resolved its own merge with the landed code.
+   * null = an upstream has not landed (or is not known to have): its content is always left out.
+   */
+  readonly landedMain: string | null
 }
 
 export function replayOwnChange(git: Git, at: ReplayInput): Replay {
@@ -72,14 +70,16 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
   if (!main) return fault('main-unresolved')
   const tip = commitOf(git, repoRoot, `refs/heads/${branch}`)
   if (!tip) return { kind: 'replayed', base: main, tip: null }
-  const fromStart = tipContains(git, repoRoot, startBase, tip)
-  const mergedMain = tipContains(git, repoRoot, landedMain, tip)
-  if (fromStart === null || mergedMain === null) return fault('ancestry-unreadable')
+  const mergedMain = landedMain === null ? false : tipContains(git, repoRoot, landedMain, tip)
+  if (mergedMain === null) return fault('ancestry-unreadable')
   let base = startBase
-  if (!fromStart || mergedMain) {
+  if (mergedMain) {
     const mb = git(repoRoot, ['merge-base', main, tip])
     if (mb.code !== 0 || !mb.stdout) return fault('no-merge-base', mb.stderr)
     base = mb.stdout.split('\n')[0]!
+    const left = upstreamLeftovers(git, repoRoot, { base, startBase, tip })
+    if (left === null) return fault('diff-unreadable')
+    if (left.length) return { kind: 'conflict', base: main, files: left }
   }
   const mergeArgs = ['merge-tree', '--write-tree', '--name-only', '--no-messages']
   const merge = git(repoRoot, [...mergeArgs, `--merge-base=${base}`, main, tip])
@@ -91,6 +91,26 @@ export function replayOwnChange(git: Git, at: ReplayInput): Replay {
   if (next === null) return fault('commit-tree')
   const moved = moveBranch(git, at, tip, next)
   return moved === null ? { kind: 'replayed', base: main, tip: next } : fault('branch-move', moved)
+}
+
+/**
+ * Files of a tip merged with main that still hold the start base's version instead of main's: the job never touched
+ * them, so they are upstream content main does not have. null = git named no verdict.
+ */
+function upstreamLeftovers(
+  git: Git,
+  repoRoot: string,
+  at: { base: string; startBase: string; tip: string },
+): string[] | null {
+  const names = (from: string) => {
+    const r = git(repoRoot, ['diff', '--name-only', '--no-renames', '-z', from, at.tip])
+    return r.code === 0 ? r.stdout.split('\0').filter(Boolean) : null
+  }
+  const changed = names(at.base)
+  const own = names(at.startBase)
+  if (changed === null || own === null) return null
+  const touched = new Set(own)
+  return changed.filter(f => !touched.has(f))
 }
 
 /** `tree` as one commit on `main` carrying the own commits' author, messages and trailers; main itself when equal. */

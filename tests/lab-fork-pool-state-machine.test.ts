@@ -10,6 +10,12 @@ import { testForkSizing } from './helpers/fork-db-ports.ts'
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
 import { test } from 'node:test'
+import {
+  createContractScope,
+  currentContractScope,
+  withContractScope,
+  type ContractScope,
+} from '../src/server/core/contracts/index.ts'
 import type { TestContext } from 'node:test'
 import {
   forkBoundExecutor,
@@ -94,6 +100,8 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     /** Set: a launch waits for it. */
     gate: null as Promise<void> | null,
     failLaunches: 0,
+    /** The contract scope each launch ran under. */
+    scopes: [] as (ContractScope | null)[],
     /** Set: a hand-over's re-admission waits for it. */
     readmitGate: null as Promise<void> | null,
   }
@@ -166,6 +174,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     },
     launch: async (runId, _started, _key, signal): Promise<PoolLaunchOutcome<Universe>> => {
       const name = `kovo-lab-fork-${++sim.launches}`
+      sim.scopes.push(currentContractScope())
       if (sim.gate !== null) await sim.gate
       await pause()
       signal.throwIfAborted()
@@ -252,6 +261,22 @@ test('a dead or refused standby is closed and never handed out, and its claim bo
   w.kill(fork.forkId)
   const dead = await fork.isAlive(never())
   assert.equal(dead.kind, 'dead')
+})
+
+test("every boot reports into its run's contract scope, whoever wakes the queue", async t => {
+  const [owner, stranger] = [0, 1].map(() =>
+    createContractScope({ kind: 'enforce', expectDiagnostics: [] }),
+  )
+  assert.ok(owner !== undefined && stranger !== undefined)
+  const w = world(t)
+  await withContractScope(owner, () => w.pool.prewarm(RUN, never()))
+  await withContractScope(stranger, () => w.pool.fork(RUN, never()))
+  await settle()
+  assert.ok(w.sim.launches > 1, "the stranger's claim booted a replacement")
+  assert.ok(w.sim.scopes.every(scope => scope === owner))
+  await withContractScope(stranger, () => w.pool.disposeRun(RUN))
+  owner.assertClean() // every fork of the ended run is accounted for
+  stranger.assertClean()
 })
 
 test('vitality: a missing or stopped container is dead, an engine that gives no answer rejects', async () => {

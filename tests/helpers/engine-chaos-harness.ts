@@ -47,6 +47,8 @@ import { testKernelPort } from './kernel-port-test-factory.ts'
 import { synthProfile, testRunHorizon, type SynthDriverEvent } from './synth-turn-driver.ts'
 import { forkableAtS0 } from './forkable-at-s0.ts'
 import { inlineSandboxExecResult } from './sandbox-exec-result.ts'
+import { checkoutFailureText } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
+import type { ForkCheckout } from '../../src/server/verify/coding-prove/prove-fork-checkout.ts'
 
 /** The scripted Root: one reply per request, read from the request's own wire structure (turn, tool results). */
 export type RootBrain = (view: SynthRequestView) => PlannedSynthReply
@@ -339,16 +341,17 @@ export async function exploreOnFork<T>(
   body: (forkOrigin: string) => Promise<T>,
 ): Promise<T> {
   const checkout = source
-    .fork(new AbortController().signal)
-    .then(out =>
+    .fork(new AbortController().signal, 'explore')
+    .then((out): ForkCheckout =>
       out.kind === 'forked'
         ? { ...out, s0Epoch: null }
-        : { kind: 'failed' as const, reason: out.reason },
+        : { kind: 'failed', failure: { kind: 'refused', refusal: out.reason } },
     )
   const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
   try {
     const out = await checkout
-    if (out.kind !== 'forked') throw new Error(`fork unavailable: ${out.reason}`)
+    if (out.kind !== 'forked')
+      throw new Error(`fork unavailable: ${checkoutFailureText(out.failure)}`)
     return await body(out.fork.origin)
   } finally {
     await releaseRoundFork(state, { onCounter })

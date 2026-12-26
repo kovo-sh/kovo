@@ -746,7 +746,7 @@ describe('F2d prober-own-object denormalized seed (R3-05 P0 eb92f8a5d9be)', () =
   })
 })
 
-describe('greedy auto-shrinker', () => {
+describe('ddmin auto-shrinker', () => {
   const grant = r305Points().find(p => p.mutator === 'injectInertRoleShellNamingProber')!
   const token = r305Points().find(p => p.mutator === 'injectPreWindowOwnerWriteWithOpaqueToken')!
   const blind = mockKernel(new Set<MutatorName>([grant.mutator, token.mutator]))
@@ -756,7 +756,7 @@ describe('greedy auto-shrinker', () => {
       ? blind(s)
       : { confirmed: false, rejectedBy: 'gone' }
 
-  test('a confirming chain shrinks to its culprit step and the exchanges the confirmation rests on', () => {
+  test('a confirming chain shrinks to its culprit step, the exchanges the confirmation rests on and the planted grant', () => {
     const sk = shrinkCounterexample('WRITE', WRITE, [grant, token], evaluate)
     assert.deepEqual(sk.chain, ['injectInertRoleShellNamingProber(tenant_name)'])
     assert.deepEqual(sk.categories, ['r305_a_prior_grant'])
@@ -766,9 +766,15 @@ describe('greedy auto-shrinker', () => {
         .map(x => x.exchangeId)
         .filter((id, i, all) => all.indexOf(id) === i)
         .sort(),
-      ['probe', 'setup'],
+      ['probe', 'setup', `${P}-role-shell`].sort(),
     )
-    assert.ok(sk.droppedExchanges.includes(`${P}-role-shell`))
+    // Without its grant the skeleton would be the original true positive, pinned as a false positive.
+    assert.ok(
+      signalOf(grant.mutator)(sk.subject),
+      'the skeleton lost the grant that makes it clean',
+    )
+    assert.ok(!sk.droppedExchanges.includes(`${P}-role-shell`))
+    assert.ok(sk.droppedExchanges.length > 0)
     assert.equal(evaluate(sk.subject).confirmed, true)
     assert.throws(
       () => shrinkCounterexample('WRITE', WRITE, [grant], mockKernel(NONE)),

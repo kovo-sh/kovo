@@ -39,6 +39,8 @@ import {
   runInProveFork,
 } from './prove-auto-fork.ts'
 import {
+  checkoutFailureText,
+  checkoutFailureToken,
   checkoutFork,
   FORK_COUNTER,
   hasServedFork,
@@ -336,11 +338,11 @@ async function exploreHopDialOf(
     // A bound port whose lab cannot fork (no lab DB, a remote scope): the round is unforkable, so it rides
     // `shared_recon_readonly` from here on (recon personas only, destructive writes refused by the judge).
     core.onCounter?.(`${FORK_COUNTER}.explore_unavailable`)
-    core.onCounter?.(`${FORK_COUNTER}.explore_unavailable.${forkReasonToken(out.reason)}`)
+    core.onCounter?.(`${FORK_COUNTER}.explore_unavailable.${checkoutFailureToken(out.failure)}`)
     if (ledger.explore.kind === 'fork_on_first_hop') {
       // Concurrent first hops share one checkout: the hop that turns the round names the (redacted) cause once.
       ledger.explore = CANONICAL_FORK_PLAN
-      console.warn(`[coding-prove] explore fork unavailable: ${out.reason}`)
+      console.warn(`[coding-prove] explore fork unavailable: ${checkoutFailureText(out.failure)}`)
     }
     return roundHopDialOf(state, origin)
   }
@@ -375,19 +377,6 @@ async function checkoutExploreFork(
 }
 
 /**
- * A refusal reason as one counter-safe enum token: the typed head before any `:` detail (a failed launch's
- * `checkout failed: <message>` -> `checkout_failed`, a cancelled one's `aborted: <message>` -> `aborted`), lowercased, every char outside `[a-z0-9_]` -> `_`.
- */
-function forkReasonToken(reason: string): string {
-  const colon = reason.indexOf(':')
-  const head = (colon === -1 ? reason : reason.slice(0, colon)).trim().toLowerCase()
-  let token = ''
-  for (const c of head)
-    token += (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c === '_' ? c : '_'
-  return token === '' ? 'unknown' : token
-}
-
-/**
  * Release a round's one fork once the round fully drained (settlement and cleanups included): the plan turns
  * `fork_released` first (a straggling hop then fails closed), then the fork is disposed, also one whose checkout the
  * round's end overtook. An explore round's lease settles instead: a read-only round hands its fork back to its worker's
@@ -408,8 +397,10 @@ export async function releaseRoundFork(
   if (onProveFork || universe.kind === 'explore_fork') state.fork.universe = { kind: 'fork_spent' }
   if (state.fork.sentinels.universe.kind === 'fork') leaveForkSentinels(state.fork.sentinels)
   if (explore.checkout === null) return
-  const out = await explore.checkout
-  if (out.kind !== 'forked') return
+  // A checkout that threw broke a contract: it failed every hop that awaited it, and its fork is disposed already.
+  const [settled] = await Promise.allSettled([explore.checkout])
+  if (settled.status === 'rejected' || settled.value.kind !== 'forked') return
+  const out = settled.value
   const disposed = disposeExploreFork(out.fork, core.onCounter)
   if (!onProveFork) return disposed
   core.onCounter?.(`${FORK_COUNTER}.retired_async`)
@@ -477,7 +468,7 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
 /** Run `body` on one checked-out fork as `role`, disposed with the scope (a teardown failure surfaces). */
 async function onFork<T>(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>,
   entry: string,
   usage: string,
   role: ForkScopeRole,
@@ -487,7 +478,8 @@ async function onFork<T>(
   const checkout = checkedOut ?? (await checkoutFork(core, state))
   if (checkout.kind !== 'forked') {
     core.onCounter?.(`${FORK_COUNTER}.unavailable`)
-    throw forkMisuse(entry, `fork_unavailable — ${checkout.reason}`, usage, 'fork_unavailable')
+    const why = checkoutFailureText(checkout.failure)
+    throw forkMisuse(entry, `fork_unavailable — ${why}`, usage, 'fork_unavailable')
   }
   const { fork, s0Epoch } = checkout
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)

@@ -7,6 +7,10 @@
  * (owned by the run's `WireTemplateCatalog`), a child `RunScope` of the run's native scope, and a fresh `SeamTrace`. Both `agentic` and `--no-llm` sessions (`orchestration/run-session.ts`) run over it; every
  * default (`?? new X()`) is resolved HERE, once, never at a call site.
  */
+import { createContractScope, parseRunTag, parseTripNonce } from '../../core/contracts/index.ts'
+import type { ContractScope, TripAuth } from '../../core/contracts/index.ts'
+import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { parseRunId } from '../../core/ids/custody-ids.ts'
 import { brandPhase1AbortSignal } from '../../core/lifecycle/phase-signals.ts'
 import { disposeRunFactorSteps } from '../../boundary/auth/factor-custody.ts'
 import type { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
@@ -123,6 +127,31 @@ function createFindingSinkSlot(
   }
 }
 
+/** The supervisor's credentials of this attempt (`scripts/run-babysitter.mjs`): it aborts only on a line carrying both. */
+function tripAuthOf(env: NodeJS.ProcessEnv): TripAuth {
+  const runTag = parseRunTag(env.KOVO_RUN_TAG ?? '')
+  const tripNonce = parseTripNonce(env.KOVO_TRIP_NONCE ?? '')
+  return runTag === null || tripNonce === null
+    ? { kind: 'unsupervised' }
+    : { kind: 'supervised', runTag, tripNonce }
+}
+
+/** The run's contract scope: every trip persists as a `contract.violation` event, and an aborting one writes its trip line. */
+function createRunContracts(storage: Store, rawRunId: string): ContractScope {
+  const runId = parseRunId(rawRunId)
+  if (runId === null) throw new Error(`composeRun: malformed run id (${rawRunId.length} chars)`)
+  return createContractScope({
+    kind: 'live',
+    runId,
+    auth: tripAuthOf(runtimeConfigEnv()),
+    persist: ({ id, severity, kind, facts }) =>
+      void storage.event(runId, 'contract.violation', `Runtime contract ${id} tripped.`, {
+        ...{ id, severity, kind, facts },
+      }),
+    writeTripLine: line => void process.stderr.write(`${line}\n`),
+  })
+}
+
 /**
  * Build the run's frozen `RunGraph`. Fails fast on a blank run id or a run whose scope teardown already started
  * (never an orphan scope).
@@ -172,6 +201,7 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     capturedWireVault,
     scope: createRunScopePort(native.child(), trace),
     trace,
+    contracts: createRunContracts(storage, runId),
   }
   return Object.freeze(graph)
 }
