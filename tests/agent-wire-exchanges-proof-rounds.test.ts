@@ -15,6 +15,8 @@ import {
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
 
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
 const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'alice', tenant: 'tenant-a', role: 'member', token: 'sess-alice-5c1e93b07a' },
   { handle: 'bob', tenant: 'tenant-b', role: 'member', token: 'sess-bob-e2f0a6d418' },
@@ -31,9 +33,12 @@ const terminalRun = (detail: Record<string, unknown>) => ({
 /** A clean twin (only the owner reads the note), the requests it served, and the count a scan would report. */
 async function cleanTwin(t: TestContext) {
   const served = { requests: 0 }
-  const origin = await startJsonFixture(t, PERSONAS, ({ actor }) => {
+  let note: unknown = 'note'
+  const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, json }) => {
     served.requests += 1
-    return actor === 'alice' ? [200, { id: 'n1', body: 'note' }] : [403, { error: 'forbidden' }]
+    if (actor !== 'alice') return [403, { error: 'forbidden' }]
+    if (method === 'POST') note = json.body
+    return [200, { id: 'n1', body: note }]
   })
   const { host, counters } = loopbackProveHost(t, origin, PERSONAS)
   const reported = () =>
@@ -47,11 +52,17 @@ test('a prove-only scan of a clean twin reports the exchanges its proof rounds s
     oracle: 'cross_tenant_read',
     hypothesis: "the outsider reads the owner's note",
     script: `await kovo.prove({
+      setup: () => kovo.users.owner.fetch('/api/notes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ body: kovo.mint('victimCanary') }),
+      }),
       control: () => kovo.users.owner.fetch('/api/notes/n1'),
       probe: () => kovo.users.outsider.fetch('/api/notes/n1'),
     })`,
   })
   assert.equal(out.confirmed, false, 'the clean twin still rejects')
+  assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
   assert.ok(served.requests > 0, JSON.stringify(out))
   assert.equal(counters.get('coding_prove.round_har.entries_written'), undefined, 'no explore HAR')
   assert.equal(reported(), served.requests)
