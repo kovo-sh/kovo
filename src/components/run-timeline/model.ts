@@ -1,11 +1,10 @@
 /** Pure model of the run timeline page: which rows show, what each one says, and where the keyboard goes next. */
 import type {
-  AgentTurns,
+  ChatStep,
   LoopSpan,
   LoopStepRow,
   RunTimeline,
   TimelineStepPage,
-  TurnSteps,
 } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 
@@ -55,7 +54,7 @@ export type RowTime =
 
 export interface TimelineRow {
   readonly id: string
-  readonly level: 1 | 2 | 3 | 4
+  readonly level: 1 | 2 | 3
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
@@ -63,6 +62,7 @@ export interface TimelineRow {
   readonly action:
     | { readonly kind: 'toggle'; readonly expanded: boolean }
     | { readonly kind: 'open_step'; readonly stepId: string }
+    | { readonly kind: 'open_chat'; readonly agentId: string }
     | { readonly kind: 'none' }
 }
 
@@ -170,89 +170,25 @@ function atomRows(step: Step): TimelineRow[] {
   }))
 }
 
-/** Rows fetched when their parent is opened, by the parent's ID. */
-export type Fetched<T> =
-  | { readonly kind: 'ready'; readonly data: T }
-  | { readonly kind: 'failed'; readonly message: string }
-export interface LoopRows {
-  readonly turnsOf: ReadonlyMap<string, Fetched<AgentTurns>>
-  readonly stepsOf: ReadonlyMap<string, Fetched<TurnSteps>>
-}
-export const NO_LOOP_ROWS: LoopRows = { turnsOf: new Map(), stepsOf: new Map() }
-
-/** What to fetch for the open loop rows: the turns of each open agent, then the steps of each of its open turns. */
-export function loopRequests(
-  phases: RunTimeline['phases'],
-  open: ReadonlySet<string>,
-  { turnsOf }: LoopRows,
-): { readonly agentIds: readonly string[]; readonly turnIds: readonly string[] } {
-  const agentIds = phases.flatMap(phase =>
-    phase.kind === 'loop' && open.has(phase.key)
-      ? phase.agents.map(agent => agent.id).filter(id => open.has(id))
-      : [],
-  )
-  const turnIds = agentIds.flatMap(id => {
-    const turns = turnsOf.get(id)
-    return turns?.kind === 'ready'
-      ? turns.data.turns.map(turn => turn.id).filter(turnId => open.has(turnId))
-      : []
-  })
-  return { agentIds, turnIds }
-}
-
 const spanTime = (state: LoopPhase['state']): RowTime =>
   state.kind === 'recorded'
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
-function loopRows(phase: LoopPhase, open: ReadonlySet<string>, fetched: LoopRows): TimelineRow[] {
-  const group = (
-    row: { readonly id: string; readonly name: string; readonly state: LoopPhase['state'] },
-    level: 1 | 2 | 3,
-    parentId: string | null,
-  ): TimelineRow => ({
-    ...{ id: row.id, level, parentId, name: row.name },
-    ...{ status: groupStatus(row.state), time: spanTime(row.state) },
-    action: toggleOf(row.id, row.state.kind === 'recorded' ? 1 : 0, open),
-  })
-  /** The children of an open row, or one row saying why they are not here. */
-  const under = <T>(
-    parentId: string,
-    level: 3 | 4,
-    children: Fetched<T> | undefined,
-    rowsOf: (data: T) => TimelineRow[],
-  ): TimelineRow[] => {
-    if (children?.kind === 'ready') return rowsOf(children.data)
-    const status: RowStatus = children
-      ? { tone: 'failed', label: 'could not load' }
-      : { tone: 'none', label: 'loading' }
-    const name = children ? children.message : 'Loading…'
-    const none = { time: { kind: 'none' }, action: { kind: 'none' } } as const
-    return [{ id: `${parentId}-pending`, level, parentId, name, status, ...none }]
-  }
-  const stepRow = (turnId: string, step: LoopStepRow): TimelineRow => ({
-    ...{ id: step.stepId, level: 4, parentId: turnId, name: step.name },
-    ...{ status: atomStatus(step), time: atomTime(step) },
-    action: { kind: 'open_step', stepId: step.stepId },
-  })
+/** The loop's phase and one row per agent. An agent does not expand: its turns are a chat beside the table. */
+function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
   const { key, name, state, agents } = phase
-  const phaseRow = group({ id: key, name, state }, 1, null)
+  const phaseRow: TimelineRow = {
+    ...{ id: key, level: 1, parentId: null, name },
+    ...{ status: groupStatus(state), time: spanTime(state) },
+    action: toggleOf(key, agents.length, open),
+  }
   if (!open.has(key)) return [phaseRow]
-  const agentRows = agents.flatMap(agent => [
-    group(agent, 2, key),
-    ...(open.has(agent.id)
-      ? under(agent.id, 3, fetched.turnsOf.get(agent.id), ({ turns }) =>
-          turns.flatMap(turn => [
-            group(turn, 3, agent.id),
-            ...(open.has(turn.id)
-              ? under(turn.id, 4, fetched.stepsOf.get(turn.id), ({ steps }) =>
-                  steps.map(step => stepRow(turn.id, step)),
-                )
-              : []),
-          ]),
-        )
-      : []),
-  ])
+  const agentRows = agents.map((agent): TimelineRow => ({
+    ...{ id: agent.id, level: 2, parentId: key, name: agent.name },
+    ...{ status: groupStatus(agent.state), time: spanTime(agent.state) },
+    action: { kind: 'open_chat', agentId: agent.id },
+  }))
   return [phaseRow, ...agentRows]
 }
 
@@ -260,10 +196,9 @@ function loopRows(phase: LoopPhase, open: ReadonlySet<string>, fetched: LoopRows
 export function timelineRows(
   phases: RunTimeline['phases'],
   open: ReadonlySet<string>,
-  fetched: LoopRows = NO_LOOP_ROWS,
 ): TimelineRow[] {
   return phases.flatMap((phase): TimelineRow[] => {
-    if (phase.kind === 'loop') return loopRows(phase, open, fetched)
+    if (phase.kind === 'loop') return loopRows(phase, open)
     if (phase.kind === 'not_built')
       return [
         {
@@ -360,6 +295,7 @@ export type KeyAction =
   | { readonly kind: 'focus'; readonly id: string }
   | { readonly kind: 'set_open'; readonly id: string; readonly open: boolean }
   | { readonly kind: 'open_step'; readonly stepId: string }
+  | { readonly kind: 'open_chat'; readonly agentId: string }
 
 /** Standard tree keys. Null when the key does nothing here. */
 export function keyAction(
@@ -390,12 +326,87 @@ export function keyAction(
         return { kind: 'set_open', id: row.id, open: false }
       return focus(rows.find(candidate => candidate.id === row.parentId))
     case 'Enter':
-      if (action.kind === 'open_step') return action
+      if (action.kind === 'open_step' || action.kind === 'open_chat') return action
       if (action.kind === 'toggle') return { kind: 'set_open', id: row.id, open: !action.expanded }
       return null
     default:
       return null
   }
+}
+
+type StepOf<K extends ChatStep['detail']['kind']> = {
+  readonly row: ChatStep['row']
+  readonly detail: Extract<ChatStep['detail'], { kind: K }>
+}
+/** What a chat turn shows, in order. Several `calls` ran at the same time. */
+export type ChatBlock =
+  | ({ readonly kind: 'updates' } & StepOf<'updates_read'>)
+  | ({ readonly kind: 'model' } & StepOf<'model_asked'>)
+  | { readonly kind: 'tools'; readonly calls: readonly StepOf<'tool_called'>[] }
+
+/** `steps` in start order. Calls whose recorded times overlap, directly or through another call, share a block. */
+export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
+  const blocks: ChatBlock[] = []
+  let together: StepOf<'tool_called'>[] = []
+  let togetherUntil = -Infinity
+  for (const { row, detail } of steps) {
+    switch (detail.kind) {
+      case 'updates_read':
+        blocks.push({ kind: 'updates', row, detail })
+        break
+      case 'model_asked':
+        blocks.push({ kind: 'model', row, detail })
+        break
+      case 'tool_called': {
+        const time = atomTime(row)
+        // Starts are whole milliseconds and durations are not: rounding the end down keeps back-to-back calls apart.
+        const until =
+          time.kind === 'recorded' && time.end.kind === 'running'
+            ? Infinity
+            : Math.floor(lastSeen(time))
+        if (row.startedAt >= togetherUntil) {
+          together = []
+          togetherUntil = until
+          blocks.push({ kind: 'tools', calls: together })
+        }
+        together.push({ row, detail })
+        togetherUntil = Math.max(togetherUntil, until)
+        break
+      }
+      default:
+        assertNever(detail)
+    }
+  }
+  return blocks
+}
+
+/** Tokens and cost of a turn's answered model calls; null when none was recorded. */
+export function turnUsage(steps: readonly ChatStep[]) {
+  const served = steps.flatMap(({ detail }) =>
+    detail.kind === 'model_asked' && detail.served ? [detail.served] : [],
+  )
+  if (!served.length) return null
+  return {
+    tokens: served.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0),
+    costUsd: served.reduce((sum, call) => sum + call.costUsd, 0),
+  }
+}
+
+/** A tool call's arguments for its card: the bare value of a lone argument, otherwise `name: value` pairs. */
+export function argumentsPreview(text: string): string {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return text // the model sent no valid JSON: show what it sent
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return text
+  const pairs = Object.entries(value).map(
+    ([name, item]) => [name, typeof item === 'string' ? item : JSON.stringify(item)] as const,
+  )
+  return pairs.length === 1
+    ? pairs[0]![1]
+    : pairs.map(([name, item]) => `${name}: ${item}`).join('\n')
 }
 
 const pad = (value: number, width = 2) => String(value).padStart(width, '0')
