@@ -246,8 +246,10 @@ async function runFnHunt(task: FnHuntTask, track: (child: ChildProcess) => void)
       ]),
     ),
   )
+  // The hunted sha makes a repeat hunt's already accepted pack record due again.
   await must('pack sign-off', 'pending-signoffs.mts', [
     ...['mark-due', '--room', 'coordinator', '--milestone', `${FN_HUNT_PREFIX}${task.slug}`],
+    ...['--sha', task.sha],
   ])
   await must('ledger advance', 'next-council-gate.mjs', [
     ...['--record-fn-hunt', task.slug, '--sha', task.sha, '--ledger', task.councilLedger],

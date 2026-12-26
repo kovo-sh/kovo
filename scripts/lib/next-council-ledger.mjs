@@ -166,7 +166,7 @@ export function markSweep({ ledgerPath, sweep, now }) {
   }
 }
 
-/** Mark one recall hunt delivered: its slug never re-fires and commit drift restarts at `sha`. */
+/** Mark one recall hunt delivered: its slug re-fires only for commits after `sha`, where drift restarts too. */
 export function recordFnHunt({ ledgerPath, slug, sha, now }) {
   if (!TOPIC_RE.test(slug)) throw fail('--record-fn-hunt: slug must match [A-Za-z0-9_.:/-]{1,120}')
   if (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/.test(sha))

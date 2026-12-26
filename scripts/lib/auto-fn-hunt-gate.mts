@@ -4,7 +4,8 @@
  *
  *   post_council  every sign-off of a council is `ACCEPTED` (or a `completed` ledger entry carries `landedShas`), its
  *                 landed commits changed non-test recall LOC, and nothing landed on its touched subdirs for the quiet
- *                 tail. The newest council wins; `huntedCouncils` never re-fires.
+ *                 tail. The newest council wins; a hunted council is due again only for commits its recorded hunt
+ *                 sha does not contain (a later milestone from the same room).
  *   drift         >= `driftCommits` non-test recall-path commits since `lastFnHuntSha`.
  *
  * Fails closed (`yield`) while any earlier `fn-hunt-*` pack is undisposed or the live lease list is truncated. A quiet
@@ -162,7 +163,20 @@ type Judged =
   | { kind: 'ready'; shards: FnHuntShard[] }
   | { kind: 'skip'; reason: string; retryAtMs: number | null }
 
-function judgeCouncil(repo: string, council: Council, nowMs: number): Judged {
+/** The commit a council was last hunted at; `sha: null` when the ledger entry names none. Null: never hunted. */
+function lastHuntOf(ledger: CouncilLedger, slug: string): { sha: string | null } | null {
+  if (!Object.hasOwn(ledger.huntedCouncils, slug)) return null
+  const entry = ledger.huntedCouncils[slug] as { sha?: unknown } | null
+  return { sha: text(entry?.sha) }
+}
+
+/** `lastHunt` narrows the council to the commits that landed after it; an unusable hunt sha never re-fires. */
+function judgeCouncil(
+  repo: string,
+  council: Council,
+  lastHunt: { sha: string | null } | null,
+  nowMs: number,
+): Judged {
   const skip = (reason: string, retryAtMs: number | null = null): Judged => ({
     ...{ kind: 'skip', reason, retryAtMs },
   })
@@ -170,7 +184,16 @@ function judgeCouncil(repo: string, council: Council, nowMs: number): Judged {
   if (council.landings.length === 0) return skip('no_landed_shas')
   const refs = council.landings.flatMap(l => (l.baseSha === null ? [l.sha] : [l.sha, l.baseSha]))
   if (!refs.every(sha => isReachable(repo, sha))) return skip('landed_sha_unreachable')
-  const commits = [...new Set(council.landings.flatMap(l => landedCommits(repo, l)))]
+  let { landings } = council
+  let isNew = (_sha: string) => true
+  if (lastHunt !== null) {
+    if (!isReachable(repo, lastHunt.sha)) return skip('hunted_sha_unreachable')
+    const since = lines(git(repo, ['rev-list', `${lastHunt.sha}..HEAD`]))
+    isNew = sha => since.some(s => s.startsWith(sha)) // a ledger sha may be abbreviated
+    landings = landings.filter(l => isNew(l.sha))
+    if (landings.length === 0) return skip('already_hunted')
+  }
+  const commits = [...new Set(landings.flatMap(l => landedCommits(repo, l)))].filter(isNew)
   if (commits.length === 0) return skip('no_recall_loc')
   const show = ['show', '--no-renames', '--format=', '--numstat', ...commits]
   const shards = shardsOf(git(repo, [...show, '--', ...RECALL_PATHSPEC]))
@@ -245,8 +268,7 @@ export function collectFnHunt(o: FnHuntInputs): FnHuntDecision {
   }
   for (const council of councilsOf(signoffs, o.ledger)) {
     const { slug } = council
-    if (Object.hasOwn(o.ledger.huntedCouncils, slug)) continue
-    const judged = judgeCouncil(o.repo, council, o.nowMs)
+    const judged = judgeCouncil(o.repo, council, lastHuntOf(o.ledger, slug), o.nowMs)
     if (judged.kind === 'ready') return fire('post_council', judged.shards, () => slug)
     skipped.push({ slug, reason: judged.reason })
     if (judged.retryAtMs !== null)
