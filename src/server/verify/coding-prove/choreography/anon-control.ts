@@ -11,7 +11,8 @@
  *   - server-error anchor read: an unsafe control answered `500` is followed by an anonymous `GET` of the owner's read
  *     anchor (a crash may precede any auth check);
  *   - leaf swap: every body leaf carrying `M` becomes `V`; no such leaf, or an `M` in the target or a header (it would
- *     re-address the request), sends no control ({@link CanarySwapOutcome}). A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
+ *     re-address the request), sends no control ({@link CanarySwapOutcome}).
+ *     A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
  */
 import {
   attestedCsrfDigestOf,

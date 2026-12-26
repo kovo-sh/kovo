@@ -4,7 +4,8 @@
  * After a host-observed planting write by `writer`, the host re-renders every wire-observed read template of the round
  * (`decodeProtocolRequest(...).isReadOperation` over the recorded exchanges) as each configured persona that is a
  * DIFFERENT principal (`principal_b`: a host-attested credential sharing no fingerprint with the attested writer) until
- * one render executes, so a stored variant input rendered on a page the script never visited still reaches settlement as a writer / viewer-separated
+ * one render executes, so a stored variant input rendered on a page the script never
+ * visited still reaches settlement as a writer / viewer-separated
  * navigation. The sweep owns a fresh, isolated state: it never reads or writes the manual
  * round's tagged navigations (`browserAttestations`), so it cannot create or resolve a `probe` / `control` ambiguity.
  *
