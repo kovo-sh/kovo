@@ -8,14 +8,7 @@
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
@@ -141,7 +134,11 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
         backend: stubWorkerBackend({
           openSession: async (_id, _signal, options) => {
             assert.ok(options?.sharedDir && options.reposDir)
-            assert.equal(options.scratchDir, undefined, 'a reviewer container has no writable scratch mount')
+            assert.equal(
+              options.scratchDir,
+              undefined,
+              'a reviewer container has no writable scratch mount',
+            )
             mounts.push(options)
             modes.push(statSync(join(options.sharedDir, 'code-graph.sqlite')).mode & 0o777)
             return hostBashSession(t, options).session

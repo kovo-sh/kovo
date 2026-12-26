@@ -57,7 +57,8 @@ async function lab(
   const opened: HostBashSession[] = []
   const mounts: WorkerSessionOptions[] = []
   const counts = new Map<string, number>()
-  const bump = (name: string, delta = 1): void => void counts.set(name, (counts.get(name) ?? 0) + delta)
+  const bump = (name: string, delta = 1): void =>
+    void counts.set(name, (counts.get(name) ?? 0) + delta)
   const pool = createWorkerShellPool({
     backend: stubWorkerBackend({
       openSession: async (_id, _signal, options) => {
@@ -155,7 +156,8 @@ test('(b) a command that asks something new on every run ends at the shell ceili
 test('(c) what lead A leaves in a warm container is gone when lead B runs in it', async t => {
   const { shell, pool, opened } = await lab(t, 1)
   const [a, b] = [await shell.open(), await shell.open()]
-  const marks = 'echo A > /tmp/mark; mkdir -p /tmp/.d/e; echo A > /dev/shm/mark; echo A > /kovo-ipc/mark'
+  const marks =
+    'echo A > /tmp/mark; mkdir -p /tmp/.d/e; echo A > /dev/shm/mark; echo A > /kovo-ipc/mark'
   assert.equal(await a(`${marks}; cat /tmp/mark`, signal), 'A\n')
   const look = 'find /tmp/ /dev/shm/ /kovo-ipc/ -name mark -o -name .d; echo done'
   assert.equal(await b(look, signal), 'done\n')
@@ -171,7 +173,10 @@ test('(c) a spilled output stays readable to its own lead alone', async t => {
   assert.match(spilled, /full output: \/tmp\/output-1\.txt/)
   assert.equal(await b('cat /tmp/output-1.txt 2>/dev/null; echo "exit=$?"', signal), 'exit=1\n')
   assert.equal(await a("sed -n '4500,4501p' /tmp/output-1.txt", signal), 'line 4500\nline 4501\n')
-  assert.match(await a('wc -c < /tmp/output-1.txt', signal), new RegExp(`${SOURCES['long.txt'].length}`))
+  assert.match(
+    await a('wc -c < /tmp/output-1.txt', signal),
+    new RegExp(`${SOURCES['long.txt'].length}`),
+  )
   assert.deepEqual(readdirSync(opened[0]!.dirOf('/tmp')), [])
   const { dedicated, created } = pool.stats()
   assert.deepEqual({ dedicated, created }, { dedicated: 0, created: 1 })
@@ -182,7 +187,10 @@ for (const { name, spoil } of [
     name: 'a process that outlived its command',
     spoil: (c: HostBashSession): void => {
       mkdirSync(join(c.dirOf('/proc'), '4242'))
-      writeFileSync(join(c.dirOf('/proc'), '4242', 'status'), 'Name:\tsleep\nState:\tS (sleeping)\n')
+      writeFileSync(
+        join(c.dirOf('/proc'), '4242', 'status'),
+        'Name:\tsleep\nState:\tS (sleeping)\n',
+      )
     },
   },
   {
@@ -240,9 +248,13 @@ test('(d) every case is argued at once past the run worker width, and a spent bu
     { wallMs: 3_000 },
   )
   assert.equal(open, cases)
-  const detailOf = (kind: string) => s.storage.eventsAfter(s.runId, 0).find(e => e.kind === kind)?.detail
+  const detailOf = (kind: string) =>
+    s.storage.eventsAfter(s.runId, 0).find(e => e.kind === kind)?.detail
   assert.equal((detailOf(TIER2_JUDGED_EVENT.started) as { lanes: number }).lanes, cases)
-  assert.equal((detailOf(TIER2_JUDGED_EVENT.settled) as { peakSandboxes: number }).peakSandboxes, cases)
+  assert.equal(
+    (detailOf(TIER2_JUDGED_EVENT.settled) as { peakSandboxes: number }).peakSandboxes,
+    cases,
+  )
   assert.equal(attorneyLanesOf({ caseCount: 5_000, remainingUsd: 0.01 }), 5_000, 'no fixed ceiling')
   assert.equal(attorneyLanesOf({ caseCount: 5_000, remainingUsd: 0 }), 1)
 })

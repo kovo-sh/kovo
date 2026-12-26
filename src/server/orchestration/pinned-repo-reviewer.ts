@@ -22,10 +22,7 @@ import type { ReviewCodeGraph, ReviewTimeline } from '../observability/post-loop
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
-import {
-  ATTORNEY_BASH_TOOL,
-  attorneyBashPiToolOf,
-} from '../engine/coding-swarm/tool-surface.ts'
+import { ATTORNEY_BASH_TOOL, attorneyBashPiToolOf } from '../engine/coding-swarm/tool-surface.ts'
 import { codeGraphStatus } from '../engine/coding-swarm/code-graph-plane.ts'
 import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
@@ -464,8 +461,7 @@ export function bindPinnedRepoReviewer(
           }
           if (name === bashTool.function.name) {
             const parsed = attorneyCommandOf(raw)
-            content =
-              typeof parsed === 'string' ? parsed : await bash(parsed.command, callSignal)
+            content = typeof parsed === 'string' ? parsed : await bash(parsed.command, callSignal)
           } else content = `unknown tool ${name}: use bash or ${verdictTool.name}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
           conversation.toolResult(call, content)

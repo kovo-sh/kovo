@@ -50,7 +50,10 @@ import {
   WORKER_SHARED_MOUNT_TARGET,
 } from '../runtime/sandbox/worker-backend-mounts.ts'
 import { renderSlimKovoSdkDts } from '../verify/coding-prove/kovo-sdk-dts.ts'
-import { PROVE_SDK_DOCS_DIRNAME, renderProveSdkDocs } from '../verify/coding-prove/prove-sdk-docs.ts'
+import {
+  PROVE_SDK_DOCS_DIRNAME,
+  renderProveSdkDocs,
+} from '../verify/coding-prove/prove-sdk-docs.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { createAttorneySandbox, type LeasedSandbox } from './judged-attorney-sandbox.ts'
 
@@ -166,7 +169,9 @@ async function notedQueriesOf(box: LeasedSandbox) {
   const r = await box.exec(collect, MAX_SHELL_TIMEOUT_MS)
   if (r.exitCode !== 0) throw new Error(`kovo-graph queries unreadable (exit ${r.exitCode})`)
   const limit = { maxOutputLength: MAX_SHELL_SPILL_BYTES }
-  const lines = gunzipSync(await box.get(noted), limit).toString('latin1').split('\n')
+  const lines = gunzipSync(await box.get(noted), limit)
+    .toString('latin1')
+    .split('\n')
   return lines.filter(Boolean).map(line => {
     const query = Buffer.from(line, 'base64')
     const [argc, ...words] = query.toString('utf8').split('\0')
