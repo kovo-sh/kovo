@@ -38,12 +38,13 @@ export interface UnprovedOperations {
   readonly deleteBesideCollection403: readonly RefusedCollectionRow[]
 }
 
-/** The counts of {@link UnprovedOperations} (the footer's `unproved_*` segments). */
+/** The counts of {@link UnprovedOperations} and the rows they count (the footer's `unproved_*` segments). */
 export interface UnprovedTally {
   readonly sourceRoutes: number
   readonly crossPersonaReads: number
   readonly crossPersonaWrites: number
   readonly deleteBesideCollection403: number
+  readonly rows: UnprovedOperations
 }
 
 /** The last segment of an item's canonical template (every parameter reads `:id`). */
@@ -124,5 +125,6 @@ export function unprovedTallyOf(u: UnprovedOperations): UnprovedTally {
     crossPersonaReads: u.crossPersona2xx.length - writes,
     crossPersonaWrites: writes,
     deleteBesideCollection403: u.deleteBesideCollection403.length,
+    rows: u,
   }
 }

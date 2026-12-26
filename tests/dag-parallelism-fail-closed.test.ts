@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -165,5 +165,26 @@ describe('dag-parallelism gate fails closed pre-spawn', () => {
     const lines: string[] = []
     parseDispatchArgs(['--dag', CLEAN], { env, cwd: REPO, notice: l => lines.push(l) })
     assert.ok(!lines.some(l => l.includes('DAG_PARALLELISM_OVERRIDE')))
+  })
+})
+
+describe('docs-flag-drift reads the flags the dispatcher really parses', () => {
+  it('real process: a valid flag and alias pass, only the phantom flag is reported', () => {
+    const root = join(dir, 'docs-tree')
+    const docs = join(root, '.agents', 'room-skills')
+    mkdirSync(docs, { recursive: true })
+    const run = 'node scripts/kovo-dispatch.mjs'
+    writeFileSync(
+      join(docs, 'x.md'),
+      `\`${run} --dag a.json\`\n\`${run} --batch a.json\`\n\`${run} --phantom-flag\`\n`,
+    )
+    const script = join(REPO, 'scripts', 'check-docs-flag-drift.mts')
+    const r = spawnSync(process.execPath, [script, '--repo', root], { env, encoding: 'utf8' })
+    assert.equal(r.stderr, '')
+    assert.deepEqual(r.stdout.trimEnd().split('\n'), [
+      '.agents/room-skills/x.md:3: phantom kovo-dispatch flag --phantom-flag (not in --help or the parser)',
+      'FAIL docs-flag-drift: 1 phantom flag ref(s)',
+    ])
+    assert.equal(r.status, 1)
   })
 })

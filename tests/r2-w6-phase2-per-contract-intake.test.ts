@@ -278,6 +278,7 @@ test('the live run threads the class from the sink and the store into the review
         spendUsd: () => 0,
       })),
     brandPhase2AbortSignal(graph.signal),
+    Promise.resolve(),
   )
   assert.ok(review !== null)
   await review

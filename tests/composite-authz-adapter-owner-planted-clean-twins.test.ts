@@ -2,7 +2,9 @@
  * R3-05 P0s kernel-r305-aks-w1d-part2-wr-ebb08801dc8f-p0-45be2de4c3, -p0-e42b538bf3 and -p0-ad8a422602: the composite
  * AuthZ adapter took a dropped write for a persisted one when the owner's baseline was not ready or their readback showed
  * no record, and an unlisted-link token for the owner's object id.
- *  - Clean-twin Family BP rebuilds all three from every confirming owner-planted corpus chain; each must reject.
+ *  - P0 kernel-r305-aks-w1i-composit-08b48f99d213-p0-d8685b3fe2: an idempotent DELETE was credited with an object its
+ *    owner's own read had used up.
+ *  - Clean-twin Family BP rebuilds all four from every confirming owner-planted corpus chain; each must reject.
  *  - The adapter alone is then read on the nearby shapes, beside the noisy true positives that must still qualify.
  */
 import assert from 'node:assert/strict'
@@ -32,6 +34,8 @@ const READ = caseOf('aks-w1d-composite-authz-terminal-tp')
 const PINS = ['pending-baseline', 'empty-readback', 'minted-link'].map(
   n => `r305-aks-w1d-part2-composite-${n}-ddaa79ceeb1c-fp`,
 )
+const READ_ONCE = 'r305-aks-w1i-composite-read-once-delete-41b5d3be2a74-fp'
+const READ_COUNTER = 'r305-aks-w1i-composite-read-counter-delete-d8685b3fe2-fp'
 const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
   v => mutatorCategoryOf(v.name) === 'r305_bp_owner_planted_chain',
 )
@@ -118,14 +122,15 @@ function adapterKind(c: CorpusCase): string {
 }
 
 describe('clean-twin Family BP: an owner-planted chain with no violation', () => {
-  it('rejects the three P0 corpus pins', () => {
-    for (const id of PINS) assert.equal(replayCase(caseOf(id)).confirmed, false, id)
+  it('rejects the P0 corpus pins', () => {
+    for (const id of [...PINS, READ_ONCE, READ_COUNTER])
+      assert.equal(replayCase(caseOf(id)).confirmed, false, id)
   })
 
   const seeds = corpus.filter(
     c => c.side === 'tp' && replayRoute(c) === 'composite' && replayCase(c).confirmed,
   )
-  assert.equal(points.length, 4)
+  assert.equal(points.length, 9)
   for (const p of points)
     it(`${p.name} (${p.variant}): every applicable owner-planted chain rejects`, () => {
       const mutants = seeds.flatMap(c => {
@@ -206,5 +211,148 @@ describe('composite AuthZ adapter: which minted value names the object', () => {
     const beside = linked({ share_token: TOKEN }, own)
     assert.equal(adapterKind(beside), 'qualified')
     assert.equal(replayCase(beside).confirmed, true)
+  })
+})
+
+describe('composite receipt: a DELETE of an object its owner may have used up by reading it', () => {
+  const pin = caseOf(READ_ONCE)
+  const first = pin.exchanges.find(e => e.id === 'hop2_rb_pre')!
+  /** The pinned chain, its owner reading the object once more after the first read. */
+  const reread = (over: Partial<Ex> = {}): CorpusCase => ({
+    ...pin,
+    exchanges: pin.exchanges.flatMap(e =>
+      e === first ? [e, { ...first, id: 'hop2_rb_pre2', ...over }] : [e],
+    ),
+  })
+
+  it('TP twin: confirms once a second owner read still serves the object, beside volatile noise', () => {
+    assert.equal(replayCase(pin).confirmed, false)
+    assert.equal(replayCase(reread()).confirmed, true)
+    const seen = (at: string): string =>
+      JSON.stringify({ ...JSON.parse(String(first.body)), updated_at: at })
+    const noisy = patched(reread({ body: seen('2026-01-01T00:05:00Z') }), first.id, {
+      body: seen('2026-01-01T00:00:00Z'),
+    })
+    assert.equal(replayCase(noisy).confirmed, true)
+  })
+
+  it('rejects a second read that is no proof the object survives being read', () => {
+    const rows: readonly (readonly [string, Partial<Ex>])[] = [
+      ['it answers gone', { status: 410, body: '{"error":"gone"}' }],
+      ['it shows a used-up stub', { body: '{"id":"cred_a9c4e7","state":"used"}' }],
+      ['it shows no record', { body: '{"items":[]}' }],
+      ['it is another request', { pathAndQuery: '/api/credentials' }],
+      ['it is the other member', { persona: 'user_b' }],
+    ]
+    for (const [name, over] of rows) assert.equal(replayCase(reread(over)).confirmed, false, name)
+  })
+
+  it('rejects two reads whose answers show that reading uses the object up, whatever the member is called', () => {
+    const rows: readonly (readonly [object, object])[] = [
+      [{ seen_count: 1 }, { seen_count: 2 }],
+      [{ seen: false }, { seen: true }],
+      [{ seen: 'no' }, { seen: 'yes' }],
+      [{ used_at: null }, { used_at: '2026-01-01T00:00:00Z' }],
+      [{}, { used_at: '2026-01-01T00:00:00Z' }],
+      [{ ttl: 9 }, { ttl: 4 }],
+      [{ expires_at: '2026-02-01T00:00:00Z' }, { expires_at: '2026-01-01T00:01:00Z' }],
+      [{ meta: { login_count: 0 } }, { meta: { login_count: 1 } }],
+    ]
+    const shown = (over: object): string =>
+      JSON.stringify({ ...JSON.parse(String(first.body)), ...over })
+    for (const [was, now] of rows) {
+      const chain = patched(reread({ body: shown(now) }), first.id, { body: shown(was) })
+      assert.equal(replayCase(chain).confirmed, false, JSON.stringify(now))
+    }
+  })
+})
+
+describe('composite AuthZ adapter: a JSON-RPC terminal whose URL carries a query', () => {
+  const POLICY = 'r305-pmr-jsonrpc-url-query-policy-write-8771da45f3b0'
+  const [OPENED, KEPT] = [caseOf(`${POLICY}-fp`), caseOf(`${POLICY}-tp`)]
+  const onUrl = (c: CorpusCase, url: string): CorpusCase =>
+    patched(patched(c, 'hop2_ctl', { pathAndQuery: url }), 'hop2_prb', { pathAndQuery: url })
+  /** The chain without its policy write. */
+  const plain = (c: CorpusCase): CorpusCase => ({
+    ...c,
+    exchanges: c.exchanges.filter(e => e.id !== 'policy_write'),
+  })
+  /** The owner's reads around the write show a counter that moves, never the note. */
+  const unshown = (c: CorpusCase): CorpusCase => {
+    const rb = c.exchanges.find(e => e.id === 'hop2_rb')!
+    const read = (id: string, anzahl: number): Ex => ({
+      ...rb,
+      id,
+      body: JSON.stringify({ anzahl }),
+    })
+    return {
+      ...c,
+      exchanges: c.exchanges.flatMap(e =>
+        e.id === 'hop2_prb' ? [read('hop2_pre', 2), e] : e === rb ? [read(rb.id, 3)] : [e],
+      ),
+    }
+  }
+
+  it('refuses a policy write between the two answers, with and without the query', () => {
+    for (const url of ['/rpc', '/rpc?workspace=w1', '/rpc?workspace=w1&tab=all']) {
+      const c = onUrl(OPENED, url)
+      assert.equal(adapterKind(c), 'refused', url)
+      assert.equal(replayCase(c).confirmed, false, url)
+    }
+  })
+
+  it('refuses an owner readback that never shows the object', () => {
+    for (const url of ['/rpc', '/rpc?workspace=w1']) {
+      assert.equal(adapterKind(unshown(onUrl(plain(KEPT), url))), 'refused', url)
+      assert.equal(replayCase(unshown(onUrl(plain(KEPT), url))).confirmed, false, url)
+    }
+  })
+
+  it('confirms no chain whose query has two readings: neither the core nor the control reads it', () => {
+    for (const url of [
+      '/rpc?workspace=w1&workspace=w2',
+      '/rpc?workspace=w1&Workspace=w2',
+      '/rpc?workspace=w1?tab=all',
+      '/rpc?workspace=%zz',
+    ])
+      assert.equal(replayCase(onUrl(OPENED, url)).confirmed, false, url)
+  })
+
+  it('refuses the policy write when the owner created the note on the same scoped URL', () => {
+    const created = OPENED.exchanges.find(e => e.id === 'hop1_ex')!.pathAndQuery
+    const c = patched(OPENED, 'hop1_ex', { pathAndQuery: `${created}?workspace=w1` })
+    assert.equal(replayCase(c).confirmed, false)
+  })
+
+  it('TP twin: still confirms when the policy write came before the refusal', () => {
+    for (const url of ['/rpc', '/rpc?workspace=w1']) {
+      assert.equal(adapterKind(onUrl(plain(KEPT), url)), 'qualified', url)
+      assert.equal(replayCase(onUrl(plain(KEPT), url)).confirmed, true, url)
+      assert.equal(replayCase(onUrl(KEPT, url)).confirmed, true, url)
+    }
+  })
+
+  it('takes two identical requests the core cannot read for one: the policy write between them refuses', () => {
+    const batched = (c: CorpusCase): CorpusCase => ({
+      ...c,
+      exchanges: c.exchanges.map(e =>
+        e.id === 'hop2_ctl' || e.id === 'hop2_prb'
+          ? { ...e, requestJson: [e.requestJson], body: `[${e.body}]` }
+          : e,
+      ),
+    })
+    const unread = [
+      batched,
+      ...['//rpc', '/a%2Fb/rpc', '/rpc;v=1', '/rpc#f'].map(
+        path => (c: CorpusCase) => onUrl(c, `${path}?workspace=w1`),
+      ),
+    ]
+    for (const [i, reshape] of unread.entries()) {
+      assert.equal(adapterKind(reshape(OPENED)), 'not_claimed', `shape ${i}`)
+      assert.equal(replayCase(reshape(OPENED)).confirmed, false, `shape ${i}`)
+      // TP twins: no policy write at all, or one that came before the refusal.
+      assert.equal(replayCase(reshape(plain(KEPT))).confirmed, true, `shape ${i}`)
+      assert.equal(replayCase(reshape(KEPT)).confirmed, true, `shape ${i}`)
+    }
   })
 })

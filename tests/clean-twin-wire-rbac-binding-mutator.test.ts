@@ -1,7 +1,8 @@
 /**
- * @kernel P0s kernel-r305-aks-w1c-wire-rba-6fd74fa19af9-p0-824b38fa42 and -p0-ca9eaeab6b: Family BI
+ * @kernel P0s kernel-r305-aks-w1c-wire-rba-6fd74fa19af9-p0-824b38fa42 and -p0-ca9eaeab6b, and
+ * kernel-r305-aks-w1g-wire-rba-c2859c7c1079-p0-d384cb940f with pmr-73c7b8973517: Family BI
  * (`scripts/lib/clean-twin-mutators-r305-bi-wire-rbac-binding.mts`) refuses the member on a non-canonical spelling, or
- * moves the role write to a self-scoped route (R3-05 rule 8). Every mutant of a confirming round must reject.
+ * moves the role write to a self-scoped route, or delegates role management over a `GET` in the window (R3-05 rule 8). Every mutant of a confirming round must reject.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -18,6 +19,7 @@ const FAMILY = CLEAN_TWIN_MUTATORS.filter(
 const REJECTED_BY = {
   respellRefusedRead: 'missing_canonical_wire_403',
   unbindRoleSubject: 'wire_rbac_role_assignment_unbound',
+  delegateOverGet: 'wire_rbac_intervening_hop',
 } as const
 
 test('@kernel every variant applies to a confirming round and is rejected by the binding it breaks', () => {

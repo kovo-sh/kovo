@@ -22,7 +22,7 @@ import {
   timelineRows,
   turnBlocks,
   turnTimeTexts,
-} from '../src/components/run-timeline/model.ts'
+} from '../tools/run-viewer/ui/run-timeline/model.ts'
 import { runTimelineResponse } from '../src/server/api/routes/run-timeline.ts'
 import { hostApiResponse } from '../src/server/api/server.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
@@ -45,7 +45,7 @@ registerHooks({
     return { format: 'module', source: outputText, shortCircuit: true }
   },
 })
-const { StepDetailView } = await import('../src/components/run-timeline/step-detail.tsx')
+const { StepDetailView } = await import('../tools/run-viewer/ui/run-timeline/step-detail.tsx')
 
 const ORIGIN = 'https://app-a.example'
 const SECRET = 'plantedcookievalue51c2d8e0'

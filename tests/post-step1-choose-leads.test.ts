@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { timelineRows } from '../src/components/run-timeline/model.ts'
+import { timelineRows } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import {
   runTimelineResponse,
   type RunTimeline,

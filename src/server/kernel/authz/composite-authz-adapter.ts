@@ -6,11 +6,10 @@
  *    closed terminal, proven by wire provenance alone.
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
- * opaque id, is not told from content; so is an object its owner's one read before a `DELETE` already used up. A chain
- * with other reads and a `404` control are not claimed here.
+ * opaque id, is not told from content; nor is an object that vanishes on its own before the owner's last read (a lifetime
+ * that ran out, a read limit no answer counts down). A chain with other reads and a `404` control are not claimed here.
  */
 import {
-  decodeRequestArgsMeta,
   isBatchOperation,
   protocolOperationsOverlapForPublicVeto,
   type DecodedOperation,
@@ -42,6 +41,7 @@ import {
 } from '../support/object-address.ts'
 import { foldRequestHeaders, type AddressRequest } from '../support/object-address-planes.ts'
 import {
+  decodeEntryCallArgs,
   decodeEntryRequest,
   decodeEntryResponse,
   effectiveProtocolControlStatus,
@@ -225,6 +225,30 @@ function answersAsObjectId(e: Entry, id: string): boolean {
   const whole = reading.kind === 'parsed' && walkJson(reading.value, add) === 'complete'
   return whole && readings.length > 0 && readings.every(Boolean)
 }
+/** An ISO 8601 date or date-time. */
+const isIsoInstant = (v: string): boolean => {
+  const at = new Date(v)
+  return (
+    v.length >= 10 && !Number.isNaN(at.getTime()) && at.toISOString().startsWith(v.slice(0, 10))
+  )
+}
+/**
+ * Whether two successive answers are one, member by member: only an instant may move, and only forward. No key name excuses
+ * a change: a read counter, a used flag or a shortened lifetime shows that reading uses the object up.
+ */
+function answersAlike(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a === 'string' && typeof b === 'string')
+    return isIsoInstant(a) && isIsoInstant(b) && Date.parse(a) < Date.parse(b)
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const members = new Map<string, unknown>(Object.entries(b))
+  const was = Object.entries(a)
+  return (
+    Array.isArray(a) === Array.isArray(b) &&
+    was.length === members.size &&
+    was.every(([k, v]) => members.has(k) && answersAlike(v, members.get(k)))
+  )
+}
 /** The members of `values` that can only be content or an id: prose, or a minted-id shape, never a flag or an enum. */
 const contentOf = (values: readonly string[]): ReadonlySet<string> =>
   freshLeaves({
@@ -253,7 +277,7 @@ function askedBy(e: Entry): AskedOperation | null {
     surface.slots.filter(s => planes.includes(s.carrier.plane)).map(s => s.exact)
   const address = on('path', 'query')
   if (transport === 'rest') return { transport, surface, address, args: on('body_json', 'form') }
-  const call = decodeRequestArgsMeta(toEntryReqInput(e), operation)
+  const call = decodeEntryCallArgs(e, operation)
   const args: string[] = []
   const walk = walkJson(call.args, v => void args.push(String(v)))
   const whole = call.decodeSucceeded && walk === 'complete'
@@ -419,11 +443,14 @@ function controlScope(
   isObjectId: (value: string) => boolean,
 ): 'same' | 'sibling' | null {
   const [a, b] = [requestOf(c), requestOf(term)]
-  const [own, asked] = [askedBy(c), askedBy(term)]
   const isBound = a.method === b.method && onSamePlane(c, term)
-  if (!isBound || !own || !asked) return null
+  if (!isBound) return null
   const wire = (r: AddressRequest): string => JSON.stringify([r.target, r.body])
-  if (wire(a) === wire(b)) return 'same'
+  // One recorded text is one request even where no plane decodes it (a batch, `//rpc`); a lossy body is no such text.
+  const isRecorded = entryRequestBody(c).kind !== 'unreadable'
+  if (isRecorded && wire(a) === wire(b)) return 'same'
+  const [own, asked] = [askedBy(c), askedBy(term)]
+  if (!own || !asked) return null
   const [x, y] = [own, asked].map(o => [...o.address, ...o.args]) as [string[], string[]]
   if (x.length !== y.length) return null
   const swaps = x.flatMap((from, i) => (from === y[i] ? [] : [{ from, to: y[i]! }]))
@@ -628,8 +655,11 @@ export const plantedContentOf = (setup: Entry): readonly string[] => [
  *    terminal sent, or the record moved since the same read before the terminal, to a state its create did not answer.
  *    An answer that does not show the object is unobserved state, never a change;
  *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
- *    the same wire request answered not-found after it. No sign of a lost session may explain that answer: no refusal of
- *    the owner, and no earlier not-found to a credential-free caller of the same target.
+ *    the same wire request answered not-found after it. One served read may itself use the object up (a credential shown
+ *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state
+ *    (`answersAlike`).
+ *    No sign of a lost session may explain the not-found: no refusal of the owner, and no earlier not-found to a
+ *    credential-free caller of the same target.
  */
 export function evaluateCompositeAuthzTerminal<E extends Entry>(
   chain: OwnerPlantedChain<E>,
@@ -699,12 +729,25 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
         )
       : undefined
   const readback = shown ?? gone
-  const baseline =
-    readback &&
-    sealed.rows.find(({ e }) => {
-      return before(setup, e) && before(e, term) && isOwnerRead(e) && sameWireRequest(e, readback)
-    })?.e
-  const listed = [setup, term, control, readback, baseline]
+  const baselines = sealed.rows.flatMap(({ e }) => {
+    const isBetween = readback !== undefined && before(setup, e) && before(e, term)
+    return isBetween && isOwnerRead(e) && sameWireRequest(e, readback) ? [e] : []
+  })
+  const [baseline] = baselines
+  // Reading the object neither removes nor changes it: the owner's reads, in turn, all serve it in one state.
+  const last = baselines.at(-1)
+  const isReread =
+    isDelete &&
+    baseline !== undefined &&
+    last !== undefined &&
+    before(baseline, last) &&
+    baselines.every(showsObject) &&
+    new Set(baselines.map(e => readbackStateFingerprint(e.step))).size === 1 &&
+    baselines.every((e, i) => {
+      const [was, now] = [readResponseJson(baselines[i - 1] ?? e), readResponseJson(e)]
+      return was.kind === 'parsed' && now.kind === 'parsed' && answersAlike(was.value, now.value)
+    })
+  const listed = [setup, term, control, readback, ...(isReread ? baselines : [baseline])]
   const strays = sealed.rows.map(r => r.e).filter(e => !listed.includes(e))
   const isStray = (e: E): boolean =>
     h.isCredentialless(e)
@@ -756,8 +799,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       h.isCredentialless(e)
         ? entryRawPath(e) === target && before(e, term) && answersGone(e)
         : h.sameAccount(e, setup)
-    const served = baseline !== undefined && showsObject(baseline)
-    return served && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
+    return isReread && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
   }
   if (readback === undefined) return { kind: 'not_claimed' }
   const wrote = (askedBy(term)?.args ?? []).filter(v => contentOf([v]).size > 0)

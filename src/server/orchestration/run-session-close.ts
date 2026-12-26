@@ -37,6 +37,7 @@ import {
 import { assertNever } from '../../shared/run-status.ts'
 import {
   planTier2JudgedPass,
+  skipJudged,
   startLiveUnifiedReviewPass,
   type ReviewedRun,
   type Tier2JudgedPlan,
@@ -212,8 +213,10 @@ export type PostLoopReviewPass = (
 
 /**
  * Phase 2: when the close reconciled a lead (`reviewed.leadSet`) or the run left a board lead, pin the repo intake ONCE (lazily, off the event loop, under
- * `parent` and outside the review wall), open the pass's one registered wall (`plan.maxWallMs`) under `parent`, run the
- * one review pass over it, and delete the sealed store once it settled. `parent` is the mandate's signal
+ * `parent`), wait until the run's live targets are gone (`targetsReleased`), open the pass's one registered wall
+ * (`plan.maxWallMs`) under `parent`, run the one review pass over it, and delete the sealed store once it settled.
+ * Neither the pin nor the teardown spends the wall; only `parent` bounds them. A `parent` that aborts before the wall
+ * opens starts no pass (the skip is recorded). `parent` is the mandate's signal
  * (`postLoopReviewMandateOf`): never an already-aborted Phase-1 signal on a deadline stop. `null`: nothing to review
  * (the skip is already recorded).
  */
@@ -222,6 +225,7 @@ export function startPostLoopReview(
   reviewed: ReviewedRun,
   pass: PostLoopReviewPass,
   parent: Phase2AbortSignal,
+  targetsReleased: Promise<void>,
 ): Promise<void> | null {
   const plan = planTier2JudgedPass(session, reviewed)
   const { repoDir } = session
@@ -230,11 +234,23 @@ export function startPostLoopReview(
     const intake = await reviewed.timeline.pinning(() =>
       pinRepoIntake(repoDir, session.intakeSnapshotParent, parent),
     )
-    const wall = openReviewWall({ signal: parent, runtime: session.graph.runtime }, plan.maxWallMs)
     try {
-      await pass(session, plan, intake, wall)
+      await releasedOrAborted(targetsReleased, parent)
+      // An unpinned intake still goes to the pass, which records why nothing was pinned.
+      if (parent.aborted && intake.kind === 'pinned') {
+        skipJudged(session, plan.timeline, 'aborted_before_review')
+        return
+      }
+      const wall = openReviewWall(
+        { signal: parent, runtime: session.graph.runtime },
+        plan.maxWallMs,
+      )
+      try {
+        await pass(session, plan, intake, wall)
+      } finally {
+        wall.end()
+      }
     } finally {
-      wall.end()
       releaseRepoIntake(intake)
     }
   })()
@@ -244,29 +260,22 @@ export function startPostLoopReview(
 const releasedOrAborted = (released: Promise<void>, signal: AbortSignal): Promise<void> =>
   new Promise(resolve => {
     if (signal.aborted) return resolve()
-    signal.addEventListener('abort', () => resolve(), { once: true })
-    void released.then(resolve, resolve)
+    const done = (): void => {
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done, { once: true })
+    void released.then(done, done)
   })
 
-/**
- * Phase 2 as the run session starts it: the offline pass, bound once the run's live targets are gone (`targetsReleased`).
- * A teardown that hangs spends the review's own wall, never more.
- */
+/** Phase 2 as the run session starts it: the live offline pass. */
 export const startLivePostLoopReview = (
   session: Tier2JudgedSession,
   reviewed: ReviewedRun,
   parent: Phase2AbortSignal,
   targetsReleased: Promise<void>,
 ): Promise<void> | null =>
-  startPostLoopReview(
-    session,
-    reviewed,
-    async (s, plan, intake, wall) => {
-      await releasedOrAborted(targetsReleased, wall.signal)
-      await startLiveUnifiedReviewPass(s, plan, intake, wall)
-    },
-    parent,
-  )
+  startPostLoopReview(session, reviewed, startLiveUnifiedReviewPass, parent, targetsReleased)
 
 /**
  * How the session stands to the run row it closes (`null`: it lost the run to an operator or a successor). The ONE

@@ -43,4 +43,5 @@ export const runJudgedPass = (
     },
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
     brandPhase2AbortSignal(session.graph.signal),
+    Promise.resolve(),
   )

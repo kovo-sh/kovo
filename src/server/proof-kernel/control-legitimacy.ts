@@ -886,7 +886,10 @@ function checkPriorIssuedLoginToken(
     addCandidate(v)
   if (candidateTokens.size === 0) return null
   for (const prior of allEntries) {
-    if (prior.id === probe.id || prior.id === control.id || !is2xxStatus(prior.status)) continue
+    if (prior.id === probe.id || prior.id === control.id) continue
+    // A login may issue its token in a redirect (`Location`, `Set-Cookie`); a 4xx/5xx answer never issues one.
+    const redirected = SERVED_READER.isRedirect(prior.status)
+    if (!redirected && !is2xxStatus(prior.status)) continue
     const priorRequest = requestText(prior)
     const priorBody =
       typeof prior.body === 'string'
@@ -912,6 +915,18 @@ function checkPriorIssuedLoginToken(
       priorReqJson,
       percentDecoded(priorReqJson),
     ].join('\n')
+    if (redirected) {
+      const issued = redirectIssuedText(prior.responseHeaders, priorJson)
+      for (const token of candidateTokens) {
+        if (holdsIssuedValue(issued, token) && !decodedRequest.includes(token)) {
+          return (
+            'Auth bypass rejected: probe used a credential issued by a prior 3xx login/token redirect in the host ' +
+            'transcript (normal authentication, not a bypass).'
+          )
+        }
+      }
+      continue
+    }
     for (const token of candidateTokens) {
       // A response echoing a token its own request already sent reflects it; it never issued it.
       if (
@@ -927,6 +942,42 @@ function checkPriorIssuedLoginToken(
     }
   }
   return null
+}
+
+/** Stands where a redirect target's origin was: no value delimiter, so the target's own path never reads as a value. */
+const URL_ORIGIN_MARK = '\u0001'
+const VALUE_OPENERS = '=/?#&:;, \t\r\n"\'\0'
+const VALUE_CLOSERS = '/?#&;, \t\r\n"\'\0'
+
+/**
+ * Percent-decoded text a 3xx response may issue a credential in: its headers and JSON body leaves. URL origins are
+ * dropped, and `Location` opens with {@link URL_ORIGIN_MARK}: where a redirect points is navigation, while a parameter,
+ * fragment value or single path segment of it may be a token.
+ */
+function redirectIssuedText(
+  headers: ControlLegitimacyExchange['responseHeaders'],
+  jsonLeaves: string,
+): string {
+  const parts = Object.entries(headers ?? {}).map(([name, raw]) => {
+    const value = percentDecoded(String(raw).trim())
+    return name.trim().toLowerCase() === 'location'
+      ? URL_ORIGIN_MARK + (value.startsWith('//') ? `https:${value}` : value)
+      : value
+  })
+  const text = `\n${[...parts, percentDecoded(jsonLeaves)].join('\n')}\n`
+  // @syntactic-regex: rfc RFC 3986 scheme + authority
+  return text.replace(/[a-z][a-z0-9+.-]*:\/\/[^/?#&\s]*/gi, URL_ORIGIN_MARK)
+}
+
+/** True when `text` holds `token` as one whole delimited value, never as part of a longer one. */
+function holdsIssuedValue(text: string, token: string): boolean {
+  for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + 1)) {
+    const before = text.charAt(i - 1)
+    const after = text.charAt(i + token.length)
+    if (before && after && VALUE_OPENERS.includes(before) && VALUE_CLOSERS.includes(after))
+      return true
+  }
+  return false
 }
 
 const AUTH_SCHEME_RE = /^[!#$%&'*+.^_`|~\w-]+\s+/ // @syntactic-regex: RFC 9110 auth-scheme token + SP

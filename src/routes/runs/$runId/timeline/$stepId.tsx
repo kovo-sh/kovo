@@ -1,7 +1,13 @@
 import { createFileRoute, getRouteApi, Link } from '@tanstack/react-router'
-import { LiveContent, TimelineFrame } from '../../../../components/run-timeline/page-frame.tsx'
-import { StepDetailView } from '../../../../components/run-timeline/step-detail.tsx'
-import { useLiveJson, useTicker } from '../../../../components/run-timeline/use-live-json.ts'
+import {
+  LiveContent,
+  TimelineFrame,
+} from '../../../../../tools/run-viewer/ui/run-timeline/page-frame.tsx'
+import { StepDetailView } from '../../../../../tools/run-viewer/ui/run-timeline/step-detail.tsx'
+import {
+  useLiveJson,
+  useTicker,
+} from '../../../../../tools/run-viewer/ui/run-timeline/use-live-json.ts'
 import { runLabel } from '../../../../components/run/format.ts'
 import { FilePreview } from '../../../../components/run/views/run-files-viewer.tsx'
 import type { LoopStepPage, TimelineStepPage } from '../../../../actions/run-timeline.ts'

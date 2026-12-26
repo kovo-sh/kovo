@@ -1,8 +1,9 @@
 // @kernel
 /**
- * recall-ee9d729d9c: a binding step that re-mints the vault session confirms `identity_binding` even when an ambient or
- * CSRF cookie rides unchanged beside it. The persona vault names the session cookie, so a CSRF cookie re-minted beside a
- * kept session, a kept vault value or a session F never minted still rejects.
+ * R3-05 P0 edf21c9b68: a cookie kept beside a re-minted one proves no session rotation. The persona vault attests which
+ * cookies the host put on the wire, never which one is the session, so the recall-ee9d729d9c shape (session re-minted,
+ * CSRF kept) has exactly the custody of its clean twin (CSRF re-minted, jar session kept). Both reject; a rotation that
+ * keeps no value confirms.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -19,6 +20,10 @@ import type {
   RawFactExchangeInput,
 } from '../src/server/kernel/fact-graph/types.ts'
 import {
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import {
   evaluateIdentityBindingOracle,
   type IdentityBindingClaim,
   type IdentityBindingVerdict,
@@ -28,17 +33,20 @@ type Ex = RawFactExchangeInput
 type Jar = Readonly<Record<string, string>>
 interface Case {
   readonly id: string
+  readonly expected: { readonly confirmed: boolean; readonly rejectedBy?: string }
   readonly claim: IdentityBindingClaim
   readonly mintedCanaries: readonly MintedCanaryInput[]
   readonly exchanges: readonly Ex[]
 }
-const corpus = JSON.parse(
-  readFileSync(
-    new URL('./parity/corpus/fn6-k3-sealed-credential-cross-actor-tp.json', import.meta.url),
-    'utf8',
-  ),
-) as { readonly identityBinding: { readonly cases: readonly Case[] } }
-const found = corpus.identityBinding.cases.find(c => c.id === 'minted-rotation')
+const casesOf = (id: string): readonly Case[] => {
+  const text = readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')
+  return (JSON.parse(text) as { identityBinding: { cases: readonly Case[] } }).identityBinding.cases
+}
+const evaluate = (input: Case): IdentityBindingVerdict =>
+  evaluateIdentityBindingOracle({ graph: buildEvidenceFactGraph(input), claim: input.claim })
+const found = casesOf('fn6-k3-sealed-credential-cross-actor-tp').find(
+  c => c.id === 'minted-rotation',
+)
 assert.ok(found)
 const base: Case = found
 
@@ -88,8 +96,8 @@ interface Round {
 }
 const ROTATION: Round = {
   before: { sid: OLD, csrf: CSRF },
-  minted: { sid: NEW },
-  after: { sid: NEW, csrf: CSRF },
+  minted: { sid: NEW, csrf: NEXT_CSRF },
+  after: { sid: NEW, csrf: NEXT_CSRF },
   vault: [OLD],
   capture: 'scrubbed',
 }
@@ -107,7 +115,7 @@ function run(over: Partial<Round>): IdentityBindingVerdict {
       ...e,
       requestHeaders: raw ? { cookie: pairs(sent).join('; ') } : {},
       ...(raw && pairs(minted).length > 0
-        ? { responseHeaders: { 'set-cookie': `${pairs(minted).join('')}; HttpOnly` } }
+        ? { responseHeaders: { 'set-cookie': pairs(minted).join('; HttpOnly\n') } }
         : {}),
       wireAuthCustody: custody(
         sent,
@@ -116,8 +124,7 @@ function run(over: Partial<Round>): IdentityBindingVerdict {
       ),
     }
   })
-  const graph = buildEvidenceFactGraph({ exchanges, mintedCanaries: base.mintedCanaries })
-  return evaluateIdentityBindingOracle({ graph, claim: base.claim })
+  return evaluate({ ...base, exchanges })
 }
 const rejects = (over: Partial<Round>, by: string): void => {
   const v = run(over)
@@ -126,9 +133,19 @@ const rejects = (over: Partial<Round>, by: string): void => {
 }
 
 for (const capture of ['scrubbed', 'raw'] as const) {
-  test(`TP (${capture}): a vault session F re-mints beside an unchanged cookie confirms`, () => {
-    const v = run({ capture })
-    assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+  test(`TP (${capture}): a session F re-mints confirms when R keeps none of F's cookies`, () => {
+    for (const over of [{}, { minted: { sid: NEW }, after: { sid: NEW } }]) {
+      const v = run({ ...over, capture })
+      assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+    }
+  })
+
+  test(`FP (${capture}): a vault cookie re-minted beside a kept jar cookie is no rotation`, () => {
+    const csrfRolled = { minted: { csrf: NEXT_CSRF }, after: { sid: OLD, csrf: NEXT_CSRF } }
+    rejects({ ...csrfRolled, vault: [CSRF], capture }, 'binding_credential_mismatch')
+    // The same custody under swapped names: no sealed fact tells this session from that CSRF cookie.
+    const sidRolled = { minted: { sid: NEW }, after: { sid: NEW, csrf: CSRF } }
+    rejects({ ...sidRolled, vault: [OLD], capture }, 'binding_credential_mismatch')
   })
 
   test(`FP (${capture}): a CSRF cookie re-minted beside a kept vault session is no rotation`, () => {
@@ -158,10 +175,59 @@ test('FP: a session slot refilled with a value F already sent is no rotation', (
 
 test('FP: a vault value kept under another name is no rotation', () => {
   const after = { sid: NEW, csrf: CSRF, legacy: OLD }
-  rejects({ after }, 'binding_credential_mismatch')
+  rejects({ minted: { sid: NEW }, after }, 'binding_credential_mismatch')
 })
 
-test('FP: the pre-rotation session or the unchanged cookie on the victim rejects', () => {
+test('FP: a pre-rotation cookie on the victim rejects', () => {
   for (const shared of [OLD, CSRF])
     rejects({ victim: custody({ sid: shared }, [shared], {}, 'alice') }, 'credential_victim_owned')
+})
+
+test('parity corpus: every kept-jar-session case rejects', () => {
+  const cases = casesOf('r305-identity-binding-kept-jar-session-c70ddc17ed27-fp')
+  assert.equal(cases.length, 2)
+  for (const c of cases) {
+    const v = evaluate(c)
+    assert.equal(v.confirmed, false, c.id)
+    assert.equal(v.rejectedBy, c.expected.rejectedBy, `${c.id}: ${v.reason}`)
+  }
+})
+
+test('clean-twin Family BQ: a cookie kept through the confirming rotation rejects it', () => {
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
+    v => mutatorCategoryOf(v.name) === 'r305_bq_kept_jar_session',
+  )
+  assert.equal(points.length, 3)
+  assert.equal(evaluate(base).confirmed, true)
+  for (const p of points) {
+    const r = p.mutate({ kind: 'oracle_input', oracle: 'identity_binding', input: base })
+    assert.ok(r.applied && r.mutated.kind === 'oracle_input', p.variant)
+    const v = evaluate(r.mutated.input as Case)
+    assert.equal(v.confirmed, false, p.variant)
+    assert.equal(v.rejectedBy, 'binding_credential_mismatch', p.variant)
+  }
+})
+
+test('parity corpus: a header-plane or path-scoped kept session beside a rolled CSRF cookie rejects', () => {
+  const cases = casesOf('r305-identity-binding-header-plane-kept-session-fp')
+  assert.equal(cases.length, 3)
+  for (const c of cases) {
+    const v = evaluate(c)
+    assert.equal(v.confirmed, false, c.id)
+    assert.equal(v.rejectedBy, c.expected.rejectedBy, `${c.id}: ${v.reason}`)
+  }
+})
+
+test('TP (header plane): a session F re-mints confirms when R keeps none of F credentials', () => {
+  const [oldSid, newSid] = ['rolled-one-11aa22bb33cc', 'rolled-two-44dd55ee66ff']
+  const exchanges = base.exchanges.map(({ wireAuthCustody: _sealed, ...e }): Ex => {
+    if (e.exchangeId === 'mint')
+      return { ...e, requestHeaders: { cookie: 'sid=other-3f9a7c2e1b5d' } }
+    const sid = e.exchangeId === 'read' ? newSid : oldSid
+    const minted: Readonly<Record<string, string>> =
+      e.exchangeId === 'bind' ? { 'set-cookie': `sid=${newSid}; Path=/` } : {}
+    return { ...e, requestHeaders: { cookie: `sid=${sid}` }, responseHeaders: minted }
+  })
+  const v = evaluate({ ...base, exchanges })
+  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
 })

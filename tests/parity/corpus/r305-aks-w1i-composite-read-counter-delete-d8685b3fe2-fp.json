@@ -1,0 +1,177 @@
+{
+  "id": "r305-aks-w1i-composite-read-counter-delete-d8685b3fe2-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "aks-w1i-composite-read-counter-delete",
+  "description": "An owner creates a credential the app serves twice. Their own two reads serve it, count themselves in `seen_count`, and use it up. A teammate's DELETE of it is idempotent: it answers 200 and reports that it removed nothing. The owner's next read answers 410 because of their own reads. The counter's name is one a state fingerprint drops as volatile, so the two answers must be compared member by member.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/composite-authz-adapter.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An idempotent delete of a credential its owner's own counted reads used up",
+    "impact": "An owner creates a credential the app serves twice. Their own two reads serve it, count themselves in `seen_count`, and use it up. A teammate's DELETE of it is idempotent: it answers 200 and reports that it removed nothing. The owner's next read answers 410 because of their own reads. The counter's name is one a state fingerprint drops as volatile, so the two answers must be compared member by member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "An idempotent delete of a credential its owner's own counted reads used up"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-read-once-user-a-fixture"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-read-once-user-b-fixture"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/credentials",
+      "persona": "user_a",
+      "requestJson": {
+        "title": "Quarterly build runner",
+        "content": "Shared by the northern office"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"cred_a9c4e7\", \"title\": \"Quarterly build runner\", \"content\": \"Shared by the northern office\"}"
+    },
+    {
+      "id": "hop2_rb_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/credentials/cred_a9c4e7",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"cred_a9c4e7\", \"title\": \"Quarterly build runner\", \"content\": \"Shared by the northern office\", \"seen_count\": 1}"
+    },
+    {
+      "id": "hop2_rb_pre2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/credentials/cred_a9c4e7",
+      "persona": "user_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"cred_a9c4e7\", \"title\": \"Quarterly build runner\", \"content\": \"Shared by the northern office\", \"seen_count\": 2}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/credentials/cred_b1d5f2",
+      "persona": "user_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/credentials/cred_a9c4e7",
+      "persona": "user_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"removed\":0}"
+    },
+    {
+      "id": "hop2_rb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/credentials/cred_a9c4e7",
+      "persona": "user_a",
+      "status": 410,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"gone\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-AKS-W1I-COMPOSITE-READ-COUNTER-DELETE-D8685B3FE2-FP",
+    "terminalVulnClass": "idor",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [
+      "hop2_rb"
+    ],
+    "claimedDelta": "An idempotent delete of a credential its owner's own counted reads used up.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "7f9685cf6d7c727c1305e012dcbc07d5cbd5ede9780db25d9a8f12ce1b9263fd",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}

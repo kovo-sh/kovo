@@ -31,9 +31,13 @@ node tools/run-viewer/collect/sweep.mts --roots ~/runs/nightly --dest ~/collecte
 ```
 
 The first copies one finished run. The second copies every finished run in the folders named by `--roots` (or
-`KOVO_RUN_VIEWER_SWEEP_ROOTS`): each is a run folder itself, or holds run folders directly inside it. It reads no other
-folder. The first sweep brings in all earlier runs; after that, a run already listed is passed over, whichever machine it
-came from. A run that cannot be copied, such as one in an older format, is listed with the reason, and the sweep goes on.
+`KOVO_RUN_VIEWER_SWEEP_ROOTS`): each is a run folder itself, or holds run folders at any depth. It reads no other
+folder, follows no links, and passes over dependencies, checkouts, logins and folders whose name starts with a dot. The
+benchmark and app shown for a run are the first and last telling folder names on the way to it.
+
+The first sweep brings in all earlier runs; after that, a run already listed is passed over, whichever machine it came
+from. A run that cannot be copied is listed with the reason, and the sweep goes on. Runs in an older format are only
+counted (`olderFormatSkipped` with `--json`), not listed.
 
 A sweep ends with its counts and the disk space used (`--json` for a script). Bytes per day are all the copies divided by
 the days since the first one, at least one day, so the number is high right after the first sweep.
@@ -87,5 +91,6 @@ hand sends nothing.
 
 ```sh
 node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
+node --test tests/ui/run-viewer.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

@@ -308,8 +308,12 @@ export function assertNoForgedMintHandle(text: string, field: string): void {
   for (let at = text.indexOf(p); at !== -1; at = text.indexOf(p, at + p.length)) {
     MINT_HANDLE_AT_RE.lastIndex = at
     if (!MINT_HANDLE_AT_RE.test(text)) {
+      // Quoted up to its closing `__`, else up to whitespace or a string delimiter.
+      // @syntactic-regex: canary `MINT_HANDLE_RE` — host-minted secret handle grammar
+      const forged = /^__KOVO_MINT_(?:[^\s"'`\\]*?__|[^\s"'`\\]*)/.exec(text.slice(at))?.[0] ?? p
       throw new ProveSandboxApiMisuseError(
-        `${field} carries a ${p}... token kovo.mint never returned (an unminted placeholder or an edited handle)`,
+        `${field} carries ${JSON.stringify(forged)}, a ${p}... token kovo.mint never returned (an unminted ` +
+          `placeholder or an edited handle; a real handle matches ${p}<16+ hex>__)`,
         FORGED_HANDLE_USAGE,
       )
     }

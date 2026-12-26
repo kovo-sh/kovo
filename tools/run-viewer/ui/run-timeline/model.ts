@@ -1,0 +1,634 @@
+/** Pure model of the run timeline page: which rows show, what each one says, and where the keyboard goes next. */
+import type {
+  ChatStep,
+  ChatTurn,
+  LoopSpan,
+  LoopStepRow,
+  RunTimeline,
+  TimelineStepPage,
+} from '../../../../src/actions/run-timeline.ts'
+import { assertNever } from '../../../../src/shared/run-status.ts'
+import { plural } from '../../../../src/components/run/format.ts'
+
+type Phase = RunTimeline['phases'][number]
+type Atom = TimelineStepPage['row']
+type LoopPhase = Extract<Phase, { kind: 'loop' }>
+type LoopEnd = LoopPhase['ends'][number]
+type LoopEndResult = NonNullable<LoopEnd['steps'][number]['result']>
+/** Turn-0 and the post-loop review: phase, step, atomic step. */
+type StepPhase = Exclude<Phase, LoopPhase>
+type Step = StepPhase['steps'][number]
+type GroupState = Step['state'] | StepPhase['state']
+
+/** Rows open when the URL does not say. Empty: every phase and step starts collapsed. */
+const DEFAULT_OPEN: readonly string[] = []
+
+/** The `open` search value holds the open row IDs, joined by dots. */
+export function parseOpen(value: string | undefined): ReadonlySet<string> {
+  return new Set(value === undefined ? DEFAULT_OPEN : value.split('.').filter(Boolean))
+}
+
+/** `undefined` (no search value) for the default view. */
+export function serializeOpen(open: ReadonlySet<string>): string | undefined {
+  const value = [...open].sort().join('.')
+  return value === [...DEFAULT_OPEN].sort().join('.') ? undefined : value
+}
+
+export function withRowOpen(open: ReadonlySet<string>, id: string, isOpen: boolean): Set<string> {
+  const next = new Set(open)
+  if (isOpen) next.add(id)
+  else next.delete(id)
+  return next
+}
+
+export interface RowStatus {
+  readonly tone: 'ok' | 'failed' | 'running' | 'partial' | 'none'
+  readonly label: string
+}
+
+/** A row's recorded time. `unknown`: something under it never finished, so it has no end and no duration. */
+export type RowTime =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'recorded'
+      readonly startedAt: number
+      readonly end:
+        | { readonly kind: 'at'; readonly at: number }
+        | { readonly kind: 'running' }
+        | { readonly kind: 'unknown'; readonly lastSeenAt: number }
+    }
+
+export interface TimelineRow {
+  readonly id: string
+  readonly level: 1 | 2 | 3
+  readonly parentId: string | null
+  readonly name: string
+  readonly status: RowStatus
+  /** What came of it, in the continuous loop; null for the rows of every other phase. */
+  readonly result: string | null
+  readonly time: RowTime
+  readonly action:
+    | { readonly kind: 'toggle'; readonly expanded: boolean }
+    | { readonly kind: 'open_step'; readonly stepId: string }
+    | { readonly kind: 'open_chat'; readonly agentId: string }
+    | { readonly kind: 'none' }
+}
+
+type StepRow = Atom | ChatStep['row']
+
+export function atomStatus({ state }: Pick<StepRow, 'state'>): RowStatus {
+  switch (state.kind) {
+    case 'running':
+      return { tone: 'running', label: 'running' }
+    case 'succeeded':
+      return { tone: 'ok', label: 'ok' }
+    case 'failed':
+      return { tone: 'failed', label: 'failed' }
+    case 'did_not_finish':
+      return { tone: 'failed', label: state.label }
+    case 'stopped':
+      return { tone: 'partial', label: STOPS[state.reason] }
+    case 'from_transcript':
+      return SAVED_OUTCOMES[state.outcome]
+    default:
+      return assertNever(state)
+  }
+}
+
+type StopReason = Extract<LoopStepRow['state'], { kind: 'stopped' }>['reason']
+const STOPS: Record<StopReason, string> = {
+  run_stopped: 'stopped with the run',
+  budget_spent: 'stopped: budget spent',
+  deadline_passed: 'stopped: deadline passed',
+  stopped_by_root: 'stopped by the Root',
+  empty_replies: 'stopped: empty replies',
+}
+
+/** The same, as what came of an agent. */
+const ENDINGS: Record<StopReason, string> = {
+  run_stopped: 'run stopped',
+  budget_spent: 'budget spent',
+  deadline_passed: 'deadline',
+  stopped_by_root: 'stopped by the Root',
+  empty_replies: 'empty replies',
+}
+
+export type StepResult = NonNullable<LoopStepRow['result']>
+
+/** A tool call's result in a word or two. */
+export function resultLabel(result: StepResult): string {
+  switch (result.kind) {
+    case 'confirmed':
+      return result.scored ? 'confirmed' : 'confirmed again'
+    case 'rejected':
+      return `rejected: ${result.reasonCode}`
+    case 'refused':
+      return 'refused'
+    case 'held_back':
+      return 'held back'
+    case 'exit':
+      return `exit ${result.code}`
+    case 'finished':
+      return 'finished'
+    case 'started':
+      return `started ${result.agentId}`
+    case 'queued':
+      return `queued ${result.agentId}`
+    case 'delivered':
+      return `${plural(result.reports, 'report')}, ${plural(result.openLeads, 'open lead')}`
+    case 'message_sent':
+      return `sent to ${result.agentId}`
+    case 'stop_requested':
+      return `stopping ${result.agentId}`
+    case 'withdrawn':
+      return `${result.agentId} never started`
+    case 'accepted':
+      return `accepted: ${result.disposition}`
+    default:
+      return assertNever(result)
+  }
+}
+
+/** Why Kovo refused a call or held it back; null for any other result. */
+export const reasonOf = (result: StepResult | null): string | null =>
+  result?.kind === 'refused' || result?.kind === 'held_back' ? result.reason : null
+
+const NO_RESULT = '—'
+const confirmedText = (count: number | null): string[] => (count ? [`${count} confirmed`] : [])
+
+export function agentResult({ confirmed, stop, finished }: LoopPhase['agents'][number]): string {
+  const ending = stop === null ? (finished ? ['finished'] : []) : [ENDINGS[stop]]
+  return [...confirmedText(confirmed), ...ending].join(', ') || NO_RESULT
+}
+
+/** Why the loop stopped. */
+const LOOP_STOPS: Record<
+  Extract<LoopEndResult, { kind: 'stop_reason_recorded' }>['reason'],
+  string
+> = {
+  finished: 'finished',
+  deadline: 'deadline',
+  budget: 'budget',
+  target_unreachable: 'target unreachable',
+  run_stopped: 'run stopped',
+  empty_replies: 'empty replies',
+  error: 'error',
+}
+
+/** What came of one step of "End the loop"; null until it ended. */
+export function endResultLabel(result: LoopEndResult | null): string | null {
+  switch (result?.kind) {
+    case undefined:
+      return null
+    case 'stop_reason_recorded':
+      return LOOP_STOPS[result.reason]
+    case 'remaining_agents_stopped':
+      return result.agents ? plural(result.agents, 'agent') : 'none left'
+    case 'open_proofs_settled': {
+      const { confirmed, rejected, failed } = result
+      const counts = [
+        [confirmed, 'confirmed'],
+        [rejected, 'rejected'],
+        [failed, 'without a verdict'],
+      ] as const
+      const some = counts.filter(([count]) => count > 0)
+      return some.map(([count, what]) => `${count} ${what}`).join(', ') || 'none open'
+    }
+    case 'results_saved': {
+      const { untested, unsettled } = result
+      const counts = [
+        ...(untested === null ? [] : [`${untested} untested`]),
+        ...(unsettled === null ? [] : [plural(unsettled, 'open lead')]),
+      ]
+      return counts.join(', ') || NO_RESULT
+    }
+    default:
+      return assertNever(result)
+  }
+}
+
+function endResult({ steps }: LoopEnd): string {
+  const why = steps.find(({ kind }) => kind === 'stop_reason_recorded')
+  return endResultLabel(why?.result ?? null) ?? NO_RESULT
+}
+
+/** The confirmations of every agent. */
+function phaseResult(agents: LoopPhase['agents']): string {
+  const confirmed = agents.reduce((sum, agent) => sum + (agent.confirmed ?? 0), 0)
+  return confirmedText(confirmed)[0] ?? NO_RESULT
+}
+
+const SAVED_OUTCOMES = {
+  returned: { tone: 'ok', label: 'ok' },
+  returned_error: { tone: 'partial', label: 'returned an error' },
+  no_result: { tone: 'none', label: 'no result saved' },
+} as const
+
+export function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): RowStatus {
+  if (state.kind !== 'recorded') return { tone: 'none', label: state.label }
+  const { outcome } = state
+  switch (outcome) {
+    case 'running':
+      return { tone: 'running', label: 'running' }
+    case 'succeeded':
+      return { tone: 'ok', label: 'ok' }
+    case 'failed':
+      return { tone: 'failed', label: 'has failure' }
+    case 'partially_recorded':
+      return { tone: 'partial', label: 'partly recorded' }
+    case 'stopped':
+      return { tone: 'partial', label: 'stopped' }
+    default:
+      return assertNever(outcome)
+  }
+}
+
+export function atomTime({
+  startedAt,
+  state,
+}: Pick<Atom | LoopStepRow, 'startedAt' | 'state'>): RowTime {
+  switch (state.kind) {
+    case 'running':
+      return { kind: 'recorded', startedAt, end: { kind: 'running' } }
+    case 'succeeded':
+    case 'failed':
+    case 'stopped':
+      return { kind: 'recorded', startedAt, end: { kind: 'at', at: startedAt + state.durationMs } }
+    case 'did_not_finish':
+      return { kind: 'recorded', startedAt, end: { kind: 'unknown', lastSeenAt: startedAt } }
+    default:
+      return assertNever(state)
+  }
+}
+
+function groupTime(state: GroupState, atoms: readonly Atom[]): RowTime {
+  if (state.kind !== 'recorded') return { kind: 'none' }
+  const { startedAt, endedAt } = state
+  if (endedAt !== null) return { kind: 'recorded', startedAt, end: { kind: 'at', at: endedAt } }
+  if (atoms.some(atom => atom.state.kind === 'running'))
+    return { kind: 'recorded', startedAt, end: { kind: 'running' } }
+  const lastSeenAt = Math.max(startedAt, ...atoms.map(atom => lastSeen(atomTime(atom))))
+  return { kind: 'recorded', startedAt, end: { kind: 'unknown', lastSeenAt } }
+}
+
+/** Latest recorded instant of a row; its start while it runs. */
+function lastSeen(time: RowTime): number {
+  if (time.kind === 'none') return -Infinity
+  switch (time.end.kind) {
+    case 'at':
+      return time.end.at
+    case 'running':
+      return time.startedAt
+    case 'unknown':
+      return time.end.lastSeenAt
+    default:
+      return assertNever(time.end)
+  }
+}
+
+const toggleOf = (id: string, childCount: number, open: ReadonlySet<string>) =>
+  childCount ? ({ kind: 'toggle', expanded: open.has(id) } as const) : ({ kind: 'none' } as const)
+
+function atomRows(step: Step): TimelineRow[] {
+  // A resumed run records a second attempt beside the first: number them so same-named rows stay apart.
+  const attempts = [...new Set(step.steps.map(atom => atom.attemptId))]
+  return step.steps.map(atom => ({
+    id: atom.stepId,
+    level: 3,
+    parentId: step.key,
+    name:
+      attempts.length > 1
+        ? `${atom.name} (attempt ${attempts.indexOf(atom.attemptId) + 1})`
+        : atom.name,
+    status: atomStatus(atom),
+    result: null,
+    time: atomTime(atom),
+    action: { kind: 'open_step', stepId: atom.stepId },
+  }))
+}
+
+const spanTime = (state: LoopPhase['state']): RowTime =>
+  state.kind === 'recorded'
+    ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
+    : { kind: 'none' }
+
+/**
+ * The loop's phase, one row per agent, and its end. An agent does not expand: its turns are a chat beside the table. The
+ * end has no turns, so it opens into its steps, as a Turn-0 step does.
+ */
+function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
+  const { key, name, state, agents, ends } = phase
+  const phaseRow: TimelineRow = {
+    ...{ id: key, level: 1, parentId: null, name },
+    ...{ status: groupStatus(state), result: phaseResult(agents), time: spanTime(state) },
+    action: toggleOf(key, agents.length + ends.length, open),
+  }
+  if (!open.has(key)) return [phaseRow]
+  const agentRows = agents.map((agent): TimelineRow => ({
+    ...{ id: agent.id, level: 2, parentId: key, name: agent.name },
+    ...{ status: groupStatus(agent.state), result: agentResult(agent) },
+    time: spanTime(agent.state),
+    action: { kind: 'open_chat', agentId: agent.id },
+  }))
+  const endRows = ends.flatMap((end): TimelineRow[] => [
+    {
+      ...{ id: end.key, level: 2, parentId: key, name: end.name },
+      ...{ status: groupStatus(end.state), result: endResult(end), time: spanTime(end.state) },
+      action: toggleOf(end.key, end.steps.length, open),
+    },
+    ...(open.has(end.key)
+      ? end.steps.map((step): TimelineRow => ({
+          ...{ id: step.stepId, level: 3, parentId: end.key, name: step.name },
+          ...{ status: atomStatus(step), result: endResultLabel(step.result) ?? NO_RESULT },
+          time: atomTime(step),
+          action: { kind: 'open_step', stepId: step.stepId },
+        }))
+      : []),
+  ])
+  return [phaseRow, ...agentRows, ...endRows]
+}
+
+/** The visible rows, top to bottom. */
+export function timelineRows(
+  phases: RunTimeline['phases'],
+  open: ReadonlySet<string>,
+): TimelineRow[] {
+  return phases.flatMap((phase): TimelineRow[] => {
+    if (phase.kind === 'loop') return loopRows(phase, open)
+    const phaseRow: TimelineRow = {
+      id: phase.key,
+      level: 1,
+      parentId: null,
+      name: phase.name,
+      status: groupStatus(phase.state),
+      result: null,
+      time: phaseTime(phase),
+      action: toggleOf(phase.key, phase.steps.length, open),
+    }
+    if (!open.has(phase.key)) return [phaseRow]
+    const steps = phase.steps.flatMap((step): TimelineRow[] => [
+      {
+        id: step.key,
+        level: 2,
+        parentId: phase.key,
+        name: step.name,
+        status: groupStatus(step.state),
+        result: null,
+        time: groupTime(step.state, step.steps),
+        action: toggleOf(step.key, step.steps.length, open),
+      },
+      ...(open.has(step.key) ? atomRows(step) : []),
+    ])
+    return [phaseRow, ...steps]
+  })
+}
+
+const phaseTime = (phase: StepPhase): RowTime =>
+  groupTime(
+    phase.state,
+    phase.steps.flatMap((step): readonly Atom[] => step.steps),
+  )
+
+/** The time range every bar shares. It covers all recorded steps, so opening a row never moves a bar. */
+export interface TimeAxis {
+  readonly from: number
+  readonly to: number
+}
+
+/** Null when the run recorded no step. */
+export function timeAxis(phases: RunTimeline['phases'], now: number): TimeAxis | null {
+  const times = phases.map(phase =>
+    phase.kind === 'loop' ? spanTime(phase.state) : phaseTime(phase),
+  )
+  const recorded = times.flatMap(time => (time.kind === 'recorded' ? [time] : []))
+  if (!recorded.length) return null
+  const from = Math.min(...recorded.map(time => time.startedAt))
+  const ends = recorded.map(time => (time.end.kind === 'running' ? now : lastSeen(time)))
+  return { from, to: Math.max(from + 1, ...ends) }
+}
+
+/** A bar's offset and width, in percent of the axis. */
+export function barOf(
+  time: Extract<RowTime, { kind: 'recorded' }>,
+  axis: TimeAxis,
+  now: number,
+): { readonly left: number; readonly width: number } {
+  const percent = (at: number) =>
+    Math.min(100, Math.max(0, ((at - axis.from) / (axis.to - axis.from)) * 100))
+  const left = percent(time.startedAt)
+  const end = percent(time.end.kind === 'running' ? now : lastSeen(time))
+  return { left, width: Math.max(0, end - left) }
+}
+
+/** Null when the row has no duration to show. */
+export function durationOf(time: RowTime, now: number): number | null {
+  if (time.kind === 'none' || time.end.kind === 'unknown') return null
+  return Math.max(0, (time.end.kind === 'running' ? now : time.end.at) - time.startedAt)
+}
+
+export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
+  phases.some(phase => {
+    if (phase.kind === 'loop')
+      return phase.state.kind === 'recorded' && phase.state.end.kind === 'running'
+    return phase.steps.some(step => step.steps.some(atom => atom.state.kind === 'running'))
+  })
+
+export type KeyAction =
+  | { readonly kind: 'focus'; readonly id: string }
+  | { readonly kind: 'set_open'; readonly id: string; readonly open: boolean }
+  | { readonly kind: 'open_step'; readonly stepId: string }
+  | { readonly kind: 'open_chat'; readonly agentId: string }
+
+/** Standard tree keys. Null when the key does nothing here. */
+export function keyAction(
+  rows: readonly TimelineRow[],
+  activeId: string,
+  key: string,
+): KeyAction | null {
+  const index = rows.findIndex(row => row.id === activeId)
+  const row = rows[index]
+  if (!row) return null
+  const focus = (target: TimelineRow | undefined): KeyAction | null =>
+    target && target.id !== row.id ? { kind: 'focus', id: target.id } : null
+  const { action } = row
+  switch (key) {
+    case 'ArrowDown':
+      return focus(rows[index + 1])
+    case 'ArrowUp':
+      return focus(rows[index - 1])
+    case 'Home':
+      return focus(rows[0])
+    case 'End':
+      return focus(rows.at(-1))
+    case 'ArrowRight':
+      if (action.kind !== 'toggle') return null
+      return action.expanded ? focus(rows[index + 1]) : { kind: 'set_open', id: row.id, open: true }
+    case 'ArrowLeft':
+      if (action.kind === 'toggle' && action.expanded)
+        return { kind: 'set_open', id: row.id, open: false }
+      return focus(rows.find(candidate => candidate.id === row.parentId))
+    case 'Enter':
+      if (action.kind === 'open_step' || action.kind === 'open_chat') return action
+      if (action.kind === 'toggle') return { kind: 'set_open', id: row.id, open: !action.expanded }
+      return null
+    default:
+      return null
+  }
+}
+
+type StepOf<K extends ChatStep['detail']['kind']> = {
+  readonly row: ChatStep['row']
+  readonly detail: Extract<ChatStep['detail'], { kind: K }>
+}
+/** What a chat turn shows, in order. Several `calls` ran at the same time. */
+export type ChatBlock =
+  | { readonly kind: 'updates_not_recorded' }
+  | ({ readonly kind: 'updates' } & StepOf<'updates_read'>)
+  | ({ readonly kind: 'model' } & StepOf<'model_asked'>)
+  | ({ readonly kind: 'restart' } & StepOf<'context_restarted'>)
+  | { readonly kind: 'tools'; readonly calls: readonly ToolCallCard[] }
+/** A relayed call has a card of its own only when nothing says which shell command it ran in. */
+export interface ToolCallCard {
+  readonly call: StepOf<'tool_called'> | StepOf<'relayed_tool_called'>
+  /** The host builtins a shell command called. */
+  readonly relayed: readonly StepOf<'relayed_tool_called'>[]
+}
+
+/** A turn known from the saved transcript alone says that Kovo's messages are missing from it. */
+export const turnBlocks = ({ state, steps }: ChatTurn): ChatBlock[] => [
+  ...(state.kind === 'from_transcript' ? [{ kind: 'updates_not_recorded' } as const] : []),
+  ...chatBlocks(steps),
+]
+
+/** `steps` in start order. Calls whose recorded times overlap, directly or through another call, share a block. */
+export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
+  const blocks: ChatBlock[] = []
+  const cards = new Set(steps.map(({ row }) => row.stepId))
+  const relayed = new Map<string, StepOf<'relayed_tool_called'>[]>()
+  for (const { row, detail } of steps) {
+    if (detail.kind !== 'relayed_tool_called' || detail.parentStepId === null) continue
+    const own = relayed.get(detail.parentStepId) ?? []
+    relayed.set(detail.parentStepId, [...own, { row, detail }])
+  }
+  const relayedBy = (stepId: string) => relayed.get(stepId) ?? []
+  let together: ToolCallCard[] = []
+  let togetherUntil = -Infinity
+  for (const { row, detail } of steps) {
+    switch (detail.kind) {
+      case 'updates_read':
+        blocks.push({ kind: 'updates', row, detail })
+        break
+      case 'model_asked':
+        blocks.push({ kind: 'model', row, detail })
+        break
+      case 'context_restarted':
+        blocks.push({ kind: 'restart', row, detail })
+        break
+      case 'relayed_tool_called':
+      case 'tool_called': {
+        if (detail.kind === 'relayed_tool_called' && cards.has(detail.parentStepId ?? '')) break
+        const card: ToolCallCard = {
+          call: detail.kind === 'tool_called' ? { row, detail } : { row, detail },
+          relayed: relayedBy(row.stepId),
+        }
+        if (row.startedAt === null) {
+          blocks.push({ kind: 'tools', calls: [card] }) // nothing says whether it overlapped another
+          break
+        }
+        const time = atomTime(row)
+        // Starts are whole milliseconds and durations are not: rounding the end down keeps back-to-back calls apart.
+        const until =
+          time.kind === 'recorded' && time.end.kind === 'running'
+            ? Infinity
+            : Math.floor(lastSeen(time))
+        if (row.startedAt >= togetherUntil) {
+          together = []
+          togetherUntil = until
+          blocks.push({ kind: 'tools', calls: together })
+        }
+        together.push(card)
+        togetherUntil = Math.max(togetherUntil, until)
+        break
+      }
+      default:
+        assertNever(detail)
+    }
+  }
+  return blocks
+}
+
+/** Tokens and cost of a turn's answered model calls; null when none was recorded. */
+export function turnUsage(steps: readonly ChatStep[]) {
+  const served = steps.flatMap(({ detail }) =>
+    detail.kind === 'model_asked' && detail.served ? [detail.served] : [],
+  )
+  if (!served.length) return null
+  return {
+    tokens: served.reduce((sum, call) => sum + call.inputTokens + call.outputTokens, 0),
+    costUsd: served.reduce((sum, call) => sum + call.costUsd, 0),
+  }
+}
+
+/** A relayed call as the shell command wrote it, near enough to read. */
+export const relayedCommand = (name: string, argv: readonly string[]): string =>
+  [name, ...argv].join(' ')
+
+/** A tool call's arguments for its card: the bare value of a lone argument, otherwise `name: value` pairs. */
+export function argumentsPreview(text: string): string {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return text // the model sent no valid JSON: show what it sent
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return text
+  const pairs = Object.entries(value).map(
+    ([name, item]) => [name, typeof item === 'string' ? item : JSON.stringify(item)] as const,
+  )
+  return pairs.length === 1
+    ? pairs[0]![1]
+    : pairs.map(([name, item]) => `${name}: ${item}`).join('\n')
+}
+
+const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+
+/** Local wall-clock time to the millisecond. */
+export function fmtClock(ms: number): string {
+  const at = new Date(ms)
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}.${pad(at.getMilliseconds(), 3)}`
+}
+
+export function fmtSpan(ms: number): string {
+  if (ms < 999.5) return `${Math.round(ms)} ms`
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)} s`
+  const seconds = Math.round(ms / 1000)
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min ${seconds % 60} s`
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+export const fmtDuration = (ms: number | null): string => (ms === null ? '—' : fmtSpan(ms))
+
+type SavedTimes = Extract<ChatTurn['state'], { kind: 'from_transcript' }>
+/** The transcript has no start time; it may say when the row was saved. */
+const savedTimeTexts = ({ savedAt, durationMs }: SavedTimes, took: string) =>
+  [
+    savedAt === null ? 'start not recorded' : `saved ${fmtClock(savedAt)}`,
+    durationMs === null ? 'duration not recorded' : `${took}${fmtSpan(durationMs)}`,
+  ] as const
+
+/** When a step started and how long it took. */
+export function stepTimeTexts(row: StepRow, now: number): readonly [start: string, took: string] {
+  if (row.startedAt === null) return savedTimeTexts(row.state, '')
+  return [fmtClock(row.startedAt), fmtDuration(durationOf(atomTime(row), now))]
+}
+
+/** A transcript turn knows at most how long its model call took, so the text says that. */
+export function turnTimeTexts(
+  { state }: ChatTurn,
+  now: number,
+): readonly [start: string, took: string] {
+  if (state.kind === 'from_transcript') return savedTimeTexts(state, 'model call ')
+  const time: RowTime = { kind: 'recorded', startedAt: state.startedAt, end: state.end }
+  return [fmtClock(state.startedAt), fmtDuration(durationOf(time, now))]
+}

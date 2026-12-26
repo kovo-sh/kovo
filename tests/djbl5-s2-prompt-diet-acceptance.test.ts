@@ -41,6 +41,7 @@ import {
   estimatePromptTokens,
   SESSION_PROMPT_TOKEN_CEILINGS,
 } from '../scripts/lib/session-prompt-token-budget.mts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import decisionPoints from '../scripts/flash-dx-evals/decision-points.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -125,6 +126,8 @@ describe('KV-shared static head, one-line opening tail', () => {
   })
 })
 
+const origin = toCanonicalOrigin('http://app-a.test')!
+
 /** Every footer segment present (none elided). */
 const fullFacts: RootFooterFacts = {
   budgetUsd: 10,
@@ -158,6 +161,17 @@ const fullFacts: RootFooterFacts = {
       crossPersonaReads: 2,
       crossPersonaWrites: 1,
       deleteBesideCollection403: 1,
+      rows: {
+        sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({ op, origin })),
+        crossPersona2xx: [
+          { op: 'GET /a', origin, access: 'read', personas: ['alice', 'bob'] },
+          { op: 'GET /b', origin, access: 'read', personas: ['alice', 'bob'] },
+          { op: 'POST /c', origin, access: 'write', personas: ['alice', 'bob'] },
+        ],
+        deleteBesideCollection403: [
+          { op: 'DELETE /d/:id', origin, collection: '/d', refusedPersonas: ['bob'] },
+        ],
+      },
     },
     discovered: 3,
     wireSent: 2,
@@ -192,8 +206,11 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
     // Spend moved (left only) and nothing else: the delta is the runway and the standing open work.
     const openLead =
-      'open_leads=1 (authz=1 non_authz=0 untagged=0) unproved_source_routes=4 ' +
-      'unproved_cross_persona_2xx=3 (reads=2 writes=1) unproved_delete_beside_collection_403=1'
+      'open_leads=1 (authz=1 non_authz=0 untagged=0) ' +
+      `unproved_source_routes=4 (${origin}: GET /a, GET /b, POST /c, DELETE /d/:id) ` +
+      `unproved_cross_persona_2xx=3 (reads=2 writes=1) (${origin}: GET /a read [alice,bob], ` +
+      'GET /b read [alice,bob], POST /c write [alice,bob]) ' +
+      `unproved_delete_beside_collection_403=1 (${origin}: DELETE /d/:id [/d 403: bob])`
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
     assert.equal(

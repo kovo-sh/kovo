@@ -386,6 +386,7 @@ test('the live run stores every actor scope of one operation when the untagged c
         spendUsd: () => 0,
       })),
     brandPhase2AbortSignal(graph.signal),
+    Promise.resolve(),
   )
   assert.ok(review !== null)
   await review
