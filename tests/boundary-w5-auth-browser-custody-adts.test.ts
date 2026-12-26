@@ -7,6 +7,7 @@
  * - persona routing-header validation and layering read the extra / routing bags through `HeaderBag` (frozen or
  *   absent bags accepted; frame headers still win a case-insensitive collision).
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import type {
   AuthBrowserContext,
   AuthBrowserPage,
@@ -28,7 +29,10 @@ import type { PersonaCredentialFrame } from '../src/server/boundary/custody/vaul
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 
 function exchangeOf(respHeaders: Record<string, string>, body: string): BrokerExchangeResult {
-  const exchange: Pick<BrokerExchangeResult, 'respHeaders' | 'body'> = { respHeaders, body }
+  const exchange: Pick<BrokerExchangeResult, 'respHeaders' | 'body'> = {
+    respHeaders: brokerHeaderFields(respHeaders),
+    body,
+  }
   return exchange as BrokerExchangeResult
 }
 

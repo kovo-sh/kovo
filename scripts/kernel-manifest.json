@@ -46,6 +46,8 @@
     "src/server/host-fact-custody-seal.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
+    "src/server/kernel/authz/types.ts",
+    "src/server/kernel/authz/universe-isolation.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
@@ -413,6 +415,7 @@
     "src/server/kernel/support/prior-grant-epoch.ts",
     "src/server/kernel/support/prior-round-mint-slot.ts",
     "src/server/kernel/support/proof-receipt-origin-binding.ts",
+    "src/server/kernel/support/protocol-entry-codec.ts",
     "src/server/kernel/support/protocol-operation-agree.ts",
     "src/server/kernel/support/protocol-state-arms-view.ts",
     "src/server/kernel/support/protocol-state-fresh-state.ts",
@@ -1670,6 +1673,22 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/authz/types.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/authz/universe-isolation.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
@@ -6263,6 +6282,17 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/protocol-entry-codec.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/protocol-operation-agree.ts",
       "reasons": [
         "call_graph_reachable"
@@ -6771,10 +6801,13 @@
     {
       "file": "src/server/kernel/support/session-custody.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/support/signed-url-exchange.ts",

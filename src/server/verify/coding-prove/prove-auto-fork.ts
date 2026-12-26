@@ -69,7 +69,7 @@ type AutoForkCore = Pick<
   ProveHostCore,
   'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'
 >
-type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock'>
+type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>
 type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
 type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs'>
 

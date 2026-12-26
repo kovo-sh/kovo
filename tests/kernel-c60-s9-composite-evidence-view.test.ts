@@ -26,6 +26,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -404,7 +405,7 @@ const replayBound = (entries: HostTranscriptEntry[]): boolean => {
   const byId = new Map(entries.map(e => [e.exchangeId, e]))
   const same = (a: HostTranscriptEntry, b: HostTranscriptEntry) => a.actorPersona === b.actorPersona
   const after = hostAfterIn(sealTranscriptView(entries))
-  return isBoundModeAReplay(byId.get('mode_a')!, [byId.get('ex_2')], same, after)
+  return isBoundModeAReplay(byId.get('mode_a')!, [byId.get('ex_2')], same, after, LEGACY_UNSTAMPED)
 }
 
 // Only the replay_mode gate is pinned (as in the BH54 persona-less case): the twin clears it, the FP stops there.

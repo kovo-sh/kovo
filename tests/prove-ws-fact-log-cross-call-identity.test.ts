@@ -25,6 +25,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 
@@ -42,10 +43,13 @@ function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: { ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) },
+    requestHeaders: recordedWsHeaders({
+      ...req.headers,
+      ...(req.originHeader ? { origin: req.originHeader } : {}),
+    }),
     connected: true,
     upgradeStatus: 101,
-    upgradeHeaders: {},
+    upgradeHeaders: recordedWsHeaders(),
     subprotocol: null,
     sentFrames: sent.length,
     receivedFrames: 1,

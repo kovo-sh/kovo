@@ -4,6 +4,7 @@
  *   TP     a peer-refused `invoice` read admits beside an anonymous in-band refusal or an unrelated anonymous serve;
  *   CLEAN  a genuine anonymous serve of the same object (however it is spelled), or one the host cannot read, vetoes.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -212,8 +213,8 @@ describe('real store: settlement hydrates the recorded request and response bodi
           pathAndQuery: r.pathAndQuery,
           personaHandle: r.personaHandle,
           status: r.status!,
-          reqHeaders: JSON_TYPE,
-          respHeaders: JSON_TYPE,
+          reqHeaders: brokerHeaderFields(JSON_TYPE),
+          respHeaders: brokerHeaderFields(JSON_TYPE),
           mediaType: 'application/json',
           body: r.responseBody ?? '',
           reqBody:

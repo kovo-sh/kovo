@@ -43,7 +43,9 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
     ...host,
   }
   const sim = {
-    ...{ clock: 0, template: 'template-a', forkBytes: host.forkBytes ?? GIB },
+    ...{ clock: 0, forkBytes: host.forkBytes ?? GIB },
+    /** `null`: the run's target is away, so every checkout is refused as `template_retargeting`. */
+    template: 'template-a' as string | null,
     ...{ peakBoots: 0, leastFreeBytes: hostBytes },
     /** Set: a teardown waits for it once the fork's memory is back. */
     reapGate: null as Promise<void> | null,
@@ -99,7 +101,7 @@ export function scriptedForkPool(t: TestContext, host: Partial<ScriptedHost> = {
     start: async () => ({ kind: 'ready' }),
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     survey: async () => ({ kind: 'forkable' }),
-    keyOf: () => ({ id: sim.template }),
+    keyOf: () => (sim.template === null ? undefined : { id: sim.template }),
     sizing: (...args) => testForkSizing(sim.forkBytes, free, hostCpus)(...args),
     launch: (_runId, _started, _key, signal) => launch(signal),
     dropStarted: async () => void droppedWith.push([...running]),

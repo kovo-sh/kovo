@@ -1,5 +1,9 @@
 /** What the broker's real sealing path puts on the wire for a prove request body (shared by loopback test transports). */
 import {
+  stageOutboundHeaders,
+  type StagedOutboundHeaders,
+} from '../../src/server/boundary/transport/broker-types.ts'
+import {
   brokerBodyFields,
   decodeBrokerBodyBase64,
   sealWireRequestBody,
@@ -9,7 +13,7 @@ import { buildMultipartParts } from '../../src/server/verify/coding-prove/prove-
 /** The wire body of one request, its `content-type` line set on `headers`; `undefined` when it carries none. */
 export function sealedBodyOf(
   req: Parameters<typeof brokerBodyFields>[0],
-  headers: Record<string, string>,
+  headers: StagedOutboundHeaders,
 ): Buffer | undefined {
   const fields = brokerBodyFields(req)
   const sealed = sealWireRequestBody(fields, decodeBrokerBodyBase64(fields, false), headers)
@@ -22,7 +26,7 @@ export function multipartWireOf(parts: unknown): {
   readonly bytes: Buffer
   readonly contentType: string
 } {
-  const headers: Record<string, string> = {}
+  const headers = stageOutboundHeaders({})
   const bytes = sealedBodyOf({ multipartParts: buildMultipartParts(parts) }, headers)
   if (bytes === undefined) throw new Error('multipart parts sealed as an empty body')
   return { bytes, contentType: headers['content-type'] ?? '' }

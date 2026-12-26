@@ -11,6 +11,9 @@
  *    `Record<string, string>` (`out[k] = v`, `Object.assign(out, ...)`): the second copy of a repeated parameter hides
  *    the first. Keep every copy (`Record<string, string[]>`). A write that reads `out[k]` back (a join) and a key looped
  *    over a source-constant list pass. The record type is read from the declaration, cast, same-file alias or member.
+ *  - `no-boolean-session-custody`: kernel code reads the bare `cleanSession` flag only as the host taint (`=== false` /
+ *    `!== false`) or passes it on; clean credit goes through {@link CUSTODY_LEAF} over the verified fact log, and the
+ *    entry carriers ({@link CARRIER_FILES}) take the flag only from `SessionCustodyCarrier`, beside its custody stamp.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -28,6 +31,15 @@ const NUMERAL_FILES: readonly string[] = [
 ]
 /** Where wire parameters are collected: a repeated name keeps every copy. */
 const PARAM_ROOTS: readonly string[] = ['src/server/proof-kernel', `${ROOT}/support`]
+/** The one module that may credit `cleanSession: true` (beside the verified stamp). */
+const CUSTODY_LEAF = `${ROOT}/support/session-custody.ts`
+const CARRIER_FILES: readonly string[] = [
+  `${ROOT}/ir/transcript-entry.ts`,
+  `${ROOT}/receipts/composite-receipt-1.ts`,
+  `${ROOT}/support/hydrate-6.ts`,
+  `${ROOT}/support/hydrated-entry-primitives.ts`,
+  `${ROOT}/support/stale-privilege-guard.ts`,
+]
 /** The one function that may spell a number, in its home module. */
 const MINT = 'wireNumeral'
 
@@ -290,8 +302,74 @@ function lastWinsParams(rel: string, sf: ts.SourceFile): string[] {
   return out
 }
 
+const isFlagRead = (n: ts.Node): boolean =>
+  (ts.isPropertyAccessExpression(n) && n.name.text === 'cleanSession') ||
+  (ts.isElementAccessExpression(n) &&
+    ts.isStringLiteralLike(n.argumentExpression) &&
+    n.argumentExpression.text === 'cleanSession')
+
+const isFlagExpr = (e: ts.Expression | undefined): boolean =>
+  e !== undefined && isFlagRead(unwrapExpression(e))
+
+const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+])
+const LOGICAL: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+])
+
+/** Whether `n` reads the flag as a boolean verdict: compared to anything but `false`, tested, or bound to a local. */
+function creditsFlag(n: ts.Node): boolean {
+  if (ts.isBinaryExpression(n)) {
+    const op = n.operatorToken.kind
+    if (LOGICAL.has(op)) return isFlagExpr(n.left) || isFlagExpr(n.right)
+    if (!EQUALITY.has(op)) return false
+    const other = isFlagExpr(n.left) ? n.right : isFlagExpr(n.right) ? n.left : undefined
+    return other !== undefined && unwrapExpression(other).kind !== ts.SyntaxKind.FalseKeyword
+  }
+  if (ts.isPrefixUnaryExpression(n)) return isFlagExpr(n.operand)
+  if (ts.isIfStatement(n)) return isFlagExpr(n.expression)
+  if (ts.isConditionalExpression(n)) return isFlagExpr(n.condition)
+  if (ts.isArrowFunction(n)) return !ts.isBlock(n.body) && isFlagExpr(n.body)
+  if (ts.isReturnStatement(n)) return isFlagExpr(n.expression)
+  if (ts.isCallExpression(n)) return n.arguments.some(isFlagExpr)
+  if (ts.isVariableDeclaration(n)) return isFlagExpr(n.initializer)
+  return ts.isBindingElement(n) && nameOf(n.propertyName ?? asName(n.name)) === 'cleanSession'
+}
+const asName = (n: ts.BindingName): ts.Identifier | undefined =>
+  ts.isIdentifier(n) ? n : undefined
+
+function booleanSessionCustody(rel: string, sf: ts.SourceFile): string[] {
+  const out: string[] = []
+  const visit = (n: ts.Node): void => {
+    if (rel !== CUSTODY_LEAF && creditsFlag(n))
+      out.push(
+        `${at(rel, sf, n)} no-boolean-session-custody: credit a clean session through \`creditsClean\` / ` +
+          `\`creditsCleanAblation\` (${CUSTODY_LEAF}), never the bare \`cleanSession\` flag`,
+      )
+    if (
+      CARRIER_FILES.includes(rel) &&
+      ts.isPropertySignature(n) &&
+      nameOf(n.name) === 'cleanSession'
+    )
+      out.push(
+        `${at(rel, sf, n)} no-boolean-session-custody: take \`cleanSession\` from \`SessionCustodyCarrier\``,
+      )
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
 function check(ctx: RepoInvariantContext): string[] {
   const out = sharedTruncated(ctx)
+  for (const rel of ctx.files(ROOT))
+    if (rel.endsWith('.ts') && ctx.read(rel).includes('cleanSession'))
+      out.push(...booleanSessionCustody(rel, ctx.sourceFile(rel)))
   for (const rel of ctx.files(ROOT)) {
     if (!rel.endsWith('.ts') || !ctx.read(rel).includes('bodyFormat')) continue
     out.push(...untaggedOpaque(rel, ctx.sourceFile(rel)))
@@ -334,6 +412,20 @@ const CLEAN_PARAMS = [
   '',
 ].join('\n')
 const EMPTY = 'export {}\n'
+const WITNESS = `${ROOT}/invariants/state-witness.ts`
+const CARRIER = `${ROOT}/support/hydrate-6.ts`
+const CLEAN_CUSTODY = {
+  [CUSTODY_LEAF]: 'export const creditsClean = (e) => e.cleanSession === true\n',
+  [CARRIER]: 'export interface DagEntry extends SessionCustodyCarrier { origin?: string }\n',
+  [WITNESS]: [
+    'export const tainted = (e) => e.cleanSession === false',
+    'export const veto = (e) => e.cleanSession !== false',
+    'export const copy = (e) => ({ cleanSession: e.cleanSession })',
+    "export const diag = (e) => `cleanSession=${e.cleanSession ?? 'unset'}`",
+    'export const credit = (e, custodyOf) => creditsClean(e, custodyOf)',
+    '',
+  ].join('\n'),
+}
 const REST = Object.fromEntries(
   NUMERAL_FILES.filter(f => f !== LEAVES && f !== DISPATCH).map(f => [f, EMPTY]),
 )
@@ -341,17 +433,27 @@ const REST = Object.fromEntries(
 export const invariant: RepoInvariant = {
   id: 'kernel-wire-plane-invariants',
   description:
-    'kernel wire leaves keep tagged cut / opaque arms, spell numbers only through wireNumeral and keep every parameter copy',
+    'kernel wire leaves keep tagged cut / opaque arms, spell numbers only through wireNumeral, keep every parameter ' +
+    'copy, and never credit a clean session from the bare cleanSession flag',
   check,
   fixtures: {
     clean: {
       ...REST,
+      ...CLEAN_CUSTODY,
       [DISPATCH]: CLEAN_DISPATCH,
       [LEAVES]: CLEAN_LEAVES,
       [PARAMS]: CLEAN_PARAMS,
     },
     violating: {
       ...REST,
+      [CARRIER]: 'export interface DagEntry { cleanSession?: boolean }\n',
+      [WITNESS]: [
+        'export const a = (e) => e.cleanSession === true',
+        'export const b = (e) => e.cleanSession !== true',
+        'export const c = (e) => (e.cleanSession ? 1 : 0)',
+        'export const d = ({ cleanSession }) => 1',
+        '',
+      ].join('\n'),
       [DISPATCH]: [
         CLEAN_DISPATCH,
         'export const a = (numLeaf) => String(numLeaf)',

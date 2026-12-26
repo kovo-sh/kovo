@@ -30,6 +30,7 @@ import {
   protocolOperationsOverlapForPublicVeto,
   type ProtocolRequestInput,
 } from '../src/server/protocol/operation-ir.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const WS4 = '/socket.io/?EIO=4&transport=websocket'
 const CORPUS = join(dirname(fileURLToPath(import.meta.url)), 'parity', 'corpus')
@@ -109,10 +110,10 @@ describe('socket.io WS conversations: recorder frame encoding', () => {
       pathAndQuery: WS4,
       personaHandle: null,
       originHeader: null,
-      requestHeaders: {},
+      requestHeaders: recordedWsHeaders(),
       connected: true,
       upgradeStatus: 101,
-      upgradeHeaders: {},
+      upgradeHeaders: recordedWsHeaders(),
       subprotocol: null,
       sentFrames: 1,
       receivedFrames: 2,

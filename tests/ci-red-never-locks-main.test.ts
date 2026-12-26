@@ -32,6 +32,7 @@ import {
 import { readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
 import { fastTestsReachedVerdict } from '../scripts/lib/ci-heal-sweep-settle.mts'
 import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
+import { formatTimingsSeed, TIMINGS_SEED_REL } from '../scripts/lib/fast-test-timings-refresh.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CI_HEAL = join(REPO_ROOT, 'scripts', 'ci-auto-heal.mjs')
@@ -124,13 +125,14 @@ function sandbox(
   const exits: Record<string, number> = { '--log-failed': fixture.logExit }
   const repliesFile = join(dir, 'gh-replies.json')
   /** Replace what `gh run list` / `gh run view --json jobs` answer from the next call on. */
-  const github = (runs: readonly object[], jobs: object | string) =>
+  const github = (runs: readonly object[], jobs: object | string, log = '') =>
     writeFileSync(
       repliesFile,
       JSON.stringify({
         ...replies,
         list: JSON.stringify(runs),
         jobs: typeof jobs === 'string' ? jobs : JSON.stringify(jobs),
+        '--log': log,
       }),
     )
   github([run], fixture.jobs)
@@ -150,6 +152,8 @@ function sandbox(
     ].join('\n'),
     { mode: 0o755 },
   )
+  const gitConfig = join(dir, 'gitconfig')
+  writeFileSync(gitConfig, '[user]\n\tuseConfigOnly = true\n')
   const env = {
     ...baseEnv(),
     KOVO_GH_BIN: gh,
@@ -157,6 +161,9 @@ function sandbox(
     KOVO_GATE_STATE_DIR: state,
     KOVO_DATA_DIR: join(dir, 'data'),
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
+    // No operator git identity, and none guessed from the hostname: every commit must bring its own.
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: gitConfig,
   }
   const heal = (maxAttempts = 1) => {
     const r = spawnSync(
@@ -234,6 +241,8 @@ function sandbox(
     ...over,
   })
   return {
+    root,
+    git,
     head,
     lockFile,
     heal,
@@ -490,6 +499,102 @@ describe('a completed GitHub Verify run settles the owed full sweep', () => {
     assert.ok(shards.length > 1)
     assert.equal(fastTestsReachedVerdict(jobs), true, step)
     assert.equal(fastTestsReachedVerdict(jobs.slice(1)), false)
+  })
+})
+
+/** One green shard's `gh run view --log` lines. */
+const shardLog = (k: number, ms: Record<string, number>) =>
+  [
+    'Fast-test summary (9.0s): 2/2 files passed, 0 failed (2/2 cases passed)',
+    `GATE_FILE_MS ${JSON.stringify(ms)}`,
+  ]
+    .map(l => `fast-tests (${k})\tRun suites (shard ${k}/2)\t2026-12-18T20:09:00.0000000Z ${l}\n`)
+    .join('')
+
+describe('a green GitHub Verify run refreshes a stale timing seed through the merge train', () => {
+  const FRESH = { 'tests/a.test.ts': 1200, 'tests/b.test.ts': 300 }
+  /** A sandbox whose origin/main holds `files` as the seed beside tests a and b, and a merge-train CLI stub. */
+  function seeded(t: TestContext, files: Record<string, number>) {
+    const sb = sandbox(t)
+    const write = (rel: string, text: string) => {
+      mkdirSync(dirname(join(sb.root, rel)), { recursive: true })
+      writeFileSync(join(sb.root, rel), text)
+    }
+    write(TIMINGS_SEED_REL, formatTimingsSeed(files))
+    write('tests/a.test.ts', '')
+    write('tests/b.test.ts', '')
+    const queue = join(sb.root, '.git', 'queue.json')
+    writeFileSync(queue, '[]')
+    write(
+      'scripts/lib/merge-train-queue.mjs',
+      `import { readFileSync, writeFileSync } from 'node:fs'
+const [cmd, , branch, , sha, , priority] = process.argv.slice(2)
+const entries = JSON.parse(readFileSync(${JSON.stringify(queue)}, 'utf8'))
+if (cmd === 'enqueue') {
+  entries.push({ branch, sha, priority, state: 'queued' })
+  writeFileSync(${JSON.stringify(queue)}, JSON.stringify(entries))
+}
+console.log(JSON.stringify({ entries }))
+`,
+    )
+    sb.git('add', '-A')
+    sb.git('commit', '-q', '-m', 'seed')
+    const tip = sb.git('rev-parse', 'HEAD')
+    sb.git('update-ref', 'refs/remotes/origin/main', tip)
+    const log = shardLog(1, { 'tests/a.test.ts': 1234 }) + shardLog(2, { 'tests/b.test.ts': 321 })
+    const green = (over: object = {}) =>
+      sb.github([sb.runOf(tip, 'success', over)], fastJobs(), log)
+    green()
+    const tickets = () =>
+      JSON.parse(readFileSync(queue, 'utf8')) as Record<
+        'branch' | 'sha' | 'priority' | 'state',
+        string
+      >[]
+    const settle = (state: string) =>
+      writeFileSync(queue, JSON.stringify(tickets().map(e => ({ ...e, state }))))
+    const logReads = () => sb.ghCalls().filter(c => c.endsWith('--log')).length
+    return { ...sb, tip, green, tickets, settle, logReads }
+  }
+
+  it('a stale seed becomes one commit on main, enqueued once until a newer green run', t => {
+    const sb = seeded(t, { 'tests/b.test.ts': 5000, 'tests/gone.test.ts': 900 })
+    const r = sb.heal()
+    assert.equal(r.json.status, 'GREEN', r.stderr)
+    assert.match(r.stderr, /^TIMINGS_SEED_REFRESH_ENQUEUED .* 2 measured, 0 kept, 1 pruned/m)
+    const [ticket, ...rest] = sb.tickets()
+    assert.deepEqual(rest, [])
+    assert.deepEqual([ticket?.branch, ticket?.priority], ['agents/timings-seed-refresh', 'low'])
+    const sha = ticket!.sha
+    assert.equal(sb.git('rev-parse', `${sha}^`), sb.tip)
+    assert.equal(sb.git('diff', '--name-only', sb.tip, sha), TIMINGS_SEED_REL)
+    assert.equal(`${sb.git('show', `${sha}:${TIMINGS_SEED_REL}`)}\n`, formatTimingsSeed(FRESH))
+    assert.equal(sb.git('rev-parse', 'HEAD'), sb.tip, 'the checkout itself is untouched')
+
+    // In the train, then rejected: the same green run is never tried again, a newer one is.
+    sb.heal()
+    sb.settle('failed')
+    sb.heal()
+    assert.deepEqual([sb.tickets().length, sb.logReads()], [1, 1])
+    sb.green({ databaseId: RUN_ID + 1 })
+    sb.heal()
+    assert.deepEqual([sb.tickets().length, sb.logReads()], [2, 2])
+  })
+
+  it('a fresh seed is left byte-identical: no log read, no branch, no ticket', t => {
+    const sb = seeded(t, { 'tests/a.test.ts': 9000, 'tests/b.test.ts': 100 })
+    const r = sb.heal()
+    assert.equal(r.json.status, 'GREEN', r.stderr)
+    assert.doesNotMatch(r.stderr, /TIMINGS_SEED_REFRESH/)
+    assert.deepEqual([sb.tickets(), sb.logReads()], [[], 0])
+    assert.equal(sb.git('branch', '--list', 'agents/timings-seed-refresh'), '')
+    assert.equal(sb.git('status', '--porcelain'), '')
+  })
+
+  it('logs that do not cover the tree are a fault, never a branch', t => {
+    const sb = seeded(t, {})
+    sb.github([sb.runOf(sb.tip, 'success')], fastJobs(), shardLog(1, { 'tests/a.test.ts': 1234 }))
+    assert.match(sb.heal().stderr, /^TIMINGS_SEED_REFRESH_FAULT .*leave the seed stale/m)
+    assert.deepEqual(sb.tickets(), [])
   })
 })
 

@@ -6,7 +6,8 @@
  *     by side: the run's ingress, the fork's bridge with its database servers, its own copy of a SQLite `S_0` and its own
  *     copy of every app mount. A failed one is thrown only once all of them settled, so no teardown races a copy. Then the
  *     live stack is admitted again, right before `docker run`.
- *   - Timing: each stage publishes one `lab.fork.phase_ms` record; stages that ran side by side overlap.
+ *   - Timing: each stage publishes one `lab.fork.phase_ms` record; stages that ran side by side overlap. The launch's end
+ *     publishes them all again as one `lab.fork.launch_settled` record, whether it worked or not.
  *   - Teardown ({@link reapForkBuild}) works from the {@link ForkBuild} alone: the app container goes first, and only once
  *     it is gone what it depends on.
  */
@@ -27,6 +28,7 @@ import type { ClonedServerS0, ForkIsolation, ForkLedger } from './lab-fork-clone
 import type {
   ForkDbStaging,
   ForkTarget,
+  LabForkBackend,
   LabForkCoordinatorDeps,
   LaunchedForkUniverse,
 } from './lab-fork-coordinator.ts'
@@ -122,27 +124,44 @@ export interface ForkPhaseMs {
 }
 
 const phaseMs = channel('lab.fork.phase_ms')
-/** One message per launched fork: `{ runId, forkId, mode, backend }`. */
-const forkLaunched = channel('lab.fork.launched')
+
+/** One `lab.fork.launch_settled` record: how one launch ended and every stage it ran, in the order they ended. */
+export interface ForkLaunchSettled {
+  readonly runId: string
+  readonly forkId: string
+  readonly mode: ForkLaunch['mode']
+  readonly backend: LabForkBackend
+  readonly outcome: 'launched' | 'refused' | 'failed' | 'aborted'
+  readonly launchMs: number
+  readonly phases: readonly ForkPhaseMs[]
+}
+
+export const FORK_LAUNCH_SETTLED = 'lab.fork.launch_settled'
+const launchSettled = channel(FORK_LAUNCH_SETTLED)
 /** One message per fork copy made of a run's SQLite `S_0`: `{ runId, forkId, from }`. */
 const sqliteS0Cloned = channel('lab.fork.sqlite_s0_cloned')
 
 /** A teardown is never aborted: each engine call it makes is bounded by the engine runner. */
 const TEARDOWN_SIGNAL = new AbortController().signal
 
-/** The clock of one launch: runs a stage and publishes how long it took, whether it worked or not. */
+type TimedStage = <T>(phase: ForkPhase, stage: () => Promise<T>) => Promise<T>
+
+/** The clock of one launch: `timed` runs a stage and publishes how long it took, whether it worked or not. */
 function phaseClock(runId: string, forkId: string) {
   const launchedAt = performance.now()
-  return async <T>(phase: ForkPhase, stage: () => Promise<T>): Promise<T> => {
+  const phases: ForkPhaseMs[] = []
+  const timed: TimedStage = async <T>(phase: ForkPhase, stage: () => Promise<T>): Promise<T> => {
     const startedAt = performance.now()
     try {
       return await stage()
     } finally {
       const ms = performance.now() - startedAt
       const record: ForkPhaseMs = { runId, forkId, phase, startMs: startedAt - launchedAt, ms }
+      phases.push(record)
       phaseMs.publish(record)
     }
   }
+  return { timed, phases, elapsedMs: () => performance.now() - launchedAt }
 }
 
 /** The env a fork launches with, the connections of its own databases, and how they mount and reset. */
@@ -154,15 +173,40 @@ interface BoundForkDb {
   readonly stores: ForkResetStores
 }
 
+const backendOf = (db: ForkDb): LabForkBackend =>
+  db.kind === 'sqlite' ? 'sqlite_s0' : 'cloned_server'
+
 export async function runLaunchPipeline(
   deps: LabForkCoordinatorDeps,
   launch: ForkLaunch,
+): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
+  const { mode, forkId, build, signal } = launch
+  const { runId } = build
+  const { timed, phases, elapsedMs } = phaseClock(runId, forkId)
+  const settled = (outcome: ForkLaunchSettled['outcome']): void => {
+    const end = { outcome, launchMs: elapsedMs(), phases }
+    const record: ForkLaunchSettled = { runId, forkId, mode, backend: backendOf(build.db), ...end }
+    launchSettled.publish(record)
+  }
+  try {
+    const out = await runLaunchStages(deps, launch, timed)
+    settled(out.kind === 'launched' ? 'launched' : 'refused')
+    return out
+  } catch (error) {
+    settled(signal.aborted ? 'aborted' : 'failed')
+    throw error
+  }
+}
+
+async function runLaunchStages(
+  deps: LabForkCoordinatorDeps,
+  launch: ForkLaunch,
+  timed: TimedStage,
 ): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
   const { target, forkId, build, lifetime, signal } = launch
   const { runId, db, containerName, ledger, clones } = build
   const { docker, exec, supervisor } = deps
   const { primary, originBase, internalPort: port, healthPath, healthTimeoutMs } = target
-  const timed = phaseClock(runId, forkId)
 
   const admission = await timed('admit', () => admitIsolatedFork(deps, launch.admission))
   if (admission.kind === 'unavailable')
@@ -231,10 +275,8 @@ export async function runLaunchPipeline(
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
     return surface
   })
-  const backend = db.kind === 'sqlite' ? 'sqlite_s0' : 'cloned_server'
-  forkLaunched.publish({ runId, forkId, mode: launch.mode, backend })
   const universe: LaunchedForkUniverse = {
-    ...{ forkId, backend, origin, containerName, connections },
+    ...{ forkId, backend: backendOf(db), origin, containerName, connections },
     fsSentinel: forkFsSentinelOf(sentinelDir),
     warmReset: openForkWarmReset(forkBoundExecutor(exec, lifetime), stores),
     ...{ writeSurface, heap: CLEAN_S0_HEAP },

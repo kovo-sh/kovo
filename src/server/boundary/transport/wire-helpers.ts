@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { joinWsFrameTexts } from '../../protocol/operation-ir.ts'
 import type { BrokerExchangeResult, BrokerWebsocketResult } from './broker.ts'
 import { wsExchangeCredentialFields } from './broker-ws-plane1-custody.ts'
-import { BrokerDenied } from './broker-types.ts'
+import { BrokerDenied, brokerHeaderFields } from './broker-types.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
 
 /** Maximum `bodyPreview` length on every projected `BrokerExchangeResult`. */
@@ -66,8 +66,11 @@ export function websocketResultToExchange(result: BrokerWebsocketResult): Broker
     personaHandle: result.personaHandle,
     status,
     mediaType: 'text/plain',
-    reqHeaders: { origin: result.originHeader ?? '', ...(sent ? { 'x-kovo-ws-sent-frames': String(result.sentFrames) } : {}) },
-    respHeaders: result.upgradeHeaders,
+    reqHeaders: brokerHeaderFields({
+      origin: result.originHeader ?? '',
+      ...(sent ? { 'x-kovo-ws-sent-frames': String(result.sentFrames) } : {}),
+    }),
+    respHeaders: brokerHeaderFields(result.upgradeHeaders),
     setCookies: [],
     bodyPreview: body.slice(0, bodyPreviewLimit),
     body,

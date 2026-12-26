@@ -4,6 +4,7 @@
  *   TP     the lead probes the object the peer was refused, whichever object was read first, and passes the wire floor;
  *   CLEAN  a peer refused another object only never passes it, and a public object proves no session live.
  */
+import { brokerHeaderFields } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -57,8 +58,8 @@ async function judged(t: TestContext, hits: readonly Hit[]) {
       secrets: [],
       exchange: {
         ...{ origin: ORIGIN, method: 'GET', pathAndQuery: path, personaHandle: who, status },
-        reqHeaders: {},
-        respHeaders: status === 302 ? { location: '/login' } : JSON_TYPE,
+        reqHeaders: brokerHeaderFields({}),
+        respHeaders: brokerHeaderFields(status === 302 ? { location: '/login' } : JSON_TYPE),
         mediaType: 'application/json',
         body: status === 200 ? '{"total":4217,"memo":"quarterly retainer"}' : '',
         reqBody: null,

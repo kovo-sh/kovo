@@ -59,6 +59,7 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+    "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::settlePersonaBounded",
@@ -66,8 +67,6 @@
     "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
-    "src/server/kernel/support/session-custody.ts::ablationCustodyOf",
-    "src/server/kernel/support/session-custody.ts::creditsClean",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
@@ -190,18 +189,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/kernel/support/session-custody.ts::ablationCustodyOf",
-      "owner": "l905-k1-session-custody",
-      "ticket": "L9-05-K1-W1-CUSTODY-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/session-custody.ts::creditsClean",
-      "owner": "l905-k1-session-custody",
-      "ticket": "L9-05-K1-W1-CUSTODY-CUTOVER",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
       "owner": "del-legacy-w2a2",
       "ticket": "DEL-LEGACY-W2A3-COMPILER-CASCADE-ORPHANS",
@@ -217,6 +204,12 @@
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
       "owner": "c104a-w0-c2-webauthn-mint",
       "ticket": "C104A-W1-WEBAUTHN-MINT-WIRING",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
+      "owner": "aks-w0-authz-kernel-adts-iso",
+      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
       "expires": "2027-01-31"
     }
   ]

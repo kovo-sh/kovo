@@ -31,6 +31,7 @@ import {
   type ProtocolExchange,
 } from '../src/server/kernel/oracles/protocol-state-helpers.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 const ORIGIN = 'https://api.mode-a-selector.example.test'
 const MEMBER = {
@@ -80,7 +81,7 @@ const replayBinds = (replayHeaders: Headers): boolean => {
   })
   const after = hostAfterIn(sealTranscriptView([probe, replay]))
   const same = (a: HostTranscriptEntry, b: HostTranscriptEntry) => a.actorPersona === b.actorPersona
-  return isBoundModeAReplay(replay, [probe], same, after)
+  return isBoundModeAReplay(replay, [probe], same, after, LEGACY_UNSTAMPED)
 }
 
 // --- 1. Mode-A replay selector plane ----------------------------------------------------------------------------

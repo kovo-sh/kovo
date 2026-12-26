@@ -13,9 +13,10 @@
  *   3. the receipt goes to the untouched kernel (`evaluateTerminalOracle`, `kind: 'composite'`) over a
  *      composite-scoped copy of the run fact log that only ever ADDS taint, never an attestation: the decoys are the
  *      host's ablation controls on the round's shared jar (`arm: 'control'`, `cleanSession: false`), every accepted
- *      (2xx) non-GET round exchange is `cleanSession: false` (the kernel's self-grant / poisoned-session taint), and a
- *      re-stamped entry drops its stale host signature. The host never stamps `cleanSession: true` (no host fact
- *      attests a clean session) and no entry gains an `injectedRequestDigests` or capability stamp;
+ *      (2xx) non-GET round exchange is `cleanSession: false` (the kernel's self-grant / poisoned-session taint), and
+ *      each edge's arms carry the host-derived `sessionCustody` (`prove-session-custody.ts`). The key-holding run log
+ *      re-signs an edited entry only if it verified before the edit. The host never stamps `cleanSession: true` (no
+ *      host fact sets it) and no entry gains an `injectedRequestDigests` or capability stamp;
  *   4. the kernel verdict is counted as `coding_prove.chain_receipt_settled` and surfaced on the round's hint.
  *
  * Browser pivot (Council c82 W2-B): a chain hop that planted a host-minted `browserExecNonce` (`chainBrowserPivotOf`)
@@ -49,7 +50,6 @@ import {
   type CompositeProofReceipt,
   type CompositeReceiptVerification,
   type HopReceipt,
-  type HostTranscriptEntry,
 } from '../../composite-receipt.ts'
 import {
   chainActorAdmissionOf,
@@ -63,7 +63,9 @@ import {
   type DeclaredRoundChain,
 } from './prove-chain-archetypes.ts'
 import { chainAblationActorOf } from './prove-chain-ablation.ts'
-import { HostFactLog } from '../../host-fact-log.ts'
+import type { HostFactLog } from '../../host-fact-log.ts'
+import type { ScopeEdits } from '../../host-fact-custody-seal.ts'
+import { chainSessionCustodyOf } from './prove-session-custody.ts'
 import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { mintExchangeId } from '../../core/ids/custody-ids.ts'
 import type {
@@ -368,40 +370,19 @@ function compositeReceiptOf(
 }
 
 /**
- * The composite-scoped copy of the run fact log. Taint only: the decoys become `arm: 'control'`, and every `tainted`
- * entry (decoys + accepted round writes) `cleanSession: false`; a pivot's planting hop gains its planted nonce's digest
- * (`correlations`: the host substituted that nonce into the hop's request), and a state-transition producer the entity
- * its custodied created `Location` named (`entities`, never over an existing stamp). A re-stamped entry drops its stale
- * signature; every other entry is passed through untouched (a host stamp never attests `cleanSession: true`).
+ * The composite-scoped copy of the run fact log (`HostFactLog.scopedProjection`, whose closed `ScopeEdits` can only add
+ * taint): the decoys become `arm: 'control'`, every `tainted` entry (decoys + accepted round writes) `cleanSession:
+ * false`; a pivot's planting hop gains its planted nonce's digest (`correlations`: the host substituted that nonce into
+ * the hop's request), and a state-transition producer the entity its custodied created `Location` named (`entities`,
+ * never over an existing stamp). The log that holds the signing key re-signs only what verified before the edit.
  */
 function compositeFactLogOf(
   runLog: HostFactLog,
   runId: string,
-  taintedIds: ReadonlySet<string>,
-  decoyIds: ReadonlySet<string>,
-  correlations: ReadonlyMap<string, readonly string[]>,
-  entities: ReadonlyMap<string, string>,
+  edits: ScopeEdits,
   planes: PlaneProjection,
 ): HostFactLog {
-  const transcript = runLog.toHostSignedTranscript({
-    armOverrides: new Map([...decoyIds].map(id => [id, 'control' as const])),
-  })
-  const entries = (transcript.entries ?? []).map((entry): HostTranscriptEntry => {
-    const tainted = taintedIds.has(entry.exchangeId)
-    const added = correlations.get(entry.exchangeId)
-    const entity = entry.entityId === undefined ? entities.get(entry.exchangeId) : undefined
-    if (!tainted && added === undefined && entity === undefined) return entry
-    const { hostSignature: _stale, ...unsigned } = entry
-    return {
-      ...unsigned,
-      ...(tainted ? { cleanSession: false } : {}),
-      ...(entity === undefined ? {} : { entityId: entity }),
-      ...(added === undefined
-        ? {}
-        : { correlationIds: [...new Set([...(entry.correlationIds ?? []), ...added])] }),
-    }
-  })
-  const scoped = HostFactLog.fromTranscript({ ...transcript, entries }, { runId })
+  const scoped = runLog.scopedProjection(edits, { runId })
   // P8B-1: bound plane deliveries exist on the composite-scoped log only (no single-hop OOB oracle ever reads them).
   for (const event of planes.oobEvents) scoped.recordOobEvent(event)
   return scoped
@@ -475,10 +456,12 @@ function settleDeclaredChain(
     planes,
   )
   const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
-  const taintedIds = new Set([
-    ...decoyIds,
-    ...state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId),
-  ])
+  const acceptedWrites = new Set(state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId))
+  const custodyArms = edges.map(e => ({
+    producer: String(e.intent.producer),
+    decoy: String(e.ablation.exchange),
+    consumer: String(e.consumer),
+  }))
   const correlations = new Map<string, string[]>()
   const correlate = (id: string, cid: string) =>
     correlations.set(id, [...(correlations.get(id) ?? []), cid])
@@ -495,10 +478,13 @@ function settleDeclaredChain(
   const scoped = compositeFactLogOf(
     runLog,
     core.runId,
-    taintedIds,
-    decoyIds,
-    correlations,
-    entities,
+    {
+      controlArms: decoyIds,
+      tainted: new Set([...decoyIds, ...acceptedWrites]),
+      correlations,
+      entities,
+      sessionCustody: chainSessionCustodyOf(runLog, custodyArms, acceptedWrites),
+    },
     planes,
   )
   const attackers = [...attackerIds]

@@ -51,7 +51,7 @@ const liveTimers = (): number =>
 
 function brokerOver(
   runtime: ReturnType<typeof virtualHostRuntime>,
-  answer: (dial: number) => Omit<RawHttpResponse, 'body'> & { body: string },
+  answer: (dial: number) => RawHttpResponse & { body: string },
 ) {
   let dials = 0
   const broker = new SealedRunBroker({

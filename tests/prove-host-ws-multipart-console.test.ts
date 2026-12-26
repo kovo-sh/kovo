@@ -10,6 +10,7 @@
  *   6. the production seam's brokered WebSocket port (`createV9BrokerWebSocketTransport`) serves `kovo.ws` through
  *      the real `RequestBroker`, records the conversation into `HostFactLog`, and refuses unconfigured personas.
  */
+import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -152,7 +153,7 @@ function loopbackSend(
   req: RuntimeHttpRequest,
   signal: AbortSignal,
 ): Promise<RuntimeHttpResponse> {
-  const headers: Record<string, string> = { ...(req.headers ?? {}), 'x-persona': persona }
+  const headers = stageOutboundHeaders({ ...req.headers, 'x-persona': persona })
   const body = sealedBodyOf(req, headers)
   return fetch(req.url, {
     method: req.method,

@@ -41,6 +41,7 @@ import {
 } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
+import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const ORIGIN = 'http://127.0.0.1:4311'
 const PERSONAS = attestedPersonas([
@@ -69,10 +70,10 @@ function wsResult(
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: {},
+    requestHeaders: recordedWsHeaders(),
     connected: true,
     upgradeStatus: 101,
-    upgradeHeaders: {},
+    upgradeHeaders: recordedWsHeaders(),
     subprotocol: null,
     sentFrames: sent.length,
     receivedFrames: received.length,

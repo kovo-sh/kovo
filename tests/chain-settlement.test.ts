@@ -39,6 +39,7 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   attestedPersonas,
+  bearerArmIdentityStamp,
   fakeBrokerPersonaAttestation,
   proveHostTestPorts,
 } from './helpers/prove-host-test-ports.ts'
@@ -71,7 +72,9 @@ function harness(
   evidence: 'recorded' | 'unbound' = 'recorded',
   kernelClass: string | null = null,
 ) {
-  const factLog = new HostFactLog({ runId: 'c82-chain-settlement' })
+  // Keyed like the live run log, so the composite projection keeps each arm's verified identity, lineage and custody.
+  const factLog = new HostFactLog({ runId: 'c82-chain-settlement', signingKey: 'c82-unit-key' })
+  const armIdentityOf = bearerArmIdentityStamp()
   const counters: string[] = []
   const composites: Array<{ readonly receipt: unknown; readonly log: HostFactLog }> = []
   const issued: string[] = []
@@ -118,6 +121,12 @@ function harness(
       actorTenant: authed ? 't-a' : null,
       ...(attestation ? { wireCredentialProvenance: attestation.wireCredentialProvenance } : {}),
       sessionRole: 'probe',
+      armIdentity: armIdentityOf({
+        persona: authed ? { id: persona, tenant: 't-a' } : null,
+        authorization: authed ? `Bearer unit-${persona}` : undefined,
+      }),
+      jarLineage: { kind: 'unattested', reason: authed ? 'no_jar' : 'no_persona' },
+      timestampMs: startedAt,
       startedAt,
       endedAt: tick(),
     })
@@ -172,9 +181,13 @@ async function runChain(
   consumer = 'alice',
   method: 'POST' | 'GET' = 'POST',
   producer = 'anonymous',
+  producerMethod: 'POST' | 'GET' = 'GET',
 ) {
   declareRoundChain(h.state, [], () => {})
-  const leak = await dispatchExchange(h.core, h.state, producer, { url: '/leak', method: 'GET' })
+  const leak = await dispatchExchange(h.core, h.state, producer, {
+    url: '/leak',
+    method: producerMethod,
+  })
   appendChainHop(h.state, leak)
   const token = bindChainValueFromHop(h.state, leak, '/token', undefined, {
     maskMinted: t => t,
@@ -192,6 +205,34 @@ async function runChain(
 const has = (h: Harness, name: string): boolean => h.counters.includes(name)
 
 describe('settleChainReceipt', () => {
+  it('M0 (pre-K2): an accepted-write producer is attested end to end and still rejected at replay_mode', async () => {
+    const h = harness('denied')
+    // nW: the terminal's object refused to the producer's own principal before the write.
+    const denied = await dispatchExchange(h.core, h.state, 'anonymous', { url: '/act' })
+    assert.equal(denied.status, 403)
+    const { leak, act } = await runChain(h, 'alice', 'GET', 'anonymous', 'POST')
+    const out = settleChainReceipt(h.core, h.state, REJECTED, ORACLE)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.receipt, undefined)
+    assert.ok(has(h, 'coding_prove.chain_receipt_settled.rejected.replay_mode'), out.hint ?? '')
+    assert.match(out.hint ?? '', /rejected at replay_mode: .*marked cleanSession=false/)
+    const { log } = h.composites[0]!
+    const decoy = h.state.exchanges.find(e => e.roleTag === 'chain_ablation')!
+    const { exchangeId: w } = leak
+    assert.deepEqual(log.sessionCustodyOf(w), {
+      kind: 'poisoned',
+      cause: 'accepted_write',
+      by: [w],
+    })
+    // The custody is clean, yet the decoy keeps its host taint: attested custody alone admits nothing before K2.
+    assert.deepEqual(log.sessionCustodyOf(decoy.exchangeId), { kind: 'clean' })
+    assert.equal(log.getExchange(decoy.exchangeId)?.cleanSession, false)
+    assert.deepEqual(log.sessionCustodyOf(act.exchangeId), { kind: 'clean' })
+    assert.equal(log.getExchange(act.exchangeId)?.cleanSession, undefined)
+    for (const id of [w, decoy.exchangeId, act.exchangeId])
+      assert.equal(log.getExchange(id)?.armIdentity?.kind, 'attested', id)
+  })
+
   it('(a)+(d) a composite kernel-confirmed under the caller class settles the round; no handle or injected digest', async () => {
     const h = harness('denied')
     const { leak, act } = await runChain(h, 'alice', 'GET')

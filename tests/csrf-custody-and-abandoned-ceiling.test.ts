@@ -12,6 +12,7 @@
  *
  * Defensive QA verification only: in-process fixtures, no network.
  */
+import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { custodyCookieOfRecord } from '../src/server/boundary/custody/session-snapshot-codec.ts'
 import { describe, it } from 'node:test'
@@ -155,7 +156,7 @@ function hop(jar: SessionJar, over: Partial<CsrfCarrierHop> = {}): CsrfCarrierHo
   return {
     ...{ jar, url: new URL(`${ORIGIN}/items`), method: 'POST', bind: true, crossOrigin: false },
     callerHeaders: {},
-    outboundHeaders: { 'content-type': 'application/json' },
+    outboundHeaders: stageOutboundHeaders({ 'content-type': 'application/json' }),
     ...{ vaultHeaderNames: [], vaultCookies: new Map(), outgoingCookies: new Map() },
     ...{ body: '{"name":"benign"}', multipartParts: undefined },
     ...over,
@@ -191,10 +192,10 @@ describe('broker CSRF carrier attestation', () => {
     const bound = bindCsrfCarrier(
       hop(jar, {
         callerHeaders: { 'X-CSRF-Token': 'script-owned' },
-        outboundHeaders: {
+        outboundHeaders: stageOutboundHeaders({
           'content-type': 'application/x-www-form-urlencoded',
           'X-CSRF-Token': 'script-owned',
-        },
+        }),
         body: 'name=benign',
       }),
       ports,
