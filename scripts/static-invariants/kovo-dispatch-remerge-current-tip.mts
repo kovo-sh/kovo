@@ -12,6 +12,8 @@ const DISPATCHERS = [
   'scripts/lib/kovo-dispatch-auto-repair.mts',
   'scripts/lib/kovo-dispatch-dag.mjs',
   'scripts/lib/kovo-dispatch-dag-red-main.mts',
+  'scripts/lib/kovo-dispatch-execute.mts',
+  'scripts/lib/kovo-dispatch-target-landing.mts',
   'scripts/lib/merge-train-land.mts',
 ] as const
 const REV_PARSE =

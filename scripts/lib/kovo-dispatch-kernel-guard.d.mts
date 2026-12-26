@@ -12,3 +12,13 @@ export function runKernelGuardedPreMerge<J extends object, D extends object>(
   deps: D,
   chain: (job: J, deps: D) => KernelGuardResult,
 ): KernelGuardResult
+/** `premergeCtx` with the kernel guard's fields: the seam always on for implement, the opt-in and the lease scope. */
+export declare function kernelGuardJobCtx<C extends { readonly kernelReview: boolean }>(
+  planJob: {
+    readonly mode: string
+    readonly allowKernel?: boolean
+    readonly kernelReview?: boolean
+    readonly lease?: readonly string[] | null
+  },
+  premergeCtx: C,
+): C & { readonly allowKernel: boolean; readonly lease: readonly string[] | null }

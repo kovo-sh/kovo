@@ -14,3 +14,8 @@ export declare function inflightWeight(
   ageMs: number,
   opts?: { readonly rampMs?: number; readonly residual?: number },
 ): number
+/** Free share of one probed node (0..1 per resource) after its in-flight load. */
+export declare function computeHeadroom(node: Record<string, unknown>): {
+  freeCpuRatio: number
+  freeRamRatio: number
+}

@@ -18,3 +18,5 @@ export declare function upsertWorkerRegistry(
     replace?: boolean
   },
 ): WorkerRow | null
+export declare const WORKER_SELF_CHECK_STREAM_ENV: 'KOVO_WORKER_STREAM'
+export declare const WORKER_STREAM_ENV: 'KOVO_JOB_STREAM'

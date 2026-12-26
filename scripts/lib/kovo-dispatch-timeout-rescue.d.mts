@@ -6,3 +6,21 @@ export declare const REMOTE_SIGNAL_PID_WAIT_MS: number
 export declare function buildRemoteCmdSignalScript(remoteTmp: string): string
 export declare const createRemoteRescue: RemoteRescueKit['create']
 export declare const remoteJobExitCode: RemoteRescueKit['exitCode']
+export declare const WORKTREE_CHECKPOINT_EXCLUDES: readonly string[]
+export declare function timeoutCheckpointSubject(stream: string): string
+export declare function checkpointWorktree(
+  worktree: string,
+  opts: {
+    readonly subject: string
+    readonly git: (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
+    readonly excludes?: readonly string[]
+  },
+): {
+  readonly committed: boolean
+  readonly error: string | null
+  readonly detail: string | null
+}
+export declare function createProgressPassthrough(live: { write(chunk: string): unknown }): {
+  write(chunk: string): boolean
+  text(): string
+}
