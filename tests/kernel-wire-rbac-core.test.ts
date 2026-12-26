@@ -37,6 +37,8 @@ const pins = [
   'aks-w1c-wire-rbac-core-sibling-403-fp',
   'aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp',
   'r305-aks-w1c-wire-rbac-slash-tail-fp',
+  'r305-aks-w1g-wire-rbac-refused-back-read-b81e72fb8415-fp',
+  'r305-aks-w1g-wire-rbac-split-pair-and-head-grant-fp',
 ].flatMap(id => {
   const text = readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')
   return (JSON.parse(text) as { wireRbacPins: readonly WireRbacPin[] }).wireRbacPins

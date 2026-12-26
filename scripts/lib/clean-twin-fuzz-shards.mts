@@ -291,7 +291,7 @@ interface ScopedLane {
  * - `role-order`: the inline `intraRbacPin` TP inputs, rewritten only by the Family AX peer mutators (the privileged
  *   persona a wire-equal peer whose own create the strict reading may not credit);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
- *   mutators (a refusal on a non-canonical spelling; a role write that names no member);
+ *   mutators (a refusal on a non-canonical spelling; a role write that names no member; a delegating `GET`);
  * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
  *   global expiry behind public data) and the Family BN mutators (the bystander read's anonymous replay denied by a
  *   gate that is not the session: recorded before the bystander's first read, or dropping a gate cookie too);

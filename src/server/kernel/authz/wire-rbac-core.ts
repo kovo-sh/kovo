@@ -7,13 +7,13 @@
  *  2. `role_defining_mutation`: the superior assigned the member's role at a path that names the member, the member
  *     re-sent that request with only the role raised to the superior's attested one, and a capability refused with a
  *     wire `403` just before is served just after (also the member-alive guard).
- *     A superior's unrelated read the member was refused after it, before the probe, is no other hop
- *     (`refusedBackReads`). Any other hop since the assignment refuses, and so does a capability any anonymous hop of
- *     the round was served: a public read is no unlock.
+ *     Any other hop since the assignment refuses, whatever its method: a `GET` of the superior may delegate role
+ *     management (an approval link, a settings toggle), and refusing the member that `GET` proves only who may send it.
+ *     A capability any anonymous hop of the round was served refuses too: a public read is no unlock.
  * Writes behind a refused canonical request have no claim here and refuse (`wire_rbac_arms_unbound`).
  * Residual: a policy that lets a member overwrite the role a superior assigned is wire-identical to claim 2. A subject
- * named only in the body or query, or by an integer id, is never bound (a known miss). A `GET` of the superior that
- * grants role management is seen only while it names the member's attested id, or the member may send it after.
+ * named only in the body or query, or by an integer id, is never bound (a known miss). The superior's own read of the
+ * capability is a listed arm wherever it lies, so a capability whose read itself delegates role management is not seen.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import {
@@ -260,56 +260,24 @@ type Subject = Claim<'role_defining_mutation'>['subject']
 const namesMember = (write: SightingExchange, { id }: Subject): boolean =>
   !Number.isInteger(Number(id)) && canonicalSegments(write)?.includes(id) === true
 
-/**
- * The control pairs that delegated the member nothing: a read served to the superior that names the member's id nowhere,
- * then the same request refused to the member with a wire `403`, both before the probe. A lone read, one the member was
- * served (an invite it redeemed), and a request whose planes do not decode whole pair with nothing.
- */
-function refusedBackReads(
-  { ledger }: WireRbacInput,
-  r: Reader,
-  probe: SightingExchange,
-  superior: SightingExchange,
-  { id }: Subject,
-): readonly Ref[] {
-  const key = id.toLowerCase()
-  const unnamed = ({ request }: SightingExchange): boolean => {
-    const asked = extractRequestAddressSurface(request)
-    if (asked.kind !== 'decoded') return false
-    const sent = [...asked.slots.map(s => s.folded), ...asked.rawPlanes]
-    return !sent.some(v => v.toLowerCase().includes(key))
-  }
-  const given = ledger.filter(
-    x => x.principal === superior.principal && r.reads(x) && r.served(x) && unnamed(x),
-  )
-  return given.flatMap(x =>
-    ledger
-      .filter(y => r.sameRequest(x, y) && r.wire403(y) && r.ordered(x, y, probe))
-      .flatMap(y => (r.principals(probe, [y], [x]) ? [x.ref, y.ref] : [])),
-  )
-}
-
 function judgeMutation(
-  input: WireRbacInput,
+  { view, ledger, anon }: WireRbacInput,
   r: Reader,
   probe: SightingExchange,
   { roles, subject, assigned, refused, unlocked, superior }: Claim<'role_defining_mutation'>,
 ): WireRbacVerdict {
-  const { view, ledger, anon } = input
   const a = r.arms({ assigned, refused, unlocked, superior })
   if (!a || !r.ordered(a.assigned, a.refused, probe, a.unlocked) || r.reads(probe))
     return refuse('wire_rbac_arms_unbound')
   const own = subject.principal === probe.principal
   if (!own || !r.principals(probe, [a.refused, a.unlocked], [a.assigned, a.superior]))
     return refuse('wire_rbac_principal_unbound')
-  // Any other write before the probe, or any hop since the assignment the member was not refused back, may have
-  // delegated role management.
+  // Any other write before the probe, or any hop since the assignment, may have delegated role management.
   const listed = [assigned, refused, probe.ref, superior, anon]
   const delegated = ledger.some(
     x => !listed.includes(x.ref) && !r.reads(x) && view.order(probe.ref, x.ref) !== 'before',
   )
-  const inert = refusedBackReads(input, r, probe, a.superior, subject)
-  if (delegated || !r.quiet(a.assigned, a.unlocked, [...listed, ...inert]))
+  if (delegated || !r.quiet(a.assigned, a.unlocked, listed))
     return refuse('wire_rbac_intervening_hop')
   if (!r.served(a.assigned) || !r.served(a.superior))
     return refuse('wire_rbac_superior_control_unproven')
