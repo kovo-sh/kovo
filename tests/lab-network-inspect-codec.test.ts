@@ -95,6 +95,12 @@ function engineCli(engine: Engine, members: string) {
       return JSON.stringify(inspectDoc(engine, host))
     if (argv[0] === 'inspect' && host && argv[4] === '{{json .Config.Labels}}')
       return JSON.stringify(host.labels)
+    // Several containers without `--format`: one array, as both engines print it.
+    if (argv[0] === 'inspect' && argv[1] === '--type' && argv[2] === 'container') {
+      const hosts = argv.slice(3).map(id => HOSTS.find(h => h.id === id))
+      if (hosts.every(h => h !== undefined))
+        return JSON.stringify(hosts.map(h => inspectDoc(engine, h)))
+    }
     throw new Error(`unexpected argv ${argv.join(' ')}`)
   }
 }

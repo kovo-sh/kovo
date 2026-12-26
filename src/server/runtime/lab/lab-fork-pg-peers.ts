@@ -33,6 +33,9 @@
  *     nothing standing about the target: one the engine could not inspect, one with no endpoint on the network it was
  *     just listed on, one whose endpoint names are no list of strings, or a container of another Kovo run (it leaves with that run).
  *
+ * Every member but the replaced ones is inspected in one batch, each document matched by its own `Id`. An engine rejects
+ * the whole batch when one member is gone, so only then is each member inspected on its own.
+ *
  * A member can vanish between the listing and its own inspect (another fork's relay being reaped). It is skipped only
  * when the engine answers that no such container exists AND one fresh listing of the network holds neither its id nor
  * its name; one still listed, any other inspect failure, or a vanished live server stays uninspectable.
@@ -101,32 +104,66 @@ async function networkMembers(
   return listed.members
 }
 
-/** One member's inspect document, or why the engine could not attest it (an abort still rejects). */
+/** One member's inspect document, or why the engine could not attest it. */
+type InspectedMember =
+  | { readonly kind: 'inspected'; readonly doc: Record<string, unknown> }
+  | { readonly kind: 'gone'; readonly detail: string }
+  | { readonly kind: 'uninspectable'; readonly detail: string }
+
+const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** Inspect one member on its own (an abort still rejects). */
 async function inspectMember(
   exec: DbPlantExecutor,
   id: string,
   signal: AbortSignal,
-): Promise<
-  | { readonly kind: 'inspected'; readonly doc: Record<string, unknown> }
-  | { readonly kind: 'gone'; readonly detail: string }
-  | { readonly kind: 'uninspectable'; readonly detail: string }
-> {
+): Promise<InspectedMember> {
   try {
-    const doc = asRecord(
-      await inspectJson(
-        exec,
-        ['inspect', '--type', 'container', '--format', '{{json .}}', id],
-        signal,
-      ),
-    )
+    const argv = ['inspect', '--type', 'container', '--format', '{{json .}}', id]
+    const doc = asRecord(await inspectJson(exec, argv, signal))
     return asString(doc.Id) === id
       ? { kind: 'inspected', doc }
       : { kind: 'uninspectable', detail: `inspect answered id ${JSON.stringify(doc.Id)}` }
   } catch (err) {
     signal.throwIfAborted()
-    const detail = err instanceof Error ? err.message : String(err)
-    return { kind: containerGone(err) ? 'gone' : 'uninspectable', detail }
+    return { kind: containerGone(err) ? 'gone' : 'uninspectable', detail: errDetail(err) }
   }
+}
+
+/**
+ * Every member of `ids` as one batched inspect answers it, by id. A document counts only for the `Id` it names, never for
+ * its position, and an id answered by none or by several is uninspectable. A batch rejected because a container is gone
+ * names no other member's state, so each one is then inspected on its own; any other failure settles none of them.
+ */
+async function inspectMembers(
+  exec: DbPlantExecutor,
+  ids: readonly string[],
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, InspectedMember>> {
+  const each = async (): Promise<ReadonlyMap<string, InspectedMember>> =>
+    new Map(
+      await Promise.all(ids.map(async id => [id, await inspectMember(exec, id, signal)] as const)),
+    )
+  if (ids.length <= 1) return each()
+  const all = (detail: string): ReadonlyMap<string, InspectedMember> =>
+    new Map(ids.map(id => [id, { kind: 'uninspectable', detail }] as const))
+  let docs: unknown
+  try {
+    docs = await inspectJson(exec, ['inspect', '--type', 'container', ...ids], signal)
+  } catch (err) {
+    signal.throwIfAborted()
+    return containerGone(err) ? each() : all(errDetail(err))
+  }
+  if (!Array.isArray(docs)) return all('inspect answered no list of containers')
+  const byId = Map.groupBy(docs.map(asRecord), doc => asString(doc.Id))
+  return new Map(
+    ids.map((id): readonly [string, InspectedMember] => {
+      const [doc, ...others] = byId.get(id) ?? []
+      return doc !== undefined && others.length === 0
+        ? [id, { kind: 'inspected', doc }]
+        : [id, { kind: 'uninspectable', detail: 'inspect did not answer its id exactly once' }]
+    }),
+  )
 }
 
 /**
@@ -172,7 +209,7 @@ export async function attestPgForkPeers(
   },
 ): Promise<PgForkPeerAttestation> {
   const { networkName, primary, signal } = input
-  const members = await networkMembers(exec, networkName, signal)
+  const listed = await networkMembers(exec, networkName, signal)
   const cloned = new Set(input.servers.flatMap(s0 => s0.spec.aliases))
   const servers = new Set(input.servers.map(s0 => s0.spec.live.container))
   const liveIds = new Set(input.servers.map(s0 => s0.spec.liveId))
@@ -182,18 +219,25 @@ export async function attestPgForkPeers(
   const bridgeable: PgForkBridgePeer[] = []
   const unreachable: PgForkUnreachablePeer[] = []
   const unattested: string[] = []
+  const members = listed.filter(({ id, name }) => !replaced([id, name, shortId(id)]))
+  const inspections = await inspectMembers(
+    exec,
+    members.map(({ id }) => id),
+    signal,
+  )
+  // One listing newer than every inspect confirms all that answered gone.
+  const relisted = [...inspections].some(([id, { kind }]) => kind === 'gone' && !liveIds.has(id))
+    ? await networkMembers(exec, networkName, signal)
+    : listed
   for (const member of members) {
     const { id } = member
-    if (replaced([id, member.name, shortId(id)])) continue
-    const inspected = await inspectMember(exec, id, signal)
-    if (inspected.kind !== 'inspected') {
-      if (inspected.kind === 'gone' && !liveIds.has(id)) {
-        // A same-named replacement counts as still listed: it was never classified.
-        const relisted = await networkMembers(exec, networkName, signal)
-        if (!relisted.some(m => m.id === id || (m.name !== '' && m.name === member.name))) continue
-      }
+    const inspected = inspections.get(id)
+    if (inspected?.kind !== 'inspected') {
+      // A same-named replacement counts as still listed: it was never classified.
+      const still = relisted.some(m => m.id === id || (m.name !== '' && m.name === member.name))
+      if (inspected?.kind === 'gone' && !liveIds.has(id) && !still) continue
       const label = member.name === '' ? shortId(id) : member.name
-      unattested.push(`${label} (uninspectable: ${inspected.detail})`)
+      unattested.push(`${label} (uninspectable: ${inspected?.detail ?? 'never inspected'})`)
       continue
     }
     const { doc } = inspected
