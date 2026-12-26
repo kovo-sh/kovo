@@ -415,7 +415,11 @@ describe(
         onCloseFailed: error => void closeFailures.push(error),
       })
       const counts: string[] = []
-      const box = createAttorneySandbox(pool, name => void counts.push(name))
+      const box = createAttorneySandbox(
+        pool,
+        name => void counts.push(name),
+        failure => void counts.push(JSON.stringify(failure)),
+      )
       const exec = (command: string) =>
         box.run(sharedDir, ac.signal, leased => leased.exec(command, 5_000))
       try {
