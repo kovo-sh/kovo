@@ -56,7 +56,7 @@ import {
   type PriorExchangeBody,
 } from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import { createAttorneySandbox } from './judged-attorney-sandbox.ts'
+import { createAttorneySandbox, type WipeFailure } from './judged-attorney-sandbox.ts'
 
 /** The attorney `bash` call's parsed command line, or the tool-result text of a malformed call. */
 export function attorneyCommandOf(rawArguments: string): { readonly command: string } | string {
@@ -176,6 +176,8 @@ export interface AttorneyShellInput {
   readonly signal: AbortSignal
   readonly seedGraph: (planeDir: string, signal: AbortSignal) => Promise<void>
   readonly bump: Bump
+  /** A container that could not be proven clean after a command, and is replaced. */
+  readonly onWipeFailed: (failure: WipeFailure) => void
 }
 
 interface PreparedPlane {
@@ -188,7 +190,7 @@ export function createAttorneyShell(input: AttorneyShellInput): AttorneyShell {
   const { runtime, bump } = input
   const closing = new AbortController()
   const signalOfPass = AbortSignal.any([input.signal, closing.signal])
-  const sandbox = createAttorneySandbox(input.pool, bump)
+  const sandbox = createAttorneySandbox(input.pool, bump, input.onWipeFailed)
   let preparing: Promise<PreparedPlane> | null = null
   const preparePlane = async (): Promise<PreparedPlane> => {
     // No run scratch root: a fresh plane per pass, never the scan's (its wire index and worker scratch stay unseen).

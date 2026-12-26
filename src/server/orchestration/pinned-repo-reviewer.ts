@@ -328,6 +328,13 @@ export function bindPinnedRepoReviewer(
     runtime: graph.runtime,
     signal,
     bump: bumpGraph,
+    onWipeFailed: failure =>
+      reviewEvent(
+        session,
+        'post_loop_review.sandbox_wipe_failed',
+        'Reviewer sandbox not proven clean; its container is replaced.',
+        failure,
+      ),
     seedGraph: (planeDir, seedSignal) =>
       input.timeline.codeGraph(
         () => codeGraph.seed(planeDir, seedSignal),

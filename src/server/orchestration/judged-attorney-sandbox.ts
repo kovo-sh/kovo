@@ -9,6 +9,7 @@
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
   MAX_SHELL_INLINE_BYTES,
+  MIN_SHELL_INLINE_BYTES,
 } from '../core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeSandboxExecOutcome } from '../core/ports/kovo-scan-runtime.ts'
 import type { WorkerShellPool, WorkerShellSession } from '../engine/worker-shell-pool.ts'
@@ -35,21 +36,37 @@ export interface AttorneySandbox {
   readonly close: () => Promise<void>
 }
 
+/** Why a container could not be proven clean after a command. */
+export type WipeFailure =
+  /** The wipe ran and refused; `stderr` is bounded by the worker's smallest inline reply (head and tail past it). */
+  | { readonly kind: 'refused'; readonly exitCode: number; readonly stderr: string }
+  /** The wipe itself could not be run (the session is gone, or the review was aborted). */
+  | { readonly kind: 'not_run'; readonly errorName: string; readonly message: string }
+
 /**
  * Exit 0 only when the container holds nothing of an earlier command. A process other than the init, the worker bridge
- * and this shell escaped its command's process group; a zombie runs nothing. Then every writable mount is emptied.
+ * and this shell escaped its command's process group; a zombie runs nothing. Then every writable mount is emptied of
+ * the worker uid's files. The mounts are read from the kernel, because engines add their own: rootless Podman mounts
+ * `/run` and `/var/tmp` beside `/tmp`, and copies the image's root-owned files into each. A command holds no capability,
+ * so whatever it wrote has its own uid; another uid's file is image content, unless a command could write into it.
  */
 const WIPE_COMMAND = [
   'for d in /proc/[0-9]*; do',
   '  pid="${d##*/}"',
   '  [ "$pid" = 1 ] || [ "$pid" = "$$" ] || [ "$pid" = "$PPID" ] || [ ! -r "$d/status" ] && continue',
-  '  while read -r key value _; do',
-  '    if [ "$key" = State: ] && [ "$value" != Z ]; then echo "process $pid is still running" >&2; exit 1; fi',
-  '  done 2>/dev/null < "$d/status"',
+  '  state=',
+  '  while read -r key value _; do [ "$key" = State: ] && state="$value"; done 2>/dev/null < "$d/status"',
+  '  case "$state" in ""|Z|X) ;; *) echo "process $pid is still running (state $state)" >&2; exit 1 ;; esac',
   'done',
-  'for d in /tmp/ /dev/shm/ /kovo-ipc/; do',
-  '  [ ! -d "$d" ] || find "$d" -mindepth 1 -delete || exit 1',
-  'done',
+  'while read -r _ dir _ mode _; do',
+  '  case "$mode" in rw|rw,*) ;; *) continue ;; esac',
+  '  case "$dir" in /proc|/proc/*|/sys|/sys/*) continue ;; esac',
+  '  [ -d "$dir" ] || continue',
+  '  find "$dir" -xdev -mindepth 1 -user "$UID" -delete || exit 1',
+  // `test -f` reads past the stub file a device is mounted on, which the directory listing calls a regular file.
+  '  shared="$(find "$dir" -xdev -mindepth 1 ! -user "$UID" -type f -writable -exec test -f {} ";" -print)" || exit 1',
+  '  [ -z "$shared" ] || { echo "another uid\'s file is writable: $shared" >&2; exit 1; }',
+  'done < /proc/mounts || exit 1',
 ].join('\n')
 
 const quoted = (path: string): string => `'${path.replaceAll("'", "'\\''")}'`
@@ -100,16 +117,29 @@ const replaceable = (err: unknown, signal: AbortSignal): boolean =>
 export function createAttorneySandbox(
   pool: WorkerShellPool,
   bump: (name: string) => void,
+  onWipeFailed: (failure: WipeFailure) => void,
 ): AttorneySandbox {
   const closing = new AbortController()
   const running = new Set<Promise<unknown>>()
 
-  const wiped = async (session: WorkerShellSession, signal: AbortSignal): Promise<boolean> => {
+  /** `null`: the container is proven clean. */
+  const wipeFailureOf = async (
+    session: WorkerShellSession,
+    signal: AbortSignal,
+  ): Promise<WipeFailure | null> => {
     try {
-      const request = { command: WIPE_COMMAND, timeoutMs: DEFAULT_SHELL_TIMEOUT_MS }
-      return (await session.shellExec(request, signal)).exitCode === 0
-    } catch {
-      return false // counted by the caller, and the container is disposed
+      const request = {
+        command: WIPE_COMMAND,
+        timeoutMs: DEFAULT_SHELL_TIMEOUT_MS,
+        maxInlineBytes: MIN_SHELL_INLINE_BYTES,
+      }
+      const r = await session.shellExec(request, signal)
+      if (r.exitCode === 0 && !r.truncated) return null
+      const stderr = r.truncated ? `${r.head}\n[...]\n${r.tail}` : r.stderr
+      return { kind: 'refused', exitCode: r.exitCode, stderr }
+    } catch (err) {
+      const { name, message } = err instanceof Error ? err : new Error(String(err))
+      return { kind: 'not_run', errorName: name, message }
     }
   }
   const runLeased = async <T>(
@@ -128,9 +158,12 @@ export function createAttorneySandbox(
         bump('attorney_shell.replaced')
         continue
       }
-      const clean = await wiped(lease.session, signal)
-      if (!clean) bump('attorney_shell.wipe_failed')
-      await lease.release(!clean)
+      const failure = await wipeFailureOf(lease.session, signal)
+      if (failure !== null) {
+        bump('attorney_shell.wipe_failed')
+        onWipeFailed(failure)
+      }
+      await lease.release(failure !== null)
       return value
     }
   }
