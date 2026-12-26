@@ -33,7 +33,8 @@ const scenarios = (values.scenario ?? LANES[lane]).map(s => choose('scenario', s
 const twins = values.twin.map(t => choose<TwinMode>('twin', t, ['vulnerable', 'hardened']))
 const seeds = values.seed.map(text => {
   const seed = Number(text)
-  if (!Number.isSafeInteger(seed) || seed < 0) throw new Error(`--seed ${text}: expected an integer`)
+  if (!Number.isSafeInteger(seed) || seed < 0)
+    throw new Error(`--seed ${text}: expected an integer`)
   return seed
 })
 

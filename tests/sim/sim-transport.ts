@@ -129,7 +129,8 @@ function remoteEdge(
 /** UUIDs drawn from `seed`: the app puts them in its routes, which key the target's latency. */
 function seededUuids(seed: number): () => string {
   const random = mulberry32(seed)
-  const hex = (length: number) => Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join('')
+  const hex = (length: number) =>
+    Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join('')
   return () => `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`
 }
 

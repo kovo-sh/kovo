@@ -75,5 +75,10 @@ export async function runLoopbackScenario(
       stored = { confirmedRows, contractTrips: contractTripsOf(storage, runId) }
     },
   })
-  return { result, ...stored!, model: PROFILES.map(id => server.getTelemetry(id)), missed: schedule.missed() }
+  return {
+    result,
+    ...stored!,
+    model: PROFILES.map(id => server.getTelemetry(id)),
+    missed: schedule.missed(),
+  }
 }

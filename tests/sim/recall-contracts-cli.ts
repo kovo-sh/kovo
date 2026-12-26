@@ -47,7 +47,9 @@ export async function runCells(run: CellRun): Promise<readonly CellOutcome[]> {
     .map(line => JSON.parse(line) as CellOutcome)
   const expected = outcomes.some(o => o.failure !== null) ? 1 : 0
   if (outcomes.length !== twins.length * seeds.length || code !== expected)
-    throw new Error(`${args.join(' ')} exited ${code} after ${outcomes.length} cells:\n${await err}`)
+    throw new Error(
+      `${args.join(' ')} exited ${code} after ${outcomes.length} cells:\n${await err}`,
+    )
   return outcomes
 }
 

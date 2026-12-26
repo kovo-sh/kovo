@@ -11,10 +11,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { PlannedSynthReply } from '../../scripts/lib/synth-llm/types.ts'
-import {
-  createContractScope,
-  withContractScope,
-} from '../../src/server/core/contracts/index.ts'
+import { createContractScope, withContractScope } from '../../src/server/core/contracts/index.ts'
 import { forkedProofOf } from './dst-chaos-shared.ts'
 import { SEAM_CELLS } from './recall-contracts-seams.ts'
 import { FaultSchedule, type TwinMode } from './sim-loopback-edge.ts'
@@ -82,7 +79,8 @@ export interface CellOutcome extends CellId {
 
 /** What the vulnerable build confirms; two seams judge no finding at all. */
 const flawsOf = ({ scenario, twin }: CellId): number => {
-  if (twin === 'hardened' || scenario === 'kv-head-drift' || scenario === 'attach-no-lab-db') return 0
+  if (twin === 'hardened' || scenario === 'kv-head-drift' || scenario === 'attach-no-lab-db')
+    return 0
   return scenario === SWARM ? COLLECTIONS.length : 1
 }
 
@@ -204,7 +202,11 @@ async function observeSeam(
   seen: (partial: Observed) => void,
 ): Promise<void> {
   const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
-  const tripped = () => scope.trips().map(({ first }) => String(first.id)).sort()
+  const tripped = () =>
+    scope
+      .trips()
+      .map(({ first }) => String(first.id))
+      .sort()
   try {
     const confirmed = await withContractScope(scope, () => seam(twin))
     seen({ ...NOTHING, confirmed, trips: tripped() })

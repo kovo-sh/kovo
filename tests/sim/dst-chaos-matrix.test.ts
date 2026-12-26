@@ -146,7 +146,10 @@ describe('TP-1b: fork checkouts interleaved on a slow lab', () => {
     // Both `kovo.fork` entries asked for their fork while the explore checkout was still booting.
     const exploreReady = checkoutOf(forks, explored).atMs
     for (const universe of [proved, written])
-      assert.ok(checkoutOf(forks, universe).askedAtMs < exploreReady, `${universe} waited alongside`)
+      assert.ok(
+        checkoutOf(forks, universe).askedAtMs < exploreReady,
+        `${universe} waited alongside`,
+      )
     assert.ok(
       s.persisted.confirmed.some(f => f.operation.endsWith(`GET ${NOTES}/:id`)),
       'the forked proof confirms',

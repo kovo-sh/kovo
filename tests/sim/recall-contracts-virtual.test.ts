@@ -44,7 +44,10 @@ describe('recall contracts, virtual clock', { concurrency: true }, () => {
       assert.ok(both!.every(c => c.trace !== null))
       assert.equal(new Set(clean.map(c => c.trace)).size, SEEDS.length, 'every seed is a schedule')
       if (scenario === SWARM)
-        assert.ok([...clean, ...both!].every(c => c.checkouts > 0), 'the pool served every scan')
+        assert.ok(
+          [...clean, ...both!].every(c => c.checkouts > 0),
+          'the pool served every scan',
+        )
     })
 })
 

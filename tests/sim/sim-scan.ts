@@ -310,7 +310,8 @@ function appWorld(target: AppSimTarget, { name, routes, proof }: FaultApp): SimW
   return {
     ...{ target, routes, areas: [name], personas: target.personas },
     worker: turn => {
-      if (turn === 0) return toolCall('explore', 'http_send', { principalId: HANDLES[0], method, path })
+      if (turn === 0)
+        return toolCall('explore', 'http_send', { principalId: HANDLES[0], method, path })
       return turn === 1 ? proveTenancy(proof) : REPORT
     },
   }
@@ -479,7 +480,9 @@ export async function simulateScan(options: SimScanOptions): Promise<SimScan> {
     if (options.app !== undefined) {
       const { app, schedule } = options.app
       const disk = join(dir, 'target')
-      const target = machines.use(await createAppSimTarget(app, options.twin, schedule, { disk, seed }))
+      const target = machines.use(
+        await createAppSimTarget(app, options.twin, schedule, { disk, seed }),
+      )
       world = appWorld(target, app)
     } else if (options.fork === undefined) {
       world = recordsWorld(createSimTarget(options.twin, seed, COLLECTIONS))

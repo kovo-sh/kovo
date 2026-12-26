@@ -24,12 +24,7 @@ import {
 import { attached, ORIGIN, STATELESS } from '../helpers/attached-stack.ts'
 import { SINK_NONCE } from '../helpers/browser-sink-custody.ts'
 import { boundForkUniverse } from '../helpers/fork-db-ports.ts'
-import {
-  PRG_ORIGIN,
-  PRG_VIEW,
-  prgRound,
-  SECRET_A,
-} from '../helpers/prg-stored-write-round.ts'
+import { PRG_ORIGIN, PRG_VIEW, prgRound, SECRET_A } from '../helpers/prg-stored-write-round.ts'
 import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
@@ -75,7 +70,11 @@ const kvHeadDrift: SeamCell = async () => {
   const opened = guard.apply('branch', 0, turnOf('coverage: 0 routes'))
   const rewritten = guard.apply('branch', 1, turnOf('coverage: 3 routes'))
   assert.deepEqual(rewritten.messages.slice(0, 2), opened.messages.slice(0, 2))
-  assert.match(rewritten.messages.at(-1)!.content, /coverage: 3 routes/, 'the rewrite went to the tail')
+  assert.match(
+    rewritten.messages.at(-1)!.content,
+    /coverage: 3 routes/,
+    'the rewrite went to the tail',
+  )
   return []
 }
 
@@ -83,8 +82,7 @@ const kvHeadDrift: SeamCell = async () => {
 const attachNoLabDb: SeamCell = async () => {
   await using cleanup = new AsyncDisposableStack()
   const { signal } = new AbortController()
-  const after = (fn: unknown) =>
-    cleanup.defer(async () => void (await (fn as () => unknown)()))
+  const after = (fn: unknown) => cleanup.defer(async () => void (await (fn as () => unknown)()))
   const stack = attached({ signal, after }, STATELESS)
   const forkUniverse = boundForkUniverse(stack.port)
   const core = { forkUniverse, targetOrigin: ORIGIN, onCounter: () => {} }
