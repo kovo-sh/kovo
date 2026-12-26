@@ -867,7 +867,8 @@ export function buildRemoteJobScript({
   lines.push(
     `remote_worktree add --quiet -B ${shellQuote(jobBranch)} "$WT" "$BASE_SHA"`,
     ...REMOTE_WORKTREE_DEPS_LINES,
-    // The dispatch base the gate script also pins: worker diffs never fall back to the node's stale local `main`.
+    // Default base = the checkout commit, never the node's stale local `main`. An implement job's own command replaces it
+    // with the commit its branch lands on (lib/landing-base.mts); $BASE_SHA stays the pull-back base.
     'export KOVO_GATE_BASE_REF="$BASE_SHA" KOVO_CONTRACT_BASE="$BASE_SHA"',
     // The same fresh host tsc seeds a gate gets, installed warm into "$WT/.kovo" (scripts/lib/remote-tsc-seed.mts).
     ...remoteJobSeedLines(tscSeedNames),

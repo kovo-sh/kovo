@@ -19,7 +19,7 @@
 #      alone decides which commits need a trailer);
 #   5b. merge-enqueue hygiene guards (always run, ~1s): the pre-enqueue STALE_REVERT guard over the commits
 #      (scripts/lib/stale-revert-guard.mts --target <base>, exit 75 = INCONCLUSIVE) and the gate's zero-contention
-#      registries + generated-index ratchet (scripts/check-zero-contention-registries.ts --base <base>), run
+#      registries + generated-index ratchet (scripts/check-zero-contention-registries.ts --base <fork point>), run
 #      directly so a memoized or inconclusive step 7 never hides the 0.1s bounce they cause at enqueue;
 #   6. the brief's `## Deliverable Check` manifest incl. argv-only exit_commands (scripts/check-cutover-manifest.mts
 #      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
@@ -34,9 +34,10 @@
 # It deliberately does NOT run the unsharded `worker-gate.sh --preflight`: the sharded pre-enqueue check runs the
 # full repo guards + impacted suites right after the worker exits. Exit 0 = no step failed (final line `OK`, or
 # `INCONCLUSIVE` when the static ratchets exited 75 = no verdict: never a pass, deferred to the pre-enqueue check and
-# merge gate, which stay authoritative), 1 = a step failed, 2 = usage error. Base: --base, else $KOVO_GATE_BASE_REF
-# (the dispatcher pins it to the worktree's fork point), else main. Fails closed when the diff or the test selection
-# cannot be computed.
+# merge gate, which stay authoritative), 1 = a step failed, 2 = usage error. Base: --base, else $KOVO_LANDING_BASE
+# (the commit the branch will land on, set by the dispatcher for first sessions and repairs alike:
+# scripts/lib/landing-base.mts), else $KOVO_GATE_BASE_REF, else main. Every step covers the whole branch since its fork
+# point with that base. Fails closed when the base, the diff or the test selection cannot be computed.
 #
 # Failure summary: every step's output streams live and is also captured; on failure the last lines are
 # `worker-self-check: FAILED_STEPS=<step>; ...`, then `worker-self-check: FAILED_TEST_FILES=<n>` with one `   - <file>`
@@ -47,7 +48,7 @@
 set -uo pipefail
 
 FIX=0
-BASE="${KOVO_GATE_BASE_REF:-main}"
+BASE="${KOVO_LANDING_BASE:-${KOVO_GATE_BASE_REF:-main}}"
 while (($#)); do
   case "$1" in
     --fix) FIX=1 ;;
@@ -68,7 +69,13 @@ cd "$ROOT" || exit 1
 # Fail closed: without the selector every later step would silently run on the inherited (possibly distro) node.
 . scripts/lib/prefer-mise-node.sh || { echo "worker-self-check: cannot source scripts/lib/prefer-mise-node.sh" >&2; exit 1; }
 prefer_mise_node || { echo "worker-self-check: prefer_mise_node failed" >&2; exit 1; }
-MB="$(git merge-base "$BASE" HEAD 2>/dev/null)" || { echo "worker-self-check: no merge-base with $BASE" >&2; exit 1; }
+git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null || {
+  echo "worker-self-check: FAILED: base '$BASE' (the commit this branch lands on) does not resolve in this checkout;" \
+    "nothing was checked. Fetch that commit or pass --base <ref>; the session's start commit is no substitute" >&2
+  exit 1
+}
+# The fork point is taken now, not at dispatch: a main merged during the session is not the branch's own diff.
+MB="$(git merge-base "$BASE" HEAD 2>/dev/null)" || { echo "worker-self-check: FAILED: no merge-base with $BASE" >&2; exit 1; }
 
 mapfile -t CHANGED < <({
   git diff --name-only --diff-filter=d "$MB" HEAD
@@ -143,8 +150,9 @@ if ((FIX)); then run node scripts/check-oxfmt-changed.mjs --base "$BASE" --worki
 run node scripts/check-oxfmt-changed.mjs --base "$BASE" --working
 
 # Step 7 runs in the background over the formatted tree; its output is printed in its own section at the end.
+# The ratchets compare two trees, so they get the fork point: against a newer main its own changes would read as ours.
 RATCHET_LOG="$LOG_DIR/static-ratchets.log"
-node scripts/lib/pre-enqueue-static-ratchets.mts --root "$ROOT" --base "$BASE" >"$RATCHET_LOG" 2>&1 &
+node scripts/lib/pre-enqueue-static-ratchets.mts --root "$ROOT" --base "$MB" >"$RATCHET_LOG" 2>&1 &
 RATCHET_PID=$!
 
 step "incremental tsc"
@@ -212,7 +220,7 @@ run bash scripts/self-check-kernel-parity.sh --base "$BASE"
 
 step "merge-enqueue hygiene (stale-revert, zero-contention registries)"
 run_verdict node scripts/lib/stale-revert-guard.mts --repo "$ROOT" --target "$BASE"
-run node scripts/check-zero-contention-registries.ts --root "$ROOT" --base "$BASE"
+run node scripts/check-zero-contention-registries.ts --root "$ROOT" --base "$MB"
 
 step "deliverable check (dispatched brief manifest)"
 if [[ -n "${KOVO_WORKER_BRIEF:-}" ]]; then
