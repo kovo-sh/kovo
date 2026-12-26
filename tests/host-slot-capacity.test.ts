@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { loadavg, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { availableParallelism, loadavg, tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
 import {
@@ -21,19 +21,22 @@ import {
   planHostSlotCapacity,
 } from '../scripts/lib/dynamic-test-slots.mts'
 import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
-import { createTestSlotCustody, type HostSlotPool } from '../scripts/lib/test-slot-custody.mts'
+import { createTestSlotCustody, type HostSlotPool, type TestSlotCustody } from '../scripts/lib/test-slot-custody.mts'
 import { formatTestSlotStats } from '../scripts/run-fast-tests.mjs'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
   createTestSlotPool(o: {
     dir: string
     slots: number
-    capacity: () => number
-    reservedSlots: number
-    pid: number
-    isAlive: (pid: number) => boolean
+    capacity?: () => number
+    reservedSlots?: number
+    pid?: number
+    isAlive?: (pid: number) => boolean
   }): HostSlotPool & { releaseAll(): void }
+  createHostTestSlotPool(env: NodeJS.ProcessEnv): TestSlotCustody | null
 }
+const ROOT = resolve(import.meta.dirname, '..')
 const onLinux = { skip: existsSync('/proc/self/stat') ? false : 'needs procfs' }
 const tick = () => new Promise(res => setTimeout(res, 30))
 
@@ -222,3 +225,53 @@ test(
     assert.ok(Math.abs(r.outsideCores - load1) < 0.5, `outside ${r.outsideCores} vs load1 ${load1}`)
   },
 )
+
+// A runner nested in a plain `node --test` suite (worker-self-check.sh, a shell) leaves the host's shared resources to
+// the outer run, as in the gate, whose hermetic suites carry a sandboxed cache dir. It used to queue on the host pool,
+// past its caller's 60 s cap on a busy node.
+test('a nested runner finishes while every host slot is held, and leaves the inherited compile cache alone', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'nested-runner-'))
+  const slots = hostTestSlotCount({ nproc: availableParallelism() })
+  const pool = fast.createTestSlotPool({ dir: join(home, '.cache/kovo/test-slots'), slots })
+  t.after(() => {
+    pool.releaseAll()
+    rmSync(home, { recursive: true, force: true })
+  })
+  const suites = join(home, 'tests')
+  const compileCache = join(home, 'compile-cache')
+  for (const d of [suites, compileCache]) mkdirSync(d)
+  writeFileSync(
+    join(suites, 'one.test.ts'),
+    "import { test } from 'node:test'\ntest('ok', () => {})\n",
+  )
+
+  assert.equal((await pool.acquire(slots)).indices.length, slots, 'every host slot is held')
+
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    NODE_TEST_CONTEXT: 'child-v8', // what a plain `node --test` hands its suites
+    NODE_COMPILE_CACHE: compileCache,
+    KOVO_FAST_TEST_TIMINGS: '0',
+  }
+  for (const key of ['KOVO_CACHE_DIR', 'KOVO_TEST_SLOTS', 'KOVO_FAST_TEST_COMPILE_CACHE'])
+    delete env[key]
+  const args = ['--suites-only', '--json', '--jobs', '1', '--tests-dir', suites]
+  const res = await spawnAsync(t, 'bash', [join(ROOT, 'scripts/run-fast-tests.sh'), ...args], {
+    cwd: ROOT,
+    env,
+    signal: AbortSignal.any([t.signal, AbortSignal.timeout(20_000)]),
+  })
+  assert.equal(res.status, 0, `${res.stdout}\n${res.stderr}`)
+  assert.equal(JSON.parse(res.stdout).ok, true)
+  assert.equal(existsSync(join(compileCache, '.kovo-prune.stamp')), false, 'no host-wide prune')
+})
+
+test('only a nested runner without its own cache dir skips the host slot pool', t => {
+  const home = mkdtempSync(join(tmpdir(), 'nested-runner-pool-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  assert.equal(fast.createHostTestSlotPool({ HOME: home, NODE_TEST_CONTEXT: 'child-v8' }), null)
+  assert.notEqual(fast.createHostTestSlotPool({ HOME: home }), null, 'a top-level runner is metered')
+  const sandboxed = { HOME: home, NODE_TEST_CONTEXT: 'child-v8', KOVO_CACHE_DIR: join(home, 'c') }
+  assert.notEqual(fast.createHostTestSlotPool(sandboxed), null, 'a sandboxed cache dir has its own pool')
+})
