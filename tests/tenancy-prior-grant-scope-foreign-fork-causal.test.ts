@@ -251,6 +251,10 @@ describe('clean-twin Family BC', () => {
         'hashed_upload_named',
         'keyed_upload',
         'keyed_upload_letters',
+        'directory_row',
+        'directory_keyed',
+        'directory_name_keyed',
+        'directory_numeric',
         'relayed_read',
       ],
     )
