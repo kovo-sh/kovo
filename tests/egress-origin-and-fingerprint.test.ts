@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { gzipSync } from 'node:zlib'
 
 import { kernelOriginKindReferences } from '../scripts/lib/kernel-origin-kind-fence.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
@@ -49,23 +50,26 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SECRET = 'canary-secret-7f3a9c'
 const JSON_BODY = '{"items":[1,2,3]}'
-// Non-UTF-8 bytes (0xff is never valid UTF-8) carrying an effective secret: the broker must scrub and flag it.
-const SECRET_BIN = Buffer.concat([
+// Non-UTF-8 bytes (0xff is never valid UTF-8) carrying an effective secret: the broker masks it in place.
+const PLAIN_SECRET_BIN = Buffer.concat([
   Buffer.from([0xff, 0xfe, 0x00]),
   Buffer.from(SECRET),
   Buffer.from([0x80, 0x81]),
 ])
+// The same bytes in a gzip, whose checksum an in-place mask would break: the broker must scrub and flag it.
+const SECRET_BIN = gzipSync(PLAIN_SECRET_BIN)
 
 const server = createServer((req, res) => {
   // The fixture wire must be byte-identical across sends: Node's auto `Date` header is wall-clock and flips when
   // sequential sends straddle a second boundary, which breaks the verdict-invariance comparison under load.
   res.sendDate = false
-  if (req.url === '/blob') {
+  if (req.url === '/blob' || req.url === '/plain-blob') {
+    const body = req.url === '/blob' ? SECRET_BIN : PLAIN_SECRET_BIN
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
-      'content-length': SECRET_BIN.length,
+      'content-length': body.length,
     })
-    res.end(SECRET_BIN)
+    res.end(body)
     return
   }
   res.writeHead(200, { 'content-type': 'application/json' })
@@ -369,6 +373,18 @@ describe('non-UTF-8 binary custody fails closed when scrubbed', () => {
       null,
       'the sealed view reads a cut capture, never the complete wire body',
     )
+  })
+
+  test('an uncompressed binary body is masked in place: whole on every custody plane, the secret on none', async () => {
+    const { res, fact, sealedText } = await sendOnce('/plain-blob', 'explore')
+    const stars = '*'.repeat(SECRET.length)
+    const masked = Buffer.from(PLAIN_SECRET_BIN)
+    masked.write(stars, masked.indexOf(SECRET), 'latin1')
+    assert.equal(res.bodyTruncated, false)
+    assert.equal(res.binaryCustody?.bodyBase64, masked.toString('base64'))
+    assert.equal(fact.responseHeaders['x-kovo-truncated'], undefined)
+    assert.equal(sealedText, `??\0${stars}??`)
+    assert.equal(JSON.stringify([res, fact]).includes(SECRET), false)
   })
 
   test('clean twin: a UTF-8 body carries no truncation flag and seals as complete', async () => {
