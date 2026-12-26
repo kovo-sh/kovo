@@ -1,6 +1,6 @@
 /**
  * Host-side shrink-only fence for every automatic regen of a ratchet baseline (merge-train-regen-registry.mts rows with
- * `fence: 'shrink-only'`: the bl-heuristic and unwired baselines), in addition to each tool's own growth refusal.
+ * `fence: 'shrink-only'`: the unwired baseline), in addition to each tool's own growth refusal.
  * ENQUEUE_AUTOFIX and the merge train never raise a ceiling automatically: after the generator ran, its output is
  * compared per key with the pre-regen copy and with the base copy, and any new key or raised count rejects the regen.
  *
@@ -26,19 +26,10 @@
  * every member's committed changes, members' new keys carried, so a member-tightened copy is never reset upward; the
  * fence then judges the regen against that seed.
  *
- * Growth is the batch's only above what the BASE TREE measures (`ratchetRegenVerdictOverBaseTree`): a base whose
- * committed copy lags its own tree carries that growth as-is, so a net-negative batch composed on it is never refused.
- *
  * A rejection is ONE `reason: 'ratchet-growth'` record in `<state>/dispatch-rejections.jsonl` (the ledger
  * `merge-queue-daemon.mjs --status` reports as SILENT dispatch_rejections), plus the caller's own skip / reject line.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import {
-  BL_HEURISTIC_BASELINE_SCHEMA,
-  decodeBlHeuristicBaseline,
-  formatBlHeuristicBaseline,
-  rederiveBlHeuristicBaseline,
-} from './bl-baseline-format.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
@@ -135,17 +126,18 @@ function growthAgainst(
   return lines
 }
 
-/** Per key the larger of `ref` and `measured` (the base tree's own measurement lifts a stale committed copy). */
-function liftedBy(ref: Facts, measured: Facts): Facts {
-  const lifted = new Map(ref)
-  for (const [k, n] of measured) lifted.set(k, Math.max(n, ref.get(k) ?? n))
-  return lifted
-}
-
 const NO_FACTS: Facts = new Map()
 
-/** `out`'s growth over `p` and `b` (see `ratchetRegenVerdict`), each reference lifted per key by `measured`. */
-function verdictOf(out: string, p: Facts, b: Facts, measured: Facts): RatchetFenceVerdict {
+/**
+ * Judge one regen: `out` (the generator's output), `pre` (the copy the generator started from) and `base` (the copy
+ * the result must not exceed; null when the base tree lacks the file: every key is then new). Throws on a copy that
+ * is not JSON (callers fail closed).
+ */
+export function ratchetRegenVerdict(
+  out: string,
+  pre: string,
+  base: string | null,
+): RatchetFenceVerdict {
   const o = factsOf(out, 'regenerated')
   const reviewed = (key: string) =>
     (JSON.parse(key) as Segment[]).some(
@@ -153,66 +145,12 @@ function verdictOf(out: string, p: Facts, b: Facts, measured: Facts): RatchetFen
         (s.startsWith('[') && o.ticketed.has(s.slice(1, -1))) ||
         (s.startsWith('="') && o.ticketed.has(JSON.parse(s.slice(1)) as string)),
     )
+  const b = base === null ? NO_FACTS : factsOf(base, 'base').facts
   const growth = [
-    ...growthAgainst(o.facts, liftedBy(p, measured), 'pre-regen', () => false),
-    ...growthAgainst(o.facts, liftedBy(b, measured), 'base', reviewed),
+    ...growthAgainst(o.facts, factsOf(pre, 'pre-regen').facts, 'pre-regen', () => false),
+    ...growthAgainst(o.facts, b, 'base', reviewed),
   ]
   return growth.length ? { kind: 'growth', growth } : { kind: 'shrink-only' }
-}
-
-const baseFacts = (base: string | null): Facts =>
-  base === null ? NO_FACTS : factsOf(base, 'base').facts
-
-/**
- * Judge one regen: `out` (the generator's output), `pre` (the copy the generator started from) and `base` (the copy
- * the result must not exceed; null when the base tree lacks the file: every key is then new). Throws on a copy that
- * is not JSON (callers fail closed).
- */
-function ratchetRegenVerdict(out: string, pre: string, base: string | null): RatchetFenceVerdict {
-  return verdictOf(out, factsOf(pre, 'pre-regen').facts, baseFacts(base), NO_FACTS)
-}
-
-/**
- * What the BASE TREE itself measures for a ratchet row: the row's generator run on a detached base worktree from no
- * committed copy (a raw scan, never refused against base's own copy). `unmeasured`: the run gave no output (`reason`).
- */
-export type BaseTreeMeasure =
-  | { readonly kind: 'measured'; readonly text: string }
-  | { readonly kind: 'unmeasured'; readonly reason: string }
-
-/**
- * `ratchetRegenVerdict`, with growth attributed to the batch only above what the base tree measures. A base whose
- * committed copy lags its own tree (a hit landed without its baseline entry) makes every regen over that tree "grow"
- * on those keys whatever the batch changed; such growth is the base's, carried as-is, never blamed on the batch. Per
- * key the ceiling is the larger of the committed copy (`pre` / `base`) and `measureBase()`'s copy, so a key the batch
- * raises past the base tree's own measurement still refuses, and the accepted output is the merged tree's own scan.
- * `measureBase` runs only when the strict verdict sees growth; `unmeasured` keeps the strict verdict, its reason
- * appended (fail closed). Throws on a copy that is not JSON (callers fail closed).
- */
-export function ratchetRegenVerdictOverBaseTree(
-  out: string,
-  pre: string,
-  base: string | null,
-  measureBase: () => BaseTreeMeasure,
-): RatchetFenceVerdict {
-  const strict = ratchetRegenVerdict(out, pre, base)
-  if (strict.kind === 'shrink-only') return strict
-  const m = measureBase()
-  switch (m.kind) {
-    case 'unmeasured':
-      return { kind: 'growth', growth: [...strict.growth, `base-tree: unmeasured (${m.reason})`] }
-    case 'measured':
-      return verdictOf(
-        out,
-        factsOf(pre, 'pre-regen').facts,
-        baseFacts(base),
-        factsOf(m.text, 'base-tree').facts,
-      )
-    default: {
-      const never: never = m
-      throw new Error(`ratchet fence: unknown base-tree measure ${JSON.stringify(never)}`)
-    }
-  }
 }
 
 /**
@@ -242,47 +180,20 @@ function project(out: unknown, pre: unknown): unknown {
 type ShrinkOnlySubset =
   /** The projection drops or lowers nothing of `pre`: there is no shrink to keep. */
   | { readonly kind: 'unchanged' }
-  /** `text`: the projection as committed text (`encodeProjected`). */
+  /** `text`: the projection as committed text (`committedText`). */
   | { readonly kind: 'subset'; readonly text: string }
 
-/**
- * A projected copy as committed text. A copy with a codec that derives counts from other counts (the bl-heuristic
- * baseline: subdirs and total sum its per-file tables) is re-derived and written through that codec, since `project`
- * lowers each key independently; any other copy is `JSON.stringify(_, null, 2)` + newline (the generators' layout).
- * Throws when the re-derived copy still fails its codec (callers fail closed).
- */
-function encodeProjected(doc: unknown): { readonly doc: unknown; readonly text: string } {
-  const bl = rederiveBlHeuristicBaseline(doc, 'shrink-only subset')
-  switch (bl.kind) {
-    case 'not_bl':
-      return { doc, text: `${JSON.stringify(doc, null, 2)}\n` }
-    case 'ok': {
-      const text = formatBlHeuristicBaseline(bl.baseline)
-      return { doc: JSON.parse(text) as unknown, text }
-    }
-    case 'invalid_input':
-      throw new Error(`ratchet fence: ${bl.reason}`)
-    default: {
-      const never: never = bl
-      throw new Error(`ratchet fence: unknown codec result ${JSON.stringify(never)}`)
-    }
-  }
-}
+/** A projected or seeded copy as committed text: the generators' layout. */
+const committedText = (doc: unknown): string => `${JSON.stringify(doc, null, 2)}\n`
 
-/**
- * Why `text` cannot seed a regen: not JSON, or a copy whose codec rejects it (a bl-heuristic baseline whose subdirs /
- * total drift from its per-file tables); null when it can.
- */
+/** Why `text` cannot seed a regen (it is not JSON); null when it can. */
 export function ratchetCopyDefect(text: string): string | null {
-  let doc: unknown
   try {
-    doc = JSON.parse(text) as unknown
+    JSON.parse(text)
+    return null
   } catch (err) {
     return `not JSON (${(err as Error).message})`
   }
-  if (!isRecord(doc) || doc.schema !== BL_HEURISTIC_BASELINE_SCHEMA) return null
-  const d = decodeBlHeuristicBaseline(text, 'carried copy')
-  return d.kind === 'ok' ? null : d.reason
 }
 
 /** A member's committed copy (`head`) beside its copy at its fork point from the batch base (`fork`; null = absent). */
@@ -330,34 +241,6 @@ const byMember = (arr: Slot): Map<string, unknown> => {
   return m
 }
 
-/** A count key: base and every touched fork / head is a count or absent (no hits), and one of them is a count. */
-const isCountKey = (base: Slot, touched: readonly Change[]): boolean => {
-  const vals = [base, ...touched.flatMap(c => [c.fork, c.head])]
-  return vals.every(v => v === ABSENT || typeof v === 'number') && vals.some(v => v !== ABSENT)
-}
-
-/**
- * A count key's seed: base plus every member's own fork-to-head delta (absent = 0: a fork without the key adds the
- * member's whole head, a head without it drops the member's whole fork), so a raise that landed on main after a member
- * forked survives that member's lowering or prune. Never below the tightest committed value either (a stale fork whose
- * drop base already holds): base and the heads, a key new over base the members that added it, none for a pruned key.
- * A seed of no hits drops the key unless that tightest value keeps it.
- */
-function seedCount(base: Slot, touched: readonly Change[]): Slot {
-  const n = (v: Slot): number => (typeof v === 'number' ? v : 0)
-  const composed = touched.reduce((s, c) => s + n(c.head) - n(c.fork), n(base))
-  const added = touched.filter(c => c.fork === ABSENT).map(c => n(c.head))
-  const tightest: Slot = touched.some(c => c.fork !== ABSENT && c.head === ABSENT)
-    ? ABSENT
-    : base !== ABSENT
-      ? Math.min(n(base), ...touched.map(c => n(c.head)))
-      : added.length
-        ? Math.min(...added)
-        : ABSENT
-  const seeded = Math.max(composed, n(tightest))
-  return tightest === ABSENT && seeded <= 0 ? ABSENT : seeded
-}
-
 /** See `seedShrinkOnlyCopy`: the seeded value at one key from `base` and the members' changes there. */
 function seedAt(
   base: Slot,
@@ -367,7 +250,6 @@ function seedAt(
 ): Slot {
   const touched = changes.filter(c => canon(c.fork) !== canon(c.head))
   if (touched.length === 0) return base
-  if (isCountKey(base, touched)) return seedCount(base, touched)
   // A member pruned the key (held at its fork, gone at its head): the tightest value is none.
   if (touched.some(c => c.fork !== ABSENT && c.head === ABSENT)) return ABSENT
   if (base === ABSENT) {
@@ -396,9 +278,7 @@ function seedAt(
   if (isRecord(base)) {
     const live = touched.filter(c => isRecord(c.head))
     const own = Object.keys(base)
-    const all = [...new Set([...own, ...live.flatMap(c => Object.keys(c.head as object))])]
-    // A base in code-unit key order (a generator's sorted table) keeps that order; any other keeps base's, adds last.
-    const keys = own.every((k, i) => i === 0 || own[i - 1]! < k) ? all.sort() : all
+    const keys = [...new Set([...own, ...live.flatMap(c => Object.keys(c.head as object))])]
     const out: Record<string, unknown> = {}
     for (const k of keys) {
       const v = seedAt(
@@ -411,23 +291,18 @@ function seedAt(
     }
     return out
   }
-  return base // any other scalar (a root, a schema, a reason): base's value, never a member's rewrite
+  return base // a scalar (a version, a reason): base's value, never a member's rewrite
 }
 
 /**
  * The reset copy of a shrink-only ratchet row (merge-train-generated-reset.mts): never looser than any member's
  * committed version. Each member's change is read against its own fork point (`fork` -> `head`), per structural key
- * (the fence's keys: object fields, array members by `memberId`, counts):
- *   - a count members changed (absent = no hits) is base plus every member's delta over its own fork: lowered stays
- *     lowered, raised by a member carries the raise, and a raise that landed on main after a member forked survives
- *     that member's lowering or prune (the merged tree's composition); never below the tightest of base and the
- *     committed values (a key new over base: the members that added it); a count of no hits drops the key;
- *   - any other key a member pruned is gone; any other key new over base is carried as committed; a new array member
+ * (the fence's keys: object fields, array members by `memberId`):
+ *   - a key a member pruned is gone; a key new over base is carried as committed; a new array member
  *     only when `admit(path, el)` (the caller's own admission gate);
- *   - every key no member changed, and every non-count scalar, keeps base's value.
- * The regen then only prunes the seed, and the merged-tree gate's own check reports real growth over base. Encoded as
- * the fence encodes a subset (a bl baseline's subdirs / total re-derived from its per-file counts); `base` verbatim when
- * no member changed anything. Throws on a copy that is not JSON or a seed its codec rejects (callers fail closed).
+ *   - every key no member changed, and every scalar, keeps base's value.
+ * The regen then only prunes the seed, and the merged-tree gate's own check reports real growth over base. `base`
+ * verbatim when no member changed anything. Throws on a copy that is not JSON (callers fail closed).
  */
 export function seedShrinkOnlyCopy(
   base: string,
@@ -441,20 +316,20 @@ export function seedShrinkOnlyCopy(
   }))
   const seeded = seedAt(baseDoc, changes, admit, [])
   if (canon(seeded) === canon(baseDoc)) return base
-  return encodeProjected(seeded).text
+  return committedText(seeded)
 }
 
 /** The shrink-only part of a regen whose output `out` grew over `pre` (see `project`). Throws on a non-JSON copy. */
 function shrinkOnlySubset(out: string, pre: string): ShrinkOnlySubset {
   const preDoc = parseCopy(pre, 'pre-regen')
-  const { doc: subset, text } = encodeProjected(project(parseCopy(out, 'regenerated'), preDoc))
+  const subset = project(parseCopy(out, 'regenerated'), preDoc)
   const shrunk = growthAgainst(
     factsOfDoc(preDoc).facts,
     factsOfDoc(subset).facts,
     'shrink',
     () => false,
   )
-  return shrunk.length ? { kind: 'subset', text } : { kind: 'unchanged' }
+  return shrunk.length ? { kind: 'subset', text: committedText(subset) } : { kind: 'unchanged' }
 }
 
 /** A row check's non-passing outcome (merge-train-manifest-conflict.mts `RowToolOutcome`), passed through verbatim. */

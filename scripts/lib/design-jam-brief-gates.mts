@@ -46,8 +46,8 @@
  * Every brief (jam or not; `leaseBaselineFindings`):
  *
  *   LEASE_REGENERATED_BASELINE   a lease row naming a merge-regenerated shared manifest
- *                                (`MERGE_REGENERATED_SHARED_MANIFESTS`: the bl-heuristic / unwired baselines, the
- *                                kernel manifest) outside a ratchet/baseline stream: the merge train regenerates them
+ *                                (`MERGE_REGENERATED_SHARED_MANIFESTS`: the unwired baseline, the kernel
+ *                                manifest) outside a ratchet/baseline stream: the merge train regenerates them
  *   DJ_POST_MERGE_TRAILER_DRIFT  a post-merge / R3-05 finding id (`POST_MERGE_FINDING_ID`) plus a `Fixes:` /
  *                                `Closes:` trailer line, with no canonical `Fixes-post-merge: <id>` line
  */

@@ -9,8 +9,8 @@
  *   3. yield `merge_train_backpressure`  queued + in_flight train tickets > --max-train-depth
  *   4. yield `fleet_saturated`           no online remote node in `pool-scheduler.mjs status --json` has
  *                                        effectiveFreeRatio * 100 >= --min-headroom-pct
- *   5. seed   min(maxActive - activeBl, admissibleNodes * 2) one-file slices from `scripts/bl-heuristic-baseline.json`
- *      `files.wordlistSets` (count >= 2, descending), skipping kernel / proof-kernel / kernel-manifest files, files
+ *   5. seed   min(maxActive - activeBl, admissibleNodes * 2) one-file slices from the live scan's per-file
+ *      `wordlistSets` (bl-audit-debt.mts; count >= 2, descending), skipping kernel / proof-kernel / kernel-manifest files, files
  *      leased by an open/claimed backlog row or a live DAG job, and ids already on the backlog (any status).
  *
  * Steps 1-3 read local state only, so a yielding pass never probes the pool. Rows land as `bl-wordlist-*` on the
@@ -21,7 +21,7 @@
  *   node scripts/fleet-saturation-backfill.mts [--dry-run] [--json] [--max-active <n>] [--max-train-depth <n>]
  *     [--min-headroom-pct <n>] [--state-dir <path>] [--repo-dir <path>]
  *
- * `--repo-dir` names the checkout whose baseline, kernel manifest and `scripts/pool-scheduler.mjs` are read.
+ * `--repo-dir` names the checkout whose `src/server`, kernel manifest and `scripts/pool-scheduler.mjs` are read.
  * Exit: 0 ok (yields included), 1 unreadable state / pool status / brief lint failure, 2 usage.
  */
 import { execFileSync } from 'node:child_process'
@@ -37,6 +37,8 @@ import {
   readBacklog,
   validateInput,
 } from './lib/coord-backlog.mts'
+import { scanBlHeuristicFiles } from './lib/bl-audit-debt.mts'
+import type { BlFileScan } from './lib/bl-audit-debt.mts'
 import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
 import { isLiveOpenRun, readDagRuns } from './lib/dag-run-dir-reap.mts'
@@ -66,8 +68,7 @@ const SOURCE = 'fleet-saturation-backfill'
 /** The drainer only dispatches APPROVED_TRACKS rows; `qa` is the approved Claude lane for this work. */
 const TRACK = 'qa'
 const REF_PREFIX = 'bl-wordlist:'
-const BASELINE_REL = 'scripts/bl-heuristic-baseline.json'
-const BASELINE_SCHEMA = 'kovo.bl-heuristic-baseline/v1'
+const SCAN_ROOT = 'src/server'
 const KERNEL_DIRS: readonly string[] = ['src/server/kernel/', 'src/server/proof-kernel/']
 const MIN_WORDLIST_SETS = 2
 const SLICES_PER_NODE = 2
@@ -134,21 +135,14 @@ export function localYield(g: LocalGates, o: BackfillOptions): YieldReason | nul
   return null
 }
 
-/** Non-kernel `files.wordlistSets` entries (count >= 2) as repo-relative paths, descending count then path. */
+/** Non-kernel scanned files with `wordlistSets` >= 2 as repo-relative paths, descending count then path. */
 export function blCandidates(
-  baseline: unknown,
+  scanned: readonly Pick<BlFileScan, 'file' | 'wordlistSets'>[],
   kernelManifest: ReadonlySet<string>,
 ): BlCandidate[] {
-  const doc = baseline as { schema?: unknown; root?: unknown; files?: { wordlistSets?: unknown } }
-  const sets = doc?.files?.wordlistSets
-  if (doc?.schema !== BASELINE_SCHEMA || typeof doc.root !== 'string' || !isRecord(sets))
-    throw new Error(`${BASELINE_REL}: not a ${BASELINE_SCHEMA} document with files.wordlistSets`)
-  const root = doc.root.replace(/\/+$/, '')
   const out: BlCandidate[] = []
-  for (const [file, count] of Object.entries(sets)) {
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0)
-      throw new Error(`${BASELINE_REL}: wordlistSets[${JSON.stringify(file)}] is not a count`)
-    const path = `${root}/${file}`
+  for (const { file, wordlistSets: count } of scanned) {
+    const path = `${SCAN_ROOT}/${file}`
     if (count < MIN_WORDLIST_SETS || kernelManifest.has(path)) continue
     if (KERNEL_DIRS.some(d => path.startsWith(d))) continue
     out.push({ path, count })
@@ -197,9 +191,8 @@ export function sliceInput({ id, candidate: c }: BlSlice): BacklogInput {
     ref: `${REF_PREFIX}${c.path}`,
     summary:
       `Bitter-Lesson burndown: replace the ${c.count} semantic keyword/wordlist sets in \`${c.path}\` with ` +
-      'universal structural, AST or wire primitives, without adding any regex. Do NOT edit ' +
-      '`scripts/bl-heuristic-baseline.json`: its shrink-only ratchet passes automatically and a dedicated daily ' +
-      'greening job lowers the baseline. Keep all unit tests and the typecheck green.',
+      'universal structural, AST or wire primitives, without adding any regex. The ' +
+      'bl-heuristic ratchet compares with the merge base, so there is no totals file to edit. Keep all unit tests and the typecheck green.',
   }
 }
 
@@ -350,10 +343,10 @@ function runPass(o: Options, env: NodeJS.ProcessEnv): Summary {
     return { ...base, ...fleetFields, action: 'yield', reason: local, activeBl }
   }
   const fleet = fleetHeadroom(readPoolStatus(o.repoDir, paths.env), o.minHeadroomPct)
-  const baseline: unknown = JSON.parse(readFileSync(join(o.repoDir, BASELINE_REL), 'utf8'))
-  const candidates = blCandidates(baseline, loadKernelManifest(o.repoDir)).filter(c =>
-    existsSync(join(o.repoDir, c.path)),
-  )
+  const scanRoot = join(o.repoDir, SCAN_ROOT)
+  // A missing scan root is an unreadable checkout, never "no candidates".
+  if (!existsSync(scanRoot)) throw new Error(`${scanRoot} does not exist`)
+  const candidates = blCandidates(scanBlHeuristicFiles(scanRoot), loadKernelManifest(o.repoDir))
   const liveLeases = readLiveDagLeases(paths.dagRuns)
   const input = { ...gates, fleet, liveLeases, candidates }
   const fleetFields = {

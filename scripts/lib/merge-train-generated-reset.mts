@@ -96,7 +96,7 @@ export const GENERATED_RESET_SUBJECT = 'chore(merge-train): regen generated JSON
 export const GENERATED_RESET_FAILED_TAG = 'GENERATED_RESET_FAILED'
 
 /**
- * The shrink-only generators' growth-refusal exit (check-unwired / check-bl-heuristic-ratchet `--write-baseline`: 1 =
+ * The shrink-only generators' growth-refusal exit (check-unwired `--write-baseline`: 1 =
  * ran to completion and refused to raise the baseline). Every other non-zero status is not the fence's verdict.
  */
 const RATCHET_REFUSAL_EXIT = 1
@@ -146,8 +146,8 @@ const say = (line: string) => void process.stderr.write(`${line}\n`)
 
 /**
  * Every member's committed copy of `path` that differs from the copy at its fork point from `c.base` (the members that
- * changed the row). A member without the file is skipped; a copy that cannot seed (not JSON, or a codec-rejected bl
- * baseline) is skipped loudly (`GENERATED_RESET_SEED_SKIPPED`): it holds no committed value.
+ * changed the row). A member without the file is skipped; a copy that cannot seed (not JSON) is
+ * skipped loudly (`GENERATED_RESET_SEED_SKIPPED`): it holds no committed value.
  */
 function committedCopies(c: Ctx, path: string): CommittedCopy[] {
   return c.members.flatMap(m => {
@@ -309,7 +309,7 @@ function ticketRefusal(
  * A shrink-only row's reset copy: `baseText` seeded with every member's committed changes (`seedShrinkOnlyCopy`). A
  * fresh `ticketedAdditions` or `keepUnwired` record (both shrink-only in check-unwired) is admitted by check-unwired's
  * own gate (`ticketRefusal`: alias-aware over the merged tree's move ledger in `wt`, an `Allow-unwired-ticket` trailer
- * in base..tip read lazily). Throws on a git fault, a malformed ledger or a seed its codec rejects (an infra fault).
+ * in base..tip read lazily). Throws on a git fault, or a malformed ledger (an infra fault).
  */
 function seededCopy(c: Ctx, wt: string, path: string, baseText: string): string {
   let tickets: ReadonlySet<string> | null = null

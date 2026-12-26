@@ -1,6 +1,6 @@
 /**
- * Shrink-only Bitter-Lesson debt totals beside the per-file `regexHits` / `wordlistSets` tables of
- * `scripts/bl-heuristic-baseline.json` (`"debt": { ... }`):
+ * Shrink-only Bitter-Lesson debt totals beside the per-subdir `regexHits` / `wordlistSets` counts of
+ * `scripts/check-bl-heuristic-ratchet.mts`:
  *
  * - `rejectedSyntacticTags`: `@syntactic-regex` tags the shared grammar (`syntactic-tag.mts`) rejects. The BL scan
  *   still honours them (the hard-fenced kernel tags await retagging), so this cap is what keeps the backlog from
@@ -8,9 +8,7 @@
  * - `V2_map_entries` .. `V5_inline_probed_array`, `lookup_record`: the counted vocabulary sources of
  *   `bl-vocabulary-source.mts` beyond the ratcheted `V1_frozen_list` (= `wordlistSets`).
  *
- * Totals only, over the whole scan root. A baseline written before this section existed decodes as `untracked`: the
- * debt caps bootstrap on its next `--write-baseline` (one time), and a `tracked` baseline may never fall back to
- * `untracked` (dropping the section is a raise, `blDebtRaised`).
+ * Totals only, over the whole scan root; both sides of the comparison are fresh scans.
  */
 import type { BlFileScan } from './bl-audit-debt.mts'
 
@@ -25,55 +23,61 @@ export const BL_DEBT_METRICS = [
 export type BlDebtMetric = (typeof BL_DEBT_METRICS)[number]
 export type BlDebtTotals = Readonly<Record<BlDebtMetric, number>>
 
-export type BlDebtAllowance =
-  | { readonly kind: 'tracked'; readonly totals: BlDebtTotals }
-  /** The baseline predates the `debt` section: no allowance to compare against yet (one-time bootstrap). */
-  | { readonly kind: 'untracked' }
+/** Whole-root totals plus the per-file counts behind them (non-zero entries only; they name the files that grew). */
+export interface BlDebt {
+  readonly totals: BlDebtTotals
+  readonly files: Readonly<Record<BlDebtMetric, Readonly<Record<string, number>>>>
+}
 
-export const UNTRACKED_BL_DEBT: BlDebtAllowance = Object.freeze({ kind: 'untracked' })
+function fileDebt(f: BlFileScan): BlDebtTotals {
+  const { V2_map_entries, V3_split_literal, V4_probed_binding } = f.vocabulary
+  const { V5_inline_probed_array, lookup_record } = f.vocabulary
+  return {
+    rejectedSyntacticTags: f.exemptions.filter(e => e.kind === 'rejected_syntactic_tag').length,
+    ...{ V2_map_entries, V3_split_literal, V4_probed_binding },
+    ...{ V5_inline_probed_array, lookup_record },
+  }
+}
 
-/** Debt totals of one scan (every file's rejected tags and counted V2..V5 / lookup_record sources). */
-export function blDebtOfScan(files: readonly BlFileScan[]): BlDebtAllowance {
-  const totals: Record<BlDebtMetric, number> = {
-    rejectedSyntacticTags: 0,
-    V2_map_entries: 0,
-    V3_split_literal: 0,
-    V4_probed_binding: 0,
-    V5_inline_probed_array: 0,
-    lookup_record: 0,
+/** Debt of one scan (every file's rejected tags and counted V2..V5 / lookup_record sources). */
+export function blDebtOfScan(scanned: readonly BlFileScan[]): BlDebt {
+  const perMetric = <T,>(zero: () => T) =>
+    Object.fromEntries(BL_DEBT_METRICS.map(m => [m, zero()])) as Record<BlDebtMetric, T>
+  const totals = perMetric(() => 0)
+  const files = perMetric((): Record<string, number> => ({}))
+  for (const f of scanned) {
+    const debt = fileDebt(f)
+    for (const m of BL_DEBT_METRICS) {
+      totals[m] += debt[m]
+      if (debt[m] > 0) files[m][f.file] = debt[m]
+    }
   }
-  for (const f of files) {
-    for (const e of f.exemptions)
-      if (e.kind === 'rejected_syntactic_tag') totals.rejectedSyntacticTags += 1
-    totals.V2_map_entries += f.vocabulary.V2_map_entries
-    totals.V3_split_literal += f.vocabulary.V3_split_literal
-    totals.V4_probed_binding += f.vocabulary.V4_probed_binding
-    totals.V5_inline_probed_array += f.vocabulary.V5_inline_probed_array
-    totals.lookup_record += f.vocabulary.lookup_record
-  }
-  return { kind: 'tracked', totals }
+  return { totals, files }
 }
 
 const fmtDelta = (n: number) => (n > 0 ? `+${n}` : `${n}`)
 
 /**
- * Scan verdict lines: `growth` = one line per debt metric above its allowance; `shrunk` = metrics below it. An
- * `untracked` side judges nothing (bootstrap).
+ * Scan verdict lines: `growth` = per debt metric above its allowance one total line, then each file that grew on it
+ * (`  <root>/<file>: <metric> +n`); `shrunk` = metrics below it.
  */
 export function compareBlDebt(
-  allowance: BlDebtAllowance,
-  current: BlDebtAllowance,
+  allowance: BlDebt,
+  current: BlDebt,
   rootLabel: string,
 ): { growth: string[]; shrunk: string[] } {
   const growth: string[] = []
   const shrunk: string[] = []
-  if (allowance.kind === 'untracked' || current.kind === 'untracked') return { growth, shrunk }
   for (const metric of BL_DEBT_METRICS) {
     const was = allowance.totals[metric]
     const now = current.totals[metric]
-    if (now > was)
+    if (now > was) {
       growth.push(`${rootLabel} debt ${metric}: ${was} -> ${now} (${fmtDelta(now - was)})`)
-    else if (now < was) shrunk.push(`debt ${metric}: ${fmtDelta(now - was)}`)
+      for (const [file, n] of Object.entries(current.files[metric])) {
+        const delta = n - (allowance.files[metric][file] ?? 0)
+        if (delta > 0) growth.push(`  ${rootLabel}/${file}: ${metric} ${fmtDelta(delta)}`)
+      }
+    } else if (now < was) shrunk.push(`debt ${metric}: ${fmtDelta(now - was)}`)
   }
   return { growth, shrunk }
 }
@@ -87,65 +91,4 @@ export function rejectedTagLocations(scanned: readonly BlFileScan[], rootLabel: 
         : [],
     ),
   )
-}
-
-/**
- * Base-ref check: reasons the candidate's committed debt allowance sits above the base ref's. A base without the
- * section is the one-time bootstrap (nothing to compare); a candidate that drops a tracked section is a raise.
- */
-export function blDebtRaised(base: BlDebtAllowance, candidate: BlDebtAllowance): string[] {
-  if (base.kind === 'untracked') return []
-  if (candidate.kind === 'untracked')
-    return [
-      'debt section dropped: the base ref tracks rejectedSyntacticTags / V2..V5 / lookup_record totals',
-    ]
-  return BL_DEBT_METRICS.flatMap(m =>
-    candidate.totals[m] > base.totals[m]
-      ? [`debt ${m} ${base.totals[m]} -> ${candidate.totals[m]}`]
-      : [],
-  )
-}
-
-const isCount = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
-
-/** Strict decode of the optional `debt` member: absent = `untracked`; present = all metrics, counts only. */
-export function decodeBlDebt(
-  raw: unknown,
-):
-  | { readonly kind: 'ok'; readonly debt: BlDebtAllowance }
-  | { readonly kind: 'invalid'; readonly why: string } {
-  if (raw === undefined) return { kind: 'ok', debt: UNTRACKED_BL_DEBT }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    return { kind: 'invalid', why: 'debt: expected { <metric>: count }' }
-  const rec = raw as Record<string, unknown>
-  const extra = Object.keys(rec).filter(k => !(BL_DEBT_METRICS as readonly string[]).includes(k))
-  if (extra.length > 0)
-    return { kind: 'invalid', why: `debt: unknown metric(s) ${extra.join(', ')}` }
-  const totals = {} as Record<BlDebtMetric, number>
-  for (const m of BL_DEBT_METRICS) {
-    const v = rec[m]
-    if (!isCount(v)) return { kind: 'invalid', why: `debt.${m}: expected a count` }
-    totals[m] = v
-  }
-  return { kind: 'ok', debt: { kind: 'tracked', totals } }
-}
-
-/** The `"debt": { ... },` member (one metric per line), or nothing for an `untracked` baseline. */
-export function formatBlDebtLines(debt: BlDebtAllowance, indent: string): string[] {
-  switch (debt.kind) {
-    case 'untracked':
-      return []
-    case 'tracked': {
-      const last = BL_DEBT_METRICS.length - 1
-      const body = BL_DEBT_METRICS.map(
-        (m, i) => `${indent}  "${m}": ${debt.totals[m]}${i === last ? '' : ','}`,
-      )
-      return [`${indent}"debt": {`, ...body, `${indent}},`]
-    }
-    default: {
-      const never: never = debt
-      throw new Error(`unhandled BlDebtAllowance ${JSON.stringify(never)}`)
-    }
-  }
 }

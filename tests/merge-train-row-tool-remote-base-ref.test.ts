@@ -6,15 +6,12 @@
  * clean twin passes, and the failing tool's stderr reaches the outcome detail. A base that does not resolve here
  * stays a fault (never a pass), and a generated-reset ledger line keeps every line of its reason.
  *
- * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`) on the bl-heuristic baseline: a
- * live-shim-pooled regen can lower a subdir total while raising one of its files, and the fence's per-key projection
- * lowers each key independently, so the subset is re-derived through the baseline codec: it passes the strict
- * integrity decode with every per-file and subdir count at or below base. A carried copy its codec rejects is a defect
- * (the reset discards it and regenerates from the base copy).
+ * The same reset's shrink-only fence (ratchet-regen-fence.mts `fenceRatchetRegen`): a regen that both prunes and adds
+ * keeps only its prunes, and a raised count or a new key is the batch's growth. A carried copy that is not JSON is a
+ * defect (the reset skips it).
  *
- * The reset's seed (`seedShrinkOnlyCopy`, in-process): per count key base plus every member's delta over its own fork
- * point, never under the tightest committed value; members' new keys carried, prunes winning; a bl seed is re-derived
- * through the codec. The real-process reset over it: tests/merge-train-shrink-only-reset.test.ts and
+ * The reset's seed (`seedShrinkOnlyCopy`, in-process): members' new keys carried, prunes winning, stale forks ignored.
+ * The real-process reset over it: tests/merge-train-shrink-only-reset.test.ts and
  * tests/merge-train-shrink-only-seed-delta.test.ts.
  */
 import assert from 'node:assert/strict'
@@ -24,18 +21,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  type BlHeuristicBaseline,
-  buildBlHeuristicBaseline,
-  parseBlHeuristicBaseline,
-} from '../scripts/lib/bl-audit-debt.mts'
-import { formatBlHeuristicBaseline } from '../scripts/lib/bl-baseline-format.mts'
-import { UNTRACKED_BL_DEBT } from '../scripts/lib/bl-debt-totals.mts'
 import { formatGeneratedResetFailedLine } from '../scripts/lib/merge-train-generated-reset.mts'
 import {
   fenceRatchetRegen,
   ratchetCopyDefect,
-  ratchetRegenVerdictOverBaseTree,
+  ratchetRegenVerdict,
   seedShrinkOnlyCopy,
 } from '../scripts/lib/ratchet-regen-fence.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
@@ -132,7 +122,7 @@ function sandbox(t: TestContext, tipCount: number) {
     KOVO_POOL_PROBE_FIXTURE: probeFixture({ local: null, [NODE]: IDLE_PROBE }),
     KOVO_SSH_BIN: ssh,
     KOVO_SCP_BIN: scp,
-    KOVO_MANIFEST_BL_CHECK_CMD: JSON.stringify([process.execPath, check]),
+    KOVO_MANIFEST_UNWIRED_CHECK_CMD: JSON.stringify([process.execPath, check]),
     KOVO_GATE_BASE_REF: 'main',
   }
   delete env.NODE_TEST_CONTEXT
@@ -146,7 +136,7 @@ function sandbox(t: TestContext, tipCount: number) {
     driver,
     [
       `const m = await import(${JSON.stringify(lib('merge-train-manifest-conflict.mts'))})`,
-      `const row = m.generatedJsonRegenCommands(process.env).find(r => r.path === 'scripts/bl-heuristic-baseline.json')`,
+      `const row = m.generatedJsonRegenCommands(process.env).find(r => r.path === 'scripts/unwired-baseline.json')`,
       `const say = line => void process.stderr.write(line + '\\n')`,
       `const out = m.runGeneratedJsonCheck(row, ${JSON.stringify(local)}, process.env, say)`,
       `process.stdout.write(JSON.stringify(out) + '\\n')`,
@@ -208,139 +198,49 @@ test('generated-reset ledger line keeps every line of a reason (the stderr tail 
   )
 })
 
-type Files = Record<string, { regexHits: number; wordlistSets: number }>
-
-function baseline(files: Files): BlHeuristicBaseline {
-  const zeroFree = (m: 'regexHits' | 'wordlistSets') =>
-    Object.fromEntries(Object.entries(files).flatMap(([f, c]) => (c[m] ? [[f, c[m]]] : [])))
-  const regexHits = zeroFree('regexHits')
-  const wordlistSets = zeroFree('wordlistSets')
-  const total = { regexHits: 0, wordlistSets: 0 }
-  const subdirs: Record<string, { regexHits: number; wordlistSets: number }> = {}
-  for (const [f, c] of Object.entries(files)) {
-    const sub = (subdirs[f.split('/')[0]!] ??= { regexHits: 0, wordlistSets: 0 })
-    sub.regexHits += c.regexHits
-    sub.wordlistSets += c.wordlistSets
-    total.regexHits += c.regexHits
-    total.wordlistSets += c.wordlistSets
-  }
-  return {
-    schema: 'kovo.bl-heuristic-baseline/v1',
-    root: 'src',
-    total,
-    subdirs,
-    files: { regexHits, wordlistSets },
-    debt: UNTRACKED_BL_DEBT,
-  }
-}
-
-function blTmpFile(t: TestContext, text: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'bl-reset-fence-'))
+test('a fenced regen that prunes and adds keeps only its prunes, and only when the row check passes', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'reset-fence-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const file = join(dir, 'bl-heuristic-baseline.json')
-  writeFileSync(file, text)
-  return file
-}
-
-/** Every per-file and subdir count of `b` is at or below `base`'s (absent = 0). */
-function assertNoneAbove(b: BlHeuristicBaseline, base: BlHeuristicBaseline): void {
-  for (const m of ['regexHits', 'wordlistSets'] as const) {
-    for (const [f, n] of Object.entries(b.files[m]))
-      assert.ok(n <= (base.files[m][f] ?? 0), `files.${m}.${f} ${n} > base`)
-    for (const [s, c] of Object.entries(b.subdirs))
-      assert.ok(c[m] <= (base.subdirs[s]?.[m] ?? 0), `subdirs.${s}.${m} ${c[m]} > base`)
-    assert.ok(b.total[m] <= base.total[m], `total.${m} > base`)
-  }
-}
-
-test('fenced subset of a pooled regen re-derives subdirs and passes integrity, none above base', t => {
-  const base = baseline({
-    'boundary/a.ts': { regexHits: 10, wordlistSets: 2 },
-    'boundary/b.ts': { regexHits: 5, wordlistSets: 1 },
-    'boundary/c.ts': { regexHits: 4, wordlistSets: 0 },
-    'core/d.ts': { regexHits: 3, wordlistSets: 1 },
+  const file = join(dir, 'baseline.json')
+  const doc = (keys: string[], cycles: string[]) =>
+    `${JSON.stringify({ version: 1, allowedCycles: cycles, baselinedExports: keys }, null, 2)}\n`
+  const pre = doc(['a', 'b', 'c'], ['x -> y -> x'])
+  // The regen drops b, adds z, and writes the cycle from its other start node (the same member).
+  const out = doc(['a', 'c', 'z'], ['y -> x -> y'])
+  writeFileSync(file, out)
+  const kept = fenceRatchetRegen(file, pre, pre, () => ({ kind: 'passed' }) as const)
+  assert.deepEqual(kept, {
+    kind: 'shrink-subset',
+    growth: ['pre-regen: +baselinedExports ="z"', 'base: +baselinedExports ="z"'],
   })
-  const baseText = formatBlHeuristicBaseline(base)
-  // The pooled regen: boundary shrinks overall (19/3 -> 14/3) while b.ts rises and c.ts disappears.
-  const out = baseline({
-    'boundary/a.ts': { regexHits: 4, wordlistSets: 1 },
-    'boundary/b.ts': { regexHits: 10, wordlistSets: 2 },
-    'core/d.ts': { regexHits: 3, wordlistSets: 1 },
-  })
-  const file = blTmpFile(t, formatBlHeuristicBaseline(out))
-  const v = fenceRatchetRegen(file, baseText, baseText, () => {
-    parseBlHeuristicBaseline(readFileSync(file, 'utf8'), file) // throws on integrity mismatch
-    return { kind: 'passed' } as const
-  })
-  assert.equal(v.kind, 'shrink-subset', JSON.stringify(v))
-  const text = readFileSync(file, 'utf8')
-  const kept = parseBlHeuristicBaseline(text, file)
-  assertNoneAbove(kept, base)
-  assert.deepEqual(kept.files.regexHits, { 'boundary/a.ts': 4, 'boundary/b.ts': 5, 'core/d.ts': 3 })
-  assert.deepEqual(kept.subdirs.boundary, { regexHits: 9, wordlistSets: 2 })
-  assert.deepEqual(kept.total, { regexHits: 12, wordlistSets: 3 })
-  assert.equal(text, formatBlHeuristicBaseline(kept), 'written in the codec layout')
-})
-
-test('a carried copy that fails integrity is a defect; a consistent copy and a non-bl copy are not', () => {
-  const ok = baseline({ 'boundary/a.ts': { regexHits: 2, wordlistSets: 1 } })
-  assert.equal(ratchetCopyDefect(formatBlHeuristicBaseline(ok)), null)
-  // Drift the committed (codec) JSON form, never the in-memory ADT.
-  const drifted = {
-    ...JSON.parse(formatBlHeuristicBaseline(ok)),
-    subdirs: { boundary: { regexHits: 7, wordlistSets: 1 } },
-  }
-  assert.match(ratchetCopyDefect(JSON.stringify(drifted)) ?? '', /integrity mismatch/)
-  assert.match(ratchetCopyDefect('{') ?? '', /not JSON/)
-  assert.equal(ratchetCopyDefect('{"allowed":["x"]}\n'), null)
-  // buildBlHeuristicBaseline is the generator's own builder: its output is never a defect.
-  assert.equal(
-    ratchetCopyDefect(formatBlHeuristicBaseline(buildBlHeuristicBaseline('src', []))),
-    null,
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).baselinedExports, ['a', 'c'])
+  writeFileSync(file, out)
+  const failed = { kind: 'failed', detail: 'z is unwired' } as const
+  const refused = fenceRatchetRegen(file, pre, pre, () => failed)
+  assert.equal(refused.kind === 'growth' && refused.subsetCheck, failed)
+  writeFileSync(file, doc(['a'], []))
+  assert.deepEqual(
+    fenceRatchetRegen(file, pre, pre, () => assert.fail('a pure prune needs no subset check')),
+    { kind: 'shrink-only' },
   )
 })
 
-test('seed: per key base plus each member delta, never under the tightest; prunes win; stale forks ignored', () => {
-  const base = JSON.stringify({
-    counts: { a: 5, b: 5, c: 5, d: 5 },
-    list: ['p', 'q'],
-    name: 'base',
-  })
+test('a carried copy that is not JSON is a defect; any JSON copy is not', () => {
+  assert.match(ratchetCopyDefect('{') ?? '', /not JSON/)
+  assert.equal(ratchetCopyDefect('{"allowed":["x"]}\n'), null)
+})
+
+test('seed: members new keys are carried, prunes win, stale forks and scalar rewrites are ignored', () => {
+  const doc = (list: string[], name: string) => JSON.stringify({ list, name })
+  const base = doc(['p', 'q', 's'], 'base')
   const members = [
-    // m1 forked at base: lowers a, raises b (a move), removes c, adds e, adds list member r, renames.
-    {
-      label: 'm1',
-      fork: base,
-      head: JSON.stringify({
-        counts: { a: 2, b: 7, d: 5, e: 1 },
-        list: ['p', 'q', 'r'],
-        name: 'x',
-      }),
-    },
-    // m2 forked at an older main (d was 9, f existed, q absent): lowers d below base only.
-    {
-      label: 'm2',
-      fork: JSON.stringify({ counts: { a: 5, b: 5, c: 5, d: 9, f: 1 }, list: ['p'] }),
-      head: JSON.stringify({ counts: { a: 5, b: 5, c: 5, d: 4, f: 1 }, list: ['p'] }),
-    },
-    // m3 raises d to 6 (m2's committed 4 is tighter) and adds e at 3 (composed with m1's 1: the merged tree holds
-    // both members' additions).
-    {
-      label: 'm3',
-      fork: base,
-      head: JSON.stringify({
-        counts: { a: 5, b: 5, c: 5, d: 6, e: 3 },
-        list: ['p', 'q'],
-        name: 'base',
-      }),
-    },
+    // m1 forked at base: adds r, prunes s, renames.
+    { label: 'm1', fork: base, head: doc(['p', 'q', 'r'], 'x') },
+    // m2 forked at an older main (o existed, q absent): prunes p only; main's own o / q changes stand.
+    { label: 'm2', fork: doc(['o', 'p', 's'], 'base'), head: doc(['o', 's'], 'base') },
   ]
   const seeded = JSON.parse(seedShrinkOnlyCopy(base, members, () => true))
-  assert.deepEqual(seeded, {
-    counts: { a: 2, b: 7, d: 4, e: 4 },
-    list: ['p', 'q', 'r'],
-    name: 'base',
-  })
+  assert.deepEqual(seeded, { list: ['q', 'r'], name: 'base' })
   // Admission refuses a new array member; nothing touched returns the base text verbatim.
   const refused = JSON.parse(seedShrinkOnlyCopy(base, members.slice(0, 1), () => false))
   assert.deepEqual(refused.list, ['p', 'q'])
@@ -348,96 +248,6 @@ test('seed: per key base plus each member delta, never under the tightest; prune
     seedShrinkOnlyCopy(base, [{ label: 'm', fork: base, head: base }], () => true),
     base,
   )
-})
-
-/** A bl baseline over per-file `regexHits` (zero `wordlistSets`), in the codec layout. */
-const blOf = (regexHits: Record<string, number>, zeroSubdirs: readonly string[] = []): string => {
-  const b = baseline(
-    Object.fromEntries(
-      Object.entries(regexHits).map(([f, n]) => [f, { regexHits: n, wordlistSets: 0 }]),
-    ),
-  )
-  const zero = Object.fromEntries(zeroSubdirs.map(s => [s, { regexHits: 0, wordlistSets: 0 }]))
-  return formatBlHeuristicBaseline({ ...b, subdirs: { ...b.subdirs, ...zero } })
-}
-
-test('seed: a bl baseline re-derives subdirs and total from the seeded per-file counts', () => {
-  const base = blOf({ 'app/w.ts': 3, 'core/x.ts': 5 })
-  // Member 1's committed regen: a regex moved into a new core/y.ts, a new zero subdir, every subdir tighter.
-  const head = blOf({ 'app/w.ts': 2, 'core/x.ts': 2, 'core/y.ts': 1 }, ['session'])
-  const seeded = seedShrinkOnlyCopy(base, [{ label: 'm1', fork: base, head }], () => true)
-  assert.equal(seeded, head)
-  // A second member lowering app/w.ts further: subdirs and total follow the seeded files, not either copy.
-  const m2 = blOf({ 'app/w.ts': 1, 'core/x.ts': 5 })
-  const both = seedShrinkOnlyCopy(
-    base,
-    [
-      { label: 'm1', fork: base, head },
-      { label: 'm2', fork: base, head: m2 },
-    ],
-    () => true,
-  )
-  assert.equal(ratchetCopyDefect(both), null)
-  const kept = parseBlHeuristicBaseline(both, 'seed')
-  assert.deepEqual(kept.files.regexHits, { 'app/w.ts': 1, 'core/x.ts': 2, 'core/y.ts': 1 })
-  assert.deepEqual(kept.subdirs, {
-    app: { regexHits: 1, wordlistSets: 0 },
-    core: { regexHits: 3, wordlistSets: 0 },
-    session: { regexHits: 0, wordlistSets: 0 },
-  })
-  assert.deepEqual(kept.total, { regexHits: 4, wordlistSets: 0 })
-})
-
-test('seed: one member lowering a count never erases another member moving a hit into it (clean pair passes)', t => {
-  // Base f1=5, f2=2 (subdir 7). m1 deletes 2 hits in f1 (f1=3); m2 moves one hit from f2 into f1 (f1=6, f2=1).
-  const base = blOf({ 'app/f1.ts': 5, 'app/f2.ts': 2 })
-  const m1 = blOf({ 'app/f1.ts': 3, 'app/f2.ts': 2 })
-  const m2 = blOf({ 'app/f1.ts': 6, 'app/f2.ts': 1 })
-  const seed = seedShrinkOnlyCopy(
-    base,
-    [
-      { label: 'm1', fork: base, head: m1 },
-      { label: 'm2', fork: base, head: m2 },
-    ],
-    () => true,
-  )
-  // The merged tree's scan: f1 = 5 - 2 + 1 = 4, f2 = 1, subdir 5 (no looser than base's 7).
-  const merged = parseBlHeuristicBaseline(blOf({ 'app/f1.ts': 4, 'app/f2.ts': 1 }), 'merged')
-  const seeded = parseBlHeuristicBaseline(seed, 'seed')
-  assert.ok(
-    seeded.files.regexHits['app/f1.ts']! >= 4,
-    `seed f1 ${seeded.files.regexHits['app/f1.ts']} < merged 4`,
-  )
-  assert.ok(seeded.subdirs.app!.regexHits <= 7, 'seed never looser than base at the gate (subdir)')
-  // The reset: the regen writes the merged scan; the fence judges it against the seed; the row check is the scan.
-  const file = blTmpFile(t, formatBlHeuristicBaseline(merged))
-  const v = fenceRatchetRegen(file, seed, seed, () => {
-    const b = parseBlHeuristicBaseline(readFileSync(file, 'utf8'), file)
-    return b.subdirs.app!.regexHits >= merged.subdirs.app!.regexHits
-      ? ({ kind: 'passed' } as const)
-      : ({ kind: 'failed', detail: 'subdir app above baseline' } as const)
-  })
-  assert.equal(v.kind, 'shrink-only', JSON.stringify(v))
-  assert.deepEqual(parseBlHeuristicBaseline(readFileSync(file, 'utf8'), file).subdirs.app, {
-    regexHits: 5,
-    wordlistSets: 0,
-  })
-})
-
-test('seed: two members moving hits into one key compose (base + every delta), never the lowest head', () => {
-  const base = JSON.stringify({ counts: { f1: 5 } })
-  const head = (n: number) => JSON.stringify({ counts: { f1: n } })
-  const seeded = JSON.parse(
-    seedShrinkOnlyCopy(
-      base,
-      [
-        { label: 'm1', fork: base, head: head(6) },
-        { label: 'm2', fork: base, head: head(6) },
-      ],
-      () => true,
-    ),
-  )
-  assert.deepEqual(seeded, { counts: { f1: 7 } })
 })
 
 test('a branch deleting a train-owned generated JSON is blamed (exit 1, ledgered on it alone), never a batch infra fault', t => {
@@ -499,57 +309,25 @@ test('a branch deleting a train-owned generated JSON is blamed (exit 1, ledgered
   )
 })
 
-test('ratchetRegenVerdictOverBaseTree: growth the base tree measures is carried, beyond it refuses, unmeasured fails closed', () => {
+test('ratchetRegenVerdict: a new key or a raised count is growth over each copy it exceeds, a cut is not', () => {
   const doc = (files: Record<string, number>) => `${JSON.stringify({ files })}\n`
   const committed = doc({ 'core/x.ts': 5 })
-  const baseTree = doc({ 'core/x.ts': 5, 'core/k.ts': 1 })
-  let measured = 0
-  const measure = () => {
-    measured++
-    return { kind: 'measured', text: baseTree } as const
-  }
-  // shrink-only over the committed copy: the base tree is never measured
-  const shrunk = ratchetRegenVerdictOverBaseTree(
-    doc({ 'core/x.ts': 3 }),
-    committed,
-    committed,
-    measure,
-  )
-  assert.deepEqual(shrunk, { kind: 'shrink-only' })
-  assert.equal(measured, 0)
-  // the base tree's own lagging hit: carried
-  const carried = doc({ 'core/x.ts': 3, 'core/k.ts': 1 })
-  assert.deepEqual(ratchetRegenVerdictOverBaseTree(carried, committed, committed, measure), {
+  assert.deepEqual(ratchetRegenVerdict(doc({ 'core/x.ts': 3 }), committed, committed), {
     kind: 'shrink-only',
   })
-  assert.equal(measured, 1)
-  // raised past the base tree's measurement, or a key it lacks: the batch's growth
-  const grown = ratchetRegenVerdictOverBaseTree(
-    doc({ 'core/x.ts': 3, 'core/k.ts': 2, 'core/z.ts': 1 }),
-    committed,
-    committed,
-    measure,
+  assert.deepEqual(
+    ratchetRegenVerdict(
+      doc({ 'core/x.ts': 6, 'core/z.ts': 1 }),
+      committed,
+      doc({ 'core/x.ts': 6 }),
+    ),
+    {
+      kind: 'growth',
+      growth: [
+        'pre-regen: files core/x.ts 5 -> 6',
+        'pre-regen: +files core/z.ts',
+        'base: +files core/z.ts',
+      ],
+    },
   )
-  assert.deepEqual(grown, {
-    kind: 'growth',
-    growth: [
-      'pre-regen: files core/k.ts 1 -> 2',
-      'pre-regen: +files core/z.ts',
-      'base: files core/k.ts 1 -> 2',
-      'base: +files core/z.ts',
-    ],
-  })
-  // no measurement: the strict verdict, its reason appended
-  const strict = ratchetRegenVerdictOverBaseTree(carried, committed, committed, () => ({
-    kind: 'unmeasured',
-    reason: 'generator failed',
-  }))
-  assert.deepEqual(strict, {
-    kind: 'growth',
-    growth: [
-      'pre-regen: +files core/k.ts',
-      'base: +files core/k.ts',
-      'base-tree: unmeasured (generator failed)',
-    ],
-  })
 })

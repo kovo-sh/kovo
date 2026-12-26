@@ -14,9 +14,8 @@
  *   - A `fence: 'none'` row (the kernel manifest) whose generator gives no pass fails closed: `failed` when it named a
  *     verdict (exit 1), `infra_fault` when it never did (unplaced, spawn error, timeout, kill; the train's `toolFail`).
  *   - A `fence: 'shrink-only'` row (a ratchet baseline) keeps the branch's copy when the generator refuses or its output
- *     grows over the pre-regen / target copy beyond what the target TREE itself measures (ratchet-regen-fence.mts
- *     `ratchetRegenVerdictOverBaseTree`, merge-train-manifest-conflict.mts `measureBaseTree`): the gate judges it as
- *     before, so the regen never raises a key past the target tree's own measurement.
+ *     grows over the pre-regen / target copy (ratchet-regen-fence.mts `ratchetRegenVerdict`): the gate judges it as
+ *     before, so the regen never raises a key.
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -30,7 +29,6 @@ import {
 import {
   type GeneratedJsonRegen,
   generatedJsonRegenCommands,
-  measureBaseTree,
   regenTriggeredBy,
   runGeneratedJsonRegen,
   toolFail,
@@ -38,7 +36,7 @@ import {
 } from './merge-train-manifest-conflict.mts'
 import type { FaultOutcome } from './merge-infra-verdict.mts'
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
-import { ratchetRegenVerdictOverBaseTree } from './ratchet-regen-fence.mts'
+import { ratchetRegenVerdict } from './ratchet-regen-fence.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -99,7 +97,7 @@ function staleRows(wt: string, target: string, env: Env): readonly GeneratedJson
 function regenRow(
   wt: string,
   row: GeneratedJsonRegen,
-  target: string,
+  targetRef: string,
   i: TargetManifestRegenInput,
 ): FaultOutcome | null {
   const file = join(wt, row.path)
@@ -113,15 +111,8 @@ function regenRow(
   if (row.fence === 'none') return toolFail(out)
   if (out.kind !== 'passed') return keep(`generator ${out.kind}: ${out.detail}`)
   try {
-    const v = ratchetRegenVerdictOverBaseTree(
-      readFileSync(file, 'utf8'),
-      pre,
-      blobAt(wt, target, row.path, i.env),
-      () =>
-        measureBaseTree({ repo: wt, rev: target, depsSource: wt }, row.path, i.env, bwt =>
-          runGeneratedJsonRegen(row, bwt, i.env, i.say),
-        ),
-    )
+    const target = blobAt(wt, targetRef, row.path, i.env)
+    const v = ratchetRegenVerdict(readFileSync(file, 'utf8'), pre, target)
     return v.kind === 'shrink-only' ? null : keep(`growth refused: ${v.growth.join(', ')}`)
   } catch (err) {
     return keep(`unjudgeable output: ${(err as Error).message}`)

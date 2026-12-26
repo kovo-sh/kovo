@@ -18,7 +18,7 @@
  * `<state>/sync-priorities-wt-cache.json` (scripts/lib/sync-priorities-wt-cache.mts), so an idle fleet costs ~0 subprocesses.
  * `--gc-stale` then removes up to 50 merged + clean + idle `agents/*` worktrees (fleet-gc invariants; `--dry-run` plans only).
  * Refreshes `~/runs/kovo-north-star.md` when the board or advisory index exists, or `--north-star <path>` is given.
- * Its Section 2 is re-derived every tick from on-disk ground truth (canary loops, hunt scorecard, heuristic baseline,
+ * Its Section 2 is re-derived every tick from on-disk ground truth (canary loops, hunt scorecard, live heuristic scan,
  * bug-hunt cycles, live DAGs, 24h merges); `<state>/north-star-priorities.json` only orders rows and adds impact text.
  * Usage: node scripts/sync-priorities.mjs [--out <path>] [--north-star <path>] [--repo <path>] [--registry <path>]
  *        [--quiet] [--gc-stale [--dry-run]]
