@@ -75,6 +75,19 @@ function showsCanary(graph: EvidenceFactGraph, f: FactExchange, reply: Reply): b
   )
 }
 
+/** Each credentialed reader the exact address of `anon` served. */
+const readersOf = (graph: EvidenceFactGraph, anon: FactExchange): readonly FactExchange[] =>
+  graph.exchanges.filter(
+    f =>
+      f.canonicalActor !== null &&
+      f.hasAuthHeaders &&
+      f.isSubstantive &&
+      f.origin === anon.origin &&
+      f.pathAndQuery === anon.pathAndQuery &&
+      bindOperationPair(f, anon) &&
+      statusAdmitsOk(f.status, 'veto'),
+  )
+
 /** What the reply alone decides, before any control: `null` when only an absent-object differential can. */
 function replyAlone(graph: EvidenceFactGraph, anon: FactExchange): SoftErrorVetoDecision | null {
   if (anon.transport !== 'rest' || anon.method !== 'GET' || !statusAdmitsOk(anon.status, 'veto'))
@@ -91,16 +104,7 @@ function replyAlone(graph: EvidenceFactGraph, anon: FactExchange): SoftErrorVeto
   )
   if (filled || dataBesideError(reply.value) === undefined) return keepVeto('not_soft_error')
   // Each credentialed reader of the same address was served something this reply does not say.
-  const records = graph.exchanges.filter(
-    f =>
-      f.canonicalActor !== null &&
-      f.hasAuthHeaders &&
-      f.isSubstantive &&
-      f.origin === anon.origin &&
-      f.pathAndQuery === anon.pathAndQuery &&
-      bindOperationPair(f, anon) &&
-      statusAdmitsOk(f.status, 'veto'),
-  )
+  const records = readersOf(graph, anon)
   const more = (f: FactExchange): boolean =>
     [...(replyOf(f)?.leaves ?? [])].some(v => !reply.leaves.has(v))
   return records.length > 0 && records.every(more) ? null : keepVeto('not_soft_error')
@@ -114,9 +118,25 @@ const names = (text: string, id: string): boolean =>
 const ADDRESS_DELIMITER = /([/?&=#])/
 
 const unjoined = (text: string): string => text.replaceAll('-', '.').replaceAll('_', '.')
-/** `text` names `id`, raw or decoded, also as one part of a `-` / `_` joined token (`item-42`). */
+const bare = (text: string): string => text.replaceAll('-', '').replaceAll('_', '')
+/** `text` names `id`, raw or decoded, also as one part of a `-` / `_` joined token (`item-42`) or without its joints. */
 const carries = (text: string, id: string): boolean =>
-  [text, canonicalizeReflectionText(text).text].some(t => names(unjoined(t), unjoined(id)))
+  [text, canonicalizeReflectionText(text).text].some(
+    t => names(unjoined(t), unjoined(id)) || (bare(id) !== '' && names(bare(t), bare(id))),
+  )
+const folded = (text: string): string => text.trim().toLowerCase()
+/** Every text and number the credentialed readers of `anon`'s address were served: each may be another key of the object. */
+function recordKeys(graph: EvidenceFactGraph, anon: FactExchange): ReadonlySet<string> {
+  const keys = readersOf(graph, anon)
+    .flatMap(f => [...(replyOf(f)?.leaves ?? [])])
+    .filter(v => typeof v === 'string' || typeof v === 'number')
+  return new Set(keys.map(v => folded(String(v))).filter(k => k !== ''))
+}
+/** `text` is, raw or decoded (`+` a space too), one whole value of `keys`. */
+const isKey = (text: string, keys: ReadonlySet<string>): boolean =>
+  [text, text.replaceAll('+', ' ')].some(
+    t => keys.has(folded(t)) || keys.has(folded(canonicalizeReflectionText(t).text)),
+  )
 // @syntactic-regex: rfc RFC 3986 3.2.2 — an IP-literal or IPv4 host: an address whose octets name no object
 const IP_HOST = /^\[|^[\d.]+$/
 /**
@@ -134,18 +154,28 @@ function besideAddress(trio: readonly FactExchange[]): readonly string[] | null 
 
 /**
  * Both control addresses are `anon`'s with its one `target` slot swapped, and that slot is the only place any of the
- * three requests names a real object: one left anywhere else would let a teaser of it repeat across both controls.
+ * three requests names a real object: one left anywhere else would let a teaser of it repeat across both controls. A
+ * query or header value equal to one of the record's own (`keys`: its reference, its slug) may select it just as well.
  */
-function swapsOneSlot(anon: FactExchange, c: readonly FactExchange[], ids: Ids, want: string) {
+function swapsOneSlot(
+  anon: FactExchange,
+  c: readonly FactExchange[],
+  ids: Ids,
+  want: string,
+  keys: ReadonlySet<string>,
+): boolean {
   const beside = besideAddress([anon, ...c])
   if (beside === null) return false
   const isWant = ids[0].toLowerCase() === want
   const objects = [ids[0], want, ...(isWant ? [] : anon.objectIds)].filter(id => id !== '')
   const slots = anon.pathAndQuery.split(ADDRESS_DELIMITER)
+  const query = slots.includes('?') ? slots.indexOf('?') : slots.length
   return [(id: string) => id, encoded].some(spell => {
     const at = slots.indexOf(spell(ids[0]))
     const others = [...slots.filter((_, i) => i !== at), ...beside]
     if (at < 0 || others.some(s => objects.some(id => carries(s, id)))) return false
+    const values = [...slots.filter((_, i) => i > query && i !== at), ...beside]
+    if (values.some(s => isKey(s, keys))) return false
     return c.every((x, n) => x.pathAndQuery === slots.with(at, spell(ids[n + 1]!)).join(''))
   })
 }
@@ -186,7 +216,7 @@ function custodyHolds(
     new Set(ids.map(id => id.toLowerCase())).size === 3 &&
     ids.every(id => id.trim() !== '') &&
     trio.every(f => credentialFree(f) && sameRequest(f) && f.hostOrderStamp === 'stamped') &&
-    swapsOneSlot(anon, [c1, c2], ids, want) &&
+    swapsOneSlot(anon, [c1, c2], ids, want, recordKeys(graph, anon)) &&
     !graph.exchanges.some(
       f => f !== c1 && f !== c2 && (mayName(f, ids[1]) || mayName(f, ids[2])),
     ) &&

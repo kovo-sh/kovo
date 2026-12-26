@@ -267,6 +267,26 @@ test('@kernel P0 edc5bfe33e28 TP: headers and an IP host that name no object sti
   )
 })
 
+test('@kernel R3-05 FP: another key of the record, or its id without joints, left in both controls proves nothing', () => {
+  const body = () => TEASER
+  const record = { ...RECORD, slug: 'Blue lamp', number: 447100 }
+  for (const q of ['reference=1250-77', 'slug=blue+lamp', 'slug=Blue%20Lamp', 'n=447100'])
+    assert.equal(veto({ record, body, path: id => `/api/items/${id}?${q}` }), CUSTODY, q)
+  for (const v of ['1250-77', 'blue%20lamp', '447100', 'itema1'])
+    assert.equal(veto({ record, body, patch: sends({ 'x-item-ref': v }) }), CUSTODY, v)
+  const id = '3f2b8c1e-9d4a-4e6f-8a7b-1c2d3e4f5a6b'
+  const ids = [id, `${id.slice(0, -1)}c`, `${id.slice(0, -1)}d`] as const
+  const patch = sends({ 'x-item-id': id.replaceAll('-', '') })
+  assert.equal(veto({ ids, record: { ...RECORD, id }, body, patch }), CUSTODY)
+})
+
+test('@kernel R3-05 TP: a query, a header and a path container that select no record still lift the veto', () => {
+  const record = { ...RECORD, tenant_id: 'tenant-a', active: true }
+  const path = (id: string) => `/api/tenants/tenant-a/items/${id}?view=full&pretty=true`
+  const patch = sends({ 'x-api-version': '2025-07' })
+  assert.equal(veto({ record, body: () => plain, path, patch }), null)
+})
+
 test('FP: a genuine sighting outranks an undecided soft error', () => {
   const extra = [hop('pub', 9, '/api/items/item_a1', RECORD)]
   assert.equal(veto({ body: () => plain, pair: null }), MISSING)

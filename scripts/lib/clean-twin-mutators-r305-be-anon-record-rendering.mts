@@ -11,7 +11,7 @@
  *
  * `nameTargetInAbsentControls` (P0 kernel-r305-aks-w1e-absent-r-1e776edd8c02-p0-881d6513a6) gives the soft reply the
  * host's two absent-object controls, all three answered one teaser, while a header or the origin host still names the
- * real object: the swapped path slot then proves nothing. Its control, `withAbsentTrio` with no such header, must still
+ * real object, by its id or by another key of its record: the swapped path slot then proves nothing. Its control, `withAbsentTrio` with no such header, must still
  * confirm. Seeds: the `beside-error` lane of
  * `clean-twin-fuzz-shards.mts`.
  */
@@ -61,7 +61,13 @@ export const R305_BE_VARIANTS = {
     'error_prose',
     'envelope_title',
   ],
-  nameTargetInAbsentControls: ['header', 'joined_header', 'encoded_header', 'origin_host'],
+  nameTargetInAbsentControls: [
+    'header',
+    'joined_header',
+    'encoded_header',
+    'origin_host',
+    'record_key_header',
+  ],
 } as const
 export type R305BEMutatorName = keyof typeof R305_BE_VARIANTS
 type VariantOf<N extends R305BEMutatorName> = (typeof R305_BE_VARIANTS)[N][number]
@@ -176,6 +182,8 @@ const LEFT_BEHIND: { readonly [K in VariantOf<'nameTargetInAbsentControls'>]: Mu
   encoded_header: withAbsentTrio(id => ({
     'x-item-ref': `%${id.charCodeAt(0).toString(16)}${id.slice(1)}`,
   })),
+  // Another key of the same record: its title selects the object as well as its id does.
+  record_key_header: withAbsentTrio(() => ({ 'x-item-title': encodeURIComponent(LEAVES.title) })),
   origin_host: withAbsentTrio(
     () => ({}),
     id => `http://${id.toLowerCase()}.example.test`,
