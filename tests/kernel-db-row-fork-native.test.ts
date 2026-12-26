@@ -7,7 +7,8 @@
  * writes that record. bob's write stayed on its fork, so it says nothing about the row the second proof read:
  *   - TP twin: the app lets alice past the owner check, and the bracket confirms;
  *   - clean twins: the app checks the owner; or it checks the owner and a stateless share link bob minted for alice on the FIRST
- *     fork opens the record on the second, sent in the query or in a credential header the script sets (pmr-785fbefba5cc).
+ *     fork opens the record on the second, sent in the query (whole, or composed into a longer value) or in a credential
+ *     header the script sets (pmr-785fbefba5cc).
  *     State stays on its fork, a value travels, so that link keeps its veto.
  */
 import assert from 'node:assert/strict'
@@ -79,6 +80,13 @@ const shareOf = (id: string, invitee: string): string =>
 /** The headers the app also reads a share link from. */
 const LINK_HEADERS = ['x-access-token', 'x-token'] as const
 
+/** How a client may send the link the app handed it as `{ link }`: under a prefix the app strips, plain or encoded. */
+const COMPOSED = {
+  'a version prefix': (link: string) => `v1.${link}`,
+  'an unseparated prefix': (link: string) => `v1${link}`,
+  'a base64url pair': (link: string) => Buffer.from(`alice:${link}`).toString('base64url'),
+} as const
+
 let universes = 0
 async function serveUniverse(t: TestContext, check: Check) {
   const file = join(dir, `universe-${++universes}.sqlite`)
@@ -107,7 +115,10 @@ async function serveUniverse(t: TestContext, check: Check) {
     if (row === undefined) return [404, { error: 'not_found' }]
     const share = shareOf(id, actor)
     const shared =
-      url.searchParams.get('share') === share || LINK_HEADERS.some(h => headers[h] === share)
+      LINK_HEADERS.some(h => headers[h] === share) ||
+      [share, ...Object.values(COMPOSED).map(compose => compose(share))].includes(
+        url.searchParams.get('share') ?? '',
+      )
     const allowed =
       row.owner_id === USER[actor] || shared || (check === 'legacy_skip' && actor === 'alice')
     if (!allowed) return [403, { error: 'forbidden' }]
@@ -208,6 +219,26 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
       assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
     })
   }
+
+  for (const [form, compose] of Object.entries(COMPOSED)) {
+    test(`clean twin: that link sent in the query under ${form} keeps its veto`, async t => {
+      const r = await proveTwice(
+        t,
+        'enforced',
+        MINT_SHARE,
+        FOREIGN_WRITE(`?share=${compose(SHARE)}`),
+      )
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
+    })
+  }
+
+  test('TP twin: a composed value no foreign answer showed leaves the bracket its own fork', async t => {
+    const write = FOREIGN_WRITE('?share=v1.8c41f7d2a96b3e05')
+    const r = await proveTwice(t, 'legacy_skip', OWNER_WRITE, write)
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.count('db_bracket.foreign_fork_set_aside') > 0, r.dump)
+  })
 
   test('TP twin: a write with a script credential confirms beside an owner read on another fork', async t => {
     const read = `await kovo.http('bob', '${RECORD}');`
