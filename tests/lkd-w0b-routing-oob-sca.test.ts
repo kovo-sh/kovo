@@ -126,7 +126,9 @@ function appForks(t: TestContext, app: () => Handler): LabForkPort {
         origin: server.origin,
         containerName: container,
         fsSentinel: { kind: 'not_mounted' as const },
-        connections: [{ engine: 'sqlite' as const, container, file: `/data/${forkId}.db` }] as const,
+        connections: [
+          { engine: 'sqlite' as const, container, file: `/data/${forkId}.db` },
+        ] as const,
       }
       return { kind: 'forked', fork: pooledFork(fork, server.close) }
     },
@@ -303,7 +305,13 @@ describe('X2: preflight accepts only names with a live producer', () => {
   it('each folded alias settles through its one owning route', () => {
     const owners = {
       timing_dose: ['timing', 'blind_sqli', 'sqli_time', 'sql_time'],
-      query_differential: ['sqli', 'sql_injection', 'boolean_sqli', 'sqli_status', 'status_boolean'],
+      query_differential: [
+        'sqli',
+        'sql_injection',
+        'boolean_sqli',
+        'sqli_status',
+        'status_boolean',
+      ],
       header_contract: ['redirect', 'url_redirect', 'unvalidated_redirect'],
       economic_conservation: ['race', 'race_condition', 'double_spend', 'oversell', 'toctou'],
       oob_custody: ['ssrf', 'xxe', 'blind_xxe'],
@@ -315,7 +323,13 @@ describe('X2: preflight accepts only names with a live producer', () => {
   })
 
   it('a name no single route owns is refused with the routes that could settle it', () => {
-    for (const n of ['business_logic', 'mass_assignment', 'webhook_forgery', 'authorization', 'csrf'])
+    for (const n of [
+      'business_logic',
+      'mass_assignment',
+      'webhook_forgery',
+      'authorization',
+      'csrf',
+    ])
       assert.equal(accepts(n), false, n)
     assert.match(oracleNotRoutableHint('csrf'), /browser_csrf/)
     assert.match(oracleNotRoutableHint('signed_url_mint'), /signed_url_upload_policy/)
