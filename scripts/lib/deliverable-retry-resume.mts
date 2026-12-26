@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PREFLIGHT_INFRA_FAULT } from './dag-runner.mts'
 import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from './host-deliverable-gate.mts'
-import { spawnCollect } from './kovo-dispatch-merge-spawn.mts'
+import { spawnCollect, type CollectedRun } from './kovo-dispatch-merge-spawn.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -74,17 +74,32 @@ export function attachDeliverableResume<
   })
 }
 
+/** Spawn the real `job-done` hook as an async child on the run's current ctx (its stderr is relayed when it exits). */
+export async function runJobDoneHook(
+  at: Pick<DeliverableResumeDeps, 'ctxFile' | 'ctxJson' | 'repoRoot' | 'self' | 'stderr'>,
+  jobEnv: Env,
+  extraArgs: readonly string[],
+): Promise<CollectedRun> {
+  writeFileSync(at.ctxFile, JSON.stringify(at.ctxJson), { mode: 0o600 })
+  const args = [at.self, 'job-done', '--ctx', at.ctxFile, ...extraArgs]
+  const r = await spawnCollect(process.execPath, args, {
+    cwd: at.repoRoot,
+    env: jobEnv,
+    maxBuffer: RESUME_OUTPUT_MAX_BYTES,
+  })
+  if (r.stderr) at.stderr.write(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`)
+  return r
+}
+
 async function resumeJobDone(
   row: { stream: string; exit: number; detail: string | null },
   bj: ResumeBatchJob,
   deps: DeliverableResumeDeps,
 ): Promise<{ exit: number; detail: string | null }> {
-  const { tmp, ctxFile, resultsDir, env, stderr } = deps
+  const { tmp, resultsDir, env, stderr } = deps
   const say = (l: string) => stderr.write(`${l}\n`)
   mkdirSync(resultsDir, { recursive: true, mode: 0o700 }) // the first pass removed the run's scratch dir
-  writeFileSync(ctxFile, JSON.stringify(deps.ctxJson), { mode: 0o600 })
   try {
-    const args = [deps.self, 'job-done', '--ctx', ctxFile, '--resume-from', 'deliverable']
     const childEnv = {
       ...env,
       JOB_NAME: bj.name,
@@ -92,12 +107,7 @@ async function resumeJobDone(
       JOB_NODE: bj.node ?? '',
       JOB_LOG: bj.logPath ?? '',
     }
-    const r = await spawnCollect(process.execPath, args, {
-      cwd: deps.repoRoot,
-      env: childEnv,
-      maxBuffer: RESUME_OUTPUT_MAX_BYTES,
-    })
-    if (r.stderr) stderr.write(r.stderr.endsWith('\n') ? r.stderr : `${r.stderr}\n`)
+    const r = await runJobDoneHook(deps, childEnv, ['--resume-from', 'deliverable'])
     if (r.status !== 0 || !existsSync(join(resultsDir, `${bj.name}.json`))) {
       const why = r.error ? r.error.message : `status=${r.status ?? '-'} signal=${r.signal ?? '-'}`
       say(
