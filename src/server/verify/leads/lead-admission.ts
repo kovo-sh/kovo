@@ -95,7 +95,7 @@ import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
 import { leadDecisionOf, type WireLeadDecision } from './lead-decisions.ts'
-import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
+import { confirmationCovers, leadOrigin, provedOperationOf } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
   isAccessControlCapsule,
@@ -132,6 +132,7 @@ export interface AttemptedLeadOperation extends LeadOperation {
  * (operation, class) pairs. The class scopes the lead selectors and the post-loop review intake alike.
  */
 export interface ConfirmedOperationLedger {
+  /** `method`: the verb of the finding's receipt (`WS` for a conversation), as a resumed run reads it back. */
   observe(
     origin: string,
     method: string,
@@ -150,11 +151,7 @@ export function createConfirmedOperationLedger(
   const ops = new Map(prior.map(o => [keyOf(o), o]))
   return {
     observe(origin, method, path, opId, vulnClass) {
-      const o: LedgerOperation = {
-        origin: leadOrigin(origin),
-        operationKey: canonicalLeadOperationKey(method, path, opId),
-        vulnClass,
-      }
+      const o = provedOperationOf({ origin, method, pathAndQuery: path }, opId, vulnClass)
       ops.set(keyOf(o), o)
     },
     operations: () => [...ops.values()],

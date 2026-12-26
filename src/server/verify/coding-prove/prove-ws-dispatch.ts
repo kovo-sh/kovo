@@ -59,8 +59,8 @@ import {
   type WsHandleResolver,
   wsPlanScope,
 } from './prove-ws-external.ts'
+import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
 import {
-  WS_EXCHANGE_METHOD as WS_METHOD,
   wsFrameTexts,
   wsUpgradeRequestHeaders,
   wsUnattestedCustodyOf,

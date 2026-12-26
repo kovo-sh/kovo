@@ -32,7 +32,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import { committedHostHopOf } from './prove-host-hop.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { wireRouteOf } from './prove-wire-diff.ts'
-import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
+import { WS_EXCHANGE_METHOD as WS_METHOD } from '../../core/http/request-method.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {

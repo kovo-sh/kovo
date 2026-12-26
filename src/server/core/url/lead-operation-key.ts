@@ -18,6 +18,7 @@
  * Pure (core layer): route normalizers, the dispatch-query reader and the canonical operation-key primitives only.
  */
 import { canonicalMethod } from '../http/method-semantics.ts'
+import { requestMethodOf } from '../http/request-method.ts'
 import { dispatchQueryOf } from '../http/request-dispatch-identity.ts'
 import {
   mintOperationKey,
@@ -29,6 +30,7 @@ import {
   serializeOperationKey,
   type CanonicalOperationKey,
 } from '../../protocol/operation-key-serializer.ts'
+import { wireOpId } from '../../protocol/codecs/jsonrpc.ts'
 import { canonicalParamsOf } from './exact-operation.ts'
 import { foldHostMarkers } from './host-marker-path.ts'
 import { normalizePathTemplate } from './path-shape.ts'
@@ -191,6 +193,31 @@ export function leadOperationKeyCovers(templateOp: string | null, concreteOp: st
     cs = cp.path.split('/')
   return ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === cs[i])
 }
+
+const SOCKETIO_PREFIX = 'socketio:'
+
+/**
+ * The key of the HTTP request that opens the operation: `GET` for a recorded `WS` conversation, else the key itself. A
+ * conversation that sent no message (`#msg:handshake`) is that request alone, so its key carries no message opId.
+ */
+function requestKeyOf(operationKey: string): string {
+  const { method, path } = splitLeadOperationKey(operationKey)
+  const isSocketIo = method.startsWith(SOCKETIO_PREFIX)
+  const verb = isSocketIo ? method.slice(SOCKETIO_PREFIX.length) : method
+  const split = splitOperationSuffix(path)
+  const route = split.opId === wireOpId.handshake ? split.path : path
+  return serializeOperationKey(requestMethodOf(verb), route, '', isSocketIo)
+}
+
+/**
+ * Whether a finding committed on `confirmedKey` (its receipt's own verb) is about `operationKey`: either key covers the
+ * other. A confirmed `WS` conversation is also named by its `GET` handshake, the only spelling a board lead can give it;
+ * a confirmed `GET` never names a conversation.
+ */
+export const confirmedOperationKeyCovers = (confirmedKey: string, operationKey: string): boolean =>
+  [confirmedKey, requestKeyOf(confirmedKey)].some(
+    key => leadOperationKeyCovers(key, operationKey) || leadOperationKeyCovers(operationKey, key),
+  )
 
 /**
  * `/template[?dispatch][#protocol-op]` of one path under a canonical method. A protocol op or dispatch query carrying a

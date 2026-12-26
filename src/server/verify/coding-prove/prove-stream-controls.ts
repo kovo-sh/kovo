@@ -21,7 +21,7 @@ import { anonControlPlacedFor, type AnonControlPlan } from './choreography/contr
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { WS_EXCHANGE_METHOD } from './prove-ws-fact.ts'
+import { WS_EXCHANGE_METHOD } from '../../core/http/request-method.ts'
 import { sendWsAnonReplay } from './prove-ws-dispatch.ts'
 
 /** The host's anonymous control of one recorded `kovo.http` hop (`ensureAnonControl` under the probe's plan). */

@@ -51,6 +51,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isExactOperation } from '../../core/url/exact-operation.ts'
 import {
   canonicalLeadOperationKey,
+  confirmedOperationKeyCovers,
   leadOperationKeyCovers,
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
@@ -573,10 +574,15 @@ function settledExclusionOf(
   subject: SourceReviewSubject,
   vulnClass: string,
 ): SourceReviewExclusion | null {
-  const settles = (o: SettledOperationRef): boolean =>
-    settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject)
-  if (proved.some(settles)) return 'already_proved'
-  if (corroborated.some(settles)) return 'already_corroborated'
+  const isProved = proved.some(
+    o =>
+      normalizeOrigin(o.origin) === normalizeOrigin(subject.origin) &&
+      confirmedOperationKeyCovers(o.operationKey, subject.operationKey) &&
+      settlesReviewOf(o.vulnClass, vulnClass),
+  )
+  if (isProved) return 'already_proved'
+  if (corroborated.some(o => settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject)))
+    return 'already_corroborated'
   return reviewed.some(
     r => isExactlyOperation(r, subject) && asksSameQuestion(r.vulnClass, vulnClass),
   )
