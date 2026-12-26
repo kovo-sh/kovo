@@ -342,7 +342,8 @@ export class NodeStart {
   #replayBranch(rec: EarlyRecord, worktree: string) {
     const { git, repoRoot } = this.#deps
     const { branch, startBase, landedMain } = rec
-    const r = replayOwnChange(git, { repoRoot, branch, worktree, startBase, landedMain })
+    const at = { repoRoot, branch, worktree, startBase, landedMain, ownBase: null }
+    const r = replayOwnChange(git, at)
     if (r.kind !== 'replayed') return r
     const stuck = clearEarlyStart(git, repoRoot, branch)
     if (stuck !== null) return { kind: 'fault', detail: `record-kept: ${stuck}` } as const
