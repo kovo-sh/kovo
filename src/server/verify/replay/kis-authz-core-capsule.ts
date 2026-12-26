@@ -53,74 +53,45 @@ type Ref = AttestedExchangeRef
 
 // ---- the round's facts ----
 
-/** Whether a fact carries each raw member. One it does not carry, but the round recorded, refuses the capture. */
-const FACT_CARRIES: Readonly<Record<keyof RawFactExchangeInput, boolean>> = {
-  exchangeId: true,
-  seq: true,
-  sentOrder: true,
-  doneOrder: true,
-  origin: true,
-  method: true,
-  pathAndQuery: true,
-  actorPersona: true,
-  tenant: true,
-  role: true,
-  status: true,
-  requestHeaders: true,
-  attestedAuthHeaders: true,
-  wireAuthCustody: true,
-  armIdentity: true,
-  requestBody: true,
-  responseHeaders: true,
-  responseBody: true,
-  responseJson: true,
-  responseBinary: true,
-  timestampMs: false,
-  startedAtMs: false,
-  endedAtMs: false,
-  route: false,
-  arm: false,
-  cleanSession: false,
-  entityId: false,
-  requestJson: false,
-  emittedCapabilities: false,
-  consumedCapabilities: false,
-  isJobStub: false,
-  isMasked: false,
-}
-const UNCARRIED = (Object.keys(FACT_CARRIES) as (keyof RawFactExchangeInput)[]).filter(
-  k => !FACT_CARRIES[k],
-)
-
 const refused = (why: string): TypeError => new TypeError(`KIS authz core capture: ${why}`)
 
-/** One sealed exchange as a fact, its request line verbatim (a split query would not re-spell byte for byte). */
+/**
+ * One sealed exchange as a fact, its request line verbatim (a split query would not re-spell byte for byte). Any recorded
+ * member a fact has no place for (`rest`) refuses the capture: the replay would judge an exchange the live core never saw.
+ */
 function factOf(e: RawFactExchangeInput): KisFact {
-  const lost = UNCARRIED.find(k => e[k] !== undefined && e[k] !== null)
-  if (lost !== undefined) throw refused(`a fact cannot carry ${lost} of exchange ${e.exchangeId}`)
-  if (!e.origin || !e.pathAndQuery || typeof e.status !== 'number')
-    throw refused(`exchange ${e.exchangeId} records no origin, target or status`)
+  const { exchangeId, seq, origin, method, pathAndQuery: path, status, ...planes } = e
+  const { requestHeaders, requestBody, attestedAuthHeaders, wireAuthCustody, ...answer } = planes
+  const { responseHeaders, responseBody, responseJson, responseBinary, ...actor } = answer
+  const {
+    actorPersona,
+    tenant,
+    role,
+    armIdentity: _identity,
+    sentOrder,
+    doneOrder,
+    ...rest
+  } = actor
+  const lost = Object.entries(rest).find(([, v]) => v !== undefined && v !== null)
+  if (lost !== undefined) throw refused(`a fact cannot carry ${lost[0]} of exchange ${exchangeId}`)
+  if (!origin || !path || typeof status !== 'number')
+    throw refused(`exchange ${exchangeId} records no origin, target or status`)
   return {
-    exchangeId: e.exchangeId,
-    seq: e.seq,
-    origin: e.origin,
-    method: e.method,
-    path: e.pathAndQuery,
-    ...(e.requestHeaders ? { requestHeaders: { ...e.requestHeaders } } : {}),
-    ...(typeof e.requestBody === 'string' ? { requestBody: e.requestBody } : {}),
-    status: e.status,
-    ...(e.responseHeaders ? { responseHeaders: { ...e.responseHeaders } } : {}),
-    ...(typeof e.responseBody === 'string' ? { responseBody: e.responseBody } : {}),
-    ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
-    ...(e.responseBinary ? { responseBinary: { ...e.responseBinary } } : {}),
-    actorPersona: e.actorPersona ?? null,
-    actorTenant: e.tenant ?? null,
-    actorRole: e.role ?? null,
-    ...(e.attestedAuthHeaders ? { attestedAuthHeaders: [...e.attestedAuthHeaders] } : {}),
-    ...(e.wireAuthCustody ? { wireAuthCustody: e.wireAuthCustody } : {}),
+    ...{ exchangeId, seq, origin, method, path, status },
+    ...(requestHeaders ? { requestHeaders: { ...requestHeaders } } : {}),
+    ...(typeof requestBody === 'string' ? { requestBody } : {}),
+    ...(responseHeaders ? { responseHeaders: { ...responseHeaders } } : {}),
+    ...(typeof responseBody === 'string' ? { responseBody } : {}),
+    ...(responseJson !== undefined ? { responseJson } : {}),
+    ...(responseBinary ? { responseBinary: { ...responseBinary } } : {}),
+    actorPersona: actorPersona ?? null,
+    actorTenant: tenant ?? null,
+    actorRole: role ?? null,
+    ...(attestedAuthHeaders ? { attestedAuthHeaders: [...attestedAuthHeaders] } : {}),
+    ...(wireAuthCustody ? { wireAuthCustody } : {}),
     ...kisCapturedArmIdentityOf(e),
-    ...(typeof e.sentOrder === 'number' ? { sentOrder: e.sentOrder } : {}),
-    ...(typeof e.doneOrder === 'number' ? { doneOrder: e.doneOrder } : {}),
+    ...(typeof sentOrder === 'number' ? { sentOrder } : {}),
+    ...(typeof doneOrder === 'number' ? { doneOrder } : {}),
   }
 }
 

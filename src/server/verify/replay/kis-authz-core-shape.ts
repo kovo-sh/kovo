@@ -640,6 +640,15 @@ function isCoreBody(c: Readonly<Record<string, unknown>>, family: Family): boole
   }
 }
 
+/** A well-formed input of `family` (its ids are still unproven: {@link authzCoreParses} judges their membership). */
+const isCore = (v: unknown, family: Family): v is KisAuthzCoreCapsule =>
+  isRec(v) &&
+  v.family === family &&
+  v.version === KIS_AUTHZ_CORE_VERSION &&
+  isCoreBody(v, family) &&
+  Array.isArray(v.ledger) &&
+  v.ledger.every(isSighting)
+
 /**
  * Parse gate of a capsule's `authzCore`: an AuthZ core oracle carries exactly its own family's well-formed input, and no
  * other oracle carries one. The ledger is exactly the facts, each once, and every citation names one of them.
@@ -648,15 +657,12 @@ export function authzCoreParses(v: Readonly<Record<string, unknown>>): boolean {
   const { authzCore: c, facts } = v
   const family = closedTagOf(FAMILIES, v.oracle)
   if (c === undefined) return family === 'unrecognized'
-  if (family === 'unrecognized' || !isRec(c) || c.family !== family) return false
-  if (c.version !== KIS_AUTHZ_CORE_VERSION || !isCoreBody(c, family)) return false
+  if (family === 'unrecognized' || !isCore(c, family)) return false
   if (!Array.isArray(facts) || !facts.every(f => isRec(f) && typeof f.seq === 'number'))
     return false
-  const { ledger } = c
-  if (!Array.isArray(ledger) || !ledger.every(isSighting)) return false
-  const recorded = new Set(facts.map(f => f.exchangeId))
-  const listed = new Set<unknown>(ledger.map(x => x.exchangeId))
-  if (recorded.size !== facts.length || listed.size !== ledger.length) return false
+  const recorded = new Set<unknown>(facts.map(f => f.exchangeId))
+  const listed = new Set<unknown>(c.ledger.map(x => x.exchangeId))
+  if (recorded.size !== facts.length || listed.size !== c.ledger.length) return false
   if (listed.size !== recorded.size || ![...listed].every(id => recorded.has(id))) return false
-  return citedIdsOf(c as unknown as KisAuthzCoreCapsule).every(id => listed.has(id))
+  return citedIdsOf(c).every(id => listed.has(id))
 }
