@@ -6,11 +6,12 @@
  *    missing. It is never a confirmation; the round's lead stays open for the Tier 2 review;
  *  - the core refuses, or the round is no claim of it: the round keeps its own result verbatim.
  */
-import type {
-  AuthzCoreOutcome,
-  PolicyOpenReason,
-} from '../../../kernel/authz/composite-authz-adapter.ts'
-import { settleAuthzEffect, settleWireRbac } from '../../../kernel/authz/composite-authz-adapter.ts'
+import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
+import {
+  settleAuthzEffect,
+  settleWireRbac,
+  type WitnessedAuthzOutcome,
+} from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
@@ -33,13 +34,13 @@ function readingOf(
   core: ProveHostCore,
   round: AttestedRound,
   family: AuthzCoreFamily,
-): AuthzCoreBuild<() => AuthzCoreOutcome> {
+): AuthzCoreBuild<() => WitnessedAuthzOutcome> {
   const { actorPersona } = round.probe.ex
   const identity = proberIdentityAttestationOf(evidenceFactLog(core.evidence), actorPersona)
   const judged = <I>(
     build: AuthzCoreBuild<I>,
-    judge: (input: I) => AuthzCoreOutcome,
-  ): AuthzCoreBuild<() => AuthzCoreOutcome> =>
+    judge: (input: I) => WitnessedAuthzOutcome,
+  ): AuthzCoreBuild<() => WitnessedAuthzOutcome> =>
     build.kind === 'input' ? { kind: 'input', input: () => judge(build.input) } : build
   switch (family) {
     case 'authz_effect':
@@ -96,7 +97,7 @@ export function settleOnAuthzCore(
   const { ex } = round.probe
   const held = buffer.hold(port => {
     port.onCounter?.(`coding_prove.projector.pure_settled.${family}`)
-    return judgeKernelWithKis<AuthzCoreOutcome, never>(port, {
+    return judgeKernelWithKis<WitnessedAuthzOutcome, never>(port, {
       family,
       evaluate: reading.input,
       veto: () => null,
