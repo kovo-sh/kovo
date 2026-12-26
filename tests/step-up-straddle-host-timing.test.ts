@@ -126,7 +126,7 @@ function formChoreography(unauthBody: string) {
 }
 
 describe('step-up arms carry the wire request body (nkts-06-01)', () => {
-  it('vulnerable: a form-encoded factor-less deletion reaches the kernel with its body and confirms', () => {
+  it('vulnerable twin: a form-encoded factor-less deletion reaches the kernel with its body and confirms', () => {
     const { input, verdict } = formChoreography('confirm=true')
     assert.ok(input.effect === 'resource_deletion')
     assert.equal(input.factorlessProbe?.requestBody, 'confirm=true')

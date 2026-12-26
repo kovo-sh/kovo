@@ -72,14 +72,14 @@ const storedTrigger = (secondReader: string) => `
 `
 
 describe('recorded six-arm window: the baseline repeat is the same actor', () => {
-  it('vulnerable: the same persona repeated the baseline -> the recorded window is used', async t => {
+  it('vulnerable twin: the same persona repeated the baseline -> the recorded window is used', async t => {
     const r = await prove(t, true, recordedBaselines('alice'))
     assert.equal(r.confirmed, true, r.brief)
     assert.equal(r.hostWindows, 0, r.brief)
   })
 
   for (const other of ['bob', 'anonymous'])
-    it(`vulnerable: ${other} sent the repeat -> the host replays its own window and confirms`, async t => {
+    it(`vulnerable twin: ${other} sent the repeat -> the host replays its own window and confirms`, async t => {
       const r = await prove(t, true, recordedBaselines(other))
       assert.equal(r.confirmed, true, r.brief)
       assert.ok(r.hostWindows >= 1, r.brief)
@@ -92,7 +92,7 @@ describe('recorded six-arm window: the baseline repeat is the same actor', () =>
 })
 
 describe('stored trigger: both recorded reads are the same actor', () => {
-  it('vulnerable: one persona read after both stores -> the stored window is sent and confirms', async t => {
+  it('vulnerable twin: one persona read after both stores -> the stored window is sent and confirms', async t => {
     const r = await prove(t, true, storedTrigger('alice'))
     assert.equal(r.confirmed, true, r.brief)
     assert.ok(r.storedWindows >= 1, r.brief)
