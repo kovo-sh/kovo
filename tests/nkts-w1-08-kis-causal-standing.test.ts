@@ -63,7 +63,7 @@ const request = (standing: Standing): Disclosure => ({
     kind: 'secret_mint',
     mint: { mintId: 'm-1', alphabet: '0123456789abcdef', length: SECRET.length, value: SECRET },
     plant: 'ex-1',
-    lowBefore: 'ex-2',
+    viewerBaseline: { kind: 'observed', arm: 'ex-2' },
     exposure: 'ex-6',
     fieldPath: [{ kind: 'key', key: 'note' }],
     anonControl: 'ex-5',

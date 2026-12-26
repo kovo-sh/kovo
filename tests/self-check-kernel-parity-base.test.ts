@@ -1,7 +1,7 @@
 /**
- * scripts/self-check-kernel-parity.sh resolves its `--base` to a commit before handing it to the trailer checker: an
+ * scripts/self-check-kernel-parity.sh resolves its `--base` to a commit before handing it to the two checkers: an
  * unresolvable base fails closed (never the checker's soft fallback to HEAD~1 / local main), and a resolvable one is
- * passed as its sha. Real process in a temp git checkout; the checker is a stub that echoes its argv.
+ * passed as its sha. Real process in a temp git checkout; both checkers are stubs that echo their argv.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -24,6 +24,10 @@ function checkout(t: { after(fn: () => void): void }): { dir: string; head: stri
   writeFileSync(
     join(dir, 'scripts/check-contract-change.ts'),
     'console.log("checker argv: " + process.argv.slice(2).join(" "))\n',
+  )
+  writeFileSync(
+    join(dir, 'scripts/check-kernel-review.ts'),
+    'console.log("twin argv: " + process.argv.slice(2).join(" "))\n',
   )
   writeFileSync(join(dir, 'scripts/kernel-manifest.json'), JSON.stringify({ files: [] }))
   const git = (...args: string[]) =>
@@ -59,7 +63,7 @@ test('real process: an unresolvable base on a kernel diff fails closed before th
   const r = parity(dir, 'no-such-ref')
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.match(r.stderr, /base ref 'no-such-ref' does not resolve to a commit/)
-  assert.doesNotMatch(r.stdout, /checker argv/)
+  assert.doesNotMatch(r.stdout, /argv/)
 })
 
 test('real process: a resolvable base is passed to the checker as its commit sha', t => {
@@ -68,4 +72,5 @@ test('real process: a resolvable base is passed to the checker as its commit sha
   assert.equal(r.status, 0, r.stdout + r.stderr)
   assert.match(r.stdout, new RegExp(`^trailer lint base: main \\(${head}\\)$`, 'm'))
   assert.match(r.stdout, new RegExp(`^checker argv: --root .+ --base ${head}$`, 'm'))
+  assert.match(r.stdout, new RegExp(`^twin argv: --tp-twins-only --root .+ --base ${head}$`, 'm'))
 })

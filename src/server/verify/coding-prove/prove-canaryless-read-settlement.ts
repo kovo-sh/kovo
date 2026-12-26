@@ -9,7 +9,9 @@
  *  - the plant is the UNIQUE pre-probe non-read exchange of another persona whose request carries a host-drawn string
  *    delta mint (`RoundState.deltaMints`, never a model-supplied value). None: `not_applicable` (the legacy diagnostic
  *    stands); several: `unarmed`;
- *  - the viewer baseline is the prober's latest send of the probe's exact request before the plant;
+ *  - the viewer baseline is the prober's latest send of the probe's exact request before the plant; with none, the
+ *    record the plant itself created (`created_by_plant`): the ONE scalar of its response that the probe's path
+ *    addresses and the plant's own request never spelled;
  *  - the field path is the ONE JSON leaf of the probe response spelling the mint verbatim (a host codec walk over a host
  *    value, never a key name); none or several: `unarmed`;
  *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
@@ -47,6 +49,7 @@ import {
   type DisclosureCodecPath,
   type DisclosureSitePaths,
   type DisclosureTargetIds,
+  type SecretViewerBaseline,
   type SensitiveDisclosureCausalSpec,
 } from './prove-causal-disclosure-producer.ts'
 import { causalMissRejection } from './causal/producer-kit.ts'
@@ -115,6 +118,26 @@ function leafPathsOf(doc: unknown, value: string): DisclosureCodecPath[] {
   return out
 }
 
+/**
+ * The `created_by_plant` baseline: where the plant's served response minted the one handle the probe's path addresses
+ * (`null`: none, or several distinct ones). A scalar the plant's own request spelled is the caller's, never minted.
+ */
+function createdBaselineOf(
+  plant: RecordedProveExchange,
+  probe: RecordedProveExchange,
+): SecretViewerBaseline | null {
+  const addressed = segmentsOf(probe)
+  const sent = `${plant.pathAndQuery}\n${plant.requestBody ?? ''}`
+  const minted = (servedLeavesOf(plant) ?? []).filter(({ leaf }) => {
+    if (leaf.kind !== 'string' && leaf.kind !== 'number') return false
+    const text = String(leaf.value)
+    return addressed.has(text) && !sent.includes(text)
+  })
+  const [first] = [...minted].sort((a, b) => a.path.length - b.path.length)
+  if (first === undefined || new Set(minted.map(l => scalarKeyOf(l.leaf))).size !== 1) return null
+  return { kind: 'created_by_plant', entityPath: toDisclosurePath(first.path) }
+}
+
 /** Settles a canary-less read round's disclosure claim (module doc). */
 export async function settleCanarylessCausalRead(
   buffer: JudgeBuffer,
@@ -147,7 +170,11 @@ export async function settleCanarylessCausalRead(
   )
   const arms: ReadArms = { probe, plants, viewerBaseline: lowBefore ?? null }
   const unarmed = (reason: ReadProducerMiss) => unarmedRead(core, state, pathTemplate, reason, arms)
-  if (lowBefore === undefined) return unarmed('viewer_baseline_missing')
+  const viewerBaseline: SecretViewerBaseline | null =
+    lowBefore === undefined
+      ? createdBaselineOf(plant, probe)
+      : { kind: 'observed', arm: lowBefore.exchangeId }
+  if (viewerBaseline === null) return unarmed('viewer_baseline_missing')
   const secret = mints.filter(v => (plant.requestBody ?? '').includes(v))
   const paths = secret.flatMap(v => leafPathsOf(probe.responseJson, v))
   const [fieldPath] = paths
@@ -158,7 +185,7 @@ export async function settleCanarylessCausalRead(
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,
-    lowBefore: lowBefore.exchangeId,
+    viewerBaseline,
     exposure: probe.exchangeId,
     fieldPath,
     withheldPair: { kind: 'untagged' },

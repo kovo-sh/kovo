@@ -12,8 +12,10 @@ import {
   type SignedUrlUploadPolicyInput,
 } from '../../../../kernel/index.ts'
 import type { SignedUrlHandlerWitness } from '../../../../kernel/oracles/signed-url-upload-policy.ts'
+import { parseSignedCloudUrl } from '../../../../kernel/support/signed-url-parse.ts'
 import {
   attestSignedUrlHandler,
+  type MintedStorageBucket,
   mintedStorageBucketOf,
 } from '../../../inline/signed-url-handler-witness.ts'
 import type { ProjectorSettlementContext } from '../../oracle-module-contract.ts'
@@ -48,7 +50,7 @@ declare const storageUrl: unique symbol
 type StorageUrl = string & { readonly [storageUrl]: true }
 interface MintedUrlCandidate {
   readonly url: StorageUrl
-  readonly bucket: string
+  readonly object: Extract<MintedStorageBucket, { kind: 'derived' }>
 }
 
 /** The storage URLs a mint may have signed, or why the round names none. */
@@ -71,7 +73,7 @@ function readStorageUrl(raw: string): StorageUrlRead {
   const url = raw.trim()
   const minted = mintedStorageBucketOf(url)
   return minted.kind === 'derived'
-    ? { kind: 'storage', candidate: { url: url as StorageUrl, bucket: minted.bucket } }
+    ? { kind: 'storage', candidate: { url: url as StorageUrl, object: minted } }
     : { kind: 'other', reason: minted.reason }
 }
 
@@ -110,6 +112,26 @@ function mintedUrlOf(named: unknown, responseJson: unknown): MintedUrlRead {
     : { kind: 'explicit_invalid', reason: read.reason }
 }
 
+/**
+ * A URL with no query carries no signature, so beside a signed URL of the same object it is that object's plain link,
+ * never the minted one. A POST form's action names no object key, so it is never dropped here.
+ */
+function isPlainLinkOfSigned(
+  { url, object }: MintedUrlCandidate,
+  all: readonly MintedUrlCandidate[],
+): boolean {
+  if (new URL(url).search !== '') return false
+  return all.some(other => {
+    const signed = parseSignedCloudUrl(other.url)
+    return (
+      signed !== null &&
+      signed.provider === object.provider &&
+      signed.bucket === object.bucket &&
+      signed.objectKey === object.objectKey
+    )
+  })
+}
+
 type MintedUrlChoice =
   | { readonly kind: 'sole'; readonly candidate: MintedUrlCandidate }
   | { readonly kind: 'none'; readonly reason: string }
@@ -119,9 +141,9 @@ function soleMintedUrl(read: MintedUrlRead): MintedUrlChoice {
   const none = (reason: string): MintedUrlChoice => ({ kind: 'none', reason })
   switch (read.kind) {
     case 'candidates': {
-      const [candidate, ...others] = read.all
-      if (others.length === 0) return { kind: 'sole', candidate }
-      const buckets = [...new Set(read.all.map(c => c.bucket))].join(', ')
+      const [candidate, ...others] = read.all.filter(c => !isPlainLinkOfSigned(c, read.all))
+      if (candidate && others.length === 0) return { kind: 'sole', candidate }
+      const buckets = [...new Set(read.all.map(c => c.object.bucket))].join(', ')
       return none(
         `minted_url_ambiguous: the mint response carries ${read.all.length} cloud-storage URLs (bucket ${buckets}); ` +
           'pass the upload one as kovo.args.mintedUrl or kovo.bind({ params: { mintedUrl } })',
@@ -153,9 +175,9 @@ function attestSignedUrlHandlerOf(core: ProveHostCore, raw: unknown, mintedUrl: 
   if (!isPlainRecord(raw) || typeof raw.handlerFile !== 'string') return gap('handler_ref_missing')
   const minted = soleMintedUrl(mintedUrl)
   if (minted.kind === 'none') return gap(minted.reason)
-  const { url, bucket } = minted.candidate
+  const { url, object } = minted.candidate
   const ref = `${raw.handlerFile}#${typeof raw.handlerSymbol === 'string' ? raw.handlerSymbol : ''}`
-  const attestation = attestSignedUrlHandler(core.sourceRepo.repoRoot, ref, bucket)
+  const attestation = attestSignedUrlHandler(core.sourceRepo.repoRoot, ref, object.bucket)
   return attestation.attested ? { ...attestation, mintedUrl: url } : attestation
 }
 

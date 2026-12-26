@@ -1,4 +1,5 @@
 import type { SelfRoleGrantRejectCode } from '../../../kernel/oracles/self-role-grant.ts'
+import type { SharedRejectCode } from './shared.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
@@ -23,7 +24,7 @@ const KERNEL = {
   missing_exchange: 'script_defect',
   principal_unbound: 'script_defect',
 } as const satisfies Record<
-  Exclude<SelfRoleGrantRejectCode, keyof typeof REFUTED>,
+  Exclude<SelfRoleGrantRejectCode, SharedRejectCode | keyof typeof REFUTED>,
   NonRefutedRejectClass
 >
 

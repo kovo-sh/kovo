@@ -34,11 +34,13 @@ describe('mintedStorageBucketOf (kernel URL parse)', () => {
     const sig = '?X-Amz-Signature=abc&X-Amz-SignedHeaders=host'
     assert.deepEqual(
       mintedStorageBucketOf(` https://${BUCKET}.s3.us-east-1.amazonaws.com/u/report.bin${sig} `),
-      { kind: 'derived', bucket: BUCKET },
+      { kind: 'derived', provider: 'aws_s3', bucket: BUCKET, objectKey: 'u/report.bin' },
     )
     assert.deepEqual(mintedStorageBucketOf(`https://storage.googleapis.com/${BUCKET}/k.bin`), {
       kind: 'derived',
+      provider: 'gcs',
       bucket: BUCKET,
+      objectKey: 'k.bin',
     })
     const reasons = [
       'not a url',

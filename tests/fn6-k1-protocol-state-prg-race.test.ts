@@ -365,7 +365,12 @@ function forcedLogout(operation: 'query' | 'mutation', bystanderAfter: unknown):
     }),
     controlAfter: read('ctrl-after', 5, 'carol', 200, bystanderAfter),
   }
-  return { actorTier: 'low', actorBaseline: null, ...arms, transcript: Object.values(arms) }
+  const anonymousRead = arm('anon-read', 6, 'POST', '/graphql', 401, {
+    ...{ ...at(60, 65), ...gql(`${operation} Me { me { id } }`) },
+    ...body({ errors: [{ message: 'unauthenticated' }] }),
+  })
+  const transcript = [...Object.values(arms), anonymousRead]
+  return { actorTier: 'low', actorBaseline: null, ...arms, transcript }
 }
 
 // ----- pins -----

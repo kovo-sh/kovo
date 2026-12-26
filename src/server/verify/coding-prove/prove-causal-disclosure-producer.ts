@@ -64,14 +64,21 @@ export interface DisclosureTargetIds {
   readonly exposure: string
 }
 
+/**
+ * What the viewer read before a secret's plant: `observed`, its own earlier send of the exposure's request; or
+ * `created_by_plant`, nothing (the plant created the exposed record, whose handle its response minted at `entityPath`).
+ */
+export type SecretViewerBaseline =
+  | { readonly kind: 'observed'; readonly arm: string }
+  | { readonly kind: 'created_by_plant'; readonly entityPath: DisclosureCodecPath }
+
 /** The model's citation of an authorized-read disclosure round (exchange ids + claimed paths only). */
 export type SensitiveDisclosureCausalSpec =
   | {
       readonly mode: 'secret_mint'
       /** Another principal's served write that sent the host secret. */
       readonly plant: string
-      /** The viewer's read before the plant; `exposure` (the probe) repeats it after the plant. */
-      readonly lowBefore: string
+      readonly viewerBaseline: SecretViewerBaseline
       readonly exposure: string
       readonly fieldPath: DisclosureCodecPath
       /** C101 M2: the owner's and the viewer's reads of one exact request after the plant (role tags). */
@@ -211,13 +218,12 @@ async function bindOrMiss(
   switch (spec.mode) {
     case 'secret_mint': {
       const plant = at(spec.plant)
-      at(spec.lowBefore)
       victim = plant
       disclosure = {
         kind: 'secret_mint',
         mint: plantedSecret(state, plant, miss),
         plant: plant.exchangeId,
-        lowBefore: spec.lowBefore,
+        viewerBaseline: viewerBaselineOf(spec.viewerBaseline, at),
         exposure: probe.exchangeId,
         fieldPath: toCodecPath(spec.fieldPath),
         anonControl: anonAfter(probe, plant),
@@ -290,6 +296,31 @@ async function bindOrMiss(
   }
 }
 
+/** The kernel's citation of the viewer baseline (an observed one is a recorded exchange). */
+function viewerBaselineOf(
+  b: SecretViewerBaseline,
+  at: (exchangeId: string) => RecordedProveExchange,
+): Extract<CitedDisclosure, { readonly kind: 'secret_mint' }>['viewerBaseline'] {
+  switch (b.kind) {
+    case 'observed':
+      return { kind: 'observed', arm: at(b.arm).exchangeId }
+    case 'created_by_plant':
+      return { kind: 'created_by_plant', entityPath: toCodecPath(b.entityPath) }
+    default: {
+      const unreachable: never = b
+      throw new TypeError(`unknown viewer baseline ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/** Every exchange id a cited disclosure names (`otherWrites` are uncited context). */
+export function disclosureArmIds(d: CitedDisclosure): readonly string[] {
+  if (d.kind === 'projection_differential')
+    return d.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
+  const b = d.viewerBaseline
+  return [...(b.kind === 'observed' ? [b.arm] : []), d.plant, d.exposure, d.anonControl]
+}
+
 /**
  * The `cross_tenant` boundary of an owner arm another tenant's principal sent (module doc): `victim_tenancy` on that arm
  * under the third-tenant broker's `peer_denied` control of the exposure's exact request after it.
@@ -359,13 +390,8 @@ function custodyIds(b: SensitiveDisclosureBinding['boundary']): readonly string[
 
 /** Every exchange id the binding cites. */
 function citedIds(b: SensitiveDisclosureBinding): ReadonlySet<string> {
-  const d = b.disclosure
-  const effect =
-    d.kind === 'secret_mint'
-      ? [d.plant, d.lowBefore, d.exposure, d.anonControl]
-      : d.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
   // The `role_denied` control cites the same arm as the outranked peer.
-  return new Set([b.boundary.probe, ...custodyIds(b.boundary), ...effect])
+  return new Set([b.boundary.probe, ...custodyIds(b.boundary), ...disclosureArmIds(b.disclosure)])
 }
 
 /**

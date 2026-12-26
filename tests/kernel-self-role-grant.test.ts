@@ -693,3 +693,12 @@ describe('4D-04: a bare write acknowledgment commits (K4 write ack shared with r
       assert.equal(v.rejectedBy, pin.expectedRejectedBy)
     })
 })
+
+test('pmr-91b13fad06fc: only a genuine public read of the grant refutes; an undecided soft error is missing evidence', () => {
+  const anonymous = (body: string): SelfRoleGrantInput =>
+    insertAfter(input(), 'anon', ex('soft', 0, null, 'GET', '/api/admin/billing', 200, body))
+  const soft = evaluateSelfRoleGrant(anonymous('{"error":"Please sign in","login_url":"/login"}'))
+  assert.equal(soft.confirmed, false)
+  assert.equal(soft.rejectedBy, 'missing_absent_controls')
+  assert.equal(evaluateSelfRoleGrant(anonymous(BILLING)).rejectedBy, 'public_access_veto')
+})

@@ -4,8 +4,13 @@
  * anonymous public-access vetoes, and one denied anonymous control on the probed object ordered with the probe. Its
  * `ControlledRbacClaim` is `rejected | read_controlled | write_controlled`.
  */
-import { hasPublicAccessVeto, hasReflectionInRequest } from '../fact-graph/predicates.ts'
-import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
+import {
+  hasPublicAccessVeto,
+  hasReflectionInRequest,
+  publicVetoCode,
+  type PublicVetoOutcome,
+} from '../fact-graph/predicates.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   bindEvidence,
   operationRequirement,
@@ -214,10 +219,10 @@ function anonPublicAccessVeto(
   graph: EvidenceFactGraph,
   probeKey: string,
   anons: readonly Ex[],
-): FactPredicateOutcome {
+): PublicVetoOutcome {
   const legacy = hasPublicAccessVeto(graph, { probeExchangeId: probeKey })
   const probeFact = graph.exchangesById.get(probeKey)
-  if (!legacy.ok || !probeFact) return legacy
+  if (!probeFact || (!legacy.ok && publicVetoCode(legacy, 'public') === 'public')) return legacy
   const served = anons.some(anon => {
     const aFact = graph.exchangesById.get(oracleFactId(anon))
     const s = aFact && aFact !== probeFact ? sealedAnonPair(aFact, probeFact) : null
@@ -420,7 +425,7 @@ export function verifyRbacControls(
   const pubVeto = anonPublicAccessVeto(graph, probeKey, allAnon)
   if (!pubVeto.ok)
     return reject(
-      'public_operation_veto',
+      publicVetoCode(pubVeto, 'public_operation_veto'),
       `anonymous public access veto (${pubVeto.rejectedBy})`,
       evBase,
     )

@@ -73,10 +73,11 @@ import {
 import type { EffectStageMove } from './effects/event-plane-race-effect.ts'
 import type { SelfControlledEffectClaim } from './effects/generated-effects-index.ts'
 import type { OobBlindStageMove, OobBoundaryTier } from './effects/oob-blind-exec-effect.ts'
-import type {
-  ReadDisclosureEffect,
-  ReadDisclosureRejectCode,
-  ReadDisclosureStageMove,
+import {
+  disclosureArms,
+  type ReadDisclosureEffect,
+  type ReadDisclosureRejectCode,
+  type ReadDisclosureStageMove,
 } from './effects/read-disclosure-effect.ts'
 
 /** One alternation round of a typed state delta: sealed baseline read, the actor's write, sealed readback read. */
@@ -580,12 +581,8 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
       return [effect.ownBefore, effect.replay]
     case 'baseline_private_leaf_read':
       return [effect.baseline, effect.probe, ...effect.withheld]
-    case 'read_disclosure': {
-      const d = effect.disclosure
-      return d.kind === 'secret_mint'
-        ? [d.plant, d.lowBefore, d.exposure, d.anonControl]
-        : d.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
-    }
+    case 'read_disclosure':
+      return disclosureArms(effect.disclosure)
     default:
       return assertNeverEffect(effect)
   }

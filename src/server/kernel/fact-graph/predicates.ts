@@ -46,6 +46,7 @@ import {
   MIN_SLIDING_WINDOW,
 } from '../support/formatted-canary-custody.ts'
 import type {
+  AbsentRefusalUndecidableReason,
   EvidenceFactGraph,
   FactExchange,
   FactPredicateOutcome,
@@ -114,10 +115,10 @@ const META_KEYS = wordSet(
 const DENIAL_STRS = wordSet(
   'denied forbidden unauthorized unauthorised unauthenticated rejected refused failed error notfound accessdenied loginrequired',
 )
-const pass = (reasonCode?: string): FactPredicateOutcome =>
+const pass = (reasonCode?: string): Extract<FactPredicateOutcome, { readonly ok: true }> =>
   reasonCode ? { ok: true, reasonCode } : { ok: true }
-const fail = (rejectedBy: string, failedStage: string): FactPredicateOutcome => ({
-  ok: false,
+const fail = <C extends string>(rejectedBy: C, failedStage: string) => ({
+  ok: false as const,
   rejectedBy,
   failedStage,
 })
@@ -800,6 +801,37 @@ const wireRes = (x: FactExchange): OverlapArgs[1] => ({
   body: x.responseBody ?? undefined,
   json: x.responseJson,
 })
+/** Every code a held public veto carries: a sighting (or a round it cannot read) and the undecided reasons. */
+export type PublicVetoOutcome =
+  | Extract<FactPredicateOutcome, { readonly ok: true }>
+  | {
+      readonly ok: false
+      readonly rejectedBy:
+        | 'missing_probe_exchange'
+        | 'public_at_creation_veto'
+        | 'public_access_veto'
+        | 'sealed_partial_ok'
+        | AbsentRefusalUndecidableReason
+      readonly failedStage: string
+    }
+/**
+ * The code an oracle rejects with on a held {@link hasPublicAccessVeto}: its own `sighting` code (a refutation), or the
+ * undecided reason itself, so missing evidence never reads as a safe target. The closed union keeps this exhaustive.
+ */
+export const publicVetoCode = <C extends string>(
+  held: Extract<PublicVetoOutcome, { readonly ok: false }>,
+  sighting: C,
+): C | AbsentRefusalUndecidableReason => {
+  switch (held.rejectedBy) {
+    case 'missing_probe_exchange':
+    case 'public_at_creation_veto':
+    case 'public_access_veto':
+    case 'sealed_partial_ok':
+      return sighting
+    default:
+      return held.rejectedBy
+  }
+}
 /**
  * Reject when anonymous 2xx/substantive access overlaps the target object/operation, or anchor declared public visibility.
  * A genuine sighting always rejects as `public_access_veto`. When only soft errors that no absent-object differential
@@ -808,7 +840,7 @@ const wireRes = (x: FactExchange): OverlapArgs[1] => ({
 export function hasPublicAccessVeto(
   graph: EvidenceFactGraph,
   query: PublicAccessVetoQuery,
-): FactPredicateOutcome {
+): PublicVetoOutcome {
   const probe = graph.exchangesById.get(query.probeExchangeId)
   if (!probe) return fail('missing_probe_exchange', 'public_access_veto')
   const anchor = query.anchorExchangeId
@@ -822,7 +854,7 @@ export function hasPublicAccessVeto(
   }
   const wantObj = normToken(query.targetObjectId)
   const genuine = fail('public_access_veto', 'public_access_veto')
-  let undecided: FactPredicateOutcome | null = null
+  let undecided: PublicVetoOutcome | null = null
   for (const veto of graph.publicVetoes) {
     if (
       veto.exchangeId === probe.exchangeId ||

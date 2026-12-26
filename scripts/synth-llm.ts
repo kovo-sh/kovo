@@ -45,6 +45,7 @@ import {
   shrinkSynthFailure,
   SynthReproTooLargeError,
 } from './lib/synth-llm/shrink.ts'
+import { renderRepro, ShrinkWitnessError } from './lib/shrink-core.mts'
 import type {
   SynthMinimalRepro,
   SynthPolicyId,
@@ -389,6 +390,7 @@ async function cmdRun(values: CliValues, emit: Emit): Promise<number> {
     const digests = [...new Set(runs.map(r => r.card.tapeSha256))]
     let minimalRepro: SynthMinimalRepro | null = null
     let reproTooLarge: { bytes: number; choices: number } | null = null
+    let shrinkUnreproduced: { repro: string } | null = null
     if (first.report.signature && values['shrink-on-fail'] === true) {
       try {
         const shrunk = await shrinkSynthFailure({
@@ -402,8 +404,12 @@ async function cmdRun(values: CliValues, emit: Emit): Promise<number> {
         })
         minimalRepro = shrunk.repro
       } catch (error) {
-        if (!(error instanceof SynthReproTooLargeError)) throw error
-        reproTooLarge = { bytes: error.bytes, choices: error.choices }
+        // The violation was already observed: a shrink that yields no repro is reported on its scorecard, never instead of it.
+        if (error instanceof SynthReproTooLargeError)
+          reproTooLarge = { bytes: error.bytes, choices: error.choices }
+        else if (error instanceof ShrinkWitnessError)
+          shrinkUnreproduced = { repro: renderRepro(error.repro) }
+        else throw error
       }
     }
     const ok = runs.every(r => r.report.ok) && digests.length === 1
@@ -419,6 +425,7 @@ async function cmdRun(values: CliValues, emit: Emit): Promise<number> {
       minimalRepro,
       ...(minimalRepro ? { reproBytes: reproBytes(minimalRepro), MAX_REPRO_BYTES } : {}),
       ...(reproTooLarge ? { reproTooLarge: { ...reproTooLarge, MAX_REPRO_BYTES } } : {}),
+      ...(shrinkUnreproduced ? { shrinkUnreproduced } : {}),
     })
     return ok ? 0 : 1
   })

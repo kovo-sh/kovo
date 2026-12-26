@@ -10,7 +10,7 @@ description: >-
 
 # Council Plan — 5-Seat, 5-Model, 4-Family Architecture Triangulation
 
-- **Orchestrator:** the requesting room (any room with pool-dispatch access; `@coordinator` only for rooms without it, per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md)) spawns a fresh read-only ephemeral Gemini Neon High subagent (never Flash — [host-model-and-consults.md](../room-manager/rules/host-model-and-consults.md)) to run fan-out, collection, Step 4b and synthesis; it writes the blueprint and is killed on completion ([`cross-repo-delegation.md`](../room-manager/rules/cross-repo-delegation.md)). Never Claude, never the room's main thread. Hand the approved DAG to `@coordinator`.
+- **Orchestrator:** the requesting room spawns a fresh read-only ephemeral Gemini Neon High subagent to run fan-out, collection, Step 4b and synthesis, per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md) (never Claude, never [Flash](../room-manager/rules/host-model-and-consults.md)). Hand the approved DAG to `@coordinator`.
 
 > Full Seam-Edge / Recall-Council / Kernel checklists, manifest JSON, and Step 1–5 templates: **[`reference.md`](reference.md)**.
 

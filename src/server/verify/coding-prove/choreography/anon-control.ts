@@ -12,8 +12,11 @@
  *     anchor (a crash may precede any auth check);
  *   - leaf swap: every body leaf carrying `M` becomes `V`; no such leaf, or an `M` in the target or a header (it would
  *     re-address the request), sends no control ({@link CanarySwapOutcome}).
- *     A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim.
+ *     A body that may carry the object id keeps `M`: the kernel's same-object parity reads it verbatim;
+ *   - absent-object controls: an anonymous read answered `2xx` with an error beside other members is re-asked for two
+ *     freshly drawn ids ({@link sendAbsentObjectControls}); the kernel decides whether it was a refusal.
  */
+import { randomInt, randomUUID } from 'node:crypto'
 import {
   attestedCsrfDigestOf,
   csrfTokenDigest,
@@ -25,6 +28,12 @@ import {
 } from '../../../core/http/decoded-param-plane.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/header-planes.ts'
 import { hasMediaType, headerCI } from '../../../core/http/header-read.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../../core/json/wire-json.ts'
+import { isNumericSegment, isUuidSegment } from '../../../core/url/id-segment-shape.ts'
 import { hasDuplicateJsonKey } from '../../../core/ports/recorded-exchange.ts'
 import { safeJsonParse } from '../../../core/ports/store-primitives.ts'
 import {
@@ -38,6 +47,7 @@ import {
   type AnonControlPlan,
 } from './control-arm-builders.ts'
 import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
+import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { HopDial } from '../prove-fork-universe.ts'
 import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../prove-rejection-diagnostics.ts'
@@ -47,7 +57,9 @@ import {
   csrfSurfaceStatus,
   type RoundEphemeralJarClass,
 } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
+import type { AbsentAnonControls } from '../../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { negotiationPlanesBind } from '../../../kernel/support/negotiation-binding.ts'
+import { dataBesideError } from '../../../protocol/operation-ir.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
@@ -270,7 +282,21 @@ type RedirectClosure =
     }
   | { readonly kind: 'reprobed'; readonly outcome: 'public_wall' | 'denied' | 'bounce' | 'other' }
 
+/** The isolated anonymous control of `probe` (see the module doc), then the absent-object controls of a soft error. */
 export async function runIsolatedAnonControl(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  plan: AnonControlPlan,
+  send: AnonControlSend,
+): Promise<void> {
+  await sendIsolatedControl(core, state, probe, plan, send)
+  // A script's call that stood in for the control may be the soft error, so this never hangs on a host send.
+  if (plan.placement === 'after_probe' && isReplaySafeReadMethod(probe.method))
+    await sendAbsentObjectControls(core, state, probe, send)
+}
+
+async function sendIsolatedControl(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedRoundExchange,
@@ -321,8 +347,9 @@ export async function runIsolatedAnonControl(
   const parityStandsIn = writeCanary === null || plan.placement === 'before_probe'
   // W0-NEG: a script anon call stands in only on the probe's own proactive negotiation plane (a one-sided or differing
   // `Accept` never binds in the kernel); else the host sends its control, aligned to the probe's recorded negotiation.
+  // A read's soft error with no absent-object controls yet is no denial, so it never stands in for one either.
   const standsIn = (e: RecordedRoundExchange): boolean =>
-    (read || e.requestBody === parityBody) &&
+    (read ? !isUncontrolledSoftError(e) : e.requestBody === parityBody) &&
     negotiationPlanesBind(Object.entries(e.requestHeaders), Object.entries(probe.requestHeaders)).ok
   if (parityStandsIn && sameOp.some(standsIn)) return
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
@@ -391,6 +418,131 @@ export async function runIsolatedAnonControl(
   count('coding_prove.auto_armer.anon_control_sent')
   if (!read && control.status === 500) await sendServerErrorAnchorRead(core, state, probe, send)
   await closeCredentialFreeRedirect(core, control, req, read, send)
+}
+
+const ABSENT_COUNTER = 'coding_prove.anon_control.absent_object'
+const is2xx = (e: RecordedRoundExchange): boolean => e.status >= 200 && e.status < 300
+/** A `2xx` error beside other members that no absent-object controls were recorded for yet. */
+const isUncontrolledSoftError = (e: RecordedRoundExchange): boolean =>
+  e.absentAnonControls === undefined && is2xx(e) && dataBesideError(e.responseJson) !== undefined
+
+/**
+ * The absent-object controls (AKS W1e) of every anonymous `GET` at the probe's address answered `2xx` with an error
+ * beside other members: `{ error, login_url }` may be a refusal or a teaser of the record, and only what two ids nobody
+ * was issued get for the same request tells them apart. Each pair is recorded on the reply it belongs to; the kernel
+ * re-verifies every wire fact of it and compares the three replies. The two sends carry no role tag: no slot binds them.
+ */
+async function sendAbsentObjectControls(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedRoundExchange,
+  send: AnonControlSend,
+): Promise<void> {
+  const softErrors = state.exchanges.filter(
+    e =>
+      e.actorPersona === ANONYMOUS_PERSONA &&
+      e.method === 'GET' &&
+      e.origin === probe.origin &&
+      e.pathAndQuery === probe.pathAndQuery &&
+      isUncontrolledSoftError(e),
+  )
+  for (const anon of softErrors) {
+    const slot = objectSlotOf(state, anon.pathAndQuery)
+    const absent = slot === null ? null : absentIdsOf(state, slot.id)
+    if (slot === null || absent === null) {
+      core.onCounter?.(
+        `${ABSENT_COUNTER}.unarmed.${slot === null ? 'no_object_slot' : 'no_absent_id'}`,
+      )
+      continue
+    }
+    const { headers } = probeAnonReplayHeaders(core, anon)
+    const ask = (id: string): Promise<RecordedRoundExchange | null> =>
+      sendCounted(core, () =>
+        send({ method: 'GET', url: `${anon.origin}${slot.addressOf(id)}`, headers }, 'control'),
+      )
+    const control1 = await ask(absent[0])
+    const control2 = control1 === null ? null : await ask(absent[1])
+    if (control1 === null || control2 === null) continue
+    const absentAnonControls: AbsentAnonControls = {
+      targetId: slot.id,
+      control1ExchangeId: control1.exchangeId,
+      absentId1: absent[0],
+      control2ExchangeId: control2.exchangeId,
+      absentId2: absent[1],
+    }
+    state.choreography.transcript.rewrite(state, e =>
+      e.exchangeId === anon.exchangeId ? { ...e, absentAnonControls } : e,
+    )
+    core.onCounter?.(`${ABSENT_COUNTER}.sent`)
+  }
+}
+
+/** The one address slot that names the object: its decoded id, and the address with another id in its place. */
+interface ObjectSlot {
+  readonly id: string
+  readonly addressOf: (id: string) => string
+}
+
+/**
+ * The last path segment, else the last query value, that is a whole scalar some credentialed `2xx` JSON reply of the
+ * round served (`null`: none). Read by value as spelled on the wire (an id past 2^53 never folds), never by name. A
+ * wrong slot leaves the record's id in the address, which the kernel refuses.
+ */
+function objectSlotOf(state: RoundState, pathAndQuery: string): ObjectSlot | null {
+  const served = new Set<string>()
+  const stack = state.exchanges
+    .filter(e => e.actorPersona !== ANONYMOUS_PERSONA && is2xx(e))
+    .map(e => {
+      const wire = parseWireJsonText(e.responseBody)
+      return wire.kind === 'unique' ? spelledJsonReading(wire) : null
+    })
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node !== null && typeof node === 'object')
+      for (const v of Object.values(node)) stack.push(v)
+    else if (typeof node === 'string') served.add(readSpelledLeaf(node)?.spelling ?? '')
+  }
+  // @syntactic-regex: rfc RFC 3986 3 — the delimiters between path segments and query names / values
+  const parts = pathAndQuery.split(/([/?&=#])/)
+  const idAt = (at: number, lead: string): string | null => {
+    if (parts[at - 1] !== lead) return null
+    const id = decodedSlot(parts[at]!)
+    return id !== null && id.trim() !== '' && served.has(id) ? id : null
+  }
+  const query = parts.includes('?') ? parts.indexOf('?') : parts.length
+  const path = parts.findLastIndex((_, i) => i < query && idAt(i, '/') !== null)
+  const at = path >= 0 ? path : parts.findLastIndex((_, i) => i > query && idAt(i, '=') !== null)
+  if (at < 0) return null
+  return {
+    id: decodedSlot(parts[at]!)!,
+    addressOf: id => parts.with(at, encodeURIComponent(id)).join(''),
+  }
+}
+
+/** One raw address slot, percent-decoded (`null`: a malformed escape names nothing). */
+function decodedSlot(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return null
+  }
+}
+
+/** Two distinct ids of `id`'s shape that no recorded reply of the round holds (`null`: `id` has no shape to redraw). */
+function absentIdsOf(state: RoundState, id: string): readonly [string, string] | null {
+  const drawn = [absentIdLike(id), absentIdLike(id)] as const
+  const [a, b] = drawn
+  if (a === null || b === null || a.toLowerCase() === b.toLowerCase()) return null
+  const texts = state.exchanges.flatMap(e => [e.responseBody, ...Object.values(e.responseHeaders)])
+  const held = (d: string): boolean => texts.some(t => t.toLowerCase().includes(d.toLowerCase()))
+  return held(a) || held(b) ? null : [a, b]
+}
+
+/** A UUID for a UUID; nine digits for a shorter number, whose neighbours are other rows; else a same-shape decoy. */
+function absentIdLike(id: string): string | null {
+  if (isUuidSegment(id)) return randomUUID()
+  if (isNumericSegment(id) && id.length < 9) return String(randomInt(10 ** 8, 10 ** 9))
+  return synthesizeChainDecoy(id)
 }
 
 /** The probe as the hop its control-time warm-up reads (its persona, method, target and recorded headers). */

@@ -3,7 +3,11 @@ import { useState } from 'react'
 import { LiveContent, Notice, TimelineFrame } from '../../../components/run-timeline/page-frame.tsx'
 import { hasRunningRow, parseOpen, serializeOpen } from '../../../components/run-timeline/model.ts'
 import { TimelineTable } from '../../../components/run-timeline/timeline-table.tsx'
-import { useLiveJson, useTicker } from '../../../components/run-timeline/use-live-json.ts'
+import {
+  useLiveJson,
+  useLoopRows,
+  useTicker,
+} from '../../../components/run-timeline/use-live-json.ts'
 import { plural, runLabel } from '../../../components/run/format.ts'
 import type { RunTimeline } from '../../../actions/run-timeline.ts'
 import { NotFoundView } from '../../__root.tsx'
@@ -57,6 +61,8 @@ function LoadedTimeline({
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const now = useTicker(hasRunningRow(timeline.phases))
+  const open = parseOpen(search.open)
+  const loopRows = useLoopRows(runId, timeline, open)
   const missing = timeline.lostWrites + timeline.unreadableRecords
   return (
     <>
@@ -67,7 +73,8 @@ function LoadedTimeline({
       )}
       <TimelineTable
         timeline={timeline}
-        open={parseOpen(search.open)}
+        loopRows={loopRows}
+        open={open}
         now={now}
         activeId={activeId}
         onActivate={onActivate}
@@ -76,9 +83,9 @@ function LoadedTimeline({
             search.open === undefined ? '' : `?${new URLSearchParams({ open: search.open })}`
           return `/runs/${runId}/timeline/${stepId}${query}`
         }}
-        onOpenChange={open =>
+        onOpenChange={next =>
           void navigate({
-            search: { open: serializeOpen(open) },
+            search: { open: serializeOpen(next) },
             replace: true,
             resetScroll: false,
           })

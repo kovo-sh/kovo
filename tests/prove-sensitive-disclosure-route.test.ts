@@ -171,7 +171,7 @@ const secretSteps = (
 const SECRET_SPEC: SensitiveDisclosureCausalSpec = {
   mode: 'secret_mint',
   plant: 'plant',
-  lowBefore: 'low',
+  viewerBaseline: { kind: 'observed', arm: 'low' },
   exposure: 'exposure',
   fieldPath: ['memo'],
   withheldPair: { kind: 'untagged' },

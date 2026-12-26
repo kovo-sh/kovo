@@ -776,7 +776,7 @@ export async function ensureAnonControl(
 
 /**
  * The C105 isolated anonymous control of `src` (an HTTP exchange) under `plan`, its FIRST send (the control itself,
- * never a redirect closure or server-error anchor read) bound to the host-owned slot `role`: the anonymous replay a
+ * never a redirect closure, a server-error anchor read or an untagged absent-object control) bound to the host-owned slot `role`: the anonymous replay a
  * tag-free `kovo.diff` round leaves to the host (`prove-protocol-state-diff-synthesis.ts`).
  */
 export function sendRoleAnonControl(
@@ -788,7 +788,8 @@ export function sendRoleAnonControl(
 ): Promise<void> {
   let first = true
   return runIsolatedAnonControl(core, state, src, plan, (req, jar) => {
-    const tagged = first ? { ...req, role } : req
+    const isControl = first && req.role !== undefined
+    const tagged = isControl ? { ...req, role } : req
     first = false
     return sendHostControl(core, state, ANONYMOUS_PERSONA, tagged, jar, ROUND_DIAL)
   })

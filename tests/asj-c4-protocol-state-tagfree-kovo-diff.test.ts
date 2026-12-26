@@ -11,7 +11,8 @@
  *   - `step_up_bypass`: control = wrong factor, observe = state reads, probe = factorless write; Hook 1 `unauthControl`
  *     = anonymous replay of the control, sent before the first observe.
  *   - `forced_session_invalidation`: control = bystander alive read, observe = victim reads, probe = actor; Hook 2
- *     ordered `controlAfter` = the bystander read re-sent verbatim after `victimAfter`, auto re-auth disabled.
+ *     ordered `controlAfter` = the bystander read re-sent verbatim after `victimAfter`, auto re-auth disabled, then
+ *     `anonControl` = the same read without credentials.
  *   - `credential_redemption`: control = own-credential probe, probe = leaked-credential probe; the untagged leak /
  *     redemption writes are wire-derived from the own probe; Hook 1 sends `actorBaselineDenied`, `anonControl` and
  *     `wrongSecretControl` before the probe.
@@ -334,7 +335,11 @@ const FSI_TOKENS = {
   carol: 'tok-carol-9b3f7e06',
   bob: 'tok-bob-1d6c5a38',
 }
-type LogoutEffect = 'hint_revokes_victim' | 'hint_ignored' | 'revokes_everyone'
+type LogoutEffect =
+  | 'hint_revokes_victim'
+  | 'hint_ignored'
+  | 'revokes_everyone'
+  | 'public_bystander_read'
 
 /** `/rp/hint` ends the hinted persona's newest session per `effect` (`login`: a session-ending round's re-mint). */
 function fsiTarget(effect: LogoutEffect, hits: Hit[]) {
@@ -356,12 +361,15 @@ function fsiTarget(effect: LogoutEffect, hits: Hit[]) {
       hits.push({ method: req.method ?? 'GET', path: url.pathname, who, status })
       json(res, status, value)
     }
+    // The bystander's read is public here: it is served to a dead session and to no session alike.
+    if (url.pathname === '/me' && effect === 'public_bystander_read' && !who.includes('victor'))
+      return reply(200, { posts: [{ id: 'p1' }] })
     if (url.pathname === '/me')
       return live.has(token) ? reply(200, { token: token.slice(0, 9) }) : reply(401, {})
     if (url.pathname === '/rp/hint') {
       const hint = url.searchParams.get('hint')
       const victim = [...newest].find(([persona]) => persona.includes(hint ?? '\0'))?.[1]
-      if (hint && effect === 'hint_revokes_victim' && victim) live.delete(victim)
+      if (hint && effect !== 'hint_ignored' && victim) live.delete(victim)
       if (hint && effect === 'revokes_everyone') live.clear()
       return reply(200, { ok: true })
     }
@@ -407,14 +415,16 @@ describe('ASJ-R4 forced_session_invalidation: zero-tag kovo.diff + ordered Hook 
     assert.equal(out.confirmed, true, brief(out))
     assert.equal(out.round, 2, brief(out))
     const probe = hits.findIndex(h => h.path === '/rp/hint')
-    const tail = hits.slice(probe + 1, probe + 3).map(h => `${h.who} ${h.path} ${h.status}`)
+    const tail = hits.slice(probe + 1, probe + 4).map(h => `${h.who} ${h.path} ${h.status}`)
     assert.equal(tail[0]?.startsWith('victor /me 401'), true, tail.join(' | '))
     assert.equal(tail[1], 'carol /me 200', tail.join(' | '))
+    assert.equal(tail[2], 'anon /me 401', tail.join(' | '))
   })
 
   for (const [effect, code] of [
     ['hint_ignored', 'forced_session_invalidation_victim_session_not_ended'],
     ['revokes_everyone', 'forced_session_invalidation_control_session_ended'],
+    ['public_bystander_read', 'forced_session_invalidation_bystander_read_unproven'],
   ] as const) {
     it(`fsi_tagfree_clean_twin_${effect}: rejected with ${code} (0 FP)`, async t => {
       const { out, hits } = await fsi(t, effect, false)

@@ -69,32 +69,7 @@ export interface PersistedReport {
  * Recorded pins whose stored verdict is known to leave the live one: open sanitizer defects, reported on every run that
  * draws them. Shrink-only: a pin that stops drifting must be deleted (`tests/kernel-clean-twin-fuzzer.test.ts`).
  */
-export const KNOWN_PERSISTED_DRIFT: ReadonlyMap<string, PersistedBreach> = new Map([
-  // A Basic password that is the owner's issued key: header and body seal to unrelated fingerprints, so the relay is lost.
-  [
-    'tests/parity/corpus/r305-c111-ws-p0-nested-link-fragment-basic-299d8d8dccef-fp.json#c111-ws-p0-basic-password-relays-owner-key-fp',
-    'false_positive',
-  ],
-  // A second JWS beside the forged one is sealed to an opaque fingerprint, so the "one distinct JWS" veto cannot see it.
-  [
-    'tests/parity/corpus/fn6-k7b-jwt-query-body-carriers-fp.json#query-second-distinct-jws-fp',
-    'false_positive',
-  ],
-  // The signed baseline's JWT is sealed to an opaque fingerprint, so the stored baseline no longer reads as signed.
-  [
-    'tests/parity/corpus/r305-jwt-alg-none-missing-or-unparsed-baseline-fp.json#alg-none-signed-baseline-bearer-tp',
-    'lost_confirmation',
-  ],
-  // A short CSRF token sealed in the prior round's headers: the kernel then rejects as `off_wire_handle_presented`.
-  [
-    'tests/parity/corpus/r305-k6-small-domain-prior-round-body-link-b2fe00ec0e9d-fp.json#b2fe-prior-round-probe-addresses-minted-object-tp',
-    'lost_confirmation',
-  ],
-  [
-    'tests/parity/corpus/r305-k6-small-domain-prior-round-held-leaf-r2rev-fp.json#r2rev-prior-round-probe-targets-minted-object-tp',
-    'lost_confirmation',
-  ],
-])
+export const KNOWN_PERSISTED_DRIFT: ReadonlyMap<string, PersistedBreach> = new Map()
 export const isKnownPersistedDrift = (d: PersistedDrift): boolean =>
   KNOWN_PERSISTED_DRIFT.get(d.fixture) === d.breach
 

@@ -34,7 +34,9 @@
  *  - the probe target's custody ({@link targetOf}), from that probe custody and the recorded wire only: an outsider
  *    probe of a query-free path is `auth_gated_resource_id` (the kernel then requires the refused credential-free
  *    replay), or `probe_index` when the outsider prober itself read the bound listing; every other probe keeps the anti-capability
- *    `sub_capability` / `anon_index` law, so a `?token=` download never leaves it;
+ *    `sub_capability` / `anon_index` law, so a `?token=` download never leaves it; when another tenant exported and
+ *    downloaded its own file before the plant ({@link peerTemplateOf}), that pair is cited as the path template
+ *    (`cross_tenant_template`);
  *  - `otherWrites`: every other non-read exchange of the round's ledger, plus every uncited safe read whose target
  *    carries a query (a `GET ?flag=on` state setter, C1), host-derived and never model-picked.
  * Every producer miss is a typed `unarmed` reason; the host never judges a body, a header or the artifact URL.
@@ -70,6 +72,7 @@ import {
   liveTenantOf,
   thirdTenantPeerOf,
 } from './support/prove-armer-helpers.ts'
+import { isWireOk } from './support/wire-reading.ts'
 import { activeDialOf } from './prove-fork-round-ledger.ts'
 
 /** The kernel request this producer arms (the `exported_artifact_read` member of the causal union). */
@@ -435,8 +438,52 @@ async function armControls(
   }
 }
 
+/**
+ * C-29: the latest export another tenant sent before the plant (the trigger's method on its origin) whose recorded
+ * response names the last path segment of a file the same persona then downloaded, still before the plant (`null`:
+ * none). Only recorded order and bytes are read; the kernel proves the operation, the tenant line and the minting.
+ */
+function peerTemplateOf(
+  exchanges: readonly RecordedProveExchange[],
+  plant: RecordedProveExchange,
+  trigger: RecordedProveExchange,
+  tenantOf: (persona: string) => string | null,
+): { readonly peerExport: string; readonly peerDownload: string } | null {
+  const owner = tenantOf(plant.actorPersona)
+  const foreign = exchanges
+    .filter(e => e.seq < plant.seq && e.origin === trigger.origin)
+    .filter(e => {
+      const tenant = tenantOf(e.actorPersona)
+      return tenant !== null && owner !== null && tenant !== owner
+    })
+    .sort((a, b) => b.seq - a.seq)
+  for (const peer of foreign) {
+    if (peer.method.toUpperCase() !== trigger.method.toUpperCase()) continue
+    const location = Object.entries(peer.responseHeaders).find(
+      ([name]) => name.toLowerCase() === 'location',
+    )
+    const named = `${peer.responseBody}\n${location?.[1] ?? ''}`
+    const download = foreign.find(e => {
+      const file = e.pathAndQuery.split('?')[0]!.split('/').at(-1)!
+      return (
+        e.actorPersona === peer.actorPersona &&
+        e.seq > peer.seq &&
+        e.method.toUpperCase() === 'GET' &&
+        isWireOk(e) &&
+        file !== '' &&
+        named.includes(file)
+      )
+    })
+    if (download !== undefined)
+      return { peerExport: peer.exchangeId, peerDownload: download.exchangeId }
+  }
+  return null
+}
+
 /** The kernel's target custody of the claim's probe (module doc), a listing cited by its host exchange id. */
 function targetOf(
+  core: ProveHostCore,
+  state: RoundState,
   claim: ExportedArtifactClaim,
   side: ProbeSide,
 ): ExportedArtifactReadInput['target'] {
@@ -444,10 +491,12 @@ function targetOf(
   // A query may carry a capability the app handed out (`?token=`): only a query-free outsider probe is access-controlled.
   const queryFree = !probe.pathAndQuery.includes('?')
   switch (target.kind) {
-    case 'direct':
-      return side.kind === 'outsider' && queryFree
-        ? { kind: 'auth_gated_resource_id' }
-        : { kind: 'sub_capability' }
+    case 'direct': {
+      if (side.kind === 'outsider' && queryFree) return { kind: 'auth_gated_resource_id' }
+      const tenantOf = (persona: string) => liveTenantOf(core.personaMap, persona)
+      const peer = peerTemplateOf(state.exchanges, claim.plant, claim.exportTrigger, tenantOf)
+      return peer === null ? { kind: 'sub_capability' } : { kind: 'cross_tenant_template', ...peer }
+    }
     case 'listed': {
       const { exchangeId: index, actorPersona } = target.index
       return side.kind === 'outsider' && queryFree && actorPersona === side.persona
@@ -494,7 +543,7 @@ async function armOrMiss(
     anonSourceDeniedAfter: controls.anonSourceDeniedAfter.exchangeId,
     outsiderSourceDenied: controls.outsiderSourceDenied.exchangeId,
     outsiderExportDenied: controls.outsiderExportDenied.exchangeId,
-    target: targetOf(claim, side),
+    target: targetOf(core, state, claim, side),
     otherWrites: [],
     exportMint,
     probeCustody,
@@ -535,6 +584,7 @@ export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): rea
     input.outsiderSourceDenied,
     input.outsiderExportDenied,
     ...(t.kind === 'anon_index' || t.kind === 'probe_index' ? [t.index] : []),
+    ...(t.kind === 'cross_tenant_template' ? [t.peerExport, t.peerDownload] : []),
     ...(m.kind === 'async_poll' ? m.pollSeries : []),
     ...(c.kind === 'outsider_tenant' ? [c.anonProbeDenied] : []),
   ]

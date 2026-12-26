@@ -341,6 +341,9 @@ describe('auto fn-hunt pipeline', { concurrency: true }, () => {
     const rows = readFileSync(join(w.state, 'pending-signoffs.jsonl'), 'utf8')
     assert.equal(rows.match(/"AUDIT_VERIFIED"/g)?.length, 2)
     assert.ok(!rows.includes('"AUDIT_DELIVERED"'))
+    const ledger = JSON.parse(readFileSync(join(w.state, 'next-council-ledger.json'), 'utf8'))
+    const audited = { engine: spawned.sha, verify: spawned.sha }
+    assert.deepEqual(ledger.fnHuntSubdirShas, audited, 'only the audited folders advance')
     const accept = ['accept', '--room', 'coordinator', '--milestone', 'fn-hunt-council-a']
     await node('pending-signoffs.mts', accept, w.repo, w.env)
     assert.equal(

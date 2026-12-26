@@ -28,6 +28,7 @@ import type {
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeWireBody } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
+import type { AbsentAnonControls } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import {
   ORACLE_SPEC_REGISTRY,
   premiseMintAlternatives,
@@ -106,6 +107,8 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly evidenceInvalid?: 'stale_generation'
   /** DJ-RCP S3: the hop's sealed session-jar lineage, recorded only beside a broker-attested fingerprint. */
   readonly jarLineage?: JarLineage
+  /** The host's two absent-object controls of this anonymous soft error (`anon-control.ts`); absent = none were sent. */
+  readonly absentAnonControls?: AbsentAnonControls
   readonly actorPersona: string
   readonly actorTenant: string | null
   readonly actorRole: string | null

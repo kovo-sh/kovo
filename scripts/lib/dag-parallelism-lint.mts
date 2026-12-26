@@ -545,9 +545,20 @@ const REMEDIATION: Readonly<Record<string, string>> = {
     'that branch',
 }
 
-/** Job ids `reason` names as whole words (`a` is not named by `a-2` or by `scan`). */
-const namedIds = (reason: string): ReadonlySet<string> =>
-  new Set(reason.split(/[^\w.-]+/).map(w => w.replace(/^[.-]+|[.-]+$/g, '')))
+/**
+ * Job ids `reason` names as whole words (`a` is not named by `a-2` or by `scan`). A manifest id may itself end in
+ * `.` or `-`, so trailing punctuation is dropped only until the word is one of the DAG's `ids`: each word names at
+ * most one job, the longest match (`a-` names job `a-` when it exists, else job `a`).
+ */
+function namedIds(reason: string, ids: ReadonlySet<string>): ReadonlySet<string> {
+  const named = new Set<string>()
+  for (const raw of reason.split(/[^\w.-]+/)) {
+    let word = raw.replace(/^[.-]+/, '')
+    while (!ids.has(word) && /[.-]$/.test(word)) word = word.slice(0, -1)
+    if (ids.has(word)) named.add(word)
+  }
+  return named
+}
 
 const shellQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -579,7 +590,7 @@ export function dagParallelismGate(
   const codes = [...new Set(violations.map(v => v.code))].join(',')
   const flagged = [...new Set(violations.flatMap(v => v.jobs))]
   if (reason !== undefined) {
-    const named = namedIds(reason)
+    const named = namedIds(reason, new Set(analysis.jobs.map(j => j.id)))
     const missing = flagged.filter(id => !named.has(id))
     if (missing.length) {
       const fixed = `${reason.trim()} (also overrides: ${missing.join(', ')})`

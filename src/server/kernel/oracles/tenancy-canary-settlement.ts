@@ -249,9 +249,9 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
     sameConcreteObject(af, probeFact, targetIds) &&
     bindEvidence([operationRequirement(probeFact, af)]).bound &&
     stateInert(a, af)
-  const pubReason = anyPublicVeto(graph, mode, input, anonCtl, probeFact, bind.vetoIds, inert)
+  const pubVeto = anyPublicVeto(graph, mode, input, anonCtl, probeFact, bind.vetoIds, inert)
   const evNoPub = { ...evRefl, publicVetoPassed: false }
-  if (pubReason) return fail('public_route_or_anon_canary_leak', pubReason, evNoPub)
+  if (pubVeto) return fail(pubVeto.code, pubVeto.reason, evNoPub)
   const evPub: Partial<TenancyCanaryEvidence> = { ...evRefl, publicVetoPassed: true }
   const evShared = { ...evPub, interveningShareFree: false } // an intervening share / mutation reject
   const cons = conservationWitness({

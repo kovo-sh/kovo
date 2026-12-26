@@ -87,13 +87,24 @@ function softSample(
   }
 }
 
+/** RFC 9110 15.2.2: the connection left HTTP, so what follows is stream frames, never a response body. */
+const HTTP_SWITCHING_PROTOCOLS = 101
+
+/**
+ * A cut HTTP body may hide the template's refuting receipt: no soft verdict rests on it (fail closed). A `101` stream
+ * (a `kovo.ws` conversation the client stopped or a bound cut) holds no HTTP response: the kernel differential reads
+ * only 2xx receipts, so its unseen frames can neither carry the template nor refute it.
+ */
+const mayHideReceipt = (e: RecordedRequestExchange): boolean =>
+  e.status !== HTTP_SWITCHING_PROTOCOLS && carriesBrokerCutMark(e.responseHeaders)
+
 /**
  * P0-1 / DJ-SDR S2: prove a soft-200 candidate witness over its origin's COMPLETE same-origin ledger transcript
  * (`input.sameOriginExchanges`: anonymous, cross-tenant and member served-retry hops included) plus the round's own
  * exchanges, under the rank-free split standing ({@link splitStanding}). The kernel sees exactly the injected hops:
  * ledger hops first, round hops after. Returns the ledger exchanges to inject in recorded order, or the kernel's own
  * first unproven soft-denial code (surfaced as the resolver's `unresolved=` fact). A `truncated` transcript, or any hop
- * carrying the broker cut mark, fails closed (`soft_denial_skeleton_undecodable`).
+ * whose HTTP body the broker cut ({@link mayHideReceipt}), fails closed (`soft_denial_skeleton_undecodable`).
  */
 export type SoftProof =
   | { readonly ok: true; readonly exchanges: readonly RecordedRequestExchange[] }
@@ -138,8 +149,7 @@ export function provenSoftDenial(
       ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
       timestampMs: e.seq ?? 0,
     }))
-  // A cut body may hide the template's refuting receipt: no soft verdict rests on it (fail closed).
-  if ([...recorded, ...round].some(e => carriesBrokerCutMark(e.responseHeaders)))
+  if ([...recorded, ...round].some(mayHideReceipt))
     return { ok: false, code: 'soft_denial_skeleton_undecodable' }
   const samples = [...recorded, ...round].map((e, i) => softSample(e, i, standing))
   const v = assessSoftDenial(w.memberExchange.exchangeId, samples)

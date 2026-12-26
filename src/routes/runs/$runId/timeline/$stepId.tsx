@@ -4,7 +4,7 @@ import { StepDetailView } from '../../../../components/run-timeline/step-detail.
 import { useLiveJson, useTicker } from '../../../../components/run-timeline/use-live-json.ts'
 import { runLabel } from '../../../../components/run/format.ts'
 import { FilePreview } from '../../../../components/run/views/run-files-viewer.tsx'
-import type { TimelineStepPage } from '../../../../actions/run-timeline.ts'
+import type { LoopStepPage, TimelineStepPage } from '../../../../actions/run-timeline.ts'
 
 export const Route = createFileRoute('/runs/$runId/timeline/$stepId')({ component: StepRoute })
 
@@ -15,7 +15,7 @@ function StepRoute() {
   const { stepId } = Route.useParams()
   const search = Route.useSearch()
   const path = `/api/runs/${run.id}/timeline/${encodeURIComponent(stepId)}`
-  const state = useLiveJson<TimelineStepPage>(run.id, path, cursor)
+  const state = useLiveJson<TimelineStepPage | LoopStepPage>(run.id, path, cursor)
   const now = useTicker(state.kind === 'ready' && state.data.row.state.kind === 'running')
   return (
     <TimelineFrame

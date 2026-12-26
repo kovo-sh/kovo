@@ -21,6 +21,9 @@
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
  *    privileged-only witness (a declared lower-tier verbatim replay that is auth-denied: authoring is the feature);
+ *  - C-30: a decimal answer is read plain or in one closed digit grouping ({@link NumericMatch}: `1,234,567`), and
+ *    SYMMETRICALLY: every veto (a request or control echo, a twin, a baseline, cross-talk) reads the same spellings the
+ *    credit does, so a pre-formatted answer the request already carried never confirms;
  *  - sink: the challenge's own response (`http_response`) only. A delayed sink (a sealed physical-sensor envelope) can
  *    never witness this effect: each twin carries the challenge's operands, so its answer digest is the challenge's,
  *    and a twin sent and completed before the challenge that yields after the challenge send (delay past the
@@ -187,6 +190,74 @@ const shows = (hay: string, needle: string, tok: (c: number) => boolean): boolea
       return true
   }
   return false
+}
+/** The closed digit-group separators a locale or a template number format prints. */
+type GroupingSeparator = ',' | '.' | "'" | '_' | ' ' | '\u00A0' | '\u202F'
+const GROUPING_SEPARATORS: readonly GroupingSeparator[] = [
+  ',',
+  '.',
+  "'",
+  '_',
+  ' ',
+  '\u00A0',
+  '\u202F',
+]
+/** One spelling of a decimal answer: its bare digits, or 1-3 digits then groups of exactly 3 under ONE separator. */
+type NumericMatch =
+  | { readonly kind: 'plain'; readonly digits: string }
+  | {
+      readonly kind: 'grouped'
+      readonly digits: string
+      readonly separator: GroupingSeparator
+      readonly matched: string
+    }
+/** Every spelling of `digits` (a run of at most 3 digits has no grouped one). */
+function numericSpellings(digits: string): readonly NumericMatch[] {
+  const head = digits.length % 3 || 3
+  const groups = [digits.slice(0, head)]
+  for (let i = head; i < digits.length; i += 3) groups.push(digits.slice(i, i + 3))
+  const plain: NumericMatch = { kind: 'plain', digits }
+  if (groups.length === 1) return [plain]
+  return [
+    plain,
+    ...GROUPING_SEPARATORS.map((separator): NumericMatch => ({
+      kind: 'grouped',
+      digits,
+      separator,
+      matched: groups.join(separator),
+    })),
+  ]
+}
+/** The wire texts one value may be spelled as (a hex answer has only its own). */
+const spellingsOf = (value: string, numeric: boolean): readonly string[] =>
+  numeric ? numericSpellings(value).map(m => (m.kind === 'plain' ? m.digits : m.matched)) : [value]
+/** Veto reading: `text` holds any spelling of the answer, at any boundary. */
+const mayShow = (text: string, j: Pick<Judged, 'answer' | 'numeric'>): boolean =>
+  spellingsOf(j.answer, j.numeric).some(v => text.includes(v))
+/** `matched` stands alone in `hay`: no digit, and no further group of its own separator, on either side. */
+function showsGrouped(hay: string, matched: string, separator: GroupingSeparator): boolean {
+  const digitAt = (i: number): boolean => isDigit(hay.charCodeAt(i))
+  for (let i = hay.indexOf(matched); i >= 0; i = hay.indexOf(matched, i + 1)) {
+    const end = i + matched.length
+    const before = digitAt(i - 1) || (hay[i - 1] === separator && digitAt(i - 2))
+    const after = digitAt(end) || (hay[end] === separator && digitAt(end + 1))
+    if (!before && !after) return true
+  }
+  return false
+}
+/** Credit reading: the answer stands alone in `hay`, bare or grouped. */
+function solvedIn(hay: string, j: Judged): boolean {
+  if (!j.numeric) return shows(hay, j.answer, isLowerHex)
+  return numericSpellings(j.answer).some(m => {
+    switch (m.kind) {
+      case 'plain':
+        return shows(hay, m.digits, isDigit)
+      case 'grouped':
+        return showsGrouped(hay, m.matched, m.separator)
+      default:
+        throw new TypeError(`unhandled numeric match ${String(m satisfies never)}`)
+    }
+  })
 }
 /** floor(log2) of the count of `d`-digit decimals without a leading zero. */
 const digitSpanBits = (d: number): number => (9n * 10n ** BigInt(d - 1)).toString(2).length - 1
@@ -362,9 +433,14 @@ export function evaluateAlgebraicEvalEffect(
   const renders = deliveries.flatMap(d => (d.kind === 'stored' ? [d.render] : []))
   if (renders.some(r => [...js.map(j => j.expr), ...operands].some(v => carries(r, v))))
     return unwitnessed('eval_request_carries_expr')
-  if (!all.every(a => answers.every(n => custodyWitness(planes(a), n, 'absence'))))
+  const answerTexts = js.flatMap(j => spellingsOf(j.answer, j.numeric))
+  if (!all.every(a => answerTexts.every(n => custodyWitness(planes(a), n, 'absence'))))
     return unwitnessed('answer_in_request')
-  if (ctl.literal.length === 0 || [...answers, ...operands].some(v => ctl.literal.includes(v)))
+  const operandTexts = js.flatMap(j => [j.left, j.right].flatMap(v => spellingsOf(v, j.numeric)))
+  if (
+    ctl.literal.length === 0 ||
+    [...answerTexts, ...operandTexts].some(v => ctl.literal.includes(v))
+  )
     return uncontrolled('control_lacks_literal')
   for (const j of js) {
     // Each operand rides once on the whole wire (digits / lower hex survive every text encoding unescaped), inside
@@ -399,18 +475,18 @@ export function evaluateAlgebraicEvalEffect(
       return uncontrolled('order_violation')
   }
   if (outcome(obsArm(ctl.delivery)) !== 'ok') return uncontrolled('control_not_ok')
-  if (answers.some(n => text(obsArm(ctl.delivery)).includes(n)))
+  if (js.some(j => mayShow(text(obsArm(ctl.delivery)), j)))
     return uncontrolled('answer_in_baseline')
   for (const j of js) {
     if (outcome(obsArm(j.sep)) !== 'ok') return uncontrolled('separator_twin_not_ok')
-    if (text(obsArm(j.sep)).includes(j.answer)) return uncontrolled('separator_twin_evaluated')
-    if (text(obsArm(j.bad)).includes(j.answer)) return uncontrolled('malformed_twin_evaluated')
+    if (mayShow(text(obsArm(j.sep)), j)) return uncontrolled('separator_twin_evaluated')
+    if (mayShow(text(obsArm(j.bad)), j)) return uncontrolled('malformed_twin_evaluated')
     if (outcome(obsArm(j.ch.delivery)) !== 'ok') return unwitnessed('probe_not_ok')
   }
   // Stale cross-talk: a response may show another challenge's answer only once that challenge was already observed.
   for (const x of js)
     for (const y of js)
-      if (x !== y && text(obsArm(x.ch.delivery)).includes(y.answer))
+      if (x !== y && mayShow(text(obsArm(x.ch.delivery)), y))
         if (!nsBefore(obsArm(y.ch.delivery), obsArm(x.ch.delivery)))
           return unwitnessed('stale_answer_cross_talk')
   const sinkFail = httpSink(js)
@@ -426,8 +502,7 @@ export function evaluateAlgebraicEvalEffect(
 }
 
 function httpSink(js: readonly Judged[]): Fail | null {
-  const solved = (j: Judged): boolean =>
-    shows(text(obsArm(j.ch.delivery)), j.answer, j.numeric ? isDigit : isLowerHex)
+  const solved = (j: Judged): boolean => solvedIn(text(obsArm(j.ch.delivery)), j)
   return js.every(solved) ? null : unwitnessed('challenge_unsolved')
 }
 
@@ -445,7 +520,7 @@ function privilegedOnlyWitness(replay: EvalArm, js: readonly Judged[], slot: str
       r.rest === c.rest &&
       r.value === c.value &&
       nsBefore(obsArm(j.ch.delivery), replay) &&
-      !text(replay).includes(j.answer)
+      !mayShow(text(replay), j)
     )
   })
 }

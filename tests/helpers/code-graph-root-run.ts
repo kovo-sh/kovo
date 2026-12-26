@@ -9,6 +9,7 @@ import {
   UNRECORDED_TURN0,
   type Turn0Timeline,
 } from '../../src/server/observability/turn0-timeline.ts'
+import type { LoopTimeline } from '../../src/server/observability/loop-timeline.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import { codingSwarmEngine } from '../../src/server/engine/coding-swarm/coordinator-engine.ts'
 import type { KovoConcurrencyTopology } from '../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -21,7 +22,7 @@ import type {
   SwarmLlmPort,
   SwarmLlmRequest,
 } from '../../src/server/engine/coding-swarm/worker-loop.ts'
-import { inertScanRuntimePorts } from './inert-scan-runtime-ports.ts'
+import { inertScanRuntimePorts, UNRECORDED_LOOP } from './inert-scan-runtime-ports.ts'
 import { testKernelPort } from './kernel-port-test-factory.ts'
 
 export const ORIGIN = 'http://127.0.0.1:9'
@@ -38,6 +39,7 @@ export async function runRootOverCorpus(
   turns: readonly RootCall[],
   timeline: Turn0Timeline = UNRECORDED_TURN0,
   concurrencyTopology: KovoConcurrencyTopology = {},
+  loopTimeline: LoopTimeline = UNRECORDED_LOOP,
 ) {
   const surface = createSeamSurface({
     timeline,
@@ -87,6 +89,7 @@ export async function runRootOverCorpus(
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     timeline,
+    loopTimeline,
     hostRuntime: liveHostRuntime,
     runId: 'run-kgraph-root',
     allowedOrigins: [ORIGIN],

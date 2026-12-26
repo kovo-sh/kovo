@@ -25,7 +25,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
+import { disclosureArms, type ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
 import { OTHER_PRINCIPAL, primitiveMiss, SAME_PRINCIPAL } from './authz-causal-bridge.ts'
 import { bodyText, sealedResponseJson, type Fail } from './authz-causal-bridge-helpers.ts'
 import type { Citation, CitedBoundary } from './intra-tenant-causal-sealer.ts'
@@ -44,11 +44,10 @@ function citedArms(
     b.control.kind === 'canonical_op_denied'
       ? [b.control.ctrl, b.control.peerOwn]
       : [b.control.ctrl]
-  const effect =
-    disclosure.kind === 'secret_mint'
-      ? [disclosure.plant, disclosure.lowBefore, disclosure.exposure, disclosure.anonControl]
-      : disclosure.targets.flatMap(t => [t.privileged, t.lowBefore, t.exposure, t.anonControl])
-  return [...[b.probe, b.entitlement.victim, ...control].map(id => cite.arm(id)), ...effect]
+  return [
+    ...[b.probe, b.entitlement.victim, ...control].map(id => cite.arm(id)),
+    ...disclosureArms(disclosure),
+  ]
 }
 
 /** The veto a confirmed cross-tenant disclosure owes its sealed round (`null`: the wire grants the actor nothing). */

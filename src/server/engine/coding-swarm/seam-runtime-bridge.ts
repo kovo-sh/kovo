@@ -61,6 +61,7 @@ import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
 import { createSeamSurface, PLANE_PERSONAS_FILE, publishPlanePersonas } from './seam-surface.ts'
+import { openLoopTimeline, type LoopTimeline } from '../../observability/loop-timeline.ts'
 import {
   openTurn0Timeline,
   PLAIN_STEP,
@@ -118,6 +119,7 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   /** The run's persistent scratch root (workspaces + host-only worker scratch land under it). */
   readonly runScratchDir: string | null
   readonly timeline: Turn0Timeline
+  readonly loopTimeline: LoopTimeline
 }
 
 /** Measured bridge state projected into the run's completion contract (never estimated). */
@@ -411,7 +413,10 @@ export function buildCodingSwarmRuntimeFromSeam(
   // The live seam's ONE stall-credited horizon reaches the engine config (stop gate, Root runway, pool) as a live read.
   st.bump(`coding_swarm.horizon.${seam.horizon ? 'stall_credit_bound' : 'stall_credit_unbound'}`)
   const personas = resolvePersonas(seam)
-  const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
+  const writer = openSeamTranscriptWriter(seam, run.id) // throws without a transcript binding
+  const transcriptFile = seam.transcript!.sessionId
+  const loopTimeline = openLoopTimeline(seam.storage, run.id, transcriptFile, seam.hostRuntime)
+  const transcript = createSeamTranscript(st, writer, loopTimeline)
   const surfaceLedger = openSurfaceLedger(st)
   const personaIds = new Set(personas.prove.map(p => p.id))
   const hopTap = createRouteHopTap(st.bump)
@@ -485,6 +490,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
     timeline,
+    loopTimeline,
     kernel: escalation.observeKernel(
       duplicates.observeKernel(
         createSeamKernelPort(

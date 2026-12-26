@@ -15,9 +15,15 @@
  *    substantive settled 2xx is a success: 400/401/422/429/5xx are strictly neutral.
  */
 import { buildEvidenceFactGraph, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { hasPublicAccessVeto, isAuthDenied, servesSubstantive } from '../fact-graph/predicates.ts'
+import {
+  hasPublicAccessVeto,
+  isAuthDenied,
+  publicVetoCode,
+  servesSubstantive,
+} from '../fact-graph/predicates.ts'
 import type {
   AbsentAnonRefusalPair,
+  AbsentRefusalUndecidableReason,
   EvidenceFactGraph,
   FactExchange,
   RawFactExchangeInput,
@@ -48,6 +54,7 @@ import { writeAcknowledgement } from '../support/write-ack.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/rbac.ts` must classify (it fails `tsc` on a gap). */
 export type ResourceScopedRbacRejectCode =
+  | AbsentRefusalUndecidableReason
   | 'anon_denial_unbound'
   | 'member_alive_unbound'
   | 'priv_control_unbound'
@@ -825,8 +832,8 @@ export function evaluateResourceScopedRbac(i: ResourceScopedRbacInput): Resource
     !(isBoundAnonDenial(anon, probe) || anonBounced({ g, v, i, probe }, sup, anon))
   )
     return reject('anon_denial_unbound')
-  if (!hasPublicAccessVeto(g, { probeExchangeId: probe.exchangeId }).ok)
-    return reject('public_access_veto')
+  const pub = hasPublicAccessVeto(g, { probeExchangeId: probe.exchangeId })
+  if (!pub.ok) return reject(publicVetoCode(pub, 'public_access_veto'))
   // c60-94843e8634: the scope vetoes (shared container, seat symmetry), so a `207` / `208` read the credit grant skips
   // may carry the vetoing leaves: it leaves the identity unanchored (fail closed), never a narrower scope.
   const identity = (actor: string, tokens: Path): ReadonlySet<string> | null => {

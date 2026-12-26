@@ -36,7 +36,6 @@ import { kisArmsOf, kisPayloadOf, mapKisArms } from './kis-capsule-arms.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import {
   capsuleShieldedCanariesOf,
-  fingerprintOf,
   recordedBodyBytes,
   sanitizeKisBinaryCustody,
   scanKisBytes,
@@ -47,6 +46,7 @@ import {
   type CredentialSlotSeal,
   isKisCredentialKey,
 } from './kis-credential-slot-seal.ts'
+import { fingerprintOf } from './kis-fingerprint.ts'
 import { isCredentialNumber, sanitizeBodyText, sealCredentialFields } from './kis-body-seal.ts'
 import {
   type CapsuleValueSeal,

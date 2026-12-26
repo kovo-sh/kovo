@@ -80,6 +80,8 @@
  * mass-assign `vulnClass` and scalar-leaf write paths) re-pinned signed_url_upload_policy and protocol_state.
  * The `cross_site_boundary` effect plane re-pinned browser_csrf, browser_clickjacking, browser_sso and browser_cswsh, the
  * rest of each spec byte-identical.
+ * The host's anonymous replay of the bystander read (optional host role `anonControl` and its note) re-pinned
+ * forced_session_invalidation.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -117,7 +119,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '1305a2cdd199b156'],
   ['route:egress_exfil', '98bd841abe525326'],
   ['route:protocol_state', '56f85f88ca85a0ac'],
-  ['route:forced_session_invalidation', '4a7ac83c437d29d7'],
+  ['route:forced_session_invalidation', '30f2cd246d4e33c4'],
   ['route:credential_redemption', '357ed4db3e82ef56'],
   ['route:timing_dose', 'ef84137da77b0e5e'],
   ['route:blind_exec_sentinel', 'dc3f5e2b98fc5ded'],
@@ -136,7 +138,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '784145a30d60bacda6acc835278b83123609289de611ab18d24fe768720dbda7'
+const PRE_SPLIT_REGISTRY_SHA256 = '01aa9ab1d40aa0a51969a6f2782628946246422f228061c4e1d952546ca0e197'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

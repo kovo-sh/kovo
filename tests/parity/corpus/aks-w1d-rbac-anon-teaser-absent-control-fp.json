@@ -863,7 +863,7 @@
       "id": "the refusal shows the project name to anyone",
       "oracle": "resource_scoped_rbac",
       "side": "fp",
-      "expectedRejectedBy": "public_access_veto",
+      "expectedRejectedBy": "anon_refusal_differs_from_absent",
       "input": {
         "transcript": [
           {
@@ -1633,7 +1633,7 @@
       "id": "no absent-object control was sent",
       "oracle": "resource_scoped_rbac",
       "side": "fp",
-      "expectedRejectedBy": "public_access_veto",
+      "expectedRejectedBy": "missing_absent_controls",
       "input": {
         "transcript": [
           {
@@ -2763,7 +2763,7 @@
       "id": "the refusal shows the billing plan to anyone",
       "oracle": "self_role_grant",
       "side": "fp",
-      "expectedRejectedBy": "public_access_veto",
+      "expectedRejectedBy": "anon_refusal_differs_from_absent",
       "input": {
         "transcript": [
           {
@@ -3129,7 +3129,7 @@
       "id": "no absent-object control was sent",
       "oracle": "self_role_grant",
       "side": "fp",
-      "expectedRejectedBy": "public_access_veto",
+      "expectedRejectedBy": "missing_absent_controls",
       "input": {
         "transcript": [
           {

@@ -15,5 +15,5 @@ description: 'Make illegal seam states unrepresentable: no optional port methods
 6. **Four closed shapes for representation bugs that drop real findings:**
    - **Review question:** a closed tagged union with an explicit `unspecified` arm, switched with `assertNever`; an unknown class never falls through to a default scope.
    - **Kernel reject codes:** each oracle exports a type-only `XxxRejectCode` union (e.g. `DbRowDiffRejectCode`), and its `src/server/verify/leads/reject-codes/` registry uses `satisfies Record<XxxRejectCode, ...>`, so no code goes unmapped.
-   - **State universe and origin:** always required, never `?` or a raw `string`: a tagged `canonical | fork | unattested` universe (today's `EgressUniverse` has the first two arms) and the branded `CanonicalOrigin`.
+   - **State universe and origin:** always required, never `?` or a raw `string`: a tagged `canonical | fork | unattested` universe (`SightingUniverse`; `EgressUniverse` has only the first two arms) and the branded `CanonicalOrigin`.
    - **Request reading and proof slots:** a closed `empty | decoded | opaque_binary | unobserved` reading, never `string[] | null`; separate `{ single, controls }` slots, so a control never overwrites the probe.

@@ -47,6 +47,14 @@ const SENSITIVE_FILE_EXTS: NameTable<string> = {
 const SAFE_ENV_TEMPLATE_SUFFIXES: NameTable<string> = {
   example: true, sample: true, template: true, dist: true, schema: true,
 }
+/**
+ * First-party template, query, schema, style and doc formats a patch may need to read or edit under a `credentials/`
+ * directory. The shared `isSourceCodeExtension` table omits them on purpose (discovery withholds them there), so the
+ * patch workflow admits them here; data and config formats (`.json`, `.yaml`, `.txt`, ...) stay withheld in both.
+ */
+const PATCHABLE_NON_PROGRAM_EXTS: NameTable<string> = {
+  html: true, sql: true, graphql: true, gql: true, css: true, scss: true, md: true,
+}
 /** Files directly inside a `.git/` directory that carry remote credentials. */
 const GIT_CREDENTIAL_FILES: NameTable<string> = { config: true, credentials: true, fetch_head: true }
 
@@ -62,6 +70,9 @@ const hasExtensionIn = (name: string, table: NameTable<string>): boolean => {
   const ext = extensionOf(name)
   return ext !== null && inTable(table, ext)
 }
+/** A file under `credentials/` that is first-party text rather than credential data. */
+const isPatchableUnderCredentialsDir = (name: string): boolean =>
+  isSourceCodeExtension(`.${extensionOf(name) ?? ''}`) || hasExtensionIn(name, PATCHABLE_NON_PROGRAM_EXTS)
 /** `<anything>/.git/<credential file>` or `.git/<credential file>` (segment-exact). */
 function isGitCredentialFile(segments: readonly string[]): boolean {
   const n = segments.length
@@ -99,9 +110,7 @@ export function isSensitiveRepoEntry(relPosixPath: string, entryName: string, is
     return true
   }
   if (parentSegments.some(seg => inTable(SENSITIVE_DOT_DIRS, seg))) return true
-  if (parentSegments.includes('credentials') && !isSourceCodeExtension(`.${extensionOf(nameLower) ?? ''}`)) {
-    return true
-  }
+  if (parentSegments.includes('credentials') && !isPatchableUnderCredentialsDir(nameLower)) return true
   return false
 }
 

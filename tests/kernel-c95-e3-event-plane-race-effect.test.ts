@@ -457,6 +457,7 @@ function singleWinner(
   }
   return {
     invariant: { kind: 'single_winner', burst, sequential: [sequential, ...(over.extra ?? [])] },
+    stateCustody: over.stateCustody ?? { kind: 'forked_equal' },
     barrierOverlap: over.barrierOverlap ?? { kind: 'host_barrier', releaseTick: 10 },
     otherWrites: over.otherWrites ?? [{ id: 'w-other', tick: 50, requestText: 'POST /coupons/c2' }],
   }

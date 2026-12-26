@@ -458,6 +458,9 @@
               }
             ]
           },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
           "barrierOverlap": {
             "kind": "host_barrier",
             "releaseTick": 10
@@ -825,6 +828,9 @@
                 }
               }
             ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
           },
           "barrierOverlap": {
             "kind": "host_barrier",
@@ -1195,6 +1201,9 @@
               }
             ]
           },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
           "barrierOverlap": {
             "kind": "host_barrier",
             "releaseTick": 10
@@ -1564,6 +1573,9 @@
               }
             ]
           },
+          "stateCustody": {
+            "kind": "forked_equal"
+          },
           "barrierOverlap": {
             "kind": "host_barrier",
             "releaseTick": 10
@@ -1931,6 +1943,9 @@
                 }
               }
             ]
+          },
+          "stateCustody": {
+            "kind": "forked_equal"
           },
           "barrierOverlap": {
             "kind": "host_barrier",
