@@ -26,6 +26,7 @@
  *     share one survey, always one that started after each of them asked ({@link nextForkSurvey}).
  *   - {@link pgForkConnections}: the fork's DB connections, each live member's own database on its server's clone.
  */
+import { channel } from 'node:diagnostics_channel'
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
@@ -227,11 +228,17 @@ async function surveyForkIsolation(
 /** What one survey reads, but the engine it asks and the mount cache it fills. */
 type SurveyScope = Omit<IsolatedForkInput, 'signal' | 'mountCache'>
 
+/** One caller's share of a survey: `surveyWaitMs` until it started, `surveyRunMs` from there to its end (or the caller's). */
+const surveySettled = channel('lab.fork.survey_settled')
+
 /** One survey and the callers still waiting for it; it is aborted once none is. */
 interface SharedSurvey {
   readonly answer: PromiseWithResolvers<ForkIsolationSurvey>
   readonly abort: AbortController
   waiting: number
+  /** `performance.now()` readings, for telemetry only. */
+  startedAt: number | null
+  endedAt: number | null
 }
 
 /** The surveys of one scope: at most one runs, and at most one more is due once it ends. */
@@ -263,7 +270,11 @@ function startDueSurvey(lane: SurveyLane): void {
   if (running !== null || survey === null) return
   lane.running = survey
   lane.next = null
+  survey.startedAt = performance.now()
   void surveyForkIsolation({ exec }, { ...scope, mountCache, signal: survey.abort.signal })
+    .finally(() => {
+      survey.endedAt = performance.now()
+    })
     .then(survey.answer.resolve, survey.answer.reject)
     .then(() => leaveLane(lane, survey))
 }
@@ -287,8 +298,12 @@ async function nextForkSurvey(
 ): Promise<ForkIsolationSurvey> {
   const { signal } = input
   signal.throwIfAborted()
+  const askedAt = performance.now()
   const lane = surveyLaneOf(exec, input)
-  lane.next ??= { answer: Promise.withResolvers(), abort: new AbortController(), waiting: 0 }
+  lane.next ??= {
+    ...{ answer: Promise.withResolvers(), abort: new AbortController(), waiting: 0 },
+    ...{ startedAt: null, endedAt: null },
+  }
   const survey = lane.next
   survey.waiting += 1
   // Deferred, so callers of the same tick share the first survey too.
@@ -306,6 +321,13 @@ async function nextForkSurvey(
     return await Promise.race([survey.answer.promise, aborted.promise])
   } finally {
     signal.removeEventListener('abort', leave)
+    const { startedAt, endedAt } = survey
+    if (startedAt !== null)
+      surveySettled.publish({
+        runId: input.runId,
+        surveyWaitMs: startedAt - askedAt,
+        surveyRunMs: (endedAt ?? performance.now()) - startedAt,
+      })
   }
 }
 
