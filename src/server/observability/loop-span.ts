@@ -1,5 +1,5 @@
 /** What the rows of the continuous loop share: how they name an agent, and the time a group of steps covers. */
-import type { AtomicState } from './step-record.ts'
+import { NOT_RECORDED, type AtomicState, type NotRecorded } from './step-record.ts'
 
 /** An agent as other rows name it. `id` tells the same-named sub-workers of a resumed run apart. */
 export interface AgentRef {
@@ -48,4 +48,26 @@ export function spanOf(rows: readonly TimedRow[]): LoopSpan {
       ? ({ kind: 'unknown', lastSeenAt } as const)
       : ({ kind: 'at', at: lastSeenAt } as const)
   return { kind: 'recorded', outcome, startedAt, end }
+}
+
+/** A failure anywhere marks the phase; a sub-worker that was only cut off does not, so the first agent's end decides. */
+export function phaseSpanOf(rows: readonly LoopSpan[]): LoopSpan | NotRecorded {
+  const first = rows[0]
+  if (!first) return NOT_RECORDED
+  const has = (outcome: LoopSpan['outcome']) => rows.some(row => row.outcome === outcome)
+  const outcome = has('failed') ? 'failed' : has('running') ? 'running' : first.outcome
+  const running = rows.find(({ end }) => end.kind === 'running')
+  const ends = rows.map(({ end, startedAt }) =>
+    end.kind === 'at' ? end.at : end.kind === 'unknown' ? end.lastSeenAt : startedAt,
+  )
+  const last = Math.max(...ends)
+  return {
+    ...{ kind: 'recorded', outcome },
+    startedAt: Math.min(...rows.map(({ startedAt }) => startedAt)),
+    end: running
+      ? running.end
+      : rows.some(({ end }) => end.kind === 'unknown')
+        ? { kind: 'unknown', lastSeenAt: last }
+        : { kind: 'at', at: last },
+  }
 }
