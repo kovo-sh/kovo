@@ -206,7 +206,7 @@ describe('(1) a failed next-round arm beside a confirmable refused-then-done seq
     assert.ok(!failed.includes(FRAMING_FAILED), failed.join('\n'))
   })
 
-  test('every next-round read is reset: each one is counted on its own and the round still confirms', async t => {
+  test('TP twin: every next-round read is reset, each is counted, and the committed refused write confirms', async t => {
     const { out, failed, hits } = await settle(t, COMMITTED)
     assert.equal(out.confirmed, true, String(out.hint))
     assert.deepEqual(failed, [FRAMING_FAILED, PARENT_FAILED, GATE_FAILED], hits.join('\n'))
