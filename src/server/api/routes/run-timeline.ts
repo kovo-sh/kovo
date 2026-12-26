@@ -77,7 +77,10 @@ type LoopPhaseRow = Omit<OrSaved<LoopPhase>, 'agents'> & {
 const FROM_TRANSCRIPT = { kind: 'from_transcript', label: 'times not recorded' } as const
 
 export interface RunTimeline extends Omit<RecordedTimeline, 'phases'> {
-  readonly phases: readonly (Exclude<RecordedTimeline['phases'][number], LoopPhase> | LoopPhaseRow)[]
+  readonly phases: readonly (
+    | Exclude<RecordedTimeline['phases'][number], LoopPhase>
+    | LoopPhaseRow
+  )[]
 }
 export interface LoopStepPage extends Omit<RecordedStepPage, 'row'> {
   readonly row: LoopStepRow | SavedStepRow
@@ -462,9 +465,11 @@ function savedSteps(
   return [reply, ...calls]
 }
 
-const SHARED_CALL_ID = unavailable(
-  'The model gave two calls of this turn the same ID, so the transcript cannot tell them apart.',
-)
+const SHARED_CALL_ID = {
+  kind: 'unavailable',
+  reason:
+    'The model gave two calls of this turn the same ID, so the transcript cannot tell them apart.',
+} as const
 
 function savedCallState({ result }: SessionToolCall): SavedStepRow['state'] {
   const kind = 'from_transcript'

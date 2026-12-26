@@ -51,7 +51,7 @@ export function StepDetailView({
                   ['Turn', page.turn.name],
                 ] as const)
               : ([['Step', page.parent.name]] as const)),
-            ['Started', started],
+            [row.startedAt === null ? 'When' : 'Started', started],
             ['Time', took],
           ]}
         />

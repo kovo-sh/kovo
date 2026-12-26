@@ -185,10 +185,10 @@ test('its chat has every reply, reasoning and call, and marks what was not recor
   const { save, get, respond } = oldRun(t)
   save(ROWS)
   const chat = await get<AgentChat>('/agents/root')
-  assert.deepEqual([chat.turnCount, chat.turns.map(turn => turn.name)], [
-    3,
-    ['Turn 1', 'Turn 2', 'Turn 3'],
-  ])
+  assert.deepEqual(
+    [chat.turnCount, chat.turns.map(turn => turn.name)],
+    [3, ['Turn 1', 'Turn 2', 'Turn 3']],
+  )
   for (const [range, from, to] of [
     ['?start=-1', 2, 3],
     ['?start=0&end=2', 0, 2],

@@ -522,9 +522,7 @@ function ToolCard({
           {errorText(row.state.error)}
         </span>
       )}
-      <span className="tabular-nums text-fg-subtle">
-        {stepTimeTexts(row, now).join(' · ')}
-      </span>
+      <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
     </a>
   )
 }

@@ -562,30 +562,33 @@ test('run timeline page', async t => {
     await checkLayout('older-run')
   })
 
-  await t.test('an older run with a transcript shows its chat and what was not recorded', async () => {
-    await page.goto(`${server.origin}/runs/${transcriptRunId}/timeline?open=continuous_loop`)
-    await row('Root (3 turns)').getByText('times not recorded').waitFor()
-    await row('Root (3 turns)').click()
-    await turn(3).getByText('The old reply of turn 3').waitFor()
-    assert.match(
-      (await turn(3).getByTestId('turn-divider').textContent()) ?? '',
-      /^Turn 3 -- saved \d\d:\d\d:\d\d\.\d{3} -- duration not recorded -- — tokens -- — cost$/,
-    )
-    const kovo = turn(3).locator('[data-from=kovo]')
-    assert.deepEqual(await kovo.allTextContents(), ['Kovo’s messages: not recorded'])
-    assert.equal(await turns.getByTestId('ran-together').count(), 0)
-    const card = turn(3).locator('[data-step]').first()
-    assert.match(await card.innerText(), /saved \d\d:\d\d:\d\d\.\d{3} · duration not recorded$/)
-    await turn(3).getByText('returned an error').waitFor()
-    await checkLayout('older-run-chat')
-    await card.click()
-    await page.getByText('old output 3 a').waitFor()
-    await page.getByText('duration not recorded').waitFor()
-    await checkLayout('older-run-tool-call')
-    await page.goBack()
-    await card.waitFor()
-    assert.equal(await card.evaluate(el => el === document.activeElement), true)
-  })
+  await t.test(
+    'an older run with a transcript shows its chat and what was not recorded',
+    async () => {
+      await page.goto(`${server.origin}/runs/${transcriptRunId}/timeline?open=continuous_loop`)
+      await row('Root (3 turns)').getByText('times not recorded').waitFor()
+      await row('Root (3 turns)').click()
+      await turn(3).getByText('The old reply of turn 3').waitFor()
+      assert.match(
+        (await turn(3).getByTestId('turn-divider').textContent()) ?? '',
+        /^Turn 3 -- saved \d\d:\d\d:\d\d\.\d{3} -- duration not recorded -- — tokens -- — cost$/,
+      )
+      const kovo = turn(3).locator('[data-from=kovo]')
+      assert.deepEqual(await kovo.allTextContents(), ['Kovo’s messages: not recorded'])
+      assert.equal(await turns.getByTestId('ran-together').count(), 0)
+      const card = turn(3).locator('[data-step]').first()
+      assert.match(await card.innerText(), /saved \d\d:\d\d:\d\d\.\d{3} · duration not recorded$/)
+      await turn(3).getByText('returned an error').waitFor()
+      await checkLayout('older-run-chat')
+      await card.click()
+      await page.getByText('old output 3 a').waitFor()
+      await page.getByText('duration not recorded').waitFor()
+      await checkLayout('older-run-tool-call')
+      await page.goBack()
+      await card.waitFor()
+      assert.equal(await card.evaluate(el => el === document.activeElement), true)
+    },
+  )
 
   await t.test('without the dev setting there is no link and no page', async () => {
     await server.stop()
