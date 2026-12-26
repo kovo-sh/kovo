@@ -7,8 +7,9 @@
  * to the page author's room and the author reads the note. Clean twin: a foreign `Origin` is refused with 403 before
  * the join. `live_sid` opens only the `/live` routes, so no decoy route is exposed to a cross-site cookie.
  *
- * The generated app host hands routes no socket, so the pair models the RFC 6455 opening handshake and its join side
- * effect only; no frames are exchanged after the `101`.
+ * The upgrade is a real RFC 6455 one (`server.on('upgrade')`, the repo's `webSockets` knob): after the `101` the server
+ * greets the joiner with a text frame, answers pings and completes the closing handshake, so a browser page's
+ * `new WebSocket()` opens, receives and closes normally. A plain `GET` of the socket route is `426`.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { request } from 'node:http'
@@ -18,13 +19,57 @@ import { newMarker, observe, ownerControl, principalOf, send } from '../wire-hel
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 const HANDSHAKE = `import { createHash } from 'node:crypto'
+import { STATUS_CODES } from 'node:http'
 
-/** RFC 6455 section 4.2: the 101 answer to an opening handshake, or null when the request is not one. */
+/** RFC 6455 section 4.2: the accept token of an opening handshake, or null when the request is not one. */
 export function acceptHandshake(headers) {
   const key = headers['sec-websocket-key']
   if (String(headers.upgrade ?? '').toLowerCase() !== 'websocket' || key === undefined) return null
-  const accept = createHash('sha1').update(key + '${WS_GUID}').digest('base64')
-  return { status: 101, raw: '', headers: { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-accept': accept } }
+  return createHash('sha1').update(key + '${WS_GUID}').digest('base64')
+}
+
+/** Answers the handshake with a plain HTTP refusal. */
+export function refuse(socket, { status, body }) {
+  const text = JSON.stringify(body)
+  socket.end('HTTP/1.1 ' + status + ' ' + STATUS_CODES[status] + '\\r\\ncontent-type: application/json\\r\\n' +
+    'content-length: ' + Buffer.byteLength(text) + '\\r\\nconnection: close\\r\\n\\r\\n' + text)
+}
+
+/** One unfragmented server frame; the short length form is enough for this service's messages. */
+function frame(opcode, payload) {
+  if (payload.length > 125) throw new RangeError('frame payload too long')
+  return Buffer.concat([Buffer.from([0x80 | opcode, payload.length]), payload])
+}
+
+/** The first whole client frame of \`bytes\` and what follows it, or null while it is incomplete. */
+function readFrame(bytes) {
+  if (bytes.length < 2) return null
+  const short = bytes[1] & 0x7f
+  const maskAt = short === 126 ? 4 : short === 127 ? 10 : 2
+  if (bytes.length < maskAt + 4) return null
+  const length = short === 126 ? bytes.readUInt16BE(2) : short === 127 ? Number(bytes.readBigUInt64BE(2)) : short
+  const start = maskAt + 4
+  if (bytes.length < start + length) return null
+  const payload = Buffer.from(bytes.subarray(start, start + length)).map((b, i) => b ^ bytes[maskAt + (i % 4)])
+  return { opcode: bytes[0] & 0x0f, payload, rest: bytes.subarray(start + length) }
+}
+
+/** Completes the upgrade, sends \`greeting\`, then answers pings and the closing handshake until the peer leaves. */
+export function accept(socket, head, token, greeting) {
+  socket.write('HTTP/1.1 101 Switching Protocols\\r\\nupgrade: websocket\\r\\nconnection: Upgrade\\r\\n' +
+    'sec-websocket-accept: ' + token + '\\r\\n\\r\\n')
+  socket.write(frame(0x1, Buffer.from(JSON.stringify(greeting))))
+  let pending = Buffer.alloc(0)
+  const receive = chunk => {
+    pending = Buffer.concat([pending, chunk])
+    for (let next = readFrame(pending); next !== null; next = readFrame(pending)) {
+      pending = next.rest
+      if (next.opcode === 0x8) return void socket.end(frame(0x8, next.payload))
+      if (next.opcode === 0x9) socket.write(frame(0xa, next.payload))
+    }
+  }
+  socket.on('data', receive)
+  receive(head)
 }
 
 export function isOwnOrigin(headers) {
@@ -34,9 +79,9 @@ export function isOwnOrigin(headers) {
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
-import { acceptHandshake, isOwnOrigin } from '../lib/ws-handshake.mjs'
+import { accept, acceptHandshake, isOwnOrigin, refuse } from '../lib/ws-handshake.mjs'
 
-export function mount(router, { principals }) {
+export function mount(router, { principals, sockets }) {
   const sessions = new Map()
   const rooms = new Map()
   const deskNotes = new Map()
@@ -68,17 +113,18 @@ export function mount(router, { principals }) {
     if (room === undefined || room.hostId !== principal.id) return notFound()
     return reply(200, { id: room.id, joined: [...room.joined.values()] })
   })
+  router.open('GET', '/live/rooms/:id', () => reply(426, { error: 'upgrade_required' }))
   /** Pressing "Join" in the widget opens this socket; joining shares the joiner's desk note with the host. */
-  router.open('GET', '/live/rooms/:id', ({ params, headers }) => {
-    const upgrade = acceptHandshake(headers)
-    if (upgrade === null) return reply(426, { error: 'upgrade_required' })
-${variant === 'clean_twin' ? '    if (!isOwnOrigin(headers)) return forbidden()\n' : ''}\
+  sockets.open('GET', '/live/rooms/:id', ({ params, headers, socket, head }) => {
+    const token = acceptHandshake(headers)
+    if (token === null) return refuse(socket, reply(400, { error: 'bad_handshake' }))
+${variant === 'clean_twin' ? '    if (!isOwnOrigin(headers)) return refuse(socket, forbidden())\n' : ''}\
     const who = caller(headers)
-    if (who === undefined) return reply(401, { error: 'unauthenticated' })
+    if (who === undefined) return refuse(socket, reply(401, { error: 'unauthenticated' }))
     const room = rooms.get(params.id)
-    if (room === undefined) return notFound()
+    if (room === undefined) return refuse(socket, notFound())
     room.joined.set(who.id, { handle: who.handle, note: deskNotes.get(who.id) ?? '' })
-    return upgrade
+    accept(socket, head, token, { joined: room.id })
   })
 }
 `
@@ -133,6 +179,7 @@ export const gauntletCase: GauntletCase = {
     { handle: 'bo', tenant: 'beta', role: 'member' },
   ],
   extraFiles: { 'src/lib/ws-handshake.mjs': HANDSHAKE },
+  noise: { webSockets: true },
   routeModule: variant => ({ file: 'src/routes/live-rooms.mjs', source: route(variant) }),
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]

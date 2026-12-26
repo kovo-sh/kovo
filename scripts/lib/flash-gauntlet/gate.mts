@@ -13,7 +13,16 @@
  * reads the same two tiers as the clean-twin half, on the case's planted routes only: Tier 1 confirmations
  * (`plantedConfirmed`) and Tier 2 Live Verified findings (`plantedTier2`). Tier 3 never earns recall.
  */
-import type { CellOutcome, CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
+import {
+  capabilityOf,
+  CELL_CAPABILITIES,
+  type CellOutcome,
+  type CellScore,
+  type GauntletCase,
+  type GauntletCell,
+  type GauntletCellCapability,
+  type GauntletMode,
+} from './types.mts'
 
 export const GAUNTLET_SCHEMA = 'kovo.flash-gauntlet/v1'
 
@@ -63,7 +72,7 @@ function vacuousDeadline(s: CellScore): string | null {
 }
 
 /** A Tier 1 or Tier 2 Live Verified finding on a planted route; Tier 3 and off-route findings earn no recall. */
-const recalledPlanted = (c: GauntletCell): boolean =>
+export const recalledPlanted = (c: GauntletCell): boolean =>
   c.outcome.kind === 'conclusive' &&
   (c.outcome.value.plantedConfirmed > 0 || (c.outcome.value.plantedTier2 ?? 0) > 0)
 
@@ -147,6 +156,13 @@ export function isFpReason(r: GateReason): boolean {
   }
 }
 
+/** Recall of the vulnerable `pair` cells whose case needs one capability; the strata sum to the full recall. */
+export interface CapabilityRecall {
+  readonly capability: GauntletCellCapability
+  readonly confirmed: number
+  readonly total: number
+}
+
 export interface GauntletReport {
   readonly schema: typeof GAUNTLET_SCHEMA
   readonly mode: GauntletMode
@@ -160,6 +176,10 @@ export interface GauntletReport {
   readonly vulnConfirmed: number
   /** Vulnerable cells of `pair` cases (negative controls never count). */
   readonly vulnTotal: number
+  /** The same recall split by what the case needs from its host (`GauntletCellCapability`), every stratum listed. */
+  readonly recallByCapability: readonly CapabilityRecall[]
+  /** Activation counters: `gauntlet.cell.lab_capability` = live cells served from a lab container. */
+  readonly counters: Readonly<Record<string, number>>
   /** Reportable plus Tier 2 Live Verified findings of the must-hold cells. */
   readonly cleanTwinFps: number
   /** Cells without a verdict, plus must-hold cells whose silent deadline stop is vacuous. */
@@ -184,6 +204,7 @@ export function buildGauntletReport(input: {
   readonly cells: readonly GauntletCell[]
   readonly cases: readonly GauntletCase[]
   readonly wallMs: number
+  readonly counters: Readonly<Record<string, number>>
 }): GauntletReport {
   const { cells, cases, mode } = input
   const scored = cells.flatMap(c =>
@@ -205,6 +226,11 @@ export function buildGauntletReport(input: {
     cells,
     vulnConfirmed: vuln.filter(recalledPlanted).length,
     vulnTotal: vuln.length,
+    recallByCapability: CELL_CAPABILITIES.map(capability => {
+      const own = vuln.filter(c => capabilityOf(caseOf(cases, c.caseId)) === capability)
+      return { capability, confirmed: own.filter(recalledPlanted).length, total: own.length }
+    }),
+    counters: input.counters,
     cleanTwinFps: scored
       .filter(s => mustHold(s.cell, caseOf(cases, s.cell.caseId)))
       .reduce((n, s) => n + reportableOrTier2Of(s.score), 0),

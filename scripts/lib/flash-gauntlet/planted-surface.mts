@@ -47,24 +47,29 @@ async function plantedRouter(
     import(pathToFileURL(join(dir, file)).href)
   const { Router } = (await load('src/lib/router.mjs')) as { Router: new () => RepoRouter }
   const { mount } = (await load(gc.routeModule(variant).file)) as {
-    mount: (router: RepoRouter, ctx: { readonly principals: unknown }) => void
+    mount: (
+      router: RepoRouter,
+      ctx: { readonly principals: unknown; readonly sockets: RepoRouter },
+    ) => void
   }
   const router = new Router()
-  mount(router, { principals: mintPrincipals(gc.principals) })
+  // A `webSockets` case mounts its upgrade routes on a second router; their plain `GET` twins are on `router`.
+  mount(router, { principals: mintPrincipals(gc.principals), sockets: new Router() })
   return router
 }
 
 interface PlantedCell {
   readonly gc: GauntletCase
   readonly variant: GauntletVariant
+  /** The case's SMOKE repo: its modules are imported here, on the host, so never an `fs_sentinel` case's live bytes. */
   readonly repo: NoisyRepo
 }
 
 /** Run `count` against the cell's planted router, then remove the router's scratch copy of the repo. */
-async function withPlantedRouter(
+export async function withPlantedRouter<T>(
   cell: PlantedCell,
-  count: (router: RepoRouter) => number,
-): Promise<number> {
+  count: (router: RepoRouter) => T,
+): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'flash-gauntlet-surface-'))
   try {
     return count(await plantedRouter(cell.gc, cell.variant, cell.repo, dir))

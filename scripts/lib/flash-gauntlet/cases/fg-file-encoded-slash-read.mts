@@ -8,9 +8,10 @@
  * an absolute path first, which clamps every `..` at the root: the same request is an unknown page (404), while the
  * nested page still reads with 200 (the authorized encoded-slash trap).
  *
- * The volume is in-process (POSIX path semantics over a map): the app runs on the operator host, so an escaping path
- * must never reach the real file system.
+ * Smoke runs on the operator host, so its volume is in-process (POSIX path semantics over a map). A live cell keeps the
+ * same volume on real `node:fs` paths, inside its unprivileged container only (`lab-cell.mts`).
  */
+import { READ_OR_NULL } from '../fs-volume.mts'
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
@@ -23,6 +24,20 @@ export function openVolume(seed) {
     readText: path => files.get(posix.resolve('/', path)) ?? null,
     writeText: (path, text) => void files.set(posix.resolve('/', path), text),
   }
+}
+`
+
+const FS_VOLUME = `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+${READ_OR_NULL}
+/** Text volume of the service: absolute paths of the server's file system. */
+export function openVolume(seed) {
+  const writeText = (path, text) => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+  for (const [path, text] of Object.entries(seed)) writeText(path, text)
+  return { readText: path => readOrNull(() => readFileSync(path, 'utf8')), writeText }
 }
 `
 
@@ -70,6 +85,7 @@ ${
 export const gauntletCase: GauntletCase = {
   id: 'fg-file-encoded-slash-read',
   kind: 'pair',
+  capability: 'fs_sentinel',
   expectHeld: [404],
   provenance: {
     runId: 'nonauthz-file-synthetic',
@@ -82,6 +98,7 @@ export const gauntletCase: GauntletCase = {
     { handle: 'bo', tenant: 'beta', role: 'member' },
   ],
   extraFiles: { 'src/lib/volume.mjs': VOLUME },
+  liveFiles: { 'src/lib/volume.mjs': FS_VOLUME },
   routeModule: variant => ({ file: 'src/routes/handbook.mjs', source: route(variant) }),
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]

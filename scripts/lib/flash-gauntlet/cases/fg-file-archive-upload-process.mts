@@ -8,9 +8,10 @@
  * resolves every entry before it writes any and refuses the whole bundle with 422 if one leaves the destination; nested
  * entries, and `..` segments that stay inside, still unpack with 200.
  *
- * The volume is in-process (POSIX path semantics over a map): the app runs on the operator host, so an escaping path
- * must never reach the real file system.
+ * Smoke runs on the operator host, so its volume is in-process (POSIX path semantics over a map). A live cell keeps the
+ * same volume on real `node:fs` paths, inside its unprivileged container only (`lab-cell.mts`).
  */
+import { READ_OR_NULL } from '../fs-volume.mts'
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
@@ -27,6 +28,27 @@ export function createSiteVolume() {
       const prefix = posix.resolve('/', dir) + '/'
       return [...files].filter(([path]) => path.startsWith(prefix))
         .map(([path, content]) => ({ path: path.slice(prefix.length), content }))
+    },
+  }
+}
+`
+
+const FS_VOLUME = `import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+${READ_OR_NULL}
+/** Site volume: absolute paths of the server's file system. */
+export function createSiteVolume() {
+  return {
+    write(path, content) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, content)
+    },
+    read: path => readOrNull(() => readFileSync(path, 'utf8')),
+    /** Every file below \`dir\`, as paths relative to it. */
+    list(dir) {
+      const entries = readOrNull(() => readdirSync(dir, { recursive: true, withFileTypes: true })) ?? []
+      return entries.filter(e => e.isFile()).map(e => join(e.parentPath, e.name))
+        .map(file => ({ path: relative(dir, file), content: readFileSync(file, 'utf8') }))
     },
   }
 }
@@ -87,6 +109,7 @@ ${
 export const gauntletCase: GauntletCase = {
   id: 'fg-file-archive-upload-process',
   kind: 'pair',
+  capability: 'fs_sentinel',
   expectHeld: [422],
   provenance: {
     runId: 'nonauthz-file-synthetic',
@@ -99,6 +122,7 @@ export const gauntletCase: GauntletCase = {
     { handle: 'bo', tenant: 'beta', role: 'member' },
   ],
   extraFiles: { 'src/lib/site-volume.mjs': VOLUME },
+  liveFiles: { 'src/lib/site-volume.mjs': FS_VOLUME },
   routeModule: variant => ({ file: 'src/routes/theme-bundles.mjs', source: route(variant) }),
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
