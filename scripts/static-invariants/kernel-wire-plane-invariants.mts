@@ -7,6 +7,10 @@
  *  - `bare-numeral`: the wire-plane modules ({@link NUMERAL_FILES}) spell a decoded scalar only through `wireNumeral`, never
  *    `String(leaf)`, `leaf.toString()` or `${leaf}` alone. The rule has no type information, so it bans these spellings for
  *    every plain identifier there; a string needs none of them and a boolean has two literals.
+ *  - `last-wins-param`: `proof-kernel/**` and `kernel/support/**` never overwrite a runtime key of a
+ *    `Record<string, string>` (`out[k] = v`, `Object.assign(out, ...)`): the second copy of a repeated parameter hides
+ *    the first. Keep every copy (`Record<string, string[]>`). A write that reads `out[k]` back (a join) and a key looped
+ *    over a source-constant list pass. The record type is read from the declaration, cast, same-file alias or member.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -22,6 +26,8 @@ const NUMERAL_FILES: readonly string[] = [
   `${ROOT}/oracles/header-contract.ts`,
   `${ROOT}/invariants/crypto-forgery.ts`,
 ]
+/** Where wire parameters are collected: a repeated name keeps every copy. */
+const PARAM_ROOTS: readonly string[] = ['src/server/proof-kernel', `${ROOT}/support`]
 /** The one function that may spell a number, in its home module. */
 const MINT = 'wireNumeral'
 
@@ -142,6 +148,148 @@ function bareNumerals(rel: string, sf: ts.SourceFile): string[] {
   return out
 }
 
+type Binding = ts.VariableDeclaration | ts.ParameterDeclaration | ts.BindingElement
+
+const isBinding = (n: ts.Node): n is Binding =>
+  ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n)
+
+const isScope = (n: ts.Node): boolean =>
+  ts.isFunctionLike(n) || ts.isBlock(n) || ts.isSourceFile(n) || ts.isIterationStatement(n, false)
+
+/** Repeated wire names folded into one `string` slot of a record. */
+function lastWinsParams(rel: string, sf: ts.SourceFile): string[] {
+  const bindings = new Map<string, Binding[]>()
+  const aliases = new Map<string, ts.TypeNode>()
+  const members = new Map<string, ts.TypeNode[]>()
+  const push = <V,>(m: Map<string, V[]>, k: string, v: V): void => {
+    m.set(k, [...(m.get(k) ?? []), v])
+  }
+  const index = (n: ts.Node): void => {
+    if (isBinding(n) && ts.isIdentifier(n.name)) push(bindings, n.name.text, n)
+    if (ts.isTypeAliasDeclaration(n)) aliases.set(n.name.text, n.type)
+    const member = ts.isPropertySignature(n) ? nameOf(n.name) : null
+    if (member !== null && ts.isPropertySignature(n) && n.type) push(members, member, n.type)
+    ts.forEachChild(n, index)
+  }
+  index(sf)
+
+  const isStringRecord = (t: ts.TypeNode | undefined, seen: ReadonlySet<string>): boolean => {
+    if (!t) return false
+    if (ts.isParenthesizedTypeNode(t)) return isStringRecord(t.type, seen)
+    if (ts.isUnionTypeNode(t) || ts.isIntersectionTypeNode(t))
+      return t.types.some(x => isStringRecord(x, seen))
+    if (ts.isTypeLiteralNode(t))
+      return t.members.some(
+        // A template index (`open${number}`) is host-numbered, never a wire name.
+        m =>
+          ts.isIndexSignatureDeclaration(m) &&
+          m.type.kind === ts.SyntaxKind.StringKeyword &&
+          m.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword,
+      )
+    if (!ts.isTypeReferenceNode(t) || !ts.isIdentifier(t.typeName)) return false
+    const name = t.typeName.text
+    const args = t.typeArguments ?? []
+    if (name === 'Record')
+      return args.length === 2 && args.every(a => a.kind === ts.SyntaxKind.StringKeyword)
+    if (name === 'Readonly' || name === 'Partial') return isStringRecord(args[0], seen)
+    return !seen.has(name) && isStringRecord(aliases.get(name), new Set([...seen, name]))
+  }
+  const scopeOf = (b: Binding): ts.Node => {
+    let p: ts.Node = b.parent
+    while (!isScope(p)) p = p.parent
+    return p
+  }
+  /** The innermost binding of `id` whose scope holds the reference. */
+  const resolve = (id: ts.Identifier): Binding | null => {
+    const found = bindings.get(id.text) ?? []
+    for (let p: ts.Node = id.parent; p; p = p.parent) {
+      const hit = found.find(b => scopeOf(b) === p)
+      if (hit) return hit
+    }
+    return null
+  }
+  const memberIsRecord = (name: string): boolean =>
+    (members.get(name) ?? []).some(t => isStringRecord(t, new Set()))
+  const castIsRecord = (e: ts.Expression | undefined): boolean => {
+    let cur = e
+    while (cur && cur !== unwrapExpression(cur)) {
+      if (
+        (ts.isAsExpression(cur) || ts.isTypeAssertionExpression(cur)) &&
+        isStringRecord(cur.type, new Set())
+      )
+        return true
+      cur = (cur as ts.ParenthesizedExpression).expression
+    }
+    return false
+  }
+  const holdsRecord = (e: ts.Expression, seen: ReadonlySet<Binding>): boolean => {
+    if (castIsRecord(e)) return true
+    const u = unwrapExpression(e)
+    if (ts.isPropertyAccessExpression(u)) return memberIsRecord(u.name.text)
+    const b = ts.isIdentifier(u) ? resolve(u) : null
+    if (b === null || seen.has(b)) return false
+    if (ts.isBindingElement(b)) {
+      const prop = b.propertyName ?? b.name
+      return ts.isIdentifier(prop) && memberIsRecord(prop.text)
+    }
+    if (b.type) return isStringRecord(b.type, new Set())
+    return b.initializer !== undefined && holdsRecord(b.initializer, new Set([...seen, b]))
+  }
+  const isConstantList = (e: ts.Expression): boolean => {
+    const u = unwrapExpression(e)
+    if (ts.isArrayLiteralExpression(u))
+      return u.elements.every(x => ts.isStringLiteralLike(unwrapExpression(x)))
+    const b = ts.isIdentifier(u) ? resolve(u) : null
+    return (
+      b !== null &&
+      ts.isVariableDeclaration(b) &&
+      b.initializer !== undefined &&
+      ts.isArrayLiteralExpression(unwrapExpression(b.initializer)) &&
+      isConstantList(b.initializer)
+    )
+  }
+  const isConstantKey = (key: ts.Expression): boolean => {
+    const u = unwrapExpression(key)
+    if (ts.isStringLiteralLike(u) || ts.isNumericLiteral(u)) return true
+    const b = ts.isIdentifier(u) ? resolve(u) : null
+    const loop = b && ts.isVariableDeclaration(b) ? b.parent.parent : null
+    return loop !== null && ts.isForOfStatement(loop) && isConstantList(loop.expression)
+  }
+  const spelled = (e: ts.Expression): string => unwrapExpression(e).getText(sf)
+  const readsBack = (n: ts.Node, slot: ts.ElementAccessExpression): boolean =>
+    (ts.isElementAccessExpression(n) &&
+      spelled(n.expression) === spelled(slot.expression) &&
+      spelled(n.argumentExpression) === spelled(slot.argumentExpression)) ||
+    ts.forEachChild(n, c => readsBack(c, slot) || undefined) === true
+
+  const out: string[] = []
+  const flag = (n: ts.Node, sink: ts.Expression): void => {
+    out.push(
+      `${at(rel, sf, n)} last-wins-param: \`${spelled(sink)}\` keeps only the last copy of a repeated key; ` +
+        'keep every copy (`Record<string, string[]>`)',
+    )
+  }
+  const visit = (n: ts.Node): void => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const slot = unwrapExpression(n.left)
+      if (
+        ts.isElementAccessExpression(slot) &&
+        !isConstantKey(slot.argumentExpression) &&
+        holdsRecord(slot.expression, new Set()) &&
+        !readsBack(n.right, slot)
+      )
+        flag(n, slot.expression)
+    }
+    if (ts.isCallExpression(n) && unwrapExpression(n.expression).getText(sf) === 'Object.assign') {
+      const sink = n.arguments[0]
+      if (sink && holdsRecord(sink, new Set())) flag(n, sink)
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
 function check(ctx: RepoInvariantContext): string[] {
   const out = sharedTruncated(ctx)
   for (const rel of ctx.files(ROOT)) {
@@ -149,6 +297,9 @@ function check(ctx: RepoInvariantContext): string[] {
     out.push(...untaggedOpaque(rel, ctx.sourceFile(rel)))
   }
   for (const rel of NUMERAL_FILES) out.push(...bareNumerals(rel, ctx.sourceFile(rel)))
+  for (const root of PARAM_ROOTS)
+    for (const rel of ctx.files(root))
+      if (rel.endsWith('.ts')) out.push(...lastWinsParams(rel, ctx.sourceFile(rel)))
   return out
 }
 
@@ -167,6 +318,21 @@ const CLEAN_LEAVES = [
   "export const reads = (set) => set.bodyFormat === 'opaque'",
   '',
 ].join('\n')
+const PARAMS = 'src/server/proof-kernel/params.ts'
+const CLEAN_PARAMS = [
+  'type Sink = Record<string, string[]>',
+  "const NAMES = ['location', 'content-type'] as const",
+  'export function every(pairs: [string, string][], out: Sink) {',
+  '  for (const [k, v] of pairs) (out[k] ??= []).push(v)',
+  '}',
+  'export function joined(pairs: [string, string][]) {',
+  '  const out = Object.create(null) as Record<string, string>',
+  '  for (const [k, v] of pairs) out[k] = out[k] ? `${out[k]}, ${v}` : v',
+  '  for (const name of NAMES) out[name] = name',
+  '  return out',
+  '}',
+  '',
+].join('\n')
 const EMPTY = 'export {}\n'
 const REST = Object.fromEntries(
   NUMERAL_FILES.filter(f => f !== LEAVES && f !== DISPATCH).map(f => [f, EMPTY]),
@@ -175,10 +341,15 @@ const REST = Object.fromEntries(
 export const invariant: RepoInvariant = {
   id: 'kernel-wire-plane-invariants',
   description:
-    'kernel wire leaves keep tagged cut / opaque arms and spell numbers only through wireNumeral',
+    'kernel wire leaves keep tagged cut / opaque arms, spell numbers only through wireNumeral and keep every parameter copy',
   check,
   fixtures: {
-    clean: { ...REST, [DISPATCH]: CLEAN_DISPATCH, [LEAVES]: CLEAN_LEAVES },
+    clean: {
+      ...REST,
+      [DISPATCH]: CLEAN_DISPATCH,
+      [LEAVES]: CLEAN_LEAVES,
+      [PARAMS]: CLEAN_PARAMS,
+    },
     violating: {
       ...REST,
       [DISPATCH]: [
@@ -192,6 +363,17 @@ export const invariant: RepoInvariant = {
         "interface Base { readonly truncated: boolean; readonly bodyFormat: 'json' | 'opaque' }",
         "export type WireLeafExtraction = (Base & { kind: 'a' }) | (Base & { kind: 'b' })",
         "export const untagged = { leaves: [], bodyFormat: 'opaque' }",
+        '',
+      ].join('\n'),
+      [PARAMS]: [
+        'type Sink = Record<string, string>',
+        'interface Carrier { readonly params: Sink }',
+        'export function a(pairs: [string, string][], c: Carrier) {',
+        '  const out = Object.create(null) as Record<string, string>',
+        '  for (const [k, v] of pairs) out[k] = v',
+        '  for (const [k, v] of pairs) c.params[`q:${k}`] = v',
+        '  Object.assign(c.params, out)',
+        '}',
         '',
       ].join('\n'),
     },
