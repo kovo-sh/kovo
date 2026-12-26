@@ -521,7 +521,8 @@ function clerkSignInBrowser(
       }
     },
     fill: async (value: string) => {
-      filled.push({ selector, value })
+      // Clearing a field types nothing.
+      if (value !== '') filled.push({ selector, value })
     },
     evaluateAll: inFormField.evaluateAll,
     pressSequentially: async (value: string) => {
