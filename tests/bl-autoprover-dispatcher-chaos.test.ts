@@ -18,6 +18,10 @@ import { describe, it, type TestContext } from 'node:test'
 import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import {
+  createRouteHopTap,
+  type RouteHopTap,
+} from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import { coalescedWake } from '../src/server/engine/coding-swarm/worker-dispatch-queue.ts'
 import type {
   SwarmLlmRequest,
@@ -25,6 +29,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 
 const TARGET = 'http://app-a.test'
 const ROOT = 'coordinator'
@@ -78,6 +83,8 @@ interface Script {
   readonly budgetUsd?: number
   readonly deadlineMs?: number
   readonly kernel?: Partial<KovoScanRuntime['kernel']>
+  /** The tap a scripted explore round records its hops on (absent: the runtime's inert one). */
+  readonly hopTap?: RouteHopTap
   /** Checkout holding `src/items.ts` (absent: a black-box run). */
   readonly repo?: string
 }
@@ -137,9 +144,13 @@ async function scan(o: Script): Promise<Scan> {
     text: id => texts.get(id) ?? '',
     c: name => c(name) ?? 0,
   }
-  const run = o.repo
-    ? { ...rt, repo: { rootDir: o.repo, readSlice: async () => assert.fail('no slice read') } }
-    : rt
+  const run = {
+    ...rt,
+    ...(o.hopTap ? { hopTap: o.hopTap } : {}),
+    ...(o.repo
+      ? { repo: { rootDir: o.repo, readSlice: async () => assert.fail('no slice read') } }
+      : {}),
+  }
   await codingSwarmEngine.run(run, {
     target: TARGET,
     budgetUsd: o.budgetUsd ?? 50,
@@ -412,15 +423,20 @@ describe('gate 6: finish, budget and deadline', () => {
 })
 
 describe('gate 7: a host wire fact starts no prover', () => {
+  const hopTap = createRouteHopTap(name => assert.fail(name))
   /** One explore round in which both personas write to each of 10 routes: 10 `multi_persona_write` facts. */
   const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async () => ({
     ...{ ok: true, exitCode: 0, consoleLines: [], notes: [] },
     ...{ browserExchanges: 0, autoSettle: NO_AUTO_SETTLE },
-    exchanges: Array.from({ length: 20 }, (_, i) => ({
-      ...{ exchangeId: `e${i}`, persona: i % 2 === 0 ? 'alice' : 'bob', method: 'PUT' },
-      ...{ path: `/api/w${i >> 1}`, status: 200, bytes: 2, preview: '{}' },
-      ...{ bodyDigest: `sha256:${i}`, foreignCanaryHits: [] },
-    })),
+    exchanges: tapExchanges(
+      { recordHop: hopTap.record },
+      TARGET,
+      Array.from({ length: 20 }, (_, i) => ({
+        ...{ exchangeId: `e${i}`, persona: i % 2 === 0 ? 'alice' : 'bob', method: 'PUT' },
+        ...{ path: `/api/w${i >> 1}`, status: 200, bytes: 2, preview: '{}' },
+        ...{ bodyDigest: `sha256:${i}`, foreignCanaryHits: [] },
+      })),
+    ),
   })
   const explore: Call = ['bash', { command: 'kovo-run', stdin: "await alice.fetch('/')" }]
 
@@ -431,6 +447,7 @@ describe('gate 7: a host wire fact starts no prover', () => {
         scan({
           agents: 4,
           kernel: { runExploreScript },
+          hopTap,
           root: turn => {
             if (turn === 0) return reply(explore)
             if (turn === 1)
