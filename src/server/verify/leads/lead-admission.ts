@@ -31,7 +31,7 @@
  *      so a distinct target object is never dropped as a duplicate.
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
  * is its causal family (`kisOracleIdentityOf`): one family's refutation never speaks for another family the same
- * `causal_authz` capsule tag carries.
+ * `causal_authz` capsule tag carries. The same holds for the sub-oracles of `protocol_state` (`ClaimIdentity`).
  * Never emits a finding, verdict, or receipt.
  */
 import {
@@ -58,6 +58,11 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import {
+  nonCodecClaimOf,
+  sealedOracleOf,
+  type NonCodecClaim,
+} from '../replay/kis-host-gap-capsule.ts'
 import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import {
@@ -249,9 +254,16 @@ interface AnonServe {
   readonly withheld: string | null
 }
 
+declare const claimIdentity: unique symbol
+/** One claim on one operation: the only key rows are deduplicated, refuted and vetoed under. */
+type ClaimIdentity = string & { readonly [claimIdentity]: true }
+const claimIdentityOf = (op: string, claim: NonCodecClaim): ClaimIdentity =>
+  JSON.stringify([op, sealedOracleOf(claim)]) as ClaimIdentity
+
 /** The probe-bound part of a row's projection: its operation identity and the probe scalars the selector reads. */
 interface BoundRowSummary {
   readonly op: string
+  readonly claim: ClaimIdentity
   readonly origin: string
   readonly operationKey: string
   readonly probeExchangeId: string
@@ -445,6 +457,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const withheld = target.object.kind === 'args' ? target.object.key : null
   return {
     op,
+    claim: claimIdentityOf(op, nonCodecClaimOf(kisOracleIdentityOf(s))),
     origin: op.slice(0, space),
     operationKey: op.slice(space + 1),
     probeExchangeId: probe.exchangeId,
@@ -491,13 +504,17 @@ const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
 type RefutedObject = ProbedObject | { readonly kind: 'every' } | { readonly kind: 'some' }
 
 /**
- * The refutation scope of a row: its oracle (`null`: every oracle), operation, probing persona, concrete probed path and
+ * The refutation scope of a row: its claim (`null`: every claim), operation, probing persona, concrete probed path and
  * object. A refutation (e.g. an entitled admin, or a canary absent from one object) speaks only for that persona on
  * that object, never for every other persona / object of the same route template or multiplexed endpoint.
  */
-const refutationKey = (oracle: string | null, b: BoundRowSummary, object: RefutedObject): string =>
+const refutationKey = (
+  claim: ClaimIdentity | null,
+  b: BoundRowSummary,
+  object: RefutedObject,
+): string =>
   JSON.stringify([
-    oracle,
+    claim,
     b.op,
     b.probeActorPersona,
     b.target.path,
@@ -512,15 +529,17 @@ const poisonedObjectsOf = ({ target: { object } }: BoundRowSummary): readonly Re
 ]
 
 /** Whether a refutation reaches the row; a row naming no narrower object than its path is reached by any on it. */
-function isRefuted(refuted: ReadonlySet<string>, oracle: string, b: BoundRowSummary): boolean {
+function isRefuted(refuted: ReadonlySet<string>, b: BoundRowSummary): boolean {
   const reaching: readonly RefutedObject[] =
     b.target.object.kind === 'args' ? [{ kind: 'every' }, b.target.object] : [{ kind: 'some' }]
-  return [oracle, null].some(o => reaching.some(object => refuted.has(refutationKey(o, b, object))))
+  return [b.claim, null].some(claim =>
+    reaching.some(object => refuted.has(refutationKey(claim, b, object))),
+  )
 }
 
-/** The probed object a row witnesses for its oracle: operation, probing persona, concrete path and named object. */
-const witnessObjectKey = (oracle: string, b: BoundRowSummary): string =>
-  JSON.stringify([oracle, b.op, b.probeActorPersona, b.target.path, b.target.object])
+/** The probed object a row witnesses for its claim: operation, probing persona, concrete path and named object. */
+const witnessObjectKey = (b: BoundRowSummary): string =>
+  JSON.stringify([b.claim, b.probeActorPersona, b.target.path, b.target.object])
 
 /** One probe exchange read for one contract, whatever actors the oracle reads it for. */
 const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
@@ -552,16 +571,12 @@ function wireRowVetoEffectOf(b: BoundRowSummary): WireRowVetoEffect {
 }
 
 /** The keys a row poisons at the given reach (`[]` at `none`). */
-function refutationKeysOf(
-  r: WireLeadRowSummary,
-  b: BoundRowSummary,
-  reach: RefutationReach,
-): readonly string[] {
+function refutationKeysOf(b: BoundRowSummary, reach: RefutationReach): readonly string[] {
   switch (reach) {
     case 'none':
       return []
     case 'own_oracle':
-      return poisonedObjectsOf(b).map(object => refutationKey(r.oracle, b, object))
+      return poisonedObjectsOf(b).map(object => refutationKey(b.claim, b, object))
     case 'every_oracle':
       return poisonedObjectsOf(b).map(object => refutationKey(null, b, object))
     default:
@@ -626,8 +641,8 @@ function selectFromSummaries(
   const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const holding = live.filter(({ b }) => b.holdsLeads !== 'none')
-  const held = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.holdsLeads)))
-  const refuted = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.refutes.reach)))
+  const held = new Set(holding.flatMap(({ b }) => refutationKeysOf(b, b.holdsLeads)))
+  const refuted = new Set(holding.flatMap(({ b }) => refutationKeysOf(b, b.refutes.reach)))
   const anonPublic = new Map<string, AnonServe[]>()
   for (const serve of live.flatMap(({ b }) => b.anonServedTargets))
     anonPublic.set(serve.target, [...(anonPublic.get(serve.target) ?? []), serve])
@@ -661,9 +676,9 @@ function selectFromSummaries(
     cls: LeadAdmitClass
     alternates: SealedWitnessRef[]
   }[] = []
-  const byClaim = new Map<string, (typeof picks)[number]>()
+  const byClaim = new Map<ClaimIdentity, (typeof picks)[number]>()
   const objects = new Set<string>()
-  const vetoed = new Map<string, { readonly claim: string; readonly veto: WireVetoedOperation }>()
+  const vetoed = new Map<string, { readonly claim: ClaimIdentity; readonly veto: WireVetoedOperation }>()
   for (const r of servedFirst(rows)) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound
@@ -671,10 +686,9 @@ function selectFromSummaries(
       count('probe_operation_unbound')
       continue
     }
-    const { cls } = b
-    const claim = JSON.stringify([b.op, r.oracle])
+    const { cls, claim } = b
     const pick = byClaim.get(claim)
-    const object = witnessObjectKey(r.oracle, b)
+    const object = witnessObjectKey(b)
     const recordVeto = (target: ExactTarget): void =>
       void vetoed.set(JSON.stringify([claim, target]), {
         claim,
@@ -692,10 +706,10 @@ function selectFromSummaries(
     else if (b.probeIsAnon && b.isAccessControl) count('probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
     else if (isProved(r, b)) count('operation_already_confirmed')
-    else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
+    else if (isRefuted(refuted, b)) veto('operation_kernel_refuted')
     else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')
     // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.
-    else if (isRefuted(held, r.oracle, b)) count('operation_kernel_refuted')
+    else if (isRefuted(held, b)) count('operation_kernel_refuted')
     else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
     else if (pick !== undefined) {
       objects.add(object)

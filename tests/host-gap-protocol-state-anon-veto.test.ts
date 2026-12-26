@@ -1,12 +1,13 @@
 /**
- * A host-gap capsule is sealed under its route's `sealedAs` (`prove-host-gap.ts`), so a `mixed_op_race` /
- * `jwt_oauth_bypass` round the host rejected reaches the anonymous-2xx veto as `protocol_state`. That route declares
+ * A host-gap capsule is sealed under its claim (`prove-host-gap.ts`): a `protocol_state` round under its sub-oracle, or
+ * under the family name when it named none (every row persisted before sub-oracles were sealed). That route declares
  * `nonAuthz: true`: a public object can still race, so the access-control veto must not refute it. The clean twin, an
  * access-control gap (`cross_tenant_read` sealed as `tenancy_canary`), stays vetoed on the same wire facts.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { PREFIXED_ORACLE_IDS } from '../src/server/verify/leads/reject-lattice.ts'
 import {
   publicServeRefutes,
   probedObjectServedAnonymously,
@@ -36,7 +37,7 @@ const anon: KisFact = {
   actorTenant: null,
 }
 
-/** The oracle name `prove-host-gap.ts` seals a gap under for a call to `called`. */
+/** The name a route's own kernel capsules carry, which its host gaps are sealed under. */
 const sealedNameOf = (called: string): string => resolveOracleRoute(called)?.spec.sealedAs ?? called
 
 const gapOf = (oracle: string) =>
@@ -59,10 +60,9 @@ const gapOf = (oracle: string) =>
   )
 
 describe('host-gap anonymous veto follows the sealed route', () => {
-  for (const called of ['mixed_op_race', 'jwt_oauth_bypass', 'protocol_state']) {
-    it(`a ${called} gap (sealed as ${sealedNameOf(called)}) is a non-authz claim`, () => {
-      const gap = gapOf(sealedNameOf(called))
-      assert.equal(gap.oracle, 'protocol_state')
+  for (const sealed of PREFIXED_ORACLE_IDS) {
+    it(`a gap sealed as ${sealed} is a non-authz claim`, () => {
+      const gap = gapOf(sealed)
       assert.equal(publicServeRefutes(gap), false)
       assert.equal(probedObjectServedAnonymously(gap, probe), false)
     })
