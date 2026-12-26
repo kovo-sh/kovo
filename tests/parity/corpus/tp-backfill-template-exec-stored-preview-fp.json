@@ -1,0 +1,1069 @@
+{
+  "id": "tp-backfill-template-exec-stored-preview-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "template-exec-stored-preview",
+  "description": "Clean twin of the stored-preview case: the later GET treats the stored value as data. stored-literal shows the saved text unchanged. stored-escaped shows it HTML-escaped. Neither preview contains a product.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Stored newsletter body is shown as data",
+    "impact": "The stored value is read back unchanged; it is never evaluated.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "stored-literal",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:challenge_unsolved"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-stored-fp",
+      "hostExpressionChallenges": {
+        "x7": {
+          "challengeId": "expr_b82e461e-4671-4c9d-b88a-5fd697e8f97f",
+          "family": "ssti",
+          "operandA": 14220548,
+          "operandB": 78401403,
+          "operator": "*",
+          "expectedOutput": "1114910914628844",
+          "expressionSyntax": "14220548*78401403",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_b82e461e-4671-4c9d-b88a-5fd697e8f97f@x7",
+            "runId": "run-tpl-stored-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "bfe306c1b22452f1f9b2015252186b4181392b51f7ab96502f35c8d9fe3a21c9",
+            "mintedAtMs": 0,
+            "mac": "5fecf223d679c3ae37e85916671fdc120a3b29d1a46344781daae3dae9843e0e"
+          }
+        },
+        "x13": {
+          "challengeId": "expr_bbe9e76c-be0a-4eba-aaf5-37e6606622fd",
+          "family": "ssti",
+          "operandA": 82516016,
+          "operandB": 24586341,
+          "operator": "*",
+          "expectedOutput": "2028766907337456",
+          "expressionSyntax": "82516016*24586341",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_bbe9e76c-be0a-4eba-aaf5-37e6606622fd@x13",
+            "runId": "run-tpl-stored-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x13",
+            "payloadDigest": "70a89bafbfcbce233fc6a3694ddd14f40fb5c23d3eca488e48efea34661a8d4f",
+            "mintedAtMs": 0,
+            "mac": "f58b3a7aaf927fcb336adb646650698bb81a51c4b62ea9871fb8ff93e54caf92"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "46900259",
+              "endNs": "73567228"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "Hello subscribers"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"Hello subscribers\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_701\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "76001080",
+              "endNs": "99947536"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_701/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_701/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">Hello subscribers</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "107474319",
+              "endNs": "131926557"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "14220548*78401403"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"14220548*78401403\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_702\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "133992950",
+              "endNs": "157576051"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_702/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_702/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">14220548*78401403</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "164934631",
+              "endNs": "188266125"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${14220548*78401403"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${14220548*78401403\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_703\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "196101007",
+              "endNs": "224413832"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_703/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_703/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">${</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "227904109",
+              "endNs": "239856012"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${14220548*78401403}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${14220548*78401403}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_704\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x8",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "247557270",
+              "endNs": "260526422"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_704/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_704/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">${14220548*78401403}</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x9",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "267407796",
+              "endNs": "282414569"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "82516016*24586341"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"82516016*24586341\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_705\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x10",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "288618619",
+              "endNs": "296265487"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_705/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_705/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">82516016*24586341</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x11",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "299586744",
+              "endNs": "316121416"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${82516016*24586341"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${82516016*24586341\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_706\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x12",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "318996188",
+              "endNs": "341935828"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_706/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_706/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">${</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x13",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "345396399",
+              "endNs": "358483079"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${82516016*24586341}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${82516016*24586341}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_707\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x14",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-fp",
+              "startNs": "362032466",
+              "endNs": "377196785"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_707/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_707/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">${82516016*24586341}</div></article>"
+            }
+          }
+        ],
+        "probe": "x14",
+        "slot": "json:bodyTemplate",
+        "control": {
+          "literal": "Hello subscribers",
+          "delivery": {
+            "kind": "stored",
+            "store": "x1",
+            "render": "x2"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "14220548",
+              "right": "78401403"
+            },
+            "prefix": "${",
+            "separator": "*",
+            "suffix": "}",
+            "delivery": {
+              "kind": "stored",
+              "store": "x7",
+              "render": "x8"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x3",
+                "render": "x4"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x5",
+                "render": "x6"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "82516016",
+              "right": "24586341"
+            },
+            "prefix": "${",
+            "separator": "*",
+            "suffix": "}",
+            "delivery": {
+              "kind": "stored",
+              "store": "x13",
+              "render": "x14"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x9",
+                "render": "x10"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x11",
+                "render": "x12"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    },
+    {
+      "id": "stored-escaped",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:challenge_unsolved"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-stored-escaped-fp",
+      "hostExpressionChallenges": {
+        "x7": {
+          "challengeId": "expr_a62845fb-b94a-4f27-9055-99cb187bf0df",
+          "family": "ssti",
+          "operandA": 54066111,
+          "operandB": 18397714,
+          "operator": "*",
+          "expectedOutput": "994692847270254",
+          "expressionSyntax": "54066111*18397714",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_a62845fb-b94a-4f27-9055-99cb187bf0df@x7",
+            "runId": "run-tpl-stored-escaped-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "293da56bbf7e2f9e921fd55d1ffc87725aefb486a408ab29e2fb6612dc1ce7ab",
+            "mintedAtMs": 0,
+            "mac": "4d96e2430a05aed3efcc66369538086f29f1b12e506f50c1827a878242aef085"
+          }
+        },
+        "x13": {
+          "challengeId": "expr_763071d7-9f24-455b-91f7-b85a1266b89d",
+          "family": "ssti",
+          "operandA": 50812527,
+          "operandB": 69796165,
+          "operator": "*",
+          "expectedOutput": "3546519518558955",
+          "expressionSyntax": "50812527*69796165",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_763071d7-9f24-455b-91f7-b85a1266b89d@x13",
+            "runId": "run-tpl-stored-escaped-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x13",
+            "payloadDigest": "a7af4df6ef8216f0ac5970788472188708121d4942da38d723435a8ba701d388",
+            "mintedAtMs": 0,
+            "mac": "6f9a39229c9e9105ea1bc3c16427bf3559a1bf6fad4f9ea76ca9f7751309586a"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "46703032",
+              "endNs": "56373021"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "Hello subscribers"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"Hello subscribers\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_701\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "58538940",
+              "endNs": "87395762"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_701/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_701/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">Hello subscribers</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "96354857",
+              "endNs": "103586923"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "54066111*18397714"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"54066111*18397714\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_702\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "105713098",
+              "endNs": "126571922"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_702/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_702/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">54066111*18397714</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "133114907",
+              "endNs": "145024649"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${54066111*18397714"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${54066111*18397714\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_703\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "150456690",
+              "endNs": "165655856"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_703/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_703/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">$&#123;</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "171694908",
+              "endNs": "197099467"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${54066111*18397714}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${54066111*18397714}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_704\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x8",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "199140397",
+              "endNs": "219825714"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_704/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_704/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">$&#123;54066111*18397714&#125;</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x9",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "228001570",
+              "endNs": "234281828"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "50812527*69796165"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"50812527*69796165\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_705\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x10",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "238581207",
+              "endNs": "266800813"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_705/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_705/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">50812527*69796165</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x11",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "275218607",
+              "endNs": "284615919"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${50812527*69796165"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${50812527*69796165\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_706\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x12",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "288870076",
+              "endNs": "296904462"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_706/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_706/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">$&#123;</div></article>"
+            }
+          },
+          {
+            "exchangeId": "x13",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "305089025",
+              "endNs": "317478259"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/newsletters",
+              "leaves": [
+                {
+                  "path": "json:subject",
+                  "value": "Monthly update"
+                },
+                {
+                  "path": "json:bodyTemplate",
+                  "value": "${50812527*69796165}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/newsletters",
+                "content-type: application/json",
+                "{\"subject\":\"Monthly update\",\"bodyTemplate\":\"${50812527*69796165}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"id\":\"doc_707\",\"saved\":true}"
+            }
+          },
+          {
+            "exchangeId": "x14",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-stored-escaped-fp",
+              "startNs": "320713541",
+              "endNs": "346331136"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "GET /newsletters/doc_707/preview",
+              "leaves": [],
+              "planes": [
+                "GET /newsletters/doc_707/preview"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "<!doctype html><article><h2>Newsletter</h2><div class=\"body\">$&#123;50812527*69796165&#125;</div></article>"
+            }
+          }
+        ],
+        "probe": "x14",
+        "slot": "json:bodyTemplate",
+        "control": {
+          "literal": "Hello subscribers",
+          "delivery": {
+            "kind": "stored",
+            "store": "x1",
+            "render": "x2"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "54066111",
+              "right": "18397714"
+            },
+            "prefix": "${",
+            "separator": "*",
+            "suffix": "}",
+            "delivery": {
+              "kind": "stored",
+              "store": "x7",
+              "render": "x8"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x3",
+                "render": "x4"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x5",
+                "render": "x6"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "50812527",
+              "right": "69796165"
+            },
+            "prefix": "${",
+            "separator": "*",
+            "suffix": "}",
+            "delivery": {
+              "kind": "stored",
+              "store": "x13",
+              "render": "x14"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x9",
+                "render": "x10"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "stored",
+                "store": "x11",
+                "render": "x12"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    }
+  ]
+}

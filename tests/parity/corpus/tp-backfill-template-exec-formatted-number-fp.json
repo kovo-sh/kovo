@@ -1,0 +1,817 @@
+{
+  "id": "tp-backfill-template-exec-formatted-number-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "template-exec-formatted-number",
+  "description": "Clean twin of the formatted-number case: escaped-static-text returns the template text HTML-escaped beside a static formatted footer amount, so no product appears. amount-calculator is a line field that multiplies quantity by price by design: the bare operands already give the same formatted amount without any template syntax, so the separator twin rejects it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts"
+    ],
+    "classes": [
+      "ssti",
+      "template_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Invoice line preview renders escaped static text",
+    "impact": "The template text is escaped and shown; the only formatted amount is static.",
+    "vulnClass": "ssti"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "escaped-static-text",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:challenge_unsolved"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-format-fp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_c0ba09c9-94f1-426e-987c-711ac90d8547",
+          "family": "ssti",
+          "operandA": 31436303,
+          "operandB": 43238288,
+          "operator": "*",
+          "expectedOutput": "1359251922769264",
+          "expressionSyntax": "31436303*43238288",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_c0ba09c9-94f1-426e-987c-711ac90d8547@x4",
+            "runId": "run-tpl-format-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "7be2053ab2de64f5cb929b4af66d49f5a47c2e7c0cc64fd7739f59b8e225a0b1",
+            "mintedAtMs": 0,
+            "mac": "d94d73c970ecfc2b0baece848d88dcd28f03f048dc5395ceb90ee910b021a062"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_becac509-5a95-4808-993f-44c1f55297d9",
+          "family": "ssti",
+          "operandA": 41183750,
+          "operandB": 76769260,
+          "operator": "*",
+          "expectedOutput": "3161646011525000",
+          "expressionSyntax": "41183750*76769260",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_becac509-5a95-4808-993f-44c1f55297d9@x7",
+            "runId": "run-tpl-format-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "667d1d51ea06cdb53833d2ceed926f7d48f0f173f10cf99c202a67f178f0256c",
+            "mintedAtMs": 0,
+            "mac": "d54616d11f0184cbdad186b3f6d75bf2914f17676849821172c9fa42c2da85a5"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "47450851",
+              "endNs": "65418948"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "Consulting hours"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"Consulting hours\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"Consulting hours\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "72311770",
+              "endNs": "79035145"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "31436303*43238288"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"31436303*43238288\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"31436303*43238288\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "87589143",
+              "endNs": "102815697"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(31436303*43238288"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(31436303*43238288\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"&#123;&#123; &#39;%.2f&#39;|format(\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "106774672",
+              "endNs": "120133929"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(31436303*43238288) }}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(31436303*43238288) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"&#123;&#123; &#39;%.2f&#39;|format(31436303*43238288) &#125;&#125;\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "128742570",
+              "endNs": "147846997"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "41183750*76769260"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"41183750*76769260\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"41183750*76769260\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "153720154",
+              "endNs": "158554483"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(41183750*76769260"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(41183750*76769260\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"&#123;&#123; &#39;%.2f&#39;|format(\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-fp",
+              "startNs": "161201280",
+              "endNs": "171436451"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(41183750*76769260) }}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(41183750*76769260) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"&#123;&#123; &#39;%.2f&#39;|format(41183750*76769260) &#125;&#125;\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:lineTemplate",
+        "control": {
+          "literal": "Consulting hours",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "31436303",
+              "right": "43238288"
+            },
+            "prefix": "{{ '%.2f'|format(",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "41183750",
+              "right": "76769260"
+            },
+            "prefix": "{{ '%.2f'|format(",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    },
+    {
+      "id": "amount-calculator",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:separator_twin_evaluated"
+      },
+      "effect": "algebraic_eval",
+      "runId": "run-tpl-format-calc-fp",
+      "hostExpressionChallenges": {
+        "x4": {
+          "challengeId": "expr_138de371-7143-400a-a492-3a7db362d421",
+          "family": "ssti",
+          "operandA": 22700284,
+          "operandB": 19731528,
+          "operator": "*",
+          "expectedOutput": "447911289353952",
+          "expressionSyntax": "22700284*19731528",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_138de371-7143-400a-a492-3a7db362d421@x4",
+            "runId": "run-tpl-format-calc-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x4",
+            "payloadDigest": "bb8e4da8bece13e4e563b8234a2b98c57f7edcad2f26830358ab425a8c2fbb3c",
+            "mintedAtMs": 0,
+            "mac": "c5999bf7ad220b774747a74794947698f5b0520996d6b7cbb95b87ebc473db5b"
+          }
+        },
+        "x7": {
+          "challengeId": "expr_1bc1833d-1f44-4e9f-b49e-8b9e9527ee03",
+          "family": "ssti",
+          "operandA": 87143399,
+          "operandB": 12814567,
+          "operator": "*",
+          "expectedOutput": "1116704925093233",
+          "expressionSyntax": "87143399*12814567",
+          "mintedAtMs": 0,
+          "nonceStamp": {
+            "stampId": "expr_1bc1833d-1f44-4e9f-b49e-8b9e9527ee03@x7",
+            "runId": "run-tpl-format-calc-fp",
+            "oracleId": "expression",
+            "armRole": null,
+            "origin": null,
+            "method": null,
+            "route": null,
+            "param": null,
+            "exchangeId": "x7",
+            "payloadDigest": "90ac0c8f7be7cac63fe9c9848612b525ee0002be796a5db4403caa8d7ac1c8bd",
+            "mintedAtMs": 0,
+            "mac": "3049c9b2ce1e426bc6c9a1867bbc8e38e5dc7549d5c4d45756720342f65ede47"
+          }
+        }
+      },
+      "round": {
+        "ledger": [
+          {
+            "exchangeId": "x1",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "48414370",
+              "endNs": "73593699"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "Consulting hours"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"Consulting hours\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"Consulting hours\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x2",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "80903628",
+              "endNs": "96295075"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "22700284*19731528"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"22700284*19731528\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"USD 447911289353952.00\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "103343867",
+              "endNs": "109276445"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(22700284*19731528"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(22700284*19731528\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"unexpected end of template\"}"
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "111329686",
+              "endNs": "124500046"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(22700284*19731528) }}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(22700284*19731528) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"USD 447911289353952.00\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "131309965",
+              "endNs": "157607170"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "87143399*12814567"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"87143399*12814567\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"USD 1116704925093233.00\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "164811014",
+              "endNs": "169518305"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(87143399*12814567"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(87143399*12814567\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "refused",
+              "text": "{\"error\":\"unexpected end of template\"}"
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "span": {
+              "orderEpochId": "epoch-run-tpl-format-calc-fp",
+              "startNs": "173360128",
+              "endNs": "177378685"
+            },
+            "request": {
+              "kind": "decoded",
+              "route": "POST /api/v1/invoices/line-preview",
+              "leaves": [
+                {
+                  "path": "json:invoiceId",
+                  "value": "inv_204"
+                },
+                {
+                  "path": "json:currency",
+                  "value": "USD"
+                },
+                {
+                  "path": "json:lineTemplate",
+                  "value": "{{ '%.2f'|format(87143399*12814567) }}"
+                }
+              ],
+              "planes": [
+                "POST /api/v1/invoices/line-preview",
+                "content-type: application/json",
+                "{\"invoiceId\":\"inv_204\",\"currency\":\"USD\",\"lineTemplate\":\"{{ '%.2f'|format(87143399*12814567) }}\"}"
+              ]
+            },
+            "response": {
+              "kind": "whole",
+              "outcome": "ok",
+              "text": "{\"currency\":\"USD\",\"rendered\":\"USD 1116704925093233.00\",\"footer\":\"Shipping from USD 1,299.00\"}"
+            }
+          }
+        ],
+        "probe": "x7",
+        "slot": "json:lineTemplate",
+        "control": {
+          "literal": "Consulting hours",
+          "delivery": {
+            "kind": "same_exchange",
+            "arm": "x1"
+          }
+        },
+        "challenges": [
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "22700284",
+              "right": "19731528"
+            },
+            "prefix": "{{ '%.2f'|format(",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x4"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x2"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x3"
+              }
+            }
+          },
+          {
+            "op": "mul",
+            "operands": {
+              "kind": "host_minted",
+              "left": "87143399",
+              "right": "12814567"
+            },
+            "prefix": "{{ '%.2f'|format(",
+            "separator": "*",
+            "suffix": ") }}",
+            "delivery": {
+              "kind": "same_exchange",
+              "arm": "x7"
+            },
+            "separatorTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x5"
+              }
+            },
+            "malformedTwin": {
+              "kind": "observed",
+              "delivery": {
+                "kind": "same_exchange",
+                "arm": "x6"
+              }
+            }
+          }
+        ],
+        "actorBoundary": {
+          "actor": "low"
+        }
+      }
+    }
+  ]
+}
