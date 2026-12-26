@@ -7,8 +7,12 @@ import {
   walkJsonBounded,
   type BoundedJsonResult,
 } from '../support/bounded-json-walk.ts'
-import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { readStepJson } from '../support/json-leaves.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
@@ -508,42 +512,41 @@ function readRequestParams(entry: ReceiptTranscriptEntry): {
     put(k, v)
   const raw = requestBodyOfEntry(entry),
     req = raw?.trim() ?? ''
-  if (raw === null || ((req.startsWith('{') || req.startsWith('[')) && repeatsJsonKey(req)))
-    whole = false
+  if (raw === null) whole = false
   else if (req.startsWith('{') || req.startsWith('[')) {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(req)
-    } catch {
+    const wire = parseWireJsonText(req)
+    // Numerals keep their wire spelling: a double decode folds two distinct large ids into one value.
+    if (wire.kind === 'unique') {
+      const body = spelledJsonReading(wire)
+      if (!collectSpelledBodyEntries(body, (k, v) => put(`body:${k}`, v))) whole = false
+    } else if (wire.kind === 'invalid_or_truncated' && wire.reason !== 'budget_exceeded')
       put('body:$', req)
-    }
-    if (!collectCaseSensitiveBodyEntries(parsed, (k, v) => put(`body:${k}`, v))) whole = false
+    else whole = false
   } else if (req.includes('=')) {
     for (const [k, v] of new URLSearchParams(req).entries()) put(`body:${k}`, v)
   } else if (req.length > 0) put('body:$', req)
   return { copies, whole }
 }
 
-/** Every scalar leaf by path, unpruned up to the registered kernel walk ceilings (`false` = not walked whole). */
-function collectCaseSensitiveBodyEntries(
+/** Every scalar leaf of a spelled body by path, up to the registered kernel walk ceilings (`false`: not walked whole). */
+function collectSpelledBodyEntries(
   value: unknown,
   put: (path: string, v: string) => void,
   prefix = '',
   depth = 0,
   budget = { nodes: KERNEL_JSON_WALK_MAX_NODES },
 ): boolean {
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    put(prefix || '$', String(value))
+  if (typeof value === 'string' || typeof value === 'boolean') {
+    const text = typeof value === 'string' ? readSpelledLeaf(value)?.spelling : String(value)
+    if (text === undefined) return false
+    put(prefix || '$', text)
     return true
   }
   if (value === null || typeof value !== 'object') return true
   if (depth >= KERNEL_JSON_WALK_MAX_DEPTH) return false
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     const path = Array.isArray(value) ? `${prefix}[${k}]` : prefix ? `${prefix}.${k}` : k
-    if (
-      (budget.nodes -= 1) < 0 ||
-      !collectCaseSensitiveBodyEntries(v, put, path, depth + 1, budget)
-    )
+    if ((budget.nodes -= 1) < 0 || !collectSpelledBodyEntries(v, put, path, depth + 1, budget))
       return false
   }
   return true

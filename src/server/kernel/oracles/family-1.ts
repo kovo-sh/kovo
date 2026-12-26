@@ -153,6 +153,8 @@ export const lbls = (control: string, variant: string, readback?: string, prime?
 })
 export const stepRt = (e: HEntry): string => e.step.route ?? e.step.pathAndQuery ?? ''
 export const entryFam = (e: HEntry): string => routeFamily(stepRt(e))
+/** The `ownEntries` key rule for a bounded walk: a prototype-named key is never read. */
+export const isPlainKey = (k: string): boolean => hasOwnSafe({ [k]: 0 }, k)
 /** What a search does at one object or entry: a hit ends it, else the value is walked or pruned. */
 export type JsonSearchStep<R> = { readonly hit: R } | 'descend' | 'skip'
 /**
@@ -177,7 +179,7 @@ export function findInJson<R>(
       },
       onEntry: (k, v): JsonEntryDecision => {
         if (found !== null) return 'halt'
-        if (PROTO_KEY_RE.test(k)) return 'skip'
+        if (!isPlainKey(k)) return 'skip'
         const next = onEntry(k, v)
         if (typeof next === 'string') return next
         found = next
@@ -332,8 +334,7 @@ function hasNonErrorDataVal(root: unknown): boolean {
       },
       {
         skipObject: o => seen || isErrorOrDeniedBatchObj(o),
-        onEntry: k =>
-          seen ? 'halt' : !PROTO_KEY_RE.test(k) && isBatchDataKey(k) ? 'descend' : 'skip',
+        onEntry: k => (seen ? 'halt' : isPlainKey(k) && isBatchDataKey(k) ? 'descend' : 'skip'),
       },
     ),
   )
@@ -398,7 +399,7 @@ export function scanTenantMarkers(
     leafVisitor(() => undefined, {
       skipObject: obj => skipDenied && isErrorOrDeniedBatchObj(obj),
       onEntry: (k, x) => {
-        if (PROTO_KEY_RE.test(k)) return 'skip'
+        if (!isPlainKey(k)) return 'skip'
         if (skipDenied && BATCH_DENIAL_KEYS.has(k.trim().toLowerCase())) return 'skip'
         if (typeof x === 'string' && x.trim() && TENANT_MARKER_KEYS.has(k.toLowerCase()))
           out.add(x.trim().toLowerCase())

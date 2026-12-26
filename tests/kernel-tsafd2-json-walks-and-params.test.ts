@@ -23,6 +23,7 @@ import {
   normalizeRequestCarrier,
 } from '../src/server/proof-kernel/reflection.ts'
 import {
+  extractRequestParamMap,
   verifyReceipt,
   type ProofReceipt,
   type ReceiptTranscriptEntry,
@@ -157,4 +158,17 @@ test('L7-03: payload shape and base-body equality never read a clipped remainder
   assert.equal(shapeEqual(nest({ v: 1 }, DEEP), nest({ v: 1 }, DEEP)), true)
   assert.equal(shapeEqual(nest({ v: 1 }, DEEP), nest({ v: 2 }, DEEP)), false)
   assert.equal(shapeEqual(nest({ v: 1 }, PAST), nest({ v: 2 }, PAST)), true)
+})
+
+test('L7-01: a JSON numeral keeps its wire spelling, and a repeated or cut key plane never reads as whole', () => {
+  const params = (requestBody: string) =>
+    extractRequestParamMap({
+      exchangeId: 'x',
+      step: { id: 'x', method: 'POST', pathAndQuery: '/f', requestBody },
+    } as unknown as ReceiptTranscriptEntry)
+  assert.equal(params('{"id":9007199254740993}')['body:id'], '9007199254740993')
+  assert.equal(params('{"id":"a","on":true}')['body:on'], 'true')
+  assert.equal(params('{"id":"a"}')['\u0000unread'], undefined)
+  assert.equal(params('{"id":1,"id":2}')['\u0000unread'], 'x')
+  assert.equal(params('{"id":')['body:$'], '{"id":')
 })

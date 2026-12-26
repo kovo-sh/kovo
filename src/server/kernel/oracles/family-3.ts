@@ -69,7 +69,7 @@ import {
   allPos,
   DEFAULT_TOL,
   round6,
-  PROTO_KEY_RE,
+  isPlainKey,
   scanTenantMarkers,
   type HEntry,
   tryDecodeSeg,
@@ -577,7 +577,7 @@ export function scanPayloadShape(parsed: unknown): {
         return false
       },
       onEntry: (k, v) => {
-        if (PROTO_KEY_RE.test(k)) return 'skip'
+        if (!isPlainKey(k)) return 'skip'
         sens ||= isSensitivePayloadKey(k)
         arr ||= Array.isArray(v) && depth <= 3
         return sens ? 'halt' : 'descend'

@@ -68,7 +68,7 @@ import {
   normKey,
   type WithVerifier,
   hasOwnSafe,
-  PROTO_KEY_RE,
+  isPlainKey,
   DEFAULT_TOL,
   round6,
   isOk,
@@ -503,7 +503,7 @@ export function isMaskedReadPayload(json: unknown, body?: string): boolean {
           else if (v.trim()) clear += 1
         } else if (typeof v === 'number' && !isMetaNum(k, v)) clear += 1
       },
-      { onEntry: k => (clear > 0 ? 'halt' : PROTO_KEY_RE.test(k) ? 'skip' : 'descend') },
+      { onEntry: k => (clear > 0 ? 'halt' : isPlainKey(k) ? 'descend' : 'skip') },
     ),
   )
   // A clear value seen is conclusive; past a ceiling with none seen the veto holds.
