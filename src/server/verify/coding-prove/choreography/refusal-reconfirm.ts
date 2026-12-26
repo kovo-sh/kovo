@@ -9,6 +9,7 @@
 import { isAuthRefusal } from '../../../kernel/support/object-binding-credential-plane.ts'
 import { sameAddress, sameWire } from '../projector/attested-round.ts'
 import { replayExchange } from '../prove-control-replay.ts'
+import { roundDbUniverseOf } from '../prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { probeSlotOf } from '../prove-probe-tag.ts'
 import { replayableReadOf } from '../prove-rbac-replay-peers.ts'
@@ -39,8 +40,7 @@ function pendingRefusalOf(
 
 export async function reconfirmRefusal(core: ProveHostCore, state: RoundState): Promise<void> {
   const slot = probeSlotOf(state.exchanges)
-  const forked = ['prove_auto_fork', 'fork_settling'].includes(state.fork.universe.kind)
-  if (!forked || slot.kind !== 'one') return
+  if (roundDbUniverseOf(state.fork).kind !== 'probe_fork' || slot.kind !== 'one') return
   const { probe } = slot
   if (
     replayableReadOf(probe).kind !== 'replayable' ||

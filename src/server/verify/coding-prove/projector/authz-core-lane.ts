@@ -1,6 +1,6 @@
 /**
  * The AuthZ cores' lane of a settled round (`layer: verify`, sync, zero sends). A round on one attested fork whose own
- * settlement did not confirm is read once more by the core of its family (`builders/{authz-effect,wire-rbac}.ts`):
+ * settlement did not confirm is read once more by the core of its family (`{authz-effect,wire-rbac}-input.ts`):
  *  - the core confirms: that witnessed verdict settles the round;
  *  - the effect is real but the wire proves no policy: the rejection says so (`effect_policy_open`), and names what is
  *    missing. It is never a confirmation; the round's lead stays open for the Tier 2 review;
@@ -18,8 +18,8 @@ import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
 import { machineCode } from '../prove-terminal-evidence.ts'
 import { sealAttestedRound, type AttestedRound, type AuthzCoreBuild } from './attested-round.ts'
-import { buildAuthzEffectInput, openReasonOf } from './builders/authz-effect.ts'
-import { buildWireRbacInput } from './builders/wire-rbac.ts'
+import { buildAuthzEffectInput, openReasonOf } from './authz-effect-input.ts'
+import { buildWireRbacInput } from './wire-rbac-input.ts'
 import type { JudgeBuffer } from './judge-buffer.ts'
 import { judgeKernelWithKis } from './kernel-kis-judge.ts'
 

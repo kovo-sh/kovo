@@ -7,9 +7,9 @@
  * H1: a read nobody refused the prober proves no role boundary on the wire, whatever the source says. It stays an open
  * policy (`missing_canonical_wire_403`), which the Tier 2 review argues from the source; no source premise is read here.
  */
-import type { WireRbacInput } from '../../../../kernel/authz/wire-rbac-core.ts'
-import { carriesCanaryBytes } from '../../../../kernel/support/canary-bytes.ts'
-import type { SealedSighting } from '../../prove-auto-infer.ts'
+import type { WireRbacInput } from '../../../kernel/authz/wire-rbac-core.ts'
+import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
+import type { SealedSighting } from '../prove-auto-infer.ts'
 import {
   around,
   isAnon,
@@ -19,7 +19,7 @@ import {
   served,
   type AttestedRound,
   type AuthzCoreBuild,
-} from '../attested-round.ts'
+} from './attested-round.ts'
 
 type Build = AuthzCoreBuild<WireRbacInput>
 const none = (reason: string): Build => ({ kind: 'not_applicable', reason })

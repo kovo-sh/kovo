@@ -6,14 +6,14 @@
  * the round claims `policy_open`: an owner's object on a single route, or one the prober's own list leaves out, is
  * argued in Tier 2.
  */
-import type { AuthzEffectInput } from '../../../../kernel/authz/authz-effect-witness.ts'
-import type { FramingDeltaKind, RoundScopeClaim } from '../../../../kernel/authz/types.ts'
-import type { PolicyOpenReason } from '../../../../kernel/authz/composite-authz-adapter.ts'
-import type { HostCanary } from '../../../../kernel/causal/db-row-diff-types.ts'
-import type { ProberIdentityAttestation } from '../../../../kernel/causal/run-grant-custody-input.ts'
-import { carriesCanaryBytes } from '../../../../kernel/support/canary-bytes.ts'
-import { extractRequestAddressSurface } from '../../../../kernel/support/object-address.ts'
-import type { SealedSighting } from '../../prove-auto-infer.ts'
+import type { AuthzEffectInput } from '../../../kernel/authz/authz-effect-witness.ts'
+import type { FramingDeltaKind, RoundScopeClaim } from '../../../kernel/authz/types.ts'
+import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
+import type { HostCanary } from '../../../kernel/causal/db-row-diff-types.ts'
+import type { ProberIdentityAttestation } from '../../../kernel/causal/run-grant-custody-input.ts'
+import { carriesCanaryBytes } from '../../../kernel/support/canary-bytes.ts'
+import { extractRequestAddressSurface } from '../../../kernel/support/object-address.ts'
+import type { SealedSighting } from '../prove-auto-infer.ts'
 import {
   around,
   isAnon,
@@ -23,7 +23,7 @@ import {
   served,
   type AttestedRound,
   type AuthzCoreBuild,
-} from '../attested-round.ts'
+} from './attested-round.ts'
 
 type Build = AuthzCoreBuild<AuthzEffectInput>
 const none = (reason: string): Build => ({ kind: 'not_applicable', reason })

@@ -2,18 +2,11 @@
  * The one adapter between the AuthZ cores and their callers (pure, sync). It adds no rule and lifts no refusal:
  *  - a proof round (`settleAuthzEffect`, `settleWireRbac`): the core's verdict as one closed outcome. Only a core's own
  *    `confirmed` is witnessed; an effect whose policy stays open is no refutation and no confirmation (Tier 2 argues it);
- *  - a composite receipt (`compositeAuthzCandidate`, `evaluateCompositeAuthzTerminal`): both receipt stages ask here
- *    whether the chain ends in an owner-planted object, never the qualification module behind it.
- * A receipt carries no sealed view and no attested fork, so its terminal keeps the structural qualification over the
- * receipt's own entries: asking it for the cores' universe would refuse every recorded chain.
+ *  - a composite receipt (`evaluateCompositeAuthzTerminal`): the structural qualification of its owner-planted object as
+ *    one closed terminal.
+ * A receipt carries no sealed view and no attested fork, so its terminal keeps that structural qualification: asking it
+ * for the cores' universe would refuse every recorded chain.
  */
-import {
-  evaluateVictimSetupIdorQualification,
-  findVictimSetupCandidate,
-  type VictimSetupCandidate,
-  type VictimSetupIdorInput,
-  type VictimSetupIdorQualification,
-} from '../invariants/victim-setup-idor.ts'
 import { witnessAuthzVerdict, type AuthzFacadeVerdict, type AuthzVerdictCore } from '../spi.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzEffectInput } from './authz-effect-witness.ts'
@@ -60,25 +53,26 @@ export const settleAuthzEffect = (input: AuthzEffectInput): AuthzCoreOutcome =>
 export const settleWireRbac = (input: WireRbacInput): AuthzCoreOutcome =>
   outcomeOf(evaluateWireRbac(input), input.claim.kind, 'kernel.settleWireRbac')
 
-/** Whether a composite receipt ends in an object its owner planted in the chain (`null`: it claims no such thing). */
-export const compositeAuthzCandidate = findVictimSetupCandidate
-
 /** The effect a composite receipt's terminal proves on an owner-planted object, or why it does not. */
-export type CompositeAuthzTerminal =
+export type CompositeAuthzTerminal<Entry> =
   | { readonly kind: 'not_claimed' }
   | { readonly kind: 'refused'; readonly reason: string }
   | {
       readonly kind: 'qualified'
-      readonly deniedControl: VictimSetupIdorQualification['deniedControl']
-      readonly postMutationReadback: VictimSetupIdorQualification['postMutationReadback']
+      readonly deniedControl: Entry | undefined
+      readonly postMutationReadback: Entry | undefined
     }
 
-export function evaluateCompositeAuthzTerminal(
-  candidate: VictimSetupCandidate | null | undefined,
-  input: VictimSetupIdorInput,
-): CompositeAuthzTerminal {
-  if (!candidate) return { kind: 'not_claimed' }
-  const q = evaluateVictimSetupIdorQualification(input)
+/** `q`: the structural qualification of the owner-planted object (`null`: the chain names none). */
+export function evaluateCompositeAuthzTerminal<Entry>(
+  q: {
+    readonly qualified: boolean
+    readonly reason: string
+    readonly deniedControl?: Entry
+    readonly postMutationReadback?: Entry
+  } | null,
+): CompositeAuthzTerminal<Entry> {
+  if (q === null) return { kind: 'not_claimed' }
   if (!q.qualified) return { kind: 'refused', reason: q.reason }
   const { deniedControl, postMutationReadback } = q
   return { kind: 'qualified', deniedControl, postMutationReadback }

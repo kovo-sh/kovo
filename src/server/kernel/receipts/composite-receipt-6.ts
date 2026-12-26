@@ -41,6 +41,7 @@ import {
 import { evaluateCompositeAuthzTerminal } from '../authz/composite-authz-adapter.ts'
 import {
   decodeEntryRequest,
+  evaluateVictimSetupIdorQualification,
   isBoundProtocolSemanticDenial,
   isEntryReadOperation,
   isProtocolSucceedingEntry as isSuccProbe,
@@ -378,36 +379,40 @@ export function verifyTerminalImpactGate(
     <T>(fn: (rb: Ex, t: T, m: ReadonlyMap<string, Ex>) => boolean) =>
     (rb: Ex, t: T) =>
       fn(rb, t, c.exMap)
-  const vsi = evaluateCompositeAuthzTerminal(victimSetup, {
-    receipt: c.r,
-    entriesById: c.exMap,
-    verifiedEdges: c.ves,
-    termEx,
-    contract,
-    isPrivEscCls: c.isPrivEsc,
-    ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
-    helpers: victimSetupHelpers,
-    preChainControlExchangeIds: c.preIds,
-    postChainReadbackExchangeIds: c.rbIds,
-    nonTermExSet: c.nonTermSet,
-    hasEntryBody,
-    isStubEntry,
-    isReadOnlyDirectory: e => isReadOnlyDirectoryOrMetadataImpact(e, false),
-    isMaskedRead: isMaskedReadPayload,
-    originsAgree,
-    nextActionHeadersAgree,
-    isBoundNextActionDenial: isBoundSemDenial,
-    cleanExactPath,
-    canonicalNonAuthQuery,
-    matchesNormalizedCtrlPath,
-    isPreCreation404: (ctrl, eid, reqSight) =>
-      isPreCreationNonexistenceControl(ctrl, eid, c.exMap.values(), reqSight),
-    isZeroDeltaReadback: withExMap(isZeroDeltaPostMutationReadback),
-    hasBracketingBaselineDelta: withExMap(hasBracketingBaselineDelta),
-    isRefusedMutationUnattributed: withExMap(isRefusedMutationReadbackUnattributed),
-    readbackStateFingerprint,
-    isDynamicResourceIdSegment,
-  })
+  const vsi = evaluateCompositeAuthzTerminal(
+    victimSetup
+      ? evaluateVictimSetupIdorQualification({
+          receipt: c.r,
+          entriesById: c.exMap,
+          verifiedEdges: c.ves,
+          termEx,
+          contract,
+          isPrivEscCls: c.isPrivEsc,
+          ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
+          helpers: victimSetupHelpers,
+          preChainControlExchangeIds: c.preIds,
+          postChainReadbackExchangeIds: c.rbIds,
+          nonTermExSet: c.nonTermSet,
+          hasEntryBody,
+          isStubEntry,
+          isReadOnlyDirectory: e => isReadOnlyDirectoryOrMetadataImpact(e, false),
+          isMaskedRead: isMaskedReadPayload,
+          originsAgree,
+          nextActionHeadersAgree,
+          isBoundNextActionDenial: isBoundSemDenial,
+          cleanExactPath,
+          canonicalNonAuthQuery,
+          matchesNormalizedCtrlPath,
+          isPreCreation404: (ctrl, eid, reqSight) =>
+            isPreCreationNonexistenceControl(ctrl, eid, c.exMap.values(), reqSight),
+          isZeroDeltaReadback: withExMap(isZeroDeltaPostMutationReadback),
+          hasBracketingBaselineDelta: withExMap(hasBracketingBaselineDelta),
+          isRefusedMutationUnattributed: withExMap(isRefusedMutationReadbackUnattributed),
+          readbackStateFingerprint,
+          isDynamicResourceIdSegment,
+        })
+      : null,
+  )
   if (vsi.kind === 'refused') return failUnproven(vsi.reason)
   const vsiOk = vsi.kind === 'qualified',
     effTCtl = terminalCtrl ?? (vsiOk ? vsi.deniedControl : undefined)
