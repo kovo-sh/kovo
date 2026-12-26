@@ -208,6 +208,14 @@ function stampAttestedCredential(ex: RecordedRoundExchange, value: string): Reco
 export const withAttestedCredential = (ex: RecordedRoundExchange): RecordedRoundExchange =>
   stampAttestedCredential(ex, credentialStamp('authz', ex.credentialFingerprint ?? ''))
 
+/** The response headers minus the run transport's stamp of this hop's id (a header holding any other value stays). */
+const withoutHostExchangeId = (ex: RecordedRoundExchange): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(ex.responseHeaders).filter(
+      ([name, value]) => name !== 'x-kovo-exchange-id' || value !== ex.exchangeId,
+    ),
+  )
+
 /**
  * Tenancy kernel view: the credential plane carries the hop's host-attested credential custody
  * ({@link RoundCredentialCustody}, read off its immutable run fact by the caller), and `attestedAuthHeaders` names the
@@ -215,7 +223,8 @@ export const withAttestedCredential = (ex: RecordedRoundExchange): RecordedRound
  * credential header on that hop. The stamp is never a persona label (two labels backed by one credential are one
  * principal; a rotated credential is a new one) and never the whole-jar per-hop fingerprint while a vault binding
  * exists (a jar that churns on every response would refute every same-principal write readback through
- * `requestPlaneParityGap`). An `unattested` hop stays credential-free.
+ * `requestPlaneParityGap`). An `unattested` hop stays credential-free. The run transport's own exchange-id stamp is no
+ * target response header: it differs on every hop, so the absent-object differential would read each reply as varying.
  */
 export function toTenancyExchange(
   raw: RecordedRoundExchange,
@@ -225,9 +234,11 @@ export function toTenancyExchange(
   const ex = stamp === null ? raw : stampAttestedCredential(raw, stamp)
   return {
     ...toRbacExchange(ex),
+    responseHeaders: withoutHostExchangeId(ex),
     ...(ex.binaryCustody ? { responseBinary: ex.binaryCustody } : {}),
     ...(ex.wireRequest ? { attestedAuthHeaders: ex.wireRequest.hostAddedHeaders } : {}),
     ...(raw.jarLineage ? { jarLineage: raw.jarLineage } : {}), // DJ-RCP S3: broker-attested hops only
+    ...(raw.absentAnonControls ? { absentAnonControls: raw.absentAnonControls } : {}),
   }
 }
 
