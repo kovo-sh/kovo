@@ -12,7 +12,12 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
-import { buildEntry, receiptOf, type EntrySpec, type PersonaSpec } from './kernel-prop/generators.ts'
+import {
+  buildEntry,
+  receiptOf,
+  type EntrySpec,
+  type PersonaSpec,
+} from './kernel-prop/generators.ts'
 
 const SIGNING_KEY = 'baseline-disclosure-one-char-tenant-test-signing-key-0123456789'
 const OWN_TENANT = 'org_a'
