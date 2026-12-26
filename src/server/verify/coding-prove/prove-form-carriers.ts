@@ -20,11 +20,7 @@ import { isProxy } from 'node:util/types'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { RuntimeBrowserInputFile } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  headerKeyOf,
-  REQUEST_BODY_CARRIERS,
-  RequestCarrierError,
-} from '../../protocol/request-body-encoder.ts'
+import { REQUEST_BODY_CARRIERS, RequestCarrierError } from '../../protocol/request-body-encoder.ts'
 import { ProveHttpBodyError, type ProveMultipartPart } from './prove-http-body.ts'
 import { realmHeadersPairsOf } from './prove-realm-fetch-web.ts'
 import {
@@ -220,22 +216,28 @@ function multipartPartOf(entry: RealmFormEntrySnapshot): ProveMultipartPart {
   }
 }
 
+/** A request on its wire carrier; `typed_bytes` also names the content type its `Blob` / `File` body declared. */
+type RealmBodyCarrier =
+  | { readonly kind: 'untyped'; readonly raw: Readonly<Record<string, unknown>> }
+  | {
+      readonly kind: 'typed_bytes'
+      readonly raw: Readonly<Record<string, unknown>>
+      readonly contentType: string
+    }
+
 /**
  * Fetch-shaped realm bodies on the shared carrier path: a realm `FormData` `body` becomes the `multipart` carrier
- * (the byte transport owns the boundary); a realm `Blob` / `File` `body` becomes a byte `body` whose `type` is the
- * content type unless the script set one. Any other request passes unchanged; a second carrier beside such a body is
- * left for the shared encoder to refuse by name.
+ * (the byte transport owns the boundary); a realm `Blob` / `File` `body` becomes a byte `body` whose non-empty `type` is
+ * the `typed_bytes` content type (the caller applies it unless the script set one). Any other request passes unchanged;
+ * a second carrier beside such a body is left for the shared encoder to refuse by name.
  */
-export function realmBodyCarrierOf(
-  raw: Readonly<Record<string, unknown>>,
-  headers: Record<string, string>,
-): Readonly<Record<string, unknown>> {
+export function realmBodyCarrierOf(raw: Readonly<Record<string, unknown>>): RealmBodyCarrier {
   const body = raw['body']
-  if (body === null || typeof body !== 'object') return raw
+  if (body === null || typeof body !== 'object') return { kind: 'untyped', raw }
   const snap = realmBinarySnapshotOf(body)
-  if (snap === undefined) return raw
+  if (snap === undefined) return { kind: 'untyped', raw }
   if (REQUEST_BODY_CARRIERS.some(k => k !== 'body' && raw[k] !== undefined && raw[k] !== null))
-    return raw
+    return { kind: 'untyped', raw }
   const rest: Record<string, unknown> = { ...raw }
   delete rest['body']
   switch (snap.kind) {
@@ -247,13 +249,15 @@ export function realmBodyCarrierOf(
           'FormData body has no entries (an unfilled file input is not a part)',
         )
       }
-      return { ...rest, multipart: parts }
+      return { kind: 'untyped', raw: { ...rest, multipart: parts } }
     }
     case 'blob':
-    case 'file':
-      if (snap.type !== '' && headerKeyOf(headers, 'content-type') === undefined)
-        headers['content-type'] = snap.type
-      return { ...rest, body: Buffer.from(snap.bytes) }
+    case 'file': {
+      const bytes = { ...rest, body: Buffer.from(snap.bytes) }
+      return snap.type === ''
+        ? { kind: 'untyped', raw: bytes }
+        : { kind: 'typed_bytes', raw: bytes, contentType: snap.type }
+    }
     default:
       return assertNever(snap, 'realm binary body snapshot')
   }

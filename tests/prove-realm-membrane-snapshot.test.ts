@@ -491,17 +491,17 @@ describe('prove realm membrane snapshot: realm built-ins and Blob / FormData nev
   })
 
   it('Blob / FormData resolve from the host snapshot the realm pushed: no realm reader runs at dispatch', () => {
-    const headers: Record<string, string> = {}
-    const form = realmBodyCarrierOf({ body: arg['form'] }, {})
-    const blob = realmBodyCarrierOf({ body: arg['blob'] }, headers)
+    const form = realmBodyCarrierOf({ body: arg['form'] })
+    const blob = realmBodyCarrierOf({ body: arg['blob'] })
     assert.equal(realm['hits'], 0, 'a realm reader / patched intrinsic ran on the host at dispatch')
-    assert.deepEqual(form['multipart'], [
+    assert.deepEqual(form.raw['multipart'], [
       { name: 'a', value: 'b' },
       { name: 'f', value: 'xyz', filename: 'f.txt', contentType: 'text/plain' },
       { name: 'late', value: 'x' },
     ])
-    assert.equal(Buffer.from(blob['body'] as Uint8Array).toString('utf8'), 'hello')
-    assert.equal(headers['content-type'], 'text/plain')
+    assert.equal(Buffer.from(blob.raw['body'] as Uint8Array).toString('utf8'), 'hello')
+    assert.equal(form.kind, 'untyped')
+    assert.equal(blob.kind === 'typed_bytes' && blob.contentType, 'text/plain')
   })
 })
 
