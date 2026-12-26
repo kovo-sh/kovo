@@ -15,6 +15,8 @@
  *     shows (P0 kernel-r305-fix-p0-foreign-f-41711520161b-p0-1f445ae148: the address passed for unheld).
  *   - `directory_keyed`: that read, the prober's own read and the create all show the address only as a member name
  *     (P0 kernel-r305-fix-p0-foreign-f-41711520161b-p0-957531fdcf).
+ *   - `directory_name_keyed`, `directory_numeric`: that read names the prober only by a map key, or by a numeric user id
+ *     (R3-05 review of the two P0s above).
  * Every mutant must reject: the record is addressed to the prober.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
@@ -46,6 +48,8 @@ export const R305_BC_VARIANTS = {
     'keyed_upload_letters',
     'directory_row',
     'directory_keyed',
+    'directory_name_keyed',
+    'directory_numeric',
   ],
 } as const
 export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
@@ -103,6 +107,16 @@ const WRITES: {
     ...DIRECTORY,
     shownIn: 'response_key',
     directory: { shown: { members: { [ADDRESS]: {} } }, own: { seats: { [ADDRESS]: 1 } } },
+  },
+  directory_name_keyed: {
+    ...DIRECTORY,
+    shownIn: 'response',
+    directory: { shown: { members: { casey: { id: ADDRESS } } }, own: { name: 'casey' } },
+  },
+  directory_numeric: {
+    ...DIRECTORY,
+    shownIn: 'response',
+    directory: { shown: { members: [{ id: 48213, uuid: ADDRESS }] }, own: { id: 48213 } },
   },
 }
 

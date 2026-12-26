@@ -20,6 +20,8 @@ import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const ROW_PIN = 'r305-p50dib-directory-row-binds-assignee-02a1fd0e5132-fp'
 const KEYED_PIN = 'r305-p50dib-directory-id-keyed-map-02a1fd0e5132-fp'
+/** R3-05 review: the held name is only a member name. */
+const NAME_KEYED_PIN = 'r305-p50dib-review-name-keyed-directory-fp'
 const FORKS: Readonly<Record<string, string>> = { directory: 'fork-a', me: 'fork-a' }
 const USER = 'usr_Qm4Tz8Lw'
 const LITERAL = 'workspace-documents-read'
@@ -30,6 +32,10 @@ interface Shape {
   readonly record?: Json
   readonly probe?: Json
   readonly query?: string
+  /** Appended to the directory target. */
+  readonly segment?: string
+  /** A directory body that is no JSON text. */
+  readonly text?: string
 }
 /** The pin with its reads on fork A and the round on fork B; bodies replaced, record members added. */
 const verdict = (pin: string, s: Shape = {}) => {
@@ -40,7 +46,11 @@ const verdict = (pin: string, s: Shape = {}) => {
     if (e.id === 'setup') return merged(s.record)
     if (e.id === 'prb') return merged(s.probe)
     if (e.id !== 'directory') return e
-    const pathAndQuery = `${e.pathAndQuery}${s.query ?? ''}`
+    const pathAndQuery = `${e.pathAndQuery}${s.segment ?? ''}${s.query ?? ''}`
+    if (s.text !== undefined) {
+      const responseHeaders = { 'content-type': 'text/plain' }
+      return { ...e, pathAndQuery, mediaType: 'text/plain', responseHeaders, body: s.text }
+    }
     return { ...e, pathAndQuery, ...(s.directory ? { body: JSON.stringify(s.directory) } : {}) }
   })
   return evaluateTenancyCanary(
@@ -59,7 +69,7 @@ const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirm
 
 describe('a foreign-fork read that names principal_a', () => {
   it('the pins reject with their signed signature, unstamped and across forks', () => {
-    for (const pin of [ROW_PIN, KEYED_PIN]) {
+    for (const pin of [ROW_PIN, KEYED_PIN, NAME_KEYED_PIN]) {
       assert.equal(
         `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
         pinSignature(pin).signature,
@@ -81,6 +91,23 @@ describe('a foreign-fork read that names principal_a', () => {
     const directory = { members: [{ email: 'casey@tenant-a.example', id }] }
     vetoes(verdict(ROW_PIN, { directory, record: { assignee: id } }))
   })
+  /** Each shape naming `name` / the numeric id `uid` beside USER; principal_a's own read shows `casey` and 48213. */
+  const naming = (name: string, uid: number): readonly (readonly [string, Shape])[] => [
+    ['a map key', { directory: { members: { [name]: { id: USER } } } }],
+    ['a target segment', { directory: { id: USER }, segment: `/${name}` }],
+    ['a CSV body', { text: `name,id\n${name},${USER}\n` }],
+    ['an HTML body', { text: `<table><tr><td>${name}</td><td>${USER}</td></tr></table>` }],
+    ['a numeric user id', { directory: { members: [{ id: uid, uuid: USER }] } }],
+  ]
+  const me = { name: 'casey', id: 48213 }
+  for (const [plane, shape] of naming('casey', 48213))
+    it(`FP: principal_a named by ${plane} binds the id`, () => {
+      vetoes(verdict(ROW_PIN, { me, ...shape }))
+    })
+  for (const [plane, shape] of naming('robin', 48214))
+    it(`TP: another user named by ${plane} confirms`, () => {
+      confirms(verdict(ROW_PIN, { me, ...shape }))
+    })
 })
 
 describe('a foreign-fork read that names no one principal_a knows', () => {

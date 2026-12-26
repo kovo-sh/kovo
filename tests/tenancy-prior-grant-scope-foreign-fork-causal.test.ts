@@ -253,6 +253,8 @@ describe('clean-twin Family BC', () => {
         'keyed_upload_letters',
         'directory_row',
         'directory_keyed',
+        'directory_name_keyed',
+        'directory_numeric',
       ],
     )
     for (const p of points) {

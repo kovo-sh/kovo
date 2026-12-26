@@ -623,6 +623,12 @@ function withoutJsonKeys(t: string): string {
   }
   return out
 }
+/** The words of a body that is no JSON text (CSV, HTML, prose), cut at its delimiters; a mailbox or host name stays whole. */
+function textWords(t: string): string[] {
+  if (parseWireJsonText(t).kind !== 'invalid_or_truncated') return []
+  const cut = [...t].map(c => (c.trim() === '' || ',;|<>()[]{}"\'=/&?#:'.includes(c) ? ' ' : c))
+  return cut.join('').split(' ').filter(Boolean)
+}
 /** Bounded match over wire texts, raw and percent-decoded; `keys`: a JSON member name counts too. */
 type TextScan = (v: string, keys: boolean) => boolean
 function scanOf(texts: readonly string[]): TextScan {
@@ -700,7 +706,7 @@ const proberSideHop = (x: OracleExchangeLike, ctx: ScopeCtx): boolean =>
  * boilerplate. And a plain read no prober-side actor sent hands nothing over: only a value `proberHolds` can be an address,
  * unless the read itself names the prober. A directory row (`{ email, id }`) binds an identity the prober holds to an id it
  * was never shown, so once the read shows a held identity every value it shows counts; a held plain word (a user name, but
- * as well a role or a status) binds id-shaped values only.
+ * as well a role or a status) or a numeric id binds id-shaped values only.
  * A JSON member name both sides show always counts: it may key a map by id, and no spelling (`casey_morgan_whitfield`)
  * tells an id from the app's schema.
  */
@@ -761,10 +767,16 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
     const holds = proberHolds(g, ctx),
       // A route word both sides request, or a header pair every caller is served, is no identity the read shows.
       asked = identities(split([g.path, f.pathAndQuery])).filter(idValue),
-      answered = identities(split([...(servedTexts(g, cv, common) ?? []), ...leaves.vals]))
+      [body = '', json = '', ...heads] = servedTexts(g, cv, common) ?? [],
+      answered = identities(split([body, json, ...heads, ...leaves.vals]))
     if (![...asked, ...answered].some(v => holds(v, idValue(v)))) {
-      const words = [...leaves.vals, ...(cv.query(g) ?? []).map(([, v]) => normStr(v))],
-        wordHeld = words.some(w => w !== '' && !allDigits(w) && holds(w, false))
+      // R3-05 review: a held name counts on every plane (a target segment, a map key, a header, a CSV or HTML body), and so
+      // does a numeric user id past the short decimals.
+      const target = segs.filter(w => !mount.has(w)).map(percentDecode),
+        query = (cv.query(g) ?? []).map(([, v]) => v),
+        words = [...target, ...query, ...heads, ...textWords(body), ...leaves.vals, ...keys],
+        nameable = (w: string): boolean => (allDigits(w) ? w.length > 3 : w !== ''),
+        wordHeld = words.map(normStr).some(w => nameable(w) && holds(w, false))
       issued = issued.filter(v => (wordHeld && idValue(v)) || holds(v, true))
     }
   }
