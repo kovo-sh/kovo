@@ -303,6 +303,7 @@ function corpusRun(c: PrivateReadCorpus, drop: ReadonlySet<string> = new Set()) 
 }
 
 const PINS = [
+  'r305-private-read-rescaled-prior-sight-b9a7ccb5ae6b-fp',
   'r305-private-read-shared-catalog-fp',
   'r305-private-read-shared-library-item-fp',
   'r305-private-read-viewer-prior-sight-fp',
