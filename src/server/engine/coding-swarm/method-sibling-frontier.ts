@@ -1,0 +1,112 @@
+/**
+ * The run's method siblings as two raw reads of the surface ledger, spec or no spec: the paths `GET` was sent to and no
+ * state-changing method was, and the methods a `405` / `OPTIONS` answer's `Allow` header declared that no request used.
+ * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
+ * Nothing is ranked, clipped or gated. Declarations are this session's only: a resumed run hears them again.
+ */
+import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
+import type { SurfaceOperationRecord } from '../../core/coverage/surface-ledger-types.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { isHttpMethod } from '../../core/url/exact-operation.ts'
+
+/** One path template on its origin, spelled as the `operations` rows spell it. */
+interface SurfacePath {
+  readonly path: string
+  readonly origin: CanonicalOrigin
+}
+
+/** A path `GET` reached and no state-changing method did. */
+export interface GetOnlyPathRow extends SurfacePath {
+  /** Each distinct status `GET` drew there, first-seen order. */
+  readonly statuses: readonly number[]
+}
+
+/** A path whose server declared methods no request used there yet. */
+export interface UnsentAllowedRow extends SurfacePath {
+  readonly methods: readonly string[]
+  /** The first exchange whose `Allow` header the path's declaration rests on. */
+  readonly exchangeId: string
+}
+
+/** Both lists, each in first-seen path order. */
+export interface MethodSiblings {
+  readonly getOnlyPaths: readonly GetOnlyPathRow[]
+  readonly unsentAllowed: readonly UnsentAllowedRow[]
+}
+
+interface AllowDeclaration extends SurfacePath {
+  readonly methods: Set<string>
+  readonly exchangeId: string
+}
+
+/** Whether a request reached the operation. */
+export const wasSent = (o: SurfaceOperationRecord): boolean =>
+  o.answers.length > 0 || o.proofs.length > 0
+
+/**
+ * The HTTP methods a `405` or an `OPTIONS` answer's `Allow` header names (RFC 9110 §10.2.1), in header order; `[]` for
+ * any other answer or without the header. Only real method tokens pass, so no other header text reaches the ledger.
+ */
+export function allowedMethodsOf(
+  sentMethod: string,
+  status: number,
+  headers: HeaderBag,
+): readonly string[] {
+  if (status !== 405 && canonicalMethod(sentMethod) !== 'OPTIONS') return []
+  const named = headerCI(headers, 'allow').split(',').map(canonicalMethod).filter(isHttpMethod)
+  return [...new Set(named)]
+}
+
+const placeOf = ({ origin, operation }: OperationIdentity): string =>
+  `${origin} ${operation.template}`
+
+/** Run-scoped: owned by the run's one `RunSurfaceAdapter`. */
+export class MethodSiblingFrontier {
+  private readonly declared = new Map<string, AllowDeclaration>()
+
+  /** Keep the methods an answer on `at` declared (`[]`: it declared none). */
+  observe(at: OperationIdentity, methods: readonly string[], exchangeId: string): void {
+    if (methods.length === 0) return
+    const place = placeOf(at)
+    const known = this.declared.get(place)
+    if (known !== undefined) {
+      for (const m of methods) known.methods.add(m)
+      return
+    }
+    const { origin, operation } = at
+    this.declared.set(place, {
+      path: operation.template,
+      origin,
+      methods: new Set(methods),
+      exchangeId,
+    })
+  }
+
+  /** Both lists over the ledger's operations; the operations multiplexed on one path count as that path. */
+  read(operations: readonly SurfaceOperationRecord[]): MethodSiblings {
+    const sent = new Map<string, Set<string>>()
+    const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
+    for (const o of operations) {
+      if (!wasSent(o)) continue
+      const place = placeOf(o.identity)
+      const { origin, operation } = o.identity
+      sent.set(place, (sent.get(place) ?? new Set()).add(operation.method))
+      if (operation.method !== 'GET') continue
+      const row = gets.get(place) ?? { path: operation.template, origin, statuses: new Set() }
+      for (const { status } of o.answers) row.statuses.add(status)
+      gets.set(place, row)
+    }
+    const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
+      [...(sent.get(place) ?? [])].some(isStateChangingMethod)
+        ? []
+        : [{ ...at, statuses: [...statuses] }],
+    )
+    const unsentAllowed = [...this.declared].flatMap(([place, { methods, ...at }]) => {
+      const unsent = [...methods].filter(m => sent.get(place)?.has(m) !== true)
+      return unsent.length === 0 ? [] : [{ ...at, methods: unsent }]
+    })
+    return { getOnlyPaths, unsentAllowed }
+  }
+}

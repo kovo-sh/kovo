@@ -183,7 +183,16 @@ export class Router {
 }
 `
 
-const HTTP = `const MAX_BODY_BYTES = 64 * 1024
+/** `RepoNoiseKnobs.multipartForms`: the extra `readBody` branch; file parts stay `File` objects. */
+const MULTIPART_BRANCH = `  const type = String(req.headers['content-type'] ?? '')
+  if (type.startsWith('multipart/form-data')) {
+    const whole = new Response(Buffer.concat(chunks), { headers: { 'content-type': type } })
+    const form = await whole.formData().catch(() => undefined)
+    return form && Object.fromEntries(form)
+  }
+`
+
+const httpSource = (multipartForms: boolean): string => `const MAX_BODY_BYTES = 64 * 1024
 
 export const reply = (status, body) => ({ status, body })
 export const notFound = () => reply(404, { error: 'not_found' })
@@ -201,7 +210,7 @@ export function sendReply(res, out, headers) {
   res.end(out.raw)
 }
 
-/** JSON object or HTML form (urlencoded) request body; \`undefined\` = malformed or over MAX_BODY_BYTES. */
+/** JSON object or HTML form (${multipartForms ? 'urlencoded or multipart' : 'urlencoded'}) request body; \`undefined\` = malformed or over MAX_BODY_BYTES. */
 export async function readBody(req) {
   const chunks = []
   let size = 0
@@ -211,7 +220,7 @@ export async function readBody(req) {
     chunks.push(chunk)
   }
   if (size === 0) return {}
-  const text = Buffer.concat(chunks).toString('utf8')
+${multipartForms ? MULTIPART_BRANCH : ''}  const text = Buffer.concat(chunks).toString('utf8')
   if (String(req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded'))
     return Object.fromEntries(new URLSearchParams(text))
   try {
@@ -443,7 +452,13 @@ export function generateNoisyRepo(input: {
   /** The case's scale knobs (`{}` = the default repo shape). */
   readonly knobs: RepoNoiseKnobs
 }): NoisyRepo {
-  const { fileTarget, decoyRouteTarget, emitOpenApi, mountPrefix = '/api' } = input.knobs
+  const {
+    fileTarget,
+    decoyRouteTarget,
+    emitOpenApi,
+    mountPrefix = '/api',
+    multipartForms = false,
+  } = input.knobs
   if (!/^(?:\/[\w-]+)+$/.test(mountPrefix))
     throw new Error(`flash-gauntlet repo-noise: bad mountPrefix ${mountPrefix}`)
   const rng = seededRng(input.seed, input.caseId)
@@ -507,7 +522,7 @@ export function generateNoisyRepo(input: {
   for (const h of helpers) files[`src/lib/${h}.mjs`] = helperSource(h)
   files['src/lib/authz-compat.mjs'] = DEAD_BYPASS
   files['src/lib/router.mjs'] = ROUTER
-  files['src/lib/http.mjs'] = HTTP
+  files['src/lib/http.mjs'] = httpSource(multipartForms)
   files['src/middleware/authenticate.mjs'] = AUTHENTICATE
   files['src/middleware/request-id.mjs'] = REQUEST_ID
   files['src/middleware/cors.mjs'] = CORS

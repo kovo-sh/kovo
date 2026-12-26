@@ -5,6 +5,7 @@
  * denial: it stays an `open` coverage obligation (a flaky endpoint never reads as a verified denial).
  */
 import assert from 'node:assert/strict'
+import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
 import {
   PROBE_REFUSAL_DECIDES_NOTHING,
   PROBE_REFUSAL_IS_DENIAL,
@@ -112,7 +113,7 @@ function settle(xs: RecordedProveExchange[]) {
     privControl: tag('privilegedControl'),
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: MARK,
+    mutationMarker: carriedMarkerForTest(MARK),
     tenantGlobalWitnesses: [],
     selfTokensOf: p => [p],
     quiesce: () => ({

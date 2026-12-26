@@ -108,6 +108,11 @@ const idsOf = (s: KernelInputSnapshotV1) => s.facts.map(f => f.exchangeId).sort(
 const without = (s: KernelInputSnapshotV1, id: string): KernelInputSnapshotV1 => ({
   ...s,
   facts: s.facts.filter(f => f.exchangeId !== id),
+  claims: {
+    ...s.claims,
+    transcript: s.claims.transcript?.filter(x => x !== id) ?? null,
+    priorRunGrants: (s.claims.priorRunGrants ?? []).filter(x => x !== id),
+  },
 })
 
 test('a three-hop grant chain spanning the window and earlier rounds peels to a confirming variant', () => {

@@ -22,7 +22,9 @@ import type {
   BrowserSinkCustody,
 } from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { MessageReceipt } from '../../kernel/causal/adapters/browser-message-parity.ts'
+import { carrierLine } from '../../kernel/causal/adapters/jwt-forgery-gate.ts'
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
+import { isRequestSlot } from '../../kernel/support/jwt-wire-carrier.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import type { RecordedPlanes } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
@@ -41,6 +43,7 @@ import {
   capsuleShieldedCanariesOf,
   fingerprintOf,
   isJsonText,
+  jsonStringMembers,
   kisBytesSecretFree,
   recordedBodyBytes,
   redactKeepingCanaries,
@@ -407,9 +410,11 @@ function sanitizeBodyText(
   shield: ValueShield,
 ): string {
   const declared = contentTypeOf(headers)
-  return !isJsonText(text) && isFormBody(declared, text)
-    ? redactFormText(text, shield)
-    : shield.redact(sealBodyFields(text, declared, shield))
+  const isJson = isJsonText(text)
+  if (!isJson && isFormBody(declared, text)) return redactFormText(text, shield)
+  const sealed = sealBodyFields(text, declared, shield)
+  // A sealed member holds no credential byte: kept whole, `redact()` cannot cut its name and break the document.
+  return shield.redact(sealed, isJson ? jsonStringMembers(sealed, isKisCredentialKey) : [])
 }
 
 /** One recorded text body with its short credential fields sealed, every other byte verbatim (no `redact()`). */
@@ -632,12 +637,17 @@ function forgedCredentialLine(c: KisCausalProofInput): string | null {
   if (c.family !== 'jwt_oauth_bypass' || c.forgery.kind !== 'host_forged') return null
   const token = c.forgery.token
   // 2B-Pre-2k2: a custom credential header carries the forged token whole.
-  return c.carrier.kind === 'authorization_bearer'
-    ? `Bearer ${token}`
-    : c.carrier.kind === 'cookie'
-      ? `${c.carrier.name}=${token}`
-      : token
+  return isRequestSlot(c.carrier) ? null : carrierLine(c.carrier, token)[1]
 }
+
+/** C-44: a host-forged token in a query / body slot, kept verbatim there (the kernel compares it with `forgery.token`). */
+const forgedSlotTokens = (c: KisCausalProofInput): readonly string[] =>
+  c.family === 'jwt_oauth_bypass' &&
+  c.forgery.kind === 'host_forged' &&
+  isRequestSlot(c.carrier) &&
+  c.forgery.token !== ''
+    ? [c.forgery.token]
+    : []
 
 /**
  * DB-BINDING: a `db_create_span` is host-signed DB reads (`capture.digest` and the host HMAC cover the exact cells), so
@@ -668,7 +678,10 @@ export function sanitizeKernelInputSnapshotWith(
   s: KernelInputSnapshotV1,
 ): KernelInputSnapshotV1 {
   const payload = kisPayloadOf(s)
-  const canaries = capsuleShieldedCanariesOf(s)
+  const canaries = [
+    ...capsuleShieldedCanariesOf(s),
+    ...(payload.kind === 'causal' ? forgedSlotTokens(payload.capsule.causal) : []),
+  ]
   const forged = payload.kind === 'causal' ? forgedCredentialLine(payload.capsule.causal) : null
   // A host-witnessed wire arm is compared per cookie / scheme credential, never by whole-value principal key.
   const keyed = kisArmsOf(s).flatMap(a => (a.kind === 'wire' ? [] : [a.arm]))

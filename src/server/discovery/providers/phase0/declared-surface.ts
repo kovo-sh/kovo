@@ -1,26 +1,30 @@
 /**
  * Offline declared-surface ingestion (zero network): the project's imported OpenAPI / Swagger references through the
- * ONE canonical document reader (`declaredSpecDocumentOperations`, shared with the repo route IR), plus the mounted
+ * ONE canonical document reader (`readDeclaredSpecDocument`, shared with the repo route IR), plus the mounted
  * repositories' GraphQL SDL operation routes. Every declared operation keeps its declared method (DELETE / PATCH /
  * body-only POST included). Untrusted spec bytes are parsed inside the bounded untrusted-compute worker pool.
  */
 import type { ParamLocation } from '../../../../domain.ts'
+import { assertNever } from '../../../../shared/run-status.ts'
 import type { Grant } from '../../../boundary/transport/broker.ts'
 import { UntrustedComputeAbortedError } from '../../../core/ports/runtime-discovery.ts'
 import { normalizeRouteTemplate } from '../../../core/url/route-template.ts'
-import { splitOperationSuffix } from '../../../protocol/operation-key.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
 import {
-  declaredSpecDocumentOperations,
+  type DeclaredSecurity,
+  type DeclaredSpecReadGaps,
   isOpenApiDocument,
   placeDeclaredRoute,
+  readDeclaredSpecDocument,
+  type ServerMountGap,
 } from '../../graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../../graph/world-graph-openapi-body.ts'
 import { phase0MountedRepos } from './repo-files.ts'
 import { upsertSurfaceParam } from './surface-classifier.ts'
 import { withRepoRelativeCodeLocations } from './static-route-merge.ts'
 import { extractStaticSdlRoutes } from './static-routes.ts'
-import type { DeclaredSurfaceSummary } from './types.ts'
+import type { DeclaredReadCompleteness, DeclaredSurfaceSummary } from './types.ts'
 import { parseJsonOrYamlInWorker } from './untrusted-tasks.ts'
 
 export interface DeclaredSurfaceInput {
@@ -44,21 +48,47 @@ function isAbort(err: unknown, signal: AbortSignal): boolean {
   return signal.aborted || err instanceof UntrustedComputeAbortedError
 }
 
-/** Persist one parsed OpenAPI / Swagger document's operations within `scope`; returns (endpoints, params) upserted. */
+/**
+ * The endpoint row's `authRequirement` text: alternatives joined by `|`, schemes required together by `+`, scopes in
+ * brackets (`oauth[admin,read]+apiKey|anonymous`). `null`: the document declares nothing.
+ */
+function authRequirementOf(security: DeclaredSecurity): string | null {
+  switch (security.kind) {
+    case 'undeclared':
+      return null
+    case 'anonymous_only':
+      return 'anonymous'
+    case 'required': {
+      const alternatives = security.alternatives.map(uses =>
+        uses
+          .map(({ scheme, scopes }) =>
+            scopes.length === 0 ? scheme : `${scheme}[${scopes.join(',')}]`,
+          )
+          .join('+'),
+      )
+      return [...alternatives, ...(security.allowsAnonymous ? ['anonymous'] : [])].join('|')
+    }
+    default:
+      return assertNever(security, 'DeclaredSecurity')
+  }
+}
+
+/** Persist one parsed OpenAPI / Swagger document's operations within `scope`: rows upserted, and what it left unread. */
 function persistDeclaredDocument(
   input: DeclaredSurfaceInput,
   doc: Record<string, unknown>,
   scope: DeclaredReferenceScope,
   endpointsByOrigin: Record<string, number>,
-): { endpoints: number; params: number } {
+): { readonly endpoints: number; readonly params: number; readonly gaps: DeclaredSpecReadGaps } {
   const { storage, runId, scopeRevision } = input
   let endpoints = 0
   let params = 0
-  for (const op of declaredSpecDocumentOperations(doc)) {
-    const authRequirement = op.securitySchemes.length > 0 ? op.securitySchemes.join('|') : null
+  const { operations, ...gaps } = readDeclaredSpecDocument(doc, { kind: 'single_document' })
+  for (const op of operations) {
+    const authRequirement = authRequirementOf(op.security)
     const slots: Array<{ name: string; location: ParamLocation }> = [
       ...op.params,
-      ...op.bodyKeys.map(name => ({ name, location: op.bodyLocation })),
+      ...declaredBodySlots(op.bodies),
     ]
     for (const { origin, routePath } of placeDeclaredRoute(op, scope.targets, scope.inScope)
       .routes) {
@@ -79,44 +109,43 @@ function persistDeclaredDocument(
       }
     }
   }
-  return { endpoints, params }
+  return { endpoints, params, gaps }
 }
 
-/** Repo GraphQL SDL operation routes on every readable target origin: shared transport row + one canonical row per operation. */
-function persistRepoSdlRoutes(input: DeclaredSurfaceInput): number {
+/**
+ * Repo GraphQL SDL operations on every readable target origin, as path-less `#gql:<kind>:<field>` rows: no transport row is
+ * stored, because no request has shown which path serves the schema.
+ */
+function persistRepoSdlRoutes(input: DeclaredSurfaceInput): {
+  readonly rows: number
+  readonly unread: number
+} {
   const { storage, runId, scopeRevision, reposDir, staticSnapshot } = input
-  const { routes } = withRepoRelativeCodeLocations(
+  const { routes, unread } = withRepoRelativeCodeLocations(
     extractStaticSdlRoutes(reposDir ?? '', staticSnapshot),
     phase0MountedRepos(reposDir, staticSnapshot),
   )
   const origins = input.origins.filter(origin => input.grant.canRead(origin))
   for (const origin of origins) {
     for (const route of routes) {
-      const base = {
+      const { method, pathTemplate, framework, sinkKinds, codeLocation } = route
+      const { authRequirement, ownershipGuard } = route
+      storage.upsertEndpoint({
         runId,
         scopeRevision,
         origin,
-        method: route.method,
-        source: 'repo_ast' as const,
-        framework: route.framework,
-        sinkKinds: route.sinkKinds,
-        codeLocation: route.codeLocation,
-      }
-      const { path: transportPath, opId: operation } = splitOperationSuffix(route.pathTemplate)
-      // per-operation guards never relabel the shared transport row (black-box probes target the transport)
-      storage.upsertEndpoint({
-        ...base,
-        pathTemplate: operation ? transportPath : route.pathTemplate,
-        authRequirement: operation ? null : route.authRequirement,
-        ownershipGuard: operation ? null : route.ownershipGuard,
+        method,
+        pathTemplate,
+        source: 'repo_ast',
+        framework,
+        sinkKinds,
+        codeLocation,
+        authRequirement,
+        ownershipGuard,
       })
-      if (operation) {
-        const { pathTemplate, authRequirement, ownershipGuard } = route
-        storage.upsertEndpoint({ ...base, pathTemplate, authRequirement, ownershipGuard })
-      }
     }
   }
-  return routes.length * origins.length
+  return { rows: routes.length * origins.length, unread }
 }
 
 /** Where one project reference's operations attach: the inputs of `placeDeclaredRoute`. */
@@ -139,18 +168,40 @@ export function declaredReferenceScope(
   return specOrigin ? { targets: [specOrigin], inScope: origin => origin === specOrigin } : null
 }
 
+/** Plain-English notes on what a partial read may be missing (`[]` when it is complete). */
+export function declaredReadWarnings(read: DeclaredReadCompleteness): string[] {
+  switch (read.kind) {
+    case 'complete':
+      return []
+    case 'partial': {
+      const notes: string[] = []
+      if (read.unresolvedRefs > 0)
+        notes.push(`${read.unresolvedRefs} spec reference(s) ($ref) point at nothing readable`)
+      if (read.incompleteBodies > 0)
+        notes.push(`${read.incompleteBodies} request body schema(s) could not be read in full`)
+      if (read.serverMountGaps.length > 0)
+        notes.push(`some spec servers were not fully read: ${read.serverMountGaps.join(', ')}`)
+      if (read.unreadSdlDocuments > 0)
+        notes.push(`${read.unreadSdlDocuments} GraphQL schema file(s) could not be read`)
+      return notes
+    }
+    default:
+      return assertNever(read, 'DeclaredReadCompleteness.kind')
+  }
+}
+
 /**
  * Ingest every declared surface source for the run's target `origins`. Project references declared for an origin
  * attach to that origin (it may be an IdP / API origin outside the live targets); origin-less references attach to
  * the readable origins their servers name, else every target origin. Unparseable `openapi` references are
- * counted (`unparsedSpecs`), never silently dropped. `endpointsByOrigin` keys every declared-document row by the origin
+ * counted (`unparsedSpecs`) and partial reads reported (`completeness`), never silently dropped. `endpointsByOrigin` keys every declared-document row by the origin
  * it attached to (repo SDL routes are counted in `sdlRoutes` only).
  */
 export async function ingestDeclaredSurface(
   input: DeclaredSurfaceInput,
 ): Promise<DeclaredSurfaceSummary> {
   const { storage, runId, origins, grant, signal } = input
-  const summary: DeclaredSurfaceSummary = {
+  const summary: Omit<DeclaredSurfaceSummary, 'completeness'> = {
     specs: 0,
     unparsedSpecs: 0,
     endpoints: 0,
@@ -158,7 +209,11 @@ export async function ingestDeclaredSurface(
     sdlRoutes: 0,
     endpointsByOrigin: {},
   }
-  if (origins.length === 0) return summary
+  if (origins.length === 0) return { ...summary, completeness: { kind: 'complete' } }
+  let unresolvedRefs = 0
+  let incompleteBodies = 0
+  let unreadSdlDocuments = 0
+  const serverMountGaps = new Set<ServerMountGap>()
   for (const spec of storage.listProjectSpecsFull(storage.run(runId).projectId)) {
     if (spec.kind !== 'openapi') continue
     summary.specs += 1
@@ -185,11 +240,29 @@ export async function ingestDeclaredSurface(
     const persisted = persistDeclaredDocument(input, doc, scope, summary.endpointsByOrigin)
     summary.endpoints += persisted.endpoints
     summary.params += persisted.params
+    unresolvedRefs += persisted.gaps.unresolvedPathRefs
+    incompleteBodies += persisted.gaps.incompleteBodies
+    for (const gap of persisted.gaps.serverMountGaps) serverMountGaps.add(gap)
   }
   // SDL rows describe the GraphQL transport, never a REST surface: counted in `sdlRoutes` only, so they never gate an
   // origin's runtime OpenAPI / Swagger probe (`endpointsByOrigin` feeds `staticRowsByOrigin`).
   if (input.reposDir || input.staticSnapshot) {
-    summary.sdlRoutes = persistRepoSdlRoutes(input)
+    const sdl = persistRepoSdlRoutes(input)
+    summary.sdlRoutes = sdl.rows
+    unreadSdlDocuments = sdl.unread
   }
-  return summary
+  const partial =
+    unresolvedRefs > 0 || incompleteBodies > 0 || serverMountGaps.size > 0 || unreadSdlDocuments > 0
+  return {
+    ...summary,
+    completeness: partial
+      ? {
+          kind: 'partial',
+          unresolvedRefs,
+          incompleteBodies,
+          serverMountGaps: [...serverMountGaps],
+          unreadSdlDocuments,
+        }
+      : { kind: 'complete' },
+  }
 }

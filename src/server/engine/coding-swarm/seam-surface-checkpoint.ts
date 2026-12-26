@@ -13,9 +13,12 @@ import {
 } from '../../core/coverage/operation-identity.ts'
 import type {
   ObservedMountFact,
+  ProofSettlementState,
   RunSurfaceSnapshot,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
+import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
 
@@ -34,6 +37,29 @@ const answerSchema = z.strictObject({
   workerId: z.string(),
   roundId: z.string(),
 })
+const settlementSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('kernel_judged'),
+    outcome: z.enum(['confirmed', 'enforced_control', 'not_applicable', 'kernel_open']),
+  }),
+  z.strictObject({
+    kind: z.literal('unjudged'),
+    gap: z.enum(['host_unarmed', 'transient_error', 'blocked_missing_prereq']),
+  }),
+])
+
+/** The recorded outcome a settlement state stands for: an `open` round was judged and left open, or never judged. */
+function outcomeOfSettlement(s: ProofSettlementState): ObligationOutcome {
+  switch (s.kind) {
+    case 'kernel_judged':
+      return s.outcome === 'kernel_open' ? 'open' : s.outcome
+    case 'unjudged':
+      return s.gap === 'host_unarmed' ? 'open' : s.gap
+    default:
+      return assertNever(s, 'ProofSettlementState')
+  }
+}
+
 const proofSchema = z
   .strictObject({
     phase,
@@ -47,14 +73,16 @@ const proofSchema = z
       'transient_error',
       'open',
     ]),
+    settlement: settlementSchema,
     reasonCode: z.string().nullable(),
     receiptId: text.nullable(),
     attempts: z.number().int().positive(),
   })
   // A confirmation without its host receipt would settle work no kernel confirmed.
   .refine(p => (p.outcome === 'confirmed') === (p.receiptId !== null))
+  .refine(p => outcomeOfSettlement(p.settlement) === p.outcome)
 const checkpointSchema = z.strictObject({
-  version: z.literal(2),
+  version: z.literal(3),
   operations: z.array(
     z.strictObject({
       origin: text,
@@ -75,7 +103,7 @@ const checkpointSchema = z.strictObject({
 })
 
 /** What a checkpoint holds: every recorded fact but the concrete paths (a resumed run probes its own). */
-export type SurfaceCheckpointV2 = z.infer<typeof checkpointSchema>
+export type SurfaceCheckpointV3 = z.infer<typeof checkpointSchema>
 
 /** A checkpoint read back: its facts as the ledger takes them (`RunSurfaceLedger.restore`). */
 export type RestorableSurface = Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>
@@ -86,9 +114,9 @@ export type SurfaceCheckpointRead =
   | { readonly kind: 'invalid'; readonly reason: string }
   | { readonly kind: 'loaded'; readonly surface: RestorableSurface }
 
-export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV2 {
+export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV3 {
   return {
-    version: 2,
+    version: 3,
     operations: s.operations.map(({ identity, sources, answers, proofs }) => ({
       origin: identity.origin,
       op: identity.operation.key,

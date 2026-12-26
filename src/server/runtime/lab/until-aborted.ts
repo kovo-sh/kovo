@@ -55,18 +55,22 @@ interface SharedRun<T> {
 
 /**
  * Single-flight `start` under its own signal: each caller's abort ends only its own wait, and the work is aborted once
- * its last waiter leaves. A success is kept for every later caller; a failed or abandoned run is not (the next caller
- * starts afresh).
+ * its last waiter leaves. A success `isFinal` accepts is kept for every later caller; any other success answers the
+ * callers waiting on it only, and a failed or abandoned run is not kept either (the next caller starts afresh).
  */
 export function sharedWork<T>(
   start: (signal: AbortSignal) => Promise<T>,
+  isFinal: (value: T) => boolean = () => true,
 ): (signal: AbortSignal) => Promise<T> {
   let current: SharedRun<T> | null = null
   const launch = (): SharedRun<T> => {
     const abort = new AbortController()
     const run: SharedRun<T> = { work: start(abort.signal), abort, waiters: 0, succeeded: false }
     run.work.then(
-      () => void (run.succeeded = true),
+      value => {
+        run.succeeded = true
+        if (!isFinal(value)) forget(run)
+      },
       () => forget(run),
     )
     return run

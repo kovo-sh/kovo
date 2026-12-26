@@ -19,6 +19,7 @@ import {
   STRUCTURAL_INDEX_DOC,
   type StructuralIndexRow,
 } from '../src/server/discovery/stage1-structural-index.ts'
+import { routeTemplateOf } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
 import {
   renderRootBrief,
@@ -76,6 +77,7 @@ describe('stage-1 structural index', () => {
       timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: writeRepo(),
+      origins: ['http://127.0.0.1:9'],
       externalReport: null,
       runtimeSpecRows: [],
       listTemplates: () => [],
@@ -110,6 +112,7 @@ describe('stage-1 structural index', () => {
       timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: null,
+      origins: ['http://127.0.0.1:9'],
       externalReport: null,
       runtimeSpecRows: [],
       listTemplates: () => [],
@@ -125,13 +128,14 @@ describe('stage-1 structural index', () => {
       protocol: 'http',
       framework: 'openapi',
       method,
-      pathTemplate: path,
+      pathTemplate: routeTemplateOf(path),
+      multiplex: { kind: 'none' },
       rawPath: path,
       mounts: [{ origin: null, basePrefix: '' }],
       sourceFile: 'spec.json',
       line,
       mountChain: [],
-      guardChain: [],
+      security: { kind: 'undeclared' },
       paramSlots: [],
       handler: line === 9 ? { file: 'src/h.ts', line: 3 } : undefined,
       provenance: 'proven',

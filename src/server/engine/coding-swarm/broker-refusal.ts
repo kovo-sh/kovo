@@ -16,7 +16,7 @@ export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
 import { isBrokerDenied } from '../../boundary/transport/broker-denial.ts'
 import type { BrokerDenied } from '../../boundary/transport/broker-types.ts'
-import { isOwnPrincipalMutationRefusal } from '../../boundary/transport/persona-self-principal.ts'
+import { isCustodyDenialCode } from '../../boundary/transport/persona-principal-vetoes.ts'
 import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-grant-guard.ts'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type {
@@ -26,8 +26,8 @@ import type {
 
 /**
  * The refusal's operator/agent-facing detail: an explicit detail wins; otherwise a host guard refusal whose own
- * message is a secret-free diagnostic keeps it instead of collapsing to `BROKER_DENIED: <origin>` (the own-principal
- * guard names the persona and principal id, the cross-tenant membership-grant guard the grantor/grantee personas and
+ * message is a secret-free diagnostic keeps it instead of collapsing to `BROKER_DENIED: <origin>` (a persona custody
+ * shield names the quarantined route or the protected persona and what to target instead, the cross-tenant membership-grant guard the grantor/grantee personas and
  * the legitimate alternative, a caller-header denial how to present the credential, a shared-recon destructive denial
  * how to re-send it in an isolated `kovo-run --prove` round or `kovo.fork()`), so the agent sees WHY instead of
  * retrying blind. Every other denial stays terse.
@@ -35,12 +35,16 @@ import type {
 function refusalDetailOf(cause: unknown, detail: string | undefined): string | undefined {
   if (detail !== undefined) return detail
   return cause instanceof CrossTenantSelfGrantBlocked ||
-    isOwnPrincipalMutationRefusal(cause) ||
+    isCustodyRefusal(cause) ||
     isCallerHeaderRefusal(cause) ||
     isSharedReconDestructiveRefusal(cause)
     ? cause.message
     : undefined
 }
+
+/** A pre-wire persona custody denial (`CustodyDenialCode`): every one carries its host-authored diagnostic. */
+const isCustodyRefusal = (cause: unknown): cause is BrokerDenied =>
+  isBrokerDenied(cause) && isCustodyDenialCode(cause.reasonCode)
 
 /**
  * A caller-header admission denial (`forbidden_header`): its message is host-authored static text naming only the header

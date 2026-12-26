@@ -34,6 +34,11 @@
  * A head that did not land gets no timing re-gate while a fast lane waits: its passed candidate is discarded as usual.
  * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
  *
+ * Top-up of a red head's retest (merge-batch-top-up.mts): once a red head's culprits are named, the waiting tickets
+ * join the re-gate of its other members, up to the batch size and once per head: `TOP_UP gate=<k> kept=<branches>
+ * joined=<branches>`. They settle with the head's own claims. A candidate already stacked on the red tip can never be
+ * reused, so its tickets are released first (`SPECULATIVE_DISCARD reason=head_gate_red`) and may join too.
+ *
  * Log lines (stderr): `SPECULATIVE gate=<k> on=<C_N sha> ...`, `SPECULATIVE_REUSE gate=<k> on=<sha> ...`,
  * `SPECULATIVE_DISCARD reason=<why> gate=<k> on=<sha> ...`, `SPECULATE_FAILED reason=<json> gate=<k> on=<sha>` (a
  * speculation that threw, e.g. queue lock busy / tip build failure: its claims are released, the head pass goes on).
@@ -47,20 +52,16 @@
  *
  * Expected-value speculation (c89 M3, `SpeculationDecision`): no hold, no static lane freeze. Claimable tickets gate
  * speculatively as soon as they appear, strictly while P(pass) * gain > P(fail) * rework. The speculative candidate is
- * reused only when the head batch passes its gate first try: P(pass) is the product, over the head's tickets, of each
- * ticket lane's empirical first-try pass rate (merge-train-batch-size.mts `firstTryPassRate` over the queue's rolling
- * window). A pass lands the next batch one gate sooner (gain = 1 gate run); a red head discards the speculative gate
- * beside its own bisect / solo fan-out (rework = 1 gate run). A lane with no sample in the window contributes no
- * factor (the known lanes' product bounds P from above, so a halt is never premature):
- * `SPECULATIVE_HALT reason=expected_value p=<P> gain=<g> rework=<r> unsampled=<lanes|-> gate=<k> on=<sha>` (logged
+ * reused only when the head batch passes its gate first try: P(pass) is the measured share of recent batches that did
+ * (merge-train-batch-size.mts `batchPassRate` over the queue's rolling window; no batch in the window: speculate).
+ * A pass lands the next batch one gate sooner (gain = 1 gate run); a red head discards the speculative gate beside its
+ * own bisect / solo fan-out (rework = 1 gate run):
+ * `SPECULATIVE_HALT reason=expected_value p=<P> samples=<batches> gain=<g> rework=<r> gate=<k> on=<sha>` (logged
  * once per distinct line). Halted tickets stay queued and gate as the next cycle's head; polling goes on, so a critical
  * ticket arriving later in the same head gate still stacks. An `unverified` head (its pre-enqueue check reached no
- * verdict; it gates solo, merge-train-batch-size.mts `isolateUnverified`) is speculated on like any head: its P(pass)
- * is its lane's measured rate (the window samples no unverified-only rate, so none is assumed), and a red unverified
- * head discards its candidate as any red head does. A head holding a non-critical ticket re-armed after a deterministic
- * gate failure (merge-train-batch-size.mts `isRearmedAfterGateFailure`) carries no candidate at all
- * (`SPECULATIVE_DEFER reason=head_rearmed_after_failure gate=<k> on=<sha>`, once): its claimable tickets gate normally
- * as the next head instead of being released behind a likely-red head. A critical wave still stacks on it.
+ * verdict; it gates solo, merge-train-batch-size.mts `isolateUnverified`) is speculated on like any head, and a red
+ * unverified head discards its candidate as any red head does. So is a head re-armed after a gate failure (it gates solo too): 38 of 41
+ * such heads passed their next gate in a day, while holding the queue behind them cost each waiting ticket a whole gate.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a
@@ -93,12 +94,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  isRearmedAfterGateFailure,
-  passRateLane,
-  type PassRate,
-  type PassRateLane,
-} from './merge-train-batch-size.mts'
+import { type BatchPassRate, passRateLane, type PassRateLane } from './merge-train-batch-size.mts'
 import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
@@ -123,6 +119,7 @@ import type { GatePriorityLane } from './gate-priority-lane.mts'
 import { dataFileRoute } from './test-impact.ts'
 import { DEFAULT_SHARD_REQUEST, type ShardRequest } from './merge-batch-shard-request.mts'
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
+import { claimOpts, mayTopUp, type TopUp } from './merge-batch-top-up.mts'
 import { combine } from './merge-train-speculative-combine.mts'
 import { memberUnionRequest, type SelectMember } from './merge-train-speculative-member-union.mts'
 import type { PoolBusy } from './merge-train-pool-busy.mts'
@@ -261,12 +258,11 @@ const SPECULATION_REWORK = 1
 /** The expected-value speculation decision for one head batch. */
 type ExpectedValueDecision = {
   readonly kind: 'speculate' | 'halt'
-  /** P(head batch passes first try): product of the sampled lanes' first-try pass rates (1 when none sampled). */
+  /** P(head batch passes first try): `BatchPassRate.p`, 1 when no recent batch was sampled. */
   readonly p: number
+  readonly samples: number
   readonly gain: number
   readonly rework: number
-  /** Lanes of head tickets with no first-try verdict in the pass-rate window (no factor: P is an upper bound). */
-  readonly unsampled: readonly PassRateLane[]
 }
 /**
  * A critical (P0) wave: a claimable critical ticket behind a critical head gates stacked on the head's candidate
@@ -292,21 +288,10 @@ function stackedOn(head: readonly QueueClaim[]): ClaimRole {
   return { kind: 'stacked', on }
 }
 
-function decideSpeculation(
-  head: readonly QueueClaim[],
-  passRate: (lane: PassRateLane) => PassRate,
-): ExpectedValueDecision {
-  const rates = new Map<PassRateLane, PassRate>()
-  let p = 1
-  for (const c of head) {
-    const lane = passRateLane(c)
-    const rate = rates.get(lane) ?? passRate(lane)
-    rates.set(lane, rate)
-    if (rate.p !== null) p *= rate.p
-  }
-  const unsampled = [...rates.values()].filter(r => r.p === null).map(r => r.lane)
+function decideSpeculation(rate: BatchPassRate): ExpectedValueDecision {
+  const p = rate.p ?? 1
   const kind = p * SPECULATION_GAIN > (1 - p) * SPECULATION_REWORK ? 'speculate' : 'halt'
-  return { kind, p, gain: SPECULATION_GAIN, rework: SPECULATION_REWORK, unsampled }
+  return { kind, p, samples: rate.samples, gain: SPECULATION_GAIN, rework: SPECULATION_REWORK }
 }
 
 export interface QueueClaim {
@@ -318,9 +303,6 @@ export interface QueueClaim {
   readonly nonKernel?: unknown
   /** A drum batch's lead (merge-train-queue.mjs `dequeueReadyBatch`); merge-batch ejects its riders first. */
   readonly drumLead?: unknown
-  /** The queue entry's re-queue rows (merge-train-first-enqueue.mts): a head re-armed after a gate failure never
-   *  carries a speculative candidate (merge-train-batch-size.mts `isRearmedAfterGateFailure`). */
-  readonly requeues?: unknown
 }
 export interface QueueOpts {
   readonly file?: string
@@ -333,6 +315,8 @@ export interface QueueOpts {
   readonly role?: ClaimRole
   /** Claim only admitted tickets (merge-train-queue.mjs `admit`): a timing re-gate re-claims exactly its head. */
   readonly admit?: (e: QueueClaim) => boolean
+  /** Claim tickets that re-gate with these claims of a red batch (merge-batch-top-up.mts), within the batch size. */
+  readonly joins?: readonly QueueClaim[]
 }
 export interface GateRequest {
   readonly baseSha: string
@@ -413,8 +397,8 @@ export interface SpeculativeIo {
     readonly claimableTickets: (file?: string) => readonly { readonly sha: string }[]
     /** A claimable `critical` ticket of `scope` (`emergency`: allowed to preempt a speculative gate)? */
     readonly criticalClaimable: (file: string | undefined, scope: CriticalScope) => boolean
-    /** `lane`'s first-try pass rate over the queue's rolling window (merge-train-batch-size.mts `firstTryPassRate`). */
-    readonly passRate: (lane: PassRateLane, file?: string) => PassRate
+    /** How often recent batches passed (merge-train-batch-size.mts `batchPassRate`). */
+    readonly batchPassRate: (file?: string) => BatchPassRate
     readonly releaseClaims: (claims: readonly QueueClaim[], o: QueueOpts) => unknown
     readonly applyBatchResults: (
       claims: readonly QueueClaim[],
@@ -488,15 +472,9 @@ const labelFor = (branches: readonly string[]) =>
 function passOpts(o: Record<string, unknown>, claims: readonly QueueClaim[]) {
   return {
     ...o,
-    branches: claims.map(c => c.branch),
-    pins: Object.fromEntries(claims.map(c => [c.branch, c.sha])),
-    /** Each claim's train lane: main-landing-bus events carry it (merge-batch-landing.mts announceMainLanding). */
-    priorities: Object.fromEntries(claims.map(c => [c.branch, c.priority])),
+    ...claimOpts(claims),
     /** A drum batch's leads: merge-batch composes them first and ejects their piggybacked riders on a red gate. */
     drumLeads: claims.filter(c => c.drumLead === true).map(c => c.branch),
-    opusReviewShas: Object.fromEntries(
-      claims.filter(c => c.opusReviewSha).map(c => [c.branch, c.opusReviewSha]),
-    ),
   }
 }
 
@@ -581,9 +559,7 @@ export async function runSpeculativeBatches(
       deferred = key
       return waiting
     }
-    const rearmedHead = head.some(isRearmedAfterGateFailure)
-    const evDecision = () =>
-      decideSpeculation(head, lane => io.queue.passRate(lane, queueOpts.file))
+    const evDecision = () => decideSpeculation(io.queue.batchPassRate(queueOpts.file))
     for (;;) {
       await Promise.race([sleep(pollMs), ended])
       if (halted()) return null
@@ -599,14 +575,6 @@ export async function runSpeculativeBatches(
         deferred = blocker
         continue
       }
-      // A head re-armed after a deterministic gate failure is likely red again: stack nothing on it (its candidate
-      // would only be released); the tickets gate normally as the next head. A critical wave still stacks.
-      if (!criticalReady && rearmedHead) {
-        if (deferred !== 'head_rearmed_after_failure')
-          log(`SPECULATIVE_DEFER reason=head_rearmed_after_failure gate=${k} on=${onSha}`)
-        deferred = 'head_rearmed_after_failure'
-        continue
-      }
       // A ready critical ticket here: a critical head's P0 wave, or a non-emergency critical chained onto this tip.
       const decision: SpeculationDecision = criticalReady ? CRITICAL_WAVE : evDecision()
       switch (decision.kind) {
@@ -614,9 +582,8 @@ export async function runSpeculativeBatches(
         case 'speculate':
           break
         case 'halt': {
-          const { p, gain, rework, unsampled } = decision
-          const lanes = unsampled.join(',') || '-'
-          const line = `SPECULATIVE_HALT reason=expected_value p=${p.toFixed(3)} gain=${gain} rework=${rework} unsampled=${lanes} gate=${k} on=${onSha}`
+          const { p, samples, gain, rework } = decision
+          const line = `SPECULATIVE_HALT reason=expected_value p=${p.toFixed(3)} samples=${samples} gain=${gain} rework=${rework} gate=${k} on=${onSha}`
           if (line !== haltLine) log(line)
           haltLine = line
           continue // halted tickets stay queued and gate as the next head; a later critical ticket still stacks
@@ -890,6 +857,39 @@ export async function runSpeculativeBatches(
     const headSettled = new Promise<void>(res => (headDone = res))
     laneOwnsCritical = !head.some(c => c.priority === 'critical')
     let first = true
+    let headOn: StackBase | null = null
+    const joined: QueueClaim[] = [] // waiting tickets that joined this head's red retest: they settle with it
+    let toppedUp = false
+    let doomed: Promise<void> = Promise.resolve() // drain of a candidate the top-up released
+    const topUp: TopUp = async kept => {
+      const keptClaims = head.filter(c => kept.includes(c.branch))
+      if (toppedUp || o.dryRun || !mayTopUp(keptClaims) || existsSync(io.redLockPath)) return null
+      if (fastLaneWaits(`TOP_UP_YIELD_FAST_LANE gate=${k}`)) return null
+      toppedUp = true
+      try {
+        // Only a red head gate ends the speculation by itself: behind any other one `next` settles after this pass.
+        if (headOn?.red) {
+          const stacked = await consume(next)
+          const dead = stacked !== null && stacked.onSha === headOn.tip
+          next = Promise.resolve({ ok: true, spec: dead ? null : stacked })
+          if (dead) {
+            doomed = drain(stacked)
+            discard(stacked, 'head_gate_red')
+          }
+        }
+        joined.push(
+          ...claimBatch({ ...queueOpts, joins: keptClaims, admit: e => !seen.has(e.branch) }),
+        )
+      } catch (err) {
+        // The queue lock stayed busy: the retest runs without joined tickets, as it would with none waiting.
+        log(`TOP_UP_FAILED gate=${k} reason=${JSON.stringify(errText(err))}`)
+      }
+      if (!joined.length) return null
+      const opts = claimOpts(joined)
+      for (const b of opts.branches) seen.add(b)
+      log(`TOP_UP gate=${k} kept=${kept.join(',')} joined=${opts.branches.join(',')}`)
+      return opts
+    }
     const wrapGate =
       (inner: Gate): Gate =>
       req => {
@@ -912,6 +912,7 @@ export async function runSpeculativeBatches(
             () => settle(true),
           )
           headGateBase = req.baseSha
+          headOn = on
           if (!keptSpec) next = startSpeculation(k + 1, on, headSettled, head)
           lane = runCriticalLane(head, headSettled, seen, laneIo(on)) // the head holds the merge lock from here on
         }
@@ -921,9 +922,9 @@ export async function runSpeculativeBatches(
     let s: BatchSummary
     let settledHead: Pass
     try {
-      s = await io.runMergeBatch(passOpts(o, head), { ...deps, wrapGate, claimWindow })
+      s = await io.runMergeBatch(passOpts(o, head), { ...deps, wrapGate, claimWindow, topUp })
       headDone()
-      settledHead = settlePass(head, s) // ONE locked queue write: a throw (queue-lock wait) settled nothing
+      settledHead = settlePass([...head, ...joined], s) // ONE locked queue write: a throw (queue-lock wait) settled nothing
     } catch (err) {
       // An unsettled head pass (merge-batch threw, or its settle write did): its claims and the speculative batch go
       // back to the queue and the lane drains before the fault propagates. A failed release (the same lock wait) is
@@ -936,13 +937,14 @@ export async function runSpeculativeBatches(
           log(`HEAD_PASS_CLEANUP_FAILED step=${what} error=${JSON.stringify(errText(e))}`)
         }
       }
-      cleanup('release_head', () => io.queue.releaseClaims(head, queueOpts))
+      cleanup('release_head', () => io.queue.releaseClaims([...head, ...joined], queueOpts))
       const pending = await consume(next)
       if (pending) cleanup('discard_speculative', () => discard(pending, 'head_pass_error'))
       await settleLane(lane)
       throw err
     }
     await settleLane(lane) // the next head never starts beside an in-flight critical pass
+    await doomed // nor beside the released candidate's gate
     const settledAt = Date.now() // the batches ahead of the next head have settled
     const spec = await consume(next)
     if (spec) {

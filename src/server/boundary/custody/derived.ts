@@ -1,6 +1,6 @@
 /** Layer-1 Derived Capability Custody (`cap:hop_<hopReceiptId>:<slot>`) (v8 M0). */
 import { createHash, randomBytes } from 'node:crypto'
-import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -108,8 +108,9 @@ function writePersistedVault(state: VaultInternals): void {
     renameSync(tmpPath, state.persistPath)
     chmodSync(state.persistPath, 0o600)
   } catch (err) {
-    try { unlinkSync(tmpPath) } catch { /* ignore */ }
-    throw new DerivedCustodyError('PERSISTENCE_ERROR', `Failed to persist custody file: ${(err as Error).message}`)
+    let leftover = ''
+    try { rmSync(tmpPath, { force: true }) } catch (rmErr) { leftover = `; staging file left on disk: ${(rmErr as Error).message}` }
+    throw new DerivedCustodyError('PERSISTENCE_ERROR', `Failed to persist custody file: ${(err as Error).message}${leftover}`)
   }
 }
 
@@ -198,7 +199,10 @@ export class DerivedCapabilityVault {
     if (!parts.length) return []
     const minLen = typeof input.minLength === 'number' && Number.isFinite(input.minLength) ? Math.max(1, Math.floor(input.minLength)) : DEFAULT_AUTOBIND_MIN_LENGTH
     let targetOrigin: CanonicalOrigin | null = null
-    if (input.targetOrigin) { try { targetOrigin = normalizeOrigin(input.targetOrigin) } catch { /* invalid origin */ } }
+    if (input.targetOrigin) {
+      try { targetOrigin = normalizeOrigin(input.targetOrigin) }
+      catch { targetOrigin = null /* off-grammar: matches no origin-bound handle */ }
+    }
     const nowMs = state.now()
     const matches: MatchedSealedHandle[] = []
     for (const entry of state.entries.values()) {

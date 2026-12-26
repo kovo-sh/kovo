@@ -9,6 +9,7 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isRecordIdKey } from '../../kernel/support/tenancy-record-id-keys.ts'
+import { VERIFY_PAYLOAD_MAX_LEAF_DEPTH } from '../../run-safety-budgets.ts'
 import * as secondaryFk from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { PUBLIC_TENANTS } from '../../kernel/support/tenant-identity.ts'
 import { snakeKey } from '../../kernel/support/volatile-state-keys.ts'
@@ -406,24 +407,46 @@ export function parsePathAndQuery(pathAndQuery: string): { path: string; query?:
 }
 const safeStr = (v: unknown): string => { try { return typeof v === 'string' ? v : JSON.stringify(v) ?? '' } catch { return '' } }
 
-/** Locate the response JSON field whose value newly carries `marker` in `afterNode` vs `beforeNode`. */
-export function findMarkerField(afterNode: unknown, beforeNode: unknown, marker: string, depth = 0): string | null {
-  if (depth > 8 || !afterNode || typeof afterNode !== 'object') return null
-  if (Array.isArray(afterNode)) {
-    for (const item of afterNode) {
-      const hit = findMarkerField(item, beforeNode, marker, depth + 1)
+/** Path of a node in a decoded JSON response: object keys and array indices from the root. */
+export type JsonLeafPath = readonly (string | number)[] & { readonly __brand: 'JsonLeafPath' }
+
+/** Where a marker newly shows, and the innermost property name on the way there. */
+export interface MarkerLeaf {
+  readonly path: JsonLeafPath
+  readonly fieldName: string
+}
+
+/**
+ * Locate the response JSON value newly carrying `marker` in `after` vs `before` (both walked in lockstep, array items by
+ * index). A marker no scalar within the registered walk depth shows (an object key, a deeper value) is located at the
+ * innermost property reached.
+ */
+export function findMarkerLeaf(after: unknown, before: unknown, marker: string): MarkerLeaf | null {
+  const visit = (a: unknown, b: unknown, path: readonly (string | number)[], name: string | null): MarkerLeaf | null => {
+    if (a === null || typeof a !== 'object' || path.length >= VERIFY_PAYLOAD_MAX_LEAF_DEPTH) return null
+    const listed = Array.isArray(a)
+    for (const [k, v] of Object.entries(a)) {
+      const step = listed ? Number(k) : k
+      const prior = childOf(b, step)
+      if (!safeStr(v).includes(marker) || safeStr(prior).includes(marker)) continue
+      const at = [...path, step]
+      const fieldName = listed ? name : k
+      const hit = visit(v, prior, at, fieldName)
       if (hit) return hit
+      if (fieldName !== null) return { path: at as readonly (string | number)[] as JsonLeafPath, fieldName }
     }
     return null
   }
-  const beforeRec = beforeNode && typeof beforeNode === 'object' && !Array.isArray(beforeNode) ? beforeNode as Record<string, unknown> : null
-  const entries = Object.entries(afterNode as Record<string, unknown>)
-  for (const [k, v] of entries) {
-    if (safeStr(v).includes(marker) && !safeStr(beforeRec?.[k]).includes(marker)) {
-      if (typeof v === 'string' || typeof v === 'number') return k
-      const nested = findMarkerField(v, beforeRec?.[k], marker, depth + 1)
-      return nested ?? k
-    }
-  }
-  return null
+  return visit(after, before, [], null)
+}
+
+/** The own child of a decoded JSON node: an index of an array, a key of an object; `undefined` for any other pairing. */
+function childOf(node: unknown, step: string | number): unknown {
+  if (node === null || typeof node !== 'object' || Array.isArray(node) !== (typeof step === 'number')) return undefined
+  return Object.hasOwn(node, step) ? (node as Record<string | number, unknown>)[step] : undefined
+}
+
+/** The value at `path` of a decoded JSON response (`undefined` when any step is absent). */
+export function readJsonLeafAt(root: unknown, path: JsonLeafPath): unknown {
+  return path.reduce<unknown>(childOf, root)
 }

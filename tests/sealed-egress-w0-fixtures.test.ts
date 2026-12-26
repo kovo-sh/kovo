@@ -72,7 +72,7 @@ test('app-a pushes hot-reload frames over ws:// and wss:// and receives no clien
   for (const scheme of [HTTP, { kind: 'https', ...cert }] satisfies LabScheme[]) {
     const app = await startHmrApp(t, scheme)
     const socket = await dial(t, app, HMR_PATH)
-    assert.equal(socket.handshake.accepted, true)
+    assert.equal(socket.handshake.verdict.kind, 'accepted')
     assert.deepEqual(await socket.nextJson(), { type: 'connected' })
     app.pushUpdate()
     assert.equal((await socket.nextJson<{ type: string }>())?.type, 'update')
@@ -121,7 +121,10 @@ test('app-b serves a GraphQL-WS subscription only after connection_init', async 
   const subscribe = (query: string) =>
     JSON.stringify({ id: 's', type: 'subscribe', payload: { query } })
   const socket = await dial(t, app, GRAPHQL_PATH, { subprotocols })
-  assert.equal(socket.handshake.subprotocol, GRAPHQL_SUBPROTOCOL)
+  assert.deepEqual(socket.handshake.verdict, {
+    kind: 'accepted',
+    subprotocol: GRAPHQL_SUBPROTOCOL,
+  })
   await socket.sendText('{"type":"connection_init"}')
   assert.deepEqual(await socket.nextJson(), { type: 'connection_ack' })
   await socket.sendText(subscribe(GRAPHQL_SUBSCRIPTION))

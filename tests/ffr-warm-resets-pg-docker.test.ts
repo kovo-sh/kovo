@@ -6,6 +6,8 @@
  *   - A sequence's first `nextval()`, a new policy, trigger, table or database each move the digest, and what the replay
  *     cannot undo still does after it.
  *   - A table an open transaction holds refuses the reset; `S_0` gains no role and no schema.
+ *   - The whole path: the fork pipeline launches a real app container holding a clone of its primary's volume AND an
+ *     image-declared `VOLUME`, and the prove host keeps that one fork over rounds that write its database and both mounts.
  *
  * Gate: runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, where a missing daemon or image FAILS it (never pulled). Every
  * container is non-root, `--cap-drop ALL`, `no-new-privileges`, on internal networks only (SANDBOX-RULE).
@@ -13,16 +15,26 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
+import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { LAB_PROXY_IMAGE_DEFAULT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import {
+  labForkDbSnapshots,
+  runForkUniverseBinding,
+} from '../src/server/orchestration/run-fork-prewarm.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { createLabDbExecutor } from '../src/server/runtime/lab/db-plant-read-session.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
+import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import {
   dropServerS0,
   freezeServerS0,
@@ -31,11 +43,22 @@ import {
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkIo, ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import type {
+  LabForkPort,
+  LabForkUniverse,
+} from '../src/server/runtime/lab/lab-fork-coordinator.ts'
+import { AttachRunIngress } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
+import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { resetWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
+import { buildLabContainerRunArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -69,19 +92,38 @@ const SEED = [
   'CREATE TABLE other."odd ""name" (k text)',
 ].join('; ')
 
-async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number]): Promise<void> {
-  const runId = `ffrpg-${process.pid}-${Date.now().toString(36)}`
-  const label = `dev.kovo.run=${runId}`
-  t.after(async () => {
-    for (const kind of ['container', 'volume', 'network'] as const) {
-      const all = kind === 'container' ? ['-a'] : []
-      const ids = (await raw([kind, 'ls', ...all, '-q', '--filter', `label=${label}`])).split('\n')
-      const live = ids.filter(Boolean)
-      const force = kind === 'network' ? [] : ['--force']
-      if (live.length > 0) await raw([kind, 'rm', ...force, ...live]).catch(() => '')
-    }
-  })
-  const signal = AbortSignal.timeout(170_000)
+/** Every engine object of `kind` that carries the run's label. */
+async function labelled(
+  kind: 'container' | 'volume' | 'network',
+  label: string,
+  format: string,
+): Promise<string[]> {
+  const all = kind === 'container' ? ['--all'] : []
+  const listing = [kind, 'ls', ...all, '--format', format, '--filter', `label=${label}`]
+  return (await raw(listing)).split('\n').filter(Boolean).sort()
+}
+
+async function reapRun(label: string): Promise<void> {
+  for (const [kind, id, force] of [
+    ['container', '{{.ID}}', ['--force', '--volumes']],
+    ['volume', '{{.Name}}', ['--force']],
+    ['network', '{{.ID}}', []],
+  ] as const) {
+    const live = await labelled(kind, label, id)
+    if (live.length > 0) await raw([kind, 'rm', ...force, ...live]).catch(() => '')
+  }
+}
+
+/** A live server answering `db` on its own internal network, once it accepts connections. */
+async function startLivePg(input: {
+  readonly runId: string
+  readonly label: string
+  readonly image: string
+  readonly user: string
+  readonly env: readonly string[]
+  readonly signal: AbortSignal
+}): Promise<{ readonly net: string; readonly liveDb: string }> {
+  const { runId, label, image, user, env, signal } = input
   const labels = ['--label', 'dev.kovo.lab=1', '--label', label]
   const net = `kovo-lab-livenet-${runId}`
   await docker(['network', 'create', '--driver', 'bridge', '--internal', ...labels, net], signal)
@@ -89,18 +131,13 @@ async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number
   await docker(
     [
       ...['run', '-d', '--pull=never', '--name', liveDb, '--network', net, ...labels],
-      ...['--user', user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
+      ...['--network-alias', 'db', '--user', user],
+      ...['--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--tmpfs', '/var/lib/postgresql/data:uid=70,gid=70,mode=0700'],
-      ...['--env', 'POSTGRES_PASSWORD=su_pw', '--env', 'POSTGRES_DB=app', '--', image],
+      ...[...env, '--env', 'POSTGRES_DB=app', '--', image],
     ],
     signal,
   )
-  const psql = (container: string, database: string): string[] => [
-    ...['exec', '-i', '--env', 'PGPASSWORD=su_pw', container, 'psql', '--no-psqlrc', '-qAt'],
-    ...['--set=ON_ERROR_STOP=1', '--username=postgres', `--dbname=${database}`],
-  ]
-  const sqlOn = async (container: string, sql: string, database = 'app'): Promise<string> =>
-    (await docker([...psql(container, database), `--command=${sql}`], signal)).trim()
   const up = ['exec', liveDb, 'pg_isready', '--quiet', '--host=127.0.0.1']
   while (
     !(await docker(up, signal).then(
@@ -111,6 +148,22 @@ async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number
     signal.throwIfAborted()
     await new Promise(resolve => setTimeout(resolve, 200))
   }
+  return { net, liveDb }
+}
+
+async function roundTrip(t: TestContext, { image, user }: (typeof IMAGES)[number]): Promise<void> {
+  const runId = `ffrpg-${process.pid}-${Date.now().toString(36)}`
+  const label = `dev.kovo.run=${runId}`
+  t.after(() => reapRun(label))
+  const signal = AbortSignal.timeout(170_000)
+  const env = ['--env', 'POSTGRES_PASSWORD=su_pw']
+  const { net, liveDb } = await startLivePg({ runId, label, image, user, env, signal })
+  const psql = (container: string, database: string): string[] => [
+    ...['exec', '-i', '--env', 'PGPASSWORD=su_pw', container, 'psql', '--no-psqlrc', '-qAt'],
+    ...['--set=ON_ERROR_STOP=1', '--username=postgres', `--dbname=${database}`],
+  ]
+  const sqlOn = async (container: string, sql: string, database = 'app'): Promise<string> =>
+    (await docker([...psql(container, database), `--command=${sql}`], signal)).trim()
   await sqlOn(liveDb, SEED)
   await sqlOn(liveDb, 'CREATE DATABASE "it\'s two"')
   await sqlOn(liveDb, "CREATE TABLE cache (k text); INSERT INTO cache VALUES ('k')", "it's two")
@@ -236,3 +289,206 @@ for (const image of IMAGES)
     { skip: REQUIRE_DOCKER ? false : 'KOVO_REQUIRE_DOCKER_TESTS is not set', timeout: 180_000 },
     t => roundTrip(t, image),
   )
+
+/** The app under test: a PostgreSQL client over the wire protocol (trust auth), writing a row and both of its volumes. */
+const APP_JS = `
+const fs = require('fs'), http = require('http'), net = require('net')
+const frame = (type, text) => {
+  const body = Buffer.from(text, 'latin1'), size = Buffer.alloc(4)
+  size.writeInt32BE(body.length + 4)
+  return Buffer.concat([Buffer.from(type), size, body])
+}
+const query = sql => new Promise((resolve, reject) => {
+  const socket = net.connect(5432, 'db')
+  let seen = Buffer.alloc(0), asked = false, value = ''
+  socket.on('error', reject).on('close', () => reject(new Error('closed')))
+  socket.on('connect', () =>
+    socket.write(frame('', '\\0\\x03\\0\\0user\\0postgres\\0database\\0app\\0\\0')))
+  socket.on('data', chunk => {
+    seen = Buffer.concat([seen, chunk])
+    while (seen.length >= 5 && seen.length > seen.readInt32BE(1)) {
+      const end = seen.readInt32BE(1) + 1, type = String.fromCharCode(seen[0])
+      if (type === 'E') reject(new Error(seen.toString('latin1', 5, end)))
+      if (type === 'D') value = seen.toString('utf8', 11, end)
+      if (type === 'Z' && asked) { resolve(value); socket.end() }
+      else if (type === 'Z') { asked = true; socket.write(frame('Q', sql + '\\0')) }
+      seen = seen.subarray(end)
+    }
+  })
+})
+http.createServer(async (req, res) => {
+  try {
+    if (req.method === 'POST') {
+      await query("INSERT INTO notes (body) VALUES ('new')")
+      for (const dir of ['/app/uploads', '/home/node']) fs.appendFileSync(dir + '/note', 'x')
+    }
+    res.end(await query('SELECT count(*) FROM notes'))
+  } catch (error) { res.statusCode = 500; res.end(String(error)) }
+}).listen(3000, '0.0.0.0')
+`
+
+async function warmPodRoundTrip(t: TestContext): Promise<void> {
+  const runId = `ffrapp-${process.pid}-${Date.now().toString(36)}`
+  const label = `dev.kovo.run=${runId}`
+  const imageName = `kovo-ffr-app:${runId}`
+  const signal = AbortSignal.timeout(170_000)
+  const root = join(homedir(), '.cache', 'kovo', 'tmp')
+  mkdirSync(root, { recursive: true })
+  const dir = mkdtempSync(join(root, 'ffrapp-'))
+  t.after(async () => {
+    await reapRun(label)
+    await raw(['image', 'rm', '--force', imageName]).catch(() => '')
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const context = join(dir, 'image')
+  mkdirSync(context)
+  writeFileSync(join(context, 'Dockerfile'), `FROM ${LAB_PROXY_IMAGE_DEFAULT}\nVOLUME /home/node\n`)
+  await docker(['build', '--network', 'none', '--quiet', '--tag', imageName, context], signal)
+
+  const env = ['--env', 'POSTGRES_HOST_AUTH_METHOD=trust']
+  const { net, liveDb } = await startLivePg({ ...IMAGES[0], runId, label, env, signal })
+  const liveSql = async (sql: string): Promise<string> =>
+    (
+      await docker(['exec', liveDb, 'psql', '-U', 'postgres', '-d', 'app', '-Atc', sql], signal)
+    ).trim()
+  await liveSql(
+    "CREATE TABLE notes (id serial PRIMARY KEY, body text); INSERT INTO notes (body) VALUES ('first')",
+  )
+
+  const supervisor = new ContainerSupervisor({ docker, stateDir: dir, ownerPid: process.pid })
+  const exec: DbPlantExecutor = {
+    run: (argv, s) => docker([...argv], s),
+    readSession: { kind: 'startup_one_shot' },
+  }
+  const uploads = `kovo-lab-uploads-${runId}`
+  await docker(['volume', 'create', '--label', label, uploads], signal)
+  const runArgs: LabContainerRunArgsInput = {
+    ...{ containerName: `kovo-lab-app-${runId}`, networkName: net, runId, serviceName: 'web' },
+    ...{ imageName, cmd: ['node', '-e', APP_JS], internalPort: 3000, env: {}, extraEnv: {} },
+    mountArgs: ['--mount', `type=volume,source=${uploads},target=/app/uploads`],
+    ...{ memoryLimit: '256m', cpus: '0.5', pidsLimit: 64, user: '1000:1000' },
+    extraLabels: supervisor.ownerExtraLabels(),
+    resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+    networkIdentity: { kind: 'service_aliases' },
+  }
+  const primaryId = (await docker(buildLabContainerRunArgs(runArgs), signal)).trim()
+
+  const deps = { docker, exec, supervisor, relayImage: { kind: 'lab_proxy_default' } } as const
+  const ingress = new AttachRunIngress(deps, deps.relayImage, process.env)
+  t.after(() => ingress.drop(runId))
+  const { proxyDir, proxyContainer } = await ingress.open(runId, signal)
+  const template: LabForkTemplate = {
+    ...{ runArgs, proxyDir, proxyContainer, services: [], primaryData: { kind: 'none' } },
+    primaryContainer: { name: runArgs.containerName, id: primaryId },
+    ...{ liveOrigin: 'http://127.0.0.1:4021', internalPort: 3000 },
+    ...{ healthPath: '/health', healthTimeoutMs: 60_000 },
+  }
+  const forks = bootedLabForks({
+    ...{ ...deps, s0: new S0Ledger(), templateFor: () => template, dbFronts: () => () => [] },
+    discover: (id, s) => discoverLabForkLiveDbs(exec, { kind: 'kovo_lab', runId: id }, s),
+    ...{ forkResolverFor: () => ({ kind: 'engine_internal' }), fsSentinelFor: () => undefined },
+    watchForkSensors: async () => async () => {},
+  })
+  t.after(() => forks.disposeRun(runId))
+
+  const served: LabForkUniverse[] = []
+  const refusals: string[] = []
+  const port = forks.portFor(runId)
+  const watched: LabForkPort = {
+    ...port,
+    fork: async s => {
+      const out = await port.fork(s)
+      if (out.kind === 'forked') served.push(out.fork)
+      else refusals.push(out.reason)
+      return out
+    },
+  }
+  const reading = await port.forkability(signal)
+  assert.equal(
+    reading.kind === 'attested' && reading.value.kind,
+    'forkable',
+    JSON.stringify(reading),
+  )
+
+  const counters: string[] = []
+  const count = (name: string) => counters.filter(c => c === `coding_prove.fork.${name}`).length
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(),
+    forkUniverse: runForkUniverseBinding(
+      ...([{ forkPortFor: () => watched }, runId, { kind: 'lab' }, labForkDbSnapshots] as const),
+    ),
+    ...{ runId, targetOrigin: template.liveOrigin, allowedOrigins: [template.liveOrigin] },
+    personas: attestedPersonas([
+      { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+    ]),
+    onCounter: name => void counters.push(name),
+    send: async (_persona, req, s) => {
+      const dial = req.forkDial?.loopbackOrigin ?? assert.fail('the round dialed the live app')
+      const res = await fetch(`${dial}${new URL(req.url).pathname}`, {
+        method: req.method,
+        signal: s,
+      })
+      return { status: res.status, headers: {}, body: await res.text() }
+    },
+  })
+  const caller: RuntimeRoundCaller = {
+    ...{ kind: 'swarm_worker', workerId: 'w1', refusedWrites: { refusedWrite: () => {} } },
+    ...{ signal, sessionEnd: signal },
+  }
+  const explore = async (method: string): Promise<unknown> => {
+    const script = `const r = await kovo.http('alice', { method: '${method}', url: '/notes' }); return [r.status, await r.text()]`
+    const out = await host.runExploreScript({ script, timeoutMs: 60_000, caller }, signal)
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    return out.returnValue
+  }
+
+  const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+  await withContractScope(scope, async () => {
+    for (let round = 0; round < 2; round++) {
+      assert.deepEqual(await explore('POST'), [200, '2'], 'the fork writes its own row')
+      assert.deepEqual(await explore('GET'), [200, '1'], 'the next round reads S_0 again')
+    }
+  })
+  scope.assertClean()
+  assert.deepEqual(refusals, [], 'fork_peers_unattested is never answered')
+  assert.equal(count('explore_reused'), 3, String(counters))
+  assert.equal(count('explore_pod_reset'), 2, 'both writing rounds moved the digest, and went back')
+  assert.equal(count('explore_pod_reset.postgres'), 2)
+  assert.equal(count('explore_mounts_clean'), 4)
+  for (const spent of ['writable_mounts', 'db_rows_changed'])
+    assert.equal(count(`explore_spent.${spent}`), 0, spent)
+
+  const [fork, ...more] = served
+  assert.ok(fork !== undefined && more.length === 0, 'one fork served every round')
+  assert.deepEqual(fork.writeSurface.writableMounts, [])
+  const mounts = JSON.parse(
+    await docker(['inspect', '--format', '{{json .Mounts}}', fork.containerName], signal),
+  ) as { Type: string; Name: string; Destination: string; RW: boolean }[]
+  const volumeAt = (target: string): string => {
+    const at = mounts.find(m => m.Destination === target && m.Type === 'volume' && m.RW)
+    return at?.Name ?? assert.fail(`${target}: ${JSON.stringify(mounts)}`)
+  }
+  const [clone, minted] = [volumeAt('/app/uploads'), volumeAt('/home/node')]
+  assert.notEqual(clone, uploads, 'its own clone of the live volume')
+  const wrote = ['exec', fork.containerName, 'cat', '/app/uploads/note', '/home/node/note']
+  assert.equal(await docker(wrote, signal), 'xxxx', 'the app wrote both of its mounts')
+  assert.equal(await liveSql('SELECT count(*) FROM notes'), '1', 'the live server is untouched')
+
+  await host.closeExploreForks()
+  await forks.disposeRun(runId)
+  await ingress.drop(runId)
+  const names = '{{.Name}}'
+  assert.deepEqual(await labelled('container', label, '{{.Names}}'), [
+    runArgs.containerName,
+    liveDb,
+  ])
+  assert.deepEqual(await labelled('network', label, names), [net])
+  assert.deepEqual(await labelled('volume', label, names), [uploads])
+  await assert.rejects(raw(['volume', 'inspect', minted]), /no such volume/i)
+}
+
+test(
+  'a real app fork with a cloned mount and an image VOLUME is reused after a round wrote its database',
+  { skip: REQUIRE_DOCKER ? false : 'KOVO_REQUIRE_DOCKER_TESTS is not set', timeout: 180_000 },
+  warmPodRoundTrip,
+)

@@ -27,6 +27,7 @@ import { join } from 'node:path'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import {
   classifyContainerRuntime,
+  parseProbeDoc,
   workerPortabilityPlan,
 } from '../../src/server/runtime/sandbox/container-runtime-profile.ts'
 import { WORKER_UID } from '../../src/server/runtime/sandbox/mount-manifest.ts'
@@ -39,7 +40,6 @@ import {
   resolveScratchMountArgs,
 } from '../../src/server/runtime/sandbox/worker-backend-mounts.ts'
 import {
-  parseDaemonInfo,
   resolveWorkerDockerHost,
   workerDockerCliEnv,
   workerEngineCli,
@@ -200,17 +200,16 @@ async function localSmoke(o: RuntimeSmokeOptions, deadline: number, started: num
   if (!info.ok)
     return fail(fallback, o.image, started, `CONTAINER_ENGINE_UNAVAILABLE: ${info.detail}`)
   const version = await engine(probe, ['version', '--format', '{{json .}}'], deadline)
-  const profile = classifyContainerRuntime(
-    parseDaemonInfo(info.stdout),
-    version.ok ? parseDaemonInfo(version.stdout) : null,
+  const runtime = classifyContainerRuntime(
+    parseProbeDoc(info.stdout),
+    version.ok ? parseProbeDoc(version.stdout) : { kind: 'unanswered', reason: 'exit_failed' },
     { platform: process.platform, kernelRelease: release() },
   )
-  if (profile === null) {
-    const why =
-      'CONTAINER_ENGINE_UNAVAILABLE: `info` has neither the Docker-API nor the Podman shape'
+  if (runtime.kind === 'unclassified') {
+    const why = `CONTAINER_ENGINE_UNAVAILABLE: the engine cannot be classified (${runtime.reason})`
     return fail(fallback, o.image, started, why)
   }
-  const plan = workerPortabilityPlan(profile, isContainerUid10001())
+  const plan = workerPortabilityPlan(runtime.profile, isContainerUid10001())
   if (o.runtime !== 'auto' && plan.cli !== o.runtime) {
     const why = `RUNTIME_MISMATCH: requested ${o.runtime}, but the engine drives worker argv through ${plan.cli}`
     return fail(plan.cli, o.image, started, why)

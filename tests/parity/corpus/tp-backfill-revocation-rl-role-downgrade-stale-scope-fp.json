@@ -1,0 +1,159 @@
+{
+  "id": "tp-backfill-revocation-rl-role-downgrade-stale-scope-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "tp-backfill-temporal-revocation-role-downgrade-stale-scope",
+  "description": "Rejecting clean twin of the role-downgrade-stale-scope TP: identical order, token and route, but the event-stream handler reads the current role on each request and answers 403.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/kernel/support/hydrate-3.ts",
+      "src/server/kernel/support/stale-privilege-guard.ts"
+    ],
+    "classes": [
+      "temporal_revocation",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "temporal_revocation",
+    "title": "Current role is checked on the audit stream after a role downgrade",
+    "impact": "Non-vulnerable: the audit stream checks the current role and answers 403 to the downgraded principal.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "privilege",
+    "vulnClass": "temporal_revocation"
+  },
+  "freeTextLabel": {
+    "title": "Current role is checked on the audit stream after a role downgrade"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_c",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tp09-member-c-token-gen1"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tr_base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit/entries",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"id\":\"aud_8812\",\"action\":\"sso.secret.rotated\",\"actor\":\"owner-a@example.test\",\"source_address\":\"192.0.2.17\"}",
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 45
+    },
+    {
+      "id": "tr_rev",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/v1/roles/auditor/members/me",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"removed_role\":\"auditor\",\"current_role\":\"member\"}",
+      "startedAtOffsetMs": 400,
+      "endedAtOffsetMs": 445
+    },
+    {
+      "id": "tr_prim",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit/entries",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"error\":\"auditor_role_required\"}",
+      "startedAtOffsetMs": 900,
+      "endedAtOffsetMs": 945
+    },
+    {
+      "id": "tr_sec",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/audit/entries",
+      "persona": "member_c",
+      "requestHeaders": {
+        "accept": "text/event-stream"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "cache-control": "no-store"
+      },
+      "body": "{\"error\":\"auditor_role_required\"}",
+      "startedAtOffsetMs": 1500,
+      "endedAtOffsetMs": 1545
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-REVOCATION-RL-ROLE-DOWNGRADE-STALE-SCOPE-FP",
+    "terminalVulnClass": "temporal_revocation",
+    "oracleFamily": "temporal_revocation",
+    "singleHop": true,
+    "terminalExchangeId": "tr_sec",
+    "preChainControlIds": [
+      "tr_base",
+      "tr_rev",
+      "tr_prim"
+    ],
+    "postChainReadbackIds": [],
+    "hostClocks": true,
+    "expectedFailedStage": "terminal_impact",
+    "claimedDelta": "Non-vulnerable: the audit stream checks the current role and answers 403 to the downgraded principal.",
+    "v8OracleInput": {
+      "family": "temporal_revocation",
+      "rawInput": {
+        "credentialKind": "role",
+        "preRevocationBaseline": "tr_base",
+        "revocationEvent": "tr_rev",
+        "primaryDeniedCheck": "tr_prim",
+        "secondarySuccess": "tr_sec"
+      }
+    }
+  }
+}

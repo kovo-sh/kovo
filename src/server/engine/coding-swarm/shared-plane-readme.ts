@@ -36,6 +36,8 @@ export const CODE_GRAPH_SUMMARY_FILE = 'code-graph.md'
 export const CODE_GRAPH_HEADS_FILE = 'code-graph-heads.tsv'
 /** Declared-spec route doc: one JSON row per OpenAPI / Swagger operation (`/kovo-shared` + `/surface/`). */
 export const OPENAPI_ROUTES_DOC = 'openapi-routes.jsonl'
+/** Declared GraphQL root fields: one JSON row per field and schema document (written only when the repo has one). */
+export const GRAPHQL_OPERATIONS_DOC = 'graphql-operations.jsonl'
 /** The write-once shared head every sub-worker conversation opens with (`worker-prelude.ts`). */
 export const APP_PRELUDE_FILE = 'app-prelude.md'
 
@@ -83,8 +85,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
   {
     path: S(SOURCE_ROUTES_FILE),
     writer:
-      "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD /path file:line [guard]` row per " +
-      'line, then `EOF`. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
+      "every kovo-board route batch: `kovo-board route - <<'EOF'`, one `METHOD[,METHOD] /path file:line [guard]` row " +
+      'per line, then `EOF`; one row alone: `kovo-board route METHOD[,METHOD] /path --at file:line`. Each method is ' +
+      'its own operation. The host checks each file:line against /repos; one bad row exits 2 and registers nothing. ' +
       "A flaw goes to the board instead: `kovo-board lead --at file:line --route 'METHOD /path' --oracle <id> <text>`",
     schema: '{workerId, method, pathTemplate, at, note}',
     oneLiner: `jq -r '[.method, .pathTemplate, .at] | @tsv' ${S(SOURCE_ROUTES_FILE)}`,
@@ -127,8 +130,19 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       'plane preparation (repo + project OpenAPI / Swagger specs) and each spec the live target serves, black- and ' +
       'white-box. A declared route is a lead: ' +
       'its live mount prefix may differ',
-    schema: '{opKey, method, pathTemplate, sourceFile, line, guardChain, paramSlots}',
+    schema:
+      "{opKey, method, pathTemplate, sourceFile, line, security: {kind: 'undeclared'|'anonymous_only'} | " +
+      "{kind: 'required', alternatives: [[{scheme, scopes}]], allowsAnonymous}, paramSlots} (any one alternative " +
+      'suffices, all schemes inside it together)',
     oneLiner: `jq -r '[.method, .pathTemplate, "\\(.sourceFile):\\(.line)"] | @tsv' ${S(OPENAPI_ROUTES_DOC)}`,
+  },
+  {
+    path: S(GRAPHQL_OPERATIONS_DOC),
+    writer:
+      'plane preparation, white-box repos with GraphQL schema documents only: the root fields each document declares. A ' +
+      'schema names no URL; the path serving it is whatever the wire shows',
+    schema: "{opType: 'query'|'mutation'|'subscription', field, declaringFile, line}",
+    oneLiner: `jq -r '[.opType, .field, "\\(.declaringFile):\\(.line)"] | @tsv' ${S(GRAPHQL_OPERATIONS_DOC)}`,
   },
   {
     path: S('personas.json'),
@@ -157,13 +171,21 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, reasonCode, ' +
-      'receiptId, attempts}], liveExemplar}], mounts: [{kind, origin, path}], ' +
+      'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, settlement: ' +
+      "{kind: 'kernel_judged', outcome} | {kind: 'unjudged', gap}, reasonCode, receiptId, attempts}], liveExemplar}], " +
+      'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], anchoredDirs, declared_spec_ops, ' +
+      'get_only_paths: [{path, origin, statuses}], unsent_allowed_methods: [{path, origin, methods, exchangeId}], ' +
+      'unplaced_graphql_operations: [{opType, field, declaringFile, line}], ' +
       'unanchored_sibling_files: [path], unvisited_graph_dirs: [dir]|null, unvisited_graph_files: [path]|null} ' +
       '(unproved: no prove of this run reached the kernel on it; ' +
-      'unvisited: indexed by the code graph, named by no verified file:line; null: no code graph)',
+      'get_only_paths: GET was sent there and no state-changing method was; ' +
+      'unsent_allowed_methods: methods the Allow header of a 405 / OPTIONS answer named that no request used there; ' +
+      'unplaced_graphql_operations: schema root fields counted in declared_spec_ops whose serving path no answered ' +
+      'request has shown yet; ' +
+      'unvisited: source the code graph indexed or has no grammar for, named by no verified file:line; null: no code ' +
+      'graph)',
     oneLiner: `jq -r '.operations[] | select(.state == "unsent") | [.origin, .op] | @tsv' ${S('route-coverage.json')}`,
   },
   {

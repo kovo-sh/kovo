@@ -25,6 +25,8 @@ export interface HopSpec {
   readonly wireRoute?: string | null
   /** The answer's `Location` header (default: none). */
   readonly location?: string
+  /** The answer's `Allow` header (default: none). */
+  readonly allow?: string
   readonly req?: Partial<RuntimeHttpRequest>
   /** `false`: a `broker.send` hop (floor, direct send), not a prove-host one (default: `true`). */
   readonly proveHop?: boolean
@@ -50,7 +52,10 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       req,
       proveHop: h.proveHop ?? true,
       status,
-      responseHeaders: h.location === undefined ? {} : { location: h.location },
+      responseHeaders: {
+        ...(h.location === undefined ? {} : { location: h.location }),
+        ...(h.allow === undefined ? {} : { Allow: h.allow }),
+      },
       exchangeId,
       operationKeyOf: () => h.operationKey ?? null,
     },

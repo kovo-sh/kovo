@@ -9,7 +9,7 @@
 import {
   carrierEchoesSignedUrlNeedles,
   normalizeRequestCarrier,
-} from '../../proof-kernel/reflection.ts'
+} from './wire-carrier-primitives.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import {
   canonicalExchangeBody,

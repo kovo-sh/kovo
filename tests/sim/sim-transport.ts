@@ -9,16 +9,28 @@ import type {
   Resolver,
   Transport,
 } from '../../src/server/boundary/transport/broker.ts'
-import { InvariantFailure } from './stateful-sim.ts'
+import type { SynthStaticTargetPersona } from '../../scripts/lib/synth-llm/execution-harness.ts'
+import {
+  AppMachines,
+  type FaultApp,
+  type FaultSchedule,
+  signInMembers,
+  type TwinMode,
+} from './sim-loopback-edge.ts'
+import { InvariantFailure, mulberry32 } from './stateful-sim.ts'
 import { createRecordsApp, type RecordsApp } from './synth-records-twin.ts'
 
-export interface SimTarget {
+/** What a scan needs of its target: where it is and how it is reached. */
+export interface SimEndpoint {
   readonly origin: string
-  readonly tokens: { readonly a: string; readonly b: string }
   readonly resolve: Resolver
   readonly transport: Transport
   /** `<METHOD> <request target>` of every request that reached the target, in arrival order. */
   readonly requests: readonly string[]
+}
+
+export interface SimTarget extends SimEndpoint {
+  readonly tokens: { readonly a: string; readonly b: string }
 }
 
 const HOST = 'records.kovo-sim.example'
@@ -37,6 +49,26 @@ type TransportOptions = NonNullable<Parameters<Transport>[3]>
 const requestTargetOf = (url: URL, options: TransportOptions): string =>
   options.rawPath ?? `${url.pathname}${url.search}`
 
+/** One app reply as the broker's transport returns it. */
+function wireReply(
+  { status, headers, body }: { status: number; headers: Record<string, string>; body: string },
+  address: PublicAddress,
+  options: TransportOptions,
+): RawResponse {
+  const wire = Buffer.from(body)
+  const read = options.readBody === true && options.method !== 'HEAD'
+  const rawBytes = read ? wire.subarray(0, options.maxBodyBytes ?? wire.length) : Buffer.alloc(0)
+  return {
+    status,
+    headers: { ...headers, 'content-length': String(wire.length) },
+    body: rawBytes.toString('utf8'),
+    rawBytes,
+    bodyBytes: rawBytes.length,
+    bodyTruncated: read && rawBytes.length < wire.length,
+    egressIp: address.address,
+  }
+}
+
 /** One request answered by `app` as its wire response, `stamp` headers added at the outer edge. */
 function serve(
   app: RecordsApp,
@@ -45,29 +77,14 @@ function serve(
   options: TransportOptions,
   stamp: Readonly<Record<string, string>> = {},
 ): RawResponse {
-  const method = options.method ?? 'GET'
   const { status, json } = app({
-    method,
+    method: options.method ?? 'GET',
     target: requestTargetOf(url, options),
     authorization: headerOf(options.headers ?? {}, 'authorization'),
     body: options.body?.toString() ?? '',
   })
-  const wire = Buffer.from(JSON.stringify(json))
-  const read = options.readBody === true && method !== 'HEAD'
-  const rawBytes = read ? wire.subarray(0, options.maxBodyBytes ?? wire.length) : Buffer.alloc(0)
-  return {
-    status,
-    headers: {
-      'content-type': 'application/json',
-      'content-length': String(wire.length),
-      ...stamp,
-    },
-    body: rawBytes.toString('utf8'),
-    rawBytes,
-    bodyBytes: rawBytes.length,
-    bodyTruncated: read && rawBytes.length < wire.length,
-    egressIp: address.address,
-  }
+  const headers = { 'content-type': 'application/json', ...stamp }
+  return wireReply({ status, headers, body: JSON.stringify(json) }, address, options)
 }
 
 const tokensOf = (seed: number) => ({
@@ -83,10 +100,16 @@ export function createSimTarget(
 ): SimTarget {
   const tokens = tokensOf(seed)
   const app = createRecordsApp(mode, tokens, collections)
+  return { tokens, ...remoteEdge((url, address, options) => serve(app, url, address, options)) }
+}
+
+/** The public host every remote target answers on; no other name resolves. */
+function remoteEdge(
+  answer: (url: URL, address: PublicAddress, options: TransportOptions) => RawResponse,
+): SimEndpoint {
   const requests: string[] = []
   return {
     origin: `https://${HOST}`,
-    tokens,
     requests,
     resolve: async host => {
       if (host !== HOST) throw netError('ENOTFOUND', host)
@@ -98,9 +121,54 @@ export function createSimTarget(
       if (url.host !== HOST || address.address !== ADDRESS.address)
         throw netError('ECONNREFUSED', `${url.host} at ${address.address}`)
       requests.push(`${options.method ?? 'GET'} ${requestTargetOf(url, options)}`)
-      return serve(app, url, address, options)
+      return answer(url, address, options)
     },
   }
+}
+
+/** UUIDs drawn from `seed`: the app puts them in its routes, which key the target's latency. */
+function seededUuids(seed: number): () => string {
+  const random = mulberry32(seed)
+  const hex = (length: number) =>
+    Array.from({ length }, () => Math.floor(random() * 16).toString(16)).join('')
+  return () => `${hex(8)}-${hex(4)}-4${hex(3)}-8${hex(3)}-${hex(12)}`
+}
+
+export interface AppSimTarget extends SimEndpoint, Disposable {
+  readonly personas: readonly SynthStaticTargetPersona[]
+}
+
+/** A fault app (`fault-apps/`) as a remote host on `disk`, its members signed in; the caller owns `disk`. */
+export async function createAppSimTarget(
+  app: FaultApp,
+  mode: TwinMode,
+  schedule: FaultSchedule,
+  { disk, seed }: { readonly disk: string; readonly seed: number },
+): Promise<AppSimTarget> {
+  using opening = new DisposableStack()
+  const machines = opening.use(new AppMachines(app, mode, schedule, seededUuids(seed)))
+  const answer = machines.start(disk)
+  const personas = await signInMembers(app, async (method, path, init) => {
+    const { status, headers, body } = answer({
+      ...{ method, path, headers: {} },
+      body: String(init?.body ?? ''),
+    })
+    return new Response(body ?? null, { status, ...(headers ? { headers } : {}) })
+  })
+  machines.armed = true
+  const running = opening.move()
+  const edge = remoteEdge((url, address, options) => {
+    const { status, headers, body } = answer({
+      method: options.method ?? 'GET',
+      path: new URL(requestTargetOf(url, options), url).pathname,
+      headers: Object.fromEntries(
+        Object.entries(options.headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]),
+      ),
+      body: options.body?.toString() ?? '',
+    })
+    return wireReply({ status, headers: { ...headers }, body: body ?? '' }, address, options)
+  })
+  return { ...edge, personas, [Symbol.dispose]: () => running.dispose() }
 }
 
 /** Response header naming the universe that answered: the persisted exchange then says where its socket went. */

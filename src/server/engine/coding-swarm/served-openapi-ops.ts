@@ -17,34 +17,28 @@ import {
   placeDeclaredRoute,
   placeServerMounts,
   resolveOpenApiServerMounts,
+  type DeclaredSpecReadGaps,
+  type ServerMountGap,
 } from '../../discovery/graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
 import {
   extractDeclaredRouteIR,
+  multiplexSuffixOf,
   routeTemplateOf,
 } from '../../discovery/route-ir/declared-spec-routes.ts'
 import { declaredReferenceScope } from '../../discovery/providers/phase0/declared-surface.ts'
-import type { RouteGuardIRRecord, RouteIRTruncation } from '../../discovery/route-ir/types.ts'
+import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
 import type { ProjectSpec } from '../../storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { openapiRouteRow, PROJECT_SPEC_SOURCE_DIR, type OpenapiRouteRow } from './seam-surface.ts'
 
-/** The `openapi-routes.jsonl` row of `r` deployed at `pathTemplate` (origin-qualified off the primary origin). */
-const routeRowAt = (r: RouteGuardIRRecord, pathTemplate: string): OpenapiRouteRow => ({
-  ...openapiRouteRow(r),
-  opKey: `http:${r.method} ${pathTemplate}`,
-  pathTemplate,
-})
-
 /** One archived body's declared rows plus the codec's truncation / parse telemetry (never silent). */
-export interface ServedSpecRoutes {
-  /** `op`: the ledger's `METHOD /template` key (`normalizePathTemplate`d, in-scope cross-origin servers keep their origin). */
+export interface ServedSpecRoutes extends DeclaredSpecReadGaps {
+  /** `op`: `METHOD /template[multiplex suffix]` (`normalizePathTemplate`d, in-scope cross-origin servers keep their origin). */
   readonly rows: readonly { readonly op: string; readonly row: OpenapiRouteRow }[]
   readonly truncated: readonly RouteIRTruncation[]
   readonly parseFailures: number
-  /** `$ref`s of the body that resolve to nothing (a served document never reads another file). */
-  readonly unresolvedPathRefs: number
   /** Some operation named only out-of-scope server origins and rebound to the serving origin (`served_spec_server_origin_rebound`). */
   readonly rebound: boolean
   /** Path the document's operations are mounted under on the target (`''`: its root; `null`: no routes, or another origin). */
@@ -78,18 +72,19 @@ export function servedSpecRoutesOf(
   const rows = ir.records.flatMap(r => {
     const placed = placeDeclaredRoute(r, [served], inScope)
     rebound ||= placed.rebound
-    return placed.routes.map(({ origin, routePath }) => {
-      const where = origin === target ? '' : origin
-      const path = routeTemplateOf(routePath)
+    return placed.routes.map(route => {
+      const where = route.origin === target ? '' : route.origin
+      const path = routeTemplateOf(route.routePath)
       return {
-        op: `${canonicalMethod(r.method)} ${where}${normalizePathTemplate(path)}`,
-        row: { ...routeRowAt(r, `${where}${path}`), sourceFile: artifact },
+        op: `${canonicalMethod(r.method)} ${where}${normalizePathTemplate(path)}${multiplexSuffixOf(r.multiplex)}`,
+        row: { ...openapiRouteRow(r, route, target), sourceFile: artifact },
       }
     })
   })
-  // The codec admitted a structural spec document: its document-level mount on the target feeds the mount evidence.
+  // The codec admitted a structural spec document: its document-level mount on the target feeds the mount evidence
+  // (`diagnostics.serverMountGaps` already carries the document's server gaps).
   const doc = parseJsonOrYaml(body)
-  const mounts = isOpenApiDocument(doc) ? resolveOpenApiServerMounts(doc) : []
+  const mounts = isOpenApiDocument(doc) ? resolveOpenApiServerMounts(doc).mounts : []
   const onTarget = placeServerMounts(mounts, [served], inScope).placed.find(
     m => m.origin === target,
   )
@@ -177,6 +172,10 @@ function admitServedSpec(
     s.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
   if (spec.unresolvedPathRefs > 0)
     s.counter('route_ledger.served_spec_unresolved_path_refs', spec.unresolvedPathRefs)
+  if (spec.incompleteBodies > 0)
+    s.counter('route_ledger.served_spec_incomplete_bodies', spec.incompleteBodies)
+  for (const gap of spec.serverMountGaps)
+    s.counter(`route_ledger.served_spec_server_mount_gap.${gap}`)
   if (spec.rows.length === 0) return []
   s.digests.add(key)
   if (spec.mount !== null) s.recordMount(spec.mount)
@@ -212,6 +211,8 @@ export function projectSpecOpenapiRowsOf(
   const truncated: RouteIRTruncation[] = []
   let parseFailures = 0
   let unresolvedPathRefs = 0
+  let incompleteBodies = 0
+  const serverMountGaps = new Set<ServerMountGap>()
   for (const spec of storage.listProjectSpecsFull(run.projectId)) {
     if (spec.kind !== 'openapi') continue
     const doc = parseJsonOrYaml(spec.content)
@@ -232,15 +233,20 @@ export function projectSpecOpenapiRowsOf(
     truncated.push(...ir.truncated)
     parseFailures += ir.diagnostics.parseFailures
     unresolvedPathRefs += ir.diagnostics.unresolvedPathRefs
+    incompleteBodies += ir.diagnostics.incompleteBodies
+    for (const gap of ir.diagnostics.serverMountGaps) serverMountGaps.add(gap)
     for (const r of ir.records) {
-      for (const { origin, routePath } of placeDeclaredRoute(r, scope.targets, scope.inScope)
-        .routes) {
-        const where = origin.toLowerCase() === primary.toLowerCase() ? '' : origin.toLowerCase()
-        rows.push(routeRowAt(r, `${where}${routeTemplateOf(routePath)}`))
-      }
+      for (const route of placeDeclaredRoute(r, scope.targets, scope.inScope).routes)
+        rows.push(openapiRouteRow(r, route, primary))
     }
   }
-  if (truncated.length > 0 || parseFailures > 0 || unresolvedPathRefs > 0)
+  const partial =
+    truncated.length > 0 ||
+    parseFailures > 0 ||
+    unresolvedPathRefs > 0 ||
+    incompleteBodies > 0 ||
+    serverMountGaps.size > 0
+  if (partial)
     storage.event(
       run.id,
       'surface.project_spec_routes',
@@ -249,6 +255,8 @@ export function projectSpecOpenapiRowsOf(
         truncated,
         parseFailures,
         unresolvedPathRefs,
+        incompleteBodies,
+        serverMountGaps: [...serverMountGaps],
       },
     )
   return rows

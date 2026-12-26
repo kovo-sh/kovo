@@ -15,8 +15,9 @@ import {
   type PersonaCustodyPolicy,
   type PersonaLifecycle,
 } from '../../../domain.ts'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 
-export const PERSONA_LIFECYCLE_SUFFIX = '.lifecycle'
+export const PERSONA_LIFECYCLE_SUFFIX = PERSONA_SIDECARS.lifecycle.suffix
 
 /** One persona's stored custody record (the sidecar's v2 payload minus its version tag). */
 export interface PersonaCustodyRecord {

@@ -45,7 +45,7 @@ import {
   ANON_MUTATION_METHODS,
   malformedTrace,
 } from '../support/missing-authentication-anon-carriers.ts'
-import { isNonTransportRequestHeader } from '../../proof-kernel/reflection.ts'
+import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import { assessEntityRequestCustody } from './entity-request-custody.ts'
 import {
   bindCreatedEntity,

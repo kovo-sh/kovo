@@ -55,6 +55,14 @@ export const BOUNDARY_DIMENSIONS: ClosedTags<Boundary['dimension']> = {
   intra_tenant_role: true,
 }
 
+export const CREDENTIAL_STANDINGS: ClosedTags<
+  Extract<Boundary, { readonly dimension: 'authn' }>['entitlement']['standing']['kind']
+> = {
+  never_issued: true,
+  revoked_grant: true,
+  revoked_access_grant: true,
+}
+
 export const INTRA_CONTROLS: ClosedTags<
   Extract<Boundary, { readonly dimension: 'intra_tenant_role' }>['control']['kind']
 > = {

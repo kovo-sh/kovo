@@ -255,7 +255,8 @@ export function buildCoverageGapReport(
   const joinsTemplate = (index: Map<string, Set<string>>, key: string, template: string): boolean => {
     const split = splitOperationSuffix(template)
     for (const path of index.get(`${key}\0${split.opId}`) ?? []) {
-      if (matchesTemplate(split.path, path)) return true
+      // A declared operation whose transport is unknown names no path: its opId alone identifies it.
+      if (split.path === '' || matchesTemplate(split.path, path)) return true
     }
     return false
   }

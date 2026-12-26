@@ -215,8 +215,8 @@ describe('(b) spawned lead seqs', () => {
       route: operationKey('GET /items/:id'),
       oracle: 'cross_tenant_read',
     }
-    h.board.postLead('w9', 'src/items', 'owner check skipped', anchor)
-    h.board.postLead('w9', 'src/web', 'role read from the body')
+    h.board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' }, anchor)
+    h.board.postLead('w9', 'src/web', 'role read from the body', { kind: 'model_authored' })
     assert.match(h.progress(), / open_leads=2 /)
     assert.deepEqual(uses, [], 'a footer reads no source packet')
     await h.spawn({})
@@ -235,7 +235,7 @@ describe('(b) spawned lead seqs', () => {
 
   test('zero cages: open leads and idle slots never hold a finish or force a spawn', async () => {
     const h = harness()
-    h.board.postLead('w9', 'src/items', 'owner check skipped')
+    h.board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' })
     h.progress()
     const args = JSON.stringify({ disposition: 'inconclusive', summary: 'done' })
     const call = { name: 'finish_scan', arguments: args }

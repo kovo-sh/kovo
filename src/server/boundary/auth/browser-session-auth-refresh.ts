@@ -218,6 +218,7 @@ export async function refreshBrowserSession(
     assetOrigins: undefined,
     scopePolicy: target.scopePolicy,
     custodyManifest: options.custodyManifest,
+    declaredRefreshUrl: options.refreshUrl,
   })
   const thirdParty = { allowThirdPartyCookies: options.allowThirdPartyCookies }
   const inputStorageState = normalizePlaywrightStorageState(options.storageState)
@@ -233,6 +234,11 @@ export async function refreshBrowserSession(
     recordCustody: true,
     onNavigationOrigin: undefined,
     publicHeaders: [],
+    provenHeaderNames: new Set(
+      Object.values(options.headerCustody?.minted ?? {}).flatMap(names =>
+        names.map(name => name.toLowerCase()),
+      ),
+    ),
   })
 
   const cell: AuthPolicyCell = { current: egressPolicy }
@@ -397,6 +403,7 @@ export async function refreshBrowserSession(
         ...(Object.keys(mergedHeaders).length ? { observedHeaders: mergedHeaders } : {}),
         ...(mergedByOrigin ? { observedHeadersByOrigin: mergedByOrigin } : {}),
         ...(custodyManifest ? { custodyManifest } : {}),
+        ...(options.headerCustody ? { headerCustody: options.headerCustody } : {}),
       },
       targetUrl.origin,
     )

@@ -21,7 +21,7 @@ import { FrontierStore } from '../storage/repos/frontier-store.ts'
 import { collectRunCoverageSummary } from './run-coverage-summary.ts'
 import type { RunSession } from './run-session.ts'
 import { readRunEvidence } from './run-evidence.ts'
-import { settleRunSessionLeads } from './run-session-leads.ts'
+import { settleRunSessionLeads, type ReviewLeadSet } from './run-session-leads.ts'
 import {
   sessionOwnsRun,
   stoppedAtSessionDeadline,
@@ -200,7 +200,7 @@ export type PostLoopReviewPass = (
 ) => Promise<void>
 
 /**
- * Phase 2: when the close reconciled a lead (`reviewed.leads`) or the run left a board lead, pin the repo intake ONCE (lazily, off the event loop, under
+ * Phase 2: when the close reconciled a lead (`reviewed.leadSet`) or the run left a board lead, pin the repo intake ONCE (lazily, off the event loop, under
  * `parent` and outside the review wall), open the pass's one registered wall (`plan.maxWallMs`) under `parent`, run the
  * one review pass over it, and delete the sealed store once it settled. `parent` is the mandate's signal
  * (`postLoopReviewMandateOf`): never an already-aborted Phase-1 signal on a deadline stop. `null`: nothing to review
@@ -450,10 +450,15 @@ export function closeRunSession(
   // Tier 2: every worker settled; reconcile the review leads with the sealed facts BEFORE the report is written. A
   // session without standing leaves them to the run's owner.
   const evidence = readRunEvidence(graph, run.id, session.confirmedOperations)
-  const settledLeads =
+  const leadSet: ReviewLeadSet | null =
     standing === null
-      ? undefined
-      : guard('settle_review_leads', () => settleRunSessionLeads(graph, run, evidence))
+      ? null
+      : (guard(
+          'settle_review_leads',
+          () => settleRunSessionLeads(graph, run, evidence).leadSet,
+        ) ?? {
+          kind: 'settle_faulted',
+        })
   const releaseLiveTargets = (): Promise<void> => {
     guard('release_world_state', () => releaseV9RunWorldState(run.id, session.wireCatalog))
     guard('dispose_clones', disposeClones)
@@ -472,15 +477,10 @@ export function closeRunSession(
   const mandate = postLoopReviewMandateOf(session, input.runStatus, standing)
   session.releaseUnwindHold() // the mandate holds the drain window itself from here on
   const review =
-    mandate === null
+    mandate === null || leadSet === null
       ? null
       : (guard('start_post_loop_review', () =>
-          startReview(
-            session,
-            { leads: settledLeads?.leads ?? [], evidence },
-            mandate.signal,
-            targetsReleased,
-          ),
+          startReview(session, { leadSet, evidence }, mandate.signal, targetsReleased),
         ) ?? null)
   const releaseReview = (): void => {
     evidence.release()

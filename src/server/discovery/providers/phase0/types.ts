@@ -12,6 +12,7 @@ import type { MountPrefixEvidence } from '../../../core/url/mount-prefix.ts'
 import type { BrowserHandle } from '../../../boundary/browser/port.ts'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
 import type { Store } from '../../../store.ts'
+import type { ServerMountGap } from '../../graph/world-graph-openapi.ts'
 import type { SurfaceMapTimeline } from './surface-map-trace.ts'
 
 export interface Phase0ReconParams {
@@ -105,6 +106,21 @@ export interface StaticExtractedRoute {
   extraction?: 'regex'
 }
 
+/** Whether every declared document was read in full; `partial` says what may be missing (counts and codes only). */
+export type DeclaredReadCompleteness =
+  | { readonly kind: 'complete' }
+  | {
+      readonly kind: 'partial'
+      /** `$ref`s that resolve to nothing: each may hide a path item, parameter or body. */
+      readonly unresolvedRefs: number
+      /** Operations whose request body may declare more keys than were read. */
+      readonly incompleteBodies: number
+      /** Why some declared servers were not fully read. */
+      readonly serverMountGaps: readonly ServerMountGap[]
+      /** GraphQL SDL files that were found but could not be read. */
+      readonly unreadSdlDocuments: number
+    }
+
 /** Value-free counts of one declared-spec ingestion pass (project specs + repo GraphQL SDL). */
 export type DeclaredSurfaceSummary = {
   specs: number
@@ -115,4 +131,5 @@ export type DeclaredSurfaceSummary = {
   sdlRoutes: number
   /** Declared-document (OpenAPI / Swagger reference) rows keyed by origin; repo SDL routes count in `sdlRoutes` only. */
   endpointsByOrigin: Record<string, number>
+  readonly completeness: DeclaredReadCompleteness
 }

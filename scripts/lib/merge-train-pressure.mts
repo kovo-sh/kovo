@@ -98,6 +98,7 @@ import {
   type RepairClass,
   type RunMode,
 } from './merge-train-pressure-ledger.mts'
+import { statCached } from './stat-cached-read.mts'
 
 const LEDGER_LOCK = {
   staleMs: 30_000,
@@ -261,9 +262,13 @@ function readLandings(file: string): { landings: Landing[]; malformed: number } 
   return { landings, malformed: tail.malformedLines.length }
 }
 
+/** A parked run re-asks every poll: both files are parsed again only when they changed (read-only from here on). */
+const queueDoc = statCached(readQueue)
+const landingLog = statCached(readLandings)
+
 function readInputs(p: Paths, nowMs: number): Inputs {
-  const q = readQueue(p.queue)
-  const { landings, malformed } = readLandings(p.landings)
+  const q = queueDoc(p.queue)
+  const { landings, malformed } = landingLog(p.landings)
   return {
     nowMs,
     tickets: liveTickets(p.queue, q),

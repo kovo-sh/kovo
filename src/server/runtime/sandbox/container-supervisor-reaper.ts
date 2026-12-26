@@ -65,15 +65,19 @@ function isMissingImageError(err: unknown): boolean {
 /** Label kinds a run's resources are discoverable by (`dev.kovo.run=<runId>`). */
 export type LabLabelKind = 'container' | 'network' | 'volume' | 'image'
 
-/** Full label listing; `failure` makes an unknown listing distinct from an empty one. */
-export interface LabLabelListing {
-  ids: string[]
-  failure: 'denied' | 'error' | null
-}
+/** Full label listing: an `unlisted` one names no ids, so it can never be read as "nothing owned". */
+export type LabLabelListing =
+  | { readonly kind: 'listed'; readonly ids: readonly string[] }
+  | { readonly kind: 'unlisted'; readonly failure: 'denied' | 'error' }
+
+/** Run-labelled container sweep: `retained` ids are still held by the engine; `unproven` could not list them. */
+export type OrphanSweep =
+  | { readonly kind: 'swept'; readonly retained: readonly string[] }
+  | { readonly kind: 'unproven'; readonly failure: 'denied' | 'error' }
 
 /**
  * Full label listing for one run: callers drain every owned object in argv-bounded batches (never
- * truncated here). `failure` makes an unknown listing distinct from an empty one.
+ * truncated here).
  */
 async function listRunLabel(
   docker: DockerRunner,
@@ -87,11 +91,11 @@ async function listRunLabel(
       : [kind, 'ls', '-q', '--filter', filter]
   try {
     const out = await docker(args, AbortSignal.timeout(10_000))
-    return { ids: out.trim().split(/\s+/).filter(Boolean), failure: null }
+    return { kind: 'listed', ids: out.trim().split(/\s+/).filter(Boolean) }
   } catch (err) {
-    if (isDockerProxyDeniedError(err)) return { ids: [], failure: 'denied' }
+    if (isDockerProxyDeniedError(err)) return { kind: 'unlisted', failure: 'denied' }
     console.warn(`[container-supervisor] ${kind} ls for lab run ${runId} failed: ${errorText(err)}`)
-    return { ids: [], failure: 'error' }
+    return { kind: 'unlisted', failure: 'error' }
   }
 }
 
@@ -160,8 +164,6 @@ function claimedNames(claims: readonly RunArtifact[]) {
 
 export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegistry {
   private startupRecoveryInFlight: Promise<LabRecoveryResult[]> | null = null
-
-  abstract listByLabel(kind: LabLabelKind, runId: string): Promise<string[]>
 
   labelListing(kind: LabLabelKind, runId: string): Promise<LabLabelListing> {
     return listRunLabel(this.docker, kind, runId)
@@ -397,18 +399,48 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     return { status: 'cleanup_pending', ...residual }
   }
 
-  async sweepOrphanContainersForRun(runId: string): Promise<void> {
-    const ids = await this.listByLabel('container', runId)
-    for (const batch of dockerArgvBatches(ids)) {
-      const batchRemoved = await this.tryDocker(
-        labContainerRmArgs(...batch),
-        AbortSignal.timeout(10_000),
+  /** Remove every run-labelled container; a failed batch is resolved per container, so `retained` is exact. */
+  async sweepOrphanContainersForRun(runId: string): Promise<OrphanSweep> {
+    const listing = await this.labelListing('container', runId)
+    if (listing.kind === 'unlisted') return { kind: 'unproven', failure: listing.failure }
+    const retained: string[] = []
+    for (const batch of dockerArgvBatches(listing.ids)) {
+      if (await this.tryDocker(labContainerRmArgs(...batch), AbortSignal.timeout(10_000))) continue
+      // The listing yields ids, not registry names: no SQLite row is keyed by them.
+      const outcomes = await Promise.all(
+        batch.map(id => this.removeContainerOutcome(undefined, runId, id)),
       )
-      if (!batchRemoved && batch.length > 1) {
-        await Promise.all(
-          batch.map(id => this.tryDocker(labContainerRmArgs(id), AbortSignal.timeout(5_000))),
+      retained.push(...batch.filter((_, i) => outcomes[i] === 'retained'))
+    }
+    return { kind: 'swept', retained }
+  }
+
+  /**
+   * Sweep a failed boot's containers. What the engine still holds is claimed into the write-ahead record, which
+   * `clearBooting` disowns for `recoverAll`. Never throws: the caller is already reporting the boot failure.
+   */
+  async sweepFailedBoot(runId: string): Promise<void> {
+    const sweep = await this.sweepOrphanContainersForRun(runId)
+    switch (sweep.kind) {
+      case 'swept':
+        try {
+          for (const name of sweep.retained)
+            this.claimArtifact(runId, { kind: 'container', name, scope: 'base' })
+        } catch (err) {
+          console.warn(
+            `[container-supervisor] lab run ${runId}: ${sweep.retained.length} retained container(s) ` +
+              `not recorded: ${errorText(err)}`,
+          )
+        }
+        return
+      case 'unproven':
+        console.warn(
+          `[container-supervisor] lab run ${runId}: failed-boot container sweep unproven ` +
+            `(listing ${sweep.failure}); only containers named in its record are retained`,
         )
-      }
+        return
+      default:
+        return assertNever(sweep)
     }
   }
 
@@ -549,13 +581,16 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     const outcomes = await Promise.all(
       containerTargets.map(cname => this.removeContainerOutcome(state.storage, runId, cname)),
     )
-    await this.sweepOrphanContainersForRun(runId)
+    const sweep = await this.sweepOrphanContainersForRun(runId)
     const labelledImages = await this.labelListing('image', runId)
     const bridges = await this.drainNetworks(claimed.forkNetworks, new Set())
     const leftover = await this.cleanupDockerArtifacts({
       runId,
       volumes: [...state.volumes, ...claimed.volumes],
-      images: [...state.builtImages, ...labelledImages.ids],
+      images: [
+        ...state.builtImages,
+        ...(labelledImages.kind === 'listed' ? labelledImages.ids : []),
+      ],
       networkName: state.handle.networkName,
     })
     safeRemoveLabTempDir(state.handle.sanitizedRepoDir, [LAB_PATHS.repoPrefix])
@@ -565,14 +600,15 @@ export abstract class ContainerSupervisorReaper extends ContainerSupervisorRegis
     this.settleRunRecord(
       runId,
       {
-        containerNames: containerTargets.filter(
-          (name, i) => name !== '' && outcomes[i] === 'retained',
-        ),
+        containerNames: [
+          ...containerTargets.filter((name, i) => name !== '' && outcomes[i] === 'retained'),
+          ...(sweep.kind === 'swept' ? sweep.retained : []),
+        ],
         networkName: leftover.networkName,
         forkNetworks: bridges.remaining,
         volumes: leftover.volumes,
         images: leftover.images,
-        listingIncomplete: labelledImages.failure !== null,
+        listingIncomplete: labelledImages.kind === 'unlisted' || sweep.kind === 'unproven',
       },
       {
         sanitizedRepoDir: state.handle.sanitizedRepoDir,

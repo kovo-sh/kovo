@@ -16,6 +16,7 @@
 import { readdirSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import {
   operationPartsOf,
@@ -122,6 +123,8 @@ const filesInDir =
 /** The handler file of a registered row (`at` without its line). */
 const handlerFileOf = ({ at }: SourceRouteRow): string => at.slice(0, at.lastIndexOf(':'))
 
+const ROUTE_ROW_FORM = 'not METHOD[,METHOD] /path file:line [guard]'
+
 const UNBOUND = 'no run is bound to the source-route sink'
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
@@ -152,22 +155,43 @@ function anchoredFileOf(load: SourceLoader, { path, line }: SourceAnchorPacket) 
   return { kind: 'verified', lines: lines.slice(0, total) } as const
 }
 
-/** One `METHOD /path file:line [guard note]` row, tab- or blank-separated (`string`: why it is refused). */
-function routeRowOf(load: SourceLoader, raw: string): SourceRouteRow | string {
+/** The leading `METHOD[,METHOD]` list of a row's cells (blanks around a comma allowed), and the cells after it. */
+function methodListOf(cells: readonly string[]): { list: string; rest: readonly string[] } {
+  let list = cells[0] ?? ''
+  let i = 1
+  for (; i < cells.length; i += 1) {
+    const cell = cells[i]!
+    if (cell.startsWith('/') || !(list.endsWith(',') || cell.startsWith(','))) break
+    list += cell
+  }
+  return { list, rest: cells.slice(i) }
+}
+
+/**
+ * One `METHOD[,METHOD] /path [--at] file:line [guard note]` line, tab- or blank-separated, as one row per distinct method
+ * (`string`: why the whole line is refused).
+ */
+function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[] | string {
   const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
-  const [method = '', path = '', at = '', ...note] = cells.map(c => c.trim()).filter(Boolean)
-  const route = parseSourceOperationKey(`${method} ${path}`)
-  if (route === null || at === '') return 'not METHOD /path file:line [guard]'
-  const { method: verb, path: pathTemplate } = splitLeadOperationKey(route)
-  if (!isHttpMethod(verb)) return `'${method}' is not one HTTP method (write one row per method)`
+  const { list, rest } = methodListOf(cells.map(c => c.trim()).filter(Boolean))
+  const [path = '', ...tail] = rest
+  const [at = '', ...note] = tail[0] === '--at' ? tail.slice(1) : tail
+  if (at === '') return ROUTE_ROW_FORM
+  const templates = new Map<string, string>()
+  for (const token of list.split(',')) {
+    const method = canonicalMethod(token)
+    if (!isHttpMethod(method)) return `'${token.trim()}' in '${list}' is not an HTTP method`
+    const route = parseSourceOperationKey(`${method} ${path}`)
+    if (route === null) return ROUTE_ROW_FORM
+    templates.set(method, splitLeadOperationKey(route).path)
+  }
   const read = anchorPacketOf(load, at)
   if (read.kind === 'refused') return read.reason
-  return {
-    method: verb,
-    pathTemplate,
+  const anchored = {
     at: `${read.packet.path}:${read.packet.line}`,
     note: redact(note.join(' ')),
   }
+  return [...templates].map(([method, pathTemplate]) => ({ method, pathTemplate, ...anchored }))
 }
 
 /** Run-scoped (one per `SwarmRunLedger`, shared by every session). */
@@ -202,7 +226,7 @@ export class SourceRouteSink {
     return typeof load === 'string' ? refused(load) : anchorPacketOf(load, raw)
   }
 
-  /** Register a batch of rows (one per line). Any refused row refuses the batch: nothing is written. */
+  /** Register a batch of lines (one row per method each names). Any refused row refuses the batch: nothing is written. */
   registerRoutes(workerId: string, batch: string): RouteRegistration {
     const load = this.loader()
     if (this.state.kind === 'unbound' || typeof load === 'string')
@@ -212,11 +236,11 @@ export class SourceRouteSink {
     const reasons: string[] = []
     for (const [i, raw] of batch.split('\n').entries()) {
       if (raw.trim() === '') continue
-      const row = routeRowOf(load, raw)
-      if (typeof row === 'string') reasons.push(`row ${i + 1}: ${row}`)
-      else rows.push(row)
+      const read = routeRowsOf(load, raw)
+      if (typeof read === 'string') reasons.push(`row ${i + 1}: ${read}`)
+      else rows.push(...read)
     }
-    if (rows.length === 0 && reasons.length === 0) reasons.push('no rows on stdin')
+    if (rows.length === 0 && reasons.length === 0) reasons.push('no rows given')
     if (reasons.length > 0) return { kind: 'refused', reasons }
     const fresh = new Map(rows.map(r => [JSON.stringify(r), r]))
     for (const key of fresh.keys()) if (this.rows.has(key)) fresh.delete(key)

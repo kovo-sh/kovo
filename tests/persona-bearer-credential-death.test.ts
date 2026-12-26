@@ -169,8 +169,9 @@ test('a same-tenant 2xx mutation followed by a 401 on the known-2xx liveness rou
   // Every shared persona — the killer, the dead one and other tenants alike — is denied the route before the wire.
   for (const handle of ['owner', 'member', 'other']) {
     const denial = await h.deniedPreWire(handle, 'DELETE', ROUTE_B)
-    assert.match(denial?.message ?? '', /^Quarantined: DELETE \S+\/api\/orgs\/\*\0DELETE /, handle)
-    assert.equal(denial?.reasonCode, 'persona_custody_shield', handle)
+    assert.match(denial?.message ?? '', /^Quarantined: DELETE \S+ \/api\/orgs\/\* DELETE /, handle)
+    const code = handle === 'owner' ? 'self_brick_quarantined' : 'shared_route_quarantined'
+    assert.equal(denial?.reasonCode, code, handle)
   }
   // Isolated sessions and explicit opt-ins stay admitted; other routes stay admitted.
   assert.equal(await h.deniedPreWire('other', 'DELETE', ROUTE_C), null)

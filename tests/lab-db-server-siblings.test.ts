@@ -186,7 +186,7 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     const failed = await expandServerSiblingDatabases([APP], failing.exec, signal)
     assert.deepEqual(failed.conns, [APP])
     assert.equal(failed.gaps.length, 1)
-    assert.match(failed.gaps[0]!, new RegExp(`^mysql@${CTR} databases: .*Access denied`))
+    assert.match(failed.gaps[0]!.detail, new RegExp(`^mysql@${CTR} databases: .*Access denied`))
 
     const refused = lab({
       ...MARIADB_11,
@@ -196,10 +196,44 @@ describe('expandServerSiblingDatabases (MySQL / MariaDB)', () => {
     const out = await expandServerSiblingDatabases([APP], refused.exec, signal)
     assert.deepEqual(out.conns, [APP])
     assert.match(
-      out.gaps[0]!,
+      out.gaps[0]!.detail,
       /admin login refused: MYSQL_ROOT_PASSWORD_FILE is not under a \/run\/\* mount/,
     )
     assert.ok(!refused.calls.some(a => a.includes('cat')), 'the refused file is never read')
+  })
+})
+
+describe('a listing by an app login is never whole', () => {
+  const env = ['MYSQL_DATABASE=appdb', 'MYSQL_USER=app', 'MYSQL_PASSWORD=lab-app-pw']
+  const asApp = (sql: string, argv: readonly string[]): string => {
+    assert.match(sql, /FROM information_schema\.SCHEMATA/)
+    assert.ok(argv.includes('--user=app'))
+    return rowLines([{ n: 'granted' }])
+  }
+
+  it('no root password: the databases it sees stay candidates beside ONE standing gap per server', async () => {
+    const { exec } = lab({ ...MARIADB_11, env, sql: asApp })
+    const other = { ...APP, database: 'granted' }
+    const out = await expandServerSiblingDatabases([APP, other], exec, signal)
+    assert.deepEqual(out.conns, [APP, other])
+    assert.deepEqual(
+      out.gaps.map(g => [g.permanence, g.reason]),
+      [['standing', 'app_login_only']],
+    )
+  })
+
+  it('an undocumented container is a transient gap: its root login is unknown, not absent', async () => {
+    const { exec } = lab({ ...MARIADB_11, env, sql: asApp })
+    const undocumented: DbPlantExecutor = {
+      ...exec,
+      run: async (argv, s) => (argv[0] === 'inspect' ? 'null' : exec.run(argv, s)),
+    }
+    const out = await expandServerSiblingDatabases([APP], undocumented, signal)
+    assert.deepEqual(out.conns, [APP])
+    assert.deepEqual(
+      out.gaps.map(g => [g.permanence, g.reason]),
+      [['transient', 'db_unreachable']],
+    )
   })
 })
 

@@ -13,7 +13,8 @@
  * redemption and a session owned by another principal, and query-to-credential needs a distinct principal's
  * credential custody. Browser / OOB terminal contracts must carry their archetype evidence.
  */
-import type { CompositeReceiptVerification, HopSurface } from '../composite-receipt.ts'
+import type { CompositeReceiptVerification } from '../core/receipts/receipt-records.ts'
+import type { HopSurface } from '../core/receipts/receipt-schemas.ts'
 import { assertNever } from '../run-status.ts'
 import { resolveTerminalContract } from '../v8-oracle-hydrate.ts'
 import {

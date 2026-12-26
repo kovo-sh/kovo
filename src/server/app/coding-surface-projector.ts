@@ -29,6 +29,7 @@ import type {
   RuntimeWireTemplate,
 } from '../core/ports/kovo-scan-runtime.ts'
 import type { RepoTopologyTelemetry } from '../discovery/repo-topology.ts'
+import type { RouteIRDiagnostics } from '../discovery/route-ir/types.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../discovery/surface-topology.ts'
 import {
   SURFACE_TOPOLOGY_DOCS,
@@ -75,6 +76,10 @@ export interface RouteIrProjection {
   readonly parseFailures: number
   /** `$ref`s of those documents that resolved to nothing (operations or parameters may be missing). */
   readonly unresolvedPathRefs: number
+  /** Operations whose request body may declare more keys than were read. */
+  readonly incompleteBodies: number
+  /** Why some declared servers were not fully read (their routes may sit under the wrong prefix). */
+  readonly serverMountGaps: RouteIRDiagnostics['serverMountGaps']
 }
 
 export interface ProjectCodingSurfaceResult {
@@ -157,7 +162,9 @@ export async function projectCodingSurface(
   // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
   const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir, null)
   if (topology) {
-    writeSurfaceTopologyDocs(topology, input.outDir, row => redactJsonValue(row, secrets))
+    writeSurfaceTopologyDocs(topology, input.outDir, [target.origin, ...allowed], row =>
+      redactJsonValue(row, secrets),
+    )
     filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
   }
 
@@ -219,5 +226,7 @@ function routeIrProjection(t: SurfaceTopology): RouteIrProjection {
     truncations: ir.truncated.length,
     parseFailures: ir.diagnostics.parseFailures,
     unresolvedPathRefs: ir.diagnostics.unresolvedPathRefs,
+    incompleteBodies: ir.diagnostics.incompleteBodies,
+    serverMountGaps: ir.diagnostics.serverMountGaps,
   }
 }

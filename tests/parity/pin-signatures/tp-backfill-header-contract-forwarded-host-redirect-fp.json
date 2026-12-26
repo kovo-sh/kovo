@@ -1,0 +1,4 @@
+{
+  "id": "tp-backfill-header-contract-forwarded-host-redirect-fp",
+  "signature": "universal_impact/header_contract:redirect_canary_not_supplied_by_variant+redirect_location_not_canary_origin"
+}

@@ -7,7 +7,7 @@
  *    (2B-Pre-4k3), re-exported here for the sealer; that module imports nothing from this one (acyclic).
  *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT is the probe's SOLE credential atom in its declared
  *    carrier. Any other credential header (`ambient_credential_present`) or any extra atom in the carrier may be what
- *    the server authenticated. On a discharged spec the pure sibling `./jwt-forgery-gate.ts` (P2-2B-2) judges the
+ *    the server authenticated (C-44: a query / body slot token rides beside no credential header at all). On a discharged spec the pure sibling `./jwt-forgery-gate.ts` (P2-2B-2) judges the
  *    forgery custody: an unserved JWS whose JOSE structure witnesses the technique, and a same-request garbage-token
  *    control that is auth-denied (a non-401/403 denial only when proven leak-free). A repeated header name fails
  *    fact-graph integrity before any adapter runs (QA-36471066E n1).
@@ -20,12 +20,19 @@
 import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
+  slotRequestOf,
   type CustodyArm,
   type FactEvidenceProjection,
   type TypedOutcome,
 } from '../../support/typed-outcome.ts'
+import {
+  isRequestSlot,
+  readJws,
+  readRequestSlot,
+  requestSlotJws,
+  type JwtWireCarrier,
+} from '../../support/jwt-wire-carrier.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
-import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
@@ -49,12 +56,7 @@ import {
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 
-import {
-  carrierLine,
-  jwtForgeryGate,
-  type WireJwtCarrier,
-  type WireJwtForgery,
-} from './jwt-forgery-gate.ts'
+import { carrierLine, jwtForgeryGate, type WireJwtForgery } from './jwt-forgery-gate.ts'
 import { requestLine } from './temporal-revocation-adapter.ts'
 
 export {
@@ -66,17 +68,13 @@ export {
 
 // ---- jwt_oauth_bypass ----
 
-export type {
-  JwtTokenCustody,
-  LegacyJwtTamperKind,
-  WireJwtCarrier,
-  WireJwtForgery,
-} from './jwt-forgery-gate.ts'
+export type { JwtTokenCustody, LegacyJwtTamperKind, WireJwtForgery } from './jwt-forgery-gate.ts'
+export type { JwtWireCarrier as WireJwtCarrier } from '../../support/jwt-wire-carrier.ts'
 
 export interface JwtOauthBypassEvidence {
   readonly family: 'jwt_oauth_bypass'
   readonly probe: CustodyArm
-  readonly carrier: WireJwtCarrier
+  readonly carrier: JwtWireCarrier
   readonly forgery: WireJwtForgery
   readonly control: NegControl<'authn'>
   /** A forged write's effect, or (2B-Pre-2k2) the forged read of a host-issued baseline's private leaf. */
@@ -100,23 +98,10 @@ export function adaptJwtOauthBypass(
       'jwt_not_host_forged',
       'host_forge_credential',
     )
-  const entries = credentialHeaderEntries(e.probe.fact)
-  if (entries.length !== 1)
-    return adapterMiss(
-      'causal_boundary_uncontrolled',
-      fam,
-      'ambient_credential_present',
-      'isolate_credential_atom',
-    )
-  const [name, value] = entries[0]!
-  const [wantName, wantValue] = carrierLine(e.carrier, e.forgery.token)
-  if (name.trim().toLowerCase() !== wantName || value.trim() !== wantValue)
-    return adapterMiss(
-      'causal_boundary_uncontrolled',
-      fam,
-      'carrier_atom_mismatch',
-      'isolate_credential_atom',
-    )
+  const slot = isRequestSlot(e.carrier) ? e.carrier : null
+  const carried = carriedTokenGap(p, e.probe, e.carrier, e.forgery.token)
+  if (carried !== null)
+    return adapterMiss('causal_boundary_uncontrolled', fam, carried, 'isolate_credential_atom')
   const r = evaluateCausalProof(
     {
       claim: { dimension: 'authn', probe: e.probe },
@@ -126,6 +111,7 @@ export function adaptJwtOauthBypass(
       premises: e.premises,
     },
     p,
+    slot,
   )
   // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
   if (!r.ok) return r
@@ -135,7 +121,6 @@ export function adaptJwtOauthBypass(
       probe: e.probe,
       carrier: e.carrier,
       forgery,
-      probeAtom: [name, value],
       anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
       baseline: leaf?.baseline ?? null,
       withheld: leaf?.withheld ?? null,
@@ -144,7 +129,7 @@ export function adaptJwtOauthBypass(
   if (gate !== null) return gate
   // The wire token, never the script's `tamperKind` label, decides `alg_none`: a token whose JOSE header does not
   // unambiguously name a non-`none` alg must ALSO witness `alg_none` (a strict conjunction, never a relabelled accept).
-  if (e.forgery.technique !== 'alg_none' && signedAlgHeader(e.forgery.token)) return r
+  if (e.forgery.technique !== 'alg_none' && readJws(e.forgery.token)?.unsecured === false) return r
   const unsecured =
     e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
   if (unsecured !== null) return unsecured
@@ -161,27 +146,33 @@ export function adaptJwtOauthBypass(
 }
 
 /**
- * The compact JWS header names one non-`none` `alg` (canonical base64url, UTF-8, no repeated member: a first-wins
- * verifier may read another copy), the same reading as `./jwt-forgery-gate.ts`' JOSE witness. Anything else may be
- * unsecured to the target, so it is never credited a signed technique.
+ * Why the forged token is not the probe's one credential, alone in its declared carrier (`null`: it is). A header
+ * carrier is the sole credential header atom; a query / body slot (C-44) rides beside no credential header at all, reads
+ * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier the query
+ * and body carry no second distinct JWS the server may have verified instead (the one header atom is compared whole).
  */
-function signedAlgHeader(token: string): boolean {
-  const segs = token.split('.')
-  if (segs.length !== 3) return false
-  const seg = segs[0]!
-  const bytes = Buffer.from(seg, 'base64url')
-  const text = bytes.toString('utf8')
-  if (
-    seg === '' ||
-    bytes.toString('base64url') !== seg ||
-    !Buffer.from(text).equals(bytes) ||
-    repeatsJsonKey(text)
-  )
-    return false
-  const header = asJson(text)
-  if (typeof header !== 'object' || header === null || Array.isArray(header)) return false
-  const alg = (header as Record<string, unknown>)['alg']
-  return typeof alg === 'string' && alg.trim() !== '' && alg.trim().toLowerCase() !== 'none'
+function carriedTokenGap(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  carrier: JwtWireCarrier,
+  token: string,
+): 'ambient_credential_present' | 'carrier_atom_mismatch' | 'carrier_plane_ambiguous' | null {
+  const entries = credentialHeaderEntries(probe.fact)
+  const request = slotRequestOf(p, probe)
+  if (isRequestSlot(carrier)) {
+    if (entries.length !== 0) return 'ambient_credential_present'
+    const slot = readRequestSlot(carrier, request)
+    if (slot.kind === 'ambiguous') return 'carrier_plane_ambiguous'
+    if (slot.kind === 'absent' || slot.token !== token) return 'carrier_atom_mismatch'
+    if (slot.rest.includes(token)) return 'carrier_plane_ambiguous'
+  } else {
+    if (entries.length !== 1) return 'ambient_credential_present'
+    const [name, value] = entries[0]!
+    const [wantName, wantValue] = carrierLine(carrier, token)
+    if (name.trim().toLowerCase() !== wantName || value.trim() !== wantValue)
+      return 'carrier_atom_mismatch'
+  }
+  return requestSlotJws(request).every(j => j.token === token) ? null : 'carrier_plane_ambiguous'
 }
 
 // ---- mixed_op_race ----

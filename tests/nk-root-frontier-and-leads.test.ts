@@ -78,7 +78,7 @@ function rootHarness() {
 describe('a lead is hidden by its holder or its own confirmation only', () => {
   test('a worker that stops unconfirmed gives its lead back', () => {
     const h = rootHarness()
-    h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
+    h.board.postLead('w9', 'src/api', 'owner check skipped', { kind: 'model_authored' }, ANCHOR)
     assert.equal(h.open(), 1)
     h.prove()
     assert.equal(h.open(), 0, 'its prover runs')
@@ -90,7 +90,7 @@ describe('a lead is hidden by its holder or its own confirmation only', () => {
 
   test('only a confirmation of the exact route and oracle keeps it hidden after the stop', () => {
     const h = rootHarness()
-    h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
+    h.board.postLead('w9', 'src/api', 'owner check skipped', { kind: 'model_authored' }, ANCHOR)
     h.prove()
     h.stop('w1')
     h.confirm('r1', 'cross_tenant_read', 'GET /api/notes/:id')
@@ -103,7 +103,7 @@ describe('a lead is hidden by its holder or its own confirmation only', () => {
 
   test('a finder spawned around a lead leaves it to its prover', async () => {
     const h = rootHarness()
-    h.board.postLead('w9', 'src/api', 'owner check skipped', ANCHOR)
+    h.board.postLead('w9', 'src/api', 'owner check skipped', { kind: 'model_authored' }, ANCHOR)
     const attempt = { group: 'g1', k: 2 }
     await h.spawn({ lead: 1, attempt })
     await h.spawn({ lead: 1, attempt })

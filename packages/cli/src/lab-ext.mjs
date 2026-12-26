@@ -14,8 +14,8 @@ import { readFileSync } from 'node:fs'
 /**
  * @typedef {{ type: 'volume', source: string, target: string, volume: { subpath: string } }
  *   | { type: 'bind', source: string, target: string, read_only: true }} ExtMount the fakes' folder: records and sockets
- * @typedef {{ image: string, pull_policy: 'never', read_only: true, cap_drop: string[], security_opt: string[],
- *   entrypoint: string[], environment: Record<string, string>, volumes: ExtMount[] }} ExtContainer
+ * @typedef {{ image: string, pull_policy: 'never', init: true, read_only: true, cap_drop: string[],
+ *   security_opt: string[], entrypoint: string[], environment: Record<string, string>, volumes: ExtMount[] }} ExtContainer
  */
 
 export const LAB_EXT_SERVICE = 'kovo-ext'
@@ -45,6 +45,8 @@ function container({ image, entrypoint, environment, folder }) {
   return {
     image,
     pull_policy: 'never',
+    // The engine's own init is PID 1: a bare Node there ignores a signal it has no handler for, and hangs the teardown.
+    init: true,
     read_only: true,
     cap_drop: ['ALL'],
     security_opt: ['no-new-privileges:true'],
@@ -97,7 +99,7 @@ export function labExtRunArgs({ image, name, network, dir, hostArgs, labels }) {
     folder: { type: 'bind', source: dir, target: LAB_EXT_DIR, read_only: true },
   })
   return [
-    'run', '-d', '--pull', spec.pull_policy, '--name', name, '--network', network,
+    'run', '-d', '--pull', spec.pull_policy, '--init', '--name', name, '--network', network,
     ...LAB_EXT_ALIASES.flatMap(alias => ['--network-alias', alias]),
     ...hostArgs(`type=bind,source=${dir},target=${LAB_EXT_DIR},readonly`), ...spec.cap_drop.flatMap(cap => ['--cap-drop', cap]),
     ...spec.security_opt.flatMap(opt => ['--security-opt', opt]), '--read-only', '--log-driver', 'none',

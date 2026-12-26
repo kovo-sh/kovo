@@ -27,6 +27,7 @@
     "src/server/core/http/inflate.ts",
     "src/server/core/http/method-semantics.ts",
     "src/server/core/http/next-flight.ts",
+    "src/server/core/http/rfc-transport-headers.ts",
     "src/server/core/http/sse-parser.ts",
     "src/server/core/http/stream-horizon.ts",
     "src/server/core/http/wire-failure-token.ts",
@@ -38,6 +39,11 @@
     "src/server/core/ports/arm-identity-port.ts",
     "src/server/core/ports/kernel-host-ports.ts",
     "src/server/core/ports/session-custody-port.ts",
+    "src/server/core/receipts/host-minted-seal.ts",
+    "src/server/core/receipts/host-record-hmac.ts",
+    "src/server/core/receipts/receipt-records.ts",
+    "src/server/core/receipts/receipt-schemas.ts",
+    "src/server/core/receipts/recorded-request-body.ts",
     "src/server/core/text/sql-tokens.ts",
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
@@ -46,8 +52,11 @@
     "src/server/host-fact-custody-seal.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
+    "src/server/kernel/authz/authz-effect-witness.ts",
+    "src/server/kernel/authz/scope-proof-core.ts",
     "src/server/kernel/authz/types.ts",
     "src/server/kernel/authz/universe-isolation.ts",
+    "src/server/kernel/authz/wire-rbac-core.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
@@ -125,6 +134,7 @@
     "src/server/kernel/causal/policy-toggle.ts",
     "src/server/kernel/causal/premise-chain.ts",
     "src/server/kernel/causal/principal-echo.ts",
+    "src/server/kernel/causal/private-leaf-stage.ts",
     "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
     "src/server/kernel/causal/rehome-collection-value.ts",
     "src/server/kernel/causal/rehome-move.ts",
@@ -312,6 +322,7 @@
     "src/server/kernel/support/body-presence.ts",
     "src/server/kernel/support/boolean-base-scalar.ts",
     "src/server/kernel/support/boolean-pair.ts",
+    "src/server/kernel/support/boolean-parity-core.ts",
     "src/server/kernel/support/bounded-json-walk.ts",
     "src/server/kernel/support/browser-page-route.ts",
     "src/server/kernel/support/browser-stack-custody.ts",
@@ -352,7 +363,9 @@
     "src/server/kernel/support/handle-veto-pre-anchor.ts",
     "src/server/kernel/support/host-csrf-placeholder.ts",
     "src/server/kernel/support/host-exchange-witness.ts",
+    "src/server/kernel/support/host-mint-oracle.ts",
     "src/server/kernel/support/host-order.ts",
+    "src/server/kernel/support/host-record-signature.ts",
     "src/server/kernel/support/host-window.ts",
     "src/server/kernel/support/html-attr-planes.ts",
     "src/server/kernel/support/html-element-spans.ts",
@@ -366,10 +379,12 @@
     "src/server/kernel/support/hydrate-6.ts",
     "src/server/kernel/support/hydrate-7.ts",
     "src/server/kernel/support/hydrated-entry-primitives.ts",
+    "src/server/kernel/support/identity-binding-cred-plane.ts",
     "src/server/kernel/support/identity-binding-idp-issuance.ts",
     "src/server/kernel/support/impact-target.ts",
     "src/server/kernel/support/int-key-plane.ts",
     "src/server/kernel/support/json-leaves.ts",
+    "src/server/kernel/support/jwt-wire-carrier.ts",
     "src/server/kernel/support/kernel-citations.ts",
     "src/server/kernel/support/key-address-planes.ts",
     "src/server/kernel/support/lattice-role-order.ts",
@@ -379,9 +394,12 @@
     "src/server/kernel/support/missing-authentication-cookie-plane.ts",
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
     "src/server/kernel/support/missing-authentication-request-authority.ts",
+    "src/server/kernel/support/modern-saas-custody-bind.ts",
     "src/server/kernel/support/negotiation-binding.ts",
+    "src/server/kernel/support/non-public-wire-stage.ts",
     "src/server/kernel/support/object-address-planes.ts",
     "src/server/kernel/support/object-address.ts",
+    "src/server/kernel/support/object-anchor.ts",
     "src/server/kernel/support/object-binding-audience.ts",
     "src/server/kernel/support/object-binding-bracket-credit.ts",
     "src/server/kernel/support/object-binding-bracket.ts",
@@ -407,6 +425,7 @@
     "src/server/kernel/support/observed-operation.ts",
     "src/server/kernel/support/oob-custody-trigger.ts",
     "src/server/kernel/support/oracle-availability.ts",
+    "src/server/kernel/support/origin-and-body-primitives.ts",
     "src/server/kernel/support/owner-sent-capability.ts",
     "src/server/kernel/support/pdf-tounicode.ts",
     "src/server/kernel/support/percent-decode-run.ts",
@@ -439,6 +458,7 @@
     "src/server/kernel/support/redirect-live-submit-nav.ts",
     "src/server/kernel/support/redirect-target-grammar.ts",
     "src/server/kernel/support/refusal-request-echo.ts",
+    "src/server/kernel/support/replay-envelope-guard.ts",
     "src/server/kernel/support/request-credentials.ts",
     "src/server/kernel/support/request-plane-diffs.ts",
     "src/server/kernel/support/request-subject-ids.ts",
@@ -512,6 +532,7 @@
     "src/server/kernel/support/volatile-state-keys.ts",
     "src/server/kernel/support/wire-body-identity.ts",
     "src/server/kernel/support/wire-capability-tokens.ts",
+    "src/server/kernel/support/wire-carrier-primitives.ts",
     "src/server/kernel/support/wire-collision.ts",
     "src/server/kernel/support/wire-identity-floor.ts",
     "src/server/kernel/support/wire-text-identity.ts",
@@ -1303,6 +1324,22 @@
       ]
     },
     {
+      "file": "src/server/core/http/rfc-transport-headers.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
       "file": "src/server/core/http/sse-parser.ts",
       "reasons": [
         "call_graph_reachable"
@@ -1545,6 +1582,11 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -1557,6 +1599,96 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/core/receipts/host-minted-seal.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/core/receipts/host-record-hmac.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/core/receipts/receipt-records.ts",
+      "reasons": [
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/receipts/composite-receipt-1.ts::re-export",
+        "src/server/kernel/receipts/proof-receipt-1.ts::re-export",
+        "src/server/kernel/receipts/proof-receipt-2.ts::re-export",
+        "src/server/nonce-ledger.ts::re-export",
+        "src/server/retry-governor.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/core/receipts/receipt-schemas.ts",
+      "reasons": [
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/receipts/composite-receipt-1.ts::re-export",
+        "src/server/kernel/receipts/proof-receipt-1.ts::re-export",
+        "src/server/kernel/support/conversion-guards.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/core/receipts/recorded-request-body.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
+        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
+        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
+        "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
+        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
+        "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
+        "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
+        "src/server/kernel/support/econ-binding.ts::ctlBound",
+        "src/server/kernel/support/econ-binding.ts::ctlRead",
+        "src/server/kernel/support/econ-binding.ts::rbPair",
+        "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
@@ -1677,6 +1809,22 @@
       ]
     },
     {
+      "file": "src/server/kernel/authz/authz-effect-witness.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/authz/scope-proof-core.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/authz/types.ts",
       "reasons": [
         "kernel_directory"
@@ -1686,6 +1834,14 @@
     },
     {
       "file": "src/server/kernel/authz/universe-isolation.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/authz/wire-rbac-core.ts",
       "reasons": [
         "kernel_directory"
       ],
@@ -2382,6 +2538,14 @@
       "matchedExports": [
         "assessForgeryPlaneCustody"
       ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/private-leaf-stage.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
       "reachableFrom": []
     },
     {
@@ -3261,19 +3425,11 @@
         "assessReadDisclosure"
       ],
       "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/support/econ-binding.ts::ctlBound",
-        "src/server/kernel/support/econ-binding.ts::rbPair",
-        "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
-        "src/server/oracle-invariants.ts::assessInjectionImpact",
-        "src/server/oracle-invariants.ts::assessMarkupImpact",
         "src/server/oracle-invariants.ts::assessReadDisclosure",
-        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -3927,7 +4083,6 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -4541,11 +4696,12 @@
     {
       "file": "src/server/kernel/receipts/proof-receipt-1.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory",
+        "re_export_target"
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/proof-receipt.ts::re-export"
       ]
     },
     {
@@ -4822,6 +4978,19 @@
       ],
       "reachableFrom": [
         "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/boolean-parity-core.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/support/boolean-pair.ts::verifyBooleanArmBaseParity",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -5404,6 +5573,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/host-mint-oracle.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/host-order.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5430,6 +5609,17 @@
         "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/host-record-signature.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/invariants/crypto-forgery.ts::re-export"
       ]
     },
     {
@@ -5611,6 +5801,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/identity-binding-cred-plane.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/support/identity-binding-idp-issuance.ts",
       "reasons": [
         "kernel_directory"
@@ -5713,6 +5911,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/jwt-wire-carrier.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/kernel-citations.ts",
       "reasons": [
         "call_graph_reachable"
@@ -5793,10 +6001,13 @@
     {
       "file": "src/server/kernel/support/missing-authentication-lifecycle.ts",
       "reasons": [
-        "kernel_directory"
+        "kernel_directory",
+        "re_export_target"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/invariants/oracle-invariants-7.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/support/missing-authentication-request-authority.ts",
@@ -5807,6 +6018,17 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/modern-saas-custody-bind.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -5829,6 +6051,24 @@
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/non-public-wire-stage.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessRecordedWirePublicness"
+      ],
+      "reachableFrom": [
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
@@ -5888,6 +6128,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/object-anchor.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/object-binding-audience.ts",
@@ -6179,6 +6427,31 @@
         "evaluateOracleAvailability"
       ],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/origin-and-body-primitives.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/support/econ-binding.ts::ctlBound",
+        "src/server/kernel/support/econ-binding.ts::rbPair",
+        "src/server/kernel/support/econ-binding.ts::refundOn",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
+        "src/server/oracle-invariants.ts::assessCsrfImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
+        "src/server/oracle-invariants.ts::assessPublicness",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/oracle-invariants.ts::assessStatusOnlyDivergence",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/support/owner-sent-capability.ts",
@@ -6568,6 +6841,18 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/replay-envelope-guard.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/receipts/proof-receipt-9.ts::re-export",
+        "src/server/proof-receipt.ts::re-export"
       ]
     },
     {
@@ -7420,38 +7705,8 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/kernel/causal/adapters/observational-quotient-adapter.ts::settleQueryDifferentialRound",
-        "src/server/kernel/fact-graph/builder.ts::buildEvidenceFactGraph",
-        "src/server/kernel/fact-graph/predicates.ts::hasPublicAccessVeto",
-        "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity",
-        "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
-        "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
-        "src/server/kernel/oracles/browser-cswsh.ts::evaluateBrowserCswsh",
-        "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
-        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
-        "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
-        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
-        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
-        "src/server/kernel/oracles/timing-dose.ts::evaluateTimingDose",
-        "src/server/kernel/support/econ-binding.ts::ctlBound",
-        "src/server/kernel/support/econ-binding.ts::ctlRead",
-        "src/server/kernel/support/econ-binding.ts::rbPair",
-        "src/server/kernel/support/econ-binding.ts::refundOn",
-        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
-        "src/server/oracle-invariants.ts::assessCsrfImpact",
-        "src/server/oracle-invariants.ts::assessImpactEvidence",
-        "src/server/oracle-invariants.ts::assessInjectionImpact",
-        "src/server/oracle-invariants.ts::assessMarkupImpact",
-        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
-        "src/server/oracle-invariants.ts::assessPublicness",
-        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -7535,6 +7790,21 @@
         "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/wire-carrier-primitives.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -7766,7 +8036,6 @@
         "assessStatusBooleanContrast"
       ],
       "reachableFrom": [
-        "src/server/kernel/support/boolean-pair.ts::verifyBooleanArmBaseParity",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
         "src/server/oracle-invariants.ts::assessMarkupImpact",
@@ -7862,13 +8131,8 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
-        "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
-        "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
-        "src/server/oracle-invariants.ts::assessPublicness",
-        "src/server/oracle-invariants.ts::assessReadDisclosure",
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]

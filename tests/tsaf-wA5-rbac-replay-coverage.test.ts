@@ -54,8 +54,11 @@ describe('coverage: every reason class and premise reading settles on its own ar
   } as const
 
   test('each code of the closed table settles exactly as its class', () => {
-    for (const [reasonCode, cls] of Object.entries(REASON_CLASS))
-      assert.equal(classifyProveOutcome({ confirmed: false, reasonCode }), SETTLES[cls], reasonCode)
+    for (const [reasonCode, cls] of Object.entries(REASON_CLASS)) {
+      // A bare role-premise miss attaches no checked evidence: the premise reading below owns it.
+      const want = reasonCode === 'missing_role_restriction_premise' ? 'open' : SETTLES[cls]
+      assert.equal(classifyProveOutcome({ confirmed: false, reasonCode }), want, reasonCode)
+    }
   })
 
   const miss = (fact?: unknown): ProveOutcomeEvidence => {
@@ -72,8 +75,9 @@ describe('coverage: every reason class and premise reading settles on its own ar
   })
 
   test('a checked restriction retires the obligation; an unchecked or unreadable one keeps it open', () => {
-    for (const settled of [miss(), miss({ kind: 'other_fact' }), miss(counted(2))])
-      assert.equal(classifyProveOutcome(settled), 'not_applicable')
+    assert.equal(classifyProveOutcome(miss(counted(2))), 'not_applicable')
+    for (const unattached of [miss(), miss({ kind: 'other_fact' })])
+      assert.equal(classifyProveOutcome(unattached), 'open')
     for (const count of [0, undefined, '2', Number.NaN, -1, 1.5]) {
       const ev = miss(counted(count))
       assert.equal(classifyProveOutcome(ev), 'open', String(count))

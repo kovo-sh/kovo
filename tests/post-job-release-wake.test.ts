@@ -2,7 +2,7 @@
  * Post-job placement wakes on a pool lease release (scripts/lib/post-job-release-wake.mts), never a fixed sleep:
  *  - fake clock: a saturated pool whose lease is released 1 s into the wait is placed after ONE wake, with no
  *    POST_JOB_WAIT_PROBE_MS sleep, and `place_wait`'s `waited_ms` still measures the full wait;
- *  - real process: the watcher child wakes on a `release` journaled by another process after the mark, and a
+ *  - real journal: the waiting process itself wakes on a `release` journaled by another process after the mark, and a
  *    release already journaled before the wait began (during the probe) wakes it at once.
  */
 import { after, describe, it } from 'node:test'
@@ -92,7 +92,7 @@ describe('post-job placement wakes on lease release', () => {
     )
   })
 
-  it('the real watcher wakes on a release another process journals after the mark', () => {
+  it('a real wait wakes on a release another process journals after the mark', () => {
     const path = join(scratch(), 'pool-events.jsonl')
     writeFileSync(path, PROBE)
     const env = { KOVO_POOL_EVENTS_PATH: path }
@@ -119,15 +119,13 @@ describe('post-job placement wakes on lease release', () => {
     assert.equal(wallClock.wake(mark, 300), 'timeout')
   })
 
-  it('an exhausted bound (ms <= 0) returns at once instead of blocking unbounded on the watcher', () => {
+  it('an exhausted bound (ms <= 0) returns at once instead of blocking unbounded', () => {
     const path = join(scratch(), 'pool-events.jsonl')
     writeFileSync(path, PROBE)
     const mark = wallClock.mark({ KOVO_POOL_EVENTS_PATH: path })
-    // Pre-fix each call spawned a watcher with no timer: it never returned `timeout` (only a later release ended it).
     for (const ms of [0, -1, -250]) assert.equal(wallClock.wake(mark, ms), 'timeout', `ms=${ms}`)
-    // Structurally: no watcher child is spawned (one on an absent directory would fail as `watch_failed`).
     const absent = { path: join(scratch(), 'missing', 'pool-events.jsonl'), offset: 0 }
-    assert.equal(wallClock.wake(absent, 0), 'timeout', 'answered in-process, no watcher spawned')
+    assert.equal(wallClock.wake(absent, 0), 'timeout', 'an absent journal holds no release')
     appendFileSync(path, RELEASE)
     assert.equal(
       wallClock.wake(mark, 0),

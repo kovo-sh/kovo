@@ -14,9 +14,10 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import {
-  declaredSpecDocumentOperations,
+  readDeclaredSpecDocument,
   isOpenApiDocument,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { newProject, newRun, type ParamLocation } from '../src/domain.ts'
 import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
@@ -132,44 +133,66 @@ const OPENAPI_YAML = [
   '',
 ].join('\n')
 
+const BEARER = {
+  kind: 'required',
+  alternatives: [[{ scheme: 'bearerAuth', scopes: [] }]],
+  allowsAnonymous: false,
+}
+const API_KEY_AND_ADMIN = {
+  kind: 'required',
+  alternatives: [
+    [
+      { scheme: 'apiKey', scopes: [] },
+      { scheme: 'oauth', scopes: ['admin'] },
+    ],
+  ],
+  allowsAnonymous: false,
+}
+
 describe('OpenAPI YAML: declared security and bracket params preserved', () => {
   test('zero-indent sequences keep document + operation security and every path', () => {
     const doc = parseJsonOrYaml(OPENAPI_YAML)
     assert.ok(isOpenApiDocument(doc))
     assert.deepEqual(doc.security, [{ bearerAuth: [] }])
     const ops = new Map(
-      declaredSpecDocumentOperations(doc).map(op => [`${op.method} ${op.rawPath}`, op]),
+      readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.map(op => [
+        `${op.method} ${op.rawPath}`,
+        op,
+      ]),
     )
     assert.deepEqual([...ops.keys()].sort(), [
       'GET /posts',
       'GET /public',
       'PATCH /admin/users/{id}',
     ])
-    assert.deepEqual(ops.get('GET /posts')?.securitySchemes, ['bearerAuth'])
-    assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.securitySchemes, ['apiKey', 'oauth'])
-    assert.deepEqual(ops.get('GET /public')?.securitySchemes, [])
+    assert.deepEqual(ops.get('GET /posts')?.security, BEARER)
+    assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.security, API_KEY_AND_ADMIN)
+    assert.deepEqual(ops.get('GET /public')?.security, { kind: 'anonymous_only' })
     const postsParams = ops.get('GET /posts')?.params ?? []
     assert.deepEqual(
       postsParams.map(p => p.name),
       ['filter[author_id]', '$filter', 'ids[]'],
     )
     assert.ok(postsParams.every(p => isUseful(p.name, 'query')))
-    assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.bodyKeys, ['user[role]'])
+    assert.deepEqual(declaredBodySlots(ops.get('PATCH /admin/users/{id}')?.bodies ?? []), [
+      { name: 'user[role]', location: 'form' },
+    ])
   })
 
-  test('route IR carries the declared security as the guard chain', () => {
+  test('route IR carries the declared security, scopes and AND groups included', () => {
     const ir = extractDeclaredRouteIR({
       source: { kind: 'files', files: [{ path: 'openapi.yaml', content: OPENAPI_YAML }] },
       signal: null,
     })
     assert.equal(ir.diagnostics.parseFailures, 0)
-    const guards = new Map(ir.records.map(r => [`${r.method} ${r.pathTemplate}`, r.guardChain]))
-    assert.equal(guards.size, 3)
-    assert.deepEqual([...guards.values()].map(g => [...g].sort()).sort(), [
-      [],
-      ['apiKey', 'oauth'],
-      ['bearerAuth'],
-    ])
+    assert.deepEqual(
+      new Map(ir.records.map(r => [`${r.method} ${r.pathTemplate}`, r.security])),
+      new Map<string, unknown>([
+        ['GET /posts', BEARER],
+        ['GET /public', { kind: 'anonymous_only' }],
+        ['PATCH /admin/users/:id', API_KEY_AND_ADMIN],
+      ]),
+    )
   })
 
   test('malformed YAML fails closed as null and is counted', () => {
@@ -195,7 +218,7 @@ describe('declared document worker ceiling', () => {
   test('a 5 MiB document parses in the isolate', async () => {
     const doc = await parseJsonOrYamlInWorker(specOf(5 * 1024 * 1024), { signal: undefined })
     assert.ok(isOpenApiDocument(doc))
-    assert.equal(declaredSpecDocumentOperations(doc).length, 1)
+    assert.equal(readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.length, 1)
   })
 
   test('clean twin: a document over the registered ceiling is refused by the worker', async () => {
