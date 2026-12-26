@@ -16,6 +16,7 @@ import { newRun } from '../src/domain.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { runRuntimeDeclaredSpecDiscovery } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { StepAttempt } from '../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../src/server/store.ts'
 import { recordWireExchange } from '../src/server/verify/exchange-recorder.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
@@ -112,6 +113,7 @@ async function discover(t: TestContext, origin: string) {
         reposDir: undefined,
         personas: [],
         browser: null,
+        timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
       })
       await runRuntimeDeclaredSpecDiscovery({ ...shared, handoff: recon.activeDiscovery })
     } finally {

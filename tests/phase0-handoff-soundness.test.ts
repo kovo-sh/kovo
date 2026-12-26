@@ -13,6 +13,7 @@ import { newProject, newRun, type CapabilityTier } from '../src/domain.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { runPhase0Recon } from '../src/server/discovery/providers/phase0-recon.ts'
 import { PHASE0_ROOT_PROBE_BUDGETS } from '../src/server/run-safety-budgets.ts'
+import { StepAttempt } from '../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -97,6 +98,7 @@ async function recon(t: TestContext, scenario: Scenario) {
     personas: [],
     broker,
     browser: null,
+    timeline: { attempt: new StepAttempt(storage, runId, 'surface_map'), scrub: String },
     grant,
     signal: AbortSignal.timeout(4_000),
     assignmentId: 'asg-phase0',

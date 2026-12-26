@@ -77,7 +77,7 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     const fresh = storage.run(run.id)
     assert.equal(fresh.phase, 'threat_model')
     assert.equal(fresh.phase0CompletedAt ?? null, null)
-    assert.equal(planner.needsPhase0BeforeV9(fresh), true, 'unseeded local-lab black-box run must map its surface before v9')
+    assert.equal(planner.phase0SkipReason(fresh), null, 'unseeded local-lab black-box run must map its surface before v9')
 
     const task = { controller: new AbortController(), goalRevision: fresh.goalRevision, scopeRevision: fresh.scopeRevision }
     await planner.runPhase0IfNeeded(fresh, task)
@@ -87,7 +87,7 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     const phase0Workers = listRunWorkers(storage, run.id).filter(w => w.title === 'Phase-0 Surface Discovery')
     assert.equal(phase0Workers.length, 1)
     assert.equal(phase0Workers[0]!.status, 'complete')
-    assert.equal(planner.needsPhase0BeforeV9(after), false)
+    assert.equal(planner.phase0SkipReason(after), 'already_mapped')
 
     const requestsAfterFirst = requests
     const workersAfterFirst = listRunWorkers(storage, run.id).length
@@ -104,7 +104,7 @@ describe('ExecReconPlanner.runPhase0IfNeeded (pre-v9 Phase-0)', () => {
     const { run } = await setupApprovedRun(storage, { seeds: ['http://127.0.0.1:9'], environment: 'local-lab', tier: 0 })
     const execution = new Execution(storage, { broker: new RequestBroker(), backend: stubBackend() })
     const planner = (execution as unknown as { reconPlanner: ExecReconPlanner }).reconPlanner
-    assert.equal(planner.needsPhase0BeforeV9(storage.run(run.id)), false)
+    assert.equal(planner.phase0SkipReason(storage.run(run.id)), 'live_requests_not_allowed')
   })
 })
 
@@ -142,7 +142,7 @@ function setPersonaAllowlist(storage: ReturnType<typeof makeStore>['storage'], p
 
 const BEARER_PERSONA = { handle: 'user-a', roleLabel: 'member', authKind: 'bearer' as const, secret: 'test-bearer-token-user-a' }
 
-describe('needsPhase0BeforeV9 on white-box + authenticated scans (dyad.sh 8de9d638)', () => {
+describe('phase0SkipReason on white-box + authenticated scans (dyad.sh 8de9d638)', () => {
   test('mounted GitHub repos AND a JSON OpenAPI spec still run Phase-0 before v9, exactly once', async t => {
     const { storage } = makeStore(t)
     const origin = 'http://127.0.0.1:9'
@@ -157,7 +157,7 @@ describe('needsPhase0BeforeV9 on white-box + authenticated scans (dyad.sh 8de9d6
     const { planner, internals } = plannerWithBroker(t, storage, () => { requests += 1 })
     assert.ok(internals.projectReposMount(projectId).mountedRepos.length > 0, 'fixture must mount a linked repo')
     assert.ok(storage.listProjectSpecsFull(projectId).length > 0, 'fixture must carry a project spec')
-    assert.equal(planner.needsPhase0BeforeV9(storage.run(run.id)), true, 'linked repos/specs must not skip the live Phase-0 crawl')
+    assert.equal(planner.phase0SkipReason(storage.run(run.id)), null, 'linked repos/specs must not skip the live Phase-0 crawl')
 
     const task = { controller: new AbortController(), goalRevision: run.goalRevision, scopeRevision: run.scopeRevision }
     const prepared = await planner.prepareRunForV9(storage.run(run.id), task)
@@ -165,7 +165,7 @@ describe('needsPhase0BeforeV9 on white-box + authenticated scans (dyad.sh 8de9d6
     assert.ok(requests > 0, 'white-box Phase-0 must probe the live origin')
 
     const requestsAfterFirst = requests
-    assert.equal(planner.needsPhase0BeforeV9(prepared), false, 'Phase-0 must not re-run once phase0CompletedAt is set')
+    assert.equal(planner.phase0SkipReason(prepared), 'already_mapped', 'Phase-0 must not re-run once phase0CompletedAt is set')
     const again = await planner.prepareRunForV9(prepared, task)
     assert.equal(requests, requestsAfterFirst, 'second prepareRunForV9 must not re-probe')
     assert.equal(again.phase0CompletedAt, prepared.phase0CompletedAt)
@@ -180,15 +180,15 @@ describe('needsPhase0BeforeV9 on white-box + authenticated scans (dyad.sh 8de9d6
 
     // Incidental `surface_probe` rows (e.g. recorded pre-Phase-0 exchanges) are not a mapped surface.
     storage.upsertEndpoint({ runId: run.id, origin: academy, method: 'GET', pathTemplate: '/', source: 'surface_probe' })
-    assert.equal(planner.needsPhase0BeforeV9(storage.run(run.id)), true)
+    assert.equal(planner.phase0SkipReason(storage.run(run.id)), null)
 
     // Benchmark-style seeded endpoints on the seed origin only: the persona origin is still unmapped.
     storage.upsertEndpoint({ runId: run.id, origin: app, method: 'GET', pathTemplate: '/api/apps', source: 'openapi' })
-    assert.equal(planner.needsPhase0BeforeV9(storage.run(run.id)), true, 'unmapped persona-allowlisted origin must trigger Phase-0')
+    assert.equal(planner.phase0SkipReason(storage.run(run.id)), null, 'unmapped persona-allowlisted origin must trigger Phase-0')
 
     // Once the persona origin is covered too, the pre-seeded surface is authoritative (fast harness path).
     storage.upsertEndpoint({ runId: run.id, origin: academy, method: 'GET', pathTemplate: '/courses', source: 'openapi' })
-    assert.equal(planner.needsPhase0BeforeV9(storage.run(run.id)), false)
+    assert.equal(planner.phase0SkipReason(storage.run(run.id)), 'declared_surface_covers_target')
   })
 
   test('persona-allowlisted origins are crawled first, then seeds, then the rest', async t => {
