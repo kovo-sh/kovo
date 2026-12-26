@@ -603,7 +603,12 @@ for (const engine of TARGETS) {
         },
       )
       // A plain `docker run` sidecar is no compose service of the target: refused, but never standing.
-      assert.deepEqual(admission, { kind: 'unavailable', reason: 'fork_mounts_unattested' })
+      assert.ok(admission.kind === 'unavailable', `expected a refusal, got ${admission.kind}`)
+      assert.equal(admission.reason, 'fork_mounts_unattested')
+      assert.ok(
+        typeof admission.detail === 'string' && admission.detail.length > 0,
+        'the refusal carries the host detail',
+      )
       const calls = run.calls.slice(before)
       assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(
