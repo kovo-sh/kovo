@@ -194,7 +194,11 @@ test('runs are cleaned on their worker, fetched, listed, and only then removed f
   const before = calls.length
   const again = pull(['worker-1', 'worker-3'])
   assert.deepEqual([again.workers.map(({ pulled }) => pulled), again.problems], [[0, 0], []])
-  assert.ok(calls.slice(before).every(call => !call.includes(`${STAGING}/runs/`) || call.includes('find .')))
+  assert.ok(
+    calls
+      .slice(before)
+      .every(call => !call.includes(`${STAGING}/runs/`) || call.includes('find .')),
+  )
   assert.deepEqual(readManifest(dest), manifest)
 })
 
@@ -239,7 +243,10 @@ test('no login folder, side file or uncleaned copy is fetched, and a refused cop
   const { workers, problems } = pull(['worker-1'])
   assert.equal(workers[0]!.pulled, 1)
   assert.equal(problems.length, 2, problems.join('\n'))
-  assert.match(problems[0]!, new RegExp(`neither here nor staged as cleaned copies, first ${unmarked}`))
+  assert.match(
+    problems[0]!,
+    new RegExp(`neither here nor staged as cleaned copies, first ${unmarked}`),
+  )
   assert.ok(problems[1]!.includes(broken))
   assert.ok(calls.every(call => !call.includes(`/runs/${unmarked}`)))
   assert.deepEqual(readdirSync(join(dest, 'runs')), [fine])
@@ -397,7 +404,8 @@ cd "$HOME" && exec sh -c "$*"
 })
 
 test('a path on a worker is a plain one', () => {
-  for (const path of ['~/guardian', '/srv/runs', '.local/share/x']) assert.ok(isRemotePath(path), path)
+  for (const path of ['~/guardian', '/srv/runs', '.local/share/x'])
+    assert.ok(isRemotePath(path), path)
   for (const path of ['~', '/', '-x', 'a b', '$(id)', '~/a/../b', "a'b", 'a;b', '~other/x'])
     assert.equal(isRemotePath(path), false, path)
 })
@@ -443,7 +451,12 @@ test('the viewer unit serves this machine only and sees no home folder but what 
     assert.ok(lines.includes(line), line)
   const values = (name: string) =>
     lines.filter(line => line.startsWith(`${name}=`)).map(line => line.slice(name.length + 1))
-  assert.deepEqual(values('BindReadOnlyPaths').sort(), ['@DEST@', '@NODE@', '@REPO@', '@TOKEN_FILE@'])
+  assert.deepEqual(values('BindReadOnlyPaths').sort(), [
+    '@DEST@',
+    '@NODE@',
+    '@REPO@',
+    '@TOKEN_FILE@',
+  ])
   assert.deepEqual(values('BindPaths').concat(values('ReadWritePaths')), [])
   assert.match(values('ExecStart')[0]!, / --host 127\.0\.0\.1 --port 4180$/)
   for (const name of readdirSync(DEPLOY))
@@ -465,9 +478,15 @@ test('a dry run prints whole units and the commands to start them, and writes no
   assert.deepEqual(readdirSync(home), [])
   const dest = join(home, '.local/share/kovo-run-viewer/runs')
   assert.ok(stdout.includes(`\nBindReadOnlyPaths=${dest}\n`))
-  assert.match(stdout, /pull-sweep\.mts --workers "kovo-worker-0,.*,kovo-worker-4" --roots "~\/runs\/nightly"/)
+  assert.match(
+    stdout,
+    /pull-sweep\.mts --workers "kovo-worker-0,.*,kovo-worker-4" --roots "~\/runs\/nightly"/,
+  )
   assert.match(stdout, /--staging "~\/\.local\/.*" --min-free-gb "75" --remote-repo "~\/guardian"/)
-  assert.match(stdout, /^OnStartupSec=5min\nOnUnitInactiveSec=30min\n\n\[Install\]\nWantedBy=timers\.target$/m)
+  assert.match(
+    stdout,
+    /^OnStartupSec=5min\nOnUnitInactiveSec=30min\n\n\[Install\]\nWantedBy=timers\.target$/m,
+  )
   assert.match(stdout, /^ {2}sudo systemctl enable --now kovo-run-viewer-devbox\.service$/m)
   assert.match(stdout, /^ {2}systemctl --user enable --now kovo-run-viewer-pull\.timer$/m)
   assert.match(stdout, /^ {2}tailscale serve --bg --https=4180 http:\/\/127\.0\.0\.1:4180$/m)
@@ -476,9 +495,21 @@ test('a dry run prints whole units and the commands to start them, and writes no
 test('the devbox installer refuses other addresses and unsafe values, and keeps an unprinted token', t => {
   const home = tempDir(t)
   for (const args of [
-    ...[['--bind-host', '0.0.0.0'], ['--bind-host', '100.64.0.1'], ['--min-free-gb', '-1']],
-    ...[['--workers', 'a b'], ['--dest', '/srv/a b'], ['--dest', '/srv/a:b'], ['--staging', '$(id)']],
-    ...[['--roots', 'a%h'], ['--what', 'x']],
+    ...[
+      ['--bind-host', '0.0.0.0'],
+      ['--bind-host', '100.64.0.1'],
+      ['--min-free-gb', '-1'],
+    ],
+    ...[
+      ['--workers', 'a b'],
+      ['--dest', '/srv/a b'],
+      ['--dest', '/srv/a:b'],
+      ['--staging', '$(id)'],
+    ],
+    ...[
+      ['--roots', 'a%h'],
+      ['--what', 'x'],
+    ],
   ]) {
     const { status, stderr } = installDevbox(home, args)
     assert.equal(status, 2, args.join(' '))
