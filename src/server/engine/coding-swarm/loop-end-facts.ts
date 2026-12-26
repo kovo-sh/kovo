@@ -21,7 +21,7 @@ function verdictOf(stage: ProveRunStage): ProofVerdict {
   if (end.kind === 'failed') return end
   const { result } = end
   if (result.kind === 'confirmed') return { kind: 'confirmed', receiptId: result.receiptId }
-  if (result.kind === 'rejected') return { kind: 'rejected', reasonCode: result.reasonCode }
+  if (result.kind === 'rejected') return result
   throw new Error(`a proof attempt ended as ${result.kind}`)
 }
 

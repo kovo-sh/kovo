@@ -79,7 +79,7 @@ function verdictText(verdict: Verdict): string {
     case 'confirmed':
       return `confirmed (receipt ${verdict.receiptId})`
     case 'rejected':
-      return `rejected: ${verdict.reasonCode}`
+      return `rejected in round ${verdict.witness.round}: ${verdict.reasonCode}`
     case 'failed':
       return `no verdict: ${verdict.error.code ?? verdict.error.name}: ${verdict.error.message}`
     default:

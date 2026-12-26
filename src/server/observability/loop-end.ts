@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { heldLeadSchema, type HeldLead } from './loop-call-facts.ts'
+import { heldLeadSchema, rejectedSchema, type HeldLead } from './loop-call-facts.ts'
 import { cleanTexts, describeError, stepErrorSchema, TEXT_WITHHELD } from './step-record.ts'
 
 export const END_STARTED_EVENT = 'timeline.loop_end_started'
@@ -31,7 +31,7 @@ export type LoopStopReason = z.infer<typeof stopReasonSchema>
 
 const verdictSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('confirmed'), receiptId: z.string() }),
-  z.strictObject({ kind: z.literal('rejected'), reasonCode: z.string() }),
+  rejectedSchema,
   /** The script crashed, or was cut off before it had a verdict. */
   z.strictObject({ kind: z.literal('failed'), error: stepErrorSchema }),
 ])
@@ -66,14 +66,28 @@ const detailSchema = z.discriminatedUnion('kind', [
   }),
 ])
 export type LoopEndDetail = z.infer<typeof detailSchema>
-export type LoopEndStepKind = LoopEndDetail['kind']
 
 /** In the order the page lists them: the first three start together. */
-export const END_STEP_NAMES: Readonly<Record<LoopEndStepKind, string>> = {
-  stop_reason_recorded: 'record why it stopped',
-  remaining_agents_stopped: 'stop the remaining agents',
-  open_proofs_settled: 'settle open proof attempts',
-  results_saved: 'save the results',
+const stepKindSchema = z.enum([
+  'stop_reason_recorded',
+  'remaining_agents_stopped',
+  'open_proofs_settled',
+  'results_saved',
+] satisfies LoopEndDetail['kind'][])
+export type LoopEndStepKind = z.infer<typeof stepKindSchema>
+export const END_STEP_KINDS: readonly LoopEndStepKind[] = stepKindSchema.options
+
+export function endStepName(kind: LoopEndStepKind): string {
+  switch (kind) {
+    case 'stop_reason_recorded':
+      return 'record why it stopped'
+    case 'remaining_agents_stopped':
+      return 'stop the remaining agents'
+    case 'open_proofs_settled':
+      return 'settle open proof attempts'
+    case 'results_saved':
+      return 'save the results'
+  }
 }
 
 const stepFields = {
@@ -85,12 +99,7 @@ const stepFields = {
 }
 export const endStartedSchema = z.strictObject({
   ...stepFields,
-  kind: z.enum([
-    'stop_reason_recorded',
-    'remaining_agents_stopped',
-    'open_proofs_settled',
-    'results_saved',
-  ]),
+  kind: stepKindSchema,
 })
 /** Repeats the start record, so a lost start write never loses the outcome. */
 export const endEndedSchema = z.strictObject({
@@ -275,7 +284,7 @@ export class LoopEndRecorder implements LoopEnd {
   }
 }
 
-const labelOf = (kind: LoopEndStepKind): string => `End the loop, ${END_STEP_NAMES[kind]}`
+const labelOf = (kind: LoopEndStepKind): string => `End the loop, ${endStepName(kind)}`
 
 /** Only leads and proofs hold recorded text. */
 export function cleanDetail(detail: LoopEndDetail, clean: (text: string) => string): LoopEndDetail {

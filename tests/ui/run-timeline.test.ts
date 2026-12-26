@@ -24,6 +24,7 @@ import {
   type LoopAgentLife,
   type StartedAgent,
 } from '../../src/server/observability/loop-timeline.ts'
+import type { ProofVerdict } from '../../src/server/observability/loop-end.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
@@ -456,14 +457,16 @@ async function recordEnding(store: Store, runId: string) {
   ]
   const { promise, resolve: settle } = Promise.withResolvers<{
     target: string
-    verdict: { kind: 'rejected'; reasonCode: string }
+    verdict: ProofVerdict
   }>()
   loop.end.began({
     scrub: String,
     openProofs: () => [{ agentId: 'w2', oracle: 'bola', target: route, settled: promise }],
   })
   now += 400
-  settle({ target: route, verdict: { kind: 'rejected', reasonCode: 'missing_host_victim_canary' } })
+  const witness = { kind: 'none', round: 1, stage: 'settlement' } as const
+  const reasonCode = 'missing_host_victim_canary'
+  settle({ target: route, verdict: { kind: 'rejected', reasonCode, witness } })
   await promise
   await new Promise(setImmediate)
   now += 200
@@ -1115,7 +1118,10 @@ test('run timeline page', async t => {
     const agents = await opened('stop the remaining agents')
     assert.match(agents, /w1\s+finder: src\/items\s+stopped\s+deadline/)
     assert.match(agents, /w2\s+prover: lead #12 POST \/api\/orgs/)
-    assert.match(await opened('settle open proof attempts'), /rejected: missing_host_victim_canary/)
+    assert.match(
+      await opened('settle open proof attempts'),
+      /rejected in round 1: missing_host_victim_canary/,
+    )
     const results = await opened('save the results')
     assert.match(
       results,

@@ -1,7 +1,8 @@
 /** Reads the records of "End the loop" (`loop-end.ts`) back as one group of four steps per attempt. */
 import {
   cleanDetail,
-  END_STEP_NAMES,
+  END_STEP_KINDS,
+  endStepName,
   type EndEndedRecord,
   type EndStartedRecord,
   type LoopEndDetail,
@@ -52,7 +53,6 @@ export type StoredEndStep =
   | { readonly kind: 'open'; readonly record: EndStartedRecord }
   | { readonly kind: 'ended'; readonly record: EndEndedRecord }
 
-const ORDER = Object.keys(END_STEP_NAMES)
 const kindOf = (step: StoredEndStep): LoopEndStepKind =>
   step.kind === 'open' ? step.record.kind : step.record.detail.kind
 
@@ -82,7 +82,7 @@ function resultOf(detail: LoopEndDetail): LoopEndResult {
 export function endStepRow(step: StoredEndStep, live: boolean, clean: Clean): LoopEndStepRow {
   const { stepId, startedAt } = step.record
   const kind = kindOf(step)
-  const row = { stepId, kind, name: END_STEP_NAMES[kind], startedAt }
+  const row = { stepId, kind, name: endStepName(kind), startedAt }
   if (step.kind === 'open')
     return {
       ...row,
@@ -111,7 +111,7 @@ export function endRows(
     // The first three start together, so time alone does not order them.
     const rows = own
       .map(step => endStepRow(step, live, clean))
-      .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
+      .sort((a, b) => END_STEP_KINDS.indexOf(a.kind) - END_STEP_KINDS.indexOf(b.kind))
     return {
       key: index === 0 ? 'end_the_loop' : `end_the_loop~${index + 1}`,
       name: attempts.length > 1 ? `End the loop (attempt ${index + 1})` : 'End the loop',
