@@ -13,7 +13,7 @@ export const spec: RouteRow = {
     "read (2xx), the actor's `probe` (any non-elevated persona or anonymous; never the victim's credential), " +
     "the victim's byte-identical `victimAfter` replay 401/403, then the bystander's `controlAfter` replay " +
     '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`). ' +
-    'The bystander read must need a session: the same request sent as `anonymous` (`anonControl`) answers 401/403. ' +
+    'The bystander read must need a session: the same request sent as anonymous (`anonControl`) answers 401/403. ' +
     'The host sends it for a GET/HEAD read; for a POST GraphQL read send it yourself after `controlAfter`.',
   modes: [
     {
