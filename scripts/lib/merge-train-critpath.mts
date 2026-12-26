@@ -60,7 +60,8 @@ import { firstE2lLines, firstEnqueueToLand } from './merge-train-first-enqueue.m
 // Enqueue-to-land SLO targets (here informational: reported against; merge-train-pressure.mts parks on the p90).
 import { E2L_MEDIAN_TARGET_MS, E2L_SLOWEST_10PCT_TARGET_MS } from './merge-train-e2l.mts'
 
-const STANDING_LOG = 'merge-queue-daemon-standing.log'
+/** The standing consumer's log (`<gate state>/merge-logs/`). */
+export const STANDING_LOG = 'merge-queue-daemon-standing.log'
 const QUEUE_FILE = 'merge-train-queue.json'
 const QUEUE_WAIT_PHASE = 'queue_wait'
 const BRANCHES_RE = /\sbranches=(\S+)/
