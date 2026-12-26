@@ -18,15 +18,18 @@ import {
 } from '../src/server/boundary/egress/wire-header-value.ts'
 import { evaluateTier3Approval } from '../src/server/boundary/transport/approval-judge.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   canonicalizeUniqueHeaders,
   fillHeaderProfileGaps,
 } from '../src/server/boundary/transport/transport-config.ts'
+import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS } from '../src/server/run-safety-budgets.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { sendRecordedWsConversation } from '../src/server/verify/coding-prove/prove-ws-fact.ts'
+import '../src/server/storage/oob-relay.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -172,4 +175,43 @@ test('the Safety Judge prompt names a clipped structural header (clean twin: no 
   const long = `application/json; x=${'p'.repeat(APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS)}`
   assert.deepEqual((await promptFor(long)).truncatedHeaderNames, ['content-type'])
   assert.equal('truncatedHeaderNames' in (await promptFor('application/json')), false)
+})
+
+test('a canary callback header is redacted whole, then clipped on record (clean twin: at the ceiling)', async t => {
+  const broker = new CanaryBroker()
+  t.after(async () => {
+    await broker.stopListener()
+    broker.closeOob()
+  })
+  await broker.startListener({ host: '127.0.0.1', port: 0 })
+  const runId = 'run-callback-header'
+  const cap = CANARY_CALLBACK_CAPTURE_BUDGETS.maxHeaderValueChars
+  const served = broker.issueReadbackToken(runId, 'ssrf-readback', 'https://target.example')
+  const captured = async (value: string) => {
+    const callback = broker.mintCanary(runId, 'exfil-callback', 'https://target.example')
+    const res = await fetch(callback.httpUrl, {
+      headers: { 'x-note': value },
+      signal: AbortSignal.timeout(3_000),
+    })
+    await res.text()
+    const { hits } = broker.checkCanary(callback.token, { runId })
+    assert.equal(hits.length, 1)
+    return hits[0]!
+  }
+
+  // The served secret straddles the ceiling: a cut before redaction would keep its first half.
+  const half = served.responseSecret.length / 2
+  const straddling = await captured(`${'- '.repeat((cap - half) / 2)}${served.responseSecret}`)
+  assert.deepEqual(straddling.capture?.clippedFields, ['header'])
+  assert.equal(String(straddling.headers['x-note']).length, cap)
+  assert.ok(!JSON.stringify(straddling).includes(served.responseSecret.slice(0, half)))
+  assert.deepEqual(
+    straddling.servedSecretEchoes?.map(e => e.plane),
+    ['header'],
+  )
+
+  const whole = '- '.repeat(cap / 2 - 1) + 'ok'
+  const clean = await captured(whole)
+  assert.equal(clean.headers['x-note'], whole)
+  assert.deepEqual(clean.capture?.clippedFields, [])
 })

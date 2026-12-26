@@ -2,6 +2,7 @@
 import type { IncomingHttpHeaders } from 'node:http'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { redact, redactHeaders } from '../../redact.ts'
+import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 import type { CanaryHit } from './canary-broker-types.ts'
 
 // Full-width grammar: exactly the broker's 128-bit (32 hex digit) digest, never a prefix of a longer hex run, so an
@@ -17,7 +18,8 @@ declare const inboundCallbackHeadersBrand: unique symbol
  * The header plane of one inbound canary callback: every name lowercased, repeated values joined with `, `, and
  * credential headers redacted. Minted only by {@link normalizeIncomingHeaders}, so a direct lowercase index
  * (`headers['content-encoding']`) is a sound read and a raw `IncomingHttpHeaders` bag can never pose as one. It stays
- * writable: the capture stage still drops / re-redacts entries in place before the plane is stored on a `CanaryHit`.
+ * writable: values are whole here, and the capture stage drops, re-redacts and then clips entries in place before the
+ * plane is stored on a `CanaryHit` (a cut before redaction could leave the head of a secret in the kept prefix).
  */
 export type InboundCallbackHeaders = NonNullable<HeaderBag> & {
   [name: string]: string
@@ -28,7 +30,7 @@ export function normalizeIncomingHeaders(headers: IncomingHttpHeaders): InboundC
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(headers)) {
     if (v === undefined) continue
-    out[k.toLowerCase()] = (Array.isArray(v) ? v.join(', ') : String(v)).slice(0, 1024)
+    out[k.toLowerCase()] = joinedHeaderValue(v)
   }
   return redactHeaders(out) as InboundCallbackHeaders
 }
