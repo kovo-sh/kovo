@@ -33,8 +33,7 @@ import type {
 } from '../composite-grade.ts'
 import type { CvssActorTier, EffectDataClass } from '../cvss-v31.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
-import { canonicalPersonaId } from './persona-aliases.ts'
-import { AUTH_HANDSHAKE_PERSONA_PREFIX } from './prove-auth-handshake-round.ts'
+import { AUTH_HANDSHAKE_PERSONA_PREFIX, canonicalPersonaId } from './persona-aliases.ts'
 import type {
   BuildableChainEdge,
   ChainActorAdmission,
