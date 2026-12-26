@@ -12,7 +12,7 @@
  * kernel's last verdict, so it judges as it goes, on the pass's one judge buffer (the arm's builder commits it). Which roles are the host's stays in the route row's
  * `hostRoles`, and a leg sends only a role the round has not bound.
  */
-import type { SettlementArm } from './spine.ts'
+import type { SettlementArm } from './arm-plan.ts'
 import type {
   PreProbeWitnessDeps,
   PreProbeWrite,

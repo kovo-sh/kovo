@@ -27,8 +27,8 @@ import {
 } from '../src/server/kernel/primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../src/server/kernel/primitives/obligation-types.ts'
 import { sealFactTranscript } from '../src/server/kernel/support/tenancy-wire-primitives.ts'
+import type { AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  type AutoArmerPlan,
   runOpenGoalTactics,
   settlementTacticTableOf,
   type SettledCandidate,

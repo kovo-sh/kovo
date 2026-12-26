@@ -34,8 +34,8 @@ import {
   ensureParentCollectionWitness,
   ensurePreProbeRoleWitness,
 } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
+import type { AutoArmerPlan } from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
-  type AutoArmerPlan,
   goalStateOf,
   settlementTacticTableOf,
 } from '../src/server/verify/coding-prove/choreography/spine.ts'

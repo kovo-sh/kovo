@@ -70,3 +70,13 @@ test('the recorded-run classifier never loads the swarm worker loop', () => {
   )
   assert.equal(closure.has(`${SWARM}/swarm-worker-loop.ts`), false)
 })
+
+test('the Proof-GT replay entry never loads the choreography runtime', () => {
+  const closure = eagerClosure('scripts/proof-gt-replay.mts')
+  const armPlan = `${PROVE}/choreography/arm-plan.ts`
+  assert.ok(closure.has(armPlan), 'the walk reaches the arm-plan resolver')
+  const runtime = [...closure.keys()].filter(
+    file => file.startsWith(`${PROVE}/choreography/`) && file !== armPlan,
+  )
+  assert.deepEqual(runtime, [], `resolve arm plans from ${armPlan} instead`)
+})

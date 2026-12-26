@@ -8,7 +8,7 @@
  * `oracles/generated-oracle-settlements.ts`; the merge train regenerates both on a conflict, so parallel oracle lanes
  * never contend on one file.
  *
- * Every resolved settlement arm (`choreography/spine.ts` `SettlementArm`, a route row's settlement kind) settles one way.
+ * Every resolved settlement arm (`choreography/arm-plan.ts` `SettlementArm`, a route row's settlement kind) settles one way.
  * Its host preparation `preparations/<name>.ts` (`export const prepare: ArmPrepare<E>`) sends whatever the round still needs,
  * then its custody builder `projector/builders/<name>.ts` (`export const settle: ProjectorSettle<E>`; `<name>` is
  * `[a-z][a-z0-9_-]*`, its arm key is `<name>` with `-` -> `_`), pure and synchronous, judges on the kernel through
@@ -23,7 +23,7 @@
  * (`choreography/contract.ts`), discovered into `oracles/generated-oracle-choreographies.ts`.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import type { ResolvedAutoArmerPlan, SettlementArm } from './choreography/spine.ts'
+import type { ResolvedAutoArmerPlan, SettlementArm } from './choreography/arm-plan.ts'
 import type { Choreography, ChoreographyKey } from './choreography/contract.ts'
 import type { GENERATED_PROJECTOR_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

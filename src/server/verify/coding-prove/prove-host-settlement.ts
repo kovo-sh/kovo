@@ -20,9 +20,9 @@
  * bypasses `ambiguous_multi_oracle`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { resolveAutoArmerPlan } from './choreography/arm-plan.ts'
 import {
   dispatchArmedSettlement,
-  resolveAutoArmerPlan,
   type DischargerTable,
   runOpenGoalTactics,
   type SettledCandidate,

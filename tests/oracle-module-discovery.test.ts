@@ -37,9 +37,11 @@ import {
   ZERO_CONTENTION_KINDS,
   zeroContentionKindOk,
 } from '../scripts/lib/zero-contention-kinds.mts'
+import type {
+  ResolvedAutoArmerPlan,
+} from '../src/server/verify/coding-prove/choreography/arm-plan.ts'
 import {
   type ArmedSettlementTable,
-  type ResolvedAutoArmerPlan,
   armRouteSettlements,
 } from '../src/server/verify/coding-prove/choreography/spine.ts'
 import type {
