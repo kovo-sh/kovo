@@ -281,7 +281,8 @@ function main(): number {
   }
   const report = checkKisFlips({ sqlite, runsDir })
   process.stdout.write(`${values.json ? JSON.stringify({ runsDir, ...report }) : render(report)}\n`)
-  if (values['fail-on-drift'] && report.changes.length + report.totals.invalidSnapshots > 0) return 1
+  if (values['fail-on-drift'] && report.changes.length + report.totals.invalidSnapshots > 0)
+    return 1
   return values['fail-on-regression'] && report.totals.regressions > 0 ? 1 : 0
 }
 

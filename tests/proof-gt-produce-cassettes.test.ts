@@ -157,12 +157,11 @@ function bench(t: TestContext): Bench {
     runs,
     out,
     produce: (args = [], env = process.env) =>
-      spawnAsync(
-        t,
-        process.execPath,
-        [PRODUCE, ...base, '--private-targets', targets, ...args],
-        { cwd: REPO_ROOT, signal: t.signal, env },
-      ),
+      spawnAsync(t, process.execPath, [PRODUCE, ...base, '--private-targets', targets, ...args], {
+        cwd: REPO_ROOT,
+        signal: t.signal,
+        env,
+      }),
     manifest: doc => {
       const path = join(dir, 'pairs.json')
       writeFileSync(path, JSON.stringify(doc))
@@ -329,7 +328,9 @@ describe('proof-gt-produce-cassettes CLI', { concurrency: true }, () => {
     mkdirSync(bin)
     writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     const log = join(b.dir, 'rsync.log')
-    writeFileSync(join(bin, 'rsync'), `#!/bin/sh\necho "$*" >> '${log}'\nexit 12\n`, { mode: 0o755 })
+    writeFileSync(join(bin, 'rsync'), `#!/bin/sh\necho "$*" >> '${log}'\nexit 12\n`, {
+      mode: 0o755,
+    })
     const pool = join(b.dir, 'compute-pool.json')
     writeFileSync(pool, JSON.stringify([{ name: 'local' }, { name: 'w-1', host: 'w-1' }]))
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, KOVO_POOL_CONFIG: pool }

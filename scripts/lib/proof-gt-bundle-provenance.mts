@@ -173,8 +173,11 @@ export function bundleFreshness(
   return { kind: 'fresh' }
 }
 
-/** The default warning age of an archive (never a gate). */
-export const DEFAULT_MAX_AGE_HOURS = 6
+/** Hours since the bundle's OLDEST recording (`null`: undatable). */
+export const bundleAgeHours = (recorded: BundleRecordedWindow, nowMs: number): number | null =>
+  recorded.kind === 'unknown'
+    ? null
+    : Math.round(((nowMs - Date.parse(recorded.oldest)) / 3_600_000) * 10) / 10
 
 export interface Staleness {
   readonly stale: boolean
@@ -183,10 +186,9 @@ export interface Staleness {
   readonly maxAgeHours: number
 }
 
-export function staleness(p: Pick<BundleProvenance, 'recorded'>, nowMs: number, maxAgeHours: number): Staleness {
-  if (p.recorded.kind === 'unknown') return { stale: true, ageHours: null, maxAgeHours }
-  const ageHours = Math.round(((nowMs - Date.parse(p.recorded.oldest)) / 3_600_000) * 10) / 10
-  return { stale: ageHours > maxAgeHours, ageHours, maxAgeHours }
+export function staleness(p: BundleProvenance, nowMs: number, maxAgeHours: number): Staleness {
+  const ageHours = bundleAgeHours(p.recorded, nowMs)
+  return { stale: ageHours === null || ageHours > maxAgeHours, ageHours, maxAgeHours }
 }
 
 /** A stable public handle of a private identifier (case id, cohort): equal ids render equal, no name is spelled. */

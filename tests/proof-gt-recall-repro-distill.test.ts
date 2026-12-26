@@ -245,7 +245,12 @@ const bundleCases = (path: string): string[] =>
     .filter(l => l !== '')
     .map(l => (JSON.parse(l) as { caseId: string }).caseId)
 
-const exportTo = (src: string, out: string): string[] => ['--cassettes', src, '--export-repros', out]
+const exportTo = (src: string, out: string): string[] => [
+  '--cassettes',
+  src,
+  '--export-repros',
+  out,
+]
 
 test('export: rejected target + paired decoy -> deterministic off-git repro, 0.0% FP, replay command', async t => {
   const dir = scratch(t)
@@ -267,7 +272,10 @@ test('export: rejected target + paired decoy -> deterministic off-git repro, 0.0
   assert.equal(rep.clusters.length, 1)
   assert.equal(rep.clusters[0].oracleId, 'intra_tenant_rbac')
   assert.equal(rep.clusters[0].targets, 1)
-  assert.match(rep.replayCommand, /^node scripts\/proof-gt-replay\.mts --cassettes .* --fail-on-fp$/)
+  assert.match(
+    rep.replayCommand,
+    /^node scripts\/proof-gt-replay\.mts --cassettes .* --fail-on-fp$/,
+  )
 
   const repDir = join(out, 'rep12-latest')
   const m = readManifest(repDir)

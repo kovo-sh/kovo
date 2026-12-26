@@ -61,11 +61,7 @@ import {
   type RoomNote,
   registerPostLandSpec,
 } from './lib/postland-contract.mts'
-import {
-  type BundleRecordedWindow,
-  DEFAULT_MAX_AGE_HOURS,
-  staleness,
-} from './lib/proof-gt-bundle-provenance.mts'
+import { bundleAgeHours, type BundleRecordedWindow } from './lib/proof-gt-bundle-provenance.mts'
 import { PROOF_GT_REPORT_SCHEMA } from './lib/proof-gt-pair-accounting.mts'
 import { acquirePidLock, readPidLockHolder, releasePidLock } from './lib/pid-claim.mts'
 
@@ -114,8 +110,8 @@ type ReplayOutcome =
       /** Which bundle was replayed and how old it is (telemetry: an old archive never fails a landing). */
       readonly bundle: {
         readonly sha256: string
+        /** `null`: undatable. */
         readonly ageHours: number | null
-        readonly stale: boolean
       }
       readonly reportPath: string
     }
@@ -234,7 +230,7 @@ function runBacklog(plan: PostLandPlan, event: MainLandingEvent, paths: Paths): 
 
 type ReplayRan = Extract<ReplayOutcome, { readonly kind: 'ran' }>
 
-/** The report's recording window (`unknown` unless it names a parseable start: read as stale). */
+/** The report's recording window (`unknown` unless it names a parseable start). */
 function recordedWindowOf(report: Record<string, unknown>): BundleRecordedWindow {
   const recorded = isRecord(report.provenance) ? report.provenance.recorded : null
   if (!isRecord(recorded)) return { kind: 'unknown' }
@@ -259,7 +255,7 @@ function readReplayReport(reportPath: string, exitCode: number): ReplayRan | nul
   ) {
     return null
   }
-  const age = staleness({ recorded: recordedWindowOf(report) }, Date.now(), DEFAULT_MAX_AGE_HOURS)
+  const ageHours = bundleAgeHours(recordedWindowOf(report), Date.now())
   const d = report.delta
   const count = (v: unknown): number => (Array.isArray(v) ? v.length : 0)
   return {
@@ -274,7 +270,7 @@ function readReplayReport(reportPath: string, exitCode: number): ReplayRan | nul
           newFpDecoys: count(d.newFpDecoys),
         }
       : null,
-    bundle: { sha256: report.bundleSha256, ageHours: age.ageHours, stale: age.stale },
+    bundle: { sha256: report.bundleSha256, ageHours },
     reportPath,
   }
 }

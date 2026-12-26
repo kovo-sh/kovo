@@ -182,7 +182,10 @@ export function anonymizerOf(key: Uint8Array): Anonymizer {
   const mac = (...parts: readonly string[]) =>
     createHmac('sha256', key).update(JSON.stringify(parts)).digest()
   return {
-    id: (kind, ...parts) => `${kind}-${mac(kind, ...parts).toString('hex').slice(0, 16)}`,
+    id: (kind, ...parts) =>
+      `${kind}-${mac(kind, ...parts)
+        .toString('hex')
+        .slice(0, 16)}`,
     pseudonym: spelled => {
       const name = spelled.replace(/[^A-Za-z0-9]/g, '').toLowerCase()
       const stream = mac('name', name)
@@ -508,7 +511,12 @@ export function* produceCassettes(
       snapshot: read.ok ? read.snapshot : null,
       createdAt: String(raw.created_at),
     }
-    return { sqlite: source.sqlite, runId, attemptIndex, outcome: cassetteOf(row, where, label, ctx) }
+    return {
+      sqlite: source.sqlite,
+      runId,
+      attemptIndex,
+      outcome: cassetteOf(row, where, label, ctx),
+    }
   }
   const columns = 'SELECT run_id, attempt_index, outcome, snapshot_json, created_at'
   if (selection.kind === 'all') {

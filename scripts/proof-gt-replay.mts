@@ -65,7 +65,6 @@ import {
   bundleFreshness,
   bundleProvenance,
   bundleSha256,
-  DEFAULT_MAX_AGE_HOURS,
   type HeadInfo,
   headInfo,
   publicHandle,
@@ -290,7 +289,8 @@ function renderMarkdown(r: Report, live: LiveContext): string {
     `- Pair dispositions: ${PAIR_DISPOSITION_KINDS.map(k => `${k}=${r.pairs[k]}`).join(' ')}`,
     `- Replay walltime: ${r.elapsedMs} ms over ${r.replayed} cassettes`,
   ]
-  for (const d of r.fpDecoys) lines.push(`  - FP decoy \`${publicHandle('case', d.caseId)}\` (${d.oracleId})`)
+  for (const d of r.fpDecoys)
+    lines.push(`  - FP decoy \`${publicHandle('case', d.caseId)}\` (${d.oracleId})`)
   if (r.delta) {
     lines.push('', `## Delta vs baseline`, '')
     lines.push(`- Newly unlocked: ${r.delta.newlyUnlocked.length}`)
@@ -408,7 +408,7 @@ function defaultJobs(writeLiveMd: boolean): number {
 }
 
 function parseMaxAgeHours(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_MAX_AGE_HOURS
+  if (raw === undefined) return 6
   const n = Number(raw)
   if (raw.trim() === '' || !Number.isFinite(n) || n <= 0) {
     throw new UsageError(`--max-age-hours must be a positive number, got ${raw}`)

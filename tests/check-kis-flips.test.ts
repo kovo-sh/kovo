@@ -343,7 +343,11 @@ test('default input is the newest canary dir of either root that kept a kovo.sql
   copyFileSync(join(fresh, 'app', 'data', 'kovo.sqlite'), join(kept, 'cell', 'kovo.sqlite'))
   mkdirSync(join(canaries, 'canary-2'))
   utimesSync(kept, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
-  utimesSync(join(canaries, 'canary-2'), new Date(Date.now() + 120_000), new Date(Date.now() + 120_000))
+  utimesSync(
+    join(canaries, 'canary-2'),
+    new Date(Date.now() + 120_000),
+    new Date(Date.now() + 120_000),
+  )
   const newest = await cli(t, ['--json'], env)
   assert.equal(newest.status, 0, newest.stderr)
   assert.equal((JSON.parse(newest.stdout) as { runsDir: string }).runsDir, kept)

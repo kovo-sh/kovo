@@ -220,8 +220,7 @@ function rolesOf(
   const v = actorOf(s, victim)
   if (p.tenant === null || v.tenant === null || probe.actorPersona === victim.actorPersona)
     return unmapped('roles')
-  if (p.tenant !== v.tenant)
-    return family === 'intra_rbac' ? unmapped('roles') : 'two-tenant-peers'
+  if (p.tenant !== v.tenant) return family === 'intra_rbac' ? unmapped('roles') : 'two-tenant-peers'
   if (family === 'intra_rbac' && p.role !== null && v.role !== null && p.role !== v.role)
     return 'member-admin'
   return unmapped('roles')
@@ -513,8 +512,7 @@ function handleShapeOf(s: KernelInputSnapshotV1, probe: KisFact): HandleShape {
   if (location === 'body' && rest.some(h => h.candidate.token !== token))
     return unmapped('idLocation')
   if (rest.some(h => h.echo !== first.echo)) return unmapped('idEcho')
-  const pkOf = (h: HandleHit): PkShape =>
-    pkShapeOf(h.candidate.token, actorOf(s, h.creator).tenant)
+  const pkOf = (h: HandleHit): PkShape => pkShapeOf(h.candidate.token, actorOf(s, h.creator).tenant)
   const pk = pkOf(first)
   if (rest.some(h => pkOf(h) !== pk)) return unmapped('pk')
   return {
