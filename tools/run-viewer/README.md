@@ -23,6 +23,53 @@ Each folder in `--roots` may be:
 It never writes to them. A database with `-wal` or `-shm` files beside it is opened so that those stay as they are, or read
 from a private copy under Kovo's temporary folder.
 
+## Collecting runs
+
+```sh
+node tools/run-viewer/collect/cli.mts --source ~/runs/nightly/cell-1 --dest ~/collected-runs --from worker-1
+node tools/run-viewer/collect/sweep.mts --roots ~/runs/nightly --dest ~/collected-runs
+```
+
+The first copies one finished run. The second copies every finished run in the folders named by `--roots` (or
+`KOVO_RUN_VIEWER_SWEEP_ROOTS`): each is a run folder itself, or holds run folders directly inside it. It reads no other
+folder. The first sweep brings in all earlier runs; after that, a run already listed is passed over, whichever machine it
+came from. A run that cannot be copied, such as one in an older format, is listed with the reason, and the sweep goes on.
+
+A sweep ends with its counts and the disk space used (`--json` for a script). Bytes per day are all the copies divided by
+the days since the first one, at least one day, so the number is high right after the first sweep.
+
+## One shared machine
+
+`BENCH_HOST` (or `--bench-host`; default `kovo-worker-4`) names the machine that holds everybody's runs. On every machine
+that makes runs, and on that one:
+
+```sh
+tools/run-viewer/deploy/install.sh --bench-host kovo-worker-4 --roots ~/runs/nightly
+```
+
+This writes systemd user units and prints the commands that start them; `--dry-run` only shows the units. Run it from a
+checkout that stays, as the units point into it. Running it again updates the units and keeps the access token, which is in
+`~/.config/kovo-run-viewer/token.env`.
+
+- `kovo-run-viewer.service`, on the shared machine only: the viewer, started again when it fails.
+- `kovo-run-viewer-sweep.timer`, on every machine: a sweep every 30 minutes.
+
+Away from the shared machine, a sweep cleans the copies where the runs are, keeps them in `--dest`, and sends new ones on
+with `rsync` over `ssh`, which must work without a password. They wait in `.incoming/<machine>/` until the shared machine's
+next sweep checks them and moves them in. By default they go to `~/.local/share/kovo-run-viewer/runs` there; if the shared
+machine uses another `--dest`, give the others `--remote-dest <user@host:path>`. Without that option, `sweep.mts` run by
+hand sends nothing.
+
+## Who can read the copies
+
+- Copies are owner-only (folders `0700`, files `0600`). `sweep.mts` refuses a destination inside a checkout, a benchmark
+  root, Kovo's data folder or its temporary folder, so no scan or sandbox can read them.
+- The viewer always asks for the token. The installer accepts only a loopback or private network address (`--bind-host`,
+  default `127.0.0.1`), never `0.0.0.0`, `::` or a public one.
+- Test logins, sensitive headers, cookies, private keys, passwords in URLs and known token shapes are taken out of the text.
+  A random token with no label and no known shape stays in it. That is an accepted risk on a private network where everyone
+  signs in, and a reason not to open the viewer to anyone else.
+
 ## What it shows
 
 - Chat and file text only for a copy the collect command marked as cleaned, or for a run whose test logins it can read in
@@ -39,6 +86,6 @@ from a private copy under Kovo's temporary folder.
 ## Checks
 
 ```sh
-node --test tests/run-viewer-app.test.ts
+node --test tests/run-viewer-app.test.ts tests/run-viewer-collect.test.ts tests/run-viewer-sweep.test.ts
 npx tsc --noEmit -p tools/run-viewer/tsconfig.json
 ```

@@ -29,6 +29,13 @@ export function columnsOf(db: DatabaseSync, table: string): ReadonlySet<string> 
   return new Set(rows.map(({ name }) => String(name)))
 }
 
+/** Whether the database has everything the pages cannot do without. */
+export const isCurrentFormat = (db: DatabaseSync): boolean =>
+  Object.entries(CORE_COLUMNS).every(([table, needed]) => {
+    const columns = columnsOf(db, table)
+    return needed.every(column => columns.has(column))
+  })
+
 export interface FoundRun {
   readonly row: RunRow
   /** The folder holding the run's database; null when there is none to open. */
@@ -48,10 +55,7 @@ const UNKNOWN = {
 
 function readRuns(db: DatabaseSync, dataDir: string, folder: string): RunRow[] {
   const runColumns = columnsOf(db, 'runs')
-  const isCurrent = Object.entries(CORE_COLUMNS).every(([table, needed]) => {
-    const columns = table === 'runs' ? runColumns : columnsOf(db, table)
-    return needed.every(column => columns.has(column))
-  })
+  const isCurrent = isCurrentFormat(db)
   const projectColumns = columnsOf(db, 'projects')
   const names = new Map(
     projectColumns.has('id') && projectColumns.has('name')
@@ -97,7 +101,7 @@ function manifestRow(root: string, entry: ManifestEntry, state: RunState): RunRo
   }
 }
 
-function subfolders(dir: string): string[] {
+export function subfolders(dir: string): string[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
@@ -105,7 +109,7 @@ function subfolders(dir: string): string[] {
 }
 
 /** Where `folder` keeps its run database: itself, or `data/` beside a benchmark's result files. */
-const dataDirOf = (folder: string): string | null =>
+export const dataDirOf = (folder: string): string | null =>
   [folder, join(folder, 'data')].find(dir => existsSync(runDbOf(dir))) ?? null
 
 /** Of two entries for one run the better one is listed: a run in progress, then a copy, then a run in place. */

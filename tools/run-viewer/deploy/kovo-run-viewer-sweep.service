@@ -1,0 +1,15 @@
+# Written by tools/run-viewer/deploy/install.sh, which fills in the names between @ signs.
+[Unit]
+Description=Collect finished benchmark runs for the Kovo run viewer
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+Environment="BENCH_HOST=@BENCH_HOST@"
+Environment="KOVO_RUN_VIEWER_SWEEP_ROOTS=@ROOTS@"
+# Used on every machine but the shared one.
+Environment="KOVO_RUN_VIEWER_REMOTE_DEST=@REMOTE_DEST@"
+ExecStart="@NODE@" tools/run-viewer/collect/sweep.mts --dest "@DEST@"
+UMask=0077
+NoNewPrivileges=yes
+Nice=10

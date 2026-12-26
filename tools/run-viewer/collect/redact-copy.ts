@@ -20,6 +20,8 @@ import {
   isRedactionPlaceholder,
   REDACTED,
   redactPemPrivateKeys,
+  redactUrlPasswords,
+  SENSITIVE_HTTP_HEADER_RE,
 } from '../../../src/secret-redaction.ts'
 import {
   isSensitiveCredentialKey,
@@ -76,32 +78,36 @@ export function isMarkedCleaned(dir: string, runId: string): boolean {
   )
 }
 
-// Credential shapes cleaned in copies only. Kovo's own redactor leaves them in saved exchanges, which its confirmation
-// checks read back.
+// Shapes the shared redactor leaves in saved exchanges, which Kovo's confirmation checks read back, or cannot see without
+// the JSON around them. Private keys and URL passwords are its rules, run here over the whole text.
 
 /**
- * The password in `scheme://user:password@host`, also with JSON-escaped slashes. It starts at `://`, not at the scheme, so
- * a long run of letters is read once.
+ * What the shared known-token rule leaves: a provider key of no known kind with hyphens in it, or any provider key right
+ * after an escape such as `\n` or `%3D` in text that is never decoded (a repeated JSON key).
  */
-const URL_PASSWORD_RE =
-  /(?<=[A-Za-z0-9+.-])(:(?:\\?\/){2}[^\s/?#:@"'<>`\\]*:)([^\s/?#"'<>`\\]+)(?=@)/g
-/** A provider key with any number of hyphens, at a word start or right after an escape such as `\n` or `%3D`. */
 const PROVIDER_KEY_RE = /(?:(?<![A-Za-z0-9])|(?<=\\[nrt]|%[0-9A-Fa-f]{2}))sk-[A-Za-z0-9_-]{20,}/g
-const PRIVATE_KEY_BEGIN_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
-const HEADER_PAIR_NAME_RE = /^(?:(?:set-)?cookie|(?:proxy-)?authorization|x-api-key)$/i
 /**
- * The same `{"name": "Cookie", "value": "…"}` pair with its quotes and the space between escaped, even over several lines
- * as in a shell script; {@link cleanJsonInText} reads the unescaped one in any key order. A value cut before its closing
- * quote runs to the end of the text.
+ * The start of a `{"name": "Cookie", "value": "…"}` pair up to its value, with its quotes and the space between escaped,
+ * even over several lines as in a shell script; {@link cleanJsonInText} reads the unescaped one in any key order.
  */
-const HEADER_PAIR_TEXT_RE =
-  /((?<!\\)(\\*)"name\2"[\s\\nrt]*:[\s\\nrt]*\2"(?:(?:set-)?cookie|(?:proxy-)?authorization|x-api-key)\2"[\s\\nrt]*,[\s\\nrt]*\2"value\2"[\s\\nrt]*:[\s\\nrt]*\2")[^]*?(?=(?<!\\)\2"|$)/gi
+const PAIR_START_RE =
+  /(?<!\\)(\\*)"name\1"[\s\\nrt]*:[\s\\nrt]*\1"([A-Za-z0-9-]+)\1"[\s\\nrt]*,[\s\\nrt]*\1"value\1"[\s\\nrt]*:[\s\\nrt]*\1"/gi
 
-/** Every private key block, including one cut off before its end marker: nothing after its start can be told apart. */
-function cleanPrivateKeys(text: string): string {
-  const cleaned = redactPemPrivateKeys(text)
-  const cut = cleaned.search(PRIVATE_KEY_BEGIN_RE)
-  return cut === -1 ? cleaned : cleaned.slice(0, cut) + REDACTED
+/** The value of every sensitive header pair written so. One cut before its closing quote runs to the end of the text. */
+function cleanHeaderPairs(text: string): string {
+  let out = ''
+  let copied = 0
+  // Only the start is matched, so a pair inside the value of another, harmless one is still found.
+  for (const { 0: lead, 1: escape, 2: name, index } of text.matchAll(PAIR_START_RE)) {
+    if (index < copied || !SENSITIVE_HTTP_HEADER_RE.test(name!)) continue
+    const start = index + lead.length
+    const close = `${escape}"`
+    let end = text.indexOf(close, start)
+    while (end !== -1 && text[end - 1] === '\\') end = text.indexOf(close, end + 1)
+    out += text.slice(copied, start) + REDACTED
+    copied = end === -1 ? text.length : end
+  }
+  return out + text.slice(copied)
 }
 
 /** Where the string opened by the quote at `open` closes, or the end of the text when it was cut before that. */
@@ -175,7 +181,7 @@ function cleanJsonInText(text: string): string {
     if (stack.length === 1 && !/^(?::[\w.+-]*)?,?$/.test(gap)) endTextFrame()
     const frame = stack.at(-1)!
     if (mark === '{' || mark === '[') {
-      const isHeaderList = mark === '[' && key !== null && HEADER_PAIR_NAME_RE.test(key)
+      const isHeaderList = mark === '[' && key !== null && SENSITIVE_HTTP_HEADER_RE.test(key)
       const isCookies = mark === '[' && key === 'cookies'
       const inherited = frame.cleans === 'none' && isCookies ? 'values' : frame.cleans
       stack.push({
@@ -211,7 +217,7 @@ function cleanJsonInText(text: string): string {
       if (!isValue && delimiter === ':') frame.key = text.slice(start, end).toLowerCase()
       else {
         const inObjectValue = frame.open === '{' && key === 'value'
-        if (key === 'name' && HEADER_PAIR_NAME_RE.test(text.slice(start, end))) frame.isHeader = true
+        if (key === 'name' && SENSITIVE_HTTP_HEADER_RE.test(text.slice(start, end))) frame.isHeader = true
         if (end > start) {
           if (frame.cleans === 'all' || (frame.cleans === 'values' && key === 'value'))
             found.push([start, end])
@@ -234,14 +240,11 @@ function cleanJsonInText(text: string): string {
   return out + text.slice(copied)
 }
 
-function cleanKnownShapes(text: string): string {
-  return cleanJsonInText(cleanPrivateKeys(text))
-    .replace(HEADER_PAIR_TEXT_RE, (_match, lead: string) => lead + REDACTED)
-    .replace(URL_PASSWORD_RE, (match, lead: string, password: string) =>
-      isRedactionPlaceholder(password) ? match : lead + REDACTED,
-    )
-    .replace(PROVIDER_KEY_RE, REDACTED)
-}
+const cleanKnownShapes = (text: string): string =>
+  redactUrlPasswords(cleanHeaderPairs(cleanJsonInText(redactPemPrivateKeys(text)))).replace(
+    PROVIDER_KEY_RE,
+    REDACTED,
+  )
 
 /** Exact logins and known shapes go first over the whole text, so none can hide across the pieces the general rules read. */
 const cleanWholeText = (text: string, { secrets }: Cleaner): string =>
@@ -371,7 +374,7 @@ function cleanJson(value: unknown, cleaner: Cleaner): unknown {
   if (Array.isArray(value)) return value.map(item => cleanJson(item, cleaner))
   if (value === null || typeof value !== 'object') return redactJsonValue(value, cleaner.secrets)
   const { name } = value as { name?: unknown }
-  const isHeaderPair = typeof name === 'string' && HEADER_PAIR_NAME_RE.test(name)
+  const isHeaderPair = typeof name === 'string' && SENSITIVE_HTTP_HEADER_RE.test(name)
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, item]): [string, unknown][] => {
       if (isHeaderPair && key === 'value') return [[key, scrubSensitiveSubtree(item)]]
