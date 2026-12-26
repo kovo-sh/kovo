@@ -46,6 +46,9 @@ describe('wire RBAC marker of a report addressed by a minted slug', () => {
     const script = slugScript([SLUG, "const note = 'plain'"])
     const { out, counters, why } = await proveOnForks({ ...round, script, guard: 'raw_path' })
     assert.equal(out.confirmed, false, why)
-    assert.ok((counters['coding_prove.authz.wire_rbac.refused.wire_rbac_arms_unbound'] ?? 0) > 0, why)
+    assert.ok(
+      (counters['coding_prove.authz.wire_rbac.refused.wire_rbac_arms_unbound'] ?? 0) > 0,
+      why,
+    )
   })
 })
