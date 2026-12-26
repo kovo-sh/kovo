@@ -70,6 +70,8 @@
  * A failure whose every failing test file a heal of another run, still in the merge train, was dispatched for is
  * NOOP_FIX_QUEUED; a partly covered one heals only its other jobs (lib/ci-heal-train-fate.mts `uncoveredJobs`).
  * Another run's fix that already landed covers nothing: a red that outlives it is healed again.
+ * A person's fix counts the same way: a queued / in-flight ticket, or a commit past the failed head, that changes a
+ * failing test file covers it until a run on that commit is red (`handFixedFiles`).
  * A failure a COMPLETED green run on a descendant sha covers is NOOP_SUPERSEDED too (re-listed right before the red is
  * ledgered and before escalating).
  *
@@ -105,7 +107,7 @@ import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
 import { VERDICT_FLIP_RE, logMentionsVerdictFlip, mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
 import { enqueueArgv, enqueueHealBranch, healLandingFor } from './lib/ci-heal-enqueue.mts'
-import { failingFilesOf, healHandoffFate, uncoveredJobs } from './lib/ci-heal-train-fate.mts'
+import { failingFilesOf, handFixedFiles, healHandoffFate, uncoveredJobs } from './lib/ci-heal-train-fate.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -767,7 +769,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     return { code: EXIT.ESCALATE, result: out, forceJson: true }
   }
 
-  // Another run's fix still in the merge train owns the test files it was dispatched for: heal only the rest of this red.
+  // Another run's fix still in the merge train, or a person's, owns the test files it fixes: heal only the rest of this red.
   if (logReadable && !dossier.transient && !timeoutRerun) {
     const others = Object.entries(state.runs).filter(([id, r]) => id !== runId && r?.failingFiles?.length)
     const fates = others.map(([, r]) => ({ fate: handoffOf(r), files: r.failingFiles }))
@@ -775,7 +777,9 @@ export function runCiAutoHeal(opts, deps = {}) {
     if (fault) return handoffStop(fault.fate) // an unreadable train may hold this red's fix: no second dispatch
     // A `landed` ticket is no pending fix here: this red's head may already contain it, so the red is healed again.
     const pendingFix = ({ fate }) => fate.kind === 'in_train' && fate.ticket.state !== 'landed'
-    const queued = new Set(fates.flatMap((f) => (pendingFix(f) ? f.files : [])))
+    const byHand = handFixedFiles({ exec, root, branch: opts.branch, failedHead: run.headSha, files: failingFilesOf(dossier.failedJobs) })
+    if (byHand.kind === 'fault') return handoffStop(byHand)
+    const queued = new Set([...byHand.files, ...fates.flatMap((f) => (pendingFix(f) ? f.files : []))])
     const aggregates = (j) => j.failingTests.length === 0 && j.failedSteps.length > 0
       && j.failedSteps.every((s) => AGGREGATOR_STEP_RE.test(s))
     const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, { aggregates, maxTests: MAX_FAILING_TESTS }) : dossier.failedJobs

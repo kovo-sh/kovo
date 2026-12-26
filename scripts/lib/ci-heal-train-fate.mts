@@ -168,6 +168,43 @@ export function healHandoffFate({
   return live ? { kind: 'in_train', ticket: live } : { kind: 'rejected', tickets }
 }
 
+export type HandFixes =
+  | { readonly kind: 'files'; readonly files: readonly string[] }
+  | { readonly kind: 'fault'; readonly detail: string }
+
+/**
+ * Which of `files` (a red run's failing tests) somebody else is already fixing: main changed one past the failed head,
+ * whose CI has not judged it yet, or a queued / in-flight ticket of any branch changes it. A person's fix has no heal
+ * record, so a worker used to start beside it (2026-12-26). It holds the red only until that fix is judged: a later
+ * run that is still red has the fix in its own head and heals.
+ */
+export function handFixedFiles(o: {
+  readonly exec: Exec
+  readonly root: string
+  readonly branch: string
+  readonly failedHead: string
+  readonly files: readonly string[]
+}): HandFixes {
+  const { exec, root, files } = o
+  if (files.length === 0) return { kind: 'files', files: [] }
+  const read = readEntries(
+    exec('node', [MERGE_TRAIN_QUEUE_CLI, 'status'], { cwd: root, maxBuffer: Infinity }),
+  )
+  if (typeof read === 'string') return { kind: 'fault', detail: read }
+  const main = `origin/${o.branch}`
+  const live = read.flatMap(e =>
+    e?.state === 'queued' || e?.state === 'in_flight' ? (shaOf(e.sha) ?? []) : [],
+  )
+  // An unreadable range names no fix: the red heals as before.
+  const changedIn = (range: string): string[] => {
+    const args = ['-C', root, 'diff', '--name-only', '--no-renames', range, '--', ...files]
+    const r = exec('git', args)
+    return r.code === 0 ? r.stdout.split('\n').filter(Boolean) : []
+  }
+  const ranges = [`${o.failedHead}..${main}`, ...live.map(sha => `${main}...${sha}`)]
+  return { kind: 'files', files: [...new Set(ranges.flatMap(changedIn))].sort() }
+}
+
 interface FailedJob {
   readonly failedSteps: readonly string[]
   readonly failingTests: readonly string[]
