@@ -116,7 +116,11 @@ describe('streaming capture', () => {
     await turns()
     t.mock.timers.tick(SSE.durationWindowMs - 1)
     await turns()
-    assert.equal(settled, false, 'the idle window never cuts a stream still awaiting its first unit')
+    assert.equal(
+      settled,
+      false,
+      'the idle window never cuts a stream still awaiting its first unit',
+    )
     t.mock.timers.tick(1)
     const res = await pending
     const horizon = res.sseCapture!.horizon
@@ -128,7 +132,8 @@ describe('streaming capture', () => {
 
   for (const drop of ['reset', 'close'] as const) {
     test(`H1 wire ${drop} after a unit keeps it as a transport_error cut; before any unit it fails`, async t => {
-      const cut = (socket: Socket) => (drop === 'reset' ? socket.resetAndDestroy() : socket.destroy())
+      const cut = (socket: Socket) =>
+        drop === 'reset' ? socket.resetAndDestroy() : socket.destroy()
       const url = await origin(t, (res, socket) => {
         res.writeHead(200, EVENT_STREAM)
         res.write('data: kept\n\ndata: half', () => setTimeout(cut, 50, socket))

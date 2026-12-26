@@ -397,9 +397,10 @@ export interface DnsQueryEvidenceInput {
  * Pre-redaction capture of one DNS callback on the `dns_qname` plane. The name is scanned as spelled and again without
  * its dots: a value past the 63-octet label limit (RFC 1035 §2.3.4) travels split over several labels.
  */
-export function captureDnsQueryEvidence(
-  input: DnsQueryEvidenceInput,
-): Pick<CanaryHit, 'servedSecretEchoes' | 'watchedSecretEchoes'> & {
+export function captureDnsQueryEvidence(input: DnsQueryEvidenceInput): Pick<
+  CanaryHit,
+  'servedSecretEchoes' | 'watchedSecretEchoes'
+> & {
   /** The name redacted for display; one carrying a split custody value is shown joined, with that value masked. */
   readonly displayQname: string
 } {
