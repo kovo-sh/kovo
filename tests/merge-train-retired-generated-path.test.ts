@@ -79,7 +79,8 @@ function inChild(
   expr: string,
 ): unknown {
   const lines = Object.entries(imports).map(
-    ([name, file]) => `import { ${name} } from ${JSON.stringify(pathToFileURL(join(LIB, file)).href)}`,
+    ([name, file]) =>
+      `import { ${name} } from ${JSON.stringify(pathToFileURL(join(LIB, file)).href)}`,
   )
   const script = [...lines, `console.log(JSON.stringify(${expr}))`].join('\n')
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
