@@ -205,7 +205,7 @@ export interface BrowserAttestationRecord {
   readonly hydration?: RuntimeBrowserHydration | null
   /** Host-counted rejected binding calls (wrong / missing nonce, foreign or opaque frame), relayed verbatim. */
   readonly rejectedAttempts: number
-  /** Host outcome of the visit's C-8 short alias (a `collided` alias voided its nonce-matching calls), relayed. */
+  /** Whether the visit's C-8 short alias was installed, relayed. */
   readonly shortAlias: RuntimeBrowserShortAlias
   /** Calls presenting another armed nonce of the run, by settled-nonce ledger standing (relayed verbatim). */
   readonly priorNonceCalls: RuntimeBrowserPriorNonceCalls

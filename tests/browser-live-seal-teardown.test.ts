@@ -1,6 +1,6 @@
 /**
  * Live-page witness seal is bounded and the lease teardown always completes (`scoped-browser-live-attest.ts`,
- * `scoped-browser-attestor.ts` `settleShortBinding`, `scoped-browser-live-page-teardown.ts`).
+ * `scoped-browser-attestor.ts` `settleInFlight`, `scoped-browser-live-page-teardown.ts`).
  *
  * Hermetic (no Chromium): the REAL host C-8 attestor armed on a structural page whose `page.evaluate` and
  * `page.content()` never settle. With a short injected seal deadline the seal resolves fail closed (short alias
@@ -24,18 +24,18 @@ const NONCE = 'liveSealDeadlineNonce0123456789abcdef'
 /** Injected test override of `LIVE_PAGE_SEAL_DEADLINE_MS`. */
 const TEST_SEAL_DEADLINE_MS = 20
 
-/** A structural page whose CDP binding installs but whose `evaluate` / `content()` never settle. */
+/** A structural page whose CDP binding installs but whose `content()` never settles. */
 function wedgedPage(): { page: PlaywrightLivePage; reads: string[] } {
   const reads: string[] = []
-  const session = { send: async () => undefined, on: () => undefined }
+  const session = {
+    send: async (method: string) =>
+      method === 'Target.getTargetInfo' ? { targetInfo: { targetId: 'root' } } : undefined,
+    on: () => undefined,
+  }
   const page = {
     context: () => ({ newCDPSession: async () => session }),
     isClosed: () => false,
     url: () => 'http://127.0.0.1:9/feed',
-    evaluate: () => {
-      reads.push('evaluate')
-      return new Promise<never>(() => undefined)
-    },
     content: () => {
       reads.push('content')
       return new Promise<never>(() => undefined)
@@ -105,17 +105,16 @@ describe('live-page witness seal deadline + guaranteed teardown', () => {
     await closed
     assert.deepEqual(ran, ALL_STEPS)
     assert.equal(lifetime.signal.aborted, true)
-    assert.deepEqual(reads, ['evaluate'])
+    assert.deepEqual(reads, ['content'])
 
     if (witness.kind !== 'armed') return
     const snap = await witness.seal()
-    assert.equal(snap.domHtml, null)
-    assert.equal(snap.attestation.shortAlias.status, 'collided')
+    assert.equal(snap.windows[0]?.domHtml, null)
     assert.equal(snap.attestation.verified, false)
     assert.equal(snap.attestation.callbackCount, 0)
   })
 
-  test('a lease signal already aborted fails the alias closed without reading the page', async () => {
+  test('a lease signal already aborted seals without reading the page', async () => {
     const { page, reads } = wedgedPage()
     const owner = new AbortController()
     const lease = armedLease(owner.signal)
@@ -125,8 +124,7 @@ describe('live-page witness seal deadline + guaranteed teardown', () => {
     if (witness.kind !== 'armed') assert.fail('lease must be armed')
     const snap = await witness.seal()
     assert.deepEqual(reads, [])
-    assert.equal(snap.domHtml, null)
-    assert.equal(snap.attestation.shortAlias.status, 'collided')
+    assert.equal(snap.windows[0]?.domHtml, null)
   })
 
   test('a throwing seal still runs every teardown step and surfaces the error', async () => {

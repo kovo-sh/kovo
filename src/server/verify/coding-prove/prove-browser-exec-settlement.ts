@@ -132,17 +132,15 @@ function subresourceFacts(probe: BrowserAttestationRecord): string {
 
 /**
  * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or a `binding_not_invoked`
- * page's raw reflection, voided alias calls and subresource metrics.
+ * page's raw reflection and subresource metrics.
  */
 function kernelReasonFacts(reason: string, probe: BrowserAttestationRecord): string | null {
   if (probe.binding.kind === 'failed')
     return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason !== 'binding_not_invoked') return null
-  const { shortAlias } = probe
   const facts = [
     // Host-computed: the armed nonce reached the probe page's live markup.
     probe.renderedMarkupCarriesNonce ? 'rawReflection=true' : '',
-    shortAlias.status === 'collided' ? `voidedCalls=${shortAlias.voidedCalls}` : '',
     subresourceFacts(probe),
   ].filter(Boolean)
   return facts.length > 0 ? facts.join(' ') : null

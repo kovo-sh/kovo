@@ -107,10 +107,7 @@ async function visit(
   const settled = page.waitForEvent('console', { predicate: m => m.text() === SETTLED })
   await page.goto(`${server.origin}${path}`)
   await settled
-  await attestor.settleShortBinding(
-    page as unknown as PlaywrightPage,
-    AbortSignal.timeout(SETTLE_MS),
-  )
+  await attestor.settleInFlight(AbortSignal.timeout(SETTLE_MS))
   await assertLayoutGates(page, { label: `runtime-origin fixture ${path}` })
   return { snap: attestor.snapshot(), page }
 }

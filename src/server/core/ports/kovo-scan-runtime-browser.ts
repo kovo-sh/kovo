@@ -117,7 +117,7 @@ export interface RuntimeBrowserAttestation {
    * ceiling (`callbackCount > callbacks.length` marks the overflow).
    */
   readonly callbacks: readonly RuntimeBrowserAttestedCallback[]
-  /** Host outcome of the visit's C-8 short alias (its post-navigation collision check). */
+  /** Whether the visit's C-8 short alias was installed. */
   readonly shortAlias: RuntimeBrowserShortAlias
   /** Calls presenting another armed nonce of the run (never counted in `rejectedAttempts`), by ledger standing. */
   readonly priorNonceCalls: RuntimeBrowserPriorNonceCalls
@@ -134,17 +134,11 @@ export interface RuntimeBrowserPriorNonceCalls {
   readonly latestSettledAtMs: number | null
 }
 
-/** Binding a verified C-8 callback came through: the long binding or the run's collision-checked 2-char alias. */
+/** Binding a verified C-8 callback came through: the long binding or the run's 2-char template-only alias. */
 export type RuntimeBrowserBindingChannel = 'isolated_binding' | 'isolated_short_binding'
 
-/**
- * C-8 short-alias outcome: `pending` until the post-navigation window check, then `intact` or `collided` (a page
- * global shadows the alias, or the check was unreadable). `voidedCalls` = alias calls that carried the armed nonce
- * from an admitted frame yet were voided by the collision (also counted in `rejectedAttempts`): the variant input executed.
- */
-export type RuntimeBrowserShortAlias =
-  | { readonly status: 'unattached' | 'pending' | 'intact' }
-  | { readonly status: 'collided'; readonly voidedCalls: number }
+/** Whether the run's 2-char C-8 alias was installed on the visit's page beside the long binding. */
+export type RuntimeBrowserShortAlias = { readonly status: 'unattached' | 'intact' }
 
 /** One verified C-8 callback: invoking frame URL + the executing context's host-read `self.origin`. */
 export interface RuntimeBrowserAttestedCallback {
