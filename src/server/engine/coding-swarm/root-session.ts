@@ -30,8 +30,7 @@ import {
   STOP_WORKER_PI_TOOL,
   WAIT_FOR_WORKERS_PI_TOOL,
 } from './coordinator-tool-surface.ts'
-import type { LoopStepResult } from '../../observability/loop-call-facts.ts'
-import type { RootOrchestrator } from './root-orchestration.ts'
+import type { RootDecisionSink, RootOrchestrator } from './root-orchestration.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -154,27 +153,22 @@ export function sessionCallScheduling(
 export interface RootControlResult {
   readonly output: CodingSwarmToolOutput
   readonly finished: boolean
-  readonly decision: LoopStepResult
 }
 
 /** Dispatch a Root control call to the run's orchestrator; `null` = not a control call (the bash surface serves it). */
 export async function dispatchRootControl(
   role: SwarmSessionRole,
   call: SwarmLlmToolCall,
+  decided: RootDecisionSink,
 ): Promise<RootControlResult | null> {
   if (role.kind !== 'root' || !isRootControl(role, call)) return null
-  const out = await role.orchestrator.dispatch(call)
+  const out = await role.orchestrator.dispatch(call, decided)
   switch (out.kind) {
     case 'output':
-      return {
-        output: { exitCode: 0, text: out.text },
-        finished: false,
-        decision: out.decision,
-      }
+      return { output: { exitCode: 0, text: out.text }, finished: false }
     case 'finished': {
       const text = `finish_scan accepted: disposition=${out.disposition}\n${out.summary}`
-      const decision = { kind: 'accepted', disposition: out.disposition } as const
-      return { output: { exitCode: 0, text }, finished: true, decision }
+      return { output: { exitCode: 0, text }, finished: true }
     }
     default:
       return assertNever(out, 'RootToolOutcome')

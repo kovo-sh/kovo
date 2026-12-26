@@ -478,9 +478,10 @@ class MinimalCodingWorker {
     execute: call =>
       this.recorder.tool(call, async facts => {
         this.toolCalls += 1
-        const control = await role.dispatchRootControl(this.o.role, call)
+        const control = await role.dispatchRootControl(this.o.role, call, decision =>
+          facts.settle(() => ({ kind: 'result', result: decision })),
+        )
         if (control === null) return dispatchCodingSwarmToolCall(call, this.handlersFor(facts))
-        facts.settle(() => ({ kind: 'result', result: control.decision }))
         this.finished ||= control.finished
         return control.output
       }),
