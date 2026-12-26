@@ -3,7 +3,7 @@
  * still judges every anchor and probe):
  *   a) `intra_tenant_rbac`: a probe answered exactly like the anonymous control of its own operation (same 3xx +
  *      resolved `Location`, or the same 404) has NO host raw-status short-circuit: the kernel's reject is the verdict,
- *      it never confirms, and an unserved probe records no premise gap facts / intent-review cell (no observed allow);
+ *      it never confirms, and an unserved probe's gap facts say `probeServed: false` with no pivot / intent-review cell;
  *   b) PRG (302 / 303) owner creates: the same-origin `Location` names the created id, an adopted
  *      binding re-anchors on an echoing owner read tagged `victimSetup`, and a seed-canary PRG setup whose only echoing
  *      readback could not bind settles `setup_rejected_non2xx`.
@@ -137,7 +137,9 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.notEqual(out.failedStage, 'probe_denied_by_target', JSON.stringify(out))
       assert.equal(calls.kernel, 1)
-      assert.equal(out.facts, undefined, JSON.stringify(out.facts))
+      const gap = out.facts?.kind === 'role_premise_gap' ? out.facts : null
+      assert.equal(gap?.probeServed, false, JSON.stringify(out.facts))
+      assert.deepEqual([gap?.peerPivot, gap?.crossTenantPivot], [null, null])
       assert.equal(out.intentReview, undefined)
       assert.match(
         out.hint ?? '',

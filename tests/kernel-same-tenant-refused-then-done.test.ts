@@ -960,7 +960,7 @@ describe('intra_tenant_rbac settlement: refused-then-done route (real kernel)', 
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'missing_role_restriction_premise')
     assert.notEqual(out.failedStage, 'probe_denied_by_target')
-    assert.equal(out.facts, undefined)
+    assert.equal(out.facts?.kind === 'role_premise_gap' && out.facts.probeServed, false)
     assert.ok(
       out.hint?.endsWith(' refused_then_done=capability_unlock_effect_unbound'),
       String(out.hint),

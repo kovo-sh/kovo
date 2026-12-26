@@ -58,8 +58,10 @@ describe('closed RejectReasonCode union', () => {
       const cls = REASON_CLASS[code]
       // `host_unarmed` only splits the gap telemetry: its obligation outcome stays `open`.
       // `probe_refusal` settles as the denial unless the host saw the probe's answer decide no access.
+      // A bare role-premise miss attaches no checked restriction evidence, so it stays `open`.
+      const unattached = code === 'missing_role_restriction_premise'
       const want =
-        cls === 'host_unarmed' ? 'open' : cls === 'probe_refusal' ? 'enforced_control' : cls
+        unattached || cls === 'host_unarmed' ? 'open' : cls === 'probe_refusal' ? 'enforced_control' : cls
       assert.equal(got, want, code)
       if (cls !== 'probe_refusal') continue
       const decisive = { probe: { accessDecision: 'unobserved' } } as const
