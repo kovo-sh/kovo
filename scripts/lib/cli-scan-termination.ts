@@ -131,13 +131,17 @@ function latestTerminalEvent(
   return last
 }
 
-/** The engine counter of the exchanges recorded in the agents' own `kovo-run` rounds (`prove-devtools-har.ts`). */
-const AGENT_ROUND_EXCHANGES_COUNTER = 'coding_prove.round_har.entries_written'
+/**
+ * The engine counter of every exchange committed to an agent round's ledger (`commitRoundExchange`): explore and proof
+ * rounds alike, on every channel. A round's HAR is no such count: only an explore round writes one, and it can fail.
+ */
+const AGENT_ROUND_EXCHANGES_COUNTER = 'coding_prove.host_hop.committed'
 
 /**
- * `summary.json` `agentWireExchanges`: the live exchanges the agents' own rounds sent. Never the run row's
- * `spentRequests`: host recon and bootstrap probes raise that before the first model turn. `null`: the engine reported no
- * counters (unknown, never a fake 0); a reported counter set without this counter is a measured 0.
+ * `summary.json` `agentWireExchanges`: the live exchanges of the agents' own `kovo-run` rounds, the controls the host
+ * sent inside them included. Never the run row's `spentRequests`: host recon and bootstrap probes raise that before the
+ * first model turn. `null`: the engine reported no counters (unknown, never a fake 0); a reported counter set without
+ * this counter is a measured 0.
  */
 export function cliAgentWireExchanges(
   storage: Pick<Store, 'eventsAfter'>,
