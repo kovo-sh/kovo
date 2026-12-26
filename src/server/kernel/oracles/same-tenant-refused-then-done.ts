@@ -992,7 +992,7 @@ function removalReadbackError(
   // b: `d`'s own address, alive twice for one tenant peer, gone for the identical read afterwards.
   const alive = first.isReadOperation && isSubstantiveSuccess(first)
   if (!(tenantPeer(first, d, d.canonicalActor!) && alive)) return 'readback_unbound'
-  if (originGap(d, second) !== null || pathOf(d) !== pathOf(second)) return 'readback_unbound'
+  if (!(originGap(d, second) === null && pathOf(d) === pathOf(second))) return 'readback_unbound'
   if (!sameRead(first, second) || !samePlane(first, second)) return 'twin_baseline_mismatch'
   const sent = canaryBodyLeaves(v, target, e.canary)![0]!
   for (const read of [first, second]) {
