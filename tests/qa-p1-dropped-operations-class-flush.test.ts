@@ -3,7 +3,7 @@
  * declared operation. Each site either preserves the operation or reports the drop in structured telemetry.
  *
  *   1. `isOpenApiDocument`: an unquoted YAML `swagger: 2.0` / `openapi: 3.0` (parsed as a number) is still a spec.
- *   2. `declaredSpecDocumentOperations`: `trace` / `query` operations and local `$ref` Path Items are kept.
+ *   2. `readDeclaredSpecDocument`: `trace` / `query` operations and local `$ref` Path Items are kept.
  *   3. Declared id-shaped literal paths (`/rpc/getUserByIdV2`) each keep their endpoint row; observed ids still fold.
  *   4. `buildStaticWorkspaceSnapshot`: oversize and uncached `retainSource` files are counted, never silent.
  */
@@ -20,7 +20,8 @@ import {
   isHttpOperationMethodKey,
   isOpenApiDocument,
 } from '../src/server/core/http/openapi-document.ts'
-import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { finalizePhase0DiscoverySurface } from '../src/server/discovery/providers/index.ts'
 import { ingestDeclaredSurface } from '../src/server/discovery/providers/phase0/declared-surface.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
@@ -32,8 +33,8 @@ import { Store } from '../src/server/store.ts'
 after(closeSharedUntrustedComputePool)
 
 const ops = (doc: Record<string, unknown>): string[] =>
-  declaredSpecDocumentOperations(doc)
-    .map(op => `${op.method} ${op.routePath}`)
+  readDeclaredSpecDocument(doc, { kind: 'single_document' })
+    .operations.map(op => `${op.method} ${op.routePath}`)
     .sort()
 
 describe('dropped-operations: openapi-document version shape', () => {
@@ -93,9 +94,14 @@ describe('dropped-operations: world-graph-openapi declared operations', () => {
       },
     }
     assert.deepEqual(ops(doc), ['DELETE /v1/orders/{id}', 'GET /v1/orders/{id}'])
-    const del = declaredSpecDocumentOperations(doc).find(op => op.method === 'DELETE')
+    const del = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.find(
+      op => op.method === 'DELETE',
+    )
     assert.deepEqual(del?.params, [{ name: 'id', location: 'path' }])
-    assert.deepEqual(del?.bodyKeys, ['reason'])
+    assert.deepEqual(
+      declaredBodySlots(del?.bodies ?? []).map(b => b.name),
+      ['reason'],
+    )
   })
 
   it('an unresolvable `$ref` Path Item and non-method keys yield no invented operation', () => {
@@ -122,11 +128,21 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
     openapi: '3.0.0',
     paths: Object.fromEntries([...LITERALS, '/files/{fileId}'].map(p => [p, { post: {} }])),
   })
+  const SECURED = JSON.stringify({
+    openapi: '3.0.0',
+    paths: {
+      '/undeclared': { get: {} },
+      '/public': { get: { security: [] } },
+      '/optional': { get: { security: [{ bearer: [] }, {}] } },
+      '/admin': { get: { security: [{ oauth: ['admin', 'read'], key: [] }, { bearer: [] }] } },
+    },
+  })
   const grant = { canRead: (origin: string) => origin === ORIGIN } as unknown as Grant
   const signal = new AbortController().signal
 
   const withRun = async (
     use: (storage: Store, runId: string, dir: string) => void | Promise<void>,
+    content = spec,
   ): Promise<void> => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-declared-literal-'))
     const storage = new Store(join(dir, 'data'))
@@ -139,7 +155,7 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
         projectId: project.id,
         kind: 'openapi',
         name: 'api',
-        content: spec,
+        content,
       })
       const { id } = storage.createRun(
         newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'declared' }),
@@ -179,6 +195,31 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
         ...LITERALS.slice(2),
       ])
     }))
+
+  it('an imported spec persists its declared security with scopes, AND groups and optional auth', () =>
+    withRun(async (storage, runId) => {
+      await ingestDeclaredSurface({
+        storage,
+        runId,
+        scopeRevision: 1,
+        origins: [ORIGIN],
+        grant,
+        reposDir: undefined,
+        staticSnapshot: undefined,
+        signal,
+      })
+      assert.deepEqual(
+        Object.fromEntries(
+          storage.listEndpoints(runId).map(r => [r.pathTemplate, r.authRequirement]),
+        ),
+        {
+          '/undeclared': null,
+          '/public': 'anonymous',
+          '/optional': 'bearer|anonymous',
+          '/admin': 'oauth[admin,read]+key|bearer',
+        },
+      )
+    }, SECURED))
 
   it('a repo spec keeps its literals while observed Base62 / UUID ids fold onto :id', () =>
     withRun((storage, runId, dir) => {

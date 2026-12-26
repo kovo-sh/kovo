@@ -1,6 +1,7 @@
 /**
  * A run's fork seam in virtual time: the real store, broker, `composeRun({ forkSource })`, `runRunSession`, coding
- * swarm, `CodingProveHost` and confirmation kernel over a loopback twin whose forks come from `createSimForkPort`.
+ * swarm, `CodingProveHost` and confirmation kernel over a loopback twin whose forks come from the real
+ * `LabForkPool` over a scripted engine.
  * One worker explores (its round rides an auto-fork), then proves inside `kovo.fork`. Every claim about where a request
  * went is read back from SQLite: `broker_exchanges.resp_headers` carries the universe that answered.
  */
@@ -21,8 +22,12 @@ import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
 import { openPrimedStore } from '../helpers/store-template.ts'
 import { withEnv } from '../helpers/with-env.ts'
 import { setupApprovedRun } from '../v4-tier-helpers.ts'
-import { createStubWorkerBackend } from './flight-sim.ts'
-import { createSimForkPort, type SimForkBehavior, type SimForkEvent } from './sim-fork-port.ts'
+import {
+  createSimEngine,
+  type SimForkBehavior,
+  type SimForkEvent,
+  simWorkerBackend,
+} from './sim-engine-exec.ts'
 import { createSimProvider, createSimTapes } from './sim-provider.ts'
 import { createSimRuntime, SIM_EPOCH_MS } from './sim-runtime.ts'
 import {
@@ -108,7 +113,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
   try {
     const runtime = createSimRuntime(SEED)
     const target = createLoopbackSimTarget('vulnerable', SEED, BASE_PORT)
-    const forks = createSimForkPort({ runtime, target, behavior })
+    const forks = createSimEngine({ runtime, target, behavior })
     // The attached stack's health path is known, so the session asks no engine for it.
     recordOriginBootFacts(target.origin, { healthPath: RECORDS, observedColdBootMs: 0 })
     const { runId } = await setupApprovedRun(storage, {
@@ -153,7 +158,7 @@ async function scan(t: TestContext, behavior: SimForkBehavior) {
         broker,
         personaAuth: new PersonaAuthManager(),
         canaryBroker,
-        backend: createStubWorkerBackend(),
+        backend: simWorkerBackend(),
         profiles: provider.profiles,
         providerSeams: provider.seams,
         forkSource: forks.forkSource,
@@ -269,24 +274,22 @@ test('a run rides its fork port: checkout, remap and dispose, with the universe 
 })
 
 test('an unavailable port: the explore round falls back to the live target and the forked proof is refused', async t => {
-  const s = await scan(t, { kind: 'unavailable', reason: 'fork_peers_unreachable' })
+  const s = await scan(t, { kind: 'unavailable', reason: 'fork_peers_unattested' })
   assertSettled(s)
   assert.deepEqual(s.forkEvents, [])
   assert.ok(s.exchanges.length > 0 && s.exchanges.every(e => e.universe === 'canonical'))
-  assert.equal(s.counters['coding_prove.fork.explore_unavailable.fork_peers_unreachable'], 1)
+  assert.equal(s.counters['coding_prove.fork.explore_unavailable.fork_peers_unattested'], 1)
   assert.equal(s.counters['coding_prove.fork.unavailable'], 1)
   assert.deepEqual(s.confirmedAt, [])
   const refused = s.runEvents.find(e => e.kind === 'fork_prewarm.unavailable')
-  assert.equal(refused?.detail['reason'], 'fork_peers_unreachable')
+  assert.equal(refused?.detail['reason'], 'fork_peers_unattested')
 })
 
 test('a boot longer than a whole round is credited to the round, to the millisecond', async t => {
   const s = await scan(t, { kind: 'slow_boot', bootMs: SLOW_BOOT_MS })
   assertSettled(s)
   assertForked(s)
-  const at = (kind: SimForkEvent['kind'], forkId: string): number =>
-    s.forkEvents.find(e => e.kind === kind && e.forkId === forkId)!.atMs
-  const waits = forkIdsOf(s, 'checked_out').map(id => at('checked_out', id) - at('claimed', id))
+  const waits = s.forkEvents.flatMap(e => (e.kind === 'checked_out' ? [e.atMs - e.askedAtMs] : []))
   assert.ok(
     waits.some(ms => ms > DEFAULT_PROVE_ROUND_TIMEOUT_MS),
     `one wait outlasts a round: ${waits}`,
@@ -313,8 +316,8 @@ test('a fork whose teardown fails is retained, reported, and reaped with the run
     `the warning names the fork and its container: ${s.warnings}`,
   )
   const failed = forkIdsOf(s, 'dispose_failed')
-  // The read-only explore round's fork stays warm for its worker, so it is torn down after the proof round's own.
-  assert.deepEqual([...failed].sort(), forkIdsOf(s, 'checked_out').sort())
+  // The unclaimed standbys are released with the prewarm, and their first removal fails too.
+  assert.deepEqual([...failed].sort(), forkIdsOf(s, 'booted').sort())
   assert.deepEqual(forkIdsOf(s, 'reaped').sort(), [...failed].sort())
 })
 

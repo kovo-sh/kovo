@@ -134,6 +134,8 @@ export declare function dequeueReadyBatch(opts?: {
   readonly criticalOnly?: false | CriticalScope
   /** Head claim (default) or a speculative candidate stacked on a head of a pass-rate lane. */
   readonly role?: ClaimRole
+  /** A red batch's kept claims these tickets re-gate with (merge-batch-top-up.mts); they count against the size. */
+  readonly joins?: readonly MergeTrainTicket[]
 }): MergeTrainTicket[]
 /** Settle claimed tickets from merge-batch verdict rows in one locked write (shared verdict classifier). */
 export declare function applyBatchResults(

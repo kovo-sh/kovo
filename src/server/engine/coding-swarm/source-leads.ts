@@ -3,9 +3,10 @@
  * hand off leads via `kovo-board lead` and their final text reply; both otherwise live only in the in-memory
  * `SwarmBoard` / worker summary, which `pool.dispose()` / `board.dispose()` clear at run shutdown.
  *
- *   - `board_lead`  -> each lead the worker appends to the run's one board, inside the append itself
- *                      (`SwarmBoard.observeOwnLeads`): a refused write's lead is durable before anyone can acquit it or its
- *                      worker can exit. A `kovo-board attach` names the unrouted lead whose stored row takes the route.
+ *   - `board_lead`  -> each model-authored lead the worker appends to the run's one board, inside the append itself
+ *                      (`SwarmBoard.observeOwnLeads`). A `kovo-board attach` names the unrouted lead whose stored row takes the route.
+ *   - `refused_write` -> the host's note of that worker's refused shared-explore write, on the same append: durable before
+ *                      anyone can acquit it or its worker can exit, and never read as the worker's own claim.
  *   - `final_reply` -> a child session's text-only final reply, persisted before its session ends (the Root's
  *                      replies never end its session, so it has none).
  *   - `wire_fact`   -> a host-authored lead (`workerId: 'host'`) for one bound wire anomaly of the run's route ledger
@@ -30,6 +31,7 @@ import { ROUTE_LEDGER_FILE } from './seam-surface-adapter.ts'
 import { renderWireAnomaly, type WireAnomaly } from './seam-surface-anomaly.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
+import { assertNever } from './seam-contracts.ts'
 import { runKovoBoardCommand } from './kovo-board-command.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceRouteSink } from './source-route-sink.ts'
@@ -110,10 +112,18 @@ export class SourceLeadEmitter {
     this.o = o
     const { board, workerId } = o
     board.observeOwnLeads(workerId, (lead, attachedFrom) => {
-      const { seq: boardSeq, targetArea, route, routePath, oracle } = lead
-      const text = board.uncutTextOf(lead)
-      const post = { source: 'board_lead', boardSeq, attachedFrom } as const
-      this.emit({ ...post, targetArea, route, routePath, oracle, text })
+      const { seq: boardSeq, targetArea, route, routePath, oracle, authorship } = lead
+      const facts = { targetArea, route, routePath, oracle, text: board.uncutTextOf(lead) }
+      switch (authorship.kind) {
+        case 'model_authored':
+          return this.emit({ ...facts, source: 'board_lead', boardSeq, attachedFrom })
+        case 'host_refused_write':
+          return this.emit({ ...facts, source: 'refused_write' })
+        case 'host_wire_anomaly':
+          return this.emit({ ...facts, source: 'wire_fact' })
+        default:
+          return assertNever(authorship, 'LeadAuthorship')
+      }
     })
     this.leadHost = {
       repoRoot: () => o.rt.repo?.rootDir ?? null,
@@ -177,7 +187,7 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
   // The checkout registers the target's handlers only.
   const handler = target ? sources.areaOfRoute(a.route) : null
   const targetArea = a.kind === 'unexplored_template' ? ROOT_ONLY_LEAD_AREA : (handler ?? area)
-  const post = board.postLead(workerId, targetArea, text, anchor)
+  const post = board.postLead(workerId, targetArea, text, { kind: 'host_wire_anomaly' }, anchor)
   if (post.kind === 'duplicate') return
   // Same synchronous step as the post: the dispatch wake is a microtask, so it never sees this lead queued for a prover.
   board.leads.bindWireFact(post.event.seq, a.kind)

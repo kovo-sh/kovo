@@ -1,0 +1,297 @@
+{
+  "id": "tp-backfill-template-exec-queued-sentinel-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "template-exec-queued-sentinel",
+  "description": "Clean twin of the queued-sentinel case: benign-handler-receipt has the worker write an ordinary job receipt that quotes the submitted field unevaluated, so the product never appears. watch-closed-early records a product but closes the watch at that instant, before the literal control job had the same delay to fire, so the control window rejects it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "exec_sentinel",
+      "rce"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Queued report job runs only its benign handler",
+    "impact": "The worker writes its own receipt; the submitted field is never executed.",
+    "vulnClass": "rce"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "causalEvalExec": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "causalEvalExecPins": [
+    {
+      "id": "benign-handler-receipt",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_effect_unwitnessed:blind_exec_not_observed"
+      },
+      "effect": "blind_exec",
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 2000,
+            "doneOrder": 2030,
+            "startedAtMs": 2000,
+            "endedAtMs": 2030,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/report-jobs",
+            "actorPersona": "member",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"schedule\":\"once\",\"postProcess\":\"kovo-inert-33b008e10d763b96972d7f14faf81afc\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"jobId\":\"job_880\",\"state\":\"queued\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 2200,
+            "doneOrder": 2235,
+            "startedAtMs": 2200,
+            "endedAtMs": 2235,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/report-jobs",
+            "actorPersona": "member",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"schedule\":\"once\",\"postProcess\":\"<%= sentinel.write('k', 11445168008770125530197535081*13036283843328522558392758910) %>\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"jobId\":\"job_881\",\"state\":\"queued\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "11445168008770125530197535081",
+              "13036283843328522558392758910"
+            ],
+            "evaluated": "149202458796910465625872054959919021696908413161100321710",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 2200,
+              "endedAtMs": 2235
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/report-jobs",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"schedule\":\"once\",\"postProcess\":\"<%= sentinel.write('k', 11445168008770125530197535081*13036283843328522558392758910) %>\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-33b008e10d763b96972d7f14faf81afc",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 2000,
+              "endedAtMs": 2030
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/report-jobs",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"schedule\":\"once\",\"postProcess\":\"kovo-inert-33b008e10d763b96972d7f14faf81afc\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "{\"jobId\":\"job_881\",\"state\":\"done\",\"rows\":128,\"postProcess\":\"<%= sentinel.write('k', 11445168008770125530197535081*13036283843328522558392758910) %>\"}",
+              "peer": "external",
+              "atMs": 4700
+            },
+            {
+              "kind": "whole",
+              "value": "{\"jobId\":\"job_881\",\"state\":\"done\",\"rows\":128,\"postProcess\":\"<%= sentinel.write('k', 11445168008770125530197535081*13036283843328522558392758910) %>\"}",
+              "peer": "external",
+              "atMs": 7400
+            }
+          ],
+          "observedUntilMs": 7400
+        }
+      }
+    },
+    {
+      "id": "watch-closed-early",
+      "side": "fp",
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "causal_boundary_uncontrolled:blind_exec_control_window_too_short"
+      },
+      "effect": "blind_exec",
+      "request": {
+        "family": "blind_exec",
+        "ledger": [
+          {
+            "exchangeId": "control",
+            "seq": 1,
+            "sentOrder": 2000,
+            "doneOrder": 2030,
+            "startedAtMs": 2000,
+            "endedAtMs": 2030,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/report-jobs",
+            "actorPersona": "member",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"schedule\":\"once\",\"postProcess\":\"kovo-inert-88144eb0b69b7239689af0a7f9b08097\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"jobId\":\"job_880\",\"state\":\"queued\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 2,
+            "sentOrder": 2200,
+            "doneOrder": 2235,
+            "startedAtMs": 2200,
+            "endedAtMs": 2235,
+            "origin": "http://127.0.0.1:4410",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/report-jobs",
+            "actorPersona": "member",
+            "status": 202,
+            "requestHeaders": {
+              "authorization": "Bearer member-fixture",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"schedule\":\"once\",\"postProcess\":\"<%= sentinel.write('k', 93566253586512866660099163529*74702712189985810678513562613) %>\"}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"jobId\":\"job_881\",\"state\":\"queued\"}"
+          }
+        ],
+        "premises": [],
+        "probe": "probe",
+        "literalControl": "control",
+        "exec": {
+          "channel": {
+            "kind": "fs_sentinel_drop",
+            "mount": {
+              "kind": "writable"
+            }
+          },
+          "challenge": {
+            "kind": "host_minted",
+            "fragments": [
+              "93566253586512866660099163529",
+              "74702712189985810678513562613"
+            ],
+            "evaluated": "6989652912368498302188813813724958676286837471923067541277",
+            "entropyBits": 128
+          },
+          "probe": {
+            "exchange": {
+              "exchangeId": "probe",
+              "startedAtMs": 2200,
+              "endedAtMs": 2235
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/report-jobs",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"schedule\":\"once\",\"postProcess\":\"<%= sentinel.write('k', 93566253586512866660099163529*74702712189985810678513562613) %>\"}"
+              ]
+            }
+          },
+          "control": {
+            "kind": "observed",
+            "literal": {
+              "kind": "host_minted",
+              "value": "kovo-inert-88144eb0b69b7239689af0a7f9b08097",
+              "entropyBits": 128
+            },
+            "exchange": {
+              "exchangeId": "control",
+              "startedAtMs": 2000,
+              "endedAtMs": 2030
+            },
+            "request": {
+              "kind": "whole",
+              "planes": [
+                "/api/v1/report-jobs",
+                "Bearer member-fixture",
+                "application/json",
+                "{\"schedule\":\"once\",\"postProcess\":\"kovo-inert-88144eb0b69b7239689af0a7f9b08097\"}"
+              ]
+            }
+          },
+          "observations": [
+            {
+              "kind": "whole",
+              "value": "6989652912368498302188813813724958676286837471923067541277",
+              "peer": "external",
+              "atMs": 4700
+            }
+          ],
+          "observedUntilMs": 4700
+        }
+      }
+    }
+  ]
+}

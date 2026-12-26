@@ -36,7 +36,7 @@ export const STATELESS = stackOf(WEB, WORKER)
 
 /** `listing`: what the app containers' file listing does (`fails` leaves a real discovery gap). */
 export function attached(
-  t: TestContext,
+  t: Pick<TestContext, 'after' | 'signal'>,
   topology: ShimTopology,
   listing: 'empty' | 'fails' = 'empty',
 ) {

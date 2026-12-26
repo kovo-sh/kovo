@@ -49,6 +49,7 @@ import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonica
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
 import { isKisBindingLedger, isRec } from './kis-capsule-arms.ts'
+import { factsAndClaimListsDecode, resolveExchangeClaims } from './kis-exchange-claims-codec.ts'
 import {
   decodeKisTenantHierarchy,
   encodeKisTenantHierarchy,
@@ -58,6 +59,7 @@ import {
   capsuleFactViewOf,
   capsuleRunWideClaimOf,
   headerContractRemintable,
+  isKisScenarioFamily,
   scenarioCapsuleParses,
   withCapsuleArmIdentities,
   type KisScenarioSnapshotV1,
@@ -658,9 +660,11 @@ export const inlineKernelInputSnapshot = (s: KernelInputSnapshotV1): unknown =>
 
 /** The strict envelope codecs every capsule shares, whichever custody it carries. */
 const envelopeDecodes = (s: {
+  readonly facts: readonly unknown[]
   readonly canaries: readonly unknown[]
   readonly claims: object
 }): boolean =>
+  factsAndClaimListsDecode(s.facts, { ...s.claims }) &&
   s.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok) &&
   decodeKisTenantHierarchy(s.claims).kind !== 'malformed'
 
@@ -690,7 +694,7 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
     return null
   // Planted-row slots and mint custody (`purpose` + `draw`) decode losslessly or the capsule is refused.
   // DJ-GFT S3: a recorded tenant hierarchy decodes strictly (canonical sorted pairs) or the capsule is refused.
-  if (!envelopeDecodes({ canaries: v.canaries, claims: v.claims })) return null
+  if (!envelopeDecodes({ facts: v.facts, canaries: v.canaries, claims: v.claims })) return null
   // P2-2B-3: the legacy `browser_exec` capsule family is retired (its rows replay as causal capsules only).
   if (v.browserExec !== undefined) return null
   // Likewise a `header_contract` capsule carries exactly its kernel input, in one of the two kernel modes.
@@ -712,9 +716,13 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   // PGI E5: a recorded run-grant custody plane decodes whole (canonically re-encoded) or the capsule is refused.
   const custody = decodeCustodyPlane(v)
   if (custody.kind === 'malformed') return null
-  return (custody.kind === 'recorded'
+  const capsule = (custody.kind === 'recorded'
     ? { ...v, runGrantCustody: custody.plane }
     : v) as unknown as KernelInputSnapshotV1
+  // Only an exchange-fact capsule's `facts` are its kernel input: every other family (a round-less legacy
+  // `query_differential` row too) cites ids its persisted facts never held.
+  if (causal || headerContract || isKisScenarioFamily(v.oracle)) return capsule
+  return resolveExchangeClaims(capsule.facts, capsule.claims).kind === 'resolved' ? capsule : null
 }
 
 /** The store allocates the per-run `attemptIndex` atomically at insert time (never a process-memory counter). */

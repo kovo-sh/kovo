@@ -14,18 +14,24 @@ import {
   type DbPlantExecutor,
   type DbSchemaGraph,
 } from './db-plant.ts'
-import { connKey, redactSecrets } from './lab-db-anchor.ts'
+import { connKey, dbUnreachable, redactSecrets, type TransientLabDbGap } from './lab-db-anchor.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-/** One candidate after its catalog introspection; `why` is scrubbed of the candidate's password. */
+/** A candidate whose own catalog answered. */
+export interface VerifiedDbCandidate {
+  readonly kind: 'verified'
+  readonly conn: DbConnection
+  readonly plant: DbPlant
+  readonly graph: DbSchemaGraph
+}
+
+/**
+ * One candidate after its catalog introspection. A failed one is always a transient gap (a server still starting
+ * refuses exactly like one that never answers); its detail is scrubbed of the candidate's password.
+ */
 export type DbCandidate =
-  | {
-      readonly kind: 'verified'
-      readonly conn: DbConnection
-      readonly plant: DbPlant
-      readonly graph: DbSchemaGraph
-    }
-  | { readonly kind: 'skipped'; readonly conn: DbConnection; readonly why: string }
+  | VerifiedDbCandidate
+  | { readonly kind: 'skipped'; readonly conn: DbConnection; readonly gap: TransientLabDbGap }
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -40,7 +46,8 @@ export async function introspectCandidate(
     return { kind: 'verified', conn, plant, graph: await plant.introspect(signal) }
   } catch (err) {
     signal.throwIfAborted()
-    return { kind: 'skipped', conn, why: redactSecrets(`${conn.engine}: ${errText(err)}`, [conn]) }
+    const detail = redactSecrets(`${conn.engine}: ${errText(err)}`, [conn])
+    return { kind: 'skipped', conn, gap: dbUnreachable(detail) }
   }
 }
 
@@ -94,16 +101,20 @@ async function isNoDbServer(
   return names !== null && !SERVER_PROCESSES.some(name => names.has(name))
 }
 
-/** Every distinct candidate of `conns` introspected, in order, without those of a container that is no DB server. */
+/**
+ * Every distinct candidate of `conns` introspected, in order, without those of a container that is no DB server. One an
+ * earlier survey verified (`known`, by `connKey`) is answered from it, never introspected again.
+ */
 export async function surveyDbCandidates(
   conns: readonly DbConnection[],
   exec: DbPlantExecutor,
   signal: AbortSignal,
+  known: ReadonlyMap<string, VerifiedDbCandidate>,
 ): Promise<readonly DbCandidate[]> {
   const distinct = new Map<string, DbConnection>()
   for (const conn of conns) if (!distinct.has(connKey(conn))) distinct.set(connKey(conn), conn)
   const candidates = await Promise.all(
-    [...distinct.values()].map(conn => introspectCandidate(conn, exec, signal)),
+    [...distinct].map(([key, conn]) => known.get(key) ?? introspectCandidate(conn, exec, signal)),
   )
   const silent = new Set<string>()
   for (const { kind, conn } of candidates)

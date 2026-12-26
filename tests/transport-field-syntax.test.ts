@@ -171,7 +171,7 @@ describe('WebSocket upgrade status line', () => {
       for (const line of ['HTTP/1.1 1010 Switching Protocols', 'HTTP/1.1 2000']) {
         const handshake = await upgradeWith(line)
         assert.equal(handshake.status, 0, line)
-        assert.equal(handshake.accepted, false, line)
+        assert.equal(handshake.verdict.kind, 'http_refused', line)
       }
     },
   )
@@ -180,7 +180,7 @@ describe('WebSocket upgrade status line', () => {
     for (const line of ['HTTP/1.1 101 Switching Protocols', 'HTTP/1.0 101']) {
       const handshake = await upgradeWith(line)
       assert.equal(handshake.status, 101, line)
-      assert.equal(handshake.accepted, true, line)
+      assert.equal(handshake.verdict.kind, 'accepted', line)
     }
   })
 })

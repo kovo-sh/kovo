@@ -1076,7 +1076,7 @@ describe('W1 R3c: the minted pre-W1 marker survives KIS hydration; a recorded on
       failedStage: null,
       facts,
       personas: [],
-      claims: { probe: 'ex-1' },
+      claims: { probe: 'ex-1', anonControls: [], controls: [], transcript: null },
       canaries: [],
       policyPremise: null,
       verdict: { confirmed: false, reasonCode: null, rejectedBy: null, reason: 'r' },
