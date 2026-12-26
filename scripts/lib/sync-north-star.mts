@@ -1,4 +1,13 @@
-import { closeSync, constants, existsSync, fstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  opendirSync,
+  readSync,
+  statSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { renderFrictionMetric } from '../agent-friction-census.mts'

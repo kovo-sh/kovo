@@ -23,7 +23,8 @@ const UNWIRED = 'scripts/unwired-baseline.json'
 const RESET = join(ROOT, 'scripts/lib/merge-train-generated-reset.mts')
 
 /** A module whose every export is unwired. */
-const unwired = (...names: string[]) => names.map(n => `export const ${n} = 1\n`).join('') || 'void 0\n'
+const unwired = (...names: string[]) =>
+  names.map(n => `export const ${n} = 1\n`).join('') || 'void 0\n'
 
 const exportsOf = (text: string) =>
   (JSON.parse(text) as { baselinedExports: string[] }).baselinedExports
@@ -58,7 +59,11 @@ function fixture(t: TestContext) {
   writeFileSync(RATCHET, GENERATOR)
   const env = hermeticHostEnv(join(sandbox, 'host'), {
     KOVO_POOL_OFF: '1',
-    KOVO_MANIFEST_UNWIRED_REGEN_CMD: JSON.stringify([process.execPath, RATCHET, '--write-baseline']),
+    KOVO_MANIFEST_UNWIRED_REGEN_CMD: JSON.stringify([
+      process.execPath,
+      RATCHET,
+      '--write-baseline',
+    ]),
     KOVO_MANIFEST_UNWIRED_CHECK_CMD: JSON.stringify([process.execPath, RATCHET]),
   })
   const dir = join(sandbox, 'repo')

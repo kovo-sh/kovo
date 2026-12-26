@@ -316,7 +316,11 @@ test('ratchetRegenVerdict: a new key or a raised count is growth over each copy 
     kind: 'shrink-only',
   })
   assert.deepEqual(
-    ratchetRegenVerdict(doc({ 'core/x.ts': 6, 'core/z.ts': 1 }), committed, doc({ 'core/x.ts': 6 })),
+    ratchetRegenVerdict(
+      doc({ 'core/x.ts': 6, 'core/z.ts': 1 }),
+      committed,
+      doc({ 'core/x.ts': 6 }),
+    ),
     {
       kind: 'growth',
       growth: [

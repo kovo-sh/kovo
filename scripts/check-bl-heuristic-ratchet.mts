@@ -277,8 +277,7 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
 const grownRejectedTags = (allowance: BlHeuristicTotals, scanned: readonly BlFileScan[]) => {
   const was = allowance.debt.files.rejectedSyntacticTags
   return scanned.filter(
-    f =>
-      f.exemptions.filter(e => e.kind === 'rejected_syntactic_tag').length > (was[f.file] ?? 0),
+    f => f.exemptions.filter(e => e.kind === 'rejected_syntactic_tag').length > (was[f.file] ?? 0),
   )
 }
 

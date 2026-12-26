@@ -2,7 +2,7 @@
  * Transition for a generated file deleted from the tree (`RETIRED_GENERATED_PATHS`, merge-train-regen-registry.mts): a
  * branch forked before the deletion that still edits `scripts/bl-heuristic-baseline.json` hits a modify/delete conflict,
  * which every merge path settles by taking the deletion. Real git repos; the resolver runs as its real CLI
- * (merge-train-manifest-conflict.mts) with only the review command stubbed.
+ * (merge-train-manifest-conflict.mts) with only the review command stubbed, the train's compose step in a child process.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -10,16 +10,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { withBookkeepingBaselines } from '../scripts/lib/dispatch-lease-rules.mts'
-import { composeMergeStep } from '../scripts/lib/merge-batch-git-verdict.mts'
-import { splitTrainOwned } from '../scripts/lib/merge-train-owned-paths.mts'
+import { pathToFileURL } from 'node:url'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const RETIRED = 'scripts/bl-heuristic-baseline.json'
-const RESOLVER = resolve(
-  import.meta.dirname,
-  '../scripts/lib/merge-train-manifest-conflict.mts',
-)
+const LIB = resolve(import.meta.dirname, '../scripts/lib')
+const RESOLVER = join(LIB, 'merge-train-manifest-conflict.mts')
 
 /** Main deletes (or, with `keep`, edits) the file after `agents/old` forked and edited it beside `src/a.ts`. */
 function fixture(t: TestContext, o: { keep?: boolean; clash?: boolean } = {}) {
@@ -76,14 +72,32 @@ test('a branch that edited the deleted file merges: the deletion wins, its other
   assert.equal(f.git('status', '--porcelain'), '')
 })
 
+/** `expr` over the named exports of scripts/lib modules, evaluated in a child node process; its JSON value. */
+function inChild(
+  f: { readonly dir: string; readonly env: NodeJS.ProcessEnv },
+  imports: Readonly<Record<string, string>>,
+  expr: string,
+): unknown {
+  const lines = Object.entries(imports).map(
+    ([name, file]) => `import { ${name} } from ${JSON.stringify(pathToFileURL(join(LIB, file)).href)}`,
+  )
+  const script = [...lines, `console.log(JSON.stringify(${expr}))`].join('\n')
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    ...{ cwd: f.dir, env: f.env, encoding: 'utf8' },
+  })
+  assert.equal(r.status, 0, r.stderr)
+  return JSON.parse(r.stdout)
+}
+
 test("the train's worktree-less compose step resolves the same conflict", t => {
   const f = fixture(t)
-  const step = composeMergeStep({
-    ...{ repo: f.dir, head: f.base, message: 'Merge agents/old', env: f.env },
-    branch: { name: 'agents/old', sha: f.branch },
-  })
+  const member = JSON.stringify({ name: 'agents/old', sha: f.branch })
+  const step = inChild(
+    f,
+    { composeMergeStep: 'merge-batch-git-verdict.mts' },
+    `composeMergeStep({ repo: process.cwd(), head: '${f.base}', message: 'm', env: process.env, branch: ${member} })`,
+  ) as { kind: string; sha: string }
   assert.equal(step.kind, 'resolved', JSON.stringify(step))
-  if (step.kind !== 'resolved') return
   assert.equal(f.git('ls-tree', '-r', '--name-only', step.sha), 'src/a.ts\nsrc/b.ts')
 })
 
@@ -112,8 +126,16 @@ test('fails closed: both sides still holding the file, or any real conflict besi
   }
 })
 
-test('the enqueue precheck waives the path and the lease gate admits an edit of it', () => {
-  assert.deepEqual(splitTrainOwned([RETIRED, 'src/a.ts']), { owned: [RETIRED], others: ['src/a.ts'] })
-  const audit = withBookkeepingBaselines({ ok: false, outOfLease: [RETIRED] }, { allowLedgers: true })
+test('the enqueue precheck waives the path and the lease gate admits an edit of it', t => {
+  const [split, audit] = inChild(
+    fixture(t),
+    {
+      splitTrainOwned: 'merge-train-owned-paths.mts',
+      withBookkeepingBaselines: 'dispatch-lease-rules.mts',
+    },
+    `[splitTrainOwned(['${RETIRED}', 'src/a.ts']), ` +
+      `withBookkeepingBaselines({ ok: false, outOfLease: ['${RETIRED}'] }, { allowLedgers: true })]`,
+  ) as unknown[]
+  assert.deepEqual(split, { owned: [RETIRED], others: ['src/a.ts'] })
   assert.deepEqual(audit, { ok: true, outOfLease: [], bookkeeping: [RETIRED] })
 })

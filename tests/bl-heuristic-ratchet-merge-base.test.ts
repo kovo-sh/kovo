@@ -5,12 +5,13 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { blRepo, blRepoAt, regexes } from './helpers/bl-ratchet-fixture.ts'
 
+const FACTORY = join(import.meta.dirname, '../scripts/bitter-lesson-factory.mts')
 const A = 'src/server/core/a.ts'
 const B = 'src/server/core/b.ts'
 const APP = 'src/server/app/w.ts'
@@ -219,4 +220,35 @@ test("a member's cut composes with hits main moved into the same file after the 
   const merged = r.ratchet()
   assert.equal(merged.status, 0, merged.stderr)
   assert.match(merged.stdout, /regexHits 2\/5/)
+})
+
+test('bitter-lesson-factory --record-wave measures the same base; growth and a missing base are refused', t => {
+  const r = blRepo(t, BASE)
+  const base = r.git('rev-parse', 'HEAD')
+  const out = mkdtempSync(join(tmpdir(), 'kovo-bl-factory-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
+  const replay = join(out, 'replay.json')
+  const totals = { regressions: 0, cleanTwinFPs: 0, replayed: 1, cleanTwinSnapshotsEvaluated: 1 }
+  writeFileSync(replay, JSON.stringify({ totals, incomplete: false }))
+  const { KOVO_GATE_BASE_REF: _base, ...env } = process.env
+  const record = (id: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        ...[FACTORY, '--record-wave', '--id', id, '--cluster', 'core', '--sha', base],
+        ...['--replay-json', replay, '--ledger', join(out, 'ledger.json')],
+      ],
+      { cwd: r.dir, env: { ...env, KOVO_STATIC_CHECK_CACHE: 'off' }, encoding: 'utf8' },
+    )
+  assert.equal(record('w0').status, 2, 'HEAD is the root commit: no base')
+  r.commit({ [A]: regexes(1) })
+  const ok = record('w1')
+  assert.equal(ok.status, 0, ok.stderr)
+  const { recorded } = JSON.parse(ok.stdout)
+  assert.deepEqual(recorded.delta.cluster, { regexHits: -2, wordlistSets: 0 })
+  assert.equal(recorded.baseline.commit, base)
+  r.commit({ [APP]: regexes(5) })
+  const grown = record('w2')
+  assert.equal(grown.status, 1, grown.stdout)
+  assert.match(grown.stderr, /heuristics grew vs base/)
 })

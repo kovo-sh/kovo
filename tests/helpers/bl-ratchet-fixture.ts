@@ -9,10 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 
-export const BL_RATCHET = join(
-  import.meta.dirname,
-  '../../scripts/check-bl-heuristic-ratchet.mts',
-)
+export const BL_RATCHET = join(import.meta.dirname, '../../scripts/check-bl-heuristic-ratchet.mts')
 const { KOVO_GATE_BASE_REF: _base, KOVO_CURRENT_WAVE: _wave, ...INHERITED } = process.env
 /** No inherited base, and no shared findings store. */
 const ENV = { ...INHERITED, KOVO_STATIC_CHECK_CACHE: 'off' }
