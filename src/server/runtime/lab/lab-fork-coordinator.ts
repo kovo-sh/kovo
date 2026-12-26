@@ -213,7 +213,7 @@ export interface ForkTargetAdapter<Facts, K extends ForkTemplateKey> {
   /** The target on `key`'s template, or why nothing can be launched on it now. */
   targetOf(runId: string, facts: Facts, key: K): ForkTarget | UnsettledFinding
   /** The fork primary's own memory limit. */
-  memoryLimitOf(key: K): string
+  memoryLimitOf(facts: Facts, key: K): string
   /** The proxy that serves the run's `fork.sock`. */
   ingress(runId: string, key: K, signal: AbortSignal): Promise<ForkIngressBinding>
   /** Drop what the run holds here (idempotent; a failed drop is retried by the next). */
@@ -343,8 +343,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       keyOf: runId => adapter.keyOf(runId),
       start: (runId, signal, meter) => this.#start(runId, signal, meter),
       survey: (runId, started, exec, signal) => this.#survey(runId, started, exec, signal),
-      standbyDepth: (runId, { pg }, key, demand) =>
-        this.#rss.standbyDepth(runId, adapter.memoryLimitOf(key), pg, {
+      standbyDepth: (runId, { pg, facts }, key, demand) =>
+        this.#rss.standbyDepth(runId, adapter.memoryLimitOf(facts, key), pg, {
           ...demand,
           hostAvailableBytes: readHostAvailMemBytes(),
         }),

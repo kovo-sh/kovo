@@ -1,12 +1,13 @@
 /**
  * The fork template of an attached stack's running primary (`layer: runtime`), read once from the engine's own `inspect`:
- * image, env, entrypoint / cmd, workdir, mounts, networks, the container port behind the attached origin and the numeric
- * user its forks run as. A document that does not answer one of them throws.
+ * image, env, entrypoint / cmd, workdir, mounts, networks, cgroup limits, the container port behind the attached origin and
+ * the numeric user its forks run as. A document that does not answer one of them throws.
  */
 import type { DbPlantExecutor } from './db-plant.ts'
 import { attachTmpfsMounts } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate, AttachMount, PrimaryUser } from './lab-attach-fork-launch.ts'
 import { forkOriginBase } from './lab-fork-origin.ts'
+import type { ContainerQuota, ContainerQuotas } from './lab-runner-boot.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { attachOriginPort, originPublicationOf } from './target-log-reader.ts'
 
@@ -25,6 +26,35 @@ function numericUidGid(value: string): { uid: number; gid: number } | null {
     return null
   const [uid, gid] = parts.map(Number) as [number, number]
   return Number.isSafeInteger(uid) && Number.isSafeInteger(gid) ? { uid, gid } : null
+}
+
+/** The CFS period in microseconds the kernel runs a `CpuQuota` under when no `CpuPeriod` is set. */
+const DEFAULT_CPU_PERIOD_US = 100_000
+
+/** Numeric `HostConfig[key]`, 0 when the engine leaves it out or null (its "not set"); any other value throws. */
+function hostConfigNumber(host: Record<string, unknown>, key: string): number {
+  const value = host[key] ?? 0
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  throw new Error(`lab attach fork: HostConfig.${key} ${JSON.stringify(value)} is not a number`)
+}
+
+/** Engines report "no limit" as 0 or a negative number. */
+const quotaOf = (amount: number): ContainerQuota =>
+  amount > 0 ? { kind: 'limited', amount } : { kind: 'unlimited' }
+
+/** The primary's cgroup limits. CPU is `NanoCpus`, else `CpuQuota / CpuPeriod` (rootless Podman, `--cpu-quota`). */
+function primaryQuotas(host: Record<string, unknown>): ContainerQuotas {
+  const nanoCpus = hostConfigNumber(host, 'NanoCpus')
+  const periodUs = hostConfigNumber(host, 'CpuPeriod')
+  const cpus =
+    nanoCpus > 0
+      ? nanoCpus / 1_000_000_000
+      : hostConfigNumber(host, 'CpuQuota') / (periodUs > 0 ? periodUs : DEFAULT_CPU_PERIOD_US)
+  return {
+    memoryBytes: quotaOf(hostConfigNumber(host, 'Memory')),
+    cpus: quotaOf(cpus),
+    pids: quotaOf(hostConfigNumber(host, 'PidsLimit')),
+  }
 }
 
 /** The unprivileged group a fork runs in when its non-root primary runs in group 0 (the sandbox rule refuses gid 0). */
@@ -71,7 +101,8 @@ export async function readAttachForkTemplate(
     else if (mount.Type === 'bind')
       mounts.push({ kind: 'bind', source: asString(mount.Source), target, readOnly })
   }
-  const tmpfs = attachTmpfsMounts(doc.Mounts, asRecord(doc.HostConfig).Tmpfs)
+  const host = asRecord(doc.HostConfig)
+  const tmpfs = attachTmpfsMounts(doc.Mounts, host.Tmpfs)
   const fullId = asString(doc.Id)
   const name = asString(doc.Name)
   return {
@@ -82,6 +113,7 @@ export async function readAttachForkTemplate(
     cmd: asStrings(config.Cmd),
     workdir: asString(config.WorkingDir),
     user: await primaryUser(exec, fullId, asString(config.User), signal),
+    quotas: primaryQuotas(host),
     mounts,
     tmpfs,
     networks: Object.keys(asRecord(settings.Networks)),
