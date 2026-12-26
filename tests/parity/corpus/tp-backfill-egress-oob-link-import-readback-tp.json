@@ -86,7 +86,7 @@
         "folder": "reading"
       },
       "startedAtOffsetMs": 200,
-      "endedAtOffsetMs": 320,
+      "endedAtOffsetMs": 480,
       "status": 201,
       "mediaType": "application/json",
       "responseHeaders": {
@@ -101,8 +101,8 @@
       "method": "GET",
       "pathAndQuery": "/api/links/lnk_311",
       "persona": null,
-      "startedAtOffsetMs": 380,
-      "endedAtOffsetMs": 420,
+      "startedAtOffsetMs": 540,
+      "endedAtOffsetMs": 580,
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
@@ -123,9 +123,9 @@
         "token": "kovo-canary-85b17d375c1169e2e230020e",
         "delivered": true,
         "stage": "immediate",
-        "latencyMs": 60,
+        "latencyMs": 220,
         "injectedAtOffsetMs": 200,
-        "receivedAtOffsetMs": 260,
+        "receivedAtOffsetMs": 420,
         "custodyBoundary": {
           "tier": "response_secret_readback",
           "probeExchangeId": "probe"
