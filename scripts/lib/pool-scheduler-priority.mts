@@ -5,7 +5,7 @@
  *  - Lane: a pick's `priority` (`critical|high|normal|low` or `p0..p3`, any case; CLI `pick --priority`, else
  *    `KOVO_JOB_PRIORITY`, else `normal`). An unknown value is a usage error, never a silent `normal`.
  *  - P0 preemption (`criticalPlacement`): a `critical` pick of a PREEMPT_JOB_KINDS kind (`coding-worker`,
- *    `pre-enqueue-check`, `worker-gate`) sees live merge-gate leases as their plain live load only (no
+ *    `pre-enqueue-check`, `worker-gate`, `kernel-review`) sees live merge-gate leases as their plain live load only (no
  *    pool-gate-core-reserve top-up, no `yieldsGateNodes` whole-node refusal, so no `gate_cores_reserved` hold) and is
  *    admitted at the gate tier floor (GATE_PRIORITY_ADMISSION_RATIO) instead of the standard one. Every hard safety
  *    refusal stays: lifecycle state, disk floors, PSI ceilings, `insufficient_ram`, the remote worker RAM budget and
@@ -44,6 +44,7 @@ const PREEMPT_JOB_KINDS: readonly string[] = Object.freeze([
   'coding-worker',
   'pre-enqueue-check',
   'worker-gate',
+  'kernel-review',
 ])
 /** Non-critical kinds that yield to a waiting `critical` job. */
 const YIELD_JOB_KINDS: readonly string[] = Object.freeze(['coding-worker', 'pre-enqueue-check'])

@@ -158,7 +158,8 @@ export function kernelParentPostReviews(findings: readonly { reviewId: string }[
  * Write the one-node `--dag` manifest carrying the job and its lease (mode 600, beside the brief). A non-empty
  * `closesPostReviews` rides the node (kovo-dispatch.mjs job key; needs the `--sync-kernel-review` lane). The node always
  * names the `post-merge-p0` emergency (ref = the `fix-p0-<id>` stream): a P0 on a twice-bugfixed `src/server/**` file
- * must still get its owner (repeat-patch-tripwire.mts).
+ * must still get its owner (repeat-patch-tripwire.mts). Its `priority` places its worker, review and checks first
+ * (pool-scheduler-priority); the merge ticket's lane stays the dispatcher's `--merge-priority`.
  */
 export function writeP0DagManifest(
   file: string,
@@ -174,6 +175,7 @@ export function writeP0DagManifest(
     promptFile: job.promptFile,
     model: 'opus',
     mode: 'implement',
+    priority: 'critical',
     lease: [...job.lease],
     emergency: 'post-merge-p0',
     emergencyRef: job.stream,
