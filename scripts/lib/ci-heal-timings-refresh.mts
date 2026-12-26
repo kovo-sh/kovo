@@ -79,7 +79,9 @@ function refresh(o: RefreshInput): void {
   /** True while an earlier refresh is still in the train, or was already tried on this newest green run. */
   const alreadyTried = (): boolean => {
     const ref = `refs/heads/${SEED_REFRESH_BRANCH}`
-    const [sha, base] = git('for-each-ref', '--format=%(objectname) %(parent)', ref).trim().split(' ')
+    const [sha, base] = git('for-each-ref', '--format=%(objectname) %(parent)', ref)
+      .trim()
+      .split(' ')
     if (!sha || !base) return false
     const attempts = [{ outcome: 'enqueued', stream: SEED_REFRESH_STREAM, sha }]
     const fate = healHandoffFate({ ...o, failedHead: base, rs: { attempts } })

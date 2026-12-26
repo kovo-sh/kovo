@@ -32,7 +32,8 @@ function sandbox(t: TestContext) {
   }
   const run = (file: string, args: string[]) =>
     spawnAsync(t, file, args, { cwd: dir, env, timeout: 10_000 })
-  const node = (script: string, args: string[]) => run(process.execPath, [join(ROOT, script), ...args])
+  const node = (script: string, args: string[]) =>
+    run(process.execPath, [join(ROOT, script), ...args])
   return { dir, env, run, node }
 }
 

@@ -192,7 +192,9 @@ describe(
         assert.ok(existsSync(join(wt, from)), `${from} stays in place`)
       }
       assert.ok(
-        out.includes('action=test_renamed from=tests/zq9-free-map.test.ts to=tests/free-map.test.ts'),
+        out.includes(
+          'action=test_renamed from=tests/zq9-free-map.test.ts to=tests/free-map.test.ts',
+        ),
         out,
       )
       assert.ok(existsSync(join(wt, 'tests/free-map.test.ts')))

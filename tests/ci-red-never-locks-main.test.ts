@@ -541,7 +541,10 @@ console.log(JSON.stringify({ entries }))
       sb.github([sb.runOf(tip, 'success', over)], fastJobs(), log)
     green()
     const tickets = () =>
-      JSON.parse(readFileSync(queue, 'utf8')) as Record<'branch' | 'sha' | 'priority' | 'state', string>[]
+      JSON.parse(readFileSync(queue, 'utf8')) as Record<
+        'branch' | 'sha' | 'priority' | 'state',
+        string
+      >[]
     const settle = (state: string) =>
       writeFileSync(queue, JSON.stringify(tickets().map(e => ({ ...e, state }))))
     const logReads = () => sb.ghCalls().filter(c => c.endsWith('--log')).length

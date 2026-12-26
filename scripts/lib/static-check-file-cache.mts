@@ -95,13 +95,7 @@ type ModuleImport =
   | { readonly kind: 'opaque' }
 
 function parseModuleImports(text: string): ModuleImport[] {
-  const sf = ts.createSourceFile(
-    'module.ts',
-    text,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  )
+  const sf = ts.createSourceFile('module.ts', text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
   const out: ModuleImport[] = []
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
