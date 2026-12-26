@@ -100,8 +100,12 @@ interface AttachReply {
 }
 
 export interface ContainerEngine {
-  /** `PATH` + `DOCKER_HOST` for a child process that must reach this engine. */
-  readonly env: Readonly<Record<'PATH' | 'DOCKER_HOST', string>>
+  /**
+   * `PATH` + `DOCKER_HOST` for a child process that must reach this engine, and `GLIBC_TUNABLES`: a scan forks about 160
+   * `docker` calls off a 500 MB process, and huge pages for its malloc heap make each fork copy far fewer page tables
+   * (a third of the scan's system time). Memory advice only; a host without `madvise` huge pages ignores it.
+   */
+  readonly env: Readonly<Record<'PATH' | 'DOCKER_HOST' | 'GLIBC_TUNABLES', string>>
   /** Register `image`'s rootfs: the host directory behind its workdir. */
   addImage(image: string, workdir: string, hostDir: string): void
   /** `docker run --detach` of a target the operator started; resolves with its published loopback origin. */
@@ -760,6 +764,7 @@ export async function startProcessContainerEngine(
   const engine = new ProcessContainerEngine(host, dir, {
     PATH: [bin, process.env.PATH ?? ''].join(delimiter),
     DOCKER_HOST: `unix://${socketPath}`,
+    GLIBC_TUNABLES: 'glibc.malloc.hugetlb=1',
   })
   await listenDisposable(
     host,

@@ -52,6 +52,16 @@ test('the live scan entry loads the TypeScript compiler at startup, before any p
   assert.ok(eagerImports('src/server/execution.ts').includes(COMPILER))
 })
 
+test('the scan CLI never loads the operator-chat session or the patch workflow at startup', () => {
+  const closure = eagerClosure('scripts/lib/cli-scan.ts')
+  for (const reader of ['planner/exec-recon-planner-coordinator', 'execution-patch-workflow'])
+    assert.ok(closure.has(`src/server/orchestration/${reader}.ts`), `the walk reaches ${reader}.ts`)
+  for (const onDemand of ['runtime/agent/agent-session', 'remediation/patch-workflow'])
+    assert.equal(closure.has(`src/server/${onDemand}.ts`), false, `${onDemand}.ts loads on demand`)
+  const durable = [...closure].filter(([, specs]) => specs.includes('@earendil-works/pi-durable'))
+  assert.deepEqual(durable, [], 'only the operator chat needs the durable-session package')
+})
+
 test('rendering the SDK declaration never loads the prove dispatch stack', () => {
   const closure = eagerClosure(`${PROVE}/kovo-sdk-dts.ts`)
   assert.ok(closure.has(`${PROVE}/sdk-auth-jar-spec.ts`), 'the walk reaches the jar declaration')
