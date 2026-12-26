@@ -107,7 +107,7 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
 Merge Ops owns (standing lease, single writer at a time via its own streams): `scripts/merge-batch.mjs`,
 `scripts/merge-queue-daemon.mjs`, `scripts/merge-stream.sh`, `scripts/lib/merge-train-*`, `scripts/lib/merge-queue-*`, `scripts/lib/merge-batch-*`, `scripts/lib/merge-status.mts`, `scripts/lib/merge-infra-*`,
 `scripts/lib/pre-enqueue-*`, `scripts/worker-gate.sh`, `scripts/lib/test-impact.ts`, `scripts/lib/post-merge-review*`, `scripts/lib/post-merge-p0-*`,
-the repair section of `scripts/kovo-dispatch*.mjs`, merge-train tests. Everything else → `@coordinator`. `~/foundry` →
+`scripts/lib/kovo-dispatch-{auto-repair,gate-repair,repair-brief,repair-claim,merge-failure}.mts`, merge-train tests. Everything else, including every other `kovo-dispatch` file → `@coordinator`. `~/foundry` →
 `@foundry-warm-farm-ops`; hygiene/reaping → `@qa-bug-hunt-hygiene-ops`.
 
 ## 6. Escalate to `@coordinator`
