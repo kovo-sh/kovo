@@ -308,7 +308,7 @@ const RESERVED_PERSONA_REFUSED_COUNTER = 'coding_prove.explore.reserved_persona_
  * the same spelling; a slot the topology left unfilled fails fast). A `reserved` id (a configured roster persona this
  * explore round withholds for prove rounds; empty in a proof round) fails fast as `persona_reserved_for_prove` naming
  * the sendable ids (counted as `RESERVED_PERSONA_REFUSED_COUNTER`, exactly like the dispatch gate's refusal); any other
- * unknown id fails fast with the known ids.
+ * unknown id fails fast with the known ids, the filled slots and a `kovo.user(<real id>)` example.
  */
 export function kovoUserApi(
   users: KovoUsers,
@@ -316,6 +316,20 @@ export function kovoUserApi(
   counter: (name: string) => void,
 ): (id: unknown) => SandboxUser {
   const byId = new Map(users.all.map(u => [u.id, u]))
+  const knownIds = [...byId.keys()].join(', ') || '(none)'
+  const [exampleId] = byId.keys()
+  const usage =
+    exampleId === undefined
+      ? USER_USAGE
+      : `const user = kovo.user(${JSON.stringify(exampleId)}); ${USER_USAGE}`
+  const filledSlots = (): string =>
+    Object.keys(USER_SLOTS)
+      .filter(isUserSlot)
+      .flatMap(slot => {
+        const filler = users[slot]
+        return filler === undefined ? [] : [`${slot} = ${JSON.stringify(filler.id)}`]
+      })
+      .join(', ') || '(none)'
   return id => {
     const user = typeof id === 'string' ? byId.get(id) : undefined
     if (user !== undefined) return user
@@ -323,7 +337,7 @@ export function kovoUserApi(
       counter(RESERVED_PERSONA_REFUSED_COUNTER)
       throw new ProveSandboxApiMisuseError(
         `kovo.user: persona ${id} is reserved for prove rounds (excluded in explore); use a sendable explore ` +
-          `persona: ${[...byId.keys()].join(', ')}`,
+          `persona: ${knownIds}`,
         `${USER_USAGE}; or wrap the ${JSON.stringify(id)} send in kovo.prove({ probe: () => ... }): kovo-run ` +
           'runs a kovo.prove(...) script as a proof round (no --prove flag needed)',
         'persona_reserved_for_prove',
@@ -332,17 +346,16 @@ export function kovoUserApi(
     if (isUserSlot(id)) {
       const slotUser = users[id]
       if (slotUser !== undefined) return slotUser
-      const filled = Object.keys(USER_SLOTS).filter(s => isUserSlot(s) && users[s] !== undefined)
       throw new ProveSandboxApiMisuseError(
-        `kovo.user: no persona of this run fills slot ${id} (filled: ${filled.join(', ')}; ids: ` +
-          `${[...byId.keys()].join(', ')})`,
-        USER_USAGE,
+        `kovo.user: no persona of this run fills slot ${id} (got ${JSON.stringify(id)}); known ids: ${knownIds}; ` +
+          `filled slots: ${filledSlots()}`,
+        usage,
       )
     }
     throw new ProveSandboxApiMisuseError(
-      `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
-        [...byId.keys()].join(', '),
-      USER_USAGE,
+      `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; ` +
+        `known ids: ${knownIds}; filled slots: ${filledSlots()}`,
+      usage,
     )
   }
 }
@@ -376,7 +389,10 @@ export function captureSyncArm(arm: () => ProveBurstArm): Promise<unknown> | nul
   }
   const captured = arm()
   if (captured.redirect === 'follow')
-    throw syncMisuse(`thunk ${slot.index}: redirect: 'follow' is not allowed in a barrier arm`)
+    throw syncMisuse(
+      `thunk ${slot.index}: redirect: 'follow' is not allowed in a barrier arm (an arm is exactly one request); ` +
+        "pass redirect: 'manual' and send any follow-up hop from res.headers.get('location') after kovo.sync resolves",
+    )
   slot.arm = captured
   slot.phase = 'captured'
   slot.captured.resolve()

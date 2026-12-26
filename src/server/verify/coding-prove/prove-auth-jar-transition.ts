@@ -146,7 +146,9 @@ function assertHostCustodiedJarInit(init: unknown, call: NormalizedProveHttpCall
   }
   if (call.redirect === 'follow') {
     throw jarMisuse(
-      "fetch refuses redirect: 'follow'; send each Location hop yourself to keep hop custody",
+      "fetch refuses redirect: 'follow'; send each hop yourself to keep hop custody: " +
+        "const res = await jar.fetch(url, { redirect: 'manual' }); const location = res.headers.get('location'); " +
+        'if (location) await jar.fetch(new URL(location, res.url))',
     )
   }
   for (const name of Object.keys(call.req.headers ?? {})) {
