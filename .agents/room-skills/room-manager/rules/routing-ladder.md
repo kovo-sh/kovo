@@ -53,14 +53,14 @@ Order: **(1)** Codex `--model sol` (`gpt-6.2-sol`, effort `high`, standard tier;
 
 ## Priority lanes (P0–P3)
 
-| Lane              | Use for                                      | Flag                                                                    |
-| :---------------- | :------------------------------------------- | :---------------------------------------------------------------------- |
-| **P0** `critical` | live clean-twin false positive or red `main` | `--priority p0` (aliases `critical\|high\|normal\|low`; DAG `priority`) |
-| **P1** `high`     | approved councils, cutovers, infra unblocks  | `--priority p1`                                                         |
-| **P2** `normal`   | reactive benchmark / OSS-finder recall packs | `--priority p2` (default)                                               |
-| **P3** `low`      | background bug-hunt / hygiene                | `--priority p3`                                                         |
+| Lane              | Use for                                      | Flag                                                                                                                                                                       |
+| :---------------- | :------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **P0** `critical` | live clean-twin false positive or red `main` | `--priority p0` (aliases `critical\|high\|normal\|low`; DAG `priority`); add `--critical-reason merge-infra\|main-red\|p0` (DAG `criticalReason`), else it lands at `high` |
+| **P1** `high`     | approved councils, cutovers, infra unblocks  | `--priority p1`                                                                                                                                                            |
+| **P2** `normal`   | reactive benchmark / OSS-finder recall packs | `--priority p2` (default)                                                                                                                                                  |
+| **P3** `low`      | background bug-hunt / hygiene                | `--priority p3`                                                                                                                                                            |
 
-`--priority` sets pool admission order when the pool is saturated (P0 first; waiting jobs age up one lane every `KOVO_PRIORITY_AGE_BOOST_SEC`, default 1200 s) and the default `--merge-priority` (DAG `mergePriority`; `merge-train-queue.mjs enqueue --priority`), whose lanes also age up so lower lanes never starve. Higher lanes run first; never pause lower-lane intake. The reserved council kernel lane ([`parallelism-and-merging.md`](parallelism-and-merging.md) #7) still applies.
+`--priority` sets pool admission order when the pool is saturated (P0 first; waiting jobs age up one lane every `KOVO_PRIORITY_AGE_BOOST_SEC`, default 1200 s) and the default `--merge-priority` (DAG `mergePriority`; `merge-train-queue.mjs enqueue --priority`), whose lanes also age up so lower lanes never starve. Higher lanes run first; pause new non-P0 feature intake only during a P0 drain ([`parallelism-and-merging.md`](parallelism-and-merging.md#parallelization--pool-saturation) item 1). The reserved council kernel lane ([`parallelism-and-merging.md`](parallelism-and-merging.md) #7) still applies.
 
 ## Guardrails & non-escalations
 
