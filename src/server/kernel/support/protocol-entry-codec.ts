@@ -12,6 +12,7 @@ import {
   decodeMultipartEnvelope,
   decodeProtocolRequest,
   decodeProtocolResponse,
+  decodeRequestArgsMeta,
   graphqlHasTypedTargetDenial,
   inspectGraphqlRequestSlots,
   isBatchOperation,
@@ -433,6 +434,13 @@ function protocolArgsFolded(e: HostTranscriptEntry, transport: string): boolean 
   }
   return false
 }
+/**
+ * c60-99eabd3ad7: the codec read every argument the tRPC / JSON-RPC request carries. A dropped or cut argument list
+ * (multipart tRPC, scalar JSON-RPC params, positional params past the decode bound) leaves `args` empty or a prefix, equal
+ * across calls on different objects; a call that carries no argument decodes. GraphQL binds on its per-slot signature.
+ */
+const protocolArgsDecoded = (e: HostTranscriptEntry, req: DecodedOperation): boolean =>
+  decodeRequestArgsMeta(toEntryReqInput(e), req).decodeSucceeded
 /** B1+B2 fail-closed control-vs-probe argument, per-slot GraphQL query text, and persisted-hash matcher. */
 export function protocolControlArgsMatch(
   c: HostTranscriptEntry,
@@ -461,6 +469,8 @@ export function protocolControlArgsMatch(
       cSlots.some((s, i) => s.canonicalSignature !== tSlots[i]!.canonicalSignature)
     )
       return NO_ARG_MATCH
+  } else if (!protocolArgsDecoded(c, cReq) || !protocolArgsDecoded(termEx, tReq)) {
+    return NO_ARG_MATCH
   }
   const cKeys = Object.keys(cReq.args).sort(),
     tKeys = Object.keys(tReq.args).sort()
