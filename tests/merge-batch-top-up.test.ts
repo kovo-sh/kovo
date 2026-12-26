@@ -197,14 +197,12 @@ test('only tickets the claim would have grouped with the kept members join', asy
       kernel: { nonKernel: false },
       full: { gateLane: 'full' },
       rearmed: {
-        requeues: [
-          {
-            cause: { kind: 'repair' },
-            prevState: 'failed',
-            prevStatus: 'GATE_FAILED',
-            prevSha: 'f',
-          },
-        ],
+        requeues: ['e', 'f'].map(prevSha => ({
+          cause: { kind: 'repair' },
+          prevState: 'failed',
+          prevStatus: 'GATE_FAILED',
+          prevSha,
+        })),
       },
       fits: {},
     },

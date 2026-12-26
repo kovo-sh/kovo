@@ -60,8 +60,9 @@
  * once per distinct line). Halted tickets stay queued and gate as the next cycle's head; polling goes on, so a critical
  * ticket arriving later in the same head gate still stacks. An `unverified` head (its pre-enqueue check reached no
  * verdict; it gates solo, merge-train-batch-size.mts `isolateUnverified`) is speculated on like any head, and a red
- * unverified head discards its candidate as any red head does. So is a head re-armed after a gate failure (it gates solo too): 38 of 41
- * such heads passed their next gate in a day, while holding the queue behind them cost each waiting ticket a whole gate.
+ * unverified head discards its candidate as any red head does. So is a head
+ * re-armed after two gate failures in a row (it gates solo too): most re-armed heads pass their next gate, while holding
+ * the queue behind them cost each waiting ticket a whole gate.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a
