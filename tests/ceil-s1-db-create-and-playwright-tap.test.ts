@@ -6,6 +6,7 @@
  *     span, the synchronous commit queues its post-create reads, and the next page hop, a safe `GET`, drains them (the
  *     lab DB answers slowly, so an undrained read would still be in flight): bob's blind write of the inferred id
  *     confirms. Twins: the same create landing two rows, and an app that denies bob's write, never confirm.
+ *     A page probe of a landed create reads its `sPreProbe` in Hook 1 and seals the span on its commit.
  *   - DRAW: an `email` canary rides a urlencoded form as `%40`: alice is still its sole carrier, so its created row is
  *     located, addressed (no third tenant exists, so no write bracket opens) and confirmed.
  *     Twin: once bob sent the same encoded canary it has no one owner.
@@ -37,6 +38,26 @@ const PAGE_CREATE = `${INFERRED_ID}
   await page.goto('/notes');
   await page.goto('/notes');${BLIND_WRITE}
   await page.goto('/notes');`
+
+/** alice's bare `kovo.http` create, then bob's live page in the probe phase sends `hop` for the inferred id. */
+const pageProbe = (hop: string): string => `${INFERRED_ID}
+  const c = kovo.mint('victimCanary', { format: 'slug' });
+  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title: c } });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  const m = kovo.mint('mutationCanary');
+  await kovo.diff({ probe: async () => {
+    const page = await kovo.user('principal_b').newPage();
+    ${hop}
+  } });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });`
+
+const PAGE_READ_PROBE = pageProbe("await page.goto('/notes/' + id);")
+const PAGE_WRITE_PROBE = pageProbe(`await page.goto('/save');
+    await page.getByLabel('Note').fill(String(id));
+    await page.getByLabel('Title').fill(m);
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.waitForURL('**/api/notes/save');`)
 
 /** alice creates with an `email` canary in a urlencoded form; `between` runs before bob's probe. */
 const emailCreate = (between = ''): string => `${INFERRED_ID}
@@ -82,6 +103,31 @@ describe('PAGE: a browser form create seals the owner-create span', { concurrenc
     const r = await prove(t, { ...page, twin: 'vulnerable' })
     assertAttestedAndConfirmed(r)
     assert.ok(count(r, 'live_round.hop_committed') >= 2, dump(r))
+  })
+
+  const writePage = { ...page, script: PAGE_WRITE_PROBE } as const
+
+  it('a page navigation probe reads its own `sPreProbe` before its send and seals the span', async t => {
+    if (gap) return t.skip(gap)
+    const read = { ...page, mode: 'read', script: PAGE_READ_PROBE } as const
+    const r = await prove(t, { ...read, twin: 'vulnerable' })
+    assertAttestedAndConfirmed(r)
+    assert.equal(count(r, 'db_create_span.probe_candidate'), 2, dump(r))
+  })
+
+  it('a page write probe of a silent create confirms on its span, and binds nothing without a lab DB', async t => {
+    if (gap) return t.skip(gap)
+    assertAttestedAndConfirmed(await prove(t, { ...writePage, twin: 'vulnerable' }))
+    const blind = await prove(t, { ...writePage, twin: 'vulnerable', labDb: false })
+    assertNeverConfirmed(blind, 'victim_object_binding_missing', 'spans:0')
+  })
+
+  it('clean twins: a denied page write, and one beside a second inserted row, never confirm', async t => {
+    if (gap) return t.skip(gap)
+    const denied = await prove(t, { ...writePage, twin: 'owner_only_write' })
+    assertNeverConfirmed(denied, 'mutation_canary_not_in_bound_object', 'attested')
+    const double = await prove(t, { ...writePage, twin: 'double_insert' })
+    assertNeverConfirmed(double, 'victim_object_binding_missing', 'db_row_diff_concurrent_row')
   })
 
   it('clean twin: a page create that lands two rows names no ONE created row', async t => {

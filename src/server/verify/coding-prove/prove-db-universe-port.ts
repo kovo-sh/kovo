@@ -14,7 +14,8 @@ import {
 } from '../../runtime/lab/lab-db-mutation-delta.ts'
 import { roundDbUniverseOf, roundUniverseUseOf, type HopDial } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { DbBracketPhase, RoundState } from './prove-round-state.ts'
+import type { DbBracketPhase } from './prove-db-bracket-ledger.ts'
+import type { RoundState } from './prove-round-state.ts'
 
 type BracketPortCore = Pick<ProveHostCore, 'dbSnapshots' | 'onCounter'>
 const boundOf = (port: ProveHostCore['dbSnapshots']) => (port.kind === 'bound' ? port : null)

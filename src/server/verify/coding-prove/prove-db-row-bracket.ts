@@ -79,7 +79,7 @@ import {
   snapshotPortOn,
 } from './prove-db-universe-port.ts'
 import {
-  bracketPeerOf,
+  selectDischargingPeer,
   captureOn,
   discoverPeerRow,
   liveOwnedRowsOf,
@@ -101,7 +101,8 @@ import { roundHostOrder } from './prove-host-order.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
+import type { DbBracketPhase, DbBracketScope } from './prove-db-bracket-ledger.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { scriptFrameOf } from './unsat-callsite-table.ts'
 import {
@@ -376,7 +377,7 @@ function supersededScopeOf(
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
  * planted, located or pre-seeded (`preSeededTargetOf`) row, or one whose table gives no third-tenant peer a row
- * (`bracketPeerOf`: the kernel's required outsider), only runs `arms`.
+ * (`selectDischargingPeer`: the kernel's required outsider), only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
   core: ProveHostCore,
@@ -447,7 +448,8 @@ export async function bracketDbRowPreWindow(
     planted === null ? [] : peerRow === null ? planted.targets : [...planted.targets, peerRow]
   // No third-tenant peer owns a row here: the bracket could never cite its required outsider, and its open window would
   // only lock the round's own owner baseline read out. The hop keeps its ordinary arms.
-  const peerless = address !== null && bracketPeerOf(core, address, targets, hop.persona) === null
+  const peerless =
+    address !== null && selectDischargingPeer(core, address, targets, hop.persona) === null
   if (peerless && now !== 'blocked')
     core.onCounter?.('coding_prove.db_row_bracket.not_opened.peerless')
   if (
@@ -490,7 +492,12 @@ export async function bracketDbRowPreWindow(
   })
   const anonMode = intent.mode === 'delete' ? 'delete_anon_control' : 'bracket_anon'
   const arm = preProbeAnonArm(core, state, hop, decoded.operationKey, anonMode, onCounter)
-  const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
+  const peer = selectDischargingPeer(
+    core,
+    address,
+    liveOwnedIn(state, ['s0PreControl']),
+    hop.persona,
+  )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const peerArm =
@@ -661,7 +668,12 @@ export async function armDbRowDiffRequest(
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = bracketPeerOf(core, scope, liveOwnedIn(state, ['s0PreControl']), probe.actorPersona)
+  const peer = selectDischargingPeer(
+    core,
+    scope,
+    liveOwnedIn(state, ['s0PreControl']),
+    probe.actorPersona,
+  )
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined)
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }
