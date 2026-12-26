@@ -21,6 +21,9 @@ import {
 } from './helpers/seam-test-factory.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
 
+/** A seam that declares no plain deadline / signal pair. */
+const UNDECLARED = { deadlineMs: null, signal: null } as const
+
 const BROWSER: ScopedBrowserRuntime = {
   openLivePage: unexpectedRuntimeLivePage,
   visitPage: async () => {
@@ -42,13 +45,13 @@ describe('RunTimeHorizon', () => {
   })
 
   it('unbounded_test: names every missing half (a partial horizon is never "bounded")', () => {
-    const none = resolveCodingSwarmSeamContract({ browser: null }, TEST_LIVE_BASE_URL)
+    const none = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: null }, TEST_LIVE_BASE_URL)
     assert.deepEqual(none.horizon, {
       kind: 'unbounded_test',
       reason: 'seam declares no deadlineMs / signal',
     })
     const signalOnly = resolveCodingSwarmSeamContract(
-      { signal: new AbortController().signal, browser: null },
+      { deadlineMs: null, signal: new AbortController().signal, browser: null },
       TEST_LIVE_BASE_URL,
     )
     assert.deepEqual(signalOnly.horizon, {
@@ -67,18 +70,18 @@ describe('horizonEngineBounds (engine config projection)', () => {
   it('bounded hands over both halves; unbounded_test never drops a declared half', () => {
     const signal = new AbortController().signal
     const bounded = { kind: 'bounded', deadlineMs: 7, signal } as const
-    assert.deepEqual(horizonEngineBounds(bounded, {}), { deadlineMs: 7, signal })
+    assert.deepEqual(horizonEngineBounds(bounded, UNDECLARED), { deadlineMs: 7, signal })
     const partial = { kind: 'unbounded_test', reason: 'unit_test' } as const
-    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: 9 }), { deadlineMs: 9 })
-    assert.deepEqual(horizonEngineBounds(partial, { signal }), { signal })
-    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: -1 }), {})
+    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: 9, signal: null }), { deadlineMs: 9 })
+    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: null, signal }), { signal })
+    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: -1, signal: null }), {})
   })
 })
 
 describe('TargetMode + RunRepoPort', () => {
   it('whitebox: a mounted repo (trimmed) under container /repos', () => {
     const c = resolveCodingSwarmSeamContract(
-      { browser: null, v9RepoDir: ' /tmp/app ' },
+      { ...UNDECLARED, browser: null, v9RepoDir: ' /tmp/app ' },
       TEST_LIVE_BASE_URL,
     )
     assert.deepEqual(c.repo, { kind: 'mounted', repoRoot: '/tmp/app', containerPath: '/repos' })
@@ -92,7 +95,7 @@ describe('TargetMode + RunRepoPort', () => {
 
   it('blackbox: no / blank repo dir is an explicit absence', () => {
     for (const v9RepoDir of [undefined, null, '', '   ']) {
-      const c = resolveCodingSwarmSeamContract({ browser: null, v9RepoDir }, TEST_LIVE_BASE_URL)
+      const c = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: null, v9RepoDir }, TEST_LIVE_BASE_URL)
       assert.deepEqual(c.repo, { kind: 'absent_blackbox' })
       assert.deepEqual(c.targetMode, { kind: 'blackbox', liveBaseUrl: TEST_LIVE_BASE_URL })
       assert.equal(targetModeRepoRoot(c.targetMode), null)
@@ -107,13 +110,13 @@ describe('TargetMode + RunRepoPort', () => {
 
 describe('RunBrowserPort', () => {
   it('available: the bound ScopedBrowser itself', () => {
-    const c = resolveCodingSwarmSeamContract({ browser: BROWSER }, TEST_LIVE_BASE_URL)
+    const c = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: BROWSER }, TEST_LIVE_BASE_URL)
     assert.equal(c.browser.kind, 'available')
     assert.equal(c.browser.kind === 'available' && c.browser.browser, BROWSER)
   })
 
   it('unavailable: a run composed without a browser names its reason', () => {
-    const c = resolveCodingSwarmSeamContract({ browser: null }, TEST_LIVE_BASE_URL)
+    const c = resolveCodingSwarmSeamContract({ ...UNDECLARED, browser: null }, TEST_LIVE_BASE_URL)
     assert.deepEqual(c.browser, { kind: 'unavailable', reason: 'disabled_by_config' })
   })
 })

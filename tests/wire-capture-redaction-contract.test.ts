@@ -5,7 +5,16 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CapturedWireVault, scrubWireBody } from '../src/server/engine/captured-wire-vault.ts'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  CapturedWireVault,
+  scrubAttestedAuthHeaders,
+  scrubWireBody,
+} from '../src/server/engine/captured-wire-vault.ts'
+import { createCassetteRecorder } from '../src/server/engine/cassette.ts'
+import { toWitnessSnapshot } from '../src/server/engine/live-role-denial-classify.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const SECRET = 'sk_live_9f8e7d6c5b4a3f2e1d0c'
@@ -113,4 +122,50 @@ test('registered named secrets are scrubbed from bodies whose keys look benign',
     secrets: [{ placeholder: '[persona:secret]', value: SECRET }],
   })
   assert.ok(!frame.rawRequestBody!.includes(SECRET))
+})
+
+/** `JSON.parse` keeps `__proto__` an own key (an object literal would set the prototype instead). */
+const protoKeyed = (): Record<string, string> =>
+  JSON.parse('{"__proto__":"p1","constructor":"c1","x-team-id":"team-42"}')
+const PROTO_ENTRIES = Object.entries(protoKeyed())
+
+test('captured request and response headers named after Object.prototype members round-trip', () => {
+  const frame = recordOne({ requestHeaders: protoKeyed(), responseHeaders: protoKeyed() })
+  assert.deepEqual(Object.entries(frame.requestHeaders), PROTO_ENTRIES)
+  assert.deepEqual(Object.entries(frame.responseHeaders), PROTO_ENTRIES)
+})
+
+test('attested-auth scrub and witness snapshots keep every header, digesting only attested names', () => {
+  const scrubbed = scrubAttestedAuthHeaders(protoKeyed(), ['x-team-id'])
+  assert.deepEqual(Object.entries(scrubbed).slice(0, 2), PROTO_ENTRIES.slice(0, 2))
+  assert.notEqual(scrubbed['x-team-id'], 'team-42')
+  const ex = { exchangeId: 'ex-1', requestHeaders: protoKeyed(), status: 200 }
+  const snapshot = toWitnessSnapshot(
+    ex as unknown as Parameters<typeof toWitnessSnapshot>[0],
+    ORIGIN,
+    'GET',
+    'alice',
+    1,
+    [],
+  )
+  assert.deepEqual(Object.entries(snapshot.requestHeaders ?? {}), PROTO_ENTRIES)
+})
+
+test('a recorded cassette tool call keeps argument keys named after Object.prototype members', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cassette-proto-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'c.jsonl')
+  const recorder = createCassetteRecorder(path, { manifest: { app: 'app-a' } })
+  recorder.recordWireTurn(
+    { messages: [] },
+    {
+      assetKey: 'a',
+      turnIndex: 1,
+      text: '',
+      toolCalls: [{ name: 'fetch', arguments: { headers: protoKeyed() } }],
+      stopReason: 'stop',
+    },
+  )
+  const turn = JSON.parse(readFileSync(path, 'utf8').trim().split('\n')[1]!)
+  assert.deepEqual(Object.entries(turn.toolCalls[0].arguments.headers), PROTO_ENTRIES)
 })

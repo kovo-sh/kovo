@@ -48,13 +48,13 @@ function collapseLineBreaks(text: string): string {
 
 /** Preserve EVERY string field of broker audit meta (re-redacted, bounded) so denial context is never dropped. */
 function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly NamedSecret[]): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(meta ?? {})) {
     const c = typeof v === 'string' ? collapseLineBreaks(redact(v, secrets)).trim() : ''
-    if (c) out[k] = c.length > 512 ? `${c.slice(0, 512)}…` : c
+    if (c) out.set(k, c.length > 512 ? `${c.slice(0, 512)}…` : c)
   }
-  if (!out.code && meta?.reasonCode === 'approval_required') out.code = V9_STATE_CHANGE_DENIAL_CODE
-  return out
+  if (!out.get('code') && meta?.reasonCode === 'approval_required') out.set('code', V9_STATE_CHANGE_DENIAL_CODE)
+  return Object.fromEntries(out)
 }
 
 /** Public Tier-3 state change: active operator lease (shared `authorizeStateChange`, as v8), else Tier-3 `yolo` (never `prod_readonly`

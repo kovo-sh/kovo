@@ -95,7 +95,7 @@ function workspaceOver(
       },
     },
   })
-  const st = { seam: { v9RepoDir: repo }, bump }
+  const st = { seam: { v9RepoDir: repo, signal: null }, bump }
   const port = { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') } as const
   const binding = bindSeamWorkspace(st, port, () => {})
   assert.ok(binding.kind === 'docker_pool')

@@ -27,11 +27,17 @@ const requiredMembers: readonly true[] = [
   true satisfies RequiredMember<MinimalSwarmRuntime, 'workspaces'>,
   true satisfies RequiredMember<SeamCodingSwarmRuntime, 'workspaces'>,
   true satisfies RequiredMember<V9Option7ExecutionSeam, 'getMetrics'>,
+  true satisfies RequiredMember<V9Option7ExecutionSeam, 'deadlineMs'>,
+  true satisfies RequiredMember<V9Option7ExecutionSeam, 'signal'>,
+  true satisfies RequiredMember<V9Option7ExecutionSeam, 'onEvent'>,
+  true satisfies RequiredMember<V9Option7ExecutionSeam, 'onTurn'>,
+  true satisfies RequiredMember<V9Option7ExecutionSeam, 'onComplete'>,
+  true satisfies RequiredMember<V9Option7ExecutionSeam, 'onError'>,
 ]
 
 describe('recall seam port optionality', () => {
   it('the ratchet passes with the burned-down entries gone from code and baseline', () => {
-    assert.equal(requiredMembers.length, 4)
+    assert.equal(requiredMembers.length, 10)
     const r = spawnSync(process.execPath, ['scripts/check-port-optionality.mts', '--json'], {
       cwd: ROOT,
       encoding: 'utf8',
@@ -45,7 +51,7 @@ describe('recall seam port optionality', () => {
     }
     assert.deepEqual(report.unexpected, [])
     assert.deepEqual(report.removed, [], 'the baseline holds no entry already gone from code')
-    assert.ok(report.baseline <= 15, `baseline grew to ${report.baseline}`)
+    assert.ok(report.baseline <= 8, `baseline grew to ${report.baseline}`)
   })
 
   it('a live seam without a shell pool binds a named host-only provider, its run id and its metrics', async t => {

@@ -29,6 +29,7 @@ import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import {
   NO_FRONTIER_STORE,
+  NO_SEAM_RUN_CONTROLS,
   ZERO_SEAM_METRICS,
   createTestCodingSwarmSeam,
   seamFieldsFor,
@@ -214,6 +215,7 @@ function liveSeam(recordEvent: (kind: string, detail: unknown) => void): {
     workerMaxTurns: 1,
   })
   const seam: V9Option7ExecutionSeam = {
+    ...NO_SEAM_RUN_CONTROLS,
     frontierStore: NO_FRONTIER_STORE,
     getMetrics: ZERO_SEAM_METRICS,
     hostRuntime: liveHostRuntime,
