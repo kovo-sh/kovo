@@ -261,7 +261,7 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
   })
 
   it('replays the r305-dj-afl corpus pins, each FP beside a confirming clean twin', () => {
-    assert.equal(corpus.length, 15)
+    assert.equal(corpus.length, 16)
     for (const c of corpus) {
       assert.equal(c.side, 'fp', c.id)
       assert.ok(

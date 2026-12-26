@@ -251,24 +251,53 @@ describe('hidden stage fields of a login form no guess re-renders (@kernel)', ()
     }
   })
 
-  test('TP twin: a JSON API login answering 2xx has no form to read', () => {
-    const base = aflInput('vulnerable')
+  /** The round sent as JSON, each guess answered `200` with `body` of `type`. */
+  const jsonRound = (base: Input, type: string, body: string): Input => {
     const json = (ex: AntiAbuseExchange): AntiAbuseExchange => ({
       ...ex,
       requestHeaders: { 'content-type': 'application/json' },
       requestBody: JSON.stringify(Object.fromEntries(new URLSearchParams(String(ex.requestBody)))),
     })
-    const v = run({
+    return {
       ...base,
       preControl: json(base.preControl!),
       validControl: json(base.validControl!),
       invalidBurst: base.invalidBurst.map(g => ({
         ...json(g),
-        responseHeaders: { 'content-type': 'application/json' },
-        responseBody: '{"ok":false}',
+        responseHeaders: { 'content-type': type },
+        responseBody: body,
       })),
-    })
+    }
+  }
+
+  test('TP twin: a JSON API login answering 2xx has no form to read', () => {
+    const v = run(jsonRound(aflInput('vulnerable'), 'application/json', '{"ok":false}'))
     assert.equal(v.confirmed, true, v.reason)
+  })
+
+  test('FP guard: JSON sent to an HTML app is no JSON API login', () => {
+    const base = jsonRound(staged(aflInput('vulnerable')), 'text/html', '<p>Try again.</p>')
+    rejects(base, 'anti_abuse_preauth_stage_unproven')
+  })
+
+  test('FP guard: a JSON guess field the script-driven login page declares hidden rejects', () => {
+    const base = jsonRound(staged(aflInput('vulnerable')), 'application/json', '{"ok":false}')
+    const responseBody = `<form>${STAGE}<input type="password" name="password"></form>`
+    const read = aflLoginPageRead('', { pathAndQuery: '/sign-in', responseBody })
+    rejects({ ...base, loginPageReads: [read] }, 'anti_abuse_preauth_stage_unproven')
+  })
+
+  test('FP guard: guesses varying a form control that is no password input reject', () => {
+    for (const control of [
+      '<button name="flow" value="open">Go</button>',
+      '<input type="submit" name="flow" value="open">',
+      '<select name="flow"><option>open</option></select>',
+      '<input hidden name="flow" value="open">',
+      '<input name="flow" style="display:none">',
+    ]) {
+      const loginPageReads = [aflLoginPageRead(control)]
+      rejects({ ...staged(redirectApp()), loginPageReads }, 'anti_abuse_preauth_stage_unproven')
+    }
   })
 
   for (const variant of R305_BK_VARIANTS.varyHiddenStageField)
