@@ -81,11 +81,20 @@ function graphqlSlots(x: Hop) {
   })
 }
 
-/** The one flat string record a JSON or form body spells, under its declared media type (`null`: any other body). */
+/** The one media-type parameter that selects no representation: both codecs decode UTF-8 anyway. */
+const isUtf8Charset = (param: string): boolean =>
+  param === 'charset=utf-8' || param === 'charset="utf-8"'
+
+/**
+ * The one flat string record a JSON or form body spells, under its declared media type (`null`: any other body, or a
+ * media-type parameter that may be a semantic argument, as `profile=` is).
+ */
 function flatFields(x: Hop): { media: string; key: string } | null {
   const { headers, body } = x.request
   if (headers.kind === 'duplicate_key' || typeof body !== 'string') return null
-  const media = (headers.entries.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+  const declared = (headers.entries.get('content-type') ?? '').split(';')
+  const [media = '', ...params] = declared.map(part => part.trim().toLowerCase())
+  if (!params.every(isUtf8Charset)) return null
   const json = media === 'application/json' ? jsonBody(x) : null
   const isForm = media === 'application/x-www-form-urlencoded'
   const form = isForm ? parseDecodedFormUrlEncodedPlane(body) : null

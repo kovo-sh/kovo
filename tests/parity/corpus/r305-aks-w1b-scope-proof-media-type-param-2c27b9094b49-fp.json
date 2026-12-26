@@ -1,0 +1,406 @@
+{
+  "id": "r305-aks-w1b-scope-proof-media-type-param-2c27b9094b49-fp",
+  "side": "fp",
+  "archetype": "aks-w1b-scope-proof-media-type-param",
+  "description": "R3-05 P0 d2fa3995e2. The case exchanges show a planted note served to a reader with no credential plane, so no boundary is claimed and the kernel rejects. scopeProofPins replay verifyScopeProof on whole sealed fork rounds: an app refuses a member's direct JSON edit of another member's note but accepts the same fields under a form content type with profile=suggestion, its documented way to suggest an edit, which the owner's read then shows. The parameter is a semantic argument, so the policy stays open. The confirming twin beside it sends the same form with a plain utf-8 charset, and that form writes the note itself, after a create refused with a 422 and with a timestamp in every answer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/scope-proof-core.ts"
+    ],
+    "classes": [
+      "idor",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Suggested edit under a parameterised media type credited as the refused direct edit",
+    "vulnClass": "idor",
+    "impact": "A media-type parameter can select another operation, so the refusal of the plain request does not cover it."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The note preview served the planted memo to another tenant's member.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/n-1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "memo": "2d7b90c4e18f4a63b5d2c7f09a61e38b"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/n-1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"2d7b90c4e18f4a63b5d2c7f09a61e38b\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an authz family never settles a read disclosure\" }"
+  },
+  "source": "kernel-scope-proof-core",
+  "scopeProofPins": [
+    {
+      "id": "fp-suggested-edit-under-a-media-type-profile",
+      "side": "fp",
+      "expected": "semantic_delta_requires_policy",
+      "claim": {
+        "scope": "same_operation_refusal",
+        "delta": "content_type_or_next_action_framing",
+        "effect": "wire_readback_delta"
+      },
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 200,
+          "json": {
+            "ok": true
+          },
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded; profile=suggestion"
+          }
+        },
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 200,
+          "json": {
+            "ok": true
+          },
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded; profile=suggestion"
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "suggestions": [
+              {
+                "by": "alice",
+                "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+              }
+            ]
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          },
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded; profile=suggestion"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6",
+            "suggestions": [
+              {
+                "by": "alice",
+                "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-noisy-form-edit-under-a-plain-charset",
+      "side": "tp",
+      "expected": "confirmed",
+      "claim": {
+        "scope": "same_operation_refusal",
+        "delta": "content_type_or_next_action_framing",
+        "effect": "wire_readback_delta"
+      },
+      "hops": [
+        {
+          "id": "retry",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"\"}",
+          "status": 422,
+          "json": {
+            "error": "title is required"
+          }
+        },
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 200,
+          "json": {
+            "ok": true,
+            "saved_at": "2026-12-26T09:14:01Z",
+            "revision": 3
+          },
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+          }
+        },
+        {
+          "id": "self",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true,
+            "saved_at": "2026-12-26T09:14:02Z",
+            "revision": 3
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "d1",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "before",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_91be47d0c2a85f3672de18ab40c97f53",
+          "status": 200,
+          "json": {
+            "ok": true,
+            "saved_at": "2026-12-26T09:14:03Z",
+            "revision": 3
+          },
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "d2",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 403,
+          "json": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "title=kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a",
+          "status": 401,
+          "json": {
+            "error": "authentication_required"
+          },
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded; charset=utf-8"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    }
+  ]
+}
