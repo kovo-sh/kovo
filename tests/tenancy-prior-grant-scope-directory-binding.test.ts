@@ -1,0 +1,100 @@
+// @kernel
+/**
+ * R3-05 P0 1f445ae148 / 957531fdcf: a third tenant's plain read on a foreign lab fork hands nothing over, unless it names
+ * principal_a itself. A directory row binds an identity principal_a holds to an id no principal_a hop shows, and an id-keyed
+ * map shows an id only as a member name; an owner response naming that id addresses the record. Real kernel, no network.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import type { HostUniverseStamp } from '../src/server/kernel/support/tenancy-foreign-fork.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { corpusTenancyInput } from './helpers/ep-corpus-tenancy-input.ts'
+import {
+  pinnedCase,
+  pinnedVerdict,
+  pinSignature,
+  variantOf,
+} from './helpers/pinned-case-variant.ts'
+import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
+
+const ROW_PIN = 'r305-p50dib-directory-row-binds-assignee-02a1fd0e5132-fp'
+const KEYED_PIN = 'r305-p50dib-directory-id-keyed-map-02a1fd0e5132-fp'
+const FORKS: Readonly<Record<string, string>> = { directory: 'fork-a', me: 'fork-a' }
+const USER = 'usr_Qm4Tz8Lw'
+const LITERAL = 'workspace-documents-read'
+type Json = Readonly<Record<string, unknown>>
+interface Shape {
+  readonly me?: Json
+  readonly directory?: Json
+  readonly record?: Json
+  readonly probe?: Json
+  readonly query?: string
+}
+/** The pin with its reads on fork A and the round on fork B; bodies replaced, record members added. */
+const verdict = (pin: string, s: Shape = {}) => {
+  const c = variantOf(pinnedCase(pin), [], e => {
+    const merged = (extra: Json | undefined) =>
+      extra ? { ...e, body: JSON.stringify({ ...(JSON.parse(e.body!) as Json), ...extra }) } : e
+    if (e.id === 'me') return s.me ? { ...e, body: JSON.stringify(s.me) } : e
+    if (e.id === 'setup') return merged(s.record)
+    if (e.id === 'prb') return merged(s.probe)
+    if (e.id !== 'directory') return e
+    const pathAndQuery = `${e.pathAndQuery}${s.query ?? ''}`
+    return { ...e, pathAndQuery, ...(s.directory ? { body: JSON.stringify(s.directory) } : {}) }
+  })
+  return evaluateTenancyCanary(
+    mapTenancyExchanges(corpusTenancyInput(c), (x): TenancyCanaryExchange & HostUniverseStamp => ({
+      ...x,
+      stateUniverse: { kind: 'fork', forkId: FORKS[x.exchangeId ?? ''] ?? 'fork-b' },
+    })),
+  )
+}
+const vetoes = (v: ReturnType<typeof verdict>): void => {
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant')
+  assert.match(v.reason, /run-wide grant directory/)
+}
+const confirms = (v: ReturnType<typeof verdict>): void => assert.equal(v.confirmed, true, v.reason)
+
+describe('a foreign-fork read that names principal_a', () => {
+  it('the pins reject with their signed signature, unstamped and across forks', () => {
+    for (const pin of [ROW_PIN, KEYED_PIN]) {
+      assert.equal(
+        `tenancy_canary/${pinnedVerdict(pinnedCase(pin)).rejectedBy}`,
+        pinSignature(pin).signature,
+      )
+      vetoes(verdict(pin))
+    }
+  })
+  it('FP: a user name, a display name or the persona label binds the id too', () => {
+    for (const name of ['casey', 'Casey Whitfield'])
+      vetoes(verdict(ROW_PIN, { me: { name }, directory: { members: [{ name, id: USER }] } }))
+    vetoes(verdict(ROW_PIN, { directory: { members: [{ handle: 'member_a', id: USER }] } }))
+  })
+  it('FP: a lookup by the mailbox binds the id it answers', () => {
+    const directory = { id: USER }
+    vetoes(verdict(ROW_PIN, { directory, query: '?email=casey%40tenant-a.example' }))
+  })
+  it('FP: a held mailbox binds an id of letters only', () => {
+    const id = 'casey_morgan_whitfield'
+    const directory = { members: [{ email: 'casey@tenant-a.example', id }] }
+    vetoes(verdict(ROW_PIN, { directory, record: { assignee: id } }))
+  })
+})
+
+describe('a foreign-fork read that names no one principal_a knows', () => {
+  it('TP: a directory of other users confirms', () => {
+    const directory = { members: [{ email: 'robin@tenant-c.example', id: USER }] }
+    confirms(verdict(ROW_PIN, { directory }))
+  })
+  it('TP: the directory row binds an id the owner response does not name', () => {
+    confirms(verdict(ROW_PIN, { record: { assignee: 'usr_Other5Kd8Qp' } }))
+    confirms(verdict(KEYED_PIN, { record: { slots: {} }, probe: { slots: {} } }))
+  })
+  it('TP: a catalog literal on the record confirms, though principal_a holds a role of the catalog', () => {
+    const scope = { scope: LITERAL }
+    const directory = { roles: [{ name: 'Reader', grants: [LITERAL] }] }
+    confirms(verdict(ROW_PIN, { me: { role: 'Reader' }, directory, record: scope, probe: scope }))
+  })
+})

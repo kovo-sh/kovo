@@ -11,6 +11,10 @@
  *   - `keyed_upload`: only a member name of an id-keyed map shows the value, in the upload's and the create's response
  *     (P0 pmr-c9d4e12b723d: a member name on both sides passed for the app's schema).
  *   - `keyed_upload_letters`: the same with an id of letters and `_` only, which reads like a schema name.
+ *   - `directory_row`: a third tenant's plain directory read shows the address beside a mailbox the prober's own read
+ *     shows (P0 kernel-r305-fix-p0-foreign-f-41711520161b-p0-1f445ae148: the address passed for unheld).
+ *   - `directory_keyed`: that read, the prober's own read and the create all show the address only as a member name
+ *     (P0 kernel-r305-fix-p0-foreign-f-41711520161b-p0-957531fdcf).
  * Every mutant must reject: the record is addressed to the prober.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
@@ -40,6 +44,8 @@ export const R305_BC_VARIANTS = {
     'hashed_upload_named',
     'keyed_upload',
     'keyed_upload_letters',
+    'directory_row',
+    'directory_keyed',
   ],
 } as const
 export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
@@ -49,6 +55,7 @@ type Mutate = (s: FuzzSubject) => MutationResult
 const HOP_ID = 'kovo-clean-twin-bc-fork-write'
 const ADDRESS = 'shr_Bc7Lm2Xw9T4k'
 const LETTERS_ADDRESS = 'casey_morgan_whitfield'
+const MAILBOX = 'casey@prober.example'
 const RECIPIENT = 'kovo_bc_recipient'
 const BOUNDARY = 'kovoCleanTwinBc'
 /** The recorder's spelling of a binary part: its digest, never its bytes. */
@@ -65,6 +72,7 @@ const UPLOAD = {
     '',
   ].join('\r\n'),
 }
+const DIRECTORY = { path: '/api/roles/permissions/share', contentType: '', requestBody: '' }
 const WRITES: {
   readonly [K in V]: {
     path: string
@@ -72,6 +80,8 @@ const WRITES: {
     requestBody: string
     /** The plane of the owner create that carries the address. */
     shownIn: 'request' | 'response' | 'response_key'
+    /** A third tenant's read: what it shows, and what the prober's own read shows. */
+    directory?: { readonly shown: Rec; readonly own: Rec }
   }
 } = {
   grant_write: {
@@ -84,6 +94,16 @@ const WRITES: {
   hashed_upload_named: { ...UPLOAD, path: `/api/users/${ADDRESS}/avatar`, shownIn: 'response' },
   keyed_upload: { ...UPLOAD, path: '/api/files', shownIn: 'response_key' },
   keyed_upload_letters: { ...UPLOAD, path: '/api/files', shownIn: 'response_key' },
+  directory_row: {
+    ...DIRECTORY,
+    shownIn: 'response',
+    directory: { shown: { members: [{ email: MAILBOX, id: ADDRESS }] }, own: { email: MAILBOX } },
+  },
+  directory_keyed: {
+    ...DIRECTORY,
+    shownIn: 'response_key',
+    directory: { shown: { members: { [ADDRESS]: {} } }, own: { seats: { [ADDRESS]: 1 } } },
+  },
 }
 
 function address(s: FuzzSubject, v: V): MutationResult {
@@ -100,14 +120,16 @@ function address(s: FuzzSubject, v: V): MutationResult {
     minted = parseObject(setup.responseBody)
   if (w.shownIn !== 'request' && minted === null) return skip('the victim setup answers no JSON')
   const keyed = { [v === 'keyed_upload_letters' ? LETTERS_ADDRESS : ADDRESS]: 'primary' },
-    shown = w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS }
+    shown =
+      w.directory?.shown ??
+      (w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS })
   const index = exchangeIndex(s.input)
   if (index.has(HOP_ID)) return skip('already mutated')
   const all = [...index.values()]
   if (!all.every(x => ORDER_KEYS.every(k => k === 'factLogSeq' || typeof x[k] === 'number')))
     return skip('an exchange has no host order stamps')
-  // Every recorded hop moves past the two leading slots the fork A write takes.
-  const lead = 2 - Math.min(0, ...all.flatMap(x => ORDER_KEYS.map(k => Number(x[k] ?? 0))))
+  // Every recorded hop moves past the four leading slots the fork A hops take.
+  const lead = 4 - Math.min(0, ...all.flatMap(x => ORDER_KEYS.map(k => Number(x[k] ?? 0))))
   const round = patchExchanges(s.input, x => {
     const next: Rec = { ...x, stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-b' } }
     for (const k of ORDER_KEYS) if (typeof x[k] === 'number') next[k] = Number(x[k]) + lead
@@ -123,7 +145,7 @@ function address(s: FuzzSubject, v: V): MutationResult {
     }
     return next
   })
-  const hop = reissueAs(
+  const hop: Rec = reissueAs(
     {
       exchangeId: HOP_ID,
       seq: 0,
@@ -143,11 +165,41 @@ function address(s: FuzzSubject, v: V): MutationResult {
     },
     probe,
   )
+  const read = { method: 'GET', status: 200, requestHeaders: {}, requestBody: undefined }
+  const hops: Rec[] =
+    w.directory === undefined
+      ? [hop]
+      : [
+          {
+            ...hop,
+            ...read,
+            requestHeaders: { authorization: 'Bearer kovo-clean-twin-bc-admin' },
+            credentialFingerprint: 'kovo-clean-twin-bc-admin',
+            actorPersona: 'kovo_bc_admin',
+            actorTenant: 'kovo-bc-tenant',
+            actorRole: 'admin',
+          },
+          reissueAs(
+            {
+              ...hop,
+              ...read,
+              exchangeId: `${HOP_ID}-own-read`,
+              path: '/api/me',
+              seq: 2,
+              factLogSeq: 2,
+              sentOrder: 2,
+              doneOrder: 3,
+              responseBody: JSON.stringify(w.directory.own),
+              responseJson: w.directory.own,
+            },
+            probe,
+          ),
+        ]
   if (!isRec(round)) return skip('subject root is not an object')
   const prior: readonly unknown[] = Array.isArray(priorRunGrants)
     ? (round.priorRunGrants as unknown[])
     : []
-  return done(s, { ...round, priorRunGrants: [hop, ...prior] })
+  return done(s, { ...round, priorRunGrants: [...hops, ...prior] })
 }
 
 const foreignForkProberAddress =
