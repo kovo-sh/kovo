@@ -85,7 +85,10 @@ test('322 prior pages become file names in the case file, and nothing recorded i
 
   const guide = '/kovo-shared/prior-exchanges/ holds recorded HTTP bodies whole'
   assert.equal(text.split(guide).length, 2, 'the case file says once how to read them')
-  assert.ok(!caseOf(stripped(), ROTATE, 1).text.includes(guide), 'a case that names no file does not')
+  assert.ok(
+    !caseOf(stripped(), ROTATE, 1).text.includes(guide),
+    'a case that names no file does not',
+  )
 
   const lines = text.split('\n')
   for (const [i, page] of PAGES.entries()) {
