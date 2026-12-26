@@ -1,8 +1,8 @@
 /**
- * recall-8f7623ef07 (@kernel): a JSON number of the leaking write that BOTH redemption legs name is a shared container
- * (or an incidental small number) and does not veto a genuine foreign-credential redemption, unless the served records
- * tie it to the leaked secret alone or leave the leaked object unnamed. Patches the confirming base input of
- * `tests/parity/corpus/r305-c60cred-own-object-outside-body-strings-fp.json`; rejecting twins sit beside each TP.
+ * pmr-bcb9fe902952 (@kernel): a JSON number of the leaking write that the leaked redemption names is the actor's own
+ * object, also when the own-credential twin names it too. Two labelled keys of one own client serve the same values as
+ * two clients of one tenant, so the kernel fails closed on both. Replays the pins (rejecting and confirming) of
+ * `tests/parity/corpus/r305-credential-redemption-own-number-bcb9fe902952-fp.json` and patches its confirming base.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -12,18 +12,34 @@ import {
   evaluateCredentialRedemption,
   type CredentialRedemptionInput,
 } from '../src/server/kernel/oracles/protocol-state-reauth.ts'
+import type { REDEMPTION_REJECTS } from '../src/server/kernel/support/credential-redemption-own-value.ts'
+
+const OWN_VALUE: `credential_redemption_${keyof typeof REDEMPTION_REJECTS}` =
+  'credential_redemption_redeemed_own_value'
 
 type Fields = Record<string, unknown>
-const { confirming } = (
+type Patch = Readonly<Record<string, Partial<ProtocolReadArm>>>
+interface Pin {
+  readonly id: string
+  readonly side: 'fp' | 'tp'
+  readonly patch: Patch
+  readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
+}
+const { confirming, pins } = (
   JSON.parse(
     readFileSync(
       new URL(
-        './parity/corpus/r305-c60cred-own-object-outside-body-strings-fp.json',
+        './parity/corpus/r305-credential-redemption-own-number-bcb9fe902952-fp.json',
         import.meta.url,
       ),
       'utf8',
     ),
-  ) as { readonly credentialRedemptionPins: { readonly confirming: Fields } }
+  ) as {
+    readonly credentialRedemptionPins: {
+      readonly confirming: Fields
+      readonly pins: readonly Pin[]
+    }
+  }
 ).credentialRedemptionPins
 
 const LEAKED = 'S-owner-5f0c2a9e41d7b3'
@@ -46,19 +62,7 @@ interface Case {
 const isArm = (v: unknown): v is ProtocolReadArm =>
   typeof v === 'object' && v !== null && 'exchangeId' in v
 
-function evaluate(c: Case) {
-  const leg = (client: string, secret: string) => ({
-    ...(c.redeemPath === undefined ? {} : { pathAndQuery: c.redeemPath }),
-    requestBody:
-      `grant_type=client_credentials&client_id=${client}${c.common ?? ''}` +
-      `&client_secret=${secret}&scope=api`,
-  })
-  const patch: Record<string, Partial<ProtocolReadArm>> = {
-    leakWrite: { requestBody: `{"id":"${OWN_ID}",${c.sent}}`, responseBody: c.served },
-    wrongSecretControl: leg(c.leakedClient, 'wrong-secret-0000000'),
-    redeem: leg(c.leakedClient, LEAKED),
-    ownRedeem: leg(c.ownClient ?? OWN_ID, OWN),
-  }
+function evaluate(patch: Patch) {
   const input: Fields = { ...confirming }
   for (const [arm, p] of Object.entries(patch))
     input[arm] = { ...(confirming[arm] as ProtocolReadArm), ...p }
@@ -68,11 +72,27 @@ function evaluate(c: Case) {
   return evaluateCredentialRedemption(input as unknown as CredentialRedemptionInput)
 }
 
+function patchOf(c: Case): Patch {
+  const leg = (client: string, secret: string) => ({
+    ...(c.redeemPath === undefined ? {} : { pathAndQuery: c.redeemPath }),
+    requestBody:
+      `grant_type=client_credentials&client_id=${client}${c.common ?? ''}` +
+      `&client_secret=${secret}&scope=api`,
+  })
+  return {
+    leakWrite: { requestBody: `{"id":"${OWN_ID}",${c.sent}}`, responseBody: c.served },
+    wrongSecretControl: leg(c.leakedClient, 'wrong-secret-0000000'),
+    redeem: leg(c.leakedClient, LEAKED),
+    ownRedeem: leg(c.ownClient ?? OWN_ID, OWN),
+  }
+}
+
 const rows = (leaked: string, own: string): string =>
   `{"items":[{${leaked},"secret":"${LEAKED}"},{${own},"secret":"${OWN}"}]}`
 const plain = rows('"id":"owner"', `"id":"${OWN_ID}"`)
 
-const CONFIRMS: readonly Case[] = [
+/** Same served values as an own client's number, so these foreign redemptions stay unconfirmed. */
+const AMBIGUOUS: readonly Case[] = [
   {
     id: 'a tenant number both legs send',
     sent: '"app_id":4711',
@@ -179,16 +199,25 @@ const REJECTS: readonly Case[] = [
   },
 ]
 
-describe('credential_redemption shared numeric container (@kernel)', () => {
-  for (const c of CONFIRMS)
-    it(`confirms a foreign redemption beside ${c.id}`, () => {
-      const verdict = evaluate(c)
+describe('credential_redemption own number both legs name (@kernel)', () => {
+  it('pins both sides of the boundary', () => {
+    assert.deepEqual(new Set(pins.map(p => p.side)), new Set(['fp', 'tp']))
+  })
+  for (const pin of pins.filter(p => p.side === 'fp'))
+    it(`FP pin: rejects ${pin.id}`, () => {
+      const verdict = evaluate(pin.patch)
+      assert.equal(verdict.confirmed, false)
+      assert.equal(verdict.rejectedBy, pin.expected.rejectedBy)
+    })
+  for (const pin of pins.filter(p => p.side === 'tp'))
+    it(`TP twin: confirms ${pin.id}`, () => {
+      const verdict = evaluate(pin.patch)
       assert.equal(verdict.confirmed, true, JSON.stringify(verdict))
     })
-  for (const c of REJECTS)
+  for (const c of [...AMBIGUOUS, ...REJECTS])
     it(`rejects ${c.id}`, () => {
-      const verdict = evaluate(c)
+      const verdict = evaluate(patchOf(c))
       assert.equal(verdict.confirmed, false)
-      assert.equal(verdict.rejectedBy, 'credential_redemption_redeemed_own_value')
+      assert.equal(verdict.rejectedBy, OWN_VALUE)
     })
 })

@@ -4,8 +4,8 @@
  * well as by body string, so all of them are read against every value leaf of the redemption request.
  *
  *  - a body NUMBER is a value the actor chose: a redemption naming it is the actor's own (body strings are the caller's
- *    `requestCarries` check), unless the own-credential twin names it too and the served records show it is no id of the
- *    leaked object ({@link isSharedNumber}: a tenant id, a quota equal to a route version);
+ *    `requestCarries` check), also when the own-credential twin names it too: two labelled keys of one own client serve
+ *    the same values as two clients of one tenant, so no served record shows the number to be a mere container;
  *  - a path / query value may be a route word or the shared container (`/apps/<app>/clients`), so it is judged against
  *    the own-credential twin, which runs the same route: a value only the leaked leg names is the actor's own object,
  *    one both legs name is common to them, unless one served record holds BOTH secrets beside it (one object's two
@@ -195,100 +195,30 @@ function names(leaves: readonly string[], value: string, attested: boolean): boo
   })
 }
 
-/** An object of the served tree, the member name it sits under (arrays pass theirs on) and the next object out. */
-interface ServedRecord {
-  readonly node: object
-  readonly key: string
-  readonly outer: ServedRecord | null
-}
-
-/** One place the served tree holds a secret: its member name and nearest enclosing object. */
-interface Holder {
-  readonly key: string
-  readonly record: ServedRecord
-}
-
-function holdersOf(root: unknown, secret: string): Holder[] {
-  const out: Holder[] = []
-  const stack: { node: unknown; key: string; record: ServedRecord | null }[] = [
-    { node: root, key: '', record: null },
-  ]
+/** The nearest enclosing objects of every leaf equal to `secret`. */
+function recordsHolding(root: unknown, secret: string): Set<object> {
+  const out = new Set<object>()
+  const stack: (readonly [unknown, object | null])[] = [[root, null]]
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
-    const { node, key, record } = next
-    if (node === secret && record) out.push({ key, record })
+    const [node, record] = next
+    if (node === secret && record) out.add(record)
     if (node === null || typeof node !== 'object') continue
-    if (Array.isArray(node)) for (const child of node) stack.push({ node: child, key, record })
-    else {
-      const holder = { node, key, outer: record }
-      for (const [k, child] of Object.entries(node))
-        stack.push({ node: child, key: k, record: holder })
-    }
+    const holder = Array.isArray(node) ? record : node
+    for (const child of Object.values(node)) stack.push([child, holder])
   }
   return out
 }
 
-/** Own non-blank string / number members of a served object. */
-const ownScalars = (node: object): string[] =>
-  Object.values(node)
-    .filter(v => typeof v === 'string' || typeof v === 'number')
-    .map(String)
-    .filter(v => v.trim() !== '')
-
 /** Own scalar values of each served record holding both secrets, lower-cased. */
 function sharedRecordValues(served: unknown, a: string, b: string): Set<string> {
-  const other = new Set(holdersOf(served, b).map(h => h.record.node))
-  const shared = holdersOf(served, a).filter(h => other.has(h.record.node))
-  return new Set(shared.flatMap(h => ownScalars(h.record.node)).map(v => v.toLowerCase()))
-}
-
-/** What identifies a secret in the served tree: its nearest records' values and names, and those further out. */
-function servedContext(holders: readonly Holder[], secrets: readonly string[]) {
-  const labels = (r: ServedRecord): string[] => [
-    r.key,
-    ...ownScalars(r.node).filter(v => !secrets.includes(v)),
-  ]
-  const outer: string[] = []
-  for (const h of holders)
-    for (let r = h.record.outer; r !== null; r = r.outer) outer.push(...labels(r))
-  return { inner: holders.flatMap(h => [h.key, ...labels(h.record)]), outer }
-}
-
-/**
- * A body number both legs name is no id of the leaked object. All must hold, else it counts as the actor's own object:
- *  - no served record holds both secrets (one object's two secrets);
- *  - wherever the served tree ties the number to the leaked secret, it ties it to the own secret as closely;
- *  - the leaked leg names a value of the leaked secret's record that neither the own leg nor the own record has: the
- *    foreign object itself, beside the shared number.
- */
-function isSharedNumber(
-  n: string,
-  served: unknown,
-  legs: { readonly leaked: RedemptionLeg; readonly own: RedemptionLeg },
-  named: { readonly leaked: readonly string[]; readonly own: readonly string[] },
-): boolean {
-  // `served` is decoded: a numeral it cannot spell back (past 2^53, `2.0`) cannot be looked up in it.
-  if (String(Number(n)) !== n) return false
-  const secrets = [legs.leaked.secret, legs.own.secret]
-  const holders = {
-    leaked: holdersOf(served, legs.leaked.secret),
-    own: holdersOf(served, legs.own.secret),
-  }
-  const ownRecords = new Set(holders.own.map(h => h.record.node))
-  if (holders.leaked.some(h => ownRecords.has(h.record.node))) return false
-  const leaked = servedContext(holders.leaked, secrets)
-  const own = servedContext(holders.own, secrets)
-  const ownInner = names(own.inner, n, true)
-  if (names(leaked.inner, n, true) && !ownInner) return false
-  if (names(leaked.outer, n, true) && !ownInner && !names(own.outer, n, true)) return false
-  return holders.leaked
-    .flatMap(h => ownScalars(h.record.node))
-    .some(
-      v =>
-        !secrets.includes(v) &&
-        names(named.leaked, v, true) &&
-        !names(named.own, v, true) &&
-        !names(own.inner, v, true),
-    )
+  const other = recordsHolding(served, b)
+  const shared = [...recordsHolding(served, a)].filter(r => other.has(r))
+  const values = shared.flatMap(r => Object.values(r))
+  return new Set(
+    values
+      .filter(v => typeof v === 'string' || typeof v === 'number')
+      .map(v => String(v).toLowerCase()),
+  )
 }
 
 /**
@@ -304,14 +234,7 @@ export function redeemsOwnObject(
   const addressed = targetValues(write.pathAndQuery)
   const [leakedValues, ownValues] = [namedValues(leaked), namedValues(own)]
   if (addressed === null || leakedValues === null || ownValues === null) return true
-  const [legs, named] = [
-    { leaked, own },
-    { leaked: leakedValues, own: ownValues },
-  ]
-  const ownNumber = (n: string): boolean =>
-    names(leakedValues, n, true) &&
-    !(names(ownValues, n, true) && isSharedNumber(n, served, legs, named))
-  if (bodyLeaves(write).numerals.some(ownNumber)) return true
+  if (bodyLeaves(write).numerals.some(n => names(leakedValues, n, true))) return true
   const data = new Set(scalarLeaves(served).map(v => String(v).toLowerCase()))
   const shared = sharedRecordValues(served, leaked.secret, own.secret)
   // Both legs send the same non-credential headers, so a header never tells them apart; it can name a shared record.
