@@ -5,7 +5,12 @@
 
 import { signalDrainerWake } from './drainer-wake.mts'
 import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
-import { nodeReadiness, type OrderedNode, type TerminalResult } from './kovo-dispatch-dag-order.mts'
+import {
+  nodeReadiness,
+  type CheckedTip,
+  type OrderedNode,
+  type TerminalResult,
+} from './kovo-dispatch-dag-order.mts'
 
 export const DAG_SKIPPED = 'skipped-upstream-failed'
 export const DAG_ABORTED = 'skipped-aborted'
@@ -30,6 +35,29 @@ interface DagNodeResult extends TerminalResult {
 type DagResults = Map<string, DagNodeResult>
 type RetryLanded<N> = (node: N) => string | null
 
+/** How the unlanded upstreams of an early-started node ended. */
+export type UpstreamsSettled =
+  | { readonly kind: 'landed' }
+  | { readonly kind: 'failed'; readonly upstream: string }
+  | { readonly kind: 'aborted' }
+
+/** The scheduler facts one node run starts with. */
+export interface DagNodeStart {
+  /** Upstreams the node started ahead of (empty = every upstream landed). */
+  readonly unlanded: readonly (CheckedTip & { readonly id: string })[]
+  /** Settles once every upstream landed, one failed for good, or the DAG aborted. */
+  readonly upstreams: Promise<UpstreamsSettled>
+  /** This node's head passed its pre-enqueue check and waits to land; null = it no longer does. */
+  readonly setChecked: (tip: CheckedTip | null) => void
+}
+
+/** Which nodes may start on a checked upstream, and which upstreams may release one (kovo-dispatch-dag-early-rule.mts). */
+export interface EarlyStartRule<N> {
+  readonly mayStart: (node: N) => boolean
+  readonly mayRelease: (node: N) => boolean
+}
+const NO_EARLY_START = { mayStart: () => false, mayRelease: () => false }
+
 /** The `--append` inbox runner side (kovo-dispatch-dag-inbox.mts `openDagRun`). */
 interface LiveRun<N> {
   start(run: {
@@ -45,6 +73,7 @@ interface LiveRun<N> {
 interface RunDagOptions<N> {
   readonly runNode: (
     node: N,
+    start: DagNodeStart,
   ) => Promise<Partial<DagNodeResult> | undefined> | Partial<DagNodeResult> | undefined
   readonly say?: Say
   readonly isAborted?: () => boolean
@@ -52,12 +81,15 @@ interface RunDagOptions<N> {
   readonly env?: NodeJS.ProcessEnv
   readonly retryLanded?: RetryLanded<N>
   readonly retryPollMs?: number
+  readonly earlyStart?: EarlyStartRule<N>
 }
 
 /**
  * Eager DAG execution. `runNode(node)` resolves `{ exit, ... }` (exit 0 = success, i.e. merged when
  * auto-merge applies). A node starts once its `dependsOn` are ok and its `leaseWait` upstreams terminated; only
- * a failed `dependsOn` upstream skips it. Resolves `Map<id, { status: ok|failed|skipped-upstream-failed, exit, ... }>`.
+ * a failed `dependsOn` upstream skips it. Under `earlyStart` a node may start once its unlanded upstreams passed their
+ * pre-enqueue check; a node that did never releases its own dependents early (one unlanded generation), and one whose
+ * upstream then fails for good ends skipped like any other. Resolves `Map<id, { status: ok|failed|skipped-upstream-failed, exit, ... }>`.
  */
 export function runDag<N extends RunNode>(
   nodes: readonly N[],
@@ -65,12 +97,41 @@ export function runDag<N extends RunNode>(
 ): Promise<DagResults> {
   const { runNode, say = () => {}, isAborted = () => false, live = null, env } = options
   const { retryLanded = () => null, retryPollMs = DAG_RETRY_POLL_MS } = options
+  const earlyRule: EarlyStartRule<N> = options.earlyStart ?? NO_EARLY_START
   const results: DagResults = new Map()
   const started = new Set<string>()
   const skipLogged = new Set<string>()
+  const checked = new Map<string, CheckedTip>() // unlanded heads that passed their pre-enqueue check
+  const startedEarly = new Set<string>()
+  const upstreamWaits = new Map<string, (o: UpstreamsSettled) => void>()
+  const readiness = (n: N) => nodeReadiness(n, results, earlyRule.mayStart(n) ? checked : undefined)
   let running = 0
   let retryTimer: ReturnType<typeof setInterval> | null = null
   return new Promise(resolveAll => {
+    const settleUpstreamWaits = () => {
+      for (const n of nodes) {
+        const settle = upstreamWaits.get(n.id)
+        if (!settle) continue
+        const order = nodeReadiness(n, results) // landed upstreams only
+        if (isAborted()) settle({ kind: 'aborted' })
+        else if (order.kind === 'skip') settle({ kind: 'failed', upstream: order.upstream })
+        else if (order.kind === 'ready') settle({ kind: 'landed' })
+        else continue
+        upstreamWaits.delete(n.id)
+      }
+    }
+    const startOf = (n: N, unlanded: readonly string[]): DagNodeStart => ({
+      unlanded: unlanded.map(id => ({ id, ...checked.get(id)! })),
+      upstreams: unlanded.length
+        ? new Promise(settle => upstreamWaits.set(n.id, settle))
+        : Promise.resolve({ kind: 'landed' }),
+      setChecked: tip => {
+        if (tip === null) checked.delete(n.id)
+        else if (startedEarly.has(n.id) || !earlyRule.mayRelease(n)) return
+        else checked.set(n.id, tip)
+        pump()
+      },
+    })
     const pump = () => {
       if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryLanded, say)
       if (isAborted()) {
@@ -84,7 +145,7 @@ export function runDag<N extends RunNode>(
         changed = false
         for (const n of nodes) {
           if (started.has(n.id) || results.has(n.id)) continue
-          const order = nodeReadiness(n, results)
+          const order = readiness(n)
           if (order.kind !== 'skip') continue
           const bad = order.upstream
           results.set(n.id, {
@@ -101,7 +162,11 @@ export function runDag<N extends RunNode>(
       }
       for (const n of nodes) {
         if (started.has(n.id) || results.has(n.id)) continue
-        if (nodeReadiness(n, results).kind !== 'ready') continue
+        const order = readiness(n)
+        if (order.kind !== 'ready' && order.kind !== 'ready-early') continue
+        const unlanded = order.kind === 'ready-early' ? order.unlanded : []
+        if (unlanded.length) startedEarly.add(n.id)
+        const start = startOf(n, unlanded)
         const leaseWait = n.leaseWait ?? [] // file-lease mutex: any terminal upstream status releases it
         started.add(n.id)
         running++
@@ -109,9 +174,10 @@ export function runDag<N extends RunNode>(
         const waited = leaseWait.length
           ? ` lease_wait=${leaseWait.map(d => `${d}:${results.get(d)!.status}`).join(',')}`
           : ''
-        say(`[kovo-dispatch] DAG_START id=${n.id}${after}${waited}`)
+        const early = unlanded.length ? ` unlanded=${unlanded.join(',')}` : ''
+        say(`[kovo-dispatch] DAG_START id=${n.id}${after}${early}${waited}`)
         Promise.resolve()
-          .then(() => runNode(n))
+          .then(() => runNode(n, start))
           .catch((err): Partial<DagNodeResult> => ({
             exit: 1,
             detail: `error: ${String(err?.message ?? err).slice(0, 200)}`,
@@ -126,12 +192,26 @@ export function runDag<N extends RunNode>(
                 : r?.detail === HANDOFF_OVERRIDE_DETAIL
                   ? DAG_HANDOFF_OVERRIDE
                   : 'ok'
-            results.set(n.id, { ...r, exit, status })
-            say(`[kovo-dispatch] DAG_DONE id=${n.id} exit=${exit}`)
+            const lost = startedEarly.has(n.id) && !isAborted() ? nodeReadiness(n, results) : null
+            checked.delete(n.id)
+            if (lost?.kind === 'skip') {
+              // its upstream failed for good: skipped like a never-started dependent (a landed retry restarts it)
+              const upstream = lost.upstream
+              const detail = `upstream ${upstream}`
+              results.set(n.id, { status: DAG_SKIPPED, exit: null, detail, upstream })
+              started.delete(n.id)
+              say(
+                `[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${upstream} started_early=1`,
+              )
+            } else {
+              results.set(n.id, { ...r, exit, status })
+              say(`[kovo-dispatch] DAG_DONE id=${n.id} exit=${exit}`)
+            }
             pump() // publishes the terminal state before the drainer re-reads it
             signalDrainerWake({ reason: `dag-node-done:${n.id}`, env })
           })
       }
+      settleUpstreamWaits()
       live?.sync() // --append inbox (kovo-dispatch-dag-inbox.mts): meta.json mirrors node states
       // While the DAG is alive, re-check skipped dependents periodically: a retry of their failed upstream may land.
       if (running > 0 && retryTimer === null && retryableUpstreams(results).size)

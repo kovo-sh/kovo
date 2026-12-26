@@ -105,7 +105,7 @@ import { syncProofGtCassettesForJobs } from './lib/pool-cassette-sync.mts'
 import { effectiveMergeLane, parseDrumId, readActiveDrum } from './lib/merge-train-drum.mts'
 import { normalizeTicketPriority, parseCriticalReason } from './lib/merge-train-priority.mts'
 import { CRITICAL_REASON_FLAG, namedCriticalReason, withMergeTrainPressure } from './lib/kovo-dispatch-pressure.mts'
-import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC, runMergeStreamOffLoop } from './lib/kovo-dispatch-dag.mjs'
+import { DEFAULT_RED_LOCK_WAIT_SEC, MAX_RED_LOCK_WAIT_SEC, rebaseStreamOntoMain, runMergeStreamOffLoop } from './lib/kovo-dispatch-dag.mjs'
 import { landWithLeaseGate, nodeTicketFacts, supersededP0Row } from './lib/kovo-dispatch-dag-lease.mjs'
 import { MERGE_LOCK_NAME, MERGE_LOCK_TIMEOUT_MS, MERGE_REMOTE_GATE, MERGE_LOCK_POLL_MS } from './lib/kovo-dispatch-results.mjs'
 import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from './lib/kovo-dispatch-results.mjs'
@@ -116,6 +116,7 @@ import { defaultGit, extractFinalResult, finalExitCode, formatSummary, readOr } 
 import { readJobLog, readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { RESULT_LOG_UNREADABLE, readWorkerResult } from './lib/worker-result-relay.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { earlyStartPlan } from './lib/kovo-dispatch-dag-early-rule.mts'
 import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
@@ -358,7 +359,11 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          (SOFT_LEASE_WIDENED) unless they cross the kernel boundary or train-owned generated JSON.
                          "exclusive": true (needs "lease") serializes a job against overlapping leases (an implicit
                          leaseWait, --append auto-chains it; per-node claim across dispatchers until it terminates).
-                         --dry-run prints the topological wave plan.
+                         A job starts early, on main + its upstreams' checked heads, once they passed their pre-enqueue
+                         check; it is still enqueued only after they landed, as its own change on main (DAG_EARLY_START).
+                         "earlyStart": false waits for the landed SHA. Kernel, targetBranch, hold, exclusive, leaseWait
+                         and cmd jobs always wait.
+                         --dry-run prints the topological wave plan and which jobs could start early.
   --batch <jobs.json>    Deprecated alias for --dag. Dry runs retain the JSON worker plan.
   --pool <mode>          auto (default; local under CI / KOVO_POOL_OFF=1) | local | remote. When compute-pool.json
                          disables \`local\`, pool local or any local-only job fails closed (LOCAL_POOL_DISABLED, exit 2;
@@ -1779,17 +1784,20 @@ async function executePlan(plan, opts, deps) {
   logDispatchStart(plan, say, deps.labelsLogged)
   // Proof-GT jobs: the pool workers (and the prove-flip gate's node) get the coordinator's cassette bundles first.
   await (deps.syncProofGtCassettes ?? syncProofGtCassettesForJobs)(plan.jobs, needsProofGtCassettes, { env, say })
+  const nodeStart = opts.nodeStart ?? null // --dag only (kovo-dispatch-dag-early-start.mts)
+  const deferred = nodeStart?.defersJobDone() === true // an early start: job-done runs once the upstreams landed
   try {
     const sink = { write: () => true } // run-batch's own table is replaced by the summary below
     const { inflightLedger, poolProbeCache, signalTarget } = deps // --dag: shared ledger + probe cache, per-run signal fan-out
     const batchDeps = { env, stdout: sink, stderr, hookDrainMs: HOOK_DRAIN_MS, inflightLedger, poolProbeCache, poolNodes, signalTarget }
     let jobs
     try {
-      ;({ jobs } = await (deps.runBatch ?? runBatch)(buildRunBatchOptions(plan, { hookCmd }), batchDeps))
+      ;({ jobs } = await (deps.runBatch ?? runBatch)(buildRunBatchOptions(plan, { hookCmd: deferred ? undefined : hookCmd }), batchDeps))
     } finally {
       // Idempotent: the job-done hook normally re-attached already; this covers killed / hook-less jobs.
       for (const j of plan.jobs) if (j.resume?.detachDuringRemote) syncResumeWorktree(j.stream, j.resume, { git, say })
     }
+    if (deferred) await nodeStart.finishJob({ plan, jobs, ctxFile, ctxJson, resultsDir, self: SELF, env, stderr })
     let registry
     const landingGate = { say, env, touchedFiles: deps.leaseTouchedFiles, overrun: deps.overrun }
     const settle = async (bj) => {
@@ -1854,20 +1862,22 @@ async function executePlan(plan, opts, deps) {
           const carried = admit.carried.map((c) => c.slice(0, 12)).join(',')
           say(`[kovo-dispatch] ATTESTATION_CARRIED job=${row.stream} attested=${row.attestedHead} bookkeeping=${carried}`)
         }
-        const merge = await deps.mergeTrain.enqueue(row.branch, widenTicketLease(ticket, widened)) // soft-hint widening
+        const enqueue = () => deps.mergeTrain.enqueue(row.branch, widenTicketLease(ticket, widened)) // soft-hint widening
+        const merge = await (nodeStart ? nodeStart.land(row, plan, enqueue) : enqueue())
         if (merge.exit && merge.logPath) merge.summary = extractMergeErrorSummary(`${merge.line}\n${readOr(merge.logPath, '')}`)
         return { ...row, merge, exit: merge.exit, detail: merge.exit ? mergeFailureDetail(merge) : null }
       })
     }
     const attempts = repairBudget(opts, plan.autoMerge)
     const repair = {
-      plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
+      plan, attempts, env, say, git,
+      rebaseStream: nodeStart ? nodeStart.repairRebase(deps.rebaseStream ?? rebaseStreamOntoMain) : deps.rebaseStream,
       landingGate,
       mergeDeps: { spawn: deps.mergeSpawn, exists: deps.mergeScriptExists }, mergeTrain: deps.mergeTrain,
       // Same session pinned to its node (local, or remote node N), else REPAIR_RESUME_FALLBACK + a fresh worker.
       dispatchRepair: (o) => deps.sessions.runRepair(o, (resumed, session, pinNode) => {
         const ctx = resolveRepoContext(plan.repoRoot, { env, git: deps.git })
-        const repairOpts = { ...resumed, dag: deps.overrun?.dag, noPreEnqueueCheck: opts.noPreEnqueueCheck }
+        const repairOpts = { ...resumed, dag: deps.overrun?.dag, noPreEnqueueCheck: opts.noPreEnqueueCheck, nodeStart }
         const repairPlan = deps.sessions.pin(buildDispatchPlan(repairOpts, ctx), session)
         const poolNodes = pinNode === null ? deps.poolNodes : poolRegistry(deps, env).filter((n) => n.name === pinNode)
         return executePlan(repairPlan, repairOpts, { ...deps, poolNodes, overrun: deps.overrun })
@@ -2238,7 +2248,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   const dryRunExit = briefLint.ok ? 0 : USAGE_EXIT_CODE // a dry run is a faithful brief-lint pre-check
   if (opts.dryRun && plan) {
     // Keep the existing JSON plan schema for consumers of --dry-run.
-    const edges = opts.dag ? { dag: dagPlanEdges(opts.dag), dagParallelismHints: opts.dagParallelismHints } : {}
+    const { dag, dagParallelismHints } = opts
+    const edges = dag ? { dag: dagPlanEdges(dag), dagParallelismHints, earlyStart: earlyStartPlan(dag, opts) } : {}
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
@@ -2377,7 +2388,8 @@ function planForCwd(cwd, env, deps, external = false) {
     const git = deps.git ?? defaultGit
     const isDocsAuthor = isGeminiAgentDocsAuthor
     checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git, excludes: CHECKPOINT_EXCLUDES, claim, isDocsAuthor, say })
-    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : ctx)
+    const mainCtx = o.nodeStart?.context(ctx) ?? ctx // an early-started DAG node branches from its upstreams' checked heads
+    const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx)
     return assertLocalPlacementAllowed(plan, o, env, say)
   }
 }

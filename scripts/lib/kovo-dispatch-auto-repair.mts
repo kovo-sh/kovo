@@ -68,7 +68,7 @@ const NAMED_DELETION_REPAIR_UNWIRED = (): NamedDeletionRepair => ({
 })
 
 type Say = (line: string) => void
-interface RebaseVerdict {
+export interface RebaseVerdict {
   readonly ok: boolean
   /** A conflicted rebase (aborted): the repair worker resolves it. */
   readonly conflict: boolean
@@ -76,7 +76,7 @@ interface RebaseVerdict {
   /** The pre-repair tip; absent when no rebase was attempted or it failed without a conflict. */
   readonly head?: string | null
 }
-interface RebaseInput {
+export interface RebaseInput {
   readonly repoRoot: string
   readonly branch: string
   readonly worktree: string
