@@ -84,8 +84,18 @@ const REFERENCE = /^(?:https?:\/)?\/\S*$/i
 const WORD = /[\p{L}\p{N}]+/gu
 // @syntactic-regex: wire-grammar Unicode general categories — combining marks
 const MARKS = /\p{M}/gu
-// @syntactic-regex: rfc ISO 8601 — a calendar date, or an instant with its zone
-const ZONED = /^\d{4}-\d\d-\d\d(?:t[\d:.]+(?:z|[+-]\d\d:?\d\d))?$/
+// @syntactic-regex: rfc ISO 8601 — a calendar date, or a date and time with or without its zone
+const ISO_TIME = /^\d{4}-\d\d-\d\d(?:[t ]([\d:.]+) ?(z|[+-]\d\d:?\d\d)?)?$/
+// @syntactic-regex: rfc RFC 9110 5.6.7 — an IMF-fixdate, always GMT
+const HTTP_TIME = /^[a-z]{3}, \d\d [a-z]{3} \d{4} [\d:]{8} gmt$/
+/** A time without a zone may be any local one: UTC-12 to UTC+14. */
+const ZONE_SPAN_S = 14 * 3600
+// @syntactic-regex: rfc JSON number grammar (RFC 8259 6) — its digits, one separator between the groups
+const AMOUNTS = /\d+(?:[.,' ]\d+)*/g
+/** Such a run alone: no part of an identifier, a date or a clock time. */
+const LONE_AMOUNTS =
+  // @syntactic-regex: wire-grammar Unicode general categories — digits bounded by neither letter nor joint
+  /(?<![\p{L}\p{N}:/]|[\p{L}\p{N}]-|\p{N}[.,' ])\d+(?:[.,' ]\d+)*(?![\p{L}\p{N}:/]|-[\p{L}\p{N}])/gu
 // @syntactic-regex: rfc JSON number grammar (RFC 8259 6) — all but the digits, then the insignificant zeros
 const [NON_DIGIT, OUTER_ZEROS] = [/\D/g, /^0+|0+$/g]
 
@@ -106,21 +116,44 @@ function digitsOf(text: string): string {
 interface Kept {
   readonly leaf: Scalar
   readonly words: ReadonlySet<string>
-  /** {@link digitsOf} a leaf that is one amount (`''` otherwise). */
-  readonly amount: string
-  /** Epoch seconds of a zoned ISO instant or date (`NaN` otherwise). */
-  readonly instant: number
+  /** The first word, and all words run together (`acme corp` reads `acmecorp`). */
+  readonly first: string
+  readonly joined: string
+  /** {@link digitsOf} each amount the leaf holds, a unit beside it or not (none for a time). */
+  readonly amounts: readonly string[]
+  /** The epoch seconds a time may stand for, both ends included (`null` otherwise). */
+  readonly instant: readonly [number, number] | null
+}
+/** The epoch seconds {@link foldText}ed `text` may stand for; never read in the host's own zone. */
+function instantOf(text: string): readonly [number, number] | null {
+  const iso = ISO_TIME.exec(text)
+  if (!iso && !HTTP_TIME.test(text)) return null
+  const zoneless = iso !== null && iso[2] === undefined
+  const timed = iso?.[1] !== undefined
+  const seconds = Math.floor(
+    Date.parse((zoneless && timed ? `${text}z` : text).toUpperCase()) / 1000,
+  )
+  const span = zoneless ? ZONE_SPAN_S : 0
+  return [seconds - span, seconds + span]
 }
 function keptOf(leaf: Scalar): Kept {
   const text = plain(leaf).trim()
+  const raw = text.match(WORD) ?? []
   const words = wordsOf(text)
-  if (ZONED.test(text)) {
-    const instant = Math.floor(Date.parse(text.toUpperCase()) / 1000)
+  const named = { leaf, first: raw[0] ?? '', joined: raw.join('') }
+  const instant = instantOf(foldText(leaf)) // `plain` reads the `+` of a zone as a space
+  if (instant) {
     // `2026-03-09t10:..`: the day is a word of its own.
-    return { leaf, words: new Set([...words, ...wordsOf(text.slice(0, 10))]), amount: '', instant }
+    const day = wordsOf(text.slice(0, 10))
+    return { ...named, words: new Set([...words, ...day]), amounts: [], instant }
   }
-  const amount = words.every(isNumeric) ? digitsOf(text) : ''
-  return { leaf, words: new Set(words), amount, instant: Number.NaN }
+  const whole = words.every(isNumeric) ? [text] : []
+  // A number may be an epoch, in seconds or milliseconds: a calendar rendering of it keeps the year.
+  const years = whole
+    .flatMap(t => [Number(t) * 1000, Number(t)])
+    .map(ms => new Date(ms).getUTCFullYear())
+  const amounts = [...whole, ...(text.match(LONE_AMOUNTS) ?? [])].map(digitsOf)
+  return { ...named, words: new Set([...words, ...years.map(String)]), amounts, instant }
 }
 /** The digits `shown` hold record amount `kept`: all of it, cut short, or rounded. */
 function showsAmount(shown: string, kept: string): boolean {
@@ -132,11 +165,18 @@ function showsAmount(shown: string, kept: string): boolean {
   return Math.abs(Number(`0.${shown}`) - Number(`0.${kept}`)) <= unit / 2 + Number.EPSILON
 }
 
+/** `v` and `leaf` are one flag, either of them written as `0` or `1`. */
+const sameFlag = (v: unknown, leaf: Scalar): boolean =>
+  (typeof v === 'boolean' && typeof leaf !== 'string' && Number(leaf) === Number(v)) ||
+  (typeof leaf === 'boolean' && typeof v === 'number' && v === Number(leaf))
+
 /** The text of `v` that can name a record: a URL without its scheme, port and top host label. */
 function namingText(v: Scalar): string {
   const raw = String(v).trim()
   if (!REFERENCE.test(raw) || !URL.canParse(raw)) return plain(raw)
   const u = new URL(raw)
+  // The parser rewrote the host (an international name reads `xn--..`): only the raw text still names it.
+  if (!raw.toLowerCase().includes(u.hostname)) return plain(raw)
   const labels = u.hostname.split('.')
   const host = labels.length > 1 ? labels.slice(0, -1) : labels
   return plain([...host, u.username, u.password, u.pathname, u.search, u.hash].join(' '))
@@ -144,8 +184,8 @@ function namingText(v: Scalar): string {
 
 /**
  * The anonymous value `v` may show a record leaf: equal, a part of it, text quoting it, or sharing a word, a word cut by
- * an ellipsis, the digits of an amount or an instant with it (a shortened, escaped, regrouped, rounded or re-dated leaf
- * keeps one). Words the request itself sent are an echo.
+ * an ellipsis, words run together, the digits of an amount or an instant with it (a shortened, escaped, joined,
+ * regrouped, rounded or re-dated leaf keeps one). Words the request itself sent are an echo.
  */
 function mayShow(v: Scalar, record: readonly Kept[], requested: string): boolean {
   if (typeof v === 'boolean') return false
@@ -154,7 +194,11 @@ function mayShow(v: Scalar, record: readonly Kept[], requested: string): boolean
   const text = namingText(v)
   const echoed = new Set(typeof v === 'number' ? [] : wordsOf(requested))
   const words = wordsOf(text).filter(w => !echoed.has(w))
-  const digits = digitsOf(typeof v === 'number' ? a : words.join(' '))
+  const pairs = words.slice(1).map((w, i) => `${words[i]}${w}`)
+  // Each amount on its own (`$1,235 within 30 days`) and all digits as one; an echoed `item_a1` holds none.
+  const unechoed = text.replace(WORD, w => (!isNumeric(w) && echoed.has(w) ? ' ' : w))
+  const amounts = (unechoed.match(AMOUNTS) ?? []).filter(t => wordsOf(t).some(w => !echoed.has(w)))
+  const digits = [typeof v === 'number' ? a : words.join(' '), ...amounts].map(digitsOf)
   const cuts = text
     .split('...')
     .slice(0, -1)
@@ -163,8 +207,14 @@ function mayShow(v: Scalar, record: readonly Kept[], requested: string): boolean
     const b = foldText(kept.leaf)
     if (typeof kept.leaf === 'boolean' || b === '') return false
     if (a === b || (typeof v === 'number' && Number(b) === v)) return true
-    if (words.some(w => kept.words.has(w)) || showsAmount(digits, kept.amount)) return true
-    if (typeof v === 'number') return [v, Math.floor(v / 1000)].includes(kept.instant)
+    if (words.some(w => kept.words.has(w))) return true
+    if (digits.some(d => kept.amounts.some(k => showsAmount(d, k)))) return true
+    if (typeof v === 'number') {
+      const [from, to] = kept.instant ?? [Number.NaN, Number.NaN]
+      return [Math.floor(v), Math.floor(v / 1000)].some(at => at >= from && at <= to)
+    }
+    if (words.some(w => w.length > kept.first.length && kept.joined.startsWith(w))) return true
+    if (pairs.some(w => kept.words.has(w))) return true
     if (b.includes(a) || (boundedIn(a, b) && !boundedIn(requested, b))) return true
     return cuts.some(c => [...kept.words].some(w => w.startsWith(c)))
   })
@@ -180,7 +230,7 @@ function mayShow(v: Scalar, record: readonly Kept[], requested: string): boolean
  *   c. a credentialed caller was served a record at the exact same address (origin and target);
  *   d. no such member name occurs in, and no value anywhere in the reply (error member and prose included) may show a
  *      leaf of ({@link mayShow}), the probe's reply or any record served at that address to anyone; a flag beside the
- *      error matches any equal flag of the record.
+ *      error matches any equal flag of the record, `0` and `1` included ({@link sameFlag}).
  */
 export function softErrorVetoScopedOut(
   graph: EvidenceFactGraph,
@@ -225,8 +275,7 @@ export function softErrorVetoScopedOut(
     const kept = shown.leaves.map(keptOf)
     return (
       !beside.some(
-        ([k, v]) =>
-          shown.keys.has(foldKey(k)) || (typeof v === 'boolean' && shown.leaves.includes(v)),
+        ([k, v]) => shown.keys.has(foldKey(k)) || shown.leaves.some(leaf => sameFlag(v, leaf)),
       ) && !said.leaves.some(v => mayShow(v, kept, requested))
     )
   })

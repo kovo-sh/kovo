@@ -50,7 +50,8 @@ const exchange = (
   actorTenant: who?.[1] ?? null,
   actorRole: who?.[2] ?? null,
 })
-const seed = (): TenancyCanaryInput => {
+const seed = (extra: object = {}): TenancyCanaryInput => {
+  const record = { ...RECORD, ...extra }
   const anon = [exchange('anon401', 3, null, 401, { error: 'authentication_required' })]
   return {
     mode: 'read',
@@ -64,8 +65,8 @@ const seed = (): TenancyCanaryInput => {
         mintedInExchangeId: 'own',
       },
     ],
-    victimSetupExchange: exchange('own', 1, ['owner_a', 'tenant-a', 'owner'], 200, RECORD),
-    probeExchange: exchange('prb', 2, ['member_b', 'tenant-b', 'member'], 200, RECORD),
+    victimSetupExchange: exchange('own', 1, ['owner_a', 'tenant-a', 'owner'], 200, record),
+    probeExchange: exchange('prb', 2, ['member_b', 'tenant-b', 'member'], 200, record),
     anonExchanges: anon,
     controlExchanges: [],
     transcript: anon,
@@ -73,8 +74,8 @@ const seed = (): TenancyCanaryInput => {
   }
 }
 type Mutate = ReturnType<typeof softReplyBeside>
-const judge = (mutate: Mutate): TenancyCanaryVerdict => {
-  const out = mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input: seed() })
+const judge = (mutate: Mutate, extra: object = {}): TenancyCanaryVerdict => {
+  const out = mutate({ kind: 'oracle_input', oracle: 'tenancy_canary', input: seed(extra) })
   assert.ok(out.applied)
   assert.ok(out.mutated.kind === 'oracle_input')
   return evaluateTenancyCanary(out.mutated.input as unknown as TenancyCanaryInput)
@@ -113,6 +114,51 @@ test('@kernel P0 9d364fe007 TP: a refusal with its own links, numbers and flags 
     { error: 'Please sign in', authenticated: false, login_url: '/login' },
   ]) {
     const v = judge(softReplyBeside(reply))
+    assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
+  }
+})
+
+test('@kernel P0 9d364fe007 FP: units, zoneless times, joined names and 0/1 flags keep the veto', () => {
+  const error = 'Please sign in'
+  const login_url = '/login'
+  const cases: readonly (readonly [object, object])[] = [
+    [{ sum: '2,468.50 USD' }, { error, price: 2469 }],
+    [{ sum: '2,468.50 USD' }, { error, price_minor: 246850 }],
+    [{ sum: '-2,468.50 USD' }, { error: 'Pay USD2,469 in 30 days', login_url }],
+    [{ sum: 2468.5 }, { error: 'Sign in within 30 days to pay $2,469', login_url }],
+    [{ sent: '2025-07-09 10:00:00' }, { error, at: 1752055200 }],
+    [{ sent: '2025-07-09T10:00:00' }, { error, at: 1752055200000 }],
+    [{ sent: '2025-07-09 12:00:00 +02:00' }, { error, at: 1752055200 }],
+    [{ sent: '2025-07-09T12:00:00+02:00' }, { error, at: 1752055200 }],
+    [{ sent: 'Wed, 09 Jul 2025 10:00:00 GMT' }, { error, at: 1752055200 }],
+    [{ sent: 1752055200 }, { error, link: '/calendar/2025/07/09' }],
+    [{ sent: '2025-07-09' }, { error, link: '/archive/20250709' }],
+    [{ name: 'Acme Corp' }, { error, logo: '/logos/acmecorp.png' }],
+    [{ handle: 'acmecorp' }, { error: 'Sign in to view Acme Corp', login_url }],
+    [{ name: 'München Nord' }, { error, link: 'https://münchen.example.test/' }],
+    [{}, { error, late: 1 }],
+    [{ paid: 0 }, { error, settled: false, login_url }],
+  ]
+  for (const [extra, reply] of cases) {
+    const v = judge(softReplyBeside(reply), extra)
+    const label = JSON.stringify([extra, reply])
+    assert.equal(v.confirmed, false, label)
+    assert.equal(v.rejectedBy, 'public_route_or_anon_canary_leak', label)
+  }
+})
+
+test('@kernel P0 9d364fe007 TP: units, dates and ids in the record leave an unrelated refusal scoped out', () => {
+  const extra = {
+    sum: '2,468.50 USD',
+    sent: '2025-07-09 10:00:00',
+    ref: '12345678-1234-4123-8123-123456789012',
+    note: 'Meeting 2025-07-09 at 10:45',
+  }
+  for (const reply of [
+    { error: 'Please sign in', login_url: '/login', retry_after: 30 },
+    { error: 'Please sign in', ts: 1773060000 },
+  ]) {
+    const v = judge(softReplyBeside(reply), extra)
     assert.equal(v.confirmed, true, `${JSON.stringify(reply)}: ${v.reason}`)
   }
 })
