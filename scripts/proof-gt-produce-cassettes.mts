@@ -12,9 +12,8 @@
  * touched; refused rows are counted and left out.
  *
  * Publication is atomic: the bundle is written and fsynced under `bundles/<sha256-16>.jsonl.gz` (mode 0600, immutable),
- * then its alias name is swapped onto the same inode by rename(2), so a running replay keeps the bytes it opened. An
- * alias that is not yet content-addressed is kept under its own digest first. Hard links, not symlinks: the pool sync's
- * `rsync -a` would ship a symlink without its target.
+ * then its alias, a symlink to that file, is swapped by rename(2): the layout `lib/proof-gt-bundle-pin.mts` readers pin,
+ * so a running replay keeps the generation it resolved. An alias that is still a plain file is kept under its own digest.
  *
  * `--private-targets` lists target names (one per line, off-git) beyond the leak guard's hashed list. `--key-file` holds
  * the anonymization key (created 0600 on first use); keep it, so case ids stay comparable across pulses. Stdout and
@@ -34,6 +33,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -46,6 +46,7 @@ import { renameDurable, writeFileAtomic, writeFileDurable } from './lib/atomic-w
 import { runSqliteFiles } from './lib/kis-canary-runs-dir.mts'
 import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './lib/kovo-paths.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { bundleFileName, PROOF_GT_BUNDLES_DIR } from './lib/proof-gt-bundle-pin.mts'
 import { bundleSha256, type BundleSha256 } from './lib/proof-gt-bundle-provenance.mts'
 import {
   anonymizerOf,
@@ -208,22 +209,21 @@ async function writeBundle(
 async function swapAlias(dir: string, alias: string, bundle: string): Promise<void> {
   const path = join(dir, alias)
   if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
-    const kept = join(dir, 'bundles', `${(await bundleSha256(path)).slice(0, 16)}.jsonl.gz`)
+    const kept = join(dir, PROOF_GT_BUNDLES_DIR, bundleFileName(await bundleSha256(path), alias))
     if (!existsSync(kept)) linkSync(path, kept)
   }
   const tmp = join(dir, `.${alias}.${randomUUID()}.tmp`)
   try {
-    linkSync(bundle, tmp)
+    symlinkSync(join(PROOF_GT_BUNDLES_DIR, basename(bundle)), tmp)
     renameSync(tmp, path)
   } finally {
-    // rename(2) of two names of one inode is a no-op that leaves both.
     rmSync(tmp, { force: true })
   }
 }
 
 async function publish(outDir: string, staged: string, alias: string): Promise<BundleSha256> {
   const sha256 = await bundleSha256(staged)
-  const bundle = join(outDir, 'bundles', `${sha256.slice(0, 16)}.jsonl.gz`)
+  const bundle = join(outDir, PROOF_GT_BUNDLES_DIR, bundleFileName(sha256, alias))
   renameDurable(staged, bundle)
   await swapAlias(outDir, alias, bundle)
   return sha256
@@ -244,8 +244,8 @@ async function run(args: Args): Promise<number> {
     guardianSha: manifest?.guardianSha ?? null,
     foundrySha: manifest?.foundrySha ?? null,
   }
-  mkdirSync(join(args.outDir, 'bundles'), { recursive: true, mode: 0o700 })
-  const staged = join(args.outDir, 'bundles', `.staged-${randomUUID()}.jsonl.gz`)
+  mkdirSync(join(args.outDir, PROOF_GT_BUNDLES_DIR), { recursive: true, mode: 0o700 })
+  const staged = join(args.outDir, PROOF_GT_BUNDLES_DIR, `.staged-${randomUUID()}.jsonl.gz`)
   try {
     const { tally, refusals } = await writeBundle(staged, rowsOf(args, manifest, ctx))
     if (args.privateReport !== null) {

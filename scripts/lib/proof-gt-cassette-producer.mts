@@ -12,8 +12,8 @@
  *                and the manifest's app names) is replaced by a same-length keyed pseudonym in every string and key;
  *                app / finding / case / pulse ids become keyed HMAC tokens, so twins still join and ids are stable
  *   parity       the anonymized cassette, re-read through the consumer's own loader, replays to the live row's verdict
- *   hygiene      sanitizing again changes nothing, no credential field is left unsealed on a plane the sanitizer does
- *                not cover (URL query, multipart part), and no target name is spelled plainly, percent-, `\u`- or
+ *   hygiene      sanitizing again changes nothing, an independent read of the URL query and multipart planes finds
+ *                every credential field sealed, and no target name is spelled plainly, percent-, `\u`- or
  *                base64-encoded
  *
  * Ground truth is never inferred: only a pair manifest names findings and decoys. Without one every row is recorded as a
@@ -270,13 +270,16 @@ function withholdBinaries(
 
 const isSealed = (value: string, canaries: readonly string[]): boolean =>
   value === '' ||
+  // A pair that did not decode live keeps its seal behind a bare `%`.
   value.startsWith('kis-fp') ||
+  value.startsWith('%kis-fp') ||
   value.toLowerCase().includes('[redacted]') ||
   canaries.some(c => value.includes(c))
 
 /**
- * Whether a credential-named field survives unsealed on a plane whose fields the sanitizer reads as free text: a request
- * target's query pairs and a multipart part. The short names are the sanitizer's own additions to the shared predicate.
+ * Whether a credential-named query pair or multipart part survives unsealed: a second reading of what the sanitizer
+ * (`kis-sanitize.ts`) already sealed, so a regression there refuses the row instead of publishing it. The short names
+ * are the sanitizer's own additions to the shared predicate.
  */
 function hasUnsealedCredential(s: KernelInputSnapshotV1): boolean {
   const canaries = capsuleShieldedCanariesOf(s)
@@ -301,9 +304,9 @@ function hasUnsealedCredential(s: KernelInputSnapshotV1): boolean {
       typeof e.requestBody === 'string'
         ? parseMultipartFields({ headers, body: wireBodyOf(e.requestBody) })
         : null
-    // A multipart body the codec cannot open cannot be audited either.
+    // A multipart body the codec cannot open cannot be audited: only one the sanitizer sealed whole is safe.
     if (parts === null && headers['content-type'].toLowerCase().includes('multipart/form-data'))
-      return typeof e.requestBody === 'string' && e.requestBody !== ''
+      return typeof e.requestBody === 'string' && !isSealed(e.requestBody, [])
     return [
       ...(at === -1 ? [] : new URLSearchParams(target.slice(at + 1))),
       ...Object.entries(e.query ?? {}),

@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -21,6 +22,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
+import { pinProofGtBundle } from '../scripts/lib/proof-gt-bundle-pin.mts'
 import { evaluateIntraTenantRbac } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   captureIntraTenantRbacSnapshot,
@@ -213,7 +215,12 @@ describe('proof-gt-produce-cassettes CLI', { concurrency: true }, () => {
     assert.deepEqual(decoy!.pairedFindingIds, [finding!.findingId], 'twins still join')
     assert.equal(decoy!.app, finding!.app)
     const named = `${rep.sha256.slice(0, 16)}.jsonl.gz`
-    assert.equal(statSync(join(b.out, 'bundles', named)).ino, statSync(latest).ino)
+    assert.deepEqual(pinProofGtBundle(latest), {
+      kind: 'ready',
+      path: realpathSync(join(b.out, 'bundles', named)),
+      sha256: rep.sha256,
+      immutable: true,
+    })
     assert.equal(statSync(latest).mode & 0o777, 0o600)
     const kept = readdirSync(join(b.out, 'bundles')).filter(n => n !== named)
     assert.equal(kept.length, 1, 'the previous generation is kept, and nothing is left staged')
@@ -238,15 +245,16 @@ describe('proof-gt-produce-cassettes CLI', { concurrency: true }, () => {
 
   test('one refused manifest row publishes nothing; the private report names it, stdout does not', async t => {
     const b = bench(t)
-    const multipart = {
-      method: 'POST',
-      requestHeaders: { 'content-type': 'multipart/form-data; boundary=B' },
-      requestBody: `--B\r\nContent-Disposition: form-data; name="password"\r\n\r\n${SECRET}\r\n--B--\r\n`,
-    }
     runDb(b.runs, DB, [
       { attempt: 0, snapshot: capsule(OWNER_FP) },
-      { attempt: 1, snapshot: capsule(MEMBER_FP, multipart) },
+      { attempt: 1, snapshot: capsule(MEMBER_FP, { responseBody: '<p>lost</p>'.repeat(600) }) },
     ])
+    {
+      // The decoy's own content-addressed body is gone, so its recorded kernel input cannot be rebuilt.
+      using db = new DatabaseSync(join(b.runs, DB))
+      const lost = db.prepare("DELETE FROM kis_exchanges WHERE body LIKE '%<p>lost</p>%'").run()
+      assert.ok(lost.changes > 0)
+    }
     const report = join(b.dir, 'refusals.json')
     const refusal = async (cases: readonly object[]) => {
       const r = await b.produce([
@@ -263,9 +271,33 @@ describe('proof-gt-produce-cassettes CLI', { concurrency: true }, () => {
         (x: { attemptIndex: number; code: string }) => [x.attemptIndex, x.code],
       )
     }
-    assert.deepEqual(await refusal([pair(0), pair(1, PAIRED_TWIN)]), [[1, 'unsealed_credential']])
+    assert.deepEqual(await refusal([pair(0), pair(1, PAIRED_TWIN)]), [[1, 'unreadable_snapshot']])
     assert.deepEqual(await refusal([pair(0), pair(9, PAIRED_TWIN)]), [[9, 'missing_row']])
     assert.equal(statSync(report).mode & 0o777, 0o600)
+  })
+
+  test('a password in a multipart upload, decodable or not, is published only as its fingerprint', async t => {
+    const b = bench(t)
+    const upload = (contentType: string, requestBody: string): Partial<KisFact> => ({
+      method: 'POST',
+      requestHeaders: { 'content-type': contentType },
+      requestBody,
+    })
+    const part = `Content-Disposition: form-data; name="password"\r\n\r\n${SECRET}`
+    const whole = upload('multipart/form-data; boundary=B', `--B\r\n${part}\r\n--B--\r\n`)
+    const unreadable = upload('multipart/form-data', `password ${SECRET}`)
+    runDb(b.runs, DB, [
+      { attempt: 0, snapshot: capsule(OWNER_FP, whole) },
+      { attempt: 1, snapshot: capsule(MEMBER_FP, unreadable) },
+    ])
+    const r = await b.produce([
+      '--manifest',
+      b.manifest(manifestOf([pair(0), pair(1, PAIRED_TWIN)])),
+    ])
+    assert.equal(r.status, 0, r.stderr)
+    const bundle = gunzipSync(readFileSync(join(b.out, 'latest.jsonl.gz'))).toString('utf8')
+    assertAnonymous(bundle, 'bundle')
+    assert.match(bundle, /name=\\"password\\"\\r\\n\\r\\nkis-fp-[0-9a-f]{16}\\r\\n/)
   })
 
   test('without a manifest: live-parity bundle, no invented decoy, latest untouched, stable ids', async t => {
@@ -340,7 +372,7 @@ describe('proof-gt-produce-cassettes CLI', { concurrency: true }, () => {
     assert.equal(r.status, 75, r.stdout)
     assert.match(r.stdout, /^SYNC_FAIL w-1 step=rsync exit=12$/m)
     const published = join(b.out, 'micro-live.jsonl.gz')
-    assert.ok(readFileSync(log, 'utf8').includes(`${published} w-1:`))
+    assert.ok(readFileSync(log, 'utf8').includes(`${realpathSync(published)} w-1:`))
     assert.ok(statSync(published).isFile())
   })
 })
