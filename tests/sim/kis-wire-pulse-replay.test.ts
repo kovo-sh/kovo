@@ -123,8 +123,18 @@ function aggregateSnapshot(hops: readonly FrozenHop[]): KernelInputSnapshotV1 {
 const unrelatedRefusal = (template: string, path: string, status: number): ObservedDenialFact => ({
   method: 'GET',
   routeTemplate: template,
-  refused: { persona: { handle: 'viewer_a', tenantRef: 't-1' }, path, status },
-  served: { persona: { handle: 'admin_a', tenantRef: 't-1' }, path, status: 200 },
+  refused: {
+    persona: { handle: 'viewer_a', tenantRef: 't-1' },
+    path,
+    status,
+    universe: { kind: 'unattested' },
+  },
+  served: {
+    persona: { handle: 'admin_a', tenantRef: 't-1' },
+    path,
+    status: 200,
+    universe: { kind: 'unattested' },
+  },
 })
 
 /** Cross-route refusals of objects the aggregate probe never named. */

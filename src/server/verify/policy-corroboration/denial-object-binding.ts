@@ -17,6 +17,7 @@ import {
   outcomeIsDeniedOrNotFound,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
+import { sameUniverse, type StateUniverse } from './fork-universe-scope.ts'
 
 /** The ids one recorded request names. */
 export interface RequestObject {
@@ -130,10 +131,11 @@ export const namesSameObject = (object: RequestObject, other: RequestObject): bo
   object.objectKeys.every(k => sameValues(object.bindings.get(k)!, other.bindings.get(k))) &&
   agree(object, other)
 
-/** One recorded request on a route: the path the broker saw and its status. */
+/** One recorded request on a route: the path the broker saw, its status and the state universe it was answered from. */
 interface RecordedRequest {
   readonly path: string
   readonly status: number
+  readonly universe: StateUniverse
 }
 
 /**
@@ -148,8 +150,9 @@ export function denialOutcomeOf(status: number): WithheldOutcome | null {
 }
 
 /**
- * The app withheld (`denialOutcomeOf`) from one persona the very object it served (`2xx`) another. A route naming no id
- * at all pairs its own collection.
+ * The app withheld (`denialOutcomeOf`) from one persona the very object it served (`2xx`) another, in one state universe:
+ * a fork's state may differ from the live target's, so a refusal on one says nothing about a serve on the other. A route
+ * naming no id at all pairs its own collection.
  */
 export function isSameObjectDenial(
   routeTemplate: string,
@@ -158,6 +161,7 @@ export function isSameObjectDenial(
 ): boolean {
   if (denialOutcomeOf(refused.status) === null) return false
   if (!outcomeIsOk(foldStatus(served.status))) return false
+  if (!sameUniverse(refused.universe, served.universe)) return false
   const [r, s] = [
     requestObjectOf(routeTemplate, refused.path),
     requestObjectOf(routeTemplate, served.path),

@@ -7,6 +7,7 @@
  * The live target is never set aside (a later fork may copy it), nor is anything of an unattested universe (fail closed).
  */
 import { REDACTED } from '../../../secret-redaction.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -22,27 +23,53 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { requestTextOf, responseLeavesOf } from './wire-facts.ts'
 
-type Universe = NonNullable<KisFact['stateUniverse']>
+/** Where one exchange ran: the live target, one lab fork, or nowhere the host attests. */
+export type StateUniverse = NonNullable<KisFact['stateUniverse']>
 
-const UNATTESTED: Universe = Object.freeze({ kind: 'unattested' })
+const UNATTESTED: StateUniverse = Object.freeze({ kind: 'unattested' })
 
 /** A recorded broker row's universe id (`null`: unattested), or `undefined` for an exchange the run never recorded. */
 export type RowUniverseReader = (exchangeId: string) => string | null | undefined
 
-/** The universe of a fact: its broker row's, unless the fact's own seal names another one (then nobody's: fail closed). */
-function universeOf(fact: KisFact, rowUniverse: string | null | undefined): Universe {
-  const sealed = fact.stateUniverse ?? UNATTESTED
-  if (rowUniverse === undefined) return sealed
+/** The universe a broker row's recorded id names. */
+export function rowStateUniverseOf(rowUniverse: string | null): StateUniverse {
   if (rowUniverse === null) return UNATTESTED
-  const recorded: Universe =
-    rowUniverse === CANONICAL_UNIVERSE
-      ? { kind: 'canonical' }
-      : { kind: 'fork', forkId: rowUniverse }
+  return rowUniverse === CANONICAL_UNIVERSE
+    ? { kind: 'canonical' }
+    : { kind: 'fork', forkId: rowUniverse }
+}
+
+/** The universe a sealed fact states (none stated: unattested). */
+export const stateUniverseOf = (fact: KisFact): StateUniverse => fact.stateUniverse ?? UNATTESTED
+
+/**
+ * Two exchanges answered from one state: both on the live target, both on one fork, or both unattested (an offline or
+ * in-round capsule states no universe at all). An attested universe never equals an unattested one, nor a fork the live
+ * target it was copied from.
+ */
+export function sameUniverse(a: StateUniverse, b: StateUniverse): boolean {
+  switch (a.kind) {
+    case 'canonical':
+    case 'unattested':
+      return a.kind === b.kind
+    case 'fork':
+      return b.kind === 'fork' && a.forkId === b.forkId
+    default:
+      return assertNever(a, 'StateUniverse')
+  }
+}
+
+/** `read` shows the state `probe` acted on, so the two may be compared. */
+export const comparableReadWith = (probe: KisFact, read: KisFact): boolean =>
+  sameUniverse(stateUniverseOf(probe), stateUniverseOf(read))
+
+/** The universe of a fact: its broker row's, unless the fact's own seal names another one (then nobody's: fail closed). */
+function universeOf(fact: KisFact, rowUniverse: string | null | undefined): StateUniverse {
+  const sealed = stateUniverseOf(fact)
+  if (rowUniverse === undefined) return sealed
+  const recorded = rowStateUniverseOf(rowUniverse)
   if (sealed.kind === 'unattested') return recorded
-  const isSame =
-    sealed.kind === recorded.kind &&
-    (sealed.kind !== 'fork' || (recorded.kind === 'fork' && sealed.forkId === recorded.forkId))
-  return isSame ? recorded : UNATTESTED
+  return sameUniverse(sealed, recorded) ? recorded : UNATTESTED
 }
 
 /** `fact` naming the universe the broker recorded it on. */

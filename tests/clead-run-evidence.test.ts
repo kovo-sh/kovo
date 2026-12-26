@@ -305,8 +305,18 @@ describe('3. calls and objects stay apart', () => {
     const party = (handle: string) => ({ handle, role: 'member', tenantRef: 'team-a' })
     const denialOf = (slug: string): ObservedDenialFact => ({
       ...{ method: 'GET', routeTemplate: '/files/{slug}/history' },
-      refused: { persona: party('member_a'), path: `/files/${slug}/history`, status: 403 },
-      served: { persona: party('owner_a'), path: `/files/${slug}/history`, status: 200 },
+      refused: {
+        persona: party('member_a'),
+        path: `/files/${slug}/history`,
+        status: 403,
+        universe: { kind: 'unattested' },
+      },
+      served: {
+        persona: party('owner_a'),
+        path: `/files/${slug}/history`,
+        status: 200,
+        universe: { kind: 'unattested' },
+      },
     })
     const denied = (slug: string, templates: readonly string[]) =>
       probeObjectSiblingDenied(

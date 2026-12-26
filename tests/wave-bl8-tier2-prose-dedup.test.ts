@@ -30,6 +30,9 @@ const OFFERED: LabelPermutation = [
 ]
 const flat = (s: string): string => s.replace(/\s+/g, ' ')
 
+/** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
+type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+
 test('the submit_verdict description no longer restates the system-prompt essay', () => {
   const prompt = flat(defenseAttorneySystemPromptOf('access_control'))
   const tool = flat(submitVerdictTool(offerOf(OFFERED)).description)
@@ -114,16 +117,13 @@ test('the case file keeps a same-tenant refusal as a raw host fact; another tena
     ['viewer_a', { privilege: 'viewer' as const, tenantRef: 'tenant-a' }],
     ['member_b', { privilege: 'member' as const, tenantRef: 'tenant-b' }],
   ])
-  const row = (
-    pathAndQuery: string,
-    personaHandle: string,
-    status: number,
-  ): BrokerExchangeOriginLike => ({
+  const row = (pathAndQuery: string, personaHandle: string, status: number): BrokerRow => ({
     origin,
     method: 'GET',
     pathAndQuery,
     personaHandle,
     status,
+    forkId: null,
   })
   // The refusals name the probed object (`org-a`, the probe's `{id}`): a refusal of another object
   // reaches no case file (`t2-fp-seal-cross-route-unrelated-denial`).

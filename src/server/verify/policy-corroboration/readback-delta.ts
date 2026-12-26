@@ -1,8 +1,9 @@
 /**
  * The state change a write probe left on the recorded wire. Pure over the sealed facts: any doubt is `null`.
  *
- * `state_delta` from HTTP needs one principal's read of one target (`readTargetOf`) before AND after the probe, no other
- * write that may have caused the change between them, and one of:
+ * `state_delta` from HTTP needs one principal's read of one target (`readTargetOf`) before AND after the probe, all three
+ * on one state universe (`comparableReadWith`), no other write that may have caused the change between them (one that ran
+ * on another lab fork cannot have: `ranOnForeignFork`), and one of:
  *   - a changed leaf holding a value the probe itself sent (a clock or a counter that moved on its own is no delta);
  *   - the very object the probe acted on (`readsActedObject`) turning from served to `404` / `410`;
  *   - a leaf of that object that stood still over two reads before the probe, with no write between them, and shows
@@ -21,6 +22,7 @@ import {
 } from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { clockOf } from './counterparty-witness.ts'
+import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
 import { surelyBefore } from './state-pollution.ts'
 import {
   claimReferencedIds,
@@ -190,6 +192,7 @@ export function readbackDeltaOf(
     f =>
       f.origin === probe.origin &&
       inRound(f) &&
+      comparableReadWith(probe, f) &&
       decodedRequestOf(f).isReadOperation &&
       !isAnonymousKisFact(snapshot, f),
   )
@@ -199,6 +202,8 @@ export function readbackDeltaOf(
       f.origin === probe.origin &&
       statusMayHaveLanded(f.status) &&
       !decodedRequestOf(f).isReadOperation &&
+      // Every read kept above shares the probe's universe, so a write foreign to the probe is foreign to them all.
+      !ranOnForeignFork(f, [probe]) &&
       // Any other write of the round may have caused the change; a run-wide one only when it names the object.
       (inRound(f) || f.path === probe.path || reach.object(f)),
   )

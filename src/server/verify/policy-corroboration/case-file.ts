@@ -79,6 +79,7 @@ import {
   type RequestObject,
   type WithheldOutcome,
 } from './denial-object-binding.ts'
+import { sameUniverse, stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import { isAnonymousKisFact } from './wire-facts.ts'
 
 export { WIRE_READING_GUIDE } from './verdict-facts-shared.ts'
@@ -313,6 +314,8 @@ export interface ObservedExchangeFact {
   readonly persona: ReviewerPersona
   readonly path: string
   readonly status: number
+  /** Where the broker recorded it; read by the host only, never projected. */
+  readonly universe: StateUniverse
 }
 
 /**
@@ -426,7 +429,7 @@ export interface DefenseCaseInput {
 
 /**
  * A host-recorded sibling denial names the capsule's probed object: the probe actor ITSELF was refused (401/403) a
- * request naming the probe's own object, which another persona was served on that route.
+ * request naming the probe's own object, which another persona was served on that route, in the probe's state universe.
  * Pure over recorded wire facts (the Judged pass ranks a lead's distinct-object witnesses by it, `$0`).
  */
 export function probeObjectSiblingDenied(
@@ -437,13 +440,26 @@ export function probeObjectSiblingDenied(
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || isAnonymousKisFact(snapshot, probe)) return false
   const probed = probedObjectOfLead(lead, probe)
+  const universe = stateUniverseOf(probe)
   return observedDenials.some(
     d =>
       d.refused.persona.handle === probe.actorPersona &&
       outcomeIsAuthDenial(foldStatus(d.refused.status)) &&
+      sameUniverse(universe, d.refused.universe) &&
       isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
       namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path)),
   )
+}
+
+/** What selects a case's denials beside its reviewer facts; the probe's universe stays host-side, never projected. */
+type DenialContext = Pick<DefenseCaseInput, 'lead' | 'observedDenials'> & {
+  /** `null`: the capsule holds no probe, so no denial is about it. */
+  readonly probeUniverse: StateUniverse | null
+}
+
+const probeUniverseOf = ({ facts, claims }: KernelInputSnapshotV1): StateUniverse | null => {
+  const probe = facts.find(f => f.exchangeId === claims.probe)
+  return probe === undefined ? null : stateUniverseOf(probe)
 }
 
 interface SelectedDenial {
@@ -457,11 +473,12 @@ interface SelectedDenial {
 /**
  * The denials the case file shows for a persona probe: refusals of the probed object to the actor itself or to any
  * same-tenant persona, one per `(method, routeTemplate, refused persona, outcome)`, the earliest in broker record order (a
- * 404 never hides a 401/403). A tenantless party is only ever itself, and another tenant's refusal is never this actor's.
+ * 404 never hides a 401/403), each recorded in the probe's own state universe. A tenantless party is only ever itself, and another tenant's refusal is never this actor's.
  */
 function selectDenials(
   observedDenials: readonly ObservedDenialFact[],
   probe: ReviewerFact,
+  probeUniverse: StateUniverse,
   lead: CaseLead | RoutedCaseLead,
   personas: ReadonlyMap<string, ReviewerPersona>,
 ): SelectedDenial[] {
@@ -475,9 +492,10 @@ function selectDenials(
   const probed = probedObjectOfLead(lead, probe)
   const picked = new Map<string, SelectedDenial>()
   for (const d of observedDenials) {
-    const { persona, status, path } = d.refused
+    const { persona, status, path, universe } = d.refused
     const outcome = denialOutcomeOf(status)
     if (outcome === null || !isPeer(persona)) continue
+    if (!sameUniverse(probeUniverse, universe)) continue
     if (!isSameObjectDenial(d.routeTemplate, d.refused, d.served)) continue
     if (!namesSameObject(probed, requestObjectOf(d.routeTemplate, path))) continue
     const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${persona.handle} ${outcome}`
@@ -490,12 +508,12 @@ function selectDenials(
 /** The denials a case file shows. Only a persona's refusals are attested (an anonymous broker row is not an identity). */
 function shownDenialsOf(
   { facts, slots, personas }: ReviewerFacts,
-  { lead, observedDenials }: Pick<DefenseCaseInput, 'lead' | 'observedDenials'>,
+  { lead, observedDenials, probeUniverse }: DenialContext,
 ): SelectedDenial[] {
   const probe = facts.find(f => f.exchangeId === slots.probe)
-  return probe === undefined || probe.isAnonymous
-    ? []
-    : selectDenials(observedDenials, probe, lead, new Map(personas.map(p => [p.handle, p])))
+  if (probe === undefined || probeUniverse === null || probe.isAnonymous) return []
+  const byHandle = new Map(personas.map(p => [p.handle, p]))
+  return selectDenials(observedDenials, probe, probeUniverse, lead, byHandle)
 }
 
 /** The draw-independent keys of the denials `defenseCaseDocOf` shows for the same input (host only, never projected). */
@@ -503,7 +521,10 @@ export const shownDenialKeysOf = ({
   snapshot,
   ...context
 }: Pick<DefenseCaseInput, 'lead' | 'snapshot' | 'observedDenials'>): readonly string[] =>
-  shownDenialsOf(reviewerFactsOf(snapshot), context).map(({ key }) => key)
+  shownDenialsOf(reviewerFactsOf(snapshot), {
+    ...context,
+    probeUniverse: probeUniverseOf(snapshot),
+  }).map(({ key }) => key)
 
 /**
  * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
@@ -519,12 +540,12 @@ const requestTargetOf = (f: ReviewerFact): string => {
 
 /** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
 export const defenseCaseDocOf = ({ snapshot, ...context }: DefenseCaseInput): DefenseCaseDoc =>
-  caseDocOf(reviewerFactsOf(snapshot), context)
+  caseDocOf(reviewerFactsOf(snapshot), { ...context, probeUniverse: probeUniverseOf(snapshot) })
 
 /** Render the projected facts: the capsule itself, with what its judge concluded, is out of reach here. */
 function caseDocOf(
   reviewed: ReviewerFacts,
-  context: Omit<DefenseCaseInput, 'snapshot'>,
+  context: Omit<DefenseCaseInput, 'snapshot'> & DenialContext,
 ): DefenseCaseDoc {
   const { lead, secrets, draw } = context
   const { personas, canaries, slots } = reviewed
