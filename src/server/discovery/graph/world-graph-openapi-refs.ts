@@ -71,6 +71,21 @@ function percentDecoded(text: string): string | null {
 /** RFC 6901 token unescape (`~1` before `~0`). */
 const pointerKey = (token: string): string => token.replaceAll('~1', '/').replaceAll('~0', '~')
 
+/**
+ * The member `key` names in one container, or `null` when it has none. An array holds only its canonical in-range
+ * indices (RFC 6901 section 4: no sign, no leading zero, no `-`), never its own `length` property.
+ */
+function pointerStep(container: unknown, key: string): { readonly value: unknown } | null {
+  if (Array.isArray(container)) {
+    // @syntactic-regex: RFC 6901 array-index grammar
+    return /^(?:0|[1-9][0-9]*)$/.test(key) && Object.hasOwn(container, key)
+      ? { value: container[Number(key)] }
+      : null
+  }
+  const record = asRecord(container)
+  return record && Object.hasOwn(record, key) ? { value: record[key] } : null
+}
+
 /** Target of one `$ref` (`#/pointer`, `file`, `file#/pointer`), or `null` when its document or pointer does not exist. */
 function followRef(
   doc: SpecDocument,
@@ -83,13 +98,11 @@ function followRef(
   if (!target || (pointer !== '' && !pointer.startsWith('/'))) return null
   let value = target.root
   for (const raw of pointer.split('/').slice(1)) {
-    const holder = asRecord(value)
     const verbatim = pointerKey(raw)
     // A pointer in a URI fragment is percent-encoded (`#/~1users~1%7Bid%7D`); a key spelled verbatim wins.
-    const key =
-      holder && !Object.hasOwn(holder, verbatim) ? pointerKey(percentDecoded(raw) ?? raw) : verbatim
-    if (!holder || !Object.hasOwn(holder, key)) return null
-    value = holder[key]
+    const step = pointerStep(value, verbatim) ?? pointerStep(value, pointerKey(percentDecoded(raw) ?? raw))
+    if (!step) return null
+    value = step.value
   }
   return { doc: target, value }
 }
