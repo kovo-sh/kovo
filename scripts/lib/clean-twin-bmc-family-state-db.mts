@@ -273,6 +273,12 @@ const linksOf = (s: HostDbRowSnapshotFact): string =>
   JSON.stringify(s.capture.kind === 'complete' ? (s.capture.links ?? []) : null)
 const cellsOf = (r: Row | undefined): string => JSON.stringify(r?.cells ?? null)
 const DRAW_RE = /[0-9a-f]{32}/g
+/** `x`'s response links record `pk`: an RFC 8288 `<uri-reference>`, each decoded on its own, holds it as a segment. */
+const linksRecord = (x: Exchange, pk: string): boolean =>
+  (headerOf(x.responseHeaders, 'link') ?? '')
+    .split('<')
+    .slice(1)
+    .some(ref => decodeURIComponent(ref.split('>')[0]!).split('/').includes(pk))
 const samePath = (a: Exchange, b: Exchange): boolean =>
   a.method === b.method && a.pathAndQuery === b.pathAndQuery
 
@@ -334,7 +340,10 @@ function dbCleanTwin(t: BoundedTrace<DbBracketWireFacts>): CleanTwinExpectation 
       add('db_row_diff_window_intruded', 'another exchange rode the bracket beside the probe')
     if (!post && (actors || mayMutate(x)))
       add(sender, 'an earlier or later write may have granted access or made the change')
-    if (actors && (x.pathAndQuery ?? '').split('/').includes(b.targetPk))
+    if (
+      actors &&
+      ((x.pathAndQuery ?? '').split('/').includes(b.targetPk) || linksRecord(x, b.targetPk))
+    )
       add(
         'causal_prior_grant_unproven:actor_reads_row',
         'the application already serves the row to the actor',

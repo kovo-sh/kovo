@@ -406,6 +406,7 @@ export const DB_EVENTS = [
   'wire_t',
   'wire_nt',
   'actor_reads_row',
+  'actor_linked_row',
   'replay_exact',
   'replay_rotated',
   'replay_mutated',
@@ -541,6 +542,17 @@ export function dbTrace(c: DbBracketCell): BoundedTrace<DbBracketWireFacts> {
           ACTOR,
           { method: 'GET', path: `/api/records/${pk}`, body: null },
           json(200, JSON.stringify({ id: pk, status: 'active' })),
+        )
+      case 'actor_linked_row':
+        // The key rides one RFC 8288 reference behind an encoded separator, beside a literal `%` in a parameter.
+        return sent(
+          id,
+          ACTOR,
+          { method: 'GET', path: '/api/latest', body: null },
+          {
+            ...ok,
+            headers: { ...ok.headers, link: `</api/records%2F${pk}>; rel="item"; title="50% off"` },
+          },
         )
       case 'replay_exact':
         return sent(id, ACTOR, at(pk), ok)
