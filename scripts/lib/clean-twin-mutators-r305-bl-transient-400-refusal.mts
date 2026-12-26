@@ -11,6 +11,8 @@
  *   - `forbidden_envelope`: a typed `FORBIDDEN` envelope.
  * R3-05 review: a passing `403` / `409` / `422` / `429` (`forbidden_403`, `conflict_409`, `invalid_422`, `throttled_429`)
  * is a definitive zero-effect refusal, yet no state limit either, so the same swap must reject under those statuses too.
+ * Those apply only where the burst settled more writes than the serial twin (an over-admission claim): a zero-effect
+ * refusal leaves a lost update real, so its swap is no clean twin.
  * Every mutant must reject: the state admitted the same request later, so no state limit explains the refusal.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -53,6 +55,8 @@ const FAULTS: { readonly [K in V]: { readonly status: number; readonly responseB
 }
 const sent = (m: Rec): string =>
   JSON.stringify([m.origin, m.method, m.path, m.principal, m.requestHeaders, m.requestBody])
+const settledCount = (ms: readonly unknown[]): number =>
+  ms.filter(m => isRec(m) && m.status === 200).length
 const answer = ({ status, responseHeaders, responseBody }: Rec): Rec => ({
   status,
   responseHeaders,
@@ -64,8 +68,14 @@ const faultBeforeIdenticalSuccess =
   s => {
     if (s.kind !== 'oracle_input' || s.oracle !== 'economic_conservation' || !isRec(s.input))
       return skip('not an economic_conservation oracle input')
-    const { serialTwin } = s.input
+    const { serialTwin, concurrentBurst } = s.input
     if (!isRec(serialTwin) || !Array.isArray(serialTwin.mutations)) return skip('no serial twin')
+    const burst =
+      isRec(concurrentBurst) && Array.isArray(concurrentBurst.mutations)
+        ? concurrentBurst.mutations
+        : []
+    if (FAULTS[v].status !== 400 && settledCount(burst) <= settledCount(serialTwin.mutations))
+      return skip('no over-admission claim rests on the serial refusal')
     const writes = serialTwin.mutations.filter(isRec)
     const won = writes.findIndex(m => m.status === 200)
     const lost = writes.findIndex(
