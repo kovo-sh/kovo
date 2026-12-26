@@ -268,9 +268,11 @@ async function runLaunchStages(
     const hostOwned = [
       ...(volume.kind === 'clone' ? [volume.live.dataDir] : []),
       ...stagedTargetOf(staged),
+      ...ownMounts.map(m => m.live.target),
       ...(sentinelDir === null ? [] : [sentinelDir.writeDir]),
     ]
-    const surface = await readForkWriteSurface(docker, containerName, hostOwned, signal)
+    const launched = { container: containerName, launchArgv: argv, hostOwned }
+    const surface = await readForkWriteSurface(docker, launched, signal)
     launch.sampleRss(own)
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
     return surface
