@@ -115,7 +115,7 @@ export const R305_BQ_FACTORIES = { keepJarSessionThroughRotation } as const
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 101,
+  order: 100,
   variants: R305_BQ_VARIANTS,
   factories: R305_BQ_FACTORIES,
   families: { keepJarSessionThroughRotation: 'r305_bq_kept_jar_session' },

@@ -221,9 +221,11 @@ test('parity corpus: a header-plane or path-scoped kept session beside a rolled 
 test('TP (header plane): a session F re-mints confirms when R keeps none of F credentials', () => {
   const [oldSid, newSid] = ['rolled-one-11aa22bb33cc', 'rolled-two-44dd55ee66ff']
   const exchanges = base.exchanges.map(({ wireAuthCustody: _sealed, ...e }): Ex => {
-    if (e.exchangeId === 'mint') return { ...e, requestHeaders: { cookie: 'sid=other-3f9a7c2e1b5d' } }
+    if (e.exchangeId === 'mint')
+      return { ...e, requestHeaders: { cookie: 'sid=other-3f9a7c2e1b5d' } }
     const sid = e.exchangeId === 'read' ? newSid : oldSid
-    const minted = e.exchangeId === 'bind' ? { 'set-cookie': `sid=${newSid}; Path=/` } : {}
+    const minted: Readonly<Record<string, string>> =
+      e.exchangeId === 'bind' ? { 'set-cookie': `sid=${newSid}; Path=/` } : {}
     return { ...e, requestHeaders: { cookie: `sid=${sid}` }, responseHeaders: minted }
   })
   const v = evaluate({ ...base, exchanges })
