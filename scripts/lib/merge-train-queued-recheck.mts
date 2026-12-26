@@ -74,6 +74,7 @@ import {
   groupPrecheckRow,
   recordGroupPrecheck,
 } from './merge-train-group-precheck.mts'
+import { QUEUED_RECHECK_TAG, recheckConflictMessage } from './merge-conflict-message.mts'
 import { retryPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
 import { markFailed, queuePath, readQueue } from './merge-train-queue.mjs'
@@ -209,7 +210,7 @@ function planTicket(
   const [tree, ...conflicted] = lines(m.out)
   if (!tree) return { kind: 'error', detail: 'git merge-tree printed no tree' }
   if (hasConflicts && !isGeneratedJsonOnlyConflict(conflicted)) {
-    const detail = `conflicts with ${mainSha.slice(0, 12)} in ${conflicted.join(', ')}`
+    const detail = recheckConflictMessage(mainSha.slice(0, 12), conflicted)
     return { kind: 'failed', status: MERGE_STATUS.CONFLICT_DEFERRED, detail }
   }
   const skip = hasConflicts ? conflicted : []
@@ -684,7 +685,7 @@ async function recheckQueue(o: {
     const p = planned[i]!
     const v = 'rev' in p ? typecheckVerdict(staticVerdict(batch!, p), p.id, tc) : p
     counts[v.kind]++
-    const head = `QUEUED_RECHECK ${v.kind.toUpperCase()} branch=${t.branch} sha=${t.sha.slice(0, 12)}`
+    const head = `${QUEUED_RECHECK_TAG} ${v.kind.toUpperCase()} branch=${t.branch} sha=${t.sha.slice(0, 12)}`
     const detail = v.detail.replace(/\s*\n\s*/g, ' | ')
     process.stdout.write(`${head}${settle(t, v, mainSha, o.file)} ${detail}\n`)
   })

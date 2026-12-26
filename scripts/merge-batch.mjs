@@ -105,6 +105,7 @@ import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, ceilingSoloSlots, firstTryPassRate } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
+import { batchConflictMessage, composeConflictMessage } from './lib/merge-conflict-message.mts'
 import { preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { resolvePending } from './lib/merge-batch-pin.mts'
@@ -369,7 +370,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
           resolve: resolveManifestConflictInChild })
         if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
         if (pm.kind === 'conflict') {
-          set(b.name, 'CONFLICT_DEFERRED', b.sha, `conflicts with ${pre === startBase ? `main ${short(startBase)}` : 'main or an earlier batch branch'} (${pm.reason}); re-queue after this batch`)
+          set(b.name, 'CONFLICT_DEFERRED', b.sha, batchConflictMessage(pre === startBase ? `main ${short(startBase)}` : 'main or an earlier batch branch', pm.reason))
           continue
         }
         const review = reviewOutcome(await timing.timeAsync(timing.shared, 'preflight_review',
@@ -418,7 +419,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     let baseSha // read on this group's turn: an earlier group may have landed while it waited
     const built = await composeTurn(() => timing.timeAsync(rec, 'compose', () => buildTipInChild(repo, baseSha = state.base, group)))
     for (const c of built.conflicts)
-      set(c.name, 'CONFLICT_DEFERRED', c.sha, `conflicts on ${short(baseSha)}: ${c.reason}`)
+      set(c.name, 'CONFLICT_DEFERRED', c.sha, composeConflictMessage(short(baseSha), c.reason))
     for (const c of built.faults) fault([c], 'compose', c.fault, `compose on ${short(baseSha)} faulted: ${c.detail}`)
     if (!built.included.length) return { group: [], pass: false }
     const blame = built.generatedReset.kind === 'branch_defect' // a culprit's own commits broke a train-owned row

@@ -1,6 +1,7 @@
 /**
  * Pure KPI reducers for `scripts/perf-telemetry-digest.mts` (SYSTEMATIC-PERF-CADENCE a). Every reducer takes already-read
- * text and returns counts / percentages only: no paths, branch names, streams or log bodies leave this module.
+ * text and returns counts / percentages only: no paths, branch names, streams or log bodies leave this module, except
+ * `conflictHotspots` (conflict-hotspots.mts), which names the conflicting repo files and their branches.
  * A metric whose denominator is empty is `null` (never a silent `0`), and the breach evaluator skips `null` metrics.
  *
  * Every log-line matcher is built from the token its producer exports (never a copied literal), so a renamed producer
@@ -26,6 +27,11 @@
  * names its inputs, and every metric built on one of them (`MERGE_TRAIN_INPUTS`) is `invalid` with the reason and
  * evaluates no threshold. Metrics on other inputs (e.g. `trainTimeoutFlakePct` from the ledgers) still alert.
  */
+import {
+  type ConflictHotspotBreach,
+  type ConflictHotspots,
+  conflictHotspotBreaches,
+} from './conflict-hotspots.mts'
 import { DISPATCH_DONE_MARKER } from './dispatch-summary-marker.mts'
 import { ENQUEUE_AUTOFIX_SUBJECT } from './enqueue-autofix.mts'
 import { PRE_ENQUEUE_SHARD_THRESHOLD } from './gate-batch-dispatch.mts'
@@ -116,6 +122,8 @@ export interface MergeTrainHealth {
   readonly mergeInfraFaults: number
   /** Counted-token lines in merge logs no producer clock dates (window membership unknown): dropped, reported only. */
   readonly unclockedTokenLines: number
+  /** Files that keep causing merge conflicts, over the window and the last 7 days. */
+  readonly conflictHotspots: ConflictHotspots
 }
 
 export interface WarmFarmHealth {
@@ -187,6 +195,7 @@ export const MERGE_TRAIN_INPUTS = {
   regenCommitSharePct: ['mainCommits'],
   mergeInfraFaults: LOGS,
   unclockedTokenLines: LOGS,
+  conflictHotspots: ['mergeLogs', 'queueFile'],
 } as const satisfies MetricInputs<MergeTrainHealth, MergeTrainInput>
 
 /**
@@ -393,6 +402,7 @@ export interface MergeInputs {
   readonly queueWaitMs: readonly number[]
   /** Windowed `main` commit subjects (null: git unavailable). */
   readonly commitSubjects: readonly string[] | null
+  readonly conflictHotspots: ConflictHotspots
 }
 
 export interface LandingRef {
@@ -459,6 +469,7 @@ export function reduceMergeTrain(i: MergeInputs): MergeTrainHealth {
       regen === null || !i.commitSubjects ? null : pct(regen, i.commitSubjects.length),
     mergeInfraFaults: count(MERGE_INFRA_FAULT_RE),
     unclockedTokenLines: unclocked.filter(l => COUNTED_RES.some(re => re.test(l))).length,
+    conflictHotspots: i.conflictHotspots,
   }
 }
 
@@ -496,8 +507,10 @@ export function reduceWarmFarm(snapshot: unknown): WarmFarmHealth | null {
   return measured.some(v => v !== null) ? out : null
 }
 
-export interface Breach {
-  readonly metric: string
+export type Breach = ThresholdBreach | ConflictHotspotBreach
+
+export interface ThresholdBreach {
+  readonly metric: (typeof PERF_THRESHOLDS)[number]['metric']
   readonly value: number
   readonly op: '>' | '<'
   readonly threshold: number
@@ -511,17 +524,21 @@ export const PERF_THRESHOLDS = [
   { metric: 'r305TtlExpiryPct', op: '>', threshold: 10 },
   { metric: 'warmFarmReseedSharePct', op: '>', threshold: 35 },
   { metric: 'regenCommitSharePct', op: '>', threshold: 5 },
-] as const satisfies readonly Omit<Breach, 'value'>[]
+] as const satisfies readonly { metric: string; op: '>' | '<'; threshold: number }[]
 
 /** Every thresholded metric must be supplied (`null` when its layer is unavailable), so an alert is never hollow. */
 export type PerfMetrics = Readonly<Record<(typeof PERF_THRESHOLDS)[number]['metric'], Pct>>
 
-export function evaluateBreaches(metrics: PerfMetrics): Breach[] {
+/** Threshold breaches, then one breach per conflict-hotspot file (CONFLICT_HOTSPOT_THRESHOLD; null: layer invalid). */
+export function evaluateBreaches(
+  metrics: PerfMetrics,
+  hotspots: ConflictHotspots | null,
+): Breach[] {
   const out: Breach[] = []
   for (const t of PERF_THRESHOLDS) {
     const value = metrics[t.metric]
     if (value === null) continue
     if (t.op === '>' ? value > t.threshold : value < t.threshold) out.push({ ...t, value })
   }
-  return out
+  return [...out, ...conflictHotspotBreaches(hotspots)]
 }
