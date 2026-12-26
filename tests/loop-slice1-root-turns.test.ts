@@ -13,8 +13,9 @@ import type {
   AgentChat,
   ChatStep,
   ChatTurn,
+  LoopSpan,
   LoopStepPage,
-  RunTimeline,
+  LoopStepRow,
 } from '../src/actions/run-timeline.ts'
 import {
   openChatFeed,
@@ -57,6 +58,7 @@ import {
 import {
   buildRunTimeline,
   RUN_TIMELINE_EVENT_KINDS,
+  type RunTimeline,
   type RunTimelineEvent,
 } from '../src/server/observability/run-timeline-tracer.ts'
 import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
@@ -290,7 +292,7 @@ test('a range of turns reads as the whole chat does, and a resumed run keeps cou
   }
   const all = await chat('')
   assert.deepEqual(
-    all.turns.map(({ position, name, state }) => [position, name, state.outcome]),
+    all.turns.map(({ position, name, state }) => [position, name, (state as LoopSpan).outcome]),
     [
       [1, 'Turn 1 (attempt 1)', 'succeeded'],
       [2, 'Turn 2 (attempt 1)', 'failed'],
@@ -535,7 +537,7 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
   assert.deepEqual(keyAction(rows, 'root', 'ArrowUp'), { kind: 'focus', id: 'continuous_loop' })
 })
 
-const call = (startedAt: number, state: ChatStep['row']['state']): ChatStep => ({
+const call = (startedAt: number, state: LoopStepRow['state']): ChatStep => ({
   row: { stepId: `at-${startedAt}`, kind: 'tool_called', name: 'bash', startedAt, state },
   detail: { kind: 'tool_called', saved: { kind: 'saved', value: { arguments: '{}' } } },
 })

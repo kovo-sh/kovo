@@ -20,22 +20,24 @@ export function LoopStepBody({ page: { detail, row } }: { page: LoopStepPage }) 
       )
     case 'model_asked': {
       const { served, saved } = detail
-      if (served === null) return null
+      if (served === null && row.startedAt !== null) return null
       return (
         <>
-          <Facts
-            rows={[
-              ['Model', served.model],
-              [
-                'Input tokens',
-                `${fmtN(served.inputTokens)} (${fmtN(served.cachedInputTokens)} cached)`,
-              ],
-              ['Output tokens', fmtN(served.outputTokens)],
-              ['Cost', `$${served.costUsd.toFixed(6)}`],
-              ['Finish reason', served.finishReason ?? 'not given'],
-              ['Tool calls', fmtN(served.toolCallCount)],
-            ]}
-          />
+          {served && (
+            <Facts
+              rows={[
+                ['Model', served.model],
+                [
+                  'Input tokens',
+                  `${fmtN(served.inputTokens)} (${fmtN(served.cachedInputTokens)} cached)`,
+                ],
+                ['Output tokens', fmtN(served.outputTokens)],
+                ['Cost', `$${served.costUsd.toFixed(6)}`],
+                ['Finish reason', served.finishReason ?? 'not given'],
+                ['Tool calls', fmtN(served.toolCallCount)],
+              ]}
+            />
+          )}
           {saved.kind === 'saved' ? (
             <>
               <Text title="Reasoning" text={saved.value.reasoning} />

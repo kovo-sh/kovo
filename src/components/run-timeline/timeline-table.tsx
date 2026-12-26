@@ -12,6 +12,7 @@ import {
   barOf,
   durationOf,
   fmtClock,
+  fmtDuration,
   fmtSpan,
   keyAction,
   timeAxis,
@@ -174,8 +175,6 @@ export function TimelineTable({
     </div>
   )
 }
-
-export const fmtDuration = (ms: number | null): string => (ms === null ? '—' : fmtSpan(ms))
 
 const INDENT = { 1: 'pl-2.5', 2: 'pl-7', 3: 'pl-[46px]' } as const
 

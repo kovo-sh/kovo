@@ -8,8 +8,8 @@ import { Icon } from '../run/icons.tsx'
 import { cn } from '../run/tw.ts'
 import { Block, Facts, NOTE, PRE, type FactRow } from './detail-parts.tsx'
 import { LoopStepBody } from './loop-step-body.tsx'
-import { atomStatus, atomTime, durationOf, fmtClock, fmtSpan } from './model.ts'
-import { fmtDuration, StatusLabel } from './timeline-table.tsx'
+import { atomStatus, fmtSpan, stepTimeTexts } from './model.ts'
+import { StatusLabel } from './timeline-table.tsx'
 
 type Detail = NonNullable<TimelineStepPage['detail']>
 type SurfaceResult = Extract<Detail, { kind: 'endpoint_map_saved' }>['result']
@@ -35,7 +35,7 @@ export function StepDetailView({
   renderFile: RenderFile
 }) {
   const { row } = page
-  const time = atomTime(row)
+  const [started, took] = stepTimeTexts(row, now)
   return (
     <div className="flex flex-col gap-5 px-[18px] py-4" data-testid="timeline-step">
       <div className="flex flex-col gap-3">
@@ -51,8 +51,8 @@ export function StepDetailView({
                   ['Turn', page.turn.name],
                 ] as const)
               : ([['Step', page.parent.name]] as const)),
-            ['Started', fmtClock(row.startedAt)],
-            ['Time', fmtDuration(durationOf(time, now))],
+            [row.startedAt === null ? 'When' : 'Started', started],
+            ['Time', took],
           ]}
         />
       </div>
@@ -69,6 +69,7 @@ export function StepDetailView({
 function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['state'] }) {
   switch (state.kind) {
     case 'succeeded':
+    case 'from_transcript':
       return null
     case 'running':
       return <p className={NOTE}>This step is still running. Its details appear when it ends.</p>

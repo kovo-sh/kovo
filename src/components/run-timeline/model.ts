@@ -1,6 +1,7 @@
 /** Pure model of the run timeline page: which rows show, what each one says, and where the keyboard goes next. */
 import type {
   ChatStep,
+  ChatTurn,
   LoopSpan,
   LoopStepRow,
   RunTimeline,
@@ -66,7 +67,9 @@ export interface TimelineRow {
     | { readonly kind: 'none' }
 }
 
-export function atomStatus({ state }: Pick<Atom | LoopStepRow, 'state'>): RowStatus {
+type StepRow = Atom | ChatStep['row']
+
+export function atomStatus({ state }: Pick<StepRow, 'state'>): RowStatus {
   switch (state.kind) {
     case 'running':
       return { tone: 'running', label: 'running' }
@@ -78,6 +81,8 @@ export function atomStatus({ state }: Pick<Atom | LoopStepRow, 'state'>): RowSta
       return { tone: 'failed', label: state.label }
     case 'stopped':
       return { tone: 'partial', label: STOPS[state.reason] }
+    case 'from_transcript':
+      return SAVED_OUTCOMES[state.outcome]
     default:
       return assertNever(state)
   }
@@ -88,7 +93,13 @@ const STOPS = {
   budget_spent: 'stopped: budget spent',
 } as const
 
-function groupStatus(state: GroupState | LoopSpan): RowStatus {
+const SAVED_OUTCOMES = {
+  returned: { tone: 'ok', label: 'ok' },
+  returned_error: { tone: 'partial', label: 'returned an error' },
+  no_result: { tone: 'none', label: 'no result saved' },
+} as const
+
+function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): RowStatus {
   if (state.kind !== 'recorded') return { tone: 'none', label: state.label }
   const { outcome } = state
   switch (outcome) {
@@ -340,9 +351,16 @@ type StepOf<K extends ChatStep['detail']['kind']> = {
 }
 /** What a chat turn shows, in order. Several `calls` ran at the same time. */
 export type ChatBlock =
+  | { readonly kind: 'updates_not_recorded' }
   | ({ readonly kind: 'updates' } & StepOf<'updates_read'>)
   | ({ readonly kind: 'model' } & StepOf<'model_asked'>)
   | { readonly kind: 'tools'; readonly calls: readonly StepOf<'tool_called'>[] }
+
+/** A turn known from the saved transcript alone says that Kovo's messages are missing from it. */
+export const turnBlocks = ({ state, steps }: ChatTurn): ChatBlock[] => [
+  ...(state.kind === 'from_transcript' ? [{ kind: 'updates_not_recorded' } as const] : []),
+  ...chatBlocks(steps),
+]
 
 /** `steps` in start order. Calls whose recorded times overlap, directly or through another call, share a block. */
 export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
@@ -358,6 +376,10 @@ export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
         blocks.push({ kind: 'model', row, detail })
         break
       case 'tool_called': {
+        if (row.startedAt === null) {
+          blocks.push({ kind: 'tools', calls: [{ row, detail }] }) // nothing says whether it overlapped another
+          break
+        }
         const time = atomTime(row)
         // Starts are whole milliseconds and durations are not: rounding the end down keeps back-to-back calls apart.
         const until =
@@ -424,4 +446,30 @@ export function fmtSpan(ms: number): string {
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes} min ${seconds % 60} s`
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+export const fmtDuration = (ms: number | null): string => (ms === null ? '—' : fmtSpan(ms))
+
+type SavedTimes = Extract<ChatTurn['state'], { kind: 'from_transcript' }>
+/** The transcript has no start time; it may say when the row was saved. */
+const savedTimeTexts = ({ savedAt, durationMs }: SavedTimes, took: string) =>
+  [
+    savedAt === null ? 'start not recorded' : `saved ${fmtClock(savedAt)}`,
+    durationMs === null ? 'duration not recorded' : `${took}${fmtSpan(durationMs)}`,
+  ] as const
+
+/** When a step started and how long it took. */
+export function stepTimeTexts(row: StepRow, now: number): readonly [start: string, took: string] {
+  if (row.startedAt === null) return savedTimeTexts(row.state, '')
+  return [fmtClock(row.startedAt), fmtDuration(durationOf(atomTime(row), now))]
+}
+
+/** A transcript turn knows at most how long its model call took, so the text says that. */
+export function turnTimeTexts(
+  { state }: ChatTurn,
+  now: number,
+): readonly [start: string, took: string] {
+  if (state.kind === 'from_transcript') return savedTimeTexts(state, 'model call ')
+  const time: RowTime = { kind: 'recorded', startedAt: state.startedAt, end: state.end }
+  return [fmtClock(state.startedAt), fmtDuration(durationOf(time, now))]
 }
