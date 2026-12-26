@@ -17,21 +17,19 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
-import { createKernel, evaluateHeaderContract, type IntraTenantRolePremise } from '../../kernel/index.ts'
+import { createKernel, type IntraTenantRolePremise } from '../../kernel/index.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
 import { rankRole } from '../../core/auth/persona-rank.ts'
-import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
 import {
-  hydrateCausalProofInput, hydrateFlowCanaryInput, hydrateHeaderContractInput, hydrateIntraTenantRbacInput,
-  hydrateTenancyCanaryInput, kernelFamilyOf,
+  hydrateIntraTenantRbacInput, kernelFamilyOf,
   type KernelInputSnapshotV1, type KisCanary, type KisClaims, type KisFact, type KisKernelResult,
 } from '../replay/kernel-input-snapshot.ts'
 import { citedIdsOf } from '../coding-prove/prove-rejection-facts.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
-import { causalKisVerdictOf } from '../replay/kis-causal-capsule.ts'
-import { evaluateScenarioSnapshot } from '../replay/kis-extended-capsules.ts'
+import { evaluateSnapshot, isAnonFact } from '../replay/kis-evaluate-snapshot.ts'
+
+export { evaluateSnapshot } from '../replay/kis-evaluate-snapshot.ts'
 
 export const COUNTERFACTUAL_EDITS = [
   'backfillTenantRef', 'stripEnvelopeHeaders', 'freshPass2Canary', 'bindHostRolePremise', 'supplyPrivilegedControl',
@@ -103,85 +101,6 @@ export const REASON_REMEDIATION_HINTS: Readonly<Record<string, CounterfactualEdi
 
 const kernel = createKernel()
 
-/** Legacy RBAC capture omitted every fingerprint. Recover only broker attestations for the original exchanges. */
-function restoreLegacyRbacCredentials(
-  s: KernelInputSnapshotV1,
-  brokerCredentialFor: (fact: KisFact) => string | null,
-): KernelInputSnapshotV1 {
-  if (s.facts.some(f => Object.hasOwn(f, 'credentialFingerprint'))) return s
-  return {
-    ...s,
-    facts: s.facts.map(f => {
-      if (isAnonFact(f)) return f
-      const fingerprint = brokerCredentialFor(f)
-      return fingerprint?.trim() ? { ...f, credentialFingerprint: fingerprint } : f
-    }),
-  }
-}
-
-/** A replayed verdict plus the kernel's typed reject citation (C78-W1C: obligation arms / intervening / grant ids). */
-type KisReplayResult = KisKernelResult & { readonly citations?: KernelCitations }
-const withCitations = (citations: KernelCitations | undefined, r: KisKernelResult): KisReplayResult =>
-  citations ? { ...r, citations } : r
-
-/**
- * Re-evaluate a snapshot's kernel input; `null` only for a legacy exchange-fact oracle with no offline hydrator and for a
- * non-codec round (`NonCodecCustody`), which holds no kernel input.
- */
-export function evaluateSnapshot(
-  s: KernelInputSnapshotV1,
-  brokerCredentialFor?: (fact: KisFact) => string | null,
-): KisReplayResult | null {
-  const payload = kisPayloadOf(s)
-  switch (payload.kind) {
-    case 'host_gap':
-      return null
-    // C95-S1E `causal_authz` replays the captured request through `kernel.evaluateCausalProof`, the live settlement's call.
-    case 'causal': {
-      const v = causalKisVerdictOf(kernel.evaluateCausalProof(hydrateCausalProofInput(payload.capsule)))
-      return { ...v, rejectedBy: v.reasonCode }
-    }
-    // C103-W0-D scenario capsules (`KisScenarioFamily`) replay the exact input.
-    case 'scenario':
-      return evaluateScenarioSnapshot(kernel, payload.capsule)
-    // `header_contract` replays the re-sealed capsule through `evaluateHeaderContract`, the live settlement's evaluator.
-    case 'header_contract': {
-      const v = evaluateHeaderContract(hydrateHeaderContractInput(payload.capsule))
-      return { confirmed: v.confirmed, reasonCode: v.rejectedBy, rejectedBy: v.rejectedBy, reason: v.reason }
-    }
-    case 'exchange_facts':
-      return evaluateExchangeFacts(s, brokerCredentialFor)
-    default:
-      return assertNever(payload, 'KisPayload')
-  }
-}
-
-/** An exchange-fact capsule re-judged by its oracle's kernel family (`null`: a legacy oracle with no offline hydrator). */
-function evaluateExchangeFacts(
-  s: KernelInputSnapshotV1,
-  brokerCredentialFor?: (fact: KisFact) => string | null,
-): KisReplayResult | null {
-  const family = kernelFamilyOf(s.oracle)
-  if (family === 'flow_canary') {
-    const v = kernel.evaluateFlowCanary(hydrateFlowCanaryInput(s))
-    // C85-W1-K3A: a host-order reject carries its unmet `Before` leg's typed `obligation_arm` citation, like tenancy / RBAC.
-    const r = { confirmed: v.confirmed, reasonCode: v.reasonCode, rejectedBy: v.rejectedBy, reason: v.reason, missingFact: v.missingFact }
-    return withCitations(v.obligation?.citations, r)
-  }
-  if (family === 'tenancy_canary') {
-    const v = kernel.evaluateTenancyCanary(hydrateTenancyCanaryInput(s))
-    return withCitations(v.citations, { confirmed: v.confirmed, reasonCode: v.rejectedBy, rejectedBy: v.rejectedBy, reason: v.reason })
-  }
-  if (family === 'access_control') {
-    const input = hydrateIntraTenantRbacInput(
-      brokerCredentialFor ? restoreLegacyRbacCredentials(s, brokerCredentialFor) : s,
-    )
-    const v = kernel.evaluateIntraTenantRbac(input)
-    return withCitations(v.citations, { confirmed: v.confirmed, reasonCode: v.rejectedBy, rejectedBy: v.rejectedBy, reason: v.reason })
-  }
-  return null
-}
-
 /**
  * `true` iff `evaluateSnapshot` would dispatch `s` to its intra-tenant RBAC arm (no capsule arm matches first).
  * Edited counterfactual variants on that arm replay through the non-minting `kernel.replayCounterfactualPremise`.
@@ -207,7 +126,6 @@ const isEnvelopeHeader = (name: string): boolean => {
 
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const is2xx = (status: number): boolean => status >= 200 && status <= 299
-const isAnonFact = (f: KisFact): boolean => f.isAnonymous === true || isUnauthenticatedPersonaId(f.actorPersona)
 const bodyText = (v: unknown): string => (typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v))
 const requestCarries = (f: KisFact, c: string): boolean => f.path.includes(c) || bodyText(f.requestBody).includes(c)
 const responseCarries = (f: KisFact, c: string): boolean => (f.responseBody ?? '').includes(c) || bodyText(f.responseJson).includes(c)
