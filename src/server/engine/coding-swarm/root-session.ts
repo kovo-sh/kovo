@@ -30,7 +30,7 @@ import {
   STOP_WORKER_PI_TOOL,
   WAIT_FOR_WORKERS_PI_TOOL,
 } from './coordinator-tool-surface.ts'
-import type { RootOrchestrator } from './root-orchestration.ts'
+import type { RootDecisionSink, RootOrchestrator } from './root-orchestration.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -159,9 +159,10 @@ export interface RootControlResult {
 export async function dispatchRootControl(
   role: SwarmSessionRole,
   call: SwarmLlmToolCall,
+  decided: RootDecisionSink,
 ): Promise<RootControlResult | null> {
   if (role.kind !== 'root' || !isRootControl(role, call)) return null
-  const out = await role.orchestrator.dispatch(call)
+  const out = await role.orchestrator.dispatch(call, decided)
   switch (out.kind) {
     case 'output':
       return { output: { exitCode: 0, text: out.text }, finished: false }

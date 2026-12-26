@@ -1,5 +1,6 @@
 /** Building blocks shared by the step pages of every phase. */
 import type { ReactNode } from 'react'
+import { plural } from '../run/format.ts'
 import { cn, RW } from '../run/tw.ts'
 
 export type FactRow = readonly [string, ReactNode]
@@ -62,5 +63,13 @@ export function Table({
         </tbody>
       </table>
     </div>
+  )
+}
+
+export function Text({ title, text }: { title: string; text: string }) {
+  return (
+    <Block title={text ? `${title}, ${plural(text.length, 'character')}` : title}>
+      {text ? <pre className={PRE}>{text}</pre> : <p className={NOTE}>None.</p>}
+    </Block>
   )
 }

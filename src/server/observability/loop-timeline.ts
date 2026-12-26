@@ -4,13 +4,25 @@
  *
  * The recorder only observes: it returns the call's own promise, adds no await and changes no message, and a failed trace
  * write is counted, never thrown. Records hold no model reply and no tool argument or output; they name the durable
- * transcript row that does (`TranscriptRef` plus the tool call's ID). Rows are joined by those IDs, never by time.
+ * transcript row that does (`TranscriptRef` plus the tool call's ID). A call made inside a shell command has no such row,
+ * so its texts are files in the run's scratch folder. Rows are joined by those IDs, never by time.
  */
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { isRunRefusal } from '../core/budgets/turn-gate.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import {
+  CallFacts,
+  callFactsSchema,
+  callResultSchema,
+  savedFileSchema,
+  type CallDetail,
+  type CallOutput,
+  type RecordedCallFacts,
+  type SavedFile,
+} from './loop-call-facts.ts'
+import {
+  cleanTexts,
   describeError,
   stepErrorSchema,
   TEXT_WITHHELD,
@@ -34,10 +46,6 @@ const transcriptRefSchema = z.strictObject({
   index: count,
 })
 export type TranscriptRef = z.infer<typeof transcriptRefSchema>
-
-/** A text kept in the run's scratch folder, as the run-file viewer names it. */
-const savedFileSchema = z.strictObject({ path: z.string(), bytes: count })
-export type SavedFile = z.infer<typeof savedFileSchema>
 
 const heldLeadSchema = z.strictObject({ seq: count, route: z.string().nullable() })
 /** A board lead an agent held without settling it. */
@@ -103,6 +111,14 @@ const stepSchema = z.discriminatedUnion('kind', [
     /** The model turn that asked for the call. */
     turn: transcriptRefSchema,
   }),
+  /** A host builtin a shell command called. */
+  z.strictObject({
+    kind: z.literal('relayed_tool_called'),
+    toolName: z.string(),
+    argv: z.array(z.string()).readonly(),
+    /** The shell call it ran in, of the same agent and turn; null when more or less than one was running. */
+    parentToolCallId: z.string().nullable(),
+  }),
 ])
 export type LoopStep = z.infer<typeof stepSchema>
 
@@ -117,11 +133,17 @@ const servedSchema = z.strictObject({
 })
 export type ServedModelCall = z.infer<typeof servedSchema>
 
+/** Null in the records of a run older than these facts. */
+const callFields = {
+  result: callResultSchema.nullable().default(null),
+  facts: callFactsSchema.nullable().default(null),
+}
 const resultSchema = z.discriminatedUnion('kind', [
   /** Each message Kovo added since the previous model call, in order. */
   z.strictObject({ kind: z.literal('updates_read'), texts: z.array(z.string()) }),
   z.strictObject({ kind: z.literal('model_asked'), served: servedSchema }),
-  z.strictObject({ kind: z.literal('tool_called') }),
+  z.strictObject({ kind: z.literal('tool_called'), ...callFields }),
+  z.strictObject({ kind: z.literal('relayed_tool_called'), ...callFields }),
   z.strictObject({ kind: z.literal('agent_started') }),
   z.strictObject({ kind: z.literal('workspace_opened'), folder: z.string() }),
   z.strictObject({ kind: z.literal('agent_stopped') }),
@@ -136,7 +158,8 @@ const stopReasonSchema = z.enum([...cutOffSchema.options, 'empty_replies'])
 export type StopReason = z.infer<typeof stopReasonSchema>
 const outcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('succeeded'), result: resultSchema }),
-  z.strictObject({ kind: z.literal('failed'), error: stepErrorSchema }),
+  /** `facts`: of a tool call only. */
+  z.strictObject({ kind: z.literal('failed'), error: stepErrorSchema, facts: callFields.facts }),
   /** Cut off by the end of the run or by the Root, which is no failure of the step. */
   z.strictObject({ kind: z.literal('stopped'), reason: stopReasonSchema }),
 ])
@@ -192,12 +215,29 @@ interface ToolCall {
   readonly function: { readonly name: string }
 }
 
+/** A host builtin a shell command called, as the relay received it. */
+export interface RelayedCall {
+  readonly builtin: string
+  readonly argv: readonly string[]
+  readonly stdin: string | undefined
+  /** Keeps a scrubbed text in the run's scratch folder; null when the run has none. */
+  readonly save: (name: string, text: string) => SavedFile | null
+}
+
 /** One agent session's hooks. Each `run` is called once, at once, and its own promise is returned. */
 export interface LoopAgentRecorder {
   beginTurn(turn: number): void
   /** `replyIndex`: the transcript index the served reply is appended at. */
   ask<R extends ModelResponse>(replyIndex: number, run: () => Promise<R>): Promise<R>
-  tool<T>(call: ToolCall, run: () => Promise<T>): Promise<T>
+  /** `run` says what the call was and did, beyond its output, on the facts it is given. */
+  tool<T extends CallOutput | void>(
+    call: ToolCall,
+    run: (facts: CallFacts) => Promise<T>,
+  ): Promise<T>
+  relayed<T extends CallOutput>(
+    call: RelayedCall,
+    run: (facts: CallFacts) => Promise<T>,
+  ): Promise<T>
 }
 
 export interface LoopAgent {
@@ -250,7 +290,8 @@ export interface LoopTimeline {
 export const UNRECORDED_AGENT: LoopAgentRecorder = {
   beginTurn: () => {},
   ask: (_replyIndex, run) => run(),
-  tool: (_call, run) => run(),
+  tool: (_call, run) => run(new CallFacts()),
+  relayed: (_call, run) => run(new CallFacts()),
 }
 
 type Clock = Pick<HostRuntime, 'wallNow' | 'monotonicNow'>
@@ -307,6 +348,8 @@ export function openLoopTimeline(
   }
 }
 
+const succeededWith = (result: LoopResult): LoopOutcome => ({ kind: 'succeeded', result })
+
 type Instant = { readonly wall: number; readonly monotonic: number }
 
 /** Writes one bridge session's records and counts the ones it lost. */
@@ -341,6 +384,11 @@ class RecordWriter {
     })
   }
 
+  /** Facts a record had to go without. */
+  noteLost(count: number): void {
+    this.lostWrites += count
+  }
+
   /** False when the record was lost. */
   write(record: () => [kind: string, message: string, detail: Record<string, unknown>]): boolean {
     try {
@@ -369,6 +417,8 @@ class AgentRecorder implements LoopAgentRecorder {
   /** Host messages the model has not been asked with yet. */
   private unread: string[] = []
   private reply: TranscriptRef
+  /** The model's tool calls still being served. */
+  private readonly calls = new Set<{ readonly id: string; readonly facts: CallFacts }>()
 
   constructor(writer: RecordWriter, transcriptFile: string, agent: RecordedAgent) {
     this.writer = writer
@@ -399,10 +449,12 @@ class AgentRecorder implements LoopAgentRecorder {
   }
 
   workspace<T>(open: () => Promise<T>, folderOf: (opened: T) => string): Promise<T> {
-    return this.observe({ kind: 'workspace_opened' }, null, open, opened => ({
-      kind: 'workspace_opened',
-      folder: this.scrubbed(() => folderOf(opened)),
-    }))
+    return this.observe({ kind: 'workspace_opened' }, null, open, opened =>
+      succeededWith({
+        kind: 'workspace_opened',
+        folder: this.scrubbed(() => folderOf(opened)),
+      }),
+    )
   }
 
   stopped(factsOf: () => Omit<AgentStop, 'kind'>): void {
@@ -449,28 +501,107 @@ class AgentRecorder implements LoopAgentRecorder {
       () => ({ kind: 'succeeded', result: { kind: 'updates_read', texts } }),
     )
     this.reply = this.refAt(replyIndex)
-    return this.observe({ kind: 'model_asked', reply: this.reply }, this.turn, run, res => ({
-      kind: 'model_asked',
-      served: {
-        model: this.agent.scrub(res.model),
-        finishReason: res.finishReason,
-        toolCallCount: res.toolCalls.length,
-        inputTokens: res.usage.inputTokens,
-        cachedInputTokens: res.usage.cachedInputTokens,
-        outputTokens: res.usage.outputTokens,
-        costUsd: res.usage.costUsd,
-      },
-    }))
+    return this.observe({ kind: 'model_asked', reply: this.reply }, this.turn, run, res =>
+      succeededWith({
+        kind: 'model_asked',
+        served: {
+          model: this.agent.scrub(res.model),
+          finishReason: res.finishReason,
+          toolCallCount: res.toolCalls.length,
+          inputTokens: res.usage.inputTokens,
+          cachedInputTokens: res.usage.cachedInputTokens,
+          outputTokens: res.usage.outputTokens,
+          costUsd: res.usage.costUsd,
+        },
+      }),
+    )
   }
 
-  tool<T>(call: ToolCall, run: () => Promise<T>): Promise<T> {
+  tool<T extends CallOutput | void>(
+    call: ToolCall,
+    run: (facts: CallFacts) => Promise<T>,
+  ): Promise<T> {
+    const kind = 'tool_called'
+    const facts = new CallFacts()
     const step = {
-      kind: 'tool_called' as const,
+      kind,
       toolName: this.scrubbed(() => call.function.name),
       toolCallId: call.id,
       turn: this.reply,
+    } as const
+    const serving = { id: call.id, facts }
+    this.calls.add(serving)
+    const factsOf = () => this.recorded(facts, null)
+    const result = this.observe(
+      step,
+      this.turn,
+      () => run(facts),
+      output => this.callOutcome(kind, facts, output, factsOf()),
+      factsOf,
+    )
+    const settled = (): void => void this.calls.delete(serving)
+    void result.then(settled, settled)
+    return result
+  }
+
+  relayed<T extends CallOutput>(
+    { builtin, argv, stdin, save }: RelayedCall,
+    run: (facts: CallFacts) => Promise<T>,
+  ): Promise<T> {
+    const kind = 'relayed_tool_called'
+    const facts = new CallFacts()
+    const shells = [...this.calls].filter(call => call.facts.detail?.kind === 'shell')
+    const step = {
+      kind,
+      toolName: builtin,
+      argv: argv.map(word => this.scrubbed(() => word)),
+      parentToolCallId: shells.length === 1 ? shells[0]!.id : null,
+    } as const
+    const id = randomUUID()
+    const factsOf = (output: string | null): RecordedCallFacts => {
+      const keep = (name: string, text: string | null | undefined): SavedFile | null => {
+        if (!text) return null
+        try {
+          const clean = this.scrubbed(() => text)
+          return save(`${id}-${name}.txt`, clean)
+        } catch {
+          this.writer.noteLost(1) // the record says the text was not kept
+          return null
+        }
+      }
+      const { detail } = facts
+      const script = detail?.kind === 'probe' || detail?.kind === 'proof' ? detail.script : null
+      return this.recorded(facts, {
+        stdin: script === null ? keep('stdin', stdin) : null, // else the script is what it was given
+        output: keep('output', output),
+      })
     }
-    return this.observe(step, this.turn, run, () => ({ kind: 'tool_called' }))
+    return this.observe(
+      step,
+      this.turn,
+      () => run(facts),
+      output => this.callOutcome(kind, facts, output, factsOf(output.text)),
+      () => factsOf(null),
+    )
+  }
+
+  private recorded(facts: CallFacts, relayed: RecordedCallFacts['relayed']): RecordedCallFacts {
+    this.writer.noteLost(facts.lost)
+    const detail = cleanTexts(facts.detail, text => this.scrubbed(() => text))
+    return { detail, relayed }
+  }
+
+  private callOutcome(
+    kind: 'tool_called' | 'relayed_tool_called',
+    collected: CallFacts,
+    output: CallOutput | void,
+    facts: RecordedCallFacts,
+  ): LoopOutcome {
+    if (output === undefined) return succeededWith({ kind, result: null, facts })
+    const end = cleanTexts(collected.endWith(output), text => this.scrubbed(() => text))
+    return end.kind === 'failed'
+      ? { kind: 'failed', error: end.error, facts }
+      : succeededWith({ kind, result: end.result, facts })
   }
 
   /** Text without the run's secrets, or a note that it could not be cleaned. */
@@ -486,14 +617,15 @@ class AgentRecorder implements LoopAgentRecorder {
     step: LoopStep,
     turn: number | null,
     run: () => Promise<T>,
-    resultOf: (value: T) => LoopResult,
+    outcomeOf: (value: T) => LoopOutcome,
+    factsOf: () => RecordedCallFacts | null = () => null,
   ): Promise<T> {
     const { wall, monotonic } = this.writer.now()
     const started = this.record(step, turn, wall)
     this.writer.start(started)
-    const end = (outcomeOf: () => LoopOutcome): void =>
-      this.writer.end(() => started, monotonic, outcomeOf)
-    const fail = (error: unknown): void => end(() => this.failureOf(error))
+    const end = (outcome: () => LoopOutcome): void =>
+      this.writer.end(() => started, monotonic, outcome)
+    const fail = (error: unknown): void => end(() => this.failureOf(error, factsOf))
     let result: Promise<T>
     try {
       result = run()
@@ -502,7 +634,7 @@ class AgentRecorder implements LoopAgentRecorder {
       throw error
     }
     // Observed on the side: the caller awaits the original promise, so its rejection stays the caller's to handle.
-    void result.then(value => end(() => ({ kind: 'succeeded', result: resultOf(value) })), fail)
+    void result.then(value => end(() => outcomeOf(value)), fail)
     return result
   }
 
@@ -512,10 +644,11 @@ class AgentRecorder implements LoopAgentRecorder {
     this.writer.end(() => this.record(stepOf(), null, wall), monotonic, outcomeOf)
   }
 
-  private failureOf(error: unknown): LoopOutcome {
+  private failureOf(error: unknown, factsOf: () => RecordedCallFacts | null): LoopOutcome {
     if (this.agent.signal.aborted) return { kind: 'stopped', reason: this.agent.cutOffBy() }
     if (isRunRefusal(error)) return { kind: 'stopped', reason: 'budget_spent' }
-    return { kind: 'failed', error: describeError(error, this.agent.scrub) }
+    const described = describeError(error, this.agent.scrub)
+    return { kind: 'failed', error: described, facts: factsOf() }
   }
 
   private stopOutcomeOf(cause: StopCause): LoopOutcome {
@@ -534,7 +667,7 @@ class AgentRecorder implements LoopAgentRecorder {
       case 'infra_outage':
       case 'worker_error': {
         const { kind: name, status: code } = cause
-        return { kind: 'failed', error: { name, code, message: deathOf(code) } }
+        return { kind: 'failed', error: { name, code, message: deathOf(code) }, facts: null }
       }
     }
   }
@@ -566,7 +699,7 @@ function deathOf(status: Extract<StopCause, { kind: 'infra_outage' | 'worker_err
   }
 }
 
-export function nameOf(step: LoopStep): string {
+export function nameOf(step: LoopStep, detail: CallDetail | null): string {
   switch (step.kind) {
     case 'agent_started':
       return 'start the agent'
@@ -579,11 +712,47 @@ export function nameOf(step: LoopStep): string {
     case 'model_asked':
       return 'ask the model'
     case 'tool_called':
-      return step.toolName
+    case 'relayed_tool_called':
+      return detail ? callNameOf(detail) : toolNameOf(step.toolName)
+  }
+}
+
+/** The Root's control tools: their name alone says what a call does. */
+function toolNameOf(toolName: string): string {
+  switch (toolName) {
+    case 'spawn_worker':
+      return 'start a finder'
+    case 'wait_for_workers':
+      return 'wait for agents'
+    case 'message_worker':
+      return 'message an agent'
+    case 'stop_worker':
+      return 'stop an agent'
+    case 'finish_scan':
+      return 'finish the scan'
+    default:
+      return toolName
+  }
+}
+
+function callNameOf(detail: CallDetail): string {
+  switch (detail.kind) {
+    case 'shell':
+      return 'run a shell command'
+    case 'probe':
+      return 'probe the target'
+    case 'proof':
+      return ['try to prove a flaw', detail.target].filter(part => part !== null).join(': ')
+    case 'role_facts':
+      return 'look up role facts'
+    case 'leads_board':
+      return 'use the leads board'
+    case 'code_graph':
+      return 'query the code graph'
   }
 }
 
 function labelOf({ agentId, turn, step }: StartedRecord): string {
   const agent = agentId === ROOT_AGENT_ID ? 'Root' : agentId
-  return `${agent}${turn === null ? '' : ` turn ${turn}`}, ${nameOf(step)}`
+  return `${agent}${turn === null ? '' : ` turn ${turn}`}, ${nameOf(step, null)}`
 }

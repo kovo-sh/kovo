@@ -21,8 +21,9 @@ import {
 } from './model.ts'
 import type { RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
+/** The minimum widths fit beside the chat panel in a 1440px window (`agent-chat.tsx`). */
 const COLUMNS =
-  'grid min-w-[880px] grid-cols-[minmax(290px,1.2fr)_216px_104px_92px_minmax(180px,2fr)]'
+  'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
 const CELL = 'flex min-w-0 items-center px-2.5'
 
 const TONES: Record<RowStatus['tone'], { icon: IconName; text: string; bar: string }> = {
@@ -119,7 +120,7 @@ export function TimelineTable({
           'sticky top-0 z-10 h-7 border-b border-line-2 bg-sunk text-[11.5px] font-medium text-fg-muted',
         )}
       >
-        {['Name', 'Status', 'Started', 'Time'].map(name => (
+        {['Name', 'Status', 'Result', 'Started', 'Time'].map(name => (
           <span key={name} role="columnheader" className={cn(CELL, 'border-r border-line')}>
             {name}
           </span>
@@ -160,6 +161,13 @@ export function TimelineTable({
           <NameCell row={row} stepHref={stepHref} />
           <span role="gridcell" className={cn(CELL, 'border-r border-line')}>
             <StatusLabel status={row.status} />
+          </span>
+          <span role="gridcell" data-result="" className={cn(CELL, 'border-r border-line')}>
+            {row.result !== null && (
+              <span className="truncate" title={row.result}>
+                {row.result}
+              </span>
+            )}
           </span>
           <span role="gridcell" className={cn(CELL, 'border-r border-line tabular-nums')}>
             {row.time.kind === 'recorded' ? fmtClock(row.time.startedAt) : '—'}

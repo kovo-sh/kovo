@@ -213,12 +213,18 @@ test('each Root turn shows its updates, model call and overlapping tool calls, l
     phase.agents.map(agent => [agent.id, agent.name]),
     [['root', 'Root (2 turns)']],
   )
-  assert.deepEqual(Object.keys(phase.agents[0]!).sort(), ['id', 'name', 'state', 'stop'])
+  const agentKeys = ['confirmed', 'finished', 'id', 'name', 'state', 'stop']
+  assert.deepEqual(Object.keys(phase.agents[0]!).sort(), agentKeys)
 
   assert.deepEqual(
     turns.map(({ turn }) => [turn.name, ...turn.steps.map(({ row }) => row.name)]),
     [
-      ['Turn 1', 'read updates from Kovo', 'ask the model', 'bash', 'bash'],
+      [
+        'Turn 1',
+        'read updates from Kovo',
+        'ask the model',
+        ...Array(2).fill('run a shell command'),
+      ],
       ['Turn 2', 'read updates from Kovo', 'ask the model'],
     ],
   )
@@ -538,7 +544,14 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
 })
 
 const call = (startedAt: number, state: LoopStepRow['state']): ChatStep => ({
-  row: { stepId: `at-${startedAt}`, kind: 'tool_called', name: 'bash', startedAt, state },
+  row: {
+    stepId: `at-${startedAt}`,
+    kind: 'tool_called',
+    name: 'bash',
+    startedAt,
+    state,
+    result: null,
+  },
   detail: {
     kind: 'tool_called',
     startedAgent: null,

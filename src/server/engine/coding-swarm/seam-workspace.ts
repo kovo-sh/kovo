@@ -73,7 +73,7 @@ import { renderSlimKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { SHARED_PLANE_README_FILE, writeSharedPlaneReadme } from './shared-plane-readme.ts'
 import { SWARM_COORDINATOR_CONVERSATION_ID } from './types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
-import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
+import { dispatchCodingSwarmBuiltin, type RelayedToolHandlers } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace, WorkspaceLeaseMode } from './run-artifacts.ts'
 
@@ -127,11 +127,12 @@ export interface SeamSandbox {
  * exactly like a direct call. A frame still in flight when its shell call settles (exit, timeout, kill) is counted
  * (`workspace.relay.dispatch_outlived_shell`): the host builtin it serves outlives the shell that asked for it.
  */
-function relayBuiltinDispatch(h: CodingSwarmToolHandlers): RelayDispatch {
+function relayBuiltinDispatch(relayed: RelayedToolHandlers): RelayDispatch {
   return async call => {
-    const r = await dispatchCodingSwarmBuiltin(call.builtin, [...call.argv], call.stdin, h, {
-      kind: 'relayed',
-    })
+    const { builtin, argv, stdin } = call
+    const r = await relayed.serve(call, handlers =>
+      dispatchCodingSwarmBuiltin(builtin, [...argv], stdin, handlers, { kind: 'relayed' }),
+    )
     return { outcome: 'relay_builtin', exitCode: r.exitCode, text: r.text }
   }
 }

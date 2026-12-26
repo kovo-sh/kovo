@@ -8,6 +8,7 @@ import type {
   TimelineStepPage,
 } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import { plural } from '../run/format.ts'
 
 type Phase = RunTimeline['phases'][number]
 type Atom = TimelineStepPage['row']
@@ -61,6 +62,8 @@ export interface TimelineRow {
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
+  /** What came of it, in the continuous loop; null for the rows of every other phase. */
+  readonly result: string | null
   readonly time: RowTime
   readonly action:
     | { readonly kind: 'toggle'; readonly expanded: boolean }
@@ -97,6 +100,69 @@ const STOPS: Record<StopReason, string> = {
   deadline_passed: 'stopped: deadline passed',
   stopped_by_root: 'stopped by the Root',
   empty_replies: 'stopped: empty replies',
+}
+
+/** The same, as what came of an agent. */
+const ENDINGS: Record<StopReason, string> = {
+  run_stopped: 'run stopped',
+  budget_spent: 'budget spent',
+  deadline_passed: 'deadline',
+  stopped_by_root: 'stopped by the Root',
+  empty_replies: 'empty replies',
+}
+
+export type StepResult = NonNullable<LoopStepRow['result']>
+
+/** A tool call's result in a word or two. */
+export function resultLabel(result: StepResult): string {
+  switch (result.kind) {
+    case 'confirmed':
+      return result.scored ? 'confirmed' : 'confirmed again'
+    case 'rejected':
+      return `rejected: ${result.reasonCode}`
+    case 'refused':
+      return 'refused'
+    case 'held_back':
+      return 'held back'
+    case 'exit':
+      return `exit ${result.code}`
+    case 'finished':
+      return 'finished'
+    case 'started':
+      return `started ${result.agentId}`
+    case 'queued':
+      return `queued ${result.agentId}`
+    case 'delivered':
+      return `${plural(result.reports, 'report')}, ${plural(result.openLeads, 'open lead')}`
+    case 'message_sent':
+      return `sent to ${result.agentId}`
+    case 'stop_requested':
+      return `stopping ${result.agentId}`
+    case 'withdrawn':
+      return `${result.agentId} never started`
+    case 'accepted':
+      return `accepted: ${result.disposition}`
+    default:
+      return assertNever(result)
+  }
+}
+
+/** Why Kovo refused a call or held it back; null for any other result. */
+export const reasonOf = (result: StepResult | null): string | null =>
+  result?.kind === 'refused' || result?.kind === 'held_back' ? result.reason : null
+
+const NO_RESULT = '—'
+const confirmedText = (count: number | null): string[] => (count ? [`${count} confirmed`] : [])
+
+function agentResult({ confirmed, stop, finished }: LoopPhase['agents'][number]): string {
+  const ending = stop === null ? (finished ? ['finished'] : []) : [ENDINGS[stop]]
+  return [...confirmedText(confirmed), ...ending].join(', ') || NO_RESULT
+}
+
+/** The confirmations of every agent. */
+function phaseResult(agents: LoopPhase['agents']): string {
+  const confirmed = agents.reduce((sum, agent) => sum + (agent.confirmed ?? 0), 0)
+  return confirmedText(confirmed)[0] ?? NO_RESULT
 }
 
 const SAVED_OUTCOMES = {
@@ -182,6 +248,7 @@ function atomRows(step: Step): TimelineRow[] {
         ? `${atom.name} (attempt ${attempts.indexOf(atom.attemptId) + 1})`
         : atom.name,
     status: atomStatus(atom),
+    result: null,
     time: atomTime(atom),
     action: { kind: 'open_step', stepId: atom.stepId },
   }))
@@ -192,22 +259,19 @@ const spanTime = (state: LoopPhase['state']): RowTime =>
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
-/** An agent that was cut off says by what. */
-const agentStatus = ({ state, stop }: LoopPhase['agents'][number]): RowStatus =>
-  stop === null ? groupStatus(state) : { tone: 'partial', label: STOPS[stop] }
-
 /** The loop's phase and one row per agent. An agent does not expand: its turns are a chat beside the table. */
 function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
   const { key, name, state, agents } = phase
   const phaseRow: TimelineRow = {
     ...{ id: key, level: 1, parentId: null, name },
-    ...{ status: groupStatus(state), time: spanTime(state) },
+    ...{ status: groupStatus(state), result: phaseResult(agents), time: spanTime(state) },
     action: toggleOf(key, agents.length, open),
   }
   if (!open.has(key)) return [phaseRow]
   const agentRows = agents.map((agent): TimelineRow => ({
     ...{ id: agent.id, level: 2, parentId: key, name: agent.name },
-    ...{ status: agentStatus(agent), time: spanTime(agent.state) },
+    ...{ status: groupStatus(agent.state), result: agentResult(agent) },
+    time: spanTime(agent.state),
     action: { kind: 'open_chat', agentId: agent.id },
   }))
   return [phaseRow, ...agentRows]
@@ -226,6 +290,7 @@ export function timelineRows(
       parentId: null,
       name: phase.name,
       status: groupStatus(phase.state),
+      result: null,
       time: phaseTime(phase),
       action: toggleOf(phase.key, phase.steps.length, open),
     }
@@ -237,6 +302,7 @@ export function timelineRows(
         parentId: phase.key,
         name: step.name,
         status: groupStatus(step.state),
+        result: null,
         time: groupTime(step.state, step.steps),
         action: toggleOf(step.key, step.steps.length, open),
       },
@@ -348,7 +414,13 @@ export type ChatBlock =
   | { readonly kind: 'updates_not_recorded' }
   | ({ readonly kind: 'updates' } & StepOf<'updates_read'>)
   | ({ readonly kind: 'model' } & StepOf<'model_asked'>)
-  | { readonly kind: 'tools'; readonly calls: readonly StepOf<'tool_called'>[] }
+  | { readonly kind: 'tools'; readonly calls: readonly ToolCallCard[] }
+/** A relayed call has a card of its own only when nothing says which shell command it ran in. */
+export interface ToolCallCard {
+  readonly call: StepOf<'tool_called'> | StepOf<'relayed_tool_called'>
+  /** The host builtins a shell command called. */
+  readonly relayed: readonly StepOf<'relayed_tool_called'>[]
+}
 
 /** A turn known from the saved transcript alone says that Kovo's messages are missing from it. */
 export const turnBlocks = ({ state, steps }: ChatTurn): ChatBlock[] => [
@@ -359,7 +431,15 @@ export const turnBlocks = ({ state, steps }: ChatTurn): ChatBlock[] => [
 /** `steps` in start order. Calls whose recorded times overlap, directly or through another call, share a block. */
 export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
   const blocks: ChatBlock[] = []
-  let together: StepOf<'tool_called'>[] = []
+  const cards = new Set(steps.map(({ row }) => row.stepId))
+  const relayed = new Map<string, StepOf<'relayed_tool_called'>[]>()
+  for (const { row, detail } of steps) {
+    if (detail.kind !== 'relayed_tool_called' || detail.parentStepId === null) continue
+    const own = relayed.get(detail.parentStepId) ?? []
+    relayed.set(detail.parentStepId, [...own, { row, detail }])
+  }
+  const relayedBy = (stepId: string) => relayed.get(stepId) ?? []
+  let together: ToolCallCard[] = []
   let togetherUntil = -Infinity
   for (const { row, detail } of steps) {
     switch (detail.kind) {
@@ -369,9 +449,15 @@ export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
       case 'model_asked':
         blocks.push({ kind: 'model', row, detail })
         break
+      case 'relayed_tool_called':
       case 'tool_called': {
+        if (detail.kind === 'relayed_tool_called' && cards.has(detail.parentStepId ?? '')) break
+        const card: ToolCallCard = {
+          call: detail.kind === 'tool_called' ? { row, detail } : { row, detail },
+          relayed: relayedBy(row.stepId),
+        }
         if (row.startedAt === null) {
-          blocks.push({ kind: 'tools', calls: [{ row, detail }] }) // nothing says whether it overlapped another
+          blocks.push({ kind: 'tools', calls: [card] }) // nothing says whether it overlapped another
           break
         }
         const time = atomTime(row)
@@ -385,7 +471,7 @@ export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
           togetherUntil = until
           blocks.push({ kind: 'tools', calls: together })
         }
-        together.push({ row, detail })
+        together.push(card)
         togetherUntil = Math.max(togetherUntil, until)
         break
       }
@@ -407,6 +493,10 @@ export function turnUsage(steps: readonly ChatStep[]) {
     costUsd: served.reduce((sum, call) => sum + call.costUsd, 0),
   }
 }
+
+/** A relayed call as the shell command wrote it, near enough to read. */
+export const relayedCommand = (name: string, argv: readonly string[]): string =>
+  [name, ...argv].join(' ')
 
 /** A tool call's arguments for its card: the bare value of a lone argument, otherwise `name: value` pairs. */
 export function argumentsPreview(text: string): string {

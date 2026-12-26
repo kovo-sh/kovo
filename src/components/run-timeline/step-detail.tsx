@@ -9,7 +9,7 @@ import { cn } from '../run/tw.ts'
 import { Block, Facts, NOTE, PRE, Table, type FactRow } from './detail-parts.tsx'
 import { LoopStepBody } from './loop-step-body.tsx'
 import { PostLoopStepBody } from './post-loop-step-body.tsx'
-import { atomStatus, fmtSpan, stepTimeTexts } from './model.ts'
+import { atomStatus, fmtSpan, reasonOf, resultLabel, stepTimeTexts } from './model.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
 type Detail = NonNullable<Exclude<TimelineStepPage, { phase: 'post_loop_review' }>['detail']>
@@ -46,6 +46,7 @@ export function StepDetailView({
         <Facts
           rows={[
             ['Status', <StatusLabel key="status" status={atomStatus(row)} />],
+            ...resultRows(page),
             ...('turn' in page
               ? ([
                   ['Agent', page.agent.name],
@@ -67,6 +68,19 @@ export function StepDetailView({
       )}
     </div>
   )
+}
+
+/** Only a tool call of the continuous loop has a result. */
+function resultRows(page: TimelineStepPage | LoopStepPage): readonly FactRow[] {
+  if (!('turn' in page)) return []
+  const { kind, result } = page.row
+  if (kind !== 'tool_called' && kind !== 'relayed_tool_called') return []
+  const reason = reasonOf(result)
+  const label = result ? resultLabel(result) : page.row.state.kind === 'running' ? '—' : null
+  return [
+    ...(label === null ? [] : [['Result', label] as const]),
+    ...(reason === null ? [] : [['Reason', reason] as const]),
+  ]
 }
 
 type LoopState = LoopStepPage['row']['state']

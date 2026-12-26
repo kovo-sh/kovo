@@ -16,8 +16,20 @@ import {
 } from '../run/views/workflow-inspector-parts.tsx'
 import { AgentLifeLine, PageLink, type AgentLinks } from './agent-life-line.tsx'
 import { unloadedTurns } from './chat-feed.ts'
-import { argumentsPreview, atomStatus, stepTimeTexts, turnBlocks } from './model.ts'
-import { turnTimeTexts, turnUsage, type ChatBlock } from './model.ts'
+import {
+  argumentsPreview,
+  atomStatus,
+  reasonOf,
+  relayedCommand,
+  resultLabel,
+  stepTimeTexts,
+  turnBlocks,
+  turnTimeTexts,
+  turnUsage,
+  type ChatBlock,
+  type StepResult,
+  type ToolCallCard,
+} from './model.ts'
 import { StatusLabel } from './timeline-table.tsx'
 import { useAgentChat } from './use-live-json.ts'
 
@@ -181,7 +193,7 @@ export function AgentChat({
     <aside
       aria-label={`${title} chat`}
       data-testid="agent-chat"
-      className="relative flex w-[46%] min-w-[420px] max-w-[780px] flex-none flex-col border-l border-line-2 bg-panel"
+      className="relative flex w-[40%] min-w-[420px] max-w-[780px] flex-none flex-col border-l border-line-2 bg-panel"
     >
       <header className="flex h-9 flex-none items-center gap-2 border-b border-line-2 bg-sunk pl-3.5 pr-1.5 text-[12.5px]">
         <Icon name="chat" size={13} className="flex-none text-fg-subtle" />
@@ -401,8 +413,8 @@ function Block({
     case 'model':
       return <Reply block={block} speaker={speaker} />
     case 'tools': {
-      const cards = block.calls.map(call => (
-        <ToolCard key={call.row.stepId} call={call} turn={turn} now={now} {...links} />
+      const cards = block.calls.map(card => (
+        <ToolCard key={card.call.row.stepId} card={card} turn={turn} now={now} {...links} />
       ))
       if (cards.length === 1) return <div className="flex w-[88%] flex-col self-end">{cards}</div>
       return (
@@ -506,7 +518,10 @@ const errorText = ({
 }) => `${code ?? name}: ${message}`
 
 function ToolCard({
-  call: { row, detail },
+  card: {
+    call: { row, detail },
+    relayed,
+  },
   turn,
   now,
   stepHref,
@@ -514,13 +529,15 @@ function ToolCard({
   agentHref,
   onOpenAgent,
 }: {
-  call: Extract<ChatBlock, { kind: 'tools' }>['calls'][number]
+  card: ToolCallCard
   turn: number
   now: number
 } & CardLinks) {
   const status = atomStatus(row)
   const failed = status.tone === 'failed'
-  const { saved, startedAgent } = detail
+  const startedAgent = detail.kind === 'tool_called' ? detail.startedAgent : null
+  const preview = previewOf(row.name, detail)
+  const reason = reasonOf(row.result)
   const onClick = (event: MouseEvent) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return // the browser opens the link in a new tab
     event.preventDefault()
@@ -542,17 +559,22 @@ function ToolCard({
         <span className="min-w-0 truncate font-medium" title={row.name}>
           {row.name}
         </span>
-        <StatusLabel status={status} />
-        <span className={cn(WF_CHIP, 'ml-auto flex-none')} title="Result: not recorded yet">
-          Result —
+        <span className="flex-none">
+          <StatusLabel status={status} />
         </span>
+        {row.result && <ResultChip result={row.result} />}
       </span>
       <span
         data-raw-text=""
-        className={cn('line-clamp-2 text-fg-muted', TEXT, saved.kind === 'saved' && 'font-mono')}
+        className={cn('line-clamp-2 text-fg-muted', TEXT, preview.isCode && 'font-mono')}
       >
-        {saved.kind === 'saved' ? argumentsPreview(saved.value.arguments) : saved.reason}
+        {preview.text}
       </span>
+      {reason !== null && (
+        <span data-raw-text="" className={cn('line-clamp-3', TEXT)}>
+          {reason}
+        </span>
+      )}
       {row.state.kind === 'failed' && (
         <span data-raw-text="" className={TEXT}>
           {errorText(row.state.error)}
@@ -561,16 +583,82 @@ function ToolCard({
       <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
     </a>
   )
-  if (!startedAgent) return card
+  if (!startedAgent && !relayed.length) return card
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {card}
-      <span className="min-w-0 pl-2.5 text-[12px] leading-[17px] text-fg-muted [overflow-wrap:anywhere]">
-        Started{' '}
-        <PageLink href={agentHref(startedAgent.id)} onOpen={() => onOpenAgent(startedAgent.id)}>
-          {startedAgent.name}
-        </PageLink>
-      </span>
+      {relayed.length > 0 && (
+        <ul
+          aria-label="Kovo tools this command called"
+          className="m-0 ml-2.5 flex list-none flex-col gap-1 border-l border-line-2 p-0 pl-2"
+        >
+          {relayed.map(call => (
+            <li key={call.row.stepId}>
+              <RelayedLine
+                call={call}
+                now={now}
+                href={stepHref(call.row.stepId, turn)}
+                onOpen={() => onOpenStep(call.row.stepId, turn)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      {startedAgent && (
+        <span className="min-w-0 pl-2.5 text-[12px] leading-[17px] text-fg-muted [overflow-wrap:anywhere]">
+          Started{' '}
+          <PageLink href={agentHref(startedAgent.id)} onOpen={() => onOpenAgent(startedAgent.id)}>
+            {startedAgent.name}
+          </PageLink>
+        </span>
+      )}
     </div>
+  )
+}
+
+function previewOf(name: string, detail: ToolCallCard['call']['detail']) {
+  if (detail.kind === 'relayed_tool_called')
+    return { text: relayedCommand(name, detail.argv), isCode: true }
+  const { saved } = detail
+  return saved.kind === 'saved'
+    ? { text: argumentsPreview(saved.value.arguments), isCode: true }
+    : { text: saved.reason, isCode: false }
+}
+
+function ResultChip({ result }: { result: StepResult }) {
+  const label = resultLabel(result)
+  return (
+    <span className={cn(WF_CHIP, 'ml-auto min-w-0')} title={`Result: ${label}`}>
+      <span className="truncate">{label}</span>
+    </span>
+  )
+}
+
+/** A Kovo tool a shell command called, under that command's card. */
+function RelayedLine({
+  call: { row },
+  now,
+  href,
+  onOpen,
+}: {
+  call: ToolCallCard['relayed'][number]
+  now: number
+  href: string
+  onOpen: () => void
+}) {
+  const status = atomStatus(row)
+  return (
+    <span
+      data-relayed=""
+      data-failed={status.tone === 'failed' || undefined}
+      className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted"
+    >
+      <PageLink href={href} onOpen={onOpen} stepId={row.stepId}>
+        {row.name}
+      </PageLink>
+      <StatusLabel status={status} />
+      <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
+      {row.result && <ResultChip result={row.result} />}
+    </span>
   )
 }

@@ -129,7 +129,10 @@ async function runAgents(
       })
     },
   }
-  const runtime = { ...bridge.runtime, llm, loopTimeline: loopOf(bridge.runtime.loopTimeline) }
+  // The progress line shows whole seconds: a slow host must not make two runs differ.
+  const telemetry = { ...bridge.runtime.telemetry, elapsedSec: () => 0 }
+  const loopTimeline = loopOf(bridge.runtime.loopTimeline)
+  const runtime = { ...bridge.runtime, llm, telemetry, loopTimeline }
   await codingSwarmEngine
     .run(runtime, {
       ...{ target: `${ORIGIN}/`, budgetUsd: 1, signal: stop.signal, deadlineMs: undefined },
@@ -229,17 +232,18 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
     ({ id, parentId }) => id === 'continuous_loop' || parentId === 'continuous_loop',
   )
   assert.deepEqual(
-    rows.map(({ id, name, status }) => [id, name, status.tone, status.label]),
+    rows.map(({ id, name, status, result }) => [id, name, status.label, result]),
     [
-      ['continuous_loop', 'Continuous loop', 'failed', 'has failure'],
-      ['root', 'Root (3 turns)', 'partial', 'stopped with the run'],
-      ['w1', 'w1 finder: src/items', 'ok', 'ok'],
-      ['w2', 'w2 finder: src/users', 'partial', 'stopped by the Root'],
-      ['w3', 'w3 finder: src/teams', 'partial', 'stopped with the run'],
-      ['w4', 'w4 prover: lead #4 GET /items/:id', 'failed', 'has failure'],
+      ['continuous_loop', 'Continuous loop', 'has failure', '—'],
+      ['root', 'Root (3 turns)', 'stopped', 'run stopped'],
+      ['w1', 'w1 finder: src/items', 'ok', 'finished'],
+      ['w2', 'w2 finder: src/users', 'stopped', 'stopped by the Root'],
+      ['w3', 'w3 finder: src/teams', 'stopped', 'run stopped'],
+      ['w4', 'w4 prover: lead #4 GET /items/:id', 'has failure', '—'],
     ],
   )
-  assert.deepEqual(Object.keys(phase.agents[1]!).sort(), ['id', 'name', 'state', 'stop'])
+  const agentKeys = ['confirmed', 'finished', 'id', 'name', 'state', 'stop']
+  assert.deepEqual(Object.keys(phase.agents[1]!).sort(), agentKeys)
   const starts = phase.agents.map(({ state }) => state.startedAt)
   assert.deepEqual(
     starts,
