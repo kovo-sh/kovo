@@ -14,8 +14,6 @@ const REFUTED = {
   // token endpoint accepts a wrong secret, or the actor's own redeemed credential reaches it too (no escalation).
   baseline_not_denied: 'attempt_defect',
   anon_control_not_denied: 'attempt_defect',
-  // C104a forced_session_invalidation: the bystander's exact read sent without credentials is missing or served: the read shows no live session.
-  bystander_read_unproven: 'attempt_defect',
   wrong_secret_accepted: 'attempt_defect',
   own_credential_reaches_probe: 'attempt_defect',
   // C56 M8: an echoed (not minted) artifact, an open redeemer, parallel 200s without distinct witnessed effects
@@ -182,6 +180,9 @@ const KERNEL = {
   foreign_window_exchange: 'flash_suppliable',
   // W2A P0-6: an unattributed / bystander re-mint before the bystander read leaves its session age unproven.
   bystander_not_older: 'inconclusive',
+  // The bystander's exact read sent without credentials is missing or served. The kernel judges it only after the victim
+  // session ended on the wire, so an unpatched target reaches it too: never a refutation (a retest would read `fixed`).
+  bystander_read_unproven: 'inconclusive',
   // W2A P0-2 step_up_bypass: an earlier step-up or accepted own-session write may hold a grace window open.
   grace_window_open: 'inconclusive',
   // C104a credential_redemption: custody / twin-shape gaps are resuppliable or integrity (never a refutation).
