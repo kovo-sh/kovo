@@ -8,7 +8,7 @@
 # membership is the checker's alone (HEAD manifest, base manifest when it changed, deleted kernel files included):
 # no shell pre-filter here may disagree with it, so a kernel commit without its `Parity-case:` / `Kernel-cosmetic:` /
 # `Contract-change:` trailer fails here (with the checker's exact requirement) instead of 0.1s into merge-enqueue.
-# <ref> (worker-self-check.sh passes its $KOVO_GATE_BASE_REF-derived base) is resolved to a commit here and passed
+# <ref> (worker-self-check.sh passes its landing base) is resolved to a commit here and passed
 # as that sha: an unresolvable ref fails closed instead of the checker's soft fallback to HEAD~1 / local main.
 # Exit 0 = the checker passed; 1 = checker failed or the base does not resolve (fail closed); 2 = usage error.
 set -uo pipefail
