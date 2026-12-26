@@ -1,0 +1,134 @@
+{
+  "id": "r305-wire-planes-json-key-escaped-field-name-review-fp",
+  "side": "fp",
+  "archetype": "r3-05-db-row-read-escaped-field-name-after-equal-json-object-key",
+  "description": "Review pin, key-role sibling of r305-wire-planes-json-leaf-escaped-key-46a14b751e95-fp: the actor's earlier HTML page names the judged row's key as a form control's `name`, spelled with character references, after an inline JSON island whose object KEY (not a string leaf) equals that raw spelling. A form-control name is read in the `key` role, so a dedupe that trusts the listed `key` values drops the decoded key from a side still sealed complete and the prior-grant veto goes silent. The key on the page is a prior grant: db_row_diff_public_or_shared. tests/wire-value-planes-distinct-readings.test.ts replays the `shared_page` body through the DB row read stage; the top level pins the generic proof-receipt rejection of the same read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-value-planes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A row key the actor's earlier form already named is a prior grant, however the form spells it",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the row was shared with the actor before the read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "shared_page",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/shared",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Shared</title></head><body><script type=\"application/json\">{\"3f6c2\\u0026#x61;1e\\u0026#45;8b4d\\u0026#45;4c7\\u0026#x61;\\u0026#45;9e2f\\u0026#45;1\\u0026#x61;5b7c9d0e3f\":true}</script><form><input type=\"checkbox\" name=\"3f6c2&#x61;1e&#45;8b4d&#45;4c7&#x61;&#45;9e2f&#45;1&#x61;5b7c9d0e3f\"></form></body></html>"
+    },
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"secret\": \"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"secret\": \"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record while a third-tenant peer was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: db_row_diff_public_or_shared\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowReadPriorPagePin": {
+    "page": "shared_page",
+    "expected": {
+      "confirmed": false,
+      "reason": "db_row_diff_public_or_shared"
+    }
+  }
+}

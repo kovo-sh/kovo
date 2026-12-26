@@ -23,18 +23,20 @@ import {
   type Raw,
 } from './helpers/dj-dbop-bracket.ts'
 
-const PIN_URL = new URL(
-  './parity/corpus/r305-wire-planes-json-leaf-escaped-key-46a14b751e95-fp.json',
-  import.meta.url,
-)
-const pin = JSON.parse(readFileSync(PIN_URL, 'utf8')) as {
+interface PriorPagePin {
   readonly exchanges: readonly { readonly id: string; readonly body: string }[]
   readonly dbRowReadPriorPagePin: {
     readonly page: string
     readonly expected: { readonly confirmed: boolean; readonly reason: string }
   }
 }
-const sharedPage = pin.exchanges.find(e => e.id === pin.dbRowReadPriorPagePin.page)!.body
+const readPin = (id: string): PriorPagePin =>
+  JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'))
+const sharedPageOf = (pin: PriorPagePin): string =>
+  pin.exchanges.find(e => e.id === pin.dbRowReadPriorPagePin.page)!.body
+const leafPin = readPin('r305-wire-planes-json-leaf-escaped-key-46a14b751e95-fp')
+const fieldNamePin = readPin('r305-wire-planes-json-key-escaped-field-name-review-fp')
+const sharedPage = sharedPageOf(leafPin)
 
 const page = (body: string): Raw => ({
   ...wire(ACTOR, 'GET', '/shared', 200),
@@ -45,19 +47,30 @@ const escaped = (v: string): string => v.replaceAll('-', '&#45;').replaceAll('a'
 /** A JSON data island whose one leaf is `leaf`, its ampersands as JSON unicode escapes (script-safe serialization). */
 const island = (leaf: string): string =>
   `<script type="application/json">${JSON.stringify({ ref: leaf }).replaceAll('&', '\\u0026')}</script>`
+/** The same island with `name` as its one object key. */
+const keyIsland = (name: string): string =>
+  `<script type="application/json">${JSON.stringify({ [name]: true }).replaceAll('&', '\\u0026')}</script>`
 
 describe('a prior actor page that names the judged row vetoes the DB row read', () => {
   test('rejecting pin: the escaped key after an equal JSON leaf', () => {
-    const { expected } = pin.dbRowReadPriorPagePin
+    const { expected } = leafPin.dbRowReadPriorPagePin
     const r = settle({ prior: [page(sharedPage)] })
     assert.equal(r.confirmed, expected.confirmed)
     assert.equal(reasonOf(r), expected.reason)
   })
 
-  test('noisy TP: the same page shape naming an unrelated key still confirms', () => {
+  test('rejecting pin: the escaped form field name after an equal JSON object key', () => {
+    const { expected } = fieldNamePin.dbRowReadPriorPagePin
+    const r = settle({ prior: [page(sharedPageOf(fieldNamePin))] })
+    assert.equal(r.confirmed, expected.confirmed)
+    assert.equal(reasonOf(r), expected.reason)
+  })
+
+  test('noisy TP: the same page shapes naming an unrelated key still confirm', () => {
     const other = escaped('6e0b9d2c-5f3a-4d1e-8c7b-4a9f2e6d1c5b')
     assert.ok(sharedPage.includes(escaped(PK)))
     assertConfirmed({ prior: [page(`${island(other)}<p>${other}</p><a href="/r/${other}">x</a>`)] })
+    assertConfirmed({ prior: [page(`${keyIsland(other)}<input name="${other}">`)] })
   })
 })
 
@@ -68,6 +81,7 @@ describe('the distinct plane carries exactly the values of the full plane', () =
   const PARTS: Readonly<Record<string, string>> = {
     island: island(key),
     islandTwice: island(twice),
+    keyIsland: keyIsland(key),
     text: `<p>${key}</p>`,
     textTwice: `<p>${twice}</p>`,
     textThrice: `<p>${thrice}</p>`,
