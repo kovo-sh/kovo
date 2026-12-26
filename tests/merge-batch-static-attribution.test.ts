@@ -2,165 +2,31 @@
  * Static attribution rounds (scripts/lib/merge-batch-static-attribution.mts, scripts/lib/merge-batch-solo-fanout.mts
  * `runBlameEjection`): a batch red only in typecheck / static checks ejects every culprit, round by round, and
  * re-gates the healthy members together. The gate and the check runner are injected; the merge-batch cases drive the
- * real runMergeBatch over a temp git repo, and the runner case executes the real node-side command in one.
+ * real runMergeBatch over a temp git repo, and the runner case executes the real node-side command in one. The rounds
+ * that attribute nothing are in tests/merge-batch-static-attribution-kept.test.ts.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { spawnGit } from '../scripts/lib/merge-batch-base-rerun-io.mts'
+import { makeRerunChecksAtCommits } from '../scripts/lib/merge-batch-main-red-checks.mts'
 import {
-  BATCH_DECISION_LEDGER_FILE,
-  type BatchDecisionRow,
-} from '../scripts/lib/merge-batch-decision-ledger.mts'
-import {
-  makeRerunChecksAtCommits,
-  type RerunChecksAtCommits,
-} from '../scripts/lib/merge-batch-main-red-checks.mts'
-import { conclusive, inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const mb = await import(pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href)
-const GIT_ENV = {
-  ...process.env,
-  GIT_AUTHOR_NAME: 'static',
-  GIT_AUTHOR_EMAIL: 'static@test.local',
-  GIT_COMMITTER_NAME: 'static',
-  GIT_COMMITTER_EMAIL: 'static@test.local',
-  GIT_CONFIG_GLOBAL: '/dev/null',
-  GIT_CONFIG_NOSYSTEM: '1',
-}
-const TYPECHECK = 'typecheck'
-const PIN = 'static: repo pins'
-const NAMES = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b8']
-
-function tempRepo(t: TestContext) {
-  const repo = mkdtempSync(join(tmpdir(), 'kovo-static-attr-repo-'))
-  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-static-attr-state-'))
-  t.after(() => {
-    rmSync(repo, { recursive: true, force: true })
-    rmSync(stateDir, { recursive: true, force: true })
-  })
-  const git = (...args: string[]) => {
-    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV })
-    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-    return r.stdout.trim()
-  }
-  const commit = (files: Record<string, string>, msg: string) => {
-    for (const [f, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(repo, f)), { recursive: true })
-      writeFileSync(join(repo, f), text)
-    }
-    git('add', '-A')
-    git('commit', '-q', '-m', msg)
-    return git('rev-parse', 'HEAD')
-  }
-  git('init', '-q', '-b', 'main')
-  return { repo, stateDir, git, commit }
-}
-
-/** main plus one branch per name, each adding `<name>.ts`. */
-function setup(t: TestContext, names: readonly string[]) {
-  const env = tempRepo(t)
-  env.commit({ 'lib.ts': 'export const v = 1\n' }, 'base')
-  for (const name of names) {
-    env.git('checkout', '-q', '-b', name, 'main')
-    env.commit({ [`${name}.ts`]: `export const ${name} = 1\n` }, name)
-  }
-  env.git('checkout', '-q', 'main')
-  const has = (sha: string, name: string) =>
-    spawnSync('git', ['cat-file', '-e', `${sha}:${name}.ts`], { cwd: env.repo }).status === 0
-  return { ...env, members: (sha: string) => names.filter(n => has(sha, n)) }
-}
-type Env = ReturnType<typeof setup>
-
-const phaseLog = (phase: string, body: string) =>
-  [`== ${phase.replace(/^static: /, '')}`, body, '', '== phase summary'].join('\n') +
-  `\nworker-gate: FAILED_PHASES=${phase}\n`
-const tscLog = (name: string) =>
-  phaseLog(TYPECHECK, `${name}.ts(1,14): error TS2322: Type 'number' is not assignable.`)
-const pinLog = phaseLog(PIN, '[pins] stale pin: <file>:<name> is no longer a WeakMap')
-
-/** The gate's log for the gated members, or null when they pass. */
-type Verdict = (members: readonly string[]) => string | null
-
-async function run(
-  env: Env,
-  names: readonly string[],
-  verdict: Verdict,
-  checks: ChecksFake,
-  drumLeads: readonly string[] = [],
-  priorities: Readonly<Record<string, string>> = {},
-) {
-  const gated: string[][] = []
-  const asked: Array<{ commits: string[][]; phases: readonly string[] }> = []
-  const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
-    gated.push([...branches].sort()) // the tip also holds whatever landed before
-    const log = verdict(env.members(tipSha))
-    if (log === null) return { ok: true }
-    const logPath = join(env.stateDir, `gate-${gated.length}.log`)
-    writeFileSync(logPath, log)
-    return { ok: false, logPath }
-  }
-  const rerunChecksAtCommits: RerunChecksAtCommits = async req => {
-    asked.push({ commits: req.commits.map(env.members), phases: req.phases })
-    if (checks.kind === 'inconclusive') return inconclusive('remote', 'no node')
-    const failingAt = (sha: string) =>
-      new Map(req.phases.map(p => [p, checks.red(p, env.members(sha))] as const))
-    return conclusive(new Map(req.commits.map(c => [c, { failing: failingAt(c) }] as const)))
-  }
-  const err: string[] = []
-  const realWrite = process.stderr.write
-  process.stderr.write = ((chunk: string | Uint8Array) => {
-    err.push(String(chunk))
-    return true
-  }) as typeof process.stderr.write
-  try {
-    const s = await mb.runMergeBatch(
-      {
-        repo: env.repo,
-        branches: names,
-        base: 'main',
-        remoteGate: 'off',
-        stateDir: env.stateDir,
-        opusReview: false,
-        drumLeads,
-        priorities,
-      },
-      {
-        gate,
-        rerunChecksAtCommits,
-        kernelReview: () => ({ ok: true }),
-        landingChecks: async () => ({ ok: true, reason: '' }),
-        skipSync: true,
-        rerunOnBase: async () => conclusive({}),
-        rerunChecksOnBase: async () => conclusive({ failing: new Map() }),
-      },
-    )
-    const file = join(env.stateDir, BATCH_DECISION_LEDGER_FILE)
-    const ledger = readFileSync(file, 'utf8')
-      .trim()
-      .split('\n')
-      .map(l => JSON.parse(l) as BatchDecisionRow)
-    const row = (b: string) => s.results.find((r: { branch: string }) => r.branch === b)
-    const lines = err.join('').split('\n')
-    const attributed = lines.filter(l => l.startsWith('STATIC_ATTRIBUTED '))
-    return { merged: [...s.merged].sort(), row, gated, asked, ledger, attributed, lines }
-  } finally {
-    process.stderr.write = realWrite
-  }
-}
-type ChecksFake =
-  | { kind: 'inconclusive' }
-  | { kind: 'runs'; red: (phase: string, members: readonly string[]) => boolean }
-
-/** b1 breaks the typecheck (the log cites its line); with b1 gone, b2 breaks a check that cites none. */
-const recorded: Verdict = m => (m.includes('b1') ? tscLog('b1') : m.includes('b2') ? pinLog : null)
-const b2Alone: ChecksFake = { kind: 'runs', red: (p, m) => p === PIN && m.includes('b2') }
-const without = (...out: string[]) => NAMES.filter(n => !out.includes(n))
+  b2Alone,
+  GIT_ENV,
+  NAMES,
+  PIN,
+  pinLog,
+  recorded,
+  run,
+  setup,
+  tempRepo,
+  tscLog,
+  TYPECHECK,
+  type Verdict,
+  without,
+} from './helpers/static-attribution-batch.ts'
 
 describe('runMergeBatch: static-only red gates', () => {
   test('a typecheck culprit, then a static culprit with no line: the 6 healthy members land from one re-gate', async t => {
@@ -281,81 +147,6 @@ describe('runMergeBatch: static-only red gates', () => {
     assert.deepEqual(r.gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
     assert.deepEqual(r.merged, ['b1', 'b3'])
     assert.match(r.row('b2').note, /^gate failed/)
-  })
-
-  const b2Only: Verdict = m => (m.includes('b2') ? pinLog : null)
-  const pair: Verdict = m => (m.includes('b1') && m.includes('b4') ? pinLog : null)
-  const keeps: ReadonlyArray<readonly [string, Verdict, ChecksFake, RegExp]> = [
-    [
-      'an inconclusive check run',
-      b2Only,
-      { kind: 'inconclusive' },
-      /inconclusive \(remote: no node\)/,
-    ],
-    [
-      'a check red on base too',
-      b2Only,
-      { kind: 'runs', red: () => true },
-      /no failed check passes/,
-    ],
-    ['an interaction of two members', pair, { kind: 'runs', red: () => false }, /no member fails/],
-    [
-      'every member a culprit',
-      b2Only,
-      { kind: 'runs', red: (_p, m) => m.length > 0 },
-      /every member fails/,
-    ],
-  ]
-  for (const [what, verdict, checks, reason] of keeps)
-    test(`${what} ejects nobody and keeps the split of the whole batch`, async t => {
-      const names = ['b1', 'b2', 'b3', 'b4']
-      const r = await run(setup(t, names), names, verdict, checks)
-      assert.deepEqual(r.attributed, [])
-      assert.match(r.lines.find(l => l.startsWith('STATIC_KEPT ')) ?? '', reason)
-      const split = r.ledger.find(d => d.kind === 'binary_split')
-      assert.deepEqual(split?.kind === 'binary_split' && split.group, names)
-      if (verdict === b2Only) assert.deepEqual(r.merged, ['b1', 'b3', 'b4'])
-    })
-
-  test('a member that does not compose on the base keeps the split and runs no check', async t => {
-    const { createStaticAttribution } =
-      await import('../scripts/lib/merge-batch-static-attribution.mts')
-    const attribution = createStaticAttribution({
-      git: () => assert.fail('no line, no git read'),
-      repo: '/nonexistent',
-      compose: (_base, m) =>
-        m.name === 'b' ? inconclusive('setup', 'conflict in x.ts') : conclusive('t'),
-      rerun: async () => assert.fail('never runs a check'),
-      say: () => {},
-      record: () => assert.fail('nothing attributed'),
-    })
-    const group = ['a', 'b', 'c'].map(name => ({ name, sha: name }))
-    const red = { baseSha: 'base', tip: 'tip', group, gateLog: pinLog }
-    assert.deepEqual(await attribution.round(red, 2), { kind: 'kept' })
-  })
-
-  test('an unattributable second round fans out without the first culprit, which gates alone', async t => {
-    const r = await run(setup(t, NAMES), NAMES, recorded, { kind: 'inconclusive' })
-    const split = r.ledger.find(d => d.kind === 'binary_split')
-    assert.deepEqual(split?.kind === 'binary_split' && split.group, without('b1'))
-    assert.deepEqual(
-      r.gated.slice(1).filter(g => g.includes('b1')),
-      [['b1']],
-      'b1 never rides with another member again',
-    )
-    assert.deepEqual(r.merged, without('b1', 'b2'))
-    assert.equal(r.row('b1').status, 'GATE_FAILED')
-    assert.match(r.row('b1').note, /^gate failed/)
-  })
-
-  test('a second round red in the test phase is not attributed: no check re-run', async t => {
-    const names = ['b1', 'b2', 'b3', 'b4']
-    const tests = 'FAIL tests/x.test.ts\nworker-gate: FAILED_PHASES=fast behavioral suites (full)\n'
-    const verdict: Verdict = m =>
-      m.includes('b1') ? tscLog('b1') : m.includes('b2') ? tests : null
-    const r = await run(setup(t, names), names, verdict, b2Alone)
-    assert.deepEqual(r.asked, [])
-    assert.deepEqual(r.merged, ['b3', 'b4'])
   })
 })
 
