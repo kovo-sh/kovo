@@ -246,9 +246,11 @@ function scenarioCanaries(c: TappedCapsule): KisCanary[] {
   const values =
     fx.kind === 'canary_readback'
       ? [fx.canary]
-      : fx.kind === 'alternate_route_readback'
-        ? [fx.canary, fx.roleCanary, fx.anonCanary]
-        : [fx.canary, fx.peerCanary, fx.anonCanary]
+      : fx.kind === 'removal_readback'
+        ? [fx.canary, fx.siblingCanary]
+        : fx.kind === 'alternate_route_readback'
+          ? [fx.canary, fx.roleCanary, fx.anonCanary]
+          : [fx.canary, fx.peerCanary, fx.anonCanary]
   return values.map(value => ({
     value,
     purpose: 'refused_then_done_canary',
@@ -276,11 +278,19 @@ function scenarioClaims(c: TappedCapsule): {
     const controls =
       fx.kind === 'canary_readback'
         ? []
-        : fx.kind === 'alternate_route_readback'
-          ? [fx.roleWitnessId, fx.baselineId, fx.alternateId]
-          : [fx.beforePeerReadId, fx.peerWriteId, fx.baselineId, fx.alternateId]
+        : fx.kind === 'removal_readback'
+          ? [
+              fx.siblingCreateId,
+              fx.targetCreateId,
+              fx.firstPreReadId,
+              fx.secondPreReadId,
+              fx.siblingAfterReadId,
+            ]
+          : fx.kind === 'alternate_route_readback'
+            ? [fx.roleWitnessId, fx.baselineId, fx.alternateId]
+            : [fx.beforePeerReadId, fx.peerWriteId, fx.baselineId, fx.alternateId]
     const anonControls =
-      fx.kind === 'canary_readback'
+      fx.kind === 'canary_readback' || fx.kind === 'removal_readback'
         ? []
         : fx.kind === 'alternate_route_readback'
           ? [fx.anonControlId]

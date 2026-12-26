@@ -99,6 +99,7 @@ function settle(reader: string, readerVault: string) {
     state.exchanges,
     state.exchanges[0]!,
     CANARY,
+    [],
   )
   return { out, counters }
 }
@@ -129,6 +130,7 @@ describe('refused-then-done over the sealed round envelope', () => {
       state.exchanges,
       state.exchanges[0]!,
       CANARY,
+      [],
     )
     assert.deepEqual(order, ['seal', 'quiesce'])
     assert.equal(out.kind === 'rejected' && out.code, 'origin_quiesce_unproven')

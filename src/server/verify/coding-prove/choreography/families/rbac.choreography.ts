@@ -389,9 +389,10 @@ function misorderedControlRejection(
   exchanges: readonly RecordedProveExchange[],
   probe: RecordedProveExchange,
   mutationMarker: string | undefined,
+  minted: readonly string[],
   hint: string,
 ): ProveRbacSettlementResult {
-  const rtd = refusedBesideProbe(deps, exchanges, probe, mutationMarker)
+  const rtd = refusedBesideProbe(deps, exchanges, probe, mutationMarker, minted)
   if (rtd.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
   deps.onCounter('coding_prove.rbac.misordered_control_refused')
   const template = normalizePathTemplate(probe.path)
@@ -416,6 +417,7 @@ export async function settleProveIntraTenantRbac(
   canaries: readonly ProveCanaryMint[],
 ): Promise<RbacJudge> {
   const mutationMarker = markerMint?.plaintext
+  const minted = canaries.map(c => c.plaintext)
   const order = settlementPersonaOrder(deps)
   const outranked = (e: RecordedProveExchange): boolean =>
     e.actorPersona !== 'anonymous' &&
@@ -449,7 +451,7 @@ export async function settleProveIntraTenantRbac(
   const refused = refusalFactOf(probe) !== null
   const probeRtd = refused
     ? buffer.judge(port =>
-        settleRefusedThenDone(depsOn(deps, port), [...exchanges], probe, mutationMarker),
+        settleRefusedThenDone(depsOn(deps, port), [...exchanges], probe, mutationMarker, minted),
       )
     : null
   if (probeRtd?.kind === 'confirmed') return () => refusedThenDoneConfirmed(probeRtd)
@@ -468,7 +470,14 @@ export async function settleProveIntraTenantRbac(
     const settled = [...exchanges]
     if (!peerBesideProbe(deps, settled, probe))
       return port =>
-        misorderedControlRejection(depsOn(deps, port), settled, probe, mutationMarker, controlHint)
+        misorderedControlRejection(
+          depsOn(deps, port),
+          settled,
+          probe,
+          mutationMarker,
+          minted,
+          controlHint,
+        )
   }
   const anonExchanges = exchanges.filter(e => e.actorPersona === 'anonymous')
   const controlExchanges = exchanges.filter(
@@ -639,7 +648,7 @@ export async function settleProveIntraTenantRbac(
       const allowGap = premiseGap && served.served
       if (!served.served) onCounter('coding_prove.rbac.probe_not_served')
       const rtd = allowGap
-        ? refusedBesideProbe(depsOn(deps, port), recorded, probe, mutationMarker)
+        ? refusedBesideProbe(depsOn(deps, port), recorded, probe, mutationMarker, minted)
         : null
       if (rtd?.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
       const pivot = allowGap

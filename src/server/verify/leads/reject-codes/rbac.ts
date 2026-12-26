@@ -1,6 +1,7 @@
 import type { WireRbacRejectCode } from '../../../kernel/authz/wire-rbac-core.ts'
 import type { IntraTenantRbacRejectCode } from '../../../kernel/oracles/intra-tenant-rbac-primitives.ts'
 import type { ResourceScopedRbacRejectCode } from '../../../kernel/oracles/resource-scoped-rbac.ts'
+import type { RefusedThenDoneRemovalRejectCode } from '../../../kernel/oracles/same-tenant-refused-then-done.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
@@ -172,6 +173,9 @@ const KERNEL = {
   write_only_route_unproven: 'flash_suppliable',
   read_route_scope_dropped: 'premise_gap',
   refused_write_echoed: 'inconclusive',
+  // C-21 same_tenant_refused_then_done `removal_readback`: the untouched sibling was read less often than the removed
+  // target, so a view-limited object explains the 404 as well: the caller re-reads the sibling.
+  removal_sibling_underread: 'flash_suppliable',
   // dj-w0 G4: no readback field binds the probe's marker (a bodyless `204` write, or an after-read that never serves
   // the probe's field): the effect was never observed, an ambiguity the kernel never judged, never a refutation.
   missing_readback_field: 'inconclusive',
@@ -212,7 +216,10 @@ const KERNEL = {
   wire_rbac_capability_unlock_unproven: 'flash_suppliable',
 } as const satisfies Record<
   Exclude<
-    ResourceScopedRbacRejectCode | IntraTenantRbacRejectCode | WireRbacRejectCode,
+    | ResourceScopedRbacRejectCode
+    | IntraTenantRbacRejectCode
+    | WireRbacRejectCode
+    | RefusedThenDoneRemovalRejectCode,
     keyof typeof REFUTED
   >,
   NonRefutedRejectClass

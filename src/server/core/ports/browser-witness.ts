@@ -4,6 +4,21 @@
  * one pure merge only: no CDP, no browser, no custody.
  */
 
+import type { CanonicalOrigin } from './floor-and-load.ts'
+
+/**
+ * The attacker-controlled document a cross-site request came from, as the host attested it: the canary page itself, or a
+ * sandboxed frame (`<iframe sandbox="allow-scripts">`) of it whose content the canary origin served. That frame runs on an
+ * opaque origin, so its requests say `Origin: null`; `frameId` is its CDP frame.
+ */
+export type CrossSiteInitiator =
+  | { readonly kind: 'canary'; readonly origin: CanonicalOrigin }
+  | {
+      readonly kind: 'opaque_child'
+      readonly embedderOrigin: CanonicalOrigin
+      readonly frameId: string
+    }
+
 /** One raw header line as Chromium put it on the wire (credential values replaced by their HMACs). */
 export interface CrossSiteHeaderLine {
   readonly name: string

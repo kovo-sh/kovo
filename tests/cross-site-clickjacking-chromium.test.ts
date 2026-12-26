@@ -30,6 +30,8 @@ const PRINCIPAL_A = 'principal_a'
 
 /** `none`: frameable; `csp`: `frame-ancestors 'none'`; `xfo`: `X-Frame-Options: DENY`. */
 type Framing = 'none' | 'csp' | 'xfo'
+/** Who the page is served to: `anyone`, or only a session (a signed-out visitor is sent to `/login`, or refused `403`). */
+type Gate = 'anyone' | 'login_redirect' | 'forbidden'
 /** `session`: only the victim's session mutates; `anyone`: any click mutates; `noop`: nothing mutates. */
 type Effect = 'session' | 'anyone' | 'noop'
 
@@ -43,7 +45,7 @@ const DANGER_PAGE =
   '<!doctype html><style>html,body,form{margin:0;height:100%}button{width:100%;height:100%}</style>' +
   '<form method="POST" action="/settings/archive"><button id="archive">Archive workspace</button></form>'
 
-async function startApp(framing: Framing, effect: Effect): Promise<App> {
+async function startApp(framing: Framing, effect: Effect, gate: Gate = 'anyone'): Promise<App> {
   const state = { archived: 0 }
   const framingHeaders: Record<string, string> =
     framing === 'csp'
@@ -60,6 +62,15 @@ async function startApp(framing: Framing, effect: Effect): Promise<App> {
         if (!authed) return void res.writeHead(401).end('{}')
         res.writeHead(200, { 'content-type': 'application/json' })
         return void res.end(JSON.stringify(state))
+      }
+      if (req.method === 'GET' && url.pathname === '/settings/danger' && !authed) {
+        if (gate === 'login_redirect')
+          return void res.writeHead(302, { location: '/login?next=%2Fsettings%2Fdanger' }).end()
+        if (gate === 'forbidden') return void res.writeHead(403).end('forbidden')
+      }
+      if (req.method === 'GET' && url.pathname === '/login') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        return void res.end('<!doctype html><h1>Sign in</h1>')
       }
       if (req.method === 'GET' && url.pathname === '/settings/danger') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...framingHeaders })
@@ -150,7 +161,7 @@ function hostFor(app: App) {
 }
 
 /** One framed-click `kovo.diff`: `embed` is the embedder HTML expression, `click` the per-arm click statement. */
-function framedClickScript(embed: string, click: string): string {
+function framedClickScript(embed: string, click: string, controlClick = click): string {
   return `
     const { owner, anon } = kovo.users
     if (!owner) throw new Error('missing owner')
@@ -160,7 +171,7 @@ function framedClickScript(embed: string, click: string): string {
       control: async () => {
         const page = await xs.newPage(anon)
         await page.goto(xs.origin)
-        ${click}
+        ${controlClick}
       },
       probe: async () => {
         const page = await xs.newPage(owner)
@@ -202,8 +213,8 @@ describe('kovo.crossSite(routes?) + browser_clickjacking live settlement (real C
     for (const app of apps) await app.close()
   })
 
-  async function run(framing: Framing, effect: Effect, script: string) {
-    const app = await startApp(framing, effect)
+  async function run(framing: Framing, effect: Effect, script: string, gate: Gate = 'anyone') {
+    const app = await startApp(framing, effect, gate)
     apps.push(app)
     const result = await hostFor(app).runProofScript({ oracle: 'browser_clickjacking', script })
     return { app, result }
@@ -218,6 +229,22 @@ describe('kovo.crossSite(routes?) + browser_clickjacking live settlement (real C
     )
     assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
     assert.ok(app.state.archived >= 1, 'the victim click archived')
+  })
+
+  for (const gate of ['login_redirect', 'forbidden'] as const)
+    test(`vulnerable: a page signed-out visitors are refused (${gate}) confirms without a control click`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const script = framedClickScript(PLAIN_FRAME, FRAME_LOCATOR_CLICK, '')
+      const { result } = await run('none', 'session', script, gate)
+      assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
+    })
+
+  test('clean twin: a public page whose control never clicks is no refused document (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const script = framedClickScript(PLAIN_FRAME, FRAME_LOCATOR_CLICK, '')
+    const { result } = await run('none', 'anyone', script)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /clickjacking_unauth_twin_invalid/)
   })
 
   test('vulnerable: transparent overlay iframe over a decoy confirms', async t => {
