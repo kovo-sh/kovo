@@ -168,8 +168,7 @@ describe('explore persona_reserved_for_prove refusal', () => {
     canaryMarkers: [],
   })
   /**
-   * Two members and a lead explore; the `prove_lane` admin is left to proof rounds (an elevated `shared_any` admin is
-   * explore-sendable on an unforkable target, P25-3b).
+   * Two members and a lead explore; the `prove_lane` admin is left to proof rounds.
    */
   const GRANT = [
     grantPersona('member_a', 'shared_any', 'member'),

@@ -17,7 +17,7 @@ import type {
 import type { RoundState } from './prove-round-state.ts'
 import { disposableUserVisible } from './prove-disposable-pool.ts'
 import { exploreRoundCustodyOf } from './prove-fork-universe.ts'
-import { sharedReconExplorePersonasOf } from './support/boot-persona-custody.ts'
+import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
   attributeHostPersonaHop,
   HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
@@ -198,8 +198,8 @@ export type PersonaSendPlane = 'round_dial' | 'canonical_only'
 
 /**
  * The personas one round's own script may send as or list (`kovo.http` / `kovo.ws` / `kovo.browser` / `kovo.personas`):
- * a proof round's whole registry view; an explore round's shared-target view scoped to the recon lane plus every
- * elevated `shared_any` account (`sharedReconExplorePersonasOf` over the configured roster; the same lane on forkable
+ * a proof round's whole registry view; an explore round's shared-target view scoped to the recon lane
+ * (`exploreReconPersonasOf` over the configured roster; the same lane on forkable
  * and unforkable labs, the one `personas.json` stamps `exploreSendable`) plus the pool user it drew itself. An explore hop is a run-wide fact every later tenancy proof
  * reads as `priorRunGrants`, so a prove actor's own exploratory read would veto its own prove window; host-side sweeps
  * settling in proof rounds keep {@link roundPersonasOf}.
@@ -214,8 +214,8 @@ export function sendablePersonasOf(
   // DJBLH S1: a send the round's dial routes reaches only the explore round's disposable `S_0` fork.
   if (plane === 'round_dial' && exploreRoundCustodyOf(round.fork).exploreSendableAll) return visible
   // One lane for every shared-target send, forkable lab or not: each such hop rides `shared_explore` custody, so the
-  // local-lab judge guards an elevated persona's canonical page / socket exactly as on an unforkable target.
-  const lane = new Set(sharedReconExplorePersonasOf([...core.personaMap.values()]).map(p => p.id))
+  // local-lab judge guards a recon persona's canonical page / socket exactly as on an unforkable target.
+  const lane = new Set(exploreReconPersonasOf([...core.personaMap.values()]).map(p => p.id))
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
   // A visible pool user is one this round holds (`disposableUserVisible`): the one round that draws it sends as it.
   return visible.filter(
@@ -227,7 +227,7 @@ export function sendablePersonasOf(
  * The ids of THIS round's own `external_flow` sign-ins (`user.loginAs`): a fresh identity the round created, never a
  * configured roster principal, so no prove round can ever send as it (round teardown tombstones it) and the recon
  * lane's custody filter never withholds it. A `persona_login` generation (`vault_persona` ride) inherits its vault
- * persona's custody and stays under `sharedReconExplorePersonasOf`.
+ * persona's custody and stays under `exploreReconPersonasOf`.
  */
 export function roundExternalSignInsOf(
   sessions: HostPersonaSessions,

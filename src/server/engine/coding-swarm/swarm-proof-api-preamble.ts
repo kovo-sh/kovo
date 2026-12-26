@@ -45,6 +45,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   Live HTTP goes through user.fetch. A user by persona id: const alice = kovo.user('<id>') (ids come from
   kovo.personas, i.e. kovo.users.all); kovo.users.anon is the unauthenticated '${ANONYMOUS_PERSONA}' user.
   await alice.fetch(url, { method, json }) returns a Response.
+- Print observations with standard console.log(...): console.log(res.status, await res.text()).
 - Explore user.fetch sends as any persona on a lab fork; without a fork, [prove-only] personas send only inside
   kovo.prove(...).
 - const page = await alice.newPage() is a Playwright page on alice's session (goto, getByRole, fill, click,

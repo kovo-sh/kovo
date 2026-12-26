@@ -18,7 +18,8 @@
  *                         runtime or a refused write is counted + evented (`coding_swarm.source_lead.*`), never silent.
  *   - KIS              -> every host RBAC kernel evaluation persists its Kernel-Input Snapshot (`liveKisSink`, the
  *                         secret-free capsule): the lead tap's `premise_gap` admission replays it.
- *   - Verdict events   -> every final `runProofScript` verdict emits ONE `v9.option7.verify_result` event
+ *   - Verdict events   -> a static preflight refusal (0 requests) emits only `coding_prove.preflight_refused`; every
+ *                         other final `runProofScript` verdict emits ONE `v9.option7.verify_result` event
  *                         + its `VerifyResultLinkage` record (decisive probe -> KIS capsule id, or a pre-kernel stage).
  *   - `kovo.ws`        -> the seam's brokered WebSocket transport (`seam.v9WebSocketTransport`); a seam without one
  *                         leaves `kovo.ws` failing closed (`coding_prove.ws.unavailable`).
@@ -70,6 +71,7 @@ import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import {
   createForkRoleWitnessPort,
   createRoleWitnessPort,
+  reportPreflightRefusal,
   reportSeamVerdict,
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
@@ -370,24 +372,32 @@ export function createSeamKernelPort(
     const settled = probeOrigin === undefined ? verdict : { ...verdict, probeOrigin }
     // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
     if (decisive.hostGap !== null) kis.captureHostGap(decisive.hostGap)
-    reportSeamVerdict(
-      verdicts,
-      'two_round',
-      'agent_prove',
-      {
-        confirmed: settled.confirmed,
-        // A confirmed bare `--prove` reports the child oracle it settled through (the persisted identity's route).
-        oracle: settled.confirmed ? settled.oracle : input.oracle,
-        reasonCode: settled.reasonCode ?? null,
-        failedStage: settled.failedStage ?? 'kernel_prove',
-        findingId: settled.receiptId ?? null,
-        witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
-      },
-      unroutable
-        ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-        : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
-      verdictTargetRouteOf(factLog, probeExchangeId ?? null),
-    )
+    // A static refusal sent nothing, so it is no live-round verdict (an unroutable oracle keeps its `pre_kernel` row).
+    if (settled.preflightRefused === true && !unroutable)
+      reportPreflightRefusal(verdicts, 'agent_prove', {
+        oracle: input.oracle,
+        reasonCode: settled.reasonCode ?? 'preflight_refused',
+        failedStage: settled.failedStage ?? 'preflight',
+      })
+    else
+      reportSeamVerdict(
+        verdicts,
+        'two_round',
+        'agent_prove',
+        {
+          confirmed: settled.confirmed,
+          // A confirmed bare `--prove` reports the child oracle it settled through (the persisted identity's route).
+          oracle: settled.confirmed ? settled.oracle : input.oracle,
+          reasonCode: settled.reasonCode ?? null,
+          failedStage: settled.failedStage ?? 'kernel_prove',
+          findingId: settled.receiptId ?? null,
+          witnessKind: settled.confirmed ? null : (settled.rejectionFacts?.witness?.kind ?? null),
+        },
+        unroutable
+          ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
+          : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
+        verdictTargetRouteOf(factLog, probeExchangeId ?? null),
+      )
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'

@@ -3,6 +3,7 @@
  * `v9.option7.verify_result` row (confirmed AND rejected agent `--prove` proofs)
  * carries `targetMethod` + query-stripped `targetPath` read from the run's sealed host fact log, never from a model
  * string; a verdict with no recorded exchange names its gap instead of a guessed route.
+ * A static preflight refusal (0 requests) is no verdict row: it reports only `coding_prove.preflight_refused`.
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
@@ -85,6 +86,8 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
     confirmedPersisted: 0,
   }
   const verdicts: Array<Record<string, unknown>> = []
+  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
+  const counters = new Map<string, number>()
   const kernel = createSeamKernelPort(
     {
       runId: 'run-1',
@@ -103,6 +106,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
         v9ForkUniverse: { kind: 'unavailable', reason: 'no_lab_fork' },
         v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
         onEvent: (kind, _message, detail) => {
+          events.push({ kind, detail })
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },
         storage: {
@@ -116,8 +120,8 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
           persistHostConfirmedReceipt: bindHostReceiptPersistence({ sink, factLog, secrets: [] }),
         },
       },
-      counters: new Map(),
-      bump: () => {},
+      counters,
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
     },
     loopbackBrokerSend(t, origin, PERSONAS, factLog),
     [origin],
@@ -132,7 +136,7 @@ async function harness(t: TestContext, twin: 'vulnerable' | 'clean') {
       })),
     ),
   )
-  return { kernel, verdicts, factLog }
+  return { kernel, verdicts, events, counters, factLog }
 }
 
 /** alice plants a canary on file 7 and reads it back; bob probes `/files/7?token=` (the model claims another route). */
@@ -222,7 +226,7 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(v?.['targetExchangeId'], bobReads.at(-1)?.exchangeId)
   })
 
-  it('a preflight refusal with no wire names its gap instead of a route', async t => {
+  it('a 0-send preflight refusal reports coding_prove.preflight_refused, never a verify_result row', async t => {
     const h = await harness(t, 'vulnerable')
     const out = await h.kernel.runProofScript({
       ...proof,
@@ -231,10 +235,37 @@ describe('seam verify_result rows carry target-route attribution', () => {
     assert.equal(out.confirmed, false)
     assert.equal(out.preflightRefused, true, JSON.stringify(out))
     assert.equal(h.factLog.orderedExchanges().length, 0, 'a preflight refusal sends no wire')
-    const [v] = h.verdicts
-    assert.equal(v?.['targetMethod'], undefined)
-    assert.equal(v?.['targetPath'], undefined)
-    assert.equal(v?.['targetRouteSource'], 'unattributed')
-    assert.equal(v?.['targetRouteGap'], 'no_recorded_exchange')
+    // The refusal is its own event + counter: no verdict row, linkage record or verdict tally counts it.
+    assert.deepEqual(h.events, [
+      {
+        kind: 'coding_prove.preflight_refused',
+        detail: {
+          source: 'agent_prove',
+          oracleId: 'tenancy_canary',
+          failedStage: out.failedStage,
+          reasonCode: out.reasonCode,
+        },
+      },
+    ])
+    assert.equal(h.counters.get('coding_prove.preflight_refused'), 1)
+    assert.deepEqual(
+      [...h.counters.keys()].filter(k => /verify_result/.test(k)),
+      [],
+    )
+  })
+
+  it('an sdk misuse refused before the wire never counts as a live round beside a real rejected proof', async t => {
+    const h = await harness(t, 'clean')
+    const misuse = await h.kernel.runProofScript({ ...proof, script: "kovo.log('observed')" })
+    assert.equal(misuse.preflightRefused, true, JSON.stringify(misuse))
+    assert.equal(misuse.reasonCode, 'sandbox_api_misuse')
+    assert.equal(h.verdicts.length, 0)
+    const live = await h.kernel.runProofScript(proof)
+    assert.equal(live.preflightRefused, undefined, JSON.stringify(live))
+    assert.deepEqual(
+      h.verdicts.map(v => v['rejectedBy']),
+      [live.reasonCode],
+    )
+    assert.equal(h.counters.get('coding_prove.preflight_refused'), 1)
   })
 })
