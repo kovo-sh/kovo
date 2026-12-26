@@ -20,10 +20,7 @@ import { isProxy } from 'node:util/types'
 import { assertNever } from '../../../shared/run-status.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
 import type { RuntimeBrowserInputFile } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  REQUEST_BODY_CARRIERS,
-  RequestCarrierError,
-} from '../../protocol/request-body-encoder.ts'
+import { REQUEST_BODY_CARRIERS, RequestCarrierError } from '../../protocol/request-body-encoder.ts'
 import { ProveHttpBodyError, type ProveMultipartPart } from './prove-http-body.ts'
 import { realmHeadersPairsOf } from './prove-realm-fetch-web.ts'
 import {

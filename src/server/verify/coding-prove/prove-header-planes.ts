@@ -9,6 +9,5 @@
  */
 declare const headerPlaneTag: unique symbol
 
-export type ExchangeHeaderPlane<
-  P extends 'raw_caller' | 'resolved_request' | 'recorded_response',
-> = Readonly<Record<string, string>> & { readonly [headerPlaneTag]?: P }
+export type ExchangeHeaderPlane<P extends 'raw_caller' | 'resolved_request' | 'recorded_response'> =
+  Readonly<Record<string, string>> & { readonly [headerPlaneTag]?: P }
