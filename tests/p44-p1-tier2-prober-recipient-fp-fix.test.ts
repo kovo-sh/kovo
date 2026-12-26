@@ -21,6 +21,8 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 const CANARY = 'cnry-owner-5be1c2'
 const REJECT_CODE = 'victim_object_binding_missing'
 const LOGIN = 'pat@app-a.test'
+/** An id no count can equal: a match on it vetoes, so the admissions below are never vacuous. */
+const OPAQUE = '7b0c2f4e-51aa-4c1e-9d3b-0a6f5e2c8d17'
 const FORM = 'application/x-www-form-urlencoded'
 
 const fact = (
@@ -141,10 +143,16 @@ const me = (actor: string, json: unknown, path = '/me', extra: Partial<KisFact> 
 const PAT_ME = me('pat', { user: { id: 3, email: LOGIN, unread: 7 } })
 
 describe('clean twins: the owner named the prober', () => {
-  test('numeric user id, attested by the sealed identity or by the prober’s own self record', () => {
-    for (const sent of [`title=${CANARY}&to=3&subscribers=9`, { to: 3 }, { audience: [9, '3'] }]) {
-      assert.equal(settle({ sent, identities: ['3'] }), REFUSED)
-      assert.equal(settle({ sent, others: [PAT_ME] }), REFUSED)
+  test('opaque user id, attested by the sealed identity or by the prober’s own self record', () => {
+    const id = OPAQUE
+    const others = [me('pat', { user: { id, email: LOGIN, unread: 7 } })]
+    for (const sent of [
+      `title=${CANARY}&to=${id}&subscribers=9`,
+      { to: id },
+      { audience: [9, id] },
+    ]) {
+      assert.equal(settle({ sent, identities: [id] }), REFUSED)
+      assert.equal(settle({ sent, others }), REFUSED)
     }
   })
 
@@ -162,54 +170,61 @@ describe('clean twins: the owner named the prober', () => {
 
   test('a GraphQL variable is an assignment too', () => {
     const query = 'mutation Add($to: ID!) { addItem(to: $to) { id } }'
-    const sent = { query, variables: { to: '3' } }
-    assert.equal(settle({ sent, path: '/graphql', identities: ['3'] }), REFUSED)
+    const sent = { query, variables: { to: 'pat-login' } }
+    assert.equal(settle({ sent, path: '/graphql', identities: ['pat-login'] }), REFUSED)
   })
 })
 
 describe('vulnerable twins: the owner named somebody else, or nobody', () => {
+  test('a purely numeric id settles nothing by value alone: the reviewer reads the write', () => {
+    for (const sent of [`title=${CANARY}&to=3&subscribers=9`, { to: 3 }, { audience: [9, '3'] }]) {
+      assert.equal(settle({ sent, identities: ['3'] }), ADMITTED)
+      assert.equal(settle({ sent, others: [PAT_ME] }), ADMITTED)
+    }
+  })
+
   test('the owner, a third party, and a value that only contains the identifier', () => {
     const others = [me('olive', { user: { id: 1, name: 'olive' } }), PAT_ME]
     for (const to of [1, 9, 33, 'olive', 'tenant-a', `x${LOGIN}`, true])
       assert.equal(settle({ sent: { to }, others }), ADMITTED, String(to))
   })
 
-  test('a small int that is no attested prober id', () => {
-    const sent = { title: 'plan', priority: 3 }
+  test('a value that is no attested prober id', () => {
+    const sent = { title: 'plan', ref: OPAQUE }
     assert.equal(settle({ sent }), ADMITTED, 'never seen')
     const seen: readonly KisFact[] = [
-      me('pat', { id: 8, email: LOGIN, unread: 3 }),
-      me('pat', [{ id: 3, author: LOGIN }], '/feed'),
-      me('pat', { id: 3, author: LOGIN }, '/posts/3'),
-      me('pat', { id: 3, plan: 'free' }, '/plan'),
-      me('olive', { id: 3, email: LOGIN }, '/members'),
-      me('pat', { id: 3, email: LOGIN }, '/whoami', { status: 403 }),
+      me('pat', { id: 8, email: LOGIN, cursor: OPAQUE }),
+      me('pat', [{ id: OPAQUE, author: LOGIN }], '/feed'),
+      me('pat', { id: OPAQUE, author: LOGIN }, '/posts/3'),
+      me('pat', { id: OPAQUE, plan: 'free' }, '/plan'),
+      me('olive', { id: OPAQUE, email: LOGIN }, '/members'),
+      me('pat', { id: OPAQUE, email: LOGIN }, '/whoami', { status: 403 }),
     ]
     for (const f of seen) assert.equal(settle({ sent, others: [f] }), ADMITTED, f.path)
   })
 
   test('a record both principals are served names neither of them', () => {
-    const contact = { id: 3, email: LOGIN }
+    const contact = { id: OPAQUE, email: LOGIN }
     const others = [me('olive', contact, '/site'), me('pat', contact, '/site')]
-    assert.equal(settle({ sent: { priority: 3 }, others }), ADMITTED)
+    assert.equal(settle({ sent: { ref: OPAQUE }, others }), ADMITTED)
   })
 
   test('a role that spells the prober’s handle, and a path segment that equals its id', () => {
     const member = { prober: 'member', identities: [] }
     assert.equal(settle({ ...member, sent: { role: 'member' } }), ADMITTED)
-    assert.equal(settle({ sent: {}, path: '/projects/3/items', identities: ['3'] }), ADMITTED)
+    assert.equal(settle({ sent: {}, path: `/projects/${OPAQUE}/items`, identities: [OPAQUE] }), ADMITTED)
   })
 
   test('an identity attested for another persona is not the prober’s', () => {
-    const snapshot = roundOf({ sent: { to: 3 }, identities: ['3'] })
+    const snapshot = roundOf({ sent: { to: OPAQUE }, identities: [OPAQUE] })
     const plane = snapshot.runGrantCustody!
-    const proberIdentity = { kind: 'attested', persona: 'quinn', identities: ['3'] } as const
+    const proberIdentity = { kind: 'attested', persona: 'quinn', identities: [OPAQUE] } as const
     const foreign = { ...snapshot, runGrantCustody: { ...plane, proberIdentity } }
     assert.equal(thinWireEffectOf(foreign, WIRE_ONLY).kind, ADMITTED)
   })
 
   test('a non-authz claim never rests on who may read the object', () => {
-    const gap = { ...roundOf({ sent: { to: 3 }, identities: ['3'] }), custody: 'host_gap' }
+    const gap = { ...roundOf({ sent: { to: OPAQUE }, identities: [OPAQUE] }), custody: 'host_gap' }
     const claim = { ...gap, oracle: 'browser_exec' } as KernelInputSnapshotV1
     // Not refused as the actor's own object; its bare body alone is argued from source, never as Tier 2.
     assert.equal(thinWireEffectOf(claim, WIRE_ONLY).kind, 'source_only')
