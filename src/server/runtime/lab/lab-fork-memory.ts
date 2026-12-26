@@ -1,6 +1,6 @@
 /**
- * Memory of one lab fork's container set (`layer: runtime`): it bounds how many idle standby forks a run keeps
- * (`resolveLabForkStandbyDepth`). A fork set's size is what the engine MEASURES it holding (`docker stats` memory
+ * Memory of one lab fork's container set (`layer: runtime`): it bounds the fork stock a run keeps and
+ * paces its boots (`resolveLabForkStandbyDepth`). A fork set's size is what the engine MEASURES it holding (`docker stats` memory
  * usage of the fork primary, its cloned DB servers and its relay, summed), never the cgroup limit it may grow to: a
  * 4 GiB-limit app idling at 300 MiB no longer pins its run to one standby.
  *
@@ -27,7 +27,7 @@ const MIB = 1024 ** 2
 
 const standbySized = channel('lab.fork.standby_sized')
 
-/** One `lab.fork.standby_sized` record: the facts a run's standby depth was sized from, and the depth. */
+/** One `lab.fork.standby_sized` record: the facts a run's fork stock was sized from, and the sizing. */
 export interface LabForkStandbySized extends LabForkStandbyLoad, LabForkStandbySizing {
   readonly runId: string
   /** Whether `forkMemoryBytes` is the measured peak or the limit estimate. */
@@ -126,6 +126,12 @@ export class LabForkRssLedger {
   readonly #inflight = new Map<string, Set<Promise<void>>>()
   /** Each run's last reported sizing: only a change is reported. */
   readonly #sized = new Map<string, string>()
+  readonly #onRecorded: () => void
+
+  /** `onRecorded` runs after each sample is recorded: a measured set may let a boot start its estimate held back. */
+  constructor(onRecorded: () => void) {
+    this.#onRecorded = onRecorded
+  }
 
   /**
    * Start one sample of a pooled fork's set: the fork's teardown aborts it and waits for it, so no `docker stats` reads
@@ -144,7 +150,7 @@ export class LabForkRssLedger {
   sample(runId: string, measure: () => Promise<LabForkRssReading>): Promise<void> {
     const pending = this.#inflight.get(runId) ?? new Set<Promise<void>>()
     this.#inflight.set(runId, pending)
-    const done = measure().then(
+    const recorded = measure().then(
       reading => {
         if (reading.kind === 'unmeasured') this.#unmeasured.set(runId, reading.reason)
         else this.#peak.set(runId, Math.max(this.#peak.get(runId) ?? 0, reading.bytes))
@@ -153,6 +159,7 @@ export class LabForkRssLedger {
         this.#unmeasured.set(runId, error instanceof Error ? error.message : String(error))
       },
     )
+    const done = recorded.then(this.#onRecorded)
     pending.add(done)
     void done.finally(() => pending.delete(done))
     return done
@@ -171,25 +178,25 @@ export class LabForkRssLedger {
     return reading.kind === 'measured' ? reading.bytes : limitEstimateBytes(primaryLimit, pg)
   }
 
-  /** The run's standby depth under `load`, reported whenever the sizing changes. */
-  standbyDepth(
+  /** The run's sizing under `load`, reported whenever it changes. */
+  sizing(
     runId: string,
     primaryLimit: string,
     pg: PgForkRunServers,
     load: Omit<LabForkStandbyLoad, 'forkMemoryBytes'>,
-  ): number {
+  ): LabForkStandbySizing {
     const sizedBy = { ...load, forkMemoryBytes: this.forkMemoryBytes(runId, primaryLimit, pg) }
     const sizing = resolveLabForkStandbyDepth(sizedBy)
     const forkMemory = this.readingOf(runId).kind
     const { depth, wanted } = sizing
     const seen = [depth, wanted, forkMemory, sizedBy.forkMemoryBytes].join('/')
-    if (this.#sized.get(runId) === seen) return depth
+    if (this.#sized.get(runId) === seen) return sizing
     this.#sized.set(runId, seen)
     const record: LabForkStandbySized = { runId, forkMemory, ...sizedBy, ...sizing }
     standbySized.publish(record)
     if (depth < wanted)
       console.warn(`[lab] fork standbys bounded by host memory: ${JSON.stringify(record)}`)
-    return depth
+    return sizing
   }
 
   /** Await the run's in-flight samples, then forget it. */

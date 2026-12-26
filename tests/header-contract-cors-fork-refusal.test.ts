@@ -9,7 +9,7 @@ import { describe, it, type TestContext } from 'node:test'
 import type { ProveCorsReadPort } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { loopbackProveHost, type LoopbackPersona } from './helpers/universal-prove-loopback.ts'
 
@@ -55,7 +55,7 @@ async function proveCors(t: TestContext, twin: Twin) {
             origin: await serveAccount(t, twin),
             dbSnapshots: { kind: 'unavailable', reason: 'test_no_fork_db' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => void disposed.push(forkId),
           },

@@ -1,7 +1,7 @@
 /**
  * Fork-universe discovery and pairing (`layer: runtime`, shared by `lab-fork-router.ts` and `lab-attach-fork.ts`): a
  * run's candidate live DBs (each server-engine DB expanded to its sibling databases, a listing gap failing closed), the
- * index-aligned `(live_i, fork_i)` pairs of one checked-out universe tuple, and a caller-abortable wait on shared work.
+ * index-aligned `(live_i, fork_i)` pairs of one fork's databases, and a caller-abortable wait on shared work.
  */
 import { assertInvariant } from '../../core/fx/assert-invariant.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
@@ -61,7 +61,7 @@ export async function discoverLabForkLiveDbs(
 
 /**
  * Index-aligned `(live_i, fork_i)` pairs of one universe tuple, or null when the tuple shapes differ (a violated host
- * invariant: the pool mints one fork member per live member).
+ * invariant: every live server has one clone).
  */
 export function forkDbPairs(
   live: LabUniverseMembers,

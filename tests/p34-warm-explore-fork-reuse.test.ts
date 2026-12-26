@@ -35,7 +35,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
@@ -98,6 +98,8 @@ const forkDbPortOf = (file: string) =>
 
 function lab(t: TestContext) {
   const forks = { checkedOut: [] as string[], disposed: [] as string[] }
+  /** The pool's standing offers of idle forks, by fork id. */
+  const offers = new Map<string, () => boolean>()
   const sent: { readonly universe: string; readonly custody: string | undefined }[] = []
   const counters: string[] = []
   const forkUniverse: ProveForkUniversePort = {
@@ -117,7 +119,11 @@ function lab(t: TestContext) {
             origin,
             fsSentinel: { kind: 'not_mounted' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
+            markReclaimable: evict => {
+              offers.set(forkId, evict)
+              return () => void offers.delete(forkId)
+            },
             dbSnapshots,
             dispose,
           },
@@ -150,7 +156,7 @@ function lab(t: TestContext) {
       { script, timeoutMs, caller },
       caller.kind === 'swarm_worker' ? caller.signal : null,
     )
-  return { host, forks, sent, counters, explore }
+  return { host, forks, offers, sent, counters, explore }
 }
 
 function worker(workerId = 'w1') {
@@ -233,6 +239,26 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
     assert.deepEqual(l.forks.disposed, l.forks.checkedOut, 'disposed when the round drained')
     assert.equal((await l.explore(w.caller, READ)).returnValue, 0, 'no write crosses rounds')
     assert.equal(l.forks.checkedOut.length, 2)
+  })
+
+  it('an idle fork is on offer between rounds alone; one the pool takes back is never handed out again', async t => {
+    const l = lab(t)
+    const w = worker()
+    await l.explore(w.caller, READ)
+    const [first = ''] = l.forks.checkedOut
+    const evict = l.offers.get(first)
+    assert.ok(evict, 'on offer while it idles')
+    const round = l.explore(w.caller, READ)
+    while (l.offers.has(first)) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(evict(), false, 'a round took it: the late offer lets go of nothing')
+    await round
+    assert.equal(l.forks.checkedOut.length, 1)
+    assert.equal(l.offers.get(first)?.(), true, 'idle again: its worker lets go in that call')
+    assert.equal(l.offers.size, 0)
+    assert.ok(l.counters.includes('coding_prove.fork.explore_idle_reclaimed'))
+    await l.explore(w.caller, READ)
+    assert.equal(l.forks.checkedOut.length, 2, 'the next round starts on a fresh fork')
+    assert.deepEqual(l.forks.disposed, [], 'the pool reaps what it took back')
   })
 
   it('concurrent rounds, of one worker or of two, never share a fork', async t => {

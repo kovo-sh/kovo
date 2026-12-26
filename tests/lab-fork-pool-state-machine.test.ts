@@ -6,7 +6,7 @@
  * The simulated engine enforces the contract itself: it throws on a second universe start (`lab universe already
  * started`), and records a violation for a container removed while host work still reads it.
  */
-import { testStandbyDepth } from './helpers/fork-db-ports.ts'
+import { testForkSizing } from './helpers/fork-db-ports.ts'
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
 import { test } from 'node:test'
@@ -78,7 +78,7 @@ const abortable = (signal: AbortSignal, onEnd: () => void): Promise<string> =>
 function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
   const containers = new Map<string, SimContainer>()
   const violations: string[] = []
-  const rss = new LabForkRssLedger()
+  const rss = new LabForkRssLedger(() => {})
   const sim = {
     ...{ clock: 0, launches: 0, starts: 0, drops: 0, universe: false },
     template: 'template-a',
@@ -146,7 +146,7 @@ function world(t: TestContext, pause: () => Promise<void> = async () => {}) {
     primaryIdOf: () => sim.primary,
     keyOf: () =>
       sim.origin === undefined ? undefined : { id: sim.template, primary: sim.primary },
-    standbyDepth: testStandbyDepth(),
+    sizing: testForkSizing(),
     survey: async () => (await pause(), sim.survey),
     start: async (_runId, signal) => {
       sim.starts += 1
@@ -223,7 +223,7 @@ function forkOf(outcome: PoolForkOutcome<Universe>): Fork {
   return outcome.fork
 }
 
-test('a dead or refused standby is closed and never handed out, and nothing replaces it early', async t => {
+test('a dead or refused standby is closed and never handed out, and its claim boots the replacement', async t => {
   const gate = gated(t)
   const w = world(t)
   assert.deepEqual(await w.pool.prewarm(RUN, never()), { kind: 'ready' })
@@ -237,14 +237,14 @@ test('a dead or refused standby is closed and never handed out, and nothing repl
   const pending = w.pool.fork(RUN, never())
   await settle()
   assert.deepEqual(await w.pool.prewarm(RUN, never()), { kind: 'ready' })
-  assert.equal(w.sim.launches, 1, 'the standby under re-admission still holds its slot')
+  assert.equal(w.sim.launches, 2, 'the claim booted the replacement, before any hand-over')
   gate.resolve()
   const fork = forkOf(await pending)
-  assert.equal(fork.forkId, 'kovo-lab-fork-2', 'a cold fork replaced the dead standby')
+  assert.equal(fork.forkId, 'kovo-lab-fork-2', 'the replacement went to the same checkout')
   assert.deepEqual(delivered, [{ runId: RUN, forkId: fork.forkId }])
   await settle()
   assert.equal(w.containers.has('kovo-lab-fork-1'), false, 'the dead standby was reaped')
-  assert.equal(w.sim.launches, 3, 'one refill, after the healthy delivery')
+  assert.equal(w.sim.launches, 3, 'one boot per claim')
 
   w.sim.refused.add('kovo-lab-fork-3')
   assert.equal(forkOf(await w.pool.fork(RUN, never())).forkId, 'kovo-lab-fork-4')

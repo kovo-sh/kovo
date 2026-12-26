@@ -28,12 +28,7 @@ import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter
 import type { LabForkLiveDbDiscovery } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { forkVolumeMountArgs } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { LabPrimaryVolume } from '../src/server/runtime/lab/lab-runner-base.ts'
-import type {
-  LabUniverseForkHandle,
-  LabUniverseMembers,
-  LabUniversePort,
-} from '../src/server/runtime/lab/lab-runner-types.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
+import type { LabUniverseMembers } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
@@ -143,7 +138,6 @@ test('a booted volume SQLite primary is an exact volume clone with the env verba
         extraEnv: {},
         volume: VOLUME,
         liveFile: LIVE_SQLITE.engine === 'sqlite' ? LIVE_SQLITE.file : '',
-        forkFile: FORK_SQLITE.engine === 'sqlite' ? FORK_SQLITE.file : '',
       },
     )
   }
@@ -200,26 +194,6 @@ test('forkVolumeMountArgs matches the live volume name component-exactly, never 
     )
 })
 
-// --- universe pool: ONE S_0 per Postgres universe -------------------------------------------------------------------
-
-test('the warm DB pool never forks a Postgres universe: its ONE S_0 is the frozen servers', async () => {
-  const sqls: string[] = []
-  const executor: DbPlantExecutor = {
-    async run(argv) {
-      sqls.push(argv.join(' '))
-      return ''
-    },
-    readSession: HERMETIC_READS,
-  }
-  const port = createLabUniversePort({ standby: 1 })
-  assert.deepEqual(await port.start('run-multi', [APP, REPORTS], executor, signal), {
-    kind: 'unsupported',
-    reason: 'engine_unforkable',
-  })
-  assert.deepEqual(sqls, [], 'no template database is ever minted on the live server')
-  assert.deepEqual(port.checkout('run-multi'), { kind: 'unsupported', reason: 'engine_unforkable' })
-})
-
 // --- router ----------------------------------------------------------------------------------------------------------
 
 function runArgs(env: Record<string, string>, mountArgs: string[]): LabForkTemplate['runArgs'] {
@@ -251,7 +225,6 @@ async function routerHarness(
   t: TestContext,
   opts: {
     readonly discovery: LabForkLiveDbDiscovery
-    readonly forks: LabUniverseMembers
     readonly template: (proxyDir: string) => LabForkTemplate
     /** The live servers answer as this MySQL-family flavor (default: PostgreSQL). */
     readonly mysql?: MysqlForkFlavor
@@ -294,40 +267,31 @@ async function routerHarness(
     pid: process.pid,
   })
   await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
-  const started: LabUniverseMembers[] = []
-  const drops: string[] = []
-  const handle: LabUniverseForkHandle = {
-    forkId: 'kovo-fork-00112233aabbccdd',
-    backend: 'sqlite_tmpfs',
-    connections: opts.forks,
-    dispose: async () => void drops.push(handle.forkId),
-  }
-  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
-    disposeRun: async () => {},
-    start: async (_runId, members) => {
-      started.push(members)
-      return { kind: 'warm', backend: handle.backend, standby: 1 }
-    },
-    checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend: handle.backend }),
-  }
+  const s0Execs: string[][] = []
   const router = bootedLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
     docker,
     exec: {
-      run: async argv => engine.answer(argv) ?? assert.fail(argv.join(' ')),
+      run: async argv => {
+        // The one `S_0` freeze: a snapshot beside the live file, removed again once its volume holds it.
+        if (argv[2] === 'sqlite3' || argv[2] === 'rm') {
+          s0Execs.push([...argv])
+          return ''
+        }
+        return engine.answer(argv) ?? assert.fail(argv.join(' '))
+      },
       readSession: HERMETIC_READS,
     },
     discover: async () => opts.discovery,
     supervisor,
-    universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },
     forkResolverFor: () => ({ kind: 'engine_internal' }),
     fsSentinelFor: () => undefined,
   })
-  return { router, calls, drops, started, engine, mysql }
+  return { router, calls, engine, mysql, s0Execs }
 }
 
 const templateOf =
@@ -352,25 +316,30 @@ for (const [label, env] of [
   test(`bootedLabForks forks ${label} volume SQLite onto its own cloned volume and removes it on dispose`, async t => {
     const h = await routerHarness(t, {
       discovery: { kind: 'discovered', conns: [LIVE_SQLITE] },
-      forks: [FORK_SQLITE],
       template: templateOf(env, ['--mount', LIVE_MOUNT], VOLUME),
     })
     const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
     assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
     if (outcome.kind !== 'forked') return
-    const forkFile = '/app/data/kovo-fork-00112233aabbccdd.sqlite'
     const helpers = h.calls.filter(argv => argv[0] === 'run' && argv.includes('--rm'))
-    const [helper = []] = helpers
-    assert.equal(helpers.length, 1, 'the clone itself installs the snapshot: no second helper')
-    const [from = '', into = ''] = flagValues(helper, '--mount')
-    assert.ok(from.startsWith(`type=volume,source=${VOLUME.volumeName},`), from)
-    assert.ok(from.endsWith(',readonly'), 'the live volume is only read')
-    assert.ok(
-      helper.some(arg => arg.includes(posix.basename(forkFile))),
-      'the fork snapshot',
+    assert.equal(helpers.length, 2, 'S_0 is copied off the live volume once, and once per fork')
+    const [s0Volume = '', cloneName = ''] = h.engine.volumes
+    const [freeze = [], clone = []] = helpers
+    assert.deepEqual(
+      [freeze, clone].map(helper => flagValues(helper, '--mount')),
+      [
+        [VOLUME.volumeName, s0Volume],
+        [s0Volume, cloneName],
+      ].map(([from, into]) => [
+        `type=volume,source=${from},target=/kovo-baseline,readonly`,
+        `type=volume,source=${into},target=${VOLUME.dataDir}`,
+      ]),
     )
-    const [cloneName = ''] = h.engine.volumes
-    assert.ok(into.startsWith(`type=volume,source=${cloneName},`), into)
+    const [vacuum, removal] = h.s0Execs
+    const snapshot = removal?.[5] ?? ''
+    assert.equal(posix.dirname(snapshot), '/app/data', 'S_0 is snapshotted beside the live file')
+    assert.ok(vacuum?.at(-1)?.includes(Buffer.from(snapshot).toString('hex')))
+    assert.deepEqual(freeze.slice(-2), ['/app/data/app.db', snapshot], 'and installed over it')
     const run = h.calls.find(argv => argv[0] === 'run' && argv[1] === '-d')
     assert.ok(run)
     assertSandboxRuleArgv(run, 'lab')
@@ -381,7 +350,7 @@ for (const [label, env] of [
     assert.ok(!run.some(arg => arg.includes(VOLUME.volumeName)), 'the live volume is never mounted')
     for (const [key, value] of Object.entries(env))
       assert.ok(run.includes(`${key}=${value}`), 'env verbatim')
-    // Its host-side reads see the file the forked app writes, never the pool's untouched copy beside the live one.
+    // Its host-side reads see the file the forked app writes, never the untouched `S_0` beside it.
     const own = { ...LIVE_SQLITE, container: outcome.fork.containerName }
     assert.deepEqual(outcome.fork.connections, [own])
     assert.deepEqual(outcome.fork.writeSurface, { rootfs: 'read_only', writableMounts: [] })
@@ -396,14 +365,13 @@ for (const [label, env] of [
       reaped >= 0 && reaped < removed,
       'the container is reaped before its volume is removed',
     )
-    assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
     await h.router.disposeRun('run-fork-a')
+    assert.deepEqual(h.engine.removedVolumes, [cloneName, s0Volume], 'S_0 goes with the run')
   })
 
 test('bootedLabForks fails closed (and removes the clone) when the live volume mount cannot be swapped', async t => {
   const h = await routerHarness(t, {
     discovery: { kind: 'discovered', conns: [LIVE_SQLITE] },
-    forks: [FORK_SQLITE],
     template: templateOf({}, [], VOLUME),
   })
   await assert.rejects(
@@ -414,10 +382,10 @@ test('bootedLabForks fails closed (and removes the clone) when the live volume m
     !h.calls.some(argv => argv[0] === 'run' && argv[1] === '-d'),
     'no fork container launched',
   )
-  assert.equal(h.engine.volumes.length, 1)
-  assert.deepEqual(h.engine.removedVolumes, h.engine.volumes)
-  assert.deepEqual(h.drops, ['kovo-fork-00112233aabbccdd'])
+  const [s0Volume, cloneName] = h.engine.volumes
+  assert.deepEqual(h.engine.removedVolumes, [cloneName])
   await h.router.disposeRun('run-fork-a')
+  assert.deepEqual(h.engine.removedVolumes, [cloneName, s0Volume])
 })
 
 test('bootedLabForks forks every Postgres sibling of every server atomically onto one clone per server', async t => {
@@ -436,13 +404,11 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
   ]
   const h = await routerHarness(t, {
     discovery: { kind: 'discovered', conns: [MAINT, APP, REPORTS, pg('appdb', db2)] },
-    forks,
     template: templateOf(env, [], { kind: 'none' }),
   })
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  assert.deepEqual(h.started, [], 'a Postgres universe never starts the warm DB pool')
   assert.equal(outcome.fork.backend, 'cloned_server')
   // Each live server is frozen whole once: one dump and one `S_0` per server, every sibling DB inside it.
   assert.deepEqual(
@@ -484,7 +450,6 @@ test('bootedLabForks forks every Postgres sibling of every server atomically ont
     )
   assert.deepEqual(h.engine.removedNetworks, [forkNet])
   assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
-  assert.deepEqual(h.drops, [], 'no pool fork was ever checked out')
 })
 
 test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) onto one clone per server', async t => {
@@ -499,14 +464,12 @@ test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) ont
     const env = { DATABASE_URL: 'mysql://app:app_pw@db:3306/app' }
     const h = await routerHarness(t, {
       discovery: { kind: 'discovered', conns: [my('app'), my('app2')] },
-      forks: [my('kovo_fork_a'), my('kovo_fork_b')],
       template: templateOf(env, [], { kind: 'none' }),
       mysql: flavor,
     })
     const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
     assert.equal(outcome.kind, 'forked', `${flavor}: ${JSON.stringify(outcome)}`)
     if (outcome.kind !== 'forked') return
-    assert.deepEqual(h.started, [], 'a server universe never starts the warm DB pool')
     assert.equal(outcome.fork.backend, 'cloned_server')
     const clones = h.mysql?.mysqlClones ?? []
     assert.equal(clones.length, 1, 'one clone for the one live server')
@@ -526,14 +489,12 @@ test('bootedLabForks forks a booted MySQL / MariaDB stack (every sibling DB) ont
       h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(name)),
     )
     assert.deepEqual([...h.engine.removedVolumes].sort(), [...h.engine.volumes].sort())
-    assert.deepEqual(h.drops, [], 'no pool fork was ever checked out')
   }
 })
 
 test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL socket dir, and a sibling discovery gap', async t => {
   const refused = await routerHarness(t, {
     discovery: { kind: 'discovered', conns: [APP, REPORTS] },
-    forks: [pg('kovo_fork_a'), pg('kovo_fork_b')],
     template: templateOf(
       { DATABASE_URL: 'postgres://app:pw@db/appdb' },
       ['--mount', 'type=volume,source=kovo-lab-pgsock-0011,target=/run/postgresql'],
@@ -546,21 +507,18 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
   })
   assert.ok(!refused.calls.some(argv => argv[0] === 'run' && argv[1] === '-d'), 'nothing launched')
   assert.deepEqual(refused.engine.networks, [], 'no fork bridge')
-  assert.deepEqual(refused.started, [], 'nor any pool started')
   const gap = await routerHarness(t, {
     discovery: {
       kind: 'gaps',
       reason: 'db_sibling_discovery_gap',
       gaps: ['postgres@kovo-lab-db-0011aabbcc databases: permission denied'],
     },
-    forks: [pg('kovo_fork_a')],
     template: templateOf({ DATABASE_URL: 'postgres://app:pw@db/appdb' }, [], { kind: 'none' }),
   })
   assert.deepEqual(await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000)), {
     kind: 'unavailable',
     reason: 'db_sibling_discovery_gap',
   })
-  assert.deepEqual(gap.started, [], 'no universe is frozen over an unattested DB set')
   assert.deepEqual(gap.engine.dumps, [], 'no server is dumped either')
   await refused.router.disposeRun('run-fork-a')
   assert.deepEqual(refused.engine.removedVolumes, refused.engine.volumes, 'the run S_0 is removed')

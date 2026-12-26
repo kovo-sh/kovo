@@ -43,12 +43,10 @@ export type TransientForkFaultReason =
   | 'fork_peers_unattested'
   | 'fork_volume_clone_failed'
   | 'fork_dials_live_target'
-  | 'pool_exhausted'
   | 'db_discovery_incomplete'
   | 'db_sibling_discovery_gap'
   | 'not_started'
   | 'run_disposed'
-  | 'disposed'
 
 /**
  * The target's own primary. It is the target, so its own facts need no membership proof (a booted lab's primary and a

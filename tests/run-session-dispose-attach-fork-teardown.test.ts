@@ -32,8 +32,8 @@ const PORT = 18_500 + (process.pid % 1_000)
 
 /**
  * A `docker` CLI shim on PATH (the container exec outer edge): one attached compose container publishing PORT with a
- * SQLite DB at `/data/app.db`; `DB_FILE` keeps the live file name, so a fork stops at the env rewrite. Every argv is
- * logged; an `rm` of the frozen `kovo-s0-*` baseline exits 1, anything unhandled exits 1.
+ * SQLite DB at `/data/app.db`. Every argv is logged; the frozen `kovo-s0-*` baseline is written, but streaming it out
+ * (`base64`, unhandled) and its `rm` exit 1.
  */
 function writeDockerShim(dir: string): void {
   const shim = `#!${process.execPath}
@@ -42,7 +42,7 @@ const a = process.argv.slice(2)
 fs.appendFileSync(path.join(path.dirname(process.argv[1]), 'calls.jsonl'), JSON.stringify(a) + '\\n')
 const ID = ${JSON.stringify('c0ffee'.padEnd(64, '0'))}, PROJECT = 'app-a'
 const PORTS = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: ${JSON.stringify(String(PORT))} }] }
-const ENV = ['DATABASE_URL=sqlite:///data/app.db', 'DB_FILE=app.db']
+const ENV = ['DATABASE_URL=sqlite:///data/app.db']
 const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
 const fail = m => { process.stderr.write(m); process.exit(1) }
 if (a[0] === 'ps') {
@@ -113,14 +113,16 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     env[Symbol.dispose]()
   })
 
-  // A real attach fork universe over the container-CLI shim: the run's SQLite DB is frozen and its standby minted,
-  // the fork itself stops at the env rewrite (no container launch). That refusal is standing, so the universe goes at
-  // once: its frozen-baseline `rm` exits 1, the caller still reads the refusal, and the session close reports the fault.
+  // A real attach fork universe over the container-CLI shim: the run's SQLite DB is frozen inside the primary, but the
+  // snapshot cannot be streamed out, so the start fails. Its `rm` exits 1 too: the snapshot stays held, and the session
+  // close, which tries again, reports the fault.
   const labRunner = getSharedLabRunner()
-  const forked = await labRunner
-    .forkPortFor(runId, { kind: 'attach_origin', origin: `http://127.0.0.1:${PORT}` })
-    .fork(new AbortController().signal)
-  assert.deepEqual(forked, { kind: 'unavailable', reason: 'db_env_unrewritable' })
+  await assert.rejects(
+    labRunner
+      .forkPortFor(runId, { kind: 'attach_origin', origin: `http://127.0.0.1:${PORT}` })
+      .fork(new AbortController().signal),
+    /start of run .* and its drop both failed/,
+  )
   const warnings: string[] = []
   t.mock.method(console, 'warn', (...args: unknown[]) => {
     warnings.push(args.map(String).join(' '))
@@ -164,11 +166,9 @@ test('a failing attach-fork teardown still drains the session scope and keeps th
     teardown.some(c => c[0] === 'exec' && c[2] === 'rm' && c.some(p => p.includes('/kovo-s0-'))),
     `the run attach universe is torn down: ${JSON.stringify(teardown)}`,
   )
-  assert.deepEqual(
-    warnings.filter(w => w.includes('lab.attach_forks')),
-    ['[run-session] lab.attach_forks: lab universe teardown: 1 drop(s) failed'],
-    'the real teardown fault surfaces once on the drain report',
-  )
+  const faults = warnings.filter(w => w.includes('lab.attach_forks'))
+  assert.equal(faults.length, 1, 'the real teardown fault surfaces once on the drain report')
+  assert.match(faults[0]!, /^\[run-session\] lab\.attach_forks: .*rm: cannot remove/)
   assert.equal(
     scopeResourceDisposed,
     true,

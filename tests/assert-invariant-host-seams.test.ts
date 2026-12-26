@@ -124,7 +124,7 @@ describe('host seams', () => {
           fork: pooledFork(
             {
               forkId: 'kovo_fork_1',
-              backend: 'sqlite_tmpfs',
+              backend: 'sqlite_s0',
               origin: forkOrigin,
               connections: [{ engine: 'sqlite', container: 'c', file: '/d' }],
               containerName: 'c',

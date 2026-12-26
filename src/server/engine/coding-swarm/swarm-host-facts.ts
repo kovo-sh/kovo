@@ -6,10 +6,7 @@
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
 import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { NamedSecret } from '../../redact.ts'
-import {
-  LAB_FORK_STANDBY_BUDGET,
-  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
-} from '../../run-safety-budgets.ts'
+import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../../run-safety-budgets.ts'
 import { isAttachableOrigin } from '../../runtime/lab/target-log-reader.ts'
 import { readHostAvailMemBytes } from '../../runtime/sandbox/worker-backend-docker.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -36,8 +33,8 @@ type HostFactsSeam = Pick<V9Option7ExecutionSeam, 'transcript' | 'v9ForkUniverse
 }
 
 /**
- * Memory the run's fork prewarm is about to take: `defaultDepth` standbys (the depth before any demand) at the default
- * limit of a lab's primary container. `0` when nothing prewarms: no fork universe is bound, or the target is remote (its
+ * Memory the run's fork prewarm is about to take: the one standby an armed run keeps before any demand, at the
+ * default limit of a lab's primary container. `0` when nothing prewarms: no fork universe is bound, or the target is remote (its
  * bound port refuses every prewarm). A standby already warm is counted twice, which only narrows the swarm.
  */
 export function labStandbyReserveBytes(
@@ -45,7 +42,7 @@ export function labStandbyReserveBytes(
   target: string,
 ): number {
   if (universe?.kind !== 'bound' || !isAttachableOrigin(target)) return 0
-  return LAB_FORK_STANDBY_BUDGET.defaultDepth * LAB_PRIMARY_DEFAULT_MEMORY_BYTES
+  return LAB_PRIMARY_DEFAULT_MEMORY_BYTES
 }
 
 export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostFacts {

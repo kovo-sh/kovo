@@ -259,7 +259,7 @@ function afterForeignBody(body: string, roots: readonly string[]): string {
  * by that file's first 16 bytes. A SQLite-extension path line is kept as listed (its header is checked by
  * `sqliteCandidateFiles`); any other file only when its dumped header is exactly the SQLite 3 header (an `od` / `head`
  * failure dumps nothing: the file is not shown to be SQLite). A header-like text inside a file's 16 bytes can never
- * be followed by the 16-byte SQLite header, so file contents never add a file. The lab universe pool's own `S_0` / fork
+ * be followed by the 16-byte SQLite header, so file contents never add a file. Kovo's own `S_0`
  * copies (`isLabUniverseScratchFile`; an interrupted run orphans them) are never the app's database.
  */
 function headerListedFiles(out: string, roots: readonly string[]): string[] {

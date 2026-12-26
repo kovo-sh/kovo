@@ -37,7 +37,7 @@ import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts
 import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -383,7 +383,7 @@ describe('read sessions are gone before their database is reset or removed', () 
             fsSentinel: { kind: 'not_mounted' },
             dbSnapshots: labForkDbSnapshots([conn], lifetime),
             ...{ ...FRESH_FORK_POD, warmReset },
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             dispose: async () => void (await lifetime.close()),
           },
         }),

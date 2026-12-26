@@ -31,7 +31,7 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { forkPageGuard } from '../src/server/verify/coding-prove/prove-round-browser.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
@@ -44,8 +44,8 @@ import {
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 type Twin = 'vulnerable' | 'clean'
-/** `pool_exhausted` breaks on a target attested forkable; the other two targets were never proven forkable. */
-type Checkout = 'forks' | 'pool_exhausted' | 'engine_unforkable' | 'template_retargeting'
+/** `not_started` breaks on a target attested forkable; the other two targets were never proven forkable. */
+type Checkout = 'forks' | 'not_started' | 'engine_unforkable' | 'template_retargeting'
 
 const PERSONAS: readonly LoopbackPersona[] = ['alice', 'bob'].map(handle => ({
   handle,
@@ -81,9 +81,7 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
     kind: 'bound',
     port: {
       forkability:
-        checkout === 'forks' || checkout === 'pool_exhausted'
-          ? forkableAtS0
-          : refusedAtS0(checkout),
+        checkout === 'forks' || checkout === 'not_started' ? forkableAtS0 : refusedAtS0(checkout),
       fork: async () => {
         if (checkout !== 'forks') return { kind: 'unavailable', reason: checkout }
         await gate.boot
@@ -98,7 +96,7 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
               origin: universe.origin,
               dbSnapshots,
               ...FRESH_FORK_POD,
-              isAlive: FORK_ALIVE,
+              ...FORK_IDLE,
             },
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => void disposed.push(forkId),
@@ -321,9 +319,9 @@ describe('a page lives on the round fork alone', () => {
 
 describe('fail closed', () => {
   it('a broken checkout is fork_unavailable for every hop, never a live one', async t => {
-    const r = await roundOf(t, 'pool_exhausted')
-    await assert.rejects(r.hop('/notes/1'), /fork_unavailable — pool_exhausted/)
-    await assert.rejects(r.hop('/notes/2'), /fork_unavailable — pool_exhausted/)
+    const r = await roundOf(t, 'not_started')
+    await assert.rejects(r.hop('/notes/1'), /fork_unavailable — not_started/)
+    await assert.rejects(r.hop('/notes/2'), /fork_unavailable — not_started/)
     await assert.rejects(
       r.fork(() => assert.fail('the callback never runs')),
       /fork_unavailable/,

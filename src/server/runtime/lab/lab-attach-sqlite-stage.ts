@@ -1,14 +1,18 @@
 /**
- * Attach-mode SQLite fork staging for a primary whose live DB file is NOT on a named volume it could share with the
- * fork container (a tmpfs, bind or rootfs data dir). The universe pool's `VACUUM INTO` snapshot is written inside the
- * primary as before; this module streams that read-only snapshot out over the allowlisted `exec <id> base64 -- <file>`
- * argv (never `docker cp`), decodes it into a private host dir under the supervisor's state dir
- * (`<stateDir>/attach-sqlite-forks/<forkId>`, parent `0o700`, never `/tmp`), and the fork container bind-mounts that dir
- * at {@link ATTACH_SQLITE_FORK_MOUNT}. The decoded bytes fail closed unless they are one whole SQLite database: the
- * header's page size x in-header page count must equal the decoded length (a truncated stream is refused).
+ * Attach-mode SQLite fork staging for a primary whose live DB file is NOT on a named volume (a tmpfs, bind or rootfs
+ * data dir).
+ *
+ *   - Once per run, the `S_0` snapshot the freeze wrote inside the primary (`lab-fork-sqlite-s0.ts`) is streamed out over
+ *     the allowlisted `exec <id> base64 -- <file>` argv (never `docker cp`) into a private host file under the
+ *     supervisor's state dir (`<stateDir>/attach-sqlite-forks/`, `0o700`, never `/tmp`). The decoded bytes fail closed
+ *     unless they are one whole SQLite database: the header's page size x in-header page count must equal the decoded
+ *     length (a truncated stream is refused).
+ *   - Every fork copies that file (sharing its blocks where the filesystem can) into its own dir there, which its
+ *     container bind-mounts at {@link ATTACH_SQLITE_FORK_MOUNT}. No container ever mounts `S_0` itself.
  */
-import { chmodSync, constants, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { chmodSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
+import { basename, dirname, join, posix } from 'node:path'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
@@ -30,8 +34,9 @@ export function attachSqliteForkFile(snapshotFile: string): string {
   return posix.join(ATTACH_SQLITE_FORK_MOUNT, posix.basename(snapshotFile))
 }
 
-/** The fork's `S_0` copy its file is reset from: beside `hostDir`, so no fork ever mounts it. */
-export const attachSqliteS0File = (hostDir: string): string => `${hostDir}.s0.sqlite`
+/** The host file of the run's `S_0` snapshot, beside every fork's dir: forks are copied and reset from it. */
+export const attachSqliteS0HostFile = (stateDir: string, snapshotFile: string): string =>
+  join(stateDir, 'attach-sqlite-forks', posix.basename(snapshotFile))
 
 const SQLITE_MAGIC = 'SQLite format 3\0'
 
@@ -60,49 +65,51 @@ function decodeBase64Strict(text: string, file: string): Buffer {
   return bytes
 }
 
-/**
- * Stream the primary's snapshot file into `hostDir` (created under a `0o700` parent) and return the host file path.
- * The fork dir itself is world-writable only behind that private parent: the fork runs as the primary's numeric
- * non-root uid:gid, which is not the host owner, and SQLite needs the dir writable for its journal / WAL siblings.
- */
-export async function stageAttachSqliteFork(input: {
+/** Stream the primary's snapshot file into the new host file `hostFile`, private to the host owner. */
+export async function stageAttachSqliteS0(input: {
   readonly exec: DbPlantExecutor
   readonly primaryId: string
   readonly snapshotFile: string
-  readonly hostDir: string
+  readonly hostFile: string
   readonly signal: AbortSignal
-}): Promise<string> {
-  const { snapshotFile, hostDir } = input
+}): Promise<void> {
+  const { snapshotFile, hostFile } = input
   const argv = ['exec', input.primaryId, 'base64', '--', snapshotFile]
   assertSandboxRuleArgv(argv, 'lab')
   const bytes = decodeBase64Strict(await input.exec.run(argv, input.signal), snapshotFile)
   assertWholeSqliteDb(bytes, snapshotFile)
-  const parent = dirname(hostDir)
+  const parent = dirname(hostFile)
   mkdirSync(parent, { recursive: true, mode: 0o700 })
   chmodSync(parent, 0o700)
+  writeFileSync(hostFile, bytes, { mode: 0o600, flag: 'wx' })
+}
+
+/** Remove the run's host `S_0` file (idempotent). */
+export const removeAttachSqliteS0 = (hostFile: string): void => rmSync(hostFile, { force: true })
+
+/**
+ * Copy the run's `S_0` into the fork's new dir `hostDir`, an inode of its own, and return the copy's path. The dir is
+ * world-writable only behind its private parent: the fork runs as the primary's numeric non-root uid:gid, which is not
+ * the host owner, and SQLite needs the dir writable for its journal / WAL siblings.
+ */
+export async function cloneAttachSqliteFork(s0HostFile: string, hostDir: string): Promise<string> {
   mkdirSync(hostDir, { mode: 0o700 })
   chmodSync(hostDir, 0o777)
-  const hostFile = join(hostDir, posix.basename(snapshotFile))
-  writeFileSync(hostFile, bytes, { mode: 0o666, flag: 'wx' })
+  const hostFile = join(hostDir, basename(s0HostFile))
+  await copyFile(s0HostFile, hostFile, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
   chmodSync(hostFile, 0o666)
-  copyFileSync(
-    hostFile,
-    attachSqliteS0File(hostDir),
-    constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-  )
   return hostFile
 }
 
-/** Remove a fork's staging dir and its `S_0` copy (idempotent; a never-staged fork is a no-op). */
+/** Remove a fork's staging dir (idempotent; a never-staged fork is a no-op). */
 export function removeAttachSqliteFork(hostDir: string): void {
-  rmSync(attachSqliteS0File(hostDir), { force: true })
   rmSync(hostDir, { recursive: true, force: true })
 }
 
-/** Where an attach fork's SQLite file lives: in place (shared volume / server) or streamed to a private host dir. */
+/** Where an attach fork's SQLite file lives: in place (shared volume / server) or copied into a private host dir. */
 export type AttachDbPlacement =
   | { readonly kind: 'in_place' }
-  | { readonly kind: 'host_staged'; readonly snapshotFile: string; readonly hostDir: string }
+  | { readonly kind: 'host_staged'; readonly s0HostFile: string; readonly hostDir: string }
 
 /**
  * A SQLite fork whose primary data dir is unshareable (no named volume at the file's dir) is host-staged when the live
@@ -126,7 +133,7 @@ export function attachDbPlacement(
   if (fork.container !== live.container) return { kind: 'in_place' }
   return {
     kind: 'host_staged',
-    snapshotFile: fork.file,
+    s0HostFile: attachSqliteS0HostFile(stateDir, fork.file),
     hostDir: attachSqliteForkDir(stateDir, forkId),
   }
 }

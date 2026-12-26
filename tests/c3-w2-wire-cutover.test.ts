@@ -37,10 +37,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
-import {
-  LAB_FORK_STANDBY_BUDGET,
-  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
-} from '../src/server/run-safety-budgets.ts'
+import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../src/server/run-safety-budgets.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import {
@@ -305,10 +302,7 @@ describe('seam host facts', () => {
 
   it('reserves the default standby only for a forkable local target', () => {
     const lab = 'http://127.0.0.1:8080'
-    assert.equal(
-      labStandbyReserveBytes(bound, lab),
-      LAB_FORK_STANDBY_BUDGET.defaultDepth * LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
-    )
+    assert.equal(labStandbyReserveBytes(bound, lab), LAB_PRIMARY_DEFAULT_MEMORY_BYTES)
     assert.equal(labStandbyReserveBytes(bound, 'https://app-a.example'), 0)
     assert.equal(labStandbyReserveBytes({ kind: 'unavailable', reason: 'x' }, lab), 0)
     assert.equal(labStandbyReserveBytes(undefined, lab), 0)

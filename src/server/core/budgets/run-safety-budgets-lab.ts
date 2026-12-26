@@ -92,12 +92,3 @@ export const TARGET_LOG_READ_TIMEOUT_MS = 5_000
 /** Rows of one `mysql.general_log` read (newest first, reversed host-side); the read reports `truncated` at it. */
 // kovo-cap: physical:TARGET_SQL_LOG_ROWS (in-container client output bound)
 export const TARGET_SQL_LOG_MAX_ROWS = 200
-
-// ---- lab universe warm fork pool (`runtime/lab/lab-universe-pool.ts`) ----
-/**
- * Idle standby forks one run's DB universe keeps pre-minted from its frozen baseline `S_0`: each is a full copy of
- * the DB on the lab DB container's disk / tmpfs, so this bounds the idle copies held per run (checked-out forks are
- * never capped; each one is dropped by its own lease teardown).
- */
-// kovo-cap: physical:LAB_UNIVERSE_STANDBY (idle per-run fork disk footprint bound)
-export const LAB_UNIVERSE_WARM_STANDBY_FORKS = 2

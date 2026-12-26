@@ -508,52 +508,75 @@ export function resolveOriginRestartGraceMs(
 export const LAB_COLD_BOOT_DISCOVERY_MAX_MS = 300_000
 /** Lines of a lab container's log tail folded into an HTTP discovery timeout (byte-bounded by the exit diagnostic). */
 export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure diagnostic excerpt, byte-bounded downstream
-// ---- Lab warm fork standby depth (`runtime/lab/lab-fork-pool.ts`) ----
-/**
- * Idle warm fork universes one run keeps booted: `defaultDepth` before any demand. A fork boot past `slowBootMs` outlasts
- * a round, so such a run keeps one standby beyond its demand and back-to-back rounds overlap the refill.
- */
-export const LAB_FORK_STANDBY_BUDGET = { defaultDepth: 1, slowBootMs: 30_000 } as const
-
-/** The live facts one run's standby depth is resolved from. */
+// ---- Lab fork launch queue sizing (`runtime/lab/lab-fork-launch-queue.ts`) ----
+/** The live facts one run's fork stock and its next boot are resolved from. */
 export interface LabForkStandbyLoad {
-  /** How long the run's latest fork boot took (`null`: none measured yet). */
-  readonly observedBootMs: number | null
-  /** Forks checked out now plus checkouts still waiting for one. */
-  readonly demand: number
+  /** Whether a prewarm keeps the run's stock: an unarmed run boots for its waiting checkouts only. */
+  readonly armed: boolean
+  /** Checkouts waiting for a fork. */
+  readonly waiting: number
+  /** Forks handed out or being handed over, idle explore forks excluded. */
+  readonly activeNonIdle: number
+  /** Checkouts that arrived within the run's fastest observed fork boot (`0` while none is measured). */
+  readonly arrivalsInFastestBootWindow: number
+  /** The run's booted unclaimed forks plus its boots in flight. */
+  readonly stocked: number
+  /** Every boot in flight on this host's queue: not resident yet, so charged against `hostAvailableBytes`. */
+  readonly launching: number
   /** Memory of one whole fork container set (measured, else estimated). */
   readonly forkMemoryBytes: number
-  /** Standbys already booted: their memory is no longer in `hostAvailableBytes`, so it is counted back. */
-  readonly readyStandbys: number
-  /** The host's available memory right now (`MemAvailable`). */
+  /** The host's available memory right now (`MemAvailable`; what a fork being reaped held is already back in it). */
   readonly hostAvailableBytes: number
+  readonly hostCpus: number
+  /** The CPU quota of one fork's app container. */
+  readonly forkCpus: number
 }
 
-/** One sizing: the depth kept, the depth asked for, and the memory the idle sets may hold together. */
+/** One sizing: the stock kept and asked for, the memory it may hold together, and whether another boot may start. */
 export interface LabForkStandbySizing {
   readonly depth: number
   readonly wanted: number
   readonly poolBytes: number
+  /** Boots the host's CPUs carry at once, at least one. */
+  readonly maxConcurrentBoots: number
+  /** Whether the host has memory for one more fork beside every boot in flight. */
+  readonly bootFits: boolean
+}
+
+/** Cores one fork boot keeps busy at most: app startup is mostly serial, so a higher quota never slows the pacing. */
+const LAB_FORK_BOOT_BUSY_CPUS = 2 // kovo-cap: physical:LAB_FORK_BOOT_BUSY_CPUS (host CPU pacing of fork boots)
+
+/** Fork boots `hostCpus` carry at once: never zero, and an unreadable or unlimited quota counts as a busy boot. */
+export function resolveLabForkConcurrentBoots(hostCpus: number, forkCpus: number): number {
+  const busy = forkCpus > 0 ? Math.min(forkCpus, LAB_FORK_BOOT_BUSY_CPUS) : LAB_FORK_BOOT_BUSY_CPUS
+  const boots = Math.floor(hostCpus / busy)
+  return Number.isFinite(boots) ? Math.max(1, boots) : 1
 }
 
 /**
- * Warm standby depth of a run: one per live checkout (plus one on a slow boot), never below `defaultDepth`. The only
- * ceiling is host memory: the idle sets together fit what the booted ones hold plus `LAB_FORK_STANDBY_HOST_MEMORY_SHARE`
- * of what the host has left (a warming set not resident yet is charged to that share). Never decreases as demand or
- * boot time grows. Checked-out forks are never capped, and their memory is not part of the idle bound.
+ * Fork stock of a run (booted and booting forks nobody holds): one per waiting checkout, per fork in use and per
+ * checkout that arrived within one fastest boot, and at least one while armed. The only ceiling is host memory: the
+ * stock together fits what it already holds plus `LAB_FORK_STANDBY_HOST_MEMORY_SHARE` of what the host has left once
+ * every boot in flight is charged. Forks in use are never capped.
  */
 export function resolveLabForkStandbyDepth(load: LabForkStandbyLoad): LabForkStandbySizing {
-  const { defaultDepth, slowBootMs } = LAB_FORK_STANDBY_BUDGET
-  const { observedBootMs, demand, forkMemoryBytes, readyStandbys, hostAvailableBytes } = load
-  const slow = observedBootMs !== null && observedBootMs > slowBootMs
-  const wanted = Math.max(defaultDepth, demand) + (slow ? 1 : 0)
+  const { armed, stocked, forkMemoryBytes, hostAvailableBytes } = load
+  const demand = load.waiting + load.activeNonIdle + load.arrivalsInFastestBootWindow
+  const wanted = armed ? Math.max(1, demand) : 0
+  // An unusable reading proves no room.
   const usable = forkMemoryBytes > 0 && hostAvailableBytes > 0
-  // An unusable reading proves no room: keep the default depth.
+  const leftBytes = usable ? Math.max(0, hostAvailableBytes - load.launching * forkMemoryBytes) : 0
   const poolBytes = usable
-    ? readyStandbys * forkMemoryBytes + hostAvailableBytes * LAB_FORK_STANDBY_HOST_MEMORY_SHARE
+    ? stocked * forkMemoryBytes + leftBytes * LAB_FORK_STANDBY_HOST_MEMORY_SHARE
     : 0
-  const fitting = usable ? Math.floor(poolBytes / forkMemoryBytes) : defaultDepth
-  return { depth: Math.max(defaultDepth, Math.min(wanted, fitting)), wanted, poolBytes }
+  const fitting = usable ? Math.floor(poolBytes / forkMemoryBytes) : 0
+  return {
+    depth: armed ? Math.max(1, Math.min(wanted, fitting)) : 0,
+    wanted,
+    poolBytes,
+    maxConcurrentBoots: resolveLabForkConcurrentBoots(load.hostCpus, load.forkCpus),
+    bootFits: usable && leftBytes >= forkMemoryBytes,
+  }
 }
 
 // ---- C57 Rung-3: lab service memory defaults (`lab-runner.ts`; clamped by MAX_LAB_CONTAINER_MEMORY_BYTES) ----

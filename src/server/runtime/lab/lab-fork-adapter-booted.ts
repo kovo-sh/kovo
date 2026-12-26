@@ -131,6 +131,7 @@ function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, Tem
     },
     targetOf: (runId, _facts, { template }) => bootedTarget(deps, runId, template),
     memoryLimitOf: (_facts, { template }) => template.runArgs.memoryLimit,
+    cpuLimitOf: (_facts, { template }) => template.runArgs.cpus,
     ingress: async (_runId, { template }) => ({
       kind: 'booted_run_proxy',
       proxyDir: template.proxyDir,
@@ -217,7 +218,7 @@ function bootedDbPlan(
       return { kind: 'launch', staging: { kind: 'in_place', rewrite } }
     case 'refused':
       return rewrite
-    // A booted lab primary is never host-staged, and the pool never forks a server: refuse them all the same.
+    // A booted lab primary is never host-staged, and a server is cloned whole: refuse them all the same.
     case 'rewritten':
     case 'exact_file_mount':
     case 'cloned_server':

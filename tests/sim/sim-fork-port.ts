@@ -113,7 +113,7 @@ export function createSimForkPort(opts: SimForkPortOptions): SimForkPortHandle {
     return pooledFork(
       {
         forkId,
-        backend: 'sqlite_tmpfs',
+        backend: 'sqlite_s0',
         origin,
         containerName,
         connections: [{ engine: 'sqlite', container: 'sim-target', file: ':memory:' }],

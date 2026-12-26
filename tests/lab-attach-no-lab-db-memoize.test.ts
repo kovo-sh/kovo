@@ -59,11 +59,6 @@ function attached(t: TestContext, topology: ShimTopology, listing: 'empty' | 'fa
       return discoverAttachLiveDbs(exec, origin, signal, peers)
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-    universe: {
-      start: () => assert.fail('no universe starts'),
-      checkout: () => assert.fail('no fork is checked out'),
-      disposeRun: async () => undefined,
-    },
     healthTimeoutMs: 1_000,
     relayImage: { kind: 'lab_proxy_default' },
     fsSentinelFor: () => undefined,

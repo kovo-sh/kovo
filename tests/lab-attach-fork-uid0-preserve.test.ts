@@ -1,5 +1,5 @@
 /**
- * Attach fork user (hermetic, < 3s, scripted engine edge + the real router, supervisor and universe pool): the fork's
+ * Attach fork user (hermetic, < 3s, scripted engine edge + the real router and supervisor): the fork's
  * `--user` is derived from the primary's own uid:gid.
  *
  * - `uid > 0`, `gid === 0` (a non-root image in the root group) keeps its owner uid as `<uid>:65532`, whether the ids
@@ -19,7 +19,6 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { loopbackApp, withForkIngress } from './helpers/fork-ingress-engine.ts'
@@ -97,8 +96,6 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
   const { docker } = withForkIngress(fromTest(t), engineCli, loopbackApp(port))
   const stateDir = mkdtempSync(join(tmpdir(), 'kuid-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   // A named value, not an inline literal: `fsSentinelFor` (no armed FS sentinel) is a dep only once the router takes one.
   const deps = {
     watchForkSensors: async () => async () => undefined,
@@ -110,7 +107,6 @@ async function forkPrimary(t: TestContext, ids: PrimaryIds, live: DbConnection) 
     discover: async () => ({ kind: 'discovered' as const, conns: [live] }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     s0: new S0Ledger(),
-    universe,
     healthTimeoutMs: 3_000,
     relayImage: { kind: 'lab_proxy_default' as const },
     fsSentinelFor: () => undefined,

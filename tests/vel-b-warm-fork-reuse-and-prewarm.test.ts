@@ -48,10 +48,11 @@ import type {
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import {
   FORK_ALIVE,
+  FORK_IDLE,
   FRESH_FORK_POD,
   NO_WARM_RESET,
   pooledLaunch,
-  testStandbyDepth,
+  testForkSizing,
 } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -164,6 +165,7 @@ function lab(t: TestContext, portOf: PortOf, isAlive: ProveForkUniverse['isAlive
             ...{ forkId, origin, fsSentinel: { kind: 'not_mounted' } },
             dbSnapshots: bindLabDbSnapshotPort({ exec, connections }),
             ...{ ...FRESH_FORK_POD, warmReset: portOf(file) },
+            ...FORK_IDLE,
             isAlive,
             dispose: async () => void forks.disposed.push(forkId),
           },
@@ -348,7 +350,7 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
     exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
     survey: async () => ({ kind: 'forkable' }),
     keyOf: () => ({ id: 'template' }),
-    standbyDepth: testStandbyDepth(forkBytes, () => {
+    sizing: testForkSizing(forkBytes, () => {
       const booted = [...resources].filter(r => r.endsWith(':container')).length
       return hostBytes - booted * forkBytes
     }),
@@ -410,19 +412,19 @@ function pool(t: TestContext, forkBytes = GIB, hostBytes = 64 * GIB) {
 const forkOf = (outcome: LabForkOutcome) =>
   outcome.kind === 'forked' ? outcome.fork : assert.fail(JSON.stringify(outcome))
 
-describe('delivering a ready standby boots its replacement at once', () => {
-  it('the refill waits for the taken fork to be re-admitted, and arms while it is held', async t => {
+describe('claiming a ready standby boots its replacement at once', () => {
+  it('the replacement boots while the taken fork is re-admitted', async t => {
     const p = pool(t)
     await p.prewarm()
     const admission = Promise.withResolvers<ForkReadmission>()
     p.holdReadmission(admission.promise)
     const checkout = p.state.fork(RUN, AbortSignal.timeout(4_000))
     await settle()
-    assert.equal(p.launched(), 1, 'the taken standby still holds its slot')
+    assert.equal(p.launched(), 2, 'one boot per claim')
     admission.resolve({ kind: 'admitted' })
     const held = forkOf(await checkout)
     assert.equal(held.forkId, 'f1')
-    assert.equal(p.launched(), 2, 'one refill per checkout')
+    assert.equal(p.launched(), 2, 'its delivery boots nothing more')
     await p.boot(2)
     // `f1` was never released: the next round already has a warm fork.
     assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000))).forkId, 'f2')
@@ -437,7 +439,7 @@ describe('delivering a ready standby boots its replacement at once', () => {
       assert.ok((idle + at) * 4 <= 32, `${idle} idle after ${at} checkouts`)
       await p.boot(at + 1)
     }
-    assert.equal(p.launched(), 6, 'four held forks want four standbys: the ceiling fits two')
+    assert.equal(p.launched(), 7, 'four held forks want four standbys: three leave a reserve')
   })
 
   it('closing with a fork held and its refill mid-boot leaks no container or volume', async t => {
@@ -464,10 +466,10 @@ describe('delivering a ready standby boots its replacement at once', () => {
     caller.abort(new Error('round over'))
     await assert.rejects(checkout, /round over/)
     await settle()
-    assert.deepEqual([...p.resources].sort(), ['f1:container', 'f1:volume'])
+    assert.deepEqual([...p.resources].sort(), ['f1:container', 'f1:volume', 'f2:volume'])
     p.holdReadmission(Promise.resolve({ kind: 'admitted' }))
     assert.equal(forkOf(await p.state.fork(RUN, AbortSignal.timeout(4_000))).forkId, 'f1')
-    assert.equal(p.launched(), 2, 'its delivery boots the replacement')
+    assert.equal(p.launched(), 2, 'its replacement was already booting')
     await p.state.disposeRun(RUN)
     assert.deepEqual([...p.resources], [])
   })

@@ -1,13 +1,13 @@
 /**
  * The ownership types of a run's lab fork pool (`layer: runtime`, types only; the machine is `lab-fork-pool.ts`).
  *
- *   - A fork is one {@link ForkLease}, held by exactly one owner at a time: a standby slot, a claim (a hand-over in
- *     progress), the caller it was delivered to, or the pool's retained set after a teardown that left something behind.
+ *   - A fork is one {@link SupplyFork} from its launch to the end of its teardown, in exactly one state at a time; after
+ *     a teardown that left something behind its {@link ForkLease} stays in the pool's retained set.
  *   - A run is one {@link RunPoolPhase}. Leaving `ready` always goes through `retiring` or `disposing`, whose `done`
  *     includes the engine's `dropStarted`: a started universe is never merely forgotten.
  */
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
-import type { LabForkStandbyLoad } from '../../run-safety-budgets.ts'
+import type { LabForkStandbyLoad, LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import type { ForkReadmission } from './lab-fork-pg-route.ts'
 import type {
@@ -72,6 +72,12 @@ export type PooledFork<F extends PooledUniverse> = F & {
   readonly lifetime: ForkLifetime
   /** Ask before reusing a fork that idled between rounds: its containers may have died since. */
   isAlive(signal: AbortSignal): Promise<ForkVitality>
+  /**
+   * Offer a fork that idles between its caller's rounds: when a waiting checkout needs its memory, the pool calls
+   * `evict` once and reaps the fork on `true` (the caller let go of it in that very call); `false` keeps it in use.
+   * The answered function takes the offer back.
+   */
+  markReclaimable(evict: () => boolean): () => void
   /** Tear the fork down; rejects with every failure. Something left behind is retried by the next call or `disposeRun`. */
   dispose(): Promise<void>
 }
@@ -108,8 +114,11 @@ export interface ForkTemplateKey {
   readonly id: string
 }
 
-/** What the pool knows of a run when it sizes the standbys; the engine adds the memory facts. */
-export type StandbyDemand = Pick<LabForkStandbyLoad, 'observedBootMs' | 'demand' | 'readyStandbys'>
+/** What the pool knows of a run when it sizes its stock; the engine adds the host and fork facts. */
+export type ForkSupplyDemand = Omit<
+  LabForkStandbyLoad,
+  'forkMemoryBytes' | 'hostAvailableBytes' | 'hostCpus' | 'forkCpus'
+>
 
 /** How one router starts, launches and drops a run's universe. */
 export interface ForkPoolEngine<
@@ -119,7 +128,7 @@ export interface ForkPoolEngine<
 > {
   /** Error prefix (`lab fork`). */
   readonly label: string
-  /** Monotonic milliseconds: times each fork boot, which sets the standby depth. */
+  /** Monotonic milliseconds: times fork boots and checkout arrivals, which size the stock. */
   now(): number
   /** Start the run's universe; every container it launches goes through `meter`. */
   start(runId: string, signal: AbortSignal, meter: ContainerSpawnMeter): Promise<S | RefusedFinding>
@@ -135,8 +144,8 @@ export interface ForkPoolEngine<
   survey(runId: string, started: S, exec: DbPlantExecutor, signal: AbortSignal): Promise<S0Finding>
   /** The run's current launch template key, or `undefined` while it has no target. */
   keyOf(runId: string): K | undefined
-  /** Warm standbys the run keeps on `key`'s template under `demand`, bounded by memory. */
-  standbyDepth(runId: string, started: S, key: K, demand: StandbyDemand): number
+  /** The stock the run keeps on `key`'s template under `demand`, and whether the host carries another boot now. */
+  sizing(runId: string, started: S, key: K, demand: ForkSupplyDemand): LabForkStandbySizing
   /** Launch one fork on `key`'s template; a thrown launch has already torn down what it started. */
   launch(runId: string, started: S, key: K, signal: AbortSignal): Promise<PoolLaunchOutcome<F>>
   /** Drop what the run's start left behind (`null`: it never became ready). Called more than once: idempotent. */
@@ -149,26 +158,58 @@ export type StandbyArm =
   | { readonly kind: 'armed'; readonly signal: AbortSignal; readonly disarm: () => void }
 
 /**
- * Whether refill may launch: `pool_drained` pauses it until the next standby arms, is delivered or prewarm arms (a
- * drained DB pool is never polled); `disabled` stops it until a cold launch works again.
+ * Whether the run's queue may boot stock. `paused`: the latest boot failed, so only waiting checkouts boot until a boot
+ * works, a checkout arrives or a prewarm arms.
  */
-export type StandbyRefill =
-  | { readonly kind: 'enabled' }
-  | { readonly kind: 'pool_drained' }
-  | { readonly kind: 'disabled'; readonly cause: StandbyDisabled }
+export type BootGate =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'paused'; readonly cause: BootFault }
 
-export type StandbyDisabled =
+export type BootFault =
   | { readonly kind: 'unavailable'; readonly reason: LabForkFault }
   | { readonly kind: 'failed'; readonly error: unknown }
 
-export type StandbySlotState<K extends ForkTemplateKey, F extends PooledUniverse> =
+/** How long the run's fastest fork boot took: the window its checkout arrivals are counted over. */
+export type BootEvidence =
+  | { readonly kind: 'unmeasured' }
+  | { readonly kind: 'measured'; readonly fastestMs: number }
+
+/** `ready`: stock. `checking`: in a hand-over. `active`: its caller's. `reaping`: in a teardown attempt. */
+export interface BootedFork<K extends ForkTemplateKey, F extends PooledUniverse> {
+  readonly kind: 'ready' | 'checking' | 'active' | 'reaping'
+  readonly key: K
+  readonly lease: ForkLease<F>
+}
+
+/** One fork of a run, by the only owner it has now. */
+export type SupplyFork<K extends ForkTemplateKey, F extends PooledUniverse> =
+  | { readonly kind: 'launching'; readonly key: K; readonly cancel: AbortController }
+  | BootedFork<K, F>
   | {
-      readonly kind: 'warming'
+      /** Its caller's, on offer between two rounds ({@link PooledFork.markReclaimable}). */
+      readonly kind: 'idle_explore'
       readonly key: K
-      readonly cancel: AbortController
-      readonly ready: Promise<PoolLaunchOutcome<F>>
+      readonly lease: ForkLease<F>
+      readonly evict: () => boolean
     }
-  | { readonly kind: 'ready'; readonly key: K; readonly lease: ForkLease<F> }
+
+/** How the checks before a delivery ended; anything but `delivered` leaves the lease with its owner. */
+export type ForkHandOver<F extends PooledUniverse> =
+  | { readonly kind: 'delivered'; readonly fork: PooledFork<F> }
+  | { readonly kind: 'refused'; readonly refusal: ForkCheckoutRefusal }
+  | Extract<ForkVitality, { kind: 'dead' }>
+
+/** One checkout waiting in the queue. */
+export interface ForkWaiter<K extends ForkTemplateKey, F extends PooledUniverse> {
+  /** Its place among every launch and checkout of the queue: a boot numbered below it was not launched for it. */
+  readonly askedAt: number
+  readonly key: K
+  readonly signal: AbortSignal
+  /** What boots launched before it asked threw while it waited. */
+  readonly failed: unknown[]
+  resolve(outcome: PoolForkOutcome<F>): void
+  reject(error: unknown): void
+}
 
 /** What a run keeps from its start to its end, whichever phase it is in; its identity is the run's. */
 export interface RunLife {
@@ -179,8 +220,6 @@ export interface RunLife {
   readonly meter: ContainerSpawnMeter
   /** Every `fork` call and attestation still running. */
   readonly callers: Set<Promise<void>>
-  /** `fork` calls not answered yet: with the delivered leases, the run's live demand. */
-  waiting: number
   /** What a caller still holding the run is answered once it ended. */
   ended: ForkCheckoutRefusal
 }
@@ -214,25 +253,25 @@ export interface ReadyRun<
   readonly life: RunLife
   readonly origin: string
   readonly started: S
-  /** Idle standbys by slot id, oldest first. */
-  readonly standbys: Map<number, StandbySlotState<K, F>>
-  /** Standbys a caller took and has not been handed yet: each still holds its slot, so nothing replaces it early. */
-  readonly claims: Map<number, StandbySlotState<K, F>>
-  /** Forks their callers hold, by fork id. */
-  readonly leases: Map<string, ForkLease<F>>
-  /** Every standby launch and background teardown. */
+  /** Every fork of the run by launch number, oldest first. */
+  readonly supply: Map<number, SupplyFork<K, F>>
+  /** Checkouts waiting for a fork, oldest first. */
+  readonly waiters: ForkWaiter<K, F>[]
+  /** Every launch, hand-over and background teardown. */
   readonly work: Set<Promise<void>>
   /** Faults of background teardowns that left nothing behind: `disposeRun` rejects with them. */
   readonly failures: unknown[]
-  /** Checkouts running now. */
-  checkouts: number
-  nextSlot: number
   /** The `S_0` attestation in flight, shared by every caller. */
   attesting: Promise<S0Reading> | null
-  /** How long the latest fork boot took (`null`: none finished yet). */
-  observedBootMs: number | null
+  boot: BootEvidence
+  /** When the checkouts within the latest fastest-boot window arrived. */
+  arrivals: number[]
+  /** Forks handed to a caller so far. */
+  delivered: number
   arm: StandbyArm
-  refill: StandbyRefill
+  gate: BootGate
+  /** Settles at the queue's next pass (or the run's end): what a prewarm waits on between two looks. */
+  changed: PromiseWithResolvers<void>
 }
 
 /** A run whose universe is being dropped: every call is answered `refusal` until `done`. */

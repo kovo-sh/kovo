@@ -52,7 +52,6 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { mintLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
 import type { S0Reading } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { bootedLabEngine } from './helpers/booted-lab-engine.ts'
 import type { BootedLabEngine } from './helpers/booted-lab-engine.ts'
@@ -65,7 +64,7 @@ import {
   S0Ledger,
   unsettled,
 } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { testStandbyDepth, boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
+import { testForkSizing, boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
@@ -172,7 +171,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     originOf: () => template.origin,
     primaryIdOf: () => undefined,
     keyOf: () => (template.present ? { id: 'template' } : undefined),
-    standbyDepth: testStandbyDepth(),
+    sizing: testForkSizing(),
     launch: async (_runId, _started, _key, signal) => {
       const admitted = await admitIsolatedFork(io, admission(signal))
       return admitted.kind === 'admitted'
@@ -286,31 +285,30 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
   })
 
   test('an unsettled or failed start drops its universe, so a retry never meets it', async t => {
-    const universe = createLabUniversePort({ standby: 1 })
-    const db: DbConnection = {
-      ...{ engine: 'postgres', container: 'db', user: 'app', database: 'app' },
-      auth: { kind: 'container_local' },
-    }
+    const held = new Set<string>()
     const outcomes = ['unsettled', 'failed', 'ready'] as const
     let starts = 0
     const exec = { run: () => assert.fail('no engine command'), readSession: HERMETIC_READS }
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
       ...{ s0: new S0Ledger(), originOf: () => ORIGIN, label: 'lab fork', now: () => 0, exec },
       primaryIdOf: () => undefined,
-      start: async (runId, signal) => {
-        await universe.start(runId, [db], exec, signal) // throws when the last one is still there
+      start: async runId => {
+        assert.ok(!held.has(runId), 'the last start is still there')
+        held.add(runId)
         const outcome = outcomes[starts++]
         if (outcome === 'failed') throw new Error('engine gone')
-        return outcome === 'ready' ? { kind: 'ready' } : unsettled('pool_exhausted', 'not now')
+        return outcome === 'ready'
+          ? { kind: 'ready' }
+          : unsettled('db_discovery_incomplete', 'not now')
       },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => undefined,
-      standbyDepth: testStandbyDepth(),
+      sizing: testForkSizing(),
       launch: () => assert.fail('no fork launches'),
-      dropStarted: runId => universe.disposeRun(runId),
+      dropStarted: async runId => void held.delete(runId),
     })
     t.after(() => state.disposeAll())
-    assert.equal(faultOf(await state.forkability(RUN, t.signal)), 'pool_exhausted')
+    assert.equal(faultOf(await state.forkability(RUN, t.signal)), 'db_discovery_incomplete')
     await assert.rejects(state.fork(RUN, t.signal), /engine gone/)
     assert.equal(valueOf(await state.forkability(RUN, t.signal)).kind, 'forkable')
   })
@@ -363,7 +361,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
       },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: template.origin ?? '' }),
-      standbyDepth: testStandbyDepth(),
+      sizing: testForkSizing(),
       launch: async () => {
         const forkId = `fork-${++forks}`
         if (forks === 1) await cold.promise
@@ -679,13 +677,6 @@ async function hostNative(t: TestContext, onConnect: () => void = () => undefine
   return { port, origin: `http://127.0.0.1:${port}`, close }
 }
 
-/** A universe pool no test here may reach. */
-const NO_UNIVERSE = {
-  start: () => assert.fail('no universe starts'),
-  checkout: () => assert.fail('no fork is checked out'),
-  disposeRun: async () => undefined,
-}
-
 describe('S_0 forkability through the coordinators', { concurrency: true }, () => {
   test('R2: a booted lab without a template is template_retargeting, and the next call looks again', async t => {
     const shim = dockerShim(t, stack(['web']))
@@ -697,7 +688,6 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       exec: { run: shim.run, readSession: HERMETIC_READS },
       discover: () => assert.fail('no discovery without a template'),
       supervisor: supervisorOf(t, shim),
-      universe: NO_UNIVERSE,
       templateFor: () => void (asked += 1),
       dbFronts: () => () => [],
       relayImage: { kind: 'lab_proxy_default' },
@@ -732,7 +722,6 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
         return { kind: 'discovered', conns }
       },
       supervisor: supervisorOf(t, shim),
-      universe: NO_UNIVERSE,
       healthTimeoutMs: 1_000,
       relayImage: { kind: 'lab_proxy_default' },
       fsSentinelFor: () => undefined,
@@ -966,7 +955,6 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
       exec: { run: shim.run, readSession: HERMETIC_READS },
       discover: async () => discover(++discoveries, shim),
       supervisor: supervisorOf(t, shim),
-      universe: NO_UNIVERSE,
       templateFor: () => ({
         runArgs: {
           ...{ containerName: name, networkName: topology.network, runId: RUN },
