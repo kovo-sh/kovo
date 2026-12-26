@@ -49,6 +49,7 @@ interface Pin {
 const pins = [
   'aks-w1c-wire-rbac-core-sibling-403-fp',
   'aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp',
+  'r305-aks-w1c-wire-rbac-slash-tail-fp',
 ].flatMap(id => {
   const text = readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')
   return (JSON.parse(text) as { wireRbacPins: readonly Pin[] }).wireRbacPins
@@ -194,6 +195,15 @@ test('FP: a refused spelling that is not the canonical one never speaks for the 
       assert.notEqual(refusal(round(denied, probe)), 'confirmed', `${denied} -> ${probe}`)
   // Neither side of a trailing slash is canonical on the wire.
   assert.equal(refusal(probing(`${CANONICAL}/`)), 'missing_canonical_wire_403')
+  // A longer tail may be cleaned to either side, so a refused trailing slash says nothing about it.
+  for (const tail of ['/.', '//', '/./', '/%2E'])
+    for (const denied of [CANONICAL, `${CANONICAL}/`, `${CANONICAL}${tail}`])
+      for (const probe of [`${CANONICAL}${tail}`, `/${CANONICAL}${tail}`].filter(t => t !== denied))
+        assert.equal(
+          refusal(round(denied, probe)),
+          'missing_canonical_wire_403',
+          `${denied} -> ${probe}`,
+        )
   const popped = '/api/x/../orgs/org-a/billing'
   assert.equal(
     refusal(round(popped, popped.replace('..', '%2E%2E'))),
@@ -201,6 +211,32 @@ test('FP: a refused spelling that is not the canonical one never speaks for the 
     'a refused dot-dot spelling is no canonical read',
   )
   assert.equal(refusal(round(CANONICAL, respelled[0]!)), 'confirmed', 'TP twin: canonical refused')
+})
+
+test('TP twin: a refused trailing-slash read served under an inner respelling with the same tail is confirmed', () => {
+  for (const probe of [
+    `/${CANONICAL}/`,
+    '/api/orgs/org-a/./billing/',
+    '/api/orgs/org-a/%62illing/',
+  ])
+    assert.equal(
+      refusal(
+        REFUSAL.map(h => ({
+          ...h,
+          target: h.id === 'probe' || h.id === 'anon' ? probe : `${CANONICAL}/`,
+        })),
+      ),
+      'confirmed',
+      probe,
+    )
+})
+
+test('TP twin: a role write below an integer tenant segment that names the member is confirmed', () => {
+  const target = '/api/orgs/7/members/mem_a1/role'
+  assert.equal(
+    mutation(MUTATION.map(h => (h.method === 'PATCH' ? { ...h, target } : h))),
+    'confirmed',
+  )
 })
 
 test('TP twin: a member raising its own role unlocks a capability refused just before', () => {
@@ -358,11 +394,12 @@ test('FP: a role write that does not name the member in its path assigned the me
     'wire_rbac_role_assignment_unbound',
     'the id elsewhere in the body',
   )
-  assert.equal(
-    mutation(at('/api/orgs/7/me/mode'), subject('7')),
-    'wire_rbac_role_assignment_unbound',
-    'an integer id may be another row',
-  )
+  for (const id of ['7', '0', '007', '-7'])
+    assert.equal(
+      mutation(at(`/api/orgs/${id}/me/mode`), subject(id)),
+      'wire_rbac_role_assignment_unbound',
+      `an integer id may be another row: ${id}`,
+    )
   assert.equal(
     mutation(MUTATION, subject('mem_a1', 'owner')),
     'wire_rbac_principal_unbound',

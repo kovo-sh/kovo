@@ -16,7 +16,6 @@ import { foldOutcome, outcomeIsAuthDenial, outcomeIsWholeOk } from '../../protoc
 import type { HostCanary } from '../causal/db-row-diff-types.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import { isDecimalIntKey } from '../support/carries-token.ts'
 import type { PrincipalCustodyKey, SightingExchange } from '../support/first-sight.ts'
 import { extractRequestAddressSurface, requestPathSegments } from '../support/object-address.ts'
 import { credentialHeaderEntries } from '../support/request-credentials.ts'
@@ -93,7 +92,8 @@ const UNRESERVED = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567
 /**
  * RFC 3986 6.2.2 spelling: unreserved escapes decoded, `.` and empty segments dropped. `..` stays a segment of its own:
  * what it pops (`/share/<token>/../..`) may be a grant, so that probe never equals the refused request. A trailing slash
- * stays too: `/a` and `/a/` are two targets, since the wire never shows which one an app calls canonical.
+ * stays too: `/a` and `/a/` are two targets, since the wire never shows which one an app calls canonical. A longer tail
+ * (`/a/.`, `/a//`) equals neither and is never canonical: some cleaners read it as `/a`, others as `/a/`.
  */
 function canonicalTarget({ request: { target } }: SightingExchange): string {
   const [head = '', ...escapes] = target.split('%')
@@ -104,7 +104,10 @@ function canonicalTarget({ request: { target } }: SightingExchange): string {
   const [path = '', ...query] = (head + decoded.join('')).split('?')
   const raw = path.split('/')
   const segments = raw.filter(s => s !== '' && s !== '.')
-  const slash = segments.length > 0 && segments.at(-1) !== raw.at(-1) ? '/' : ''
+  const last = segments.at(-1)
+  const tail = last === undefined ? [] : raw.slice(raw.lastIndexOf(last) + 1)
+  const slash =
+    tail.length > 1 || tail[0] === '.' ? `/${tail.join('/')}/` : tail.map(() => '/').join('')
   return [`/${segments.join('/')}${slash}`, ...query].join('?')
 }
 /** The path segments of a target sent in its canonical spelling with nothing to pop, else `null`. */
@@ -239,7 +242,7 @@ type Subject = Claim<'role_defining_mutation'>['subject']
  * write there assigned the member nothing. An integer id may be any row's (`/orgs/7/me/mode`).
  */
 const namesMember = (write: SightingExchange, { id }: Subject): boolean =>
-  !isDecimalIntKey(id) && canonicalSegments(write)?.includes(id) === true
+  !Number.isInteger(Number(id)) && canonicalSegments(write)?.includes(id) === true
 
 function judgeMutation(
   { view, ledger, anon }: WireRbacInput,
