@@ -35,7 +35,7 @@
  * A candidate gate's post-gate checks start beside it (merge-batch-spec-checks.mts) and ride its reused verdict.
  *
  * Top-up of a red head's retest (merge-batch-top-up.mts): once a red head's culprits are named, the waiting tickets
- * join the re-gate of its other members, up to the batch size and once per head: `TOP_UP gate=<k> kept=<branches>
+ * join the re-gate of its other members, up to the batch size: `TOP_UP gate=<k> kept=<branches>
  * joined=<branches>`. They settle with the head's own claims. A candidate already stacked on the red tip can never be
  * reused, so its tickets are released first (`SPECULATIVE_DISCARD reason=head_gate_red`) and may join too.
  *
@@ -858,14 +858,13 @@ export async function runSpeculativeBatches(
     laneOwnsCritical = !head.some(c => c.priority === 'critical')
     let first = true
     let headOn: StackBase | null = null
-    const joined: QueueClaim[] = [] // waiting tickets that joined this head's red retest: they settle with it
-    let toppedUp = false
+    const joined: QueueClaim[] = [] // waiting tickets that joined this head's red retests: they settle with it
     let doomed: Promise<void> = Promise.resolve() // drain of a candidate the top-up released
     const topUp: TopUp = async kept => {
-      const keptClaims = head.filter(c => kept.includes(c.branch))
-      if (toppedUp || o.dryRun || !mayTopUp(keptClaims) || existsSync(io.redLockPath)) return null
+      const keptClaims = [...head, ...joined].filter(c => kept.includes(c.branch))
+      if (o.dryRun || !mayTopUp(keptClaims) || existsSync(io.redLockPath)) return null
       if (fastLaneWaits(`TOP_UP_YIELD_FAST_LANE gate=${k}`)) return null
-      toppedUp = true
+      let claims: readonly QueueClaim[] = []
       try {
         // Only a red head gate ends the speculation by itself: behind any other one `next` settles after this pass.
         if (headOn?.red) {
@@ -877,15 +876,14 @@ export async function runSpeculativeBatches(
             discard(stacked, 'head_gate_red')
           }
         }
-        joined.push(
-          ...claimBatch({ ...queueOpts, joins: keptClaims, admit: e => !seen.has(e.branch) }),
-        )
+        claims = claimBatch({ ...queueOpts, joins: keptClaims, admit: e => !seen.has(e.branch) })
       } catch (err) {
         // The queue lock stayed busy: the retest runs without joined tickets, as it would with none waiting.
         log(`TOP_UP_FAILED gate=${k} reason=${JSON.stringify(errText(err))}`)
       }
-      if (!joined.length) return null
-      const opts = claimOpts(joined)
+      if (!claims.length) return null
+      joined.push(...claims)
+      const opts = claimOpts(claims)
       for (const b of opts.branches) seen.add(b)
       log(`TOP_UP gate=${k} kept=${kept.join(',')} joined=${opts.branches.join(',')}`)
       return opts

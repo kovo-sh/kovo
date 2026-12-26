@@ -94,7 +94,7 @@ import { landingTurns, runBinarySplit, runBlameEjection, runSoloFanout, serialLa
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
-import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
+import { createSmartTriage, newFailureIn } from './lib/merge-batch-smart-triage.mts'
 import { NO_TOP_UP } from './lib/merge-batch-top-up.mts'
 import { gateFindings, lineOwnership } from './lib/merge-batch-static-findings.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
@@ -200,6 +200,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
  *   startHealthProbe({ repo, sha, logPath }) (gate host left drained: probe it; default: detached lib/gate-worker-health.mts --probe)
+ *   poolBusy: PoolBusy (may a named culprit gate beside the rest's retest; default: the train's pool probe)
  *   topUp(kept) => ClaimOpts | null (waiting tickets that join a red batch's retest; lib/merge-batch-top-up.mts)
  *   now() => ms
  */
@@ -648,10 +649,21 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     candidates.push(...ready)
     return ready
   }
+  /** May a second gate run beside one? Injected gates (tests) never probe the real pool; two local gates never overlap. */
+  const poolBusy = deps.poolBusy || (deps.gate ? POOL_HAS_ROOM : trainPoolBusy)
+  const roomBeside = async () => (deps.gate || remotePlacement) && (await poolBusy.read()).kind === 'room'
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
   const triage = (res, red, retries, fallback) => smartTriage(res, { gateLog: gateLogOf(res), baseRed: red?.tests ?? [], fallback, topUp,
-    regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries), record: (d) => ledger.triage(d, res.baseSha),
-    regateFailed: (r) => settleFail({ ...r, triaged: true }, retries) })
+    regate: (g) => test(g, 'any'), land: (r) => land(r, retries), record: (d) => ledger.triage(d, res.baseSha), roomBeside,
+    restFailed: (r) => {
+      const { isNew, seen } = newFailureIn(gateLogOf(r), newFailureIn(gateLogOf(res), res.triagedTests ?? []).seen)
+      return settleFail({ ...r, triaged: !isNew, triagedTests: seen }, retries) // a new failing test: the model names again
+    },
+    culpritsFailed: (r) => { // gated beside the rest: a culprit whose commits the rest just landed has nothing left to fail
+      const landed = r.group.filter((b) => isAncestor(repo, b.sha, state.base))
+      for (const b of landed) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
+      return settleFail({ ...r, group: r.group.filter((b) => !landed.includes(b)), triaged: true }, retries)
+    } })
   async function ejectOrFanout(res, red, retries) { // SMART-TRIAGE first, then SPLIT-COST b / typecheck+static findings blame
     if (!res.triaged) return triage(res, red, retries, () => ejectOrFanout({ ...res, triaged: true }, red, retries))
     const gateLog = gateLogOf(res), baseRed = red?.tests ?? []

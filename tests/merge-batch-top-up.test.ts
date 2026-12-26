@@ -4,7 +4,8 @@
  *     own in the measured batch pass rate;
  *   - a critical ticket, another kernel class, a re-armed failure and a member of this cycle never join;
  *   - a candidate stacked on the red tip is released first, so its tickets join instead of waiting for its dead gate;
- *   - a critical member's retest, a red main, a dry run and a second ask take nothing.
+ *   - a later retest tops up again, into the same batch;
+ *   - a critical member's retest, a red main, a dry run and a full batch take nothing.
  * Hermetic: temp queue dir, the real queue lib, a fake head pass that asks its `topUp` port; no git, pool or network.
  * The batch side (preflight, one gate, a red retest splitting) is in merge-batch-smart-triage.test.ts.
  */
@@ -44,10 +45,12 @@ interface Scenario {
   /** Let a candidate stack on the head's tip before the head's gate goes red. */
   readonly stacked?: boolean
   readonly redMain?: boolean
+  /** The first retest names its last member as a second culprit. */
+  readonly secondCulprit?: boolean
   readonly dryRun?: boolean
 }
 
-/** One red head pass whose last member is the culprit; it asks `topUp` twice, then lands the rest + whoever joined. */
+/** One red head pass whose last member is the culprit; it asks `topUp` for two retests, then lands the rest + whoever joined. */
 async function redHead(t: TestContext, sc: Scenario) {
   const dir = seedThisHostTrainRecord(mkdtempSync(join(tmpdir(), 'kovo-top-up-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -112,16 +115,18 @@ async function redHead(t: TestContext, sc: Scenario) {
       })
       const kept = r.ok ? claimed : claimed.slice(0, -1)
       const landed = [...kept]
+      const second: string[] = []
       if (!r.ok) {
         if (sc.redMain) writeFileSync(redLockPath, '{}')
         for (let i = 0; i < 2; i++) {
-          const joined = await (deps.topUp as TopUp)(kept)
+          const joined = await (deps.topUp as TopUp)(landed)
           asks.push(joined && joined.branches)
           if (joined) landed.push(...joined.branches)
+          if (i === 0 && sc.secondCulprit) second.push(...landed.splice(-1))
         }
       }
       main = `${main}+${landed.join('+')}`
-      const culprits = claimed.filter(b => !kept.includes(b))
+      const culprits = [...claimed.filter(b => !kept.includes(b)), ...second]
       return {
         base: 'main',
         baseSha: main,
@@ -187,6 +192,17 @@ test('waiting tickets join up to the batch size, land with the head, and are no 
   assert.equal(r.entry('w6').joinedBatch, undefined)
   // One red batch and one green one: the joined five never read as a third, green batch.
   assert.deepEqual(batchPassRate(r.entries as never, Date.now()), { p: 0.5, samples: 2 })
+})
+
+test('a second retest tops up again, still as the same batch', async t => {
+  const waiting = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`w${i + 1}`, {}]))
+  const r = await redHead(t, { head: ['a', 'b', 'c', 'bad'], waiting, secondCulprit: true })
+  assert.deepEqual(r.asks, [['w1', 'w2', 'w3', 'w4', 'w5'], ['w6']], r.text)
+  assert.deepEqual(r.passes, [['a', 'b', 'c', 'bad']])
+  assert.equal(r.entry('w5').state, 'failed')
+  for (const b of ['a', 'w4', 'w6']) assert.equal(r.entry(b).state, 'landed', b)
+  assert.equal(r.entry('w6').joinedBatch, r.entry('a').claimedAt)
+  assert.deepEqual(batchPassRate(r.entries as never, Date.now()), { p: 0, samples: 1 })
 })
 
 test('only tickets the claim would have grouped with the kept members join', async t => {
