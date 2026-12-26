@@ -92,10 +92,7 @@ export function sourceShownDenialsOf({ origin }: SourceOnlyCase): readonly strin
 }
 
 /** The key of a source-only case. */
-export function sourceAcquittalKeyOf(
-  intakeHeadSha: string,
-  sourceCase: SourceOnlyCase,
-): string {
+export function sourceAcquittalKeyOf(intakeHeadSha: string, sourceCase: SourceOnlyCase): string {
   const { subject, vulnClass, premise, origin } = sourceCase
   const question = settledQuestionOf(vulnClass)
   const kind = `${origin.kind}:${premise.scope}` as const
