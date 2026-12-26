@@ -15,7 +15,7 @@ import type { LabRunner } from '../lab-runner.ts'
 import type { LabRunAttachScope } from '../runtime/lab/lab-fork-adapter-attach.ts'
 import type { DbConnection } from '../runtime/lab/db-plant.ts'
 import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
-import { bindLabDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
+import { bindForkDbSnapshotPort } from '../runtime/lab/lab-db-snapshot-binding.ts'
 import type {
   LabForkOutcome,
   LabForkPort,
@@ -48,7 +48,7 @@ export type ForkDbSnapshotBinder = (
  */
 export const labForkDbSnapshots: ForkDbSnapshotBinder = (conns, lifetime) => {
   const exec = forkBoundExecutor(createLabDbExecutor(runtimeConfigEnv(), lifetime.signal), lifetime)
-  const port = bindLabDbSnapshotPort({ exec, connections: async () => ({ conns, gaps: [] }) })
+  const port = bindForkDbSnapshotPort({ exec, conns })
   if (port.kind === 'bound') lifetime.onBeforeTeardown(() => port.drainSessions('all'))
   return port
 }
