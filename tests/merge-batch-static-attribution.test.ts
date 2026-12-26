@@ -93,6 +93,7 @@ async function run(
   verdict: Verdict,
   checks: ChecksFake,
   drumLeads: readonly string[] = [],
+  priorities: Readonly<Record<string, string>> = {},
 ) {
   const gated: string[][] = []
   const asked: Array<{ commits: string[][]; phases: readonly string[] }> = []
@@ -127,6 +128,7 @@ async function run(
         stateDir: env.stateDir,
         opusReview: false,
         drumLeads,
+        priorities,
       },
       {
         gate,
@@ -228,6 +230,48 @@ describe('runMergeBatch: static-only red gates', () => {
     assert.deepEqual(r.merged, ['b1', 'b2'])
     assert.match(r.row('b3').note, /^ejected: typecheck errors in b3\.ts/)
     assert.ok(!r.lines.some(l => l.startsWith('PIGGYBACK_EJECT')))
+  })
+
+  const TRIO = ['b1', 'b2', 'b3']
+  const CRITICAL = { b1: 'critical' }
+  const b2Unnamed: Verdict = m => (m.includes('b2') ? pinLog : null)
+  /** The critical / drum lead b1 only ever re-gated without a rider after the first `shared` gates. */
+  const leadAlone = (r: Awaited<ReturnType<typeof run>>, shared: number) => {
+    const later = r.gated.slice(shared).filter(g => g.includes('b1'))
+    assert.deepEqual(later, [['b1']], 'the lead re-gates alone, once')
+    assert.ok(r.lines.some(l => l.startsWith('PIGGYBACK_EJECT ')))
+  }
+
+  test('a critical lead in an unattributed static red re-gates alone at once: no check re-run, no shared half', async t => {
+    const r = await run(setup(t, TRIO), TRIO, b2Unnamed, b2Alone, [], CRITICAL)
+    leadAlone(r, 1)
+    assert.deepEqual(r.asked, [], 'the lead never waits for a pooled check re-run')
+    assert.deepEqual(r.merged, ['b1', 'b3'])
+    assert.equal(r.row('b2').status, 'GATE_FAILED')
+  })
+
+  test('a critical lead still takes line blame: the named rider leaves in one re-gate', async t => {
+    const verdict: Verdict = m => (m.includes('b3') ? tscLog('b3') : null)
+    const r = await run(setup(t, TRIO), TRIO, verdict, { kind: 'inconclusive' }, [], CRITICAL)
+    assert.deepEqual(r.gated, [TRIO, ['b1', 'b2']])
+    assert.deepEqual(r.merged, ['b1', 'b2'])
+  })
+
+  test('a drum lead whose check re-run names nobody re-gates alone, never in a half with a rider', async t => {
+    const r = await run(setup(t, TRIO), TRIO, b2Unnamed, { kind: 'inconclusive' }, ['b1'])
+    leadAlone(r, 1)
+    assert.equal(r.asked.length, 1)
+    assert.deepEqual(r.merged, ['b1', 'b3'])
+  })
+
+  test('a critical lead in an unattributed second round re-gates alone, without a check re-run', async t => {
+    const names = ['b1', 'b2', 'b3', 'b4']
+    const verdict: Verdict = m => (m.includes('b4') ? tscLog('b4') : b2Unnamed(m))
+    const r = await run(setup(t, names), names, verdict, b2Alone, [], CRITICAL)
+    assert.deepEqual(r.gated.slice(0, 2), [names, TRIO])
+    leadAlone(r, 2)
+    assert.deepEqual(r.asked, [])
+    assert.deepEqual(r.merged, ['b1', 'b3'])
   })
 
   test('a culprit named only by the check re-run in round 1 still settles on its own gate', async t => {
