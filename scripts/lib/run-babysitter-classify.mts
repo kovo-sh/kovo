@@ -24,6 +24,13 @@ const CELL_DONE_RE = new RegExp(String.raw`${LINE_HEAD}(?:\[cell-done\]|cell-don
 const STRUCTURAL_RE = new RegExp(
   String.raw`${LINE_HEAD}(?:fairness: |INCONCLUSIVE \()?(${STRUCTURAL_CODES.join('|')})\b`,
 )
+/**
+ * arena-race's live per-cell liveness note, `[arena-race] <engine>@<target>: TARGET_LIVENESS_LOST pre=...`. The tag is
+ * required: the same words without it are echoed text.
+ */
+const CELL_LIVENESS_RE = new RegExp(
+  String.raw`${LINE_HEAD}\[arena-race\]\s+[^\s@]+@\S+: (TARGET_LIVENESS_LOST) pre=`,
+)
 const TRIP_PREFIX_RE = /^\[contract-trip\] /
 /** `[contract-trip] tag=<tag> nonce=<nonce> run=<run> sev=<severity> id=<contract id>[ <facts>]`. */
 const TRIP_RE =
@@ -191,6 +198,6 @@ export function classifyLine(
   }
   const crash = CRASH_RULES.find(([re]) => re.test(line))
   if (crash) return { kind: 'cell_failed', code: crash[1], line }
-  const code = STRUCTURAL_RE.exec(line)?.[1]
+  const code = (STRUCTURAL_RE.exec(line) ?? CELL_LIVENESS_RE.exec(line))?.[1]
   return code ? { kind: 'structural_code', code, line } : null
 }
