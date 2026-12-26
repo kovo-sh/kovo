@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
@@ -230,11 +231,12 @@ const APP = {
   ...{ runId: RUN, mounts: MOUNTS, forkUser: '1000:1000', bindImage: 'kovo-relay:local' },
   primary: { name: 'app-a-web-1', id: idOf('app-a-web-1') },
 }
+const appMounts = () => ({ ...APP, mountCache: new LabForkMountCache() })
 
 test('app mounts copy side by side, one /tmp volume per helper, and stay in mount order', async t => {
   const h = harness(t, rendezvous(MOUNTS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneForkAppMounts(h.io, APP, clones, signal())
+  const own = await cloneForkAppMounts(h.io, appMounts(), clones, signal())
   const helpers = h.calls.filter(isCloneHelper)
   assert.equal(helpers.length, MOUNTS.length)
   for (const argv of helpers) {
@@ -264,7 +266,7 @@ test('a failed mount copy surfaces only after every sibling copy ended, as the t
     })
     const clones: AttachForkVolumeClone[] = []
     await assert.rejects(
-      cloneForkAppMounts(h.io, APP, clones, signal()),
+      cloneForkAppMounts(h.io, appMounts(), clones, signal()),
       (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
     )
     assert.equal(ended, MOUNTS.length - failing.length, 'no copy still runs when the caller reaps')

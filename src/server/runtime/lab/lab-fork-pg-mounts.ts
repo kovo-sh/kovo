@@ -17,7 +17,8 @@
  * {@link otherContainerMounts} widens the live side to EVERY other container on the engine, stopped ones included
  * (`docker ps --all` + `docker inspect`: a stopped container can start at any time), whatever its env or network: a
  * sidecar on `network_mode: none` serving a live server's socket in a writable volume the primary also mounts reaches
- * that server as surely as the server itself. {@link primaryMountDrift} re-inspects the primary itself, so every other
+ * that server as surely as the server itself. Containers are listed afresh each time, while the mounts of one already
+ * inspected come from the coordinator's `LabForkMountCache` (`lab-fork-mount-cache.ts`). {@link primaryMountDrift} re-inspects the primary itself, so every other
  * check weighs the mounts it holds now. {@link writerFreeVolumes} reads the same facts for the one live mount a fork may
  * share: a named volume the primary holds read-only and nothing on the engine can write.
  *
@@ -29,11 +30,12 @@ import { posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { isSameMount } from './lab-attach-fork-launch.ts'
 import type { AttachMount } from './lab-attach-fork-launch.ts'
-import { standingServiceOf } from './lab-container-lifecycle.ts'
+import { composeServiceOf, labelsOfDoc, standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
-import { attestEngineLocality, canonicalHostPath } from './lab-fork-host-paths.ts'
+import { canonicalHostPath } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
+import type { ImmutableContainerFacts, LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
@@ -201,6 +203,7 @@ export async function hasSharedPgMount(
     /** Every other container's mounts ({@link otherContainerMounts}). */
     readonly otherMounts: readonly OtherContainerMount[]
     readonly unixSocketDirs: readonly string[]
+    readonly mountCache: LabForkMountCache
     readonly signal: AbortSignal
   },
   packagedSocketDirs: readonly string[] = PACKAGED_PG_SOCKET_DIRS,
@@ -221,7 +224,7 @@ export async function hasSharedPgMount(
     primaryMounts.some(p => sameVolume(p, l) && writablePair(p, l)),
   )
   if (primaryMounts.length === 0) return { kind: 'unshared' }
-  const locality = await attestEngineLocality(exec, signal)
+  const locality = await input.mountCache.locality(exec, signal)
   // The engine named a shared volume itself: a host path it cannot read now does not unsettle that.
   const unread = (
     fault: Extract<LiveMountShare, { kind: 'unattested' }>['fault'],
@@ -289,9 +292,17 @@ export interface OtherContainerMount extends SurveyedContainer {
   readonly mount: AttachMount
 }
 
-/** Every other container's mounts, or why the engine could not attest them (the caller refuses the fork). */
+/**
+ * Every other container's mounts, or why the engine could not attest them (the caller refuses the fork). `services` says
+ * whether each `service` was read from a container's state just now, or some only from the labels the mount cache holds
+ * (`claimed`: that service may have stopped since, so a refusal citing it is surveyed again `live`).
+ */
 export type OtherContainerMounts =
-  | { readonly kind: 'attested'; readonly mounts: readonly OtherContainerMount[] }
+  | {
+      readonly kind: 'attested'
+      readonly mounts: readonly OtherContainerMount[]
+      readonly services: 'attested' | 'claimed'
+    }
   | { readonly kind: 'unattested'; readonly detail: string }
 
 interface OtherContainerMountsInput {
@@ -301,6 +312,9 @@ interface OtherContainerMountsInput {
   readonly ownForkRoles: ReadonlySet<string>
   /** Engine ids (full or 12-hex short) the fallback never skips as vanished: the primary and every live server. */
   readonly protectedIds: ReadonlySet<string>
+  readonly mountCache: LabForkMountCache
+  /** `cached`: a listed container the cache knows is not inspected again. `live`: every one is. */
+  readonly read: 'cached' | 'live'
   readonly signal: AbortSignal
 }
 
@@ -312,11 +326,11 @@ const asString = (value: unknown): string => (typeof value === 'string' ? value 
 
 /** One inspected container's mounts that own a shared source (a tmpfs owns none), or the first unattestable one. */
 function inspectedMounts(
-  doc: Record<string, unknown>,
+  rawMounts: readonly unknown[],
   label: string,
 ): AttachMount[] | { readonly unattested: string } {
   const mounts: AttachMount[] = []
-  for (const raw of Array.isArray(doc.Mounts) ? doc.Mounts : []) {
+  for (const raw of rawMounts) {
     const m = asRecord(raw)
     const target = asString(m.Destination)
     // Writable unless the engine attests `RW: false` (a missing flag never makes a mount read-only).
@@ -334,33 +348,88 @@ function inspectedMounts(
   return mounts
 }
 
+const rawMountsOf = (doc: Record<string, unknown>): readonly unknown[] =>
+  Array.isArray(doc.Mounts) ? (doc.Mounts as readonly unknown[]) : []
+
 /** One inspected container's name (Docker spells it with a leading slash). */
 function inspectedName(doc: Record<string, unknown>): string {
   const name = asString(doc.Name)
   return name.startsWith('/') ? name.slice(1) : name
 }
 
-/** One inspected container's mounts, `skip` for this run's own forks, or why it is unattested. */
-function containerMounts(
-  doc: Record<string, unknown>,
+/** One listed container as it was read: its immutable facts, and the compose service it is. */
+interface ReadContainer {
+  readonly id: string
+  readonly facts: ImmutableContainerFacts
+  readonly service: SurveyedContainer['service']
+}
+
+/** Listed container `id` read from its fresh inspect document (its facts join the cache), or why it is unattested. */
+function readInspected(
+  raw: unknown,
   id: string,
-  input: Pick<OtherContainerMountsInput, 'runId' | 'ownForkRoles' | 'protectedIds'>,
-): OtherContainerMount[] | 'skip' | { readonly unattested: string } {
+  mountCache: LabForkMountCache,
+): ReadContainer | { readonly unattested: string } {
+  const doc = asRecord(raw)
   if (asString(doc.Id) !== id)
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
-  const name = inspectedName(doc)
-  const labels = asRecord(asRecord(doc.Config).Labels)
+  const facts = { name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: rawMountsOf(doc) }
+  mountCache.remember(id, facts)
+  return { id, facts, service: standingServiceOf(doc) }
+}
+
+/** The containers among `ids` the cache already knows, by id (none when every one is read `live`). */
+function readCached(
+  ids: readonly string[],
+  { mountCache, read }: Pick<OtherContainerMountsInput, 'mountCache' | 'read'>,
+): Map<string, ReadContainer> {
+  const known = new Map<string, ReadContainer>()
+  if (read === 'live') return known
+  for (const id of ids) {
+    const facts = mountCache.get(id)
+    if (facts !== undefined)
+      known.set(id, { id, facts, service: composeServiceOf(id, facts.labels) })
+  }
+  return known
+}
+
+/** One read container's mounts, `skip` for this run's own forks, or why it is unattested. */
+function containerMounts(
+  { id, facts, service }: ReadContainer,
+  input: Pick<OtherContainerMountsInput, 'runId' | 'ownForkRoles' | 'protectedIds'>,
+): OtherContainerMount[] | 'skip' | { readonly unattested: string } {
+  const { name, labels, rawMounts } = facts
   const role = asString(labels[LAB_LABELS.role])
   const ownFork =
     labels[LAB_LABELS.lab] === '1' &&
     labels[LAB_LABELS.run] === input.runId &&
     input.ownForkRoles.has(role)
   if (ownFork) return 'skip'
-  const mounts = inspectedMounts(doc, name === '' ? shortId(id) : name)
+  const mounts = inspectedMounts(rawMounts, name === '' ? shortId(id) : name)
   if ('unattested' in mounts) return mounts
   const owner = isProtected(id, input.protectedIds) ? 'protected' : 'unprotected'
-  const service = standingServiceOf(doc)
   return mounts.map(mount => ({ containerId: id, service, owner, mount }))
+}
+
+/** The mounts of `ids` in listing order: each one `cached`, else in `inspected`, else gone from the engine (none). */
+function mountsOfRead(
+  ids: readonly string[],
+  cached: ReadonlyMap<string, ReadContainer>,
+  inspected: ReadonlyMap<string, ReadContainer>,
+  input: OtherContainerMountsInput,
+): OtherContainerMounts {
+  const mounts: OtherContainerMount[] = []
+  let services: 'attested' | 'claimed' = 'attested'
+  for (const id of ids) {
+    const container = inspected.get(id) ?? cached.get(id)
+    if (container === undefined) continue
+    const own = containerMounts(container, input)
+    if (own === 'skip') continue
+    if ('unattested' in own) return { kind: 'unattested', detail: own.unattested }
+    if (own.length > 0 && !inspected.has(id) && container.service !== null) services = 'claimed'
+    mounts.push(...own)
+  }
+  return { kind: 'attested', mounts, services }
 }
 
 /** Every container id the engine lists, running or stopped (`ps --all --quiet --no-trunc`). */
@@ -407,8 +476,9 @@ const volumeGone = (err: unknown): boolean => /no such volume/i.test(errDetail(e
  * beside this admission must not refuse the fork). Env and network never matter. A failed `ps` / `inspect`, an id the engine did not answer for (a truncated `ps` id answers its full
  * `Id`), or a mount without an attested source is `unattested` (an abort still rejects).
  *
- * A batched `inspect` the engine rejects ONLY because a container no longer exists (an unrelated container removed
- * between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
+ * Containers are listed afresh every time; only those `mountCache` does not know are inspected (all of them when `read`
+ * is `live`), in one batch. A batch the engine rejects ONLY because a container no longer exists (an unrelated container
+ * removed between `ps` and `inspect`) falls back once to a fresh `ps` and per-container `inspect`s; any other rejection
  * (daemon error, timeout) is `unattested`. In the fallback a container is skipped only when it is not one of
  * `protectedIds` (the primary and every live server the fork clones), its own `inspect` answers `no such`, and a
  * confirming `ps` no longer lists it (a removed container holds no mount). A protected container
@@ -418,11 +488,16 @@ export async function otherContainerMounts(
   exec: DbPlantExecutor,
   input: OtherContainerMountsInput,
 ): Promise<OtherContainerMounts> {
-  const { primary, signal } = input
+  const { primary, mountCache, signal } = input
   try {
-    const others = othersOf(await listedIds(exec, signal), primary)
-    if (others.length === 0) return { kind: 'attested', mounts: [] }
-    const inspect = ['inspect', '--type', 'container', ...others]
+    const listed = await listedIds(exec, signal)
+    mountCache.retainListed(listed)
+    const others = othersOf(listed, primary)
+    const cached = readCached(others, input)
+    const unread = others.filter(id => !cached.has(id))
+    const inspected = new Map<string, ReadContainer>()
+    if (unread.length === 0) return mountsOfRead(others, cached, inspected, input)
+    const inspect = ['inspect', '--type', 'container', ...unread]
     assertSandboxRuleArgv(inspect, 'lab')
     let batch: string
     try {
@@ -433,19 +508,17 @@ export async function otherContainerMounts(
       return await inspectEachLive(exec, input)
     }
     const docs = JSON.parse(batch.trim()) as unknown
-    if (!Array.isArray(docs) || docs.length !== others.length)
+    if (!Array.isArray(docs) || docs.length !== unread.length)
       return {
         kind: 'unattested',
-        detail: `inspect answered ${others.length} containers otherwise`,
+        detail: `inspect answered ${unread.length} containers otherwise`,
       }
-    const mounts: OtherContainerMount[] = []
-    for (const [at, raw] of docs.entries()) {
-      const own = containerMounts(asRecord(raw), others[at], input)
-      if (own === 'skip') continue
-      if ('unattested' in own) return { kind: 'unattested', detail: own.unattested }
-      mounts.push(...own)
+    for (const [at, id] of unread.entries()) {
+      const container = readInspected(docs[at], id, mountCache)
+      if ('unattested' in container) return { kind: 'unattested', detail: container.unattested }
+      inspected.set(id, container)
     }
-    return { kind: 'attested', mounts }
+    return mountsOfRead(others, cached, inspected, input)
   } catch (err) {
     signal.throwIfAborted()
     return { kind: 'unattested', detail: errDetail(err) }
@@ -461,7 +534,7 @@ export async function otherContainerMounts(
  */
 export async function writerFreeVolumes(
   exec: DbPlantExecutor,
-  input: OtherContainerMountsInput & { readonly mounts: readonly AttachMount[] },
+  input: Omit<OtherContainerMountsInput, 'read'> & { readonly mounts: readonly AttachMount[] },
 ): Promise<ReadonlySet<string>> {
   const { mounts, signal } = input
   const free = new Set<string>()
@@ -469,7 +542,8 @@ export async function writerFreeVolumes(
     mounts.flatMap(m => (m.kind === 'volume' && m.readOnly && m.name !== '' ? [m.name] : [])),
   )
   if (names.size === 0) return free
-  const others = await otherContainerMounts(exec, input)
+  // Only the mounts count here, and those a listed container never changes.
+  const others = await otherContainerMounts(exec, { ...input, read: 'cached' })
   if (others.kind === 'unattested') {
     console.warn(`[lab] fork clones its read-only volumes: ${others.detail}`)
     return free
@@ -533,7 +607,7 @@ export async function primaryMountDrift(
   }
   if (!isId(asString(doc.Id), primary.id) || inspectedName(doc) !== primary.name)
     return moved('fork_primary_drifted', `primary ${primary.name} was replaced`)
-  const inspected = inspectedMounts(doc, primary.name)
+  const inspected = inspectedMounts(rawMountsOf(doc), primary.name)
   if ('unattested' in inspected) return moved('fork_mounts_unattested', inspected.unattested)
   const onHost = (m: AttachMount): AttachMount =>
     m.kind === 'bind' ? { ...m, source: canonicalHostPath(m.source) } : m
@@ -547,38 +621,55 @@ export async function primaryMountDrift(
   return moved('fork_primary_drifted', lost)
 }
 
-/** {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container. */
+/**
+ * {@link otherContainerMounts}' single-pass fallback after a batched `inspect` answered `no such` container: every
+ * container the cache does not know inspected on its own, side by side, then one `ps` confirming all that answered
+ * `no such` are gone.
+ */
 async function inspectEachLive(
   exec: DbPlantExecutor,
   input: OtherContainerMountsInput,
 ): Promise<OtherContainerMounts> {
-  const { primary, protectedIds, signal } = input
+  const { primary, protectedIds, mountCache, signal } = input
   const listed = await listedIds(exec, signal)
-  const gone = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
-  if (gone.length > 0)
-    return { kind: 'unattested', detail: `protected container ${gone.join(', ')} is gone` }
-  const mounts: OtherContainerMount[] = []
-  for (const id of othersOf(listed, primary)) {
-    const inspect = ['inspect', '--type', 'container', id]
-    assertSandboxRuleArgv(inspect, 'lab')
-    let out: string
-    try {
-      out = await exec.run(inspect, signal)
-    } catch (err) {
-      signal.throwIfAborted()
-      if (isProtected(id, protectedIds) || !containerGone(err))
-        return { kind: 'unattested', detail: `container ${id}: ${errDetail(err)}` }
-      if (othersOf(await listedIds(exec, signal), primary).includes(id))
-        return { kind: 'unattested', detail: `listed container ${id}: ${errDetail(err)}` }
+  mountCache.retainListed(listed)
+  const lost = [...protectedIds].filter(ref => !listed.some(id => isId(id, ref)))
+  if (lost.length > 0)
+    return { kind: 'unattested', detail: `protected container ${lost.join(', ')} is gone` }
+  const others = othersOf(listed, primary)
+  const cached = readCached(others, input)
+  const unread = others.filter(id => !cached.has(id))
+  const answers = await Promise.allSettled(
+    unread.map(async id => {
+      const inspect = ['inspect', '--type', 'container', id]
+      assertSandboxRuleArgv(inspect, 'lab')
+      return exec.run(inspect, signal)
+    }),
+  )
+  signal.throwIfAborted()
+  const inspected = new Map<string, ReadContainer>()
+  const vanished = new Map<string, string>()
+  for (const [at, id] of unread.entries()) {
+    const answer = answers[at]
+    if (answer.status === 'rejected') {
+      const detail = errDetail(answer.reason)
+      if (isProtected(id, protectedIds) || !containerGone(answer.reason))
+        return { kind: 'unattested', detail: `container ${id}: ${detail}` }
+      vanished.set(id, detail)
       continue
     }
-    const docs = JSON.parse(out.trim()) as unknown
+    const docs = JSON.parse(answer.value.trim()) as unknown
     if (!Array.isArray(docs) || docs.length !== 1)
       return { kind: 'unattested', detail: `inspect answered container ${id} otherwise` }
-    const own = containerMounts(asRecord(docs[0]), id, input)
-    if (own === 'skip') continue
-    if ('unattested' in own) return { kind: 'unattested', detail: own.unattested }
-    mounts.push(...own)
+    const container = readInspected(docs[0], id, mountCache)
+    if ('unattested' in container) return { kind: 'unattested', detail: container.unattested }
+    inspected.set(id, container)
   }
-  return { kind: 'attested', mounts }
+  if (vanished.size > 0) {
+    const still = new Set(await listedIds(exec, signal))
+    for (const [id, detail] of vanished)
+      if (still.has(id))
+        return { kind: 'unattested', detail: `listed container ${id}: ${detail}` }
+  }
+  return mountsOfRead(others, cached, inspected, input)
 }

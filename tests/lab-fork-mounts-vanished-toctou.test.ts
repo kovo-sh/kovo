@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { hostname, tmpdir } from 'node:os'
 import test from 'node:test'
 import type { TestContext } from 'node:test'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
@@ -44,6 +45,7 @@ const siblingMounts = [
     mount: { kind: 'volume', name: 'app-b_data', target: '/data', readOnly: false },
   },
 ]
+const ATTESTED_SIBLING = { kind: 'attested', mounts: siblingMounts, services: 'attested' }
 
 /** A scripted engine: `ps` answers `psSets` in order (the last repeats); `inspect` answers `docs` or throws `fail`. */
 function engine(
@@ -76,6 +78,8 @@ const run = (exec: DbPlantExecutor, liveDbs: readonly string[] = []) =>
     runId: 'run-a',
     primary: PRIMARY,
     ownForkRoles: new Set(['fork-pg']),
+    mountCache: new LabForkMountCache(),
+    read: 'cached',
     protectedIds: new Set([PRIMARY.id, ...liveDbs]),
     signal: new AbortController().signal,
   })
@@ -92,7 +96,7 @@ test('an unrelated container removed between ps and inspect is skipped, the live
     ],
     new Map([[SIBLING, siblingDoc]]),
   )
-  assert.deepEqual(await run(exec), { kind: 'attested', mounts: siblingMounts })
+  assert.deepEqual(await run(exec), ATTESTED_SIBLING)
   assert.deepEqual(calls.at(-1), ['inspect', '--type', 'container', SIBLING])
 })
 
@@ -116,7 +120,7 @@ test('mid-fallback: a container gone on re-check is skipped; one still listed is
     ],
     new Map([[SIBLING, siblingDoc]]),
   )
-  assert.deepEqual(await run(gone.exec), { kind: 'attested', mounts: siblingMounts })
+  assert.deepEqual(await run(gone.exec), ATTESTED_SIBLING)
   // Same, but the confirming ps still lists it: unattested.
   const stuck = engine([[PRIMARY.id, VANISHED, SIBLING]], new Map([[SIBLING, siblingDoc]]))
   assert.equal((await run(stuck.exec)).kind, 'unattested')
@@ -163,6 +167,8 @@ test('an aborted caller still rejects from the fallback', async () => {
       runId: 'run-a',
       primary: PRIMARY,
       ownForkRoles: new Set(['fork-pg']),
+      mountCache: new LabForkMountCache(),
+      read: 'cached',
       protectedIds: new Set([PRIMARY.id]),
       signal: ac.signal,
     }),
@@ -178,7 +184,7 @@ test('a Podman `no such object` sibling is skipped like Docker `No such containe
     new Map([[SIBLING, siblingDoc]]),
     id => `Error: no such object: ${id}`,
   )
-  assert.deepEqual(await run(exec), { kind: 'attested', mounts: siblingMounts })
+  assert.deepEqual(await run(exec), ATTESTED_SIBLING)
 })
 
 test('a live DB container that vanishes fails closed (unattested), never skipped', async () => {
@@ -340,6 +346,7 @@ async function admit(input: {
       replacedMounts: [],
       servers: input.servers ?? [],
       externalBridgePeerIds: new Set<string>(),
+      mountCache: new LabForkMountCache(),
       signal: AbortSignal.timeout(5_000),
     },
   )

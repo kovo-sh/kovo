@@ -21,6 +21,7 @@ import type { TestContext } from 'node:test'
 import { startRunForkPrewarm } from '../src/server/orchestration/run-fork-prewarm.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import {
   dsnAliasAnchors,
@@ -137,6 +138,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
   }
   const web = serviceOf(topology, 'web')
   const primaryMounts: AttachMount[] = web.mounts.map(m => ({ ...m, readOnly: false }))
+  const mountCache = new LabForkMountCache()
   const admission = (signal: AbortSignal) => ({
     runId: RUN,
     networkName: topology.network,
@@ -146,6 +148,7 @@ function surveyed(t: TestContext, topology: ShimTopology, opts: Surveyed = {}) {
     replacedMounts: [],
     servers: [],
     externalBridgePeerIds: new Set<string>(),
+    mountCache,
     signal,
   })
   const io = {

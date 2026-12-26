@@ -38,6 +38,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -784,6 +785,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
         primaryMounts: [mount],
         livePgMounts: liveMounts,
         otherMounts: [],
+        mountCache: new LabForkMountCache(),
         unixSocketDirs: ['/srv/pgsock'],
         signal: signal(),
       }),
@@ -830,6 +832,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
         primaryMounts: [],
         livePgMounts: live,
         otherMounts: [],
+        mountCache: new LabForkMountCache(),
         unixSocketDirs: [],
         signal: signal(),
       }),
@@ -846,6 +849,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     primaryMounts: [vol('uploads', '/app/uploads')],
     livePgMounts: live,
     otherMounts: [],
+    mountCache: new LabForkMountCache(),
     unixSocketDirs: [],
     signal: signal(),
   })
@@ -889,6 +893,7 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
         primaryMounts: [primary],
         livePgMounts: [vol('pgdata', '/var/lib/postgresql/data', false), live],
         otherMounts: [],
+        mountCache: new LabForkMountCache(),
         unixSocketDirs: ['/srv/pgsock'],
         signal: signal(),
       }),
@@ -956,6 +961,7 @@ async function admit(
     otherNetworks: [],
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
+    mountCache: new LabForkMountCache(),
     signal: signal(),
   })
   for (const argv of h.calls) assertSandboxRuleArgv(argv, 'lab')

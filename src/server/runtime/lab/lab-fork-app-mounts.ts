@@ -25,6 +25,7 @@ import type {
   AttachMount,
   ForkOwnMount,
 } from './lab-attach-fork-launch.ts'
+import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { writerFreeVolumes } from './lab-fork-pg-mounts.ts'
 import { OWN_FORK_ROLES } from './lab-fork-pg-route.ts'
 import {
@@ -51,13 +52,14 @@ export async function cloneForkAppMounts(
     readonly forkUser: string
     /** The image whose `cp` copies every mount (the fork's relay image: always present, whatever the primary ships). */
     readonly bindImage: string
+    readonly mountCache: LabForkMountCache
   },
   clones: AttachForkVolumeClone[],
   signal: AbortSignal,
 ): Promise<ForkOwnMount[]> {
-  const { runId, primary, mounts, forkUser: user, bindImage: imageName } = input
+  const { runId, primary, mounts, mountCache, forkUser: user, bindImage: imageName } = input
   const shareable = await writerFreeVolumes(io.exec, {
-    ...{ runId, primary, mounts, signal },
+    ...{ runId, primary, mounts, mountCache, signal },
     ownForkRoles: OWN_FORK_ROLES,
     protectedIds: new Set([primary.id]),
   })
@@ -87,7 +89,7 @@ export async function cloneForkAppMounts(
 }
 
 /**
- * Remove a gone fork's clone volumes, each through `step` (one failure never keeps the rest). Every named one is
+ * Remove a gone fork's clone volumes side by side, each through `step` (one failure never keeps the rest). Every named one is
  * removed, also when its `volume create` rejected: an abort can land after the engine made it. A removed one leaves
  * `clones`, so a retry sees only what is left.
  */
@@ -98,12 +100,13 @@ export async function reapForkClones(
   step: (run: () => Promise<void>) => Promise<void>,
   signal: AbortSignal,
 ): Promise<void> {
-  for (const clone of [...clones])
-    await step(async () => {
+  const reap = (clone: AttachForkVolumeClone): Promise<void> =>
+    step(async () => {
       const { volumeName } = clone.volume
       await removeForkVolume(io.docker, clone.volume, signal)
       const artifact = { kind: 'volume', name: volumeName, scope: 'fork' } as const
       io.supervisor.releaseArtifact(runId, artifact, 'removed')
       clones.splice(clones.indexOf(clone), 1)
     })
+  await settleForkSteps(clones.map(reap), 'lab fork clone volume removals', signal)
 }

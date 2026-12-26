@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
@@ -383,12 +384,17 @@ describe('otherContainerMounts: this run’s own cloned fork servers never refus
       {
         ...{ runId: RUN, primary: PRIMARY, ownForkRoles: new Set(['fork-pg']) },
         ...{ protectedIds: new Set([PRIMARY.id]), signal: SIGNAL() },
+        ...{ mountCache: new LabForkMountCache(), read: 'cached' },
       },
     )
   const own = { 'dev.kovo.lab': '1', 'dev.kovo.run': RUN, 'dev.kovo.role': 'fork-pg' }
 
   it('skips the run’s own fork-pg clone', async () => {
-    assert.deepEqual(await mountsFor(own), { kind: 'attested', mounts: [] })
+    assert.deepEqual(await mountsFor(own), {
+      kind: 'attested',
+      mounts: [],
+      services: 'attested',
+    })
   })
 
   it('another run’s clone, another role and an unstamped container stay unattested', async () => {
