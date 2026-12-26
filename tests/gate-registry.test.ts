@@ -12,12 +12,10 @@
  * strict-scope job) is mirrored in CI command-for-command.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   appendFileSync,
-  cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -26,7 +24,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -34,6 +32,8 @@ import { TEST_SIGNAL_INPUT_SCOPE } from '../scripts/check-test-signal.ts'
 import { scopedSkipVerdict } from '../scripts/lib/changed-file-static-scope.mts'
 import { moduleClosure } from '../scripts/lib/static-check-file-cache.mts'
 import { missingRequiredChecks, parseStaticCheckSpecs } from '../scripts/lib/static-check-specs.mts'
+import { fastImportRepo, fixtureCommit } from './helpers/git-fixture-template.ts'
+import { spawnAsync, type SpawnAsyncResult } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SCRIPTS_DIR = join(REPO_ROOT, 'scripts')
@@ -302,42 +302,59 @@ describe('check-test-signal scoped skip (declared input scope)', () => {
   const EXHIBIT_TARGET = 'src/server/protocol/operation-ir.ts'
   let root = ''
   let base = ''
-  const git = (...args: string[]): string =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim()
-  const write = (rel: string, text: string): void => {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    writeFileSync(join(root, rel), text)
+  let skipRun: Promise<SpawnAsyncResult> | null = null
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  const readRepo = (rel: string): string => readFileSync(join(REPO_ROOT, rel), 'utf8')
+  /** The base commit's files: the canary's closure, the planner and its imports, `tests/scenarios/`, one doc. */
+  const baseFiles = (): Record<string, string> => {
+    const files: Record<string, string> = { 'docs/notes.md': '# notes\n' }
+    const roots = TEST_SIGNAL_INPUT_SCOPE.roots.map(r => join(REPO_ROOT, r))
+    for (const [abs, text] of moduleClosure(roots, new Set([join(REPO_ROOT, PLANNER_FILES[0]!)]), () => {}))
+      files[relative(REPO_ROOT, abs)] = text
+    for (const e of readdirSync(join(REPO_ROOT, 'tests/scenarios'), { recursive: true, withFileTypes: true }))
+      if (e.isFile()) files[relative(REPO_ROOT, join(e.parentPath, e.name))] = readFileSync(join(e.parentPath, e.name), 'utf8')
+    for (const rel of PLANNER_FILES) files[rel] = readRepo(rel)
+    return files
   }
-  const copyIn = (rel: string): void => {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    cpSync(join(REPO_ROOT, rel), join(root, rel), { recursive: true })
-  }
-  /** Reset the fixture to `base`, apply `edit`, commit it on top. */
-  const onBranch = (edit: () => void): void => {
-    git('reset', '--hard', '--quiet', base)
-    git('clean', '-fdq')
-    edit()
-    git('add', '-A')
-    git('commit', '-qm', 'change', '--allow-empty')
+  /** One commit on top of the base per case: path -> its new text. */
+  const BRANCHES = {
+    docs: () => ({ 'docs/notes.md': '# notes\nmore\n' }),
+    'other-script': () => ({ 'scripts/other-tool.ts': 'export const x = 1\n' }),
+    planner: () => ({ [PLANNER_FILES[0]!]: `${readRepo(PLANNER_FILES[0]!)}// planner edit\n` }),
+    closure: () => ({ [EXHIBIT_TARGET]: `${readRepo(EXHIBIT_TARGET)}// edit\n` }),
+    'new-scenario': () => ({ 'tests/scenarios/fixtures/new-row.ts': 'export {}\n' }),
+    empty: () => ({}),
+    lockfile: () => ({ 'package-lock.json': '{}\n' }),
+  } satisfies Record<string, () => Record<string, string>>
+  /** Check `name` out over whatever tracked edits the previous case left. */
+  const onBranch = (name: keyof typeof BRANCHES): void => {
+    git('checkout', '-qf', name)
   }
   const verdict = (ref = base) => scopedSkipVerdict(root, ref, TEST_SIGNAL_INPUT_SCOPE)
 
-  before(() => {
-    root = mkdtempSync(join(tmpdir(), 'kovo-test-signal-scope-'))
-    const roots = TEST_SIGNAL_INPUT_SCOPE.roots.map(r => join(REPO_ROOT, r))
-    for (const abs of moduleClosure(roots, new Set([join(REPO_ROOT, PLANNER_FILES[0]!)]), () => {}).keys()) {
-      copyIn(relative(REPO_ROOT, abs))
-    }
-    for (const rel of [...PLANNER_FILES, 'tests/scenarios']) copyIn(rel)
-    symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'))
-    git('init', '-q', '-b', 'main')
-    writeFileSync(join(root, '.git/info/exclude'), 'node_modules\n')
-    write('docs/notes.md', '# notes\n')
-    git('add', '-A')
-    git('commit', '-qm', 'base')
-    base = git('rev-parse', 'HEAD')
+  const cleanups: (() => unknown)[] = []
+  after(async () => {
+    for (const fn of cleanups.reverse()) await fn()
   })
-  after(() => rmSync(root, { recursive: true, force: true }))
+  before(() => {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-test-signal-scope-'))
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+    const commits = Object.entries(BRANCHES).map(([name, files]) => fixtureCommit(name, 'change', files(), { from: ':1' }))
+    const stream = `${fixtureCommit('main', 'base', baseFiles(), { mark: 1 })}${commits.join('')}done\n`
+    const imported = fastImportRepo(stream, join(dir, 'repo'))
+    root = imported.repo
+    base = imported.marks.get(1)!
+    writeFileSync(join(root, '.git/info/exclude'), 'node_modules\n')
+    // The real script runs in its own worktree on the docs-only branch while the cases below move this one.
+    const wt = join(dir, 'docs-only')
+    git('worktree', 'add', '-q', '--detach', wt, 'docs')
+    for (const tree of [root, wt]) symlinkSync(join(REPO_ROOT, 'node_modules'), join(tree, 'node_modules'))
+    const owner = { after: (fn: () => unknown) => void cleanups.push(fn) }
+    skipRun = spawnAsync(owner, process.execPath, ['scripts/check-test-signal.ts', '--skip-unchanged-since', base], {
+      cwd: wt,
+      timeout: 20_000,
+    })
+  })
 
   test('roots: the module itself, both ledger-child entry points and every exhibit target', () => {
     const roots = ['scripts/check-test-signal.ts', 'tests/scenarios/run-ledger.ts', 'tests/scenarios/fault-injection-hook.ts']
@@ -345,30 +362,30 @@ describe('check-test-signal scoped skip (declared input scope)', () => {
   })
 
   test('a docs-only, an out-of-closure scripts-only, or a planner-only diff skips', () => {
-    onBranch(() => appendFileSync(join(root, 'docs/notes.md'), 'more\n'))
+    onBranch('docs')
     assert.equal(verdict().kind, 'skip')
-    onBranch(() => write('scripts/other-tool.ts', 'export const x = 1\n'))
+    onBranch('other-script')
     assert.equal(verdict().kind, 'skip')
     // The planner only decides whether the check runs: editing it never puts the canary in scope.
-    onBranch(() => appendFileSync(join(root, PLANNER_FILES[0]!), '// planner edit\n'))
+    onBranch('planner')
     assert.equal(verdict().kind, 'skip')
   })
 
   test('a src/ change in the closure, a tests/scenarios/ change or an uncommitted closure edit runs it', () => {
-    onBranch(() => appendFileSync(join(root, EXHIBIT_TARGET), '// edit\n'))
+    onBranch('closure')
     assert.deepEqual(verdict(), { kind: 'run', reason: `in-scope change: ${EXHIBIT_TARGET}` })
-    onBranch(() => write('tests/scenarios/fixtures/new-row.ts', 'export {}\n'))
+    onBranch('new-scenario')
     assert.equal(verdict().kind, 'run')
-    onBranch(() => {})
+    onBranch('empty')
     appendFileSync(join(root, 'tests/scenarios/ledger.ts'), '// dirty\n')
     assert.equal(verdict().kind, 'run')
     // A package import in the closure (the engine's domain types import zod) puts the lockfile in scope.
-    onBranch(() => write('package-lock.json', '{}\n'))
+    onBranch('lockfile')
     assert.deepEqual(verdict(), { kind: 'run', reason: 'in-scope change: package-lock.json' })
   })
 
   test('fails closed: unknown base, empty changed set, unresolvable closure', () => {
-    onBranch(() => appendFileSync(join(root, 'docs/notes.md'), 'x\n'))
+    onBranch('docs')
     const unknown = verdict('no-such-ref')
     assert.equal(unknown.kind, 'run')
     assert.match(unknown.kind === 'run' ? unknown.reason : '', /^changed set unavailable/)
@@ -376,28 +393,26 @@ describe('check-test-signal scoped skip (declared input scope)', () => {
     assert.equal(scopedSkipVerdict(root, base, { roots: ['docs/missing.ts'], prefixes: [] }).kind, 'run')
   })
 
-  test('the real script exits 0 with SKIP on a docs-only diff, without running the canary', () => {
-    onBranch(() => appendFileSync(join(root, 'docs/notes.md'), 'skip me\n'))
-    const r = spawnSync(process.execPath, ['scripts/check-test-signal.ts', '--skip-unchanged-since', base], {
-      cwd: root,
-      encoding: 'utf8',
-    })
+  test('the real script exits 0 with SKIP on a docs-only diff, without running the canary', async () => {
+    const r = await skipRun!
     assert.equal(r.status, 0, r.stderr)
     assert.match(r.stdout, /^check-test-signal: SKIP — none of 1 changed path\(s\)/)
     assert.doesNotMatch(r.stdout, /killRate/)
   })
 
-  test('the gate registry passes the base unless the gate is forced full', () => {
-    const argv = (env: NodeJS.ProcessEnv): string | undefined => {
-      const tsv = execFileSync('bash', [WORKER_GATE_PATH, '--print-static-checks'], {
+  test('the gate registry passes the base unless the gate is forced full', async t => {
+    const argv = async (env: NodeJS.ProcessEnv): Promise<string | undefined> => {
+      const r = await spawnAsync(t, 'bash', [WORKER_GATE_PATH, '--print-static-checks'], {
         cwd: REPO_ROOT,
-        encoding: 'utf8',
+        timeout: 20_000,
         env: { ...process.env, KOVO_GATE_BASE_REF: 'main', KOVO_GATE_FORCE_FULL: '0', ...env },
       })
-      const spec = parseStaticCheckSpecs(tsv).find(s => s.script === 'scripts/check-test-signal.ts')
+      assert.equal(r.status, 0, r.stderr)
+      const spec = parseStaticCheckSpecs(r.stdout).find(s => s.script === 'scripts/check-test-signal.ts')
       return spec && [spec.script, ...spec.args].join(' ')
     }
-    assert.equal(argv({ KOVO_GATE_FULL: '0' }), 'scripts/check-test-signal.ts --skip-unchanged-since main')
-    assert.equal(argv({ KOVO_GATE_FULL: '1' }), 'scripts/check-test-signal.ts')
+    const [scoped, full] = await Promise.all([argv({ KOVO_GATE_FULL: '0' }), argv({ KOVO_GATE_FULL: '1' })])
+    assert.equal(scoped, 'scripts/check-test-signal.ts --skip-unchanged-since main')
+    assert.equal(full, 'scripts/check-test-signal.ts')
   })
 })

@@ -13,6 +13,9 @@
  * Every tick first settles the owed post-merge full sweeps the newest completed run covers (lib/ci-heal-sweep-settle.mts;
  * one `gh run view --json jobs` per run, only while the sweep ledger has rows).
  *
+ * A --heal tick with no red to heal also refreshes a stale fast-test timing seed from the green runs' shard logs, through the merge train
+ * (lib/ci-heal-timings-refresh.mts; no GitHub read while the seed on main is fresh).
+ *
  * `$0` when green: one `gh run list` call, silent exit 0. On red it builds a bounded, structured
  * failure dossier (job names, failed steps, failing tests, <= 40 error lines, suspect commits;
  * never raw unbounded logs) and, under `--heal`, walks a bounded ladder:
@@ -92,6 +95,7 @@ import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT
 import { healLockGate, mergeBlockedRedMain } from './lib/ci-heal-red-lock-gate.mts'
 import { classifyFailedLogRead, keepsRunnerLost, readJobsJson } from './lib/ci-log-readability.mts'
 import { settleSweepsFromGithub } from './lib/ci-heal-sweep-settle.mts'
+import { refreshTimingsSeedFromGithub } from './lib/ci-heal-timings-refresh.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { currentOwner, ownerAlive } from './lib/boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
@@ -510,8 +514,8 @@ export function runCiAutoHeal(opts, deps = {}) {
   const runs = listRuns()
   if (!runs) return { code: EXIT.FAULT, result: { status: 'FAULT', reason: 'gh_run_list_failed' } }
   const readJobs = (id) => readJobsJson(remote(gh, ['run', 'view', id, '--repo', opts.repo, '--json', 'jobs']))
-  if (!dry) settleSweepsFromGithub({ repo: root, stateDir: dirname(paths.lockFile), runs, readJobs, event,
-    say: (l) => (deps.stderr ?? ((t) => process.stderr.write(t)))(`${l}\n`) })
+  const say = (l) => (deps.stderr ?? ((t) => process.stderr.write(t)))(`${l}\n`)
+  if (!dry) settleSweepsFromGithub({ repo: root, stateDir: dirname(paths.lockFile), runs, readJobs, event, say })
   const { state: ci, run, lastGreen, settledGreen = null, newerSkipped = [], newerInProgress: pending = null } = classifyRuns(runs)
   const state = loadState(paths)
   const newerInProgress = pending && { runId: String(pending.databaseId), headSha: pending.headSha, status: pending.status }
@@ -530,13 +534,20 @@ export function runCiAutoHeal(opts, deps = {}) {
     if (healAttemptsReset !== 0) event({ type: 'green', runId: greenRunId, headSha: greenSha, healAttemptsReset })
   }
 
+  // Only with no red to heal: the enqueue's pre-enqueue check must never delay a heal.
+  const refreshTimingsSeed = () => {
+    if (!dry && opts.mode === 'heal') refreshTimingsSeedFromGithub({ root, branch: opts.branch, runs, exec, env, event, say,
+      readLog: (id) => remote(gh, ['run', 'view', id, '--repo', opts.repo, '--log']) })
+  }
+
   if (ci === 'IN_PROGRESS') {
-    if (settledGreen) settleGreen(settledGreen)
+    if (settledGreen) { settleGreen(settledGreen); refreshTimingsSeed() }
     const green = settledGreen ? { greenRunId: String(settledGreen.databaseId) } : {}
     return { code: EXIT.OK, result: { status: 'NOOP_IN_PROGRESS', ...base, runStatus: run.status, ...green } }
   }
   if (ci === 'GREEN') {
     settleGreen(run)
+    refreshTimingsSeed()
     return { code: EXIT.OK, result: { status: 'GREEN', ...base }, silent: true }
   }
 
