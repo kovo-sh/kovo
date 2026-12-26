@@ -6,9 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -30,6 +28,7 @@ import {
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { Store } from '../src/server/store.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 
@@ -43,11 +42,14 @@ const ROUND_SESSION = roundSessionBrokerHandle(upstreamLoginSessionKey('r1:1@tes
 async function startApp(t: TestContext) {
   const live = new Set([IMPORTED_TOKEN])
   const wire: Array<{ readonly path: string; readonly token: string }> = []
-  const server = createServer((req, res) => {
+  const server = await listenDisposable({ defer: () => undefined }, (req, res) => {
     const path = req.url ?? '/'
     const token =
       req.headers.authorization?.replace(/^Bearer /, '') ??
-      req.headers.cookie?.split('; ').find(pair => pair.startsWith('sid='))?.slice(4) ??
+      req.headers.cookie
+        ?.split('; ')
+        .find(pair => pair.startsWith('sid='))
+        ?.slice(4) ??
       ''
     wire.push({ path, token })
     const answer = (status: number, body: object) => {
@@ -63,17 +65,16 @@ async function startApp(t: TestContext) {
     if (path === '/logout') live.delete(token)
     return answer(200, { me: HANDLE })
   })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
   t.after(() => server.close())
-  const address = server.address()
-  assert.ok(address !== null && typeof address === 'object')
-  return { origin: requireCanonicalOrigin(`http://127.0.0.1:${address.port}`), wire }
+  return { origin: requireCanonicalOrigin(server.origin), wire }
 }
 
 async function signedInRun(
   t: TestContext,
-  credential: (origin: string) => { readonly loginConfig: PersonaLoginConfig; readonly secret: string },
+  credential: (origin: string) => {
+    readonly loginConfig: PersonaLoginConfig
+    readonly secret: string
+  },
 ) {
   const app = await startApp(t)
   const { origin } = app
@@ -129,7 +130,7 @@ async function signedInRun(
     audit: () => undefined,
   }
   const send = (
-    method: string,
+    method: 'GET' | 'POST',
     pathAndQuery: string,
     session: Pick<BrokerHttpRequest, 'session' | 'sessionGroupRole' | 'forkDial'> = {},
   ) =>
@@ -143,7 +144,11 @@ async function signedInRun(
       AbortSignal.timeout(5_000),
     )
   const mint = () =>
-    manager.mintIsolatedPersonaSession(HANDLE, runId, { storage, origin, universe: CANONICAL_LOGIN })
+    manager.mintIsolatedPersonaSession(HANDLE, runId, {
+      storage,
+      origin,
+      universe: CANONICAL_LOGIN,
+    })
   return { app, send, mint, sharedHeader: () => buildPersonaHeader(personas.get(HANDLE)!, origin) }
 }
 
@@ -166,7 +171,10 @@ for (const { form, adapter, secret } of [
         /imported/.test(err.message) &&
         !err.message.includes(IMPORTED_TOKEN),
     )
-    assert.deepEqual(run.app.wire.filter(hop => hop.path === '/logout'), [])
+    assert.deepEqual(
+      run.app.wire.filter(hop => hop.path === '/logout'),
+      [],
+    )
 
     // A lab fork holds its own copy of the session, so ending it there costs the live one nothing.
     const fork = await startApp(t)
@@ -177,7 +185,11 @@ for (const { form, adapter, secret } of [
     const ended = await run.send('POST', '/logout', { session: ROUND_SESSION, forkDial })
     assert.equal(ended.status, 200)
     assert.deepEqual(fork.wire, [{ path: '/logout', token: IMPORTED_TOKEN }])
-    assert.equal((await run.send('GET', '/me')).status, 200, 'the shared persona is still signed in')
+    assert.equal(
+      (await run.send('GET', '/me')).status,
+      200,
+      'the shared persona is still signed in',
+    )
   })
 
 test('a scripted login still gets its own isolated session, whose logout leaves the shared one live', async t => {
