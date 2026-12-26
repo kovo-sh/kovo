@@ -146,7 +146,10 @@ export interface CellScore {
   readonly reportable: number
   /** The confirmed findings on a route the case's own module mounts: the only ones that earn recall. */
   readonly plantedConfirmed: number
-  /** live: the scan's per-tier counts (`null`: its summary reported none); smoke: null. Tiers 2 and 3 never gate. */
+  /**
+   * live: the scan's per-tier counts (`null`: its summary reported none); smoke: null. On a must-hold cell Tier 2 Live
+   * Verified fails `fpGate` alongside `reportable`; Tier 3 Source-Evidenced is advisory and never gates.
+   */
   readonly tierCounts: CellTierCounts | null
   /** live: the engine's recorded stop reason (`summary.json`; null when it reported none); smoke: null. */
   readonly stopReason: string | null
