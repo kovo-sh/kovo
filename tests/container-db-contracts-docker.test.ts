@@ -558,7 +558,14 @@ for (const engine of TARGETS) {
       assert.equal(await fact('{{.HostConfig.NetworkMode}}'), 'none')
       const id = await fact('{{.Id}}')
 
-      const primary = { name: `${run.runId}-primary`, id: '' }
+      // A refusal re-inspects its primary by engine id, so the primary is a real container writing the same volume.
+      const primaryName = await run.startShell(PG, 'primary', {
+        mounts: ['--mount', `type=volume,source=${sockets},target=/sockets`],
+      })
+      const primary = {
+        name: primaryName,
+        id: (await run.must(['container', 'inspect', '--format', '{{.Id}}', primaryName])).trim(),
+      }
       const signal = AbortSignal.timeout(30_000)
       const others = await otherContainerMounts(run.exec, {
         runId: run.runId,
@@ -603,7 +610,11 @@ for (const engine of TARGETS) {
         },
       )
       // A plain `docker run` sidecar is no compose service of the target: refused, but never standing.
-      assert.deepEqual(admission, { kind: 'unavailable', reason: 'fork_mounts_unattested' })
+      assert.deepEqual(admission, {
+        kind: 'unavailable',
+        reason: 'fork_mounts_unattested',
+        detail: `no service of the compose project of ${primary.name} proves it`,
+      })
       const calls = run.calls.slice(before)
       assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(
