@@ -26,6 +26,11 @@ const runLabels = {
   costUsd: z.number().nullable(),
   /** Epoch milliseconds. */
   startedAt: z.number().nullable(),
+  /**
+   * What the benchmark's own report says: whether the run found the planted flaw. Kept in this list only, never in a run's
+   * copy. Absent in most lists.
+   */
+  plantedFlawFound: z.boolean().nullable().optional(),
 }
 const manifestEntry = z.discriminatedUnion('status', [
   z.object({
@@ -85,6 +90,19 @@ export function recordRun(dest: string, entry: ManifestEntry): void {
       ? { ...manifest.machines, [entry.from]: { lastDeliveryAt: entry.collectedAt } }
       : manifest.machines
   writeManifest(dest, { ...manifest, runs: { ...manifest.runs, [entry.runId]: entry }, machines })
+}
+
+/** Replace the entries `change` returns anew. Call with the collection lock held; returns how many it replaced. */
+export function updateRuns(dest: string, change: (entry: ManifestEntry) => ManifestEntry): number {
+  const manifest = readManifest(dest)
+  let updated = 0
+  const runs = Object.entries(manifest.runs).map(([runId, entry]) => {
+    const next = change(entry)
+    if (next !== entry) updated += 1
+    return [runId, next] as const
+  })
+  if (updated > 0) writeManifest(dest, { ...manifest, runs: Object.fromEntries(runs) })
+  return updated
 }
 
 /** Note that the disk is down to its floor, or take back an earlier note. Otherwise the list stays as it is. */

@@ -26,6 +26,8 @@ export interface RunRow {
   /** The machine it was copied from. */
   readonly from: string | null
   readonly state: RunState
+  /** What the benchmark's own report says: whether the run found the planted flaw. Known to the viewer only. */
+  readonly plantedFlawFound?: boolean | null
 }
 
 /** Whether collecting stopped because the disk holding the copies was down to its floor. */
@@ -96,6 +98,19 @@ export function resultText({ state, result }: RunRow): string {
     default:
       return assertNever(state)
   }
+}
+
+export type CaseVariant = 'vulnerable' | 'clean'
+
+/** The benchmarks name a cell's folder `<case>-<vulnerable|clean_twin>[-<worker setup>]`. Any other name is a case. */
+export function splitCaseVariant(app: string | null): {
+  readonly name: string | null
+  readonly variant: CaseVariant | null
+} {
+  const match = app === null ? null : /^(.+)-(clean_twin|vulnerable|vuln)(-.+)?$/.exec(app)
+  if (match === null) return { name: app, variant: null }
+  const [, name, label, setup = ''] = match
+  return { name: `${name}${setup}`, variant: label === 'clean_twin' ? 'clean' : 'vulnerable' }
 }
 
 export interface RunFilters {
