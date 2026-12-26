@@ -29,6 +29,15 @@ export interface RuntimeWireBody {
   readonly bodyBase64?: string
 }
 
+/**
+ * One expression the host minted for the sending proof round, as sent: a blind execution challenge, or an arithmetic
+ * template evaluation challenge. Only evaluating it yields its product.
+ */
+export interface RuntimeHostExecMint {
+  readonly mintKind: 'blind_exec' | 'template_eval'
+  readonly text: string
+}
+
 export interface RuntimeHttpRequest extends RuntimeWireBody {
   readonly method: string
   readonly url: string
@@ -78,6 +87,11 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
    * the bytes as a digest only). Absent => no prove round sent the hop (only `kovo_*` seed canaries are attested).
    */
   readonly roundMints?: readonly string[]
+  /**
+   * Host-only: the round's evaluation challenges this hop carries. The broker admits server-side code in an upload part
+   * only beside one of them (`admitUploadBody`). Absent => the hop carries none, so such an upload is refused.
+   */
+  readonly execMints?: readonly RuntimeHostExecMint[]
   /**
    * Host-only (the prove host's dispatch of a script or arm hop, never a script): the route the round hop is known by
    * outside the host. Absent => a host-internal leg (handshake, warm-up, decoy) or no round hop: never a route sighting.

@@ -228,6 +228,31 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     return true
   }
 
+  /** Audit one refused hop of the exchange (`url`: where it would have gone). */
+  protected auditRefusedHop(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    hop: {
+      readonly method: BrokerHttpRequest['method']
+      readonly url: URL
+      readonly message: string
+    },
+  ): void {
+    this.auditDenied(
+      grant,
+      hop.url.origin,
+      {
+        reasonCode: 'broker_denied',
+        reason: hop.message,
+        method: hop.method,
+        path: `${hop.url.pathname}${hop.url.search}`,
+        ...(s.includePersona && s.personaHandle ? { persona: s.personaHandle } : {}),
+      },
+      req.secrets,
+    )
+  }
+
   /** Audit + throw `BrokerDenied` for the exchange's current hop (`method` is the hop's active method). */
   protected denyExchangeHop(
     s: ExchangeHopState,
@@ -238,18 +263,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     // Every hop refusal carries a typed code; the generic h1/h2 redirect/hop refusals use `exchange_hop_refused`.
     reasonCode: BrokerLocalDenialCode = 'exchange_hop_refused',
   ): never {
-    this.auditDenied(
-      grant,
-      s.url.origin,
-      {
-        reasonCode: 'broker_denied',
-        reason: message,
-        method,
-        path: `${s.url.pathname}${s.url.search}`,
-        ...(s.includePersona && s.personaHandle ? { persona: s.personaHandle } : {}),
-      },
-      req.secrets,
-    )
+    this.auditRefusedHop(s, req, grant, { method, url: s.url, message })
     throw new BrokerDenied(message, reasonCode)
   }
 

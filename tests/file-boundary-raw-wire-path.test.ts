@@ -5,7 +5,7 @@
  *       static-file loopback fixture while rejecting at strict 0 FP on its clean twin;
  *   (b) H2 `:path` and proxied HTTP/1.1 request targets honor admission-bound raw paths without
  *       leaking across `new URL` redirects;
- *   (c) generic `http.send`, non-`localLab`, worker-spoofed `rawWirePath`, non-HTTP/redirect/burst
+ *   (c) generic `http.send`, non-`localLab`, redirect-following, non-HTTP/redirect/burst
  *       requests, CR/LF/NUL, leading `//` or `/\`, and >8 KiB paths fail closed with
  *       `malformed_path`.
  */
@@ -92,7 +92,7 @@ after(async () => {
   rmSync(work, { recursive: true, force: true })
 })
 
-test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http, CR/LF/NUL, leading //, length cap, and origin scope', () => {
+test('admission fail-closed invariants: non-localLab, non-single-hop, non-http, CR/LF/NUL, leading //, length cap, and origin scope', () => {
   const labEngine = new RequestAdmissionEngine({ env: { KOVO_ALLOW_LOCAL_LAB: '1' } })
   const pubEngine = new RequestAdmissionEngine({ env: {} })
   const labGrant = {
@@ -108,40 +108,40 @@ test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http,
   const relPath = '/static/../../secret'
   const encPath = '/static/..%2f..%2fsecret'
 
-  // Positive: host-only rawWirePath + localLab + kind='http' preserves rawPath verbatim.
+  // Positive: single-hop + localLab + kind='http' preserves rawPath verbatim.
   for (const p of [relPath, encPath]) {
     const allowed = labEngine.admit(
-      { kind: 'http', origin, method: 'GET', pathAndQuery: p, rawWirePath: true },
+      { kind: 'http', origin, method: 'GET', pathAndQuery: p, singleHop: true },
       labGrant,
     )
     assert.equal(allowed.allowed, true, allowed.reason)
-    assert.equal(allowed.rawPath, p)
+    assert.deepEqual(allowed.target?.kind === 'ambiguous' && allowed.target.raw, p)
   }
 
-  // Non-localLab with rawWirePath=true MUST reject with malformed_path.
+  // Non-localLab single-hop MUST reject with malformed_path.
   const nonLab = pubEngine.admit(
     {
       kind: 'http',
       origin: 'https://target.example',
       method: 'GET',
       pathAndQuery: relPath,
-      rawWirePath: true,
+      singleHop: true,
     },
     pubGrant,
   )
   assert.equal(nonLab.allowed, false)
   assert.equal(nonLab.reasonCode, 'malformed_path')
-  assert.equal(nonLab.rawPath, undefined)
+  assert.equal(nonLab.target, undefined)
 
   // Missing env opt-in with grant.allowLocalLab=true is non-localLab -> malformed_path.
   const noEnvLab = pubEngine.admit(
-    { kind: 'http', origin, method: 'GET', pathAndQuery: relPath, rawWirePath: true },
+    { kind: 'http', origin, method: 'GET', pathAndQuery: relPath, singleHop: true },
     labGrant,
   )
   assert.equal(noEnvLab.allowed, false)
   assert.equal(noEnvLab.reasonCode, 'malformed_path')
 
-  // Generic localLab request without rawWirePath -> malformed_path.
+  // Generic localLab request that may follow redirects -> malformed_path.
   const noFlag = labEngine.admit(
     { kind: 'http', origin, method: 'GET', pathAndQuery: relPath },
     labGrant,
@@ -149,15 +149,15 @@ test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http,
   assert.equal(noFlag.allowed, false)
   assert.equal(noFlag.reasonCode, 'malformed_path')
 
-  // Non-http kind / redirectHop / raceBurst with rawWirePath -> malformed_path.
+  // Non-http kind / redirectHop / raceBurst single-hop -> malformed_path.
   for (const req of [
-    { kind: 'websocket' as const, origin, method: 'WS', pathAndQuery: relPath, rawWirePath: true },
+    { kind: 'websocket' as const, origin, method: 'WS', pathAndQuery: relPath, singleHop: true },
     {
       kind: 'http' as const,
       origin,
       method: 'GET',
       pathAndQuery: relPath,
-      rawWirePath: true,
+      singleHop: true,
       redirectHop: true,
     },
     {
@@ -165,7 +165,7 @@ test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http,
       origin,
       method: 'GET',
       pathAndQuery: relPath,
-      rawWirePath: true,
+      singleHop: true,
       isRaceBurst: true,
     },
   ]) {
@@ -187,21 +187,21 @@ test('admission fail-closed invariants: non-localLab, non-rawWirePath, non-http,
     `/${'a'.repeat(8193)}`,
   ]) {
     const dec = labEngine.admit(
-      { kind: 'http', origin, method: 'GET', pathAndQuery: bad, rawWirePath: true },
+      { kind: 'http', origin, method: 'GET', pathAndQuery: bad, singleHop: true },
       labGrant,
     )
     assert.equal(dec.allowed, false, `expected reject for ${JSON.stringify(bad)}`)
     assert.equal(dec.reasonCode, 'malformed_path', `bad=${JSON.stringify(bad)}: ${dec.reasonCode}`)
   }
 
-  // Out-of-scope initialOrigin with rawWirePath still fails closed with out_of_scope.
+  // Out-of-scope initialOrigin on a single hop still fails closed with out_of_scope.
   const oos = labEngine.admit(
     {
       kind: 'http',
       origin: 'http://127.0.0.1:1',
       method: 'GET',
       pathAndQuery: relPath,
-      rawWirePath: true,
+      singleHop: true,
     },
     labGrant,
   )

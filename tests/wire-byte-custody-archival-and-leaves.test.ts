@@ -30,6 +30,7 @@ const SECRET_CSV = Buffer.from(`id,token\n1,${SECRET}\n`)
 const custodyOf = (bytes: Buffer) => {
   const rawBody = bytes.toString('utf8')
   return projectResponseBodyCustody(bytes, {
+    ...{ canaries: [], clipped: false },
     rawBody,
     safeBody: rawBody,
     effectiveSecrets: SECRETS,

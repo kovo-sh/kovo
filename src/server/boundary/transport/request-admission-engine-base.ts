@@ -7,7 +7,6 @@ import type { CapabilityTier } from '../../../domain.ts'
 import {
   canonicalPathAndQuery,
   evaluateScopeRequest,
-  hasUnsafeAdmissionPath,
   isRouteDenylisted,
   normalizeScopeOrigin,
   originRoleFor,
@@ -33,6 +32,7 @@ import type {
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
 import { EXPLICIT_DENYLIST_PATH_RULE } from './request-admission-types.ts'
+import { targetReadings, type AdmittedRequestTarget } from './admitted-request-target.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 import type { AdmitInternalOptions, RequestAdmitHost } from './request-admission-admit-stages.ts'
 import { scopeDenialReasonCode } from './request-admission-admit-stages.ts'
@@ -48,7 +48,8 @@ export interface ScopeHopOptions {
   allowQuery?: boolean
   requireTargetRole?: boolean
   redirectHop?: boolean
-  rawWirePath?: boolean
+  /** The hop's classified target when it is the exchange's first; a redirect target is always classified afresh. */
+  target?: AdmittedRequestTarget | undefined
 }
 
 /** Grant scope policy with the live environment mode applied (the one derivation every stage shares). */
@@ -129,28 +130,24 @@ export function admitScopeHop(
     normalizedHeaders: {},
   })
 
-  const allowRawWirePath =
-    options.rawWirePath === true &&
+  const ambiguous =
+    options.target?.kind === 'ambiguous' &&
     localLab &&
     options.redirectHop !== true &&
     options.requireTargetRole !== true
+      ? options.target
+      : null
   const normalizedPath = `${url.pathname}${url.search}`
-  const canonical = canonicalPathAndQuery(normalizedPath)
-  if (
-    (!allowRawWirePath && (canonical === null || hasUnsafeAdmissionPath(normalizedPath))) ||
-    (allowRawWirePath &&
-      (!normalizedPath.startsWith('/') ||
-        normalizedPath.startsWith('//') ||
-        // @syntactic-regex: rfc RFC 9112 §3.2 request-target — CTL octets are not legal request-target characters
-        /[\x00-\x1f\x7f]/.test(normalizedPath)))
-  ) {
+  const path = canonicalPathAndQuery(normalizedPath)
+  const target = ambiguous ?? (path === null ? null : ({ kind: 'canonical', path } as const))
+  if (target === null) {
     return fail(
       'malformed_path',
       'path_syntax',
       'Redirect path is not canonical or contains ambiguous path syntax.',
     )
   }
-  const effectiveCanonical = canonical ?? normalizedPath
+  const readings = targetReadings(target)
   const origin = toCanonicalOrigin(normalizedOrigin)
   if (origin === null) {
     return fail(
@@ -160,27 +157,19 @@ export function admitScopeHop(
     )
   }
   const grantedLoopback = isGrantedLoopbackOrigin(origin, o => isOriginInGrantScope(grant, o))
-  const safeUrl = allowRawWirePath
-    ? isSafeAdmissionUrl(
-        new URL('/', url.origin),
-        options.allowQuery ?? true,
-        localLab,
-        grantedLoopback,
-        grant.allowedPorts,
-        core.options.env,
-      ) &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      !url.pathname.startsWith('//')
-    : isSafeAdmissionUrl(
-        url,
-        options.allowQuery ?? true,
-        localLab,
-        grantedLoopback,
-        grant.allowedPorts,
-        core.options.env,
-      )
+  // An ambiguous target's path was admitted by its readings: only the rest of its URL is checked here.
+  const safeUrl =
+    !url.username &&
+    !url.password &&
+    !url.hash &&
+    isSafeAdmissionUrl(
+      ambiguous ? new URL('/', url.origin) : url,
+      options.allowQuery ?? true,
+      localLab,
+      grantedLoopback,
+      grant.allowedPorts,
+      core.options.env,
+    )
   if (!safeUrl) {
     return fail(
       'out_of_scope',
@@ -188,7 +177,7 @@ export function admitScopeHop(
       'Destination is outside the current assignment scope.',
     )
   }
-  if (checkExplicitDenylist(core.options, origin, effectiveCanonical)) {
+  if (readings.some(reading => checkExplicitDenylist(core.options, origin, reading))) {
     return fail(
       'explicit_denylist',
       'explicit_denylist',
@@ -219,7 +208,7 @@ export function admitScopeHop(
     const scopeDecision = evaluateScopeRequest(effectiveScopePolicy, {
       origin: normalizedOrigin,
       method: 'GET',
-      pathAndQuery: effectiveCanonical,
+      pathAndQuery: normalizedPath,
       ...(options.redirectHop !== undefined ? { redirectHop: options.redirectHop } : {}),
       surface: 'broker',
     })
@@ -230,10 +219,7 @@ export function admitScopeHop(
         scopeDecision.reason,
       )
     }
-    if (
-      (!allowRawWirePath || Boolean(effectiveScopePolicy.routeDenylist?.length)) &&
-      isRouteDenylisted(effectiveScopePolicy, effectiveCanonical)
-    ) {
+    if (readings.some(reading => isRouteDenylisted(effectiveScopePolicy, reading))) {
       return fail(
         'staging_denylist',
         'scope_policy:staging_denylist',
@@ -252,7 +238,11 @@ export function admitScopeHop(
     const validated = core.options.scopeHopValidator(url, options.redirectHop === true)
     if (!validated.allowed) return validated
   }
-  if (core.host.hasDestructiveContent(effectiveCanonical)) {
+  if (
+    [normalizedPath, ...(ambiguous ? [ambiguous.raw] : []), ...readings].some(
+      core.host.hasDestructiveContent,
+    )
+  ) {
     return fail(
       'destructive_payload',
       'denylist:destructive_payload',

@@ -62,6 +62,8 @@ import type { BrokerRejection } from '../../core/fx/index.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { PersonaLane } from './persona-round-lease.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
+import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { RedirectOutcome } from './broker-redirect-outcome.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export interface PublicObservation extends PreparedObservation {
@@ -147,6 +149,10 @@ export interface BrokerHttpRequest {
   multipartParts?: BrokerMultipartPart[]
   /** Raw binary body as canonical base64 (exclusive with `body` / `multipartParts`); sent verbatim as `Buffer` bytes. */
   bodyBase64?: string
+  /** Host-minted evaluation challenges this hop carries (`RuntimeHttpRequest.execMints`); never on the caller plane. */
+  readonly execMints?: readonly RuntimeHostExecMint[]
+  /** The sending round's host canary plaintexts: a binary response's secret mask never overwrites one. */
+  readonly roundMints?: readonly string[]
   persona?: string
   personaHandle?: string
   /** Host-supplied persona fields. The broker stages these separately from caller fields. */
@@ -215,8 +221,6 @@ export interface BrokerHttpRequest {
   followRedirects?: boolean
   /** Host-stamped egress admission, required: which plane sent the hop, in which round, and who judges its repeats. */
   readonly egress: HttpEgressAdmission
-  /** Host-only local-lab opt-in to preserve un-normalized path segments on the HTTP wire (`prove.fileBoundary`). */
-  rawWirePath?: boolean
   /** v6: explicit staging setup/cleanup hook context (scope-policy). */
   scopeHook?: ScopeHook
   secrets?: readonly NamedSecret[]
@@ -327,6 +331,8 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   finalPathAndQuery?: string
   /** Every redirect target path + query followed during this exchange, in order. */
   redirectPaths?: string[]
+  /** Whether this response's redirect was refused; absent on exchanges no H1/H2 dispatch projected. */
+  readonly redirectOutcome?: RedirectOutcome
   method: string
   pathAndQuery: string
   personaHandle: string | null
@@ -342,7 +348,7 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   /** SHA-256 over the redacted bytes: the exact bytes of clean non-UTF-8 bodies, else the redacted UTF-8 text. */
   bodySha256: string
   bodyBytes: number
-  /** M1: canonical base64 of clean non-UTF-8 response bytes only (`projectResponseBodyCustody`); else absent. */
+  /** M1: canonical base64 of clean or secret-masked binary response bytes (`projectResponseBodyCustody`); else absent. */
   rawResponseBodyBase64?: string
   /** M3: raw `Location` lines on the final hop's wire (before parser dedupe); absent when no reader attested them. */
   locationCount?: number
@@ -610,22 +616,11 @@ export class BrokerDenied extends Error {
    * denial's scope where one `reasonCode` covers both a single path and a whole origin.
    */
   readonly matchedRule: string | undefined
-  #answered = false
   constructor(message: string, reasonCode?: string, matchedRule?: string) {
     super(message)
     this.name = 'BrokerDenied'
     this.reasonCode = reasonCode
     this.matchedRule = matchedRule
-  }
-
-  /** The target had answered a hop of this exchange before the refusal (e.g. the redirect it named was refused). */
-  get answered(): boolean {
-    return this.#answered
-  }
-
-  /** Monotonic: the exchange that propagates this refusal already holds a response. */
-  markAnswered(): void {
-    this.#answered = true
   }
 }
 

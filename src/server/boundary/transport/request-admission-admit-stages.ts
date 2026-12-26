@@ -7,7 +7,6 @@
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CapabilityTier } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { containsWebshellSignature } from '../../../replay-spec.ts'
 import { computeApprovalHeadersDigest } from '../../approval-pattern.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
@@ -15,6 +14,8 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { evaluateScopeRequest } from '../../core/scope/policy.ts'
 import type { ScopeDecisionCode, ScopePolicy } from '../../core/scope/policy.ts'
 import { computeStateChangeBodyHash } from './approval-judge.ts'
+import type { AdmittedRequestTarget } from './admitted-request-target.ts'
+import { admitUploadBody, type AdmittedUploadBody } from './admitted-upload-body.ts'
 import type {
   computeHostApprovalRiskFloor,
   detectMultipartRequest,
@@ -99,6 +100,7 @@ export interface AdmitTargetContext {
 /** Adds the canonical path & query once path, origin scope, and explicit denylist checks pass (step 4). */
 export interface AdmitUrlContext extends AdmitTargetContext {
   readonly canonical: string
+  readonly target: AdmittedRequestTarget
 }
 
 /** Adds the validated, canonicalized caller header map (step 5): a read-only `HeaderBag` (absent reads as empty). */
@@ -111,6 +113,7 @@ export interface AdmitCallerHeadersContext extends AdmitUrlContext {
 /** Adds the multipart shape once payload screening passes (step 6). */
 export interface AdmitPayloadContext extends AdmitCallerHeadersContext {
   readonly hasMultipartParts: boolean
+  readonly uploadBody: AdmittedUploadBody
 }
 
 /** Adds mutation classification, host risk floor, and durable-lease context (steps 7-9 setup). */
@@ -247,22 +250,24 @@ export function admitRequestPayload(
           },
         )
       }
-      if (containsWebshellSignature(serialized)) {
-        return build(
-          'deny',
-          'webshell_signature',
-          'denylist:multipart_webshell',
-          'Multipart upload blocked by Kovo webshell signature filter.',
-          {
-            normalizedOrigin: initialOrigin,
-            normalizedPath,
-            localLab,
-            parsedUrl: url,
-            normalizedHeaders,
-          },
-        )
-      }
     }
+  }
+  const uploadBody = admitUploadBody(request, localLab)
+  if (uploadBody.kind === 'refused') {
+    const multipart = uploadBody.carrier === 'multipart'
+    return build(
+      'deny',
+      'webshell_signature',
+      multipart ? 'denylist:multipart_webshell' : 'denylist:raw_body_webshell',
+      `${multipart ? 'Multipart upload' : 'Binary body'} blocked by Kovo webshell signature filter.`,
+      {
+        normalizedOrigin: initialOrigin,
+        normalizedPath,
+        localLab,
+        parsedUrl: url,
+        normalizedHeaders,
+      },
+    )
   }
 
   // 6. AuthMutation & Persona Tier gate
@@ -308,7 +313,7 @@ export function admitRequestPayload(
       { normalizedOrigin: initialOrigin, normalizedPath, localLab, parsedUrl: url },
     )
   }
-  return { ...ctx, hasMultipartParts }
+  return { ...ctx, hasMultipartParts, uploadBody }
 }
 
 /** ScopePolicy + Tier + Approval Policy + Leases + SandboxWriteAllowlist contract (step 9). */
@@ -384,6 +389,7 @@ export function admitScopeContract(
       normalizedMethod === 'POST' &&
       capabilityTier === 2 &&
       grant.sandboxWriteAllowlist !== undefined &&
+      ctx.target.kind === 'canonical' &&
       matchesSandboxWriteAllowlist(
         initialOrigin,
         url.pathname,
@@ -555,7 +561,8 @@ export function admitStateChange(
       normalizedMethod === 'POST' &&
       capabilityTier === 2 &&
       (grant.sandboxWriteAllowlist !== undefined
-        ? matchesSandboxWriteAllowlist(
+        ? ctx.target.kind === 'canonical' &&
+          matchesSandboxWriteAllowlist(
             initialOrigin,
             url.pathname,
             canonical,

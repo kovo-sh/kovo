@@ -10,6 +10,8 @@ import { redact } from '../../redact.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
+import type { RedirectOutcome } from '../transport/broker-redirect-outcome.ts'
+import type { BrokerExchangeResult } from '../transport/broker-types.ts'
 import type { TappedNavigation } from './browser-session-hydration.ts'
 import { deniedRequestOf, type DeniedRequest } from './wire-tap-nav-ledger.ts'
 
@@ -79,4 +81,13 @@ export function documentRedirectTarget(
     return null
   }
   return target
+}
+
+/** The refusal of a sub-resource's redirect (`null`: none). A document's 3xx is Chromium's to follow, never refused here. */
+export function refusedSubresourceRedirect(
+  resourceType: string,
+  exchange: Pick<BrokerExchangeResult, 'redirectOutcome'>,
+): Extract<RedirectOutcome, { kind: 'redirect_refused' }> | null {
+  const outcome = exchange.redirectOutcome
+  return resourceType !== 'document' && outcome?.kind === 'redirect_refused' ? outcome : null
 }

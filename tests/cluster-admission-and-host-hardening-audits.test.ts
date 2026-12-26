@@ -480,11 +480,15 @@ describe('admission, broker, and transport audit fixes', () => {
         scopePolicy: scopePolicy({ mode: 'staging_isolated' }),
         audit: (outcome, origin, _status, meta) => denied.push({ outcome, origin, reason: meta?.reason }),
       }
-      await assert.rejects(broker.executeHttp({
+      const res = await broker.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/redirect', followRedirects: true,
-      }, grant, AbortSignal.timeout(5_000)), BrokerDenied)
+      }, grant, AbortSignal.timeout(5_000))
+      assert.equal(res.status, 302)
+      assert.deepEqual(res.redirectOutcome, {
+        kind: 'redirect_refused', reasonCode: 'staging_denylist', refusedTarget: `${APP_ORIGIN}/blocked`,
+      })
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
       assert.ok(denied.some(entry => entry.outcome === 'denied' && entry.reason?.includes('denylist')))
     } finally {
@@ -503,11 +507,13 @@ describe('admission, broker, and transport audit fixes', () => {
     })
     try {
       const grant = brokerGrant({ scopePolicy: scopePolicy() })
-      await assert.rejects(outside.executeHttp({
+      const res = await outside.executeHttp({
         hopCustody: 'host_choreography',
         egress: { plane: 'script_http', roundId: null },
         origin: APP_ORIGIN, method: 'GET', pathAndQuery: '/redirect', followRedirects: true,
-      }, grant, AbortSignal.timeout(5_000)), BrokerDenied)
+      }, grant, AbortSignal.timeout(5_000))
+      assert.ok(res.redirectOutcome?.kind === 'redirect_refused')
+      assert.equal(res.redirectOutcome.reasonCode, 'out_of_scope')
       assert.deepEqual(calls, [`${APP_ORIGIN}/redirect`])
     } finally {
       outside.closeTransport()

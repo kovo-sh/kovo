@@ -194,7 +194,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
     assert.deepEqual(denylisted, { disposition: 'denied_policy', denyReason: 'broker_denied' })
   })
 
-  test('the real broker denials carry policy codes: out_of_scope, exchange_hop_refused, explicit_denylist', async () => {
+  test('the real broker denials carry policy codes; a refused redirect settles its 3xx with one', async () => {
     const codeOf = (broker: RequestBroker, g: Grant = grant()) =>
       broker
         .executeHttp(
@@ -210,7 +210,7 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
           AbortSignal.timeout(5_000),
         )
         .then(
-          () => null,
+          res => res.redirectOutcome,
           (e: unknown) => (e instanceof BrokerDenied ? e.reasonCode : e),
         )
     // A real grant scope policy that targets only another origin: the broker's own scope check refuses the dial.
@@ -219,10 +219,11 @@ describe('WireTap broker-denial disposition is keyed on BrokerDenied.reasonCode'
       scopePolicy: { mode: 'staging_isolated', targetOrigins: ['https://other.lab'] },
     }
     assert.equal(await codeOf(wireBroker(null), offPolicy), 'out_of_scope')
-    assert.equal(
-      await codeOf(wireBroker('https://quota.other.lab/rate-limit')),
-      'exchange_hop_refused',
-    )
+    assert.deepEqual(await codeOf(wireBroker('https://quota.other.lab/rate-limit')), {
+      kind: 'redirect_refused',
+      reasonCode: 'out_of_scope',
+      refusedTarget: 'https://quota.other.lab/rate-limit',
+    })
     assert.equal(
       await codeOf(wireBroker(null, { explicitDenylist: { pathPrefixes: ['/api/orders'] } })),
       'explicit_denylist',

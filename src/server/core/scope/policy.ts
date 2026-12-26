@@ -56,6 +56,7 @@ export {
   defaultEnvironmentMode,
 } from './policy-origins.ts'
 export type {
+  CanonicalPathAndQuery,
   EnvironmentMode,
   OriginRole,
   ScopePolicy,

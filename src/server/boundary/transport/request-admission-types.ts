@@ -9,6 +9,9 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { AdmissionGrant } from './request-admission.ts'
 import type { MultipartBodyPart, StateChangeApprovalContext } from './approval-judge.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
+import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type { AdmittedRequestTarget } from './admitted-request-target.ts'
+import type { AdmittedUploadBody } from './admitted-upload-body.ts'
 
 /** Internal redirect callback used by the broker to enforce the current effective scope policy. */
 export type AdmissionScopeHopValidator = (url: URL, redirectHop: boolean) => AdmissionDecision
@@ -104,11 +107,15 @@ export interface AdmissionRequest {
   origin: string
   method?: string | undefined
   pathAndQuery?: string | undefined
-  /** Host-only local-lab opt-in to preserve raw relative/encoded path segments on `kind: 'http'`. */
-  rawWirePath?: boolean | undefined
+  /** The sender follows no redirect of this request: only then may a local-lab target be `ambiguous`. */
+  singleHop?: boolean | undefined
   headers?: HeaderBag
   body?: string | undefined
   multipartParts?: readonly MultipartBodyPart[] | undefined
+  /** The raw binary body whose latin1 view `body` is (canonical base64). */
+  bodyBase64?: string | undefined
+  /** Host-minted evaluation challenges the request carries (`RuntimeHttpRequest.execMints`). */
+  execMints?: readonly RuntimeHostExecMint[] | undefined
   personaHandle?: string | null | undefined
   authMutation?: BrokerAuthMutation | undefined
   scopeHook?: ScopeHook | null | undefined
@@ -168,8 +175,10 @@ export interface AdmissionDecision {
   normalizedMethod: string
   normalizedOrigin: string | null
   normalizedPath: string
-  /** Verbatim wire request-target preserved ONLY for admitted host-only local-lab `rawWirePath` HTTP requests. */
-  rawPath?: string
+  /** The classified request target of an admitted HTTP request. */
+  target?: AdmittedRequestTarget
+  /** What an admitted HTTP request uploads. */
+  uploadBody?: AdmittedUploadBody
   localLab?: boolean
   parsedUrl?: URL
   classification?: RequestMutationClassification

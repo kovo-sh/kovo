@@ -122,6 +122,7 @@ import type {
   RuntimeHostCookieCustody,
   RuntimeRoundCaller,
 } from '../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeHostExecMint } from '../core/ports/kovo-scan-runtime-http.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
 import {
@@ -157,6 +158,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
   readonly roundMints?: readonly string[]
+  /** The round's evaluation challenges this hop carries (`RuntimeHttpRequest.execMints`); absent = none. */
+  readonly execMints?: readonly RuntimeHostExecMint[]
   /** The sending round, whichever of its jars (`session`) the hop rides: one egress judge serves all of them. */
   readonly round: RuntimeHopRound
   /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
@@ -349,6 +352,8 @@ export function toBrokerRequest(
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       hopCustody: req.hopCustody,
+      ...(req.execMints !== undefined ? { execMints: req.execMints } : {}),
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       egress: {
         plane: 'script_http',
         roundId: brokerRoundIdOf(req.round),

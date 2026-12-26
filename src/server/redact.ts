@@ -21,8 +21,8 @@ export { isSyntheticProbeSentinelValue } from './core/redact/redact-sentinel.ts'
 export { buildSecretEncodingVariants } from './core/redact/redact-variants.ts'
 export { compileSecretMatcher, SecretMatcher, type SecretMatcherOptions } from './core/redact/redact-matcher.ts'
 export {
-  redact, redactClipped, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport, redactProofReceiptDisplayText,
-  redactSignedUrlQueryParams, redactWithMatcher,
+  maskSecretSpans, redact, redactClipped, redactForExport, redactHeaders, redactJsonValue, redactJsonValueForExport,
+  redactProofReceiptDisplayText, redactSignedUrlQueryParams, redactWithMatcher,
 } from './core/redact/redact-heuristic.ts'
 export { isSafeMetadataPath, scanSecretHeaders, scanSecrets, sha256Prefix } from './core/redact/redact-scan.ts'
 export { type PiiRedactionOptions, redactPii, redactZdr, redactZdrJsonValue } from './core/redact/redact-pii.ts'

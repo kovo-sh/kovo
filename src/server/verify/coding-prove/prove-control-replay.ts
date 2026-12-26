@@ -34,7 +34,8 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { createdIdSwapsOf, remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
-import { replayProveWireBody } from './prove-recorded-wire-body.ts'
+import { rehandleExecMints } from './prove-exec-mints.ts'
+import { mapProveWireBodyText, replayProveWireBody } from './prove-recorded-wire-body.ts'
 import { effectiveRoundSignal, HOST_SETTLE_TIMER } from './prove-round-lifecycle.ts'
 import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../run-safety-budgets.ts'
 
@@ -183,6 +184,13 @@ export function replayRequestOf(
   }
 }
 
+/** `src` as {@link replayRequestOf} swaps it: the challenges in its sealed wire body named by their handles again. */
+function withHandledWireBody(state: RoundState, src: RecordedRoundExchange): RecordedRoundExchange {
+  if (src.wireRequestBody === undefined) return src
+  const named = rehandleExecMints(state, src.usedHandles)
+  return { ...src, wireRequestBody: mapProveWireBodyText(src.wireRequestBody, named) }
+}
+
 /** Re-send `src` verbatim (same persona, method, headers, wire body, CSRF binding) with each `[from, to]` handle swapped. */
 export function replayExchange(
   core: ProveHostCore,
@@ -190,7 +198,8 @@ export function replayExchange(
   src: RecordedRoundExchange,
   swaps: readonly HandleSwap[],
 ): Promise<RecordedRoundExchange> {
-  return dispatchExchange(core, state, src.actorPersona, replayRequestOf(src, swaps))
+  const req = replayRequestOf(withHandledWireBody(state, src), swaps)
+  return dispatchExchange(core, state, src.actorPersona, req)
 }
 
 /** A host cookie-swap replay: the recorded replayed exchange, or why the host sent nothing. */
@@ -324,7 +333,8 @@ export async function replayDifferentialArm(
   core.onCounter?.('coding_prove.control_replay.dispatched')
   const sent: RecordedRoundExchange[] = []
   for (const { src, swap } of steps) {
-    const req = { ...replayRequestOf(src, handleSwapsOf(swap)), csrf: binding.mode }
+    const replay = replayRequestOf(withHandledWireBody(state, src), handleSwapsOf(swap))
+    const req = { ...replay, csrf: binding.mode }
     sent.push(await dispatchExchange(core, state, src.actorPersona, req))
   }
   const [control, a, b] = sent

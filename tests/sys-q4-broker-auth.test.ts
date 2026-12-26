@@ -134,7 +134,7 @@ test('broker keeper records only complete calibrated success on the exact wire t
   assert.equal(truncated.bodyTruncated, true)
   assert.equal(broker.keeperStats().successes, 0)
   status = 403
-  await broker.executeHttp({ ...request, pathAndQuery: wireAlias, rawWirePath: true }, grant, signal)
+  await broker.executeHttp({ ...request, pathAndQuery: wireAlias, followRedirects: false }, grant, signal)
   assert.equal(wireTarget, wireAlias)
   assert.equal(refreshes, 0)
   status = 200

@@ -22,6 +22,7 @@ import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.t
 import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import type { BrokerBodyCaptureState, RawHttpResponse } from './broker-types.ts'
+import { maskBinarySecrets } from './broker-binary-mask.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
@@ -235,8 +236,8 @@ export function responseWireRequestAttestationOf(
 }
 
 /**
- * Response-body custody of one exchange: the redacted-bytes digest plus, for clean binary only, its exact bytes.
- * `utf8` = text path (no base64); `preserved` = clean binary; `secret_scrubbed` = base64 omitted and the capture
+ * Response-body custody of one exchange: the redacted-bytes digest plus, for a binary body, the bytes it covers.
+ * `utf8` = text path (no base64); `preserved` = clean binary; `masked` = binary with its secrets overwritten in place; `secret_scrubbed` = base64 omitted and the capture
  * explicitly flagged incomplete (`captureTruncated: true`): its text is a lossy, redacted decode of non-UTF-8 bytes,
  * never a faithful record of the wire (EP-W1 M4c: no silent omission).
  */
@@ -246,6 +247,13 @@ export type ResponseBodyCustody =
       readonly outcome: 'secret_scrubbed'
       readonly bodySha256: string
       readonly captureTruncated: true
+    }
+  | {
+      /** Uncompressed binary whose secret runs were overwritten at equal length; every other byte is the wire's own. */
+      readonly outcome: 'masked'
+      readonly bodySha256: string
+      readonly rawResponseBodyBase64: string
+      readonly maskedSpanCount: number
     }
   | {
       readonly outcome: 'preserved'
@@ -260,12 +268,12 @@ const sha256Hex = (data: string | Buffer): string => createHash('sha256').update
 
 /**
  * M1 lossless binary custody. Text bytes (well-formed UTF-8 with no binary data byte) keep the redacted-text digest and
- * no base64. A binary resource ({@link isBinaryResource}) is checked for every effective secret via `Buffer.indexOf`
- * BEFORE any base64, over its raw bytes AND every (nested) ZIP / gzip / tar member the shared codecs inflate
- * (`archive-member-bytes.ts`): a hit, an archive that cannot be read whole, any span the text redaction scrubbed
- * (encoded secret variants, secret-shaped values), or a `rawBody` that is not the bytes' decoding fails closed (no
- * base64; digest over the redacted text, never over plaintext secret bytes). Clean binary has nothing to redact, so its
- * exact bytes ARE the redacted bytes the digest covers.
+ * no base64. A binary resource ({@link isBinaryResource}) is checked for secrets over its raw bytes AND every (nested)
+ * ZIP / gzip / tar member the shared codecs inflate (`archive-member-bytes.ts`). A hit in an uncompressed body is
+ * overwritten in place (`masked`). It fails closed (`secret_scrubbed`: no base64; digest over the redacted text, never
+ * over plaintext secret bytes) for a hit in an archive, whose checksums an overwrite would break; for an archive that
+ * cannot be read whole; for a `rawBody` that is not the bytes' decoding; and for a hit the text redaction saw but the
+ * byte mask did not. Clean binary has nothing to redact, so its exact bytes ARE the redacted bytes the digest covers.
  */
 export function projectResponseBodyCustody(
   rawBytes: Buffer | undefined,
@@ -273,12 +281,21 @@ export function projectResponseBodyCustody(
     readonly rawBody: string
     readonly safeBody: string
     readonly effectiveSecrets: readonly NamedSecret[]
+    /** Host-minted canaries of the sending round: never masked. */
+    readonly canaries: readonly string[]
+    /** The response ceiling cut `rawBytes`. */
+    readonly clipped: boolean
   },
 ): ResponseBodyCustody {
   const { rawBody, safeBody, effectiveSecrets: secrets } = text
   if (rawBytes === undefined || !isBinaryResource(rawBytes)) {
     return { outcome: 'utf8', bodySha256: sha256Hex(safeBody) }
   }
+  const scrubbed = {
+    outcome: 'secret_scrubbed',
+    bodySha256: sha256Hex(safeBody),
+    captureTruncated: true,
+  } as const
   const exact = secrets.filter(s => s.value.length >= EXACT_SECRET_MIN_CHARS)
   const carriesSecret = (view: Uint8Array): boolean =>
     exact.some(
@@ -286,18 +303,30 @@ export function projectResponseBodyCustody(
     )
   const members = archiveMemberBytes(rawBytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
   if (
-    carriesSecret(rawBytes) ||
     members.kind === 'unscannable' ||
     members.views.some(carriesSecret) ||
-    safeBody !== rawBody ||
     rawBody !== rawBytes.toString('utf8')
-  ) {
-    return { outcome: 'secret_scrubbed', bodySha256: sha256Hex(safeBody), captureTruncated: true }
+  )
+    return scrubbed
+  if (!carriesSecret(rawBytes) && safeBody === rawBody) {
+    return {
+      outcome: 'preserved',
+      bodySha256: sha256Hex(rawBytes),
+      rawResponseBodyBase64: rawBytes.toString('base64'),
+    }
   }
+  if (members.views.length > 0) return scrubbed
+  const masked = maskBinarySecrets(rawBytes, {
+    secrets,
+    canaries: text.canaries,
+    clipped: text.clipped,
+  })
+  if (masked === null || masked.maskedSpanCount === 0) return scrubbed
   return {
-    outcome: 'preserved',
-    bodySha256: sha256Hex(rawBytes),
-    rawResponseBodyBase64: rawBytes.toString('base64'),
+    outcome: 'masked',
+    bodySha256: sha256Hex(masked.bytes),
+    rawResponseBodyBase64: masked.bytes.toString('base64'),
+    maskedSpanCount: masked.maskedSpanCount,
   }
 }
 
@@ -315,6 +344,7 @@ export function responseBodyCaptureProjection(
   switch (custody.outcome) {
     case 'utf8':
     case 'preserved':
+    case 'masked':
       return { bodyTruncated: ceilingCut }
     case 'secret_scrubbed':
       return { bodyTruncated: custody.captureTruncated, secretScrubbedBody: { ceilingCut } }
@@ -333,7 +363,8 @@ export function responseBodyCeilingCut(exchange: BrokerBodyCaptureState): boolea
 
 /**
  * Seam Edge E1 telemetry for one non-UTF-8 response body: `broker.response.binary_secret_scrub_checked` (with the
- * custody outcome; `secret_scrubbed` = base64 omitted) and, for clean binary, `broker.response.binary_preserved`.
+ * custody outcome; `secret_scrubbed` = base64 omitted) and `broker.response.binary_preserved` for clean binary or
+ * `broker.response.binary_masked` for a masked one.
  * Best-effort: a closed or failing event sink never alters the exchange.
  */
 export function emitBinaryCustodyEvents(
@@ -352,6 +383,14 @@ export function emitBinaryCustodyEvents(
       'Non-UTF-8 response body checked for exact-byte secrets before base64 custody.',
       detail,
     )
+    if (custody.outcome === 'masked') {
+      store.event(
+        runId,
+        'broker.response.binary_masked',
+        'Secret runs of a binary response body overwritten in place; every other byte kept as canonical base64.',
+        { ...detail, maskedSpanCount: custody.maskedSpanCount },
+      )
+    }
     if (custody.outcome === 'preserved') {
       store.event(
         runId,
@@ -435,8 +474,8 @@ function octetFaithfulText(bytes: Uint8Array): string {
 }
 
 /**
- * The octet-faithful text of a broker exchange's clean binary body (`rawResponseBodyBase64`: the exact captured bytes,
- * attested secret-free by {@link projectResponseBodyCustody}), the host fact log's raw body; `null` for a UTF-8 /
+ * The octet-faithful text of a broker exchange's binary body (`rawResponseBodyBase64`: the captured bytes, attested
+ * secret-free or secret-masked at equal length by {@link projectResponseBodyCustody}), the host fact log's raw body; `null` for a UTF-8 /
  * secret-scrubbed body (no exact bytes: the broker's text stays the record).
  *
  * WHATWG UTF-8 decoding turns an ill-formed sequence into U+FFFD (3 bytes), so a COMPLETE binary download would no longer
