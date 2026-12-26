@@ -7,7 +7,8 @@
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
  * opaque id, is not told from content; nor is an object that vanishes on its own before the owner's last read (a lifetime
- * that ran out, a read limit no answer counts down). Words, flags and sightings are read by where they sit on the wire, never
+ * that ran out, a read limit no answer counts down); nor is one word the owner sent alone, served in a record like the create's
+ * own answer, when that answer itself left members out. Words, flags and sightings are read by where they sit on the wire, never
  * by a list of names: a short word is content only in the member the owner sent it as and in a record served whole, a flag the create set may open the
  * object until the prober is refused it (or a sibling flagged alike), and a `404` denies only an object known to exist.
  */
@@ -723,12 +724,14 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     const leaksContent = [...(responseLeaves(term) ?? [])].some(
       v => answered.has(v.trim().toLowerCase()) && isFresh(v),
     )
-    // A word may be an enum a locked stub still shows. It counts only in the whole record: every record the create answered is
-    // served alike, member for member, and the one with the word holds all that the owner sent.
+    // A word may be an enum a locked stub still shows. It counts only in the whole record: the records served are the ones the
+    // create answered, member for member (a nested one vouches for no other), and the one with the word holds all the owner sent.
     const served = recordsNaming(term, atoms)
     const created = recordsNaming(setup, atoms)
     const isWhole =
-      created.length > 0 && created.every(was => served.some(now => answersAlike(was, now)))
+      created.length > 0 &&
+      created.every(was => served.some(now => answersAlike(was, now))) &&
+      served.every(now => created.some(was => answersAlike(was, now)))
     const isWord = ([k, v]: [string, unknown]): boolean =>
       typeof v === 'string' && !atoms.includes(v) && sentAuthoredWord(planned, k, v) && isFresh(v)
     const holdsSent = (now: Record<string, unknown>): boolean =>

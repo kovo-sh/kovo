@@ -96,6 +96,14 @@ describe('a create whose only content is one word', () => {
     })
     const view = { id, title: null, status, version: inner }
     assert.equal(verdict(patched(outer, 'hop2_prb', { body: JSON.stringify(view) })), false)
+    // Nor does one that repeats a create's short answer vouch for the restricted record around it.
+    const nestedRef = corpus.find(c => c.id.includes('nested-ref-vouches-locked-stub'))!
+    assert.equal(verdict(nestedRef), false)
+    for (const short of [{ id }, { id, status }]) {
+      const c = patched(wordOnly, 'hop1_ex', { body: JSON.stringify(short) })
+      const locked = { id, status, title: null, restricted: true, access_request: short }
+      assert.equal(verdict(patched(c, 'hop2_prb', { body: JSON.stringify(locked) })), false)
+    }
   })
 
   it('TP twin: confirms the whole record beside a lifecycle word, a null, a later instant and an envelope', () => {
