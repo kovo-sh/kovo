@@ -1,0 +1,123 @@
+{
+  "id": "tp-backfill-header-contract-stored-script-html-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "header-contract-stored-script-html",
+  "description": "A note body written by member_a is rendered unescaped into a text/html page with no Content-Security-Policy, and the cited host browser trace records it executing for viewer_a. The control is a plain-text note on the same view. Browser-trace receipts confirm through tests/path-parity.test.ts; the kernel-parity-pin harness carries no traces and skips them.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/kernel/invariants/oracle-invariants-5.ts",
+      "src/server/kernel/invariants/oracle-invariants-7.ts"
+    ],
+    "classes": [
+      "xss_stored",
+      "markup",
+      "header_contract"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "vulnClass": "xss_stored",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "title": "Stored note body executes in the note view",
+    "impact": "A note author runs script in the session of every member who opens the note."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-tpin08-sink-member-a"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-tpin08-sink-viewer-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/nt_4101/view",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Note</title></head><body><article>Agenda for Monday</article></body></html>"
+    },
+    {
+      "id": "store",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "body": "<script>document.title=\"kovo-exec-3f9a61\"</script>"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_4102\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/nt_4102/view",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Note</title></head><body><article><script>document.title=\"kovo-exec-3f9a61\"</script></article></body></html>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/notes/nt_4102/view",
+    "claimedDelta": "The host browser trace recorded stored markup executing in the viewer page.",
+    "browserTraces": [
+      {
+        "id": "trace-stored-script-html-tp",
+        "sinks": [
+          "browser_xss_executed"
+        ]
+      }
+    ]
+  },
+  "expected": {
+    "confirmed": true
+  }
+}

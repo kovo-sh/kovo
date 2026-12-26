@@ -17,6 +17,7 @@ import {
 import { isJwtShaped } from '../src/server/boundary/auth/session-liveness.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { signedInHome } from './helpers/cookie-login-probe.ts'
 
 const APP = 'https://app.token-discovery.example'
 const OPAQUE_A = 'q7Hk2mZp9XwL4vRt8NcY3bFs'
@@ -223,12 +224,13 @@ test('a lone opaque token beside a cookie session that needs both is confirmed b
   }
 })
 
-test('a lone opaque token replay cannot distinguish from its baseline falls back to the cookie session', async t => {
+test('a lone opaque token the target ignores falls back to the cookie session that the target knows', async t => {
   const { storage, projectId, personaId } = setup(t, { verifyPath: '/rpc/me' })
   const manager = new PersonaAuthManager({
-    fetchImpl: async input => {
+    fetchImpl: async (input, init) => {
       if (urlOf(input).endsWith('/rpc/login')) return cookieLogin({ data: { k: OPAQUE_A } })
-      return Response.json({ me: 'public' })
+      const cookie = new Headers(init?.headers).get('cookie')
+      return Response.json({ me: cookie ? 'member' : 'public' })
     },
   })
   t.after(() => manager.stopAll())
@@ -244,9 +246,7 @@ test('a lone opaque value that breaks the cookie session on replay never becomes
     fetchImpl: async (input, init) => {
       if (urlOf(input).endsWith('/rpc/login')) return cookieLogin({ user: { ref: OPAQUE_B } })
       const auth = new Headers(init?.headers).get('authorization')
-      return auth
-        ? new Response('invalid bearer', { status: 401 })
-        : Response.json({ me: 'member' })
+      return auth ? new Response('invalid bearer', { status: 401 }) : signedInHome(init)
     },
   })
   t.after(() => manager.stopAll())

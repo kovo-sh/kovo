@@ -455,7 +455,8 @@ class ProcessContainerEngine implements ContainerEngine {
   #create(args: readonly string[]): Container {
     const { flags, rest } = parseArgs(args)
     const [image = '', ...cmd] = rest
-    const entrypoint = flags.get('--entrypoint') ?? []
+    // As the real engines do: `--entrypoint ''` clears the entrypoint, so the command runs on its own.
+    const entrypoint = (flags.get('--entrypoint') ?? []).filter(head => head !== '')
     const id = hexId()
     const network = flags.get('--network')?.[0] ?? 'none'
     const container: Container = {

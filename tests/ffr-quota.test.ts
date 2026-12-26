@@ -30,8 +30,9 @@ async function limitsOf(hostConfig: unknown, env: NodeJS.ProcessEnv = {}) {
   }
   const exec = { run: async () => JSON.stringify(doc), readSession: HERMETIC_READS }
   const signal = new AbortController().signal
-  const { quotas } = await readAttachForkTemplate(exec, 'app-a-web-1', ORIGIN, signal)
-  return mirrorContainerQuotas(quotas, env)
+  const read = await readAttachForkTemplate(exec, 'app-a-web-1', ORIGIN, signal)
+  if (read.kind !== 'template') return assert.fail(read.kind)
+  return mirrorContainerQuotas(read.template.quotas, env)
 }
 
 describe('the limits read from the primary', () => {

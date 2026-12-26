@@ -421,12 +421,14 @@ describe('a session that expires inside a lab fork', () => {
       return { ...run, sibling: { ...s0, forkId: 'fork-2' } }
     }
     const lines = (seen: readonly Seen[]) => seen.map(s => s.line)
+    /** A cookie login, then its `verifyPath` read as an anonymous visitor and with the new cookie. */
+    const signIn = ['POST /api/login', 'GET /api/me', 'GET /api/me']
 
     it('signs in before its first hop, on that fork alone', async t => {
       const { live, fork, send, sibling, events } = await learned(t)
       const read = await send('alice', 'GET', '/api/notes/alice', { forkDial: sibling })
       assert.equal(read.status, 200, read.body)
-      assert.deepEqual(lines(fork.seen), ['POST /api/login', 'GET /api/notes/alice'])
+      assert.deepEqual(lines(fork.seen), [...signIn, 'GET /api/notes/alice'])
       const denied = await send('alice', 'POST', '/api/notes/bob', { forkDial: sibling })
       assert.equal(denied.status, 403, 'the upfront login is still only alice')
       assert.equal(events(FORK_LOGIN_LATCHED_EVENT).length, 1)
@@ -441,7 +443,7 @@ describe('a session that expires inside a lab fork', () => {
         ['fork-4', null],
       ] as const)
         await send('alice', 'GET', '/api/me', { forkDial: { ...sibling, forkId, s0Epoch } })
-      const bounceThenHeal = ['GET /api/me', 'POST /api/login', 'GET /api/me']
+      const bounceThenHeal = ['GET /api/me', ...signIn, 'GET /api/me']
       assert.deepEqual(lines(fork.seen), [bounceThenHeal, bounceThenHeal, bounceThenHeal].flat())
     })
 

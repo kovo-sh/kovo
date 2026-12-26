@@ -1,14 +1,21 @@
 import type { AuthBrowserContext, AuthBrowserPage } from './auth-browser-driver.ts'
-import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { appSessionStorage, sessionStorageInitScript } from '../custody/session-snapshot-codec.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
 import { custodyErrorDetail } from '../browser/browser-custody-failure.ts'
 
 /** A storage plane the snapshot could not read: its absence from the state is a failed read, never an empty plane. */
-export interface UnreadStoragePlane {
-  readonly plane: 'indexeddb' | 'session_storage'
-  readonly detail: string
-}
+export type UnreadStoragePlane =
+  /** Playwright reads IndexedDB for the whole context, so a failed read loses it for every origin. */
+  | { readonly plane: 'indexeddb'; readonly scope: 'context'; readonly detail: string }
+  /** `sessionStorage` is read from one page; `origin` is that page's (`null`: an opaque one). */
+  | {
+      readonly plane: 'session_storage'
+      readonly scope: 'origin'
+      readonly origin: CanonicalOrigin | null
+      readonly detail: string
+    }
 
 /** A sign-in context's snapshot: what was read, and every plane that was not (`[]`: the state is complete). */
 export interface ContextStorageRead {
@@ -22,10 +29,10 @@ type SessionStorageRead =
   | { readonly kind: 'read'; readonly entries: StorageEntries }
   | { readonly kind: 'unread'; readonly plane: UnreadStoragePlane }
 
-function unreadPlane(plane: UnreadStoragePlane['plane'], err: unknown): UnreadStoragePlane {
+function unreadDetail(plane: UnreadStoragePlane['plane'], err: unknown): string {
   const detail = custodyErrorDetail(err)
   console.warn(JSON.stringify({ type: `auth.${plane}.unread`, error: detail }))
-  return { plane, detail }
+  return detail
 }
 
 /** One line naming the planes a snapshot lacks, for the operator or the sign-in's own refusal. */
@@ -34,18 +41,22 @@ export const unreadPlanesNote = (unread: readonly UnreadStoragePlane[]): string 
 
 /** `sessionStorage` of the page's current document; `unread` when the page cannot be read (an opaque origin). */
 async function readSessionStorage(
-  page: Pick<AuthBrowserPage, 'evaluate'>,
+  page: Pick<AuthBrowserPage, 'evaluate' | 'url'>,
 ): Promise<SessionStorageRead> {
+  const unread = (err: unknown): SessionStorageRead => {
+    const detail = unreadDetail('session_storage', err)
+    const origin = toCanonicalOrigin(page.url())
+    return { kind: 'unread', plane: { plane: 'session_storage', scope: 'origin', origin, detail } }
+  }
   try {
     const values: unknown = await page.evaluate(() => ({ ...window.sessionStorage }))
-    if (values === null || typeof values !== 'object')
-      return { kind: 'unread', plane: unreadPlane('session_storage', 'page returned no storage') }
+    if (values === null || typeof values !== 'object') return unread('page returned no storage')
     const entries = Object.entries(appSessionStorage(values as Record<string, string>)).flatMap(
       ([name, value]) => (typeof value === 'string' ? [{ name, value }] : []),
     )
     return { kind: 'read', entries }
   } catch (err) {
-    return { kind: 'unread', plane: unreadPlane('session_storage', err) }
+    return unread(err)
   }
 }
 
@@ -61,7 +72,11 @@ export async function readContextStorageState(
   const unread: UnreadStoragePlane[] = []
   const state = await context.storageState({ indexedDB: true }).catch(async (err: unknown) => {
     const plain = await context.storageState()
-    unread.push(unreadPlane('indexeddb', err))
+    unread.push({
+      plane: 'indexeddb',
+      scope: 'context',
+      detail: unreadDetail('indexeddb', err),
+    })
     return plain
   })
   const session = await readSessionStorage(page)
@@ -74,31 +89,46 @@ export async function readContextStorageState(
   return { state: { ...state, origins: [...others, { ...own, sessionStorage }] }, unread }
 }
 
+/** The stored origins that get `lost` back: every one for a context-wide plane, one for a page's own. */
+function restoredFrom(
+  lost: UnreadStoragePlane,
+  prior: PlaywrightStorageState,
+  settledOrigin: CanonicalOrigin,
+): PlaywrightStorageState['origins'] {
+  switch (lost.plane) {
+    case 'indexeddb':
+      return prior.origins.flatMap(({ origin, indexedDB }) =>
+        indexedDB ? [{ origin, localStorage: [], indexedDB }] : [],
+      )
+    case 'session_storage':
+      return prior.origins.flatMap(({ origin, sessionStorage }) =>
+        origin === (lost.origin ?? settledOrigin) && sessionStorage
+          ? [{ origin, localStorage: [], sessionStorage }]
+          : [],
+      )
+    default:
+      return assertNever(lost)
+  }
+}
+
 /**
- * A refreshed snapshot with the stored planes its own read lost at `origin` carried forward: a failed read never
- * replaces a stored plane with an empty one. A plane that was read (even empty) always wins.
+ * A refreshed snapshot with the stored planes its own read lost carried forward: a failed read never replaces a stored
+ * plane with an empty one. A plane that was read (even empty) always wins. `settledOrigin` is the page the refresh
+ * settled on.
  */
 export function carryUnreadPlanes(
   read: ContextStorageRead,
   prior: PlaywrightStorageState,
-  origin: CanonicalOrigin,
+  settledOrigin: CanonicalOrigin,
 ): PlaywrightStorageState {
-  const held = prior.origins.find(entry => entry.origin === origin)
-  if (held === undefined || read.unread.length === 0) return read.state
-  const lost = new Set(read.unread.map(u => u.plane))
-  const own = read.state.origins.find(entry => entry.origin === origin) ?? {
-    origin,
-    localStorage: [],
+  const origins = new Map(read.state.origins.map(entry => [entry.origin, entry]))
+  for (const lost of read.unread) {
+    for (const held of restoredFrom(lost, prior, settledOrigin)) {
+      const own = origins.get(held.origin)
+      origins.set(held.origin, own ? { ...own, ...held, localStorage: own.localStorage } : held)
+    }
   }
-  const merged = {
-    ...own,
-    ...(lost.has('session_storage') && held.sessionStorage
-      ? { sessionStorage: held.sessionStorage }
-      : {}),
-    ...(lost.has('indexeddb') && held.indexedDB ? { indexedDB: held.indexedDB } : {}),
-  }
-  const others = read.state.origins.filter(entry => entry.origin !== origin)
-  return { ...read.state, origins: [...others, merged] }
+  return { ...read.state, origins: [...origins.values()] }
 }
 
 /** Seed `state`'s `sessionStorage`, which `newContext({ storageState })` ignores, before any page of `context` opens. */

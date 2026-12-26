@@ -14,6 +14,7 @@ import { PersonaAuthError, PersonaAuthManager } from '../src/server/boundary/aut
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import type { PersonaLoginConfig } from '../src/domain.ts'
 import { Store } from '../src/server/store.ts'
+import { signedInHome } from './helpers/cookie-login-probe.ts'
 
 const APP = 'https://app.challenge.example'
 const EMAIL = 'member@app.challenge.example'
@@ -60,8 +61,9 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
 
 test('2xx JSON login mentioning recaptcha / turnstile / two_factor_enabled mints a cookie session', async t => {
   const { storage, projectId, personaId } = setup(t)
-  const result = await manager(() =>
-    json(
+  const result = await manager((_url, init) => {
+    if (init?.method === 'GET') return signedInHome(init)
+    return json(
       {
         ok: true,
         user: {
@@ -74,8 +76,8 @@ test('2xx JSON login mentioning recaptcha / turnstile / two_factor_enabled mints
       },
       200,
       { 'set-cookie': 'sid=session_cookie_value_123456; Path=/; HttpOnly; Secure' },
-    ),
-  ).authenticatePersona(storage, projectId, personaId)
+    )
+  }).authenticatePersona(storage, projectId, personaId)
   assert.equal(result.headerType, 'cookie')
   assert.match(result.session?.value ?? '', /sid=session_cookie_value_123456/)
 })
@@ -107,6 +109,7 @@ test('CSRF prefetch page embedding a challenge widget script still seeds the CSR
         { status: 200, headers: { 'content-type': 'text/html' } },
       )
     }
+    if (init?.method === 'GET') return signedInHome(init)
     seen.push(Object.fromEntries(new Headers(init?.headers).entries()))
     return json({ ok: true }, 200, { 'set-cookie': 'sid=after_csrf_cookie_7788; Path=/; Secure' })
   }).authenticatePersona(storage, projectId, personaId)

@@ -9,7 +9,7 @@
  * the declared method; a 307 / 308 keeps the previous hop's method; every other 3xx is followed as a `GET`. Keyed weakly
  * by exchange identity, so the walk runs over the visit's live exchanges (`assembleProbeVisitResult`), never over an
  * egress-sanitized copy. A live page keeps every root document it loaded, in order ({@link DocumentNavigationLog}),
- * with the same-document routes page script moved to recorded beside the wire load, never over it.
+ * and a popup's under the popup ({@link PopupDocumentPool}).
  *
  * Session seeding: what a context opens with of a persona's session, and how an open page follows the broker jar. A
  * Mode 1 context gets the client-readable state alone: the cookies `document.cookie` may show, web storage and
@@ -47,8 +47,6 @@ import type { BrowserSeedCookie } from './scoped-browser.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { WireTapBrokerScope } from './wire-tap.ts'
 import { wireHref } from './wire-tap-nav-ledger.ts'
-import { hostCdpSessionOf } from './browser-witness-cdp.ts'
-import { cdpObj, type CdpJson } from './browser-witness-wire-ledger.ts'
 
 /** Structural Playwright `Request` members the navigation fact is read from. */
 export interface NavigationRequestFacts {
@@ -242,14 +240,13 @@ export function scrubDocumentLoad(
 }
 
 /**
- * One root document a live page loaded: its wire chain (server redirects included, immutable) and, beside it, the
- * same-document routes (`history.pushState` / `replaceState` / fragment) Chromium reported while it was committed.
+ * One document a window of a live page loaded: its wire chain (server redirects included, immutable). A route page
+ * script moved it to (`history.pushState`) is no load and never appears here.
  */
 export interface DocumentNavigationFact {
   readonly wire: RuntimeBrowserDocumentLoad
   /** Host clock when the final hop's response landed, before Chromium was fulfilled with it. */
   readonly respondedAtMs: number
-  readonly sameDocumentRoutes: readonly { readonly url: string }[]
 }
 
 /** One brokered root-document response, noted before Chromium is fulfilled with it. */
@@ -274,7 +271,7 @@ export function followedRedirectOf(exchange: BrokerExchangeResult): URL | null {
 }
 
 interface LoggedDocument {
-  readonly fact: Omit<DocumentNavigationFact, 'sameDocumentRoutes'>
+  readonly fact: DocumentNavigationFact
   /**
    * The raw URL (no fragment) Chromium commits for it: the host-side join key against its commit events. A document that
    * ended in a followed redirect commits at the redirect target.
@@ -282,98 +279,105 @@ interface LoggedDocument {
   readonly commitsAt: string | null
   /** The last hop is a redirect Chromium was handed: a brokered response at `commitsAt` extends this chain. */
   readonly redirecting: boolean
-  readonly routes: { readonly url: string }[]
-  committed: boolean
 }
 
 /**
- * The ordered root documents of one live page lease. Wire loads come from the WireTap alone; a CDP session only adds
- * `Page.navigatedWithinDocument` routes to the document whose commit (`Page.frameNavigated`) it last saw. A commit that
- * joins no brokered document (`about:blank`, an error page) owns no fact, so its routes are dropped, never re-homed.
- * Each redirect hop the WireTap brokers extends its chain; were one followed past the WireTap, the load would end on its
- * 3xx hop: a document behind an unbrokered hop is never claimed as witnessed.
+ * The ordered documents of one window of a live page lease. Wire loads come from the WireTap alone. Each redirect hop the
+ * WireTap brokers extends its chain; were one followed past the WireTap, the load would end on its 3xx hop: a document
+ * behind an unbrokered hop is never claimed as witnessed.
  */
 export class DocumentNavigationLog {
   readonly #scrub: (text: string) => string
   readonly #documents: LoggedDocument[] = []
-  #current: LoggedDocument | null = null
-  #mainFrameId: unknown = null
 
   constructor(scrub: (text: string) => string) {
     this.#scrub = scrub
-  }
-
-  /** Follow the root page's commits and same-document routes; without a CDP session no route is ever recorded. */
-  async attach(page: { context(): unknown }): Promise<void> {
-    try {
-      const session = await hostCdpSessionOf(page.context(), page)
-      if (session === null) return
-      session.on('Page.frameNavigated', params => this.#onCommitted(cdpObj(cdpObj(params).frame)))
-      session.on('Page.navigatedWithinDocument', params => this.#onSameDocument(cdpObj(params)))
-      await session.send('Page.enable')
-    } catch (err) {
-      console.warn(
-        `same-document route custody unavailable: ${err instanceof Error ? err.message : String(err)}`,
-      )
-    }
   }
 
   /** Append one root-document response; one at the target of the redirect just handed out extends that chain. */
   noteResponse(response: RootDocumentResponse): void {
     const { url, status, exchangeRef, redirect, respondedAtMs } = response
     const href = wireHref(url)
-    const last = this.#documents.at(-1)
-    const extended = last?.redirecting === true && href !== null && last.commitsAt === href
-    const prior = extended ? last.fact.wire.hops : []
+    const extended = this.redirectsTo(href)
+    const prior = extended ? (this.#documents.at(-1)?.fact.wire.hops ?? []) : []
     if (extended) this.#documents.pop()
     if (redirect === null && !commitsDocument(status)) return
     const hop = Object.freeze(documentHopOf(this.#scrub(url), status, exchangeRef))
     const hops = Object.freeze([...prior, hop])
     const wire = Object.freeze({ url: (hops[0] ?? hop).url, finalUrl: hop.url, status, hops })
     this.#documents.push({
-      fact: { wire, respondedAtMs },
+      fact: Object.freeze({ wire, respondedAtMs }),
       commitsAt: redirect === null ? href : wireHref(redirect.href),
       redirecting: redirect !== null,
-      routes: [],
-      committed: false,
     })
   }
 
-  /** Every root document so far, in wire order. */
+  /** The last response handed Chromium a redirect to `href`, still unanswered. */
+  redirectsTo(href: string | null): boolean {
+    const last = this.#documents.at(-1)
+    return href !== null && last?.redirecting === true && last.commitsAt === href
+  }
+
+  /** The last document answered here is the one Chromium commits at `href`. */
+  endsAt(href: string | null): boolean {
+    const last = this.#documents.at(-1)
+    return href !== null && last?.redirecting === false && last.commitsAt === href
+  }
+
+  /** Every document so far, in wire order. */
   facts(): readonly DocumentNavigationFact[] {
-    return Object.freeze(
-      this.#documents.map(({ fact, routes }) =>
-        Object.freeze({ ...fact, sameDocumentRoutes: Object.freeze([...routes]) }),
-      ),
-    )
-  }
-
-  #onCommitted({ id, parentId, url }: CdpJson): void {
-    if (parentId !== undefined) return
-    this.#mainFrameId = id
-    const href = typeof url === 'string' ? wireHref(url) : null
-    const document =
-      href === null
-        ? undefined
-        : this.#documents.findLast(d => !d.committed && d.commitsAt === href)
-    if (document !== undefined) document.committed = true
-    this.#current = document ?? null
-  }
-
-  #onSameDocument({ frameId, url }: CdpJson): void {
-    if (typeof url !== 'string' || frameId !== this.#mainFrameId) return
-    this.#current?.routes.push(Object.freeze({ url: this.#scrub(url) }))
+    return Object.freeze(this.#documents.map(d => d.fact))
   }
 }
 
-/** Page script had routed `document` to `frameUrl` (`pushState` / `replaceState` / fragment) without a wire load. */
-export function routedWithinDocument(document: DocumentNavigationFact, frameUrl: string): boolean {
-  const href = wireHref(frameUrl)
-  return (
-    href !== null &&
-    wireHref(document.wire.finalUrl) !== href &&
-    document.sameDocumentRoutes.some(r => wireHref(r.url) === href)
-  )
+/**
+ * Whether `request` loads a document into a window other than the root page: its frame is another page's main frame, or
+ * Playwright has no frame for it yet (a popup's very first navigation). An iframe has a parent frame and never matches.
+ */
+export function isPopupDocumentRequest(request: PopupNavigationFacts): boolean {
+  if (request.resourceType() !== 'document' || !request.isNavigationRequest()) return false
+  const frame = frameOrNull(request)
+  if (frame === FRAMELESS) return true
+  return !rootDocumentFrames.has(frame) && request.frame().parentFrame() === null
+}
+
+/** Structural Playwright `Request` members a popup's navigation is read from. */
+export interface PopupNavigationFacts extends NavigationRequestFacts {
+  frame(): { parentFrame(): object | null }
+}
+
+/**
+ * Brokered popup documents no window committed yet. Chromium names no frame for a popup's first request, so a response
+ * joins its window when that window commits its URL. Two unclaimed documents of one URL are ambiguous: neither is ever
+ * claimed (fail closed).
+ */
+export class PopupDocumentPool {
+  readonly #chains: DocumentNavigationLog[] = []
+  readonly #scrub: (text: string) => string
+
+  constructor(scrub: (text: string) => string) {
+    this.#scrub = scrub
+  }
+
+  noteResponse(response: RootDocumentResponse): void {
+    const href = wireHref(response.url)
+    const redirecting = this.#chains.filter(c => c.redirectsTo(href))
+    const [only] = redirecting
+    if (only !== undefined && redirecting.length === 1) return only.noteResponse(response)
+    const chain = new DocumentNavigationLog(this.#scrub)
+    chain.noteResponse(response)
+    this.#chains.push(chain)
+  }
+
+  /** The documents a window that just committed `url` loaded; empty when none, or more than one, answers it. */
+  claim(url: string): readonly DocumentNavigationFact[] {
+    const href = wireHref(url)
+    const at = this.#chains.filter(c => c.endsAt(href))
+    const [only] = at
+    if (only === undefined || at.length !== 1) return []
+    this.#chains.splice(this.#chains.indexOf(only), 1)
+    return only.facts()
+  }
 }
 
 /**
