@@ -255,10 +255,7 @@ test('a damaged run database is listed when the run is named', t => {
 })
 
 test('a run in an older format is refused as such and never listed', t => {
-  for (const sql of [
-    'ALTER TABLE assignments DROP COLUMN session_id',
-    'DROP TABLE personas',
-  ]) {
+  for (const sql of ['ALTER TABLE assignments DROP COLUMN session_id', 'DROP TABLE personas']) {
     const f = fixture(t)
     const db = new DatabaseSync(join(f.data, 'kovo.sqlite'))
     db.exec('PRAGMA foreign_keys = OFF')

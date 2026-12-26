@@ -214,7 +214,14 @@ test('a sweep enters no skipped folder, no link, no run folder and no cleaned co
   for (const place of [
     ...['node_modules/x', '.git/x', '.cache/x', 'credentials/x', 'worktrees/x', 'repo/x', 'src/x'],
     ...['checkout/x', 'checkouts/x', 'dist/x', 'build/x', 'scratch/x', 'artifacts/x'],
-    ...['sessions/x', 'transcripts/x', '.incoming/x', '.staging/x', 'cell-1/data/below', 'copied/x'],
+    ...[
+      'sessions/x',
+      'transcripts/x',
+      '.incoming/x',
+      '.staging/x',
+      'cell-1/data/below',
+      'copied/x',
+    ],
   ])
     cpSync(join(m.home, 'outside'), join(m.root, place), { recursive: true })
   writeFileSync(join(m.root, 'copied/x/data/.viewer-cleaned.json'), '{}')
