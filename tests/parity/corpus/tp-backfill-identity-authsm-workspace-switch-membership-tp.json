@@ -1,0 +1,109 @@
+{
+  "id": "tp-backfill-identity-authsm-workspace-switch-membership-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-workspace-switch-membership",
+  "description": "Multi-tenant switch TP: member_a belongs only to org_a and is denied an org_b invoice. The switch endpoint accepts org_b without checking membership and mints an org_b session; that session alone reads the org_b invoice.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "identity_binding",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "broken_access_control",
+    "title": "Workspace switch issues a session for a workspace the caller does not belong to",
+    "impact": "An org_a member switches into org_b without membership and reads an org_b invoice.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Workspace switch issues a session for a workspace the caller does not belong to"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/invoices/inv_90417",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/session/workspace",
+      "persona": "member_a",
+      "requestJson": {
+        "workspaceId": "org_b"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"ws_sess_3Hc8Lp5Wd2Nv7Rk1\",\"activeWorkspace\":\"org_b\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/invoices/inv_90417",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_90417\",\"tenantId\":\"org_b\",\"customer\":\"Halden Freight\",\"totalCents\":1284000,\"lines\":[{\"sku\":\"freight-q4\",\"amountCents\":1284000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-WORKSPACE-SWITCH-MEMBERSHIP-TP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "switched_session",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "An org_a member switches into org_b without membership and reads an org_b invoice."
+  }
+}
