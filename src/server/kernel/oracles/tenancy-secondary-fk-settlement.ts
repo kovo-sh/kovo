@@ -51,6 +51,9 @@ import {
   servedCustodyMayHold,
 } from './tenancy-visibility.ts'
 import { sealedBareGet } from '../support/bare-object-action-get.ts'
+import { attachRecordsOf, objectReadbackCarries } from '../support/secondary-fk-leaf.ts'
+import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
+import { transcriptWriteHeld } from '../support/write-held.ts'
 import {
   dataPayloadContainsCanary,
   emptyEvidence,
@@ -492,6 +495,33 @@ export function settleSecondaryFkControls(
         evPub,
       )
   }
+  // `c60-dc536a9fe8`: the reader's later reads of the target must still show the mutation, on a leg that credited it.
+  const beforeData = stripErrorSubtrees(beforeFact.responseJson)
+  const legs = [
+    (data: unknown): boolean =>
+      isVictimReadback && objectReadbackCarries(data, beforeData, victimFkId, mutationCanary),
+    (data: unknown): boolean =>
+      attachRecordsOf(data, beforeData, c.fkLeafPath, victimFkId, mutationCanary).length > 0,
+  ].filter(shows => shows(stripErrorSubtrees(afterFact.responseJson)))
+  const witnessArms = c.witness
+    ? [...c.witness.ownWrites.map(w => w.exchange), c.witness.controlAfterRead]
+    : []
+  const held = transcriptWriteHeld({
+    exchanges: graph.exchanges,
+    probe: probeFact,
+    before: beforeFact,
+    readback: afterFact,
+    targetId: victimFkId,
+    // The own-FK control creates add rows beside the probe's: they never explain its record's absence.
+    controls: [...allAnon, ...witnessArms].map(x => graph.exchangesById.get(oracleFactId(x))),
+    stillShown: later => legs.some(shows => shows(stripErrorSubtrees(later.responseJson))),
+  })
+  if (!held)
+    return fail(
+      'secondary_fk_not_persisted_in_object',
+      'write did not hold over later reads of the readback target',
+      evPub,
+    )
   return {
     confirmed: true,
     oracleId: 'tenancy_canary',

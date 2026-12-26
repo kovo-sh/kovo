@@ -6,6 +6,7 @@ import { isHttp2xx, servedRecord } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
+import { transcriptWriteHeld } from '../support/write-held.ts'
 import {
   dataPayloadContainsCanary,
   dataPayloadMayContainCanary,
@@ -305,6 +306,7 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
     : null
   if (peerCode) return fail(peerCode, 'peer control', evPub)
   let deletedReadback: FactExchange | null = null // `delete`: the cited owner readback `deleteHeld` judges last
+  let writeHolds: (() => boolean) | null = null // `write`: the cited owner readback's hold, judged last too
   if (mode === 'write' || mode === 'delete') {
     const after = input.afterReadExchange
     const noAfter = 'missing_or_invalid_after_readback'
@@ -327,15 +329,20 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       const aj = stripErrorSubtrees(responseLeaf(afterFact)),
         mut = input.mutationCanary!,
         fw = peer ? null : made?.formWrite // DJ6-S1 W3 (G1): the form write leg's A holds ONE record of K and M
+      const boundIn = (f: FactExchange, json: unknown): boolean =>
+        objectBoundCanary(json, victimId, mut) ||
+        (victimId === subId && subtreeContainsCanary(json, mut)) ||
+        (!peer && !!made?.holds(f, victimId, mut)) // C62: a peer's team feed is no write
+      const direct = boundIn(afterFact, aj)
+      const viaForm =
+        fw?.afterFact === afterFact &&
+        ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held'
       if (
         afterFact.semanticOutcome !== 'ok' ||
         afterFact.hasTypedDenialError ||
         !(
-          objectBoundCanary(aj, victimId, mut) ||
-          (victimId === subId && subtreeContainsCanary(aj, mut)) ||
-          (!peer && !!made?.holds(afterFact, victimId, mut)) || // C62: a peer's team feed is no write
-          (fw?.afterFact === afterFact &&
-            ownerRecordHolds(fw.view, fw.after, fw.key, mut, null) === 'held') ||
+          direct ||
+          viaForm ||
           // DB-BINDING S1: the DB span's post-probe read and the owner's sealed readback hold M in the bound row.
           (dbCreate.kind === 'db_create_attested' &&
             dbCreate.id === victimId &&
@@ -344,6 +351,23 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
       ) {
         return fail('mutation_canary_not_in_bound_object', 'mutation absent from object', evPub)
       }
+      // `c60-b50602e34c`: a later owner read holds the write only on the very leg that credited `after`.
+      writeHolds = () =>
+        transcriptWriteHeld({
+          exchanges: graph.exchanges,
+          probe: probeFact,
+          before: anchorFact,
+          readback: afterFact,
+          targetId: victimId,
+          controls: allAnon.map(a => graph.exchangesById.get(oracleFactId(a))),
+          stillShown: (later, view, ref) => {
+            if (direct) return boundIn(later, stripErrorSubtrees(responseLeaf(later)))
+            if (viaForm && fw)
+              return ownerRecordHolds(view, { ...fw.after, ref }, fw.key, mut, null) === 'held'
+            const ex = pending.find(x => graph.exchangesById.get(oracleFactId(x)) === later)
+            return ex !== undefined && dataPayloadContainsCanary(ex, later, mut)
+          },
+        })
     } else if (!victimCanaryDeleted(after, anchorFact, afterFact, input.victimCanary)) {
       return fail('victim_canary_not_deleted', 'deletion unproven', evPub)
     } else deletedReadback = afterFact
@@ -429,6 +453,12 @@ export function settleTenancyControls(c: ProbedClaim): TenancyCanaryVerdict {
   const polarity = { kind: 'whole_ok_gone', stillGone } as const
   if (deletedReadback !== null && !transcriptDeleteHeld(graph.exchanges, deletedReadback, polarity))
     return fail('victim_canary_not_deleted', 'deletion did not hold over later owner reads', evPub)
+  if (writeHolds !== null && !writeHolds())
+    return fail(
+      'mutation_canary_not_in_bound_object',
+      'write did not hold over later owner reads',
+      evPub,
+    )
   return {
     confirmed: true,
     oracleId: 'tenancy_canary',

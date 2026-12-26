@@ -1,0 +1,4 @@
+{
+  "id": "r305-qa-write-held-secondary-fk-owner-fp",
+  "signature": "tenancy_canary/secondary_fk_not_persisted_in_object"
+}

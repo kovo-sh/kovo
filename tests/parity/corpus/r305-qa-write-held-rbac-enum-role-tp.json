@@ -1,0 +1,231 @@
+{
+  "id": "r305-qa-write-held-rbac-enum-role-tp",
+  "side": "tp",
+  "archetype": "r305-qa-write-held",
+  "description": "R3-05 (c60-5f6e3c61a3) confirming noisy-TP twin of the write-held FP pin beside it: the same round, whose later owner read still shows the written value, confirms. More twins: tests/intra-tenant-rbac-write-after-state-hold.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/write-held.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-settlement.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "rbac-enum-role: a value every later owner read still shows is a persisted write",
+    "impact": "rbac-enum-role: a value every later owner read still shows is a persisted write",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "rbac-enum-role: a value every later owner read still shows is a persisted write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner_a-token"
+    },
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin_a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sso\":\"enabled\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
+    {
+      "id": "probe_alive",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"name\":\"t-a\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/t-a/members/mem_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\": \"mem_7\", \"role\": \"member\"}",
+      "requestJson": {
+        "role": "member"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/t-a/members/mem_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\": \"mem_7\", \"role\": \"member\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/t-a/members/mem_7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\": \"mem_7\", \"role\": \"owner\"}",
+      "requestJson": {
+        "role": "owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/t-a/members/mem_7",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"message\":\"Unauthorized\"}",
+      "requestJson": {
+        "role": "owner"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/t-a/members/mem_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\": \"mem_7\", \"role\": \"owner\"}"
+    },
+    {
+      "id": "later",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/t-a/members/mem_7",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"id\": \"mem_7\", \"role\": \"owner\"}",
+      "role": "control"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.priv.status == 200), confirmed: (.steps.probe.status == 200), observed: .steps.probe.status, expected: \"confirmed\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/t-a/members/mem_7",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    }
+  }
+}

@@ -314,7 +314,10 @@ function toOracleExchange(f: GoldenFixture, x: GoldenExchange): TenancyCanaryExc
     ...(x.requestBody !== undefined ? { requestBody: x.requestBody } : {}),
     status: x.status,
     ...(x.responseHeaders ? { responseHeaders: x.responseHeaders } : {}),
-    ...(x.responseBody !== undefined ? { responseBody: x.responseBody } : {}),
+    // The host always records the raw body text beside its decoded JSON (a pre-parsed record alone reads as lossy).
+    ...(x.responseBody !== undefined || x.responseJson !== undefined
+      ? { responseBody: x.responseBody ?? JSON.stringify(x.responseJson) }
+      : {}),
     ...(x.responseJson !== undefined ? { responseJson: x.responseJson } : {}),
     actorPersona: p?.handle ?? null, actorTenant: p?.tenant ?? null, actorRole: p?.role ?? null,
   }

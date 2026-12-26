@@ -39,9 +39,12 @@ import {
 
 type Axis = Exclude<EvidenceBindingDimension, 'delta'>
 /** The readback's object: the same concrete object read by the same operation on its origin. */
-const TARGET_AXIS: readonly Axis[] = ['origin', 'object', 'operation']
+export const TARGET_AXIS: readonly Axis[] = ['origin', 'object', 'operation']
 /** The owner: the same principal as the owner's arm. */
-const OWNER_AXIS: readonly Axis[] = ['principal']
+export const OWNER_AXIS: readonly Axis[] = ['principal']
+/** A projection (or any sealed view holder) and an arm read only through the view. */
+type SealedWindow = Pick<FactEvidenceProjection, 'view'>
+type SealedArm = Pick<CustodyArm, 'ref'>
 /** Response headers whose unobserved or repeated reading leaves the read unreadable. */
 const READ_HEADERS = ['content-type', 'location'] as const
 
@@ -51,11 +54,11 @@ const READ_HEADERS = ['content-type', 'location'] as const
  * on a decided origin and operation (another exact target; a path may alias, so only alias-aware vetoes read other
  * routes). Everything else (bound, or undecidable) may relate.
  */
-function mayRelate(
-  p: FactEvidenceProjection,
+export function mayRelate(
+  p: SealedWindow,
   axis: readonly Axis[],
-  anchor: CustodyArm,
-  later: CustodyArm,
+  anchor: SealedArm,
+  later: SealedArm,
 ): boolean {
   const on = (d: Axis) => p.view.bind(anchor.ref, later.ref, [d], { baseline: null })
   const contradicts = (d: Axis): boolean => {
@@ -107,7 +110,7 @@ function attestedCredentialFree(p: FactEvidenceProjection, arm: CustodyArm): boo
  * an unrecorded or repeated plane is no empty one); an envelope denial may sit on served data, so only a wire `401` /
  * `403` or auth-sink redirect counts.
  */
-function credentialFreeDenial(
+export function credentialFreeDenial(
   p: FactEvidenceProjection,
   owner: CustodyArm,
   later: CustodyArm,
@@ -144,7 +147,7 @@ function goneOnWire(p: FactEvidenceProjection, arm: CustodyArm): boolean {
 
 /** A whole, readable sealed `2xx` `ok` (never a `207` / `208` or a partial envelope; a complete body; each read header
  * observed once). */
-function wholeOkRead(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+export function wholeOkRead(p: SealedWindow, arm: SealedArm): boolean {
   const o = foldSealedOutcome(p.view, arm.ref)
   if (o.kind !== 'ok' || o.payload === 'partial' || !outcomeIsWholeOk(o.outcome)) return false
   if (p.view.envelope(arm.ref).kind !== 'complete') return false

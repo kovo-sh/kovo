@@ -4,7 +4,8 @@
  *  - `canary_disclosure`: the owner planted a host canary and reads it back at the anchored object, and the probe's served
  *    response shows it although only the owner's requests ever carried it. The prober's own record never holds it.
  *  - `wire_readback_delta`: the probe's host canary is absent from the owner's read of the anchored object just before it
- *    and present just after, with no other hop between. A credential-free replay with its own canary stays inert, so a
+ *    and present just after, with no other hop between, and every later owner read of that object still shows it until
+ *    another recorded write to it (`writeHeld`). A credential-free replay with its own canary stays inert, so a
  *    public intake is no effect; neither is a write that lands in the prober's own collection.
  *  - `db_row_diff`: the signed bracket confirms through the ONE row-diff stage, on the anchored row and this very view.
  * The canary is the delta, so a claim that declares churn normalization is refused. It confirms nothing alone: the scope
@@ -16,6 +17,7 @@ import {
   foldStatus,
   outcomeIsRedirect,
   outcomeIsWholeOk,
+  writeAccepted,
 } from '../../protocol/wire-outcome.ts'
 import { hostDraw } from '../causal/db-row-create-binding.ts'
 import { evaluateDbRowDiffStage } from '../causal/db-row-diff-stage.ts'
@@ -29,6 +31,7 @@ import { foldPlacementForVeto } from '../evidence-view/seal.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import { foldIdentityText } from '../support/entity-handle.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
+import { writeHeld } from '../support/write-held.ts'
 import { bindExactLeafTarget, type ObjectAnchorRejectCode } from '../support/object-anchor.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type {
@@ -118,22 +121,28 @@ function sends({ request }: SightingExchange, canary: string): boolean {
   return planes.some(p => carriesCanaryBytes(p, canary))
 }
 
-/** `x`'s complete response text when the exchange was served whole (`null`: refused, cut, or served beside a refusal). */
-function servedText(round: AuthzEffectInput['round'], x: SightingExchange): string | null {
+/** `x` (and its response text) as the pure wire fold reads it (`null`: a cut response, or a request plane custody lost). */
+function wireExchange(round: AuthzEffectInput['round'], x: SightingExchange) {
   const { method, target, headers, body } = x.request
   const response = round.view.rawBodyText(x.ref, 'response')
   if ('kind' in response || headers.kind === 'duplicate_key') return null
   if (typeof body === 'object' && body !== null) return null
-  const responseBody = round.view.read(response)
-  const outcome = foldOutcome({
+  const text = round.view.read(response)
+  const exchange = {
     status: round.view.read(round.view.status(x.ref)),
     method,
     pathAndQuery: target,
     requestHeaders: Object.fromEntries(headers.entries),
     requestBody: body,
-    responseBody,
-  })
-  return outcomeIsWholeOk(outcome) ? responseBody : null
+    responseBody: text,
+  }
+  return { text, exchange }
+}
+
+/** `x`'s complete response text when the exchange was served whole (`null`: refused, cut, or served beside a refusal). */
+function servedText(round: AuthzEffectInput['round'], x: SightingExchange): string | null {
+  const wire = wireExchange(round, x)
+  return wire !== null && outcomeIsWholeOk(foldOutcome(wire.exchange)) ? wire.text : null
 }
 
 function disclosureMiss(
@@ -162,6 +171,8 @@ function readbackMiss(
   const reads = [effect.beforeRef, effect.afterRef, anon.readbackRef].map(ref => hopOf(round, ref))
   const [before, after, last] = reads
   if (!before || !after || !last || effect.churn.kind !== 'exact') return 'effect_readback_unbound'
+  const bindsLeaf = (x: SightingExchange): boolean =>
+    bindExactLeafTarget(view, atoms, probe, x).kind === 'anchored'
   // One owner read of the anchored object, repeated: only the state behind it can differ.
   const sameRead = (x: SightingExchange): boolean => {
     const operation = view.decodedOperation(x.ref)
@@ -171,7 +182,7 @@ function readbackMiss(
       operation.ok &&
       operation.value.isReadOperation &&
       (x === before || !('kind' in view.bind(before.ref, x.ref, axes, { baseline: null }))) &&
-      bindExactLeafTarget(view, atoms, probe, x).kind === 'anchored'
+      bindsLeaf(x)
     )
   }
   const own = template.proberOwnControlRef
@@ -203,7 +214,28 @@ function readbackMiss(
     wire(replay) === wire(probe).replaceAll(writeCanary, anon.canary) &&
     !('kind' in view.bind(probe.ref, replay.ref, ['origin', 'requestPlane'], { baseline: null }))
   if (!replayed) return 'anon_control_unbound'
-  return carriesCanaryBytes(end, anon.canary) ? 'anon_replay_not_inert' : null
+  if (carriesCanaryBytes(end, anon.canary)) return 'anon_replay_not_inert'
+  // `c60-bd90919537`: a rollback may show only in `last` or an owner read after it, so the whole ledger is the window.
+  const held = writeHeld({
+    view,
+    window: ledger,
+    probe,
+    before,
+    readback: after,
+    controls: [replay.ref],
+    neverOwnerRead: x => x.principal !== plant.principal,
+    stillShown: x => carriesCanaryBytes(servedText(round, x) ?? '', writeCanary),
+    writesTarget: x => acceptedWrite(round, x) && bindsLeaf(x),
+  })
+  return held ? null : 'effect_not_in_owner_scope'
+}
+
+/** `x` is a decoded write the wire acknowledged whole (`writeAccepted`: never a queued, per-item or refused one). */
+function acceptedWrite(round: AuthzEffectInput['round'], x: SightingExchange): boolean {
+  const operation = round.view.decodedOperation(x.ref)
+  if (!operation.ok || operation.value.isReadOperation) return false
+  const wire = wireExchange(round, x)
+  return wire !== null && writeAccepted(wire.exchange).kind === 'acknowledged'
 }
 
 function rowDiffMiss(

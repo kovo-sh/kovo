@@ -189,6 +189,8 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-p0-own-tenant-grant-tp-versioned-route-path-recipient/entitled/prb',
     'r305-p0fv-bare-get-v1-sibling-empty-listing-tp/entitled/prb',
     'r305-qa-03aad72e4-cred-same-custody-reader-tombstone-tp/ctl_b_before/prb',
+    'r305-qa-write-held-rbac-enum-role-tp/before/probe',
+    'r305-qa-write-held-tenancy-canary-tp/before/prb',
     'r305-r3k2-tp-own-team-teammate-add/entitled/prb',
     'r305-r4k1-db-row-write-tp/entitled/prb',
     'r305-r5k2-unauth-html-tp/readback/prb',
