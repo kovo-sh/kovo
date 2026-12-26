@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  declaredSpecDocumentOperations,
+  readDeclaredSpecDocument,
   placeDeclaredRoute,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
 
@@ -21,7 +21,7 @@ describe('declared OpenAPI server-variable base prefix', () => {
       ],
       paths,
     }
-    const [op] = declaredSpecDocumentOperations(doc)
+    const [op] = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
     assert.equal(op?.routePath, '/api/v1/items/{id}')
   })
 
@@ -31,13 +31,13 @@ describe('declared OpenAPI server-variable base prefix', () => {
       servers: [{ url: '/{basePath}', variables: { basePath: { default: 'api/v2' } } }],
       paths,
     }
-    const [op] = declaredSpecDocumentOperations(doc)
+    const [op] = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
     assert.equal(op?.routePath, '/api/v2/items/{id}')
   })
 
   test('clean twin: untemplated absolute server URL keeps its prefix', () => {
     const doc = { openapi: '3.0.3', servers: [{ url: 'https://prod.example.com/api/v1' }], paths }
-    const [op] = declaredSpecDocumentOperations(doc)
+    const [op] = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
     assert.equal(op?.routePath, '/api/v1/items/{id}')
   })
 })
@@ -47,7 +47,7 @@ describe('path, operation and secondary servers', () => {
   const FILES = 'https://files.example.com'
   const routesOf = (doc: Record<string, unknown>, readable: readonly string[]) =>
     Object.fromEntries(
-      declaredSpecDocumentOperations(doc).map(op => [
+      readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.map(op => [
         `${op.method} ${op.rawPath}`,
         placeDeclaredRoute(op, [APP], o => readable.includes(o)).routes.map(
           r => `${r.origin}${r.routePath}`,

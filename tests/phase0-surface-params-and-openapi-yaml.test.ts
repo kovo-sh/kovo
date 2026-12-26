@@ -14,9 +14,10 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import {
-  declaredSpecDocumentOperations,
+  readDeclaredSpecDocument,
   isOpenApiDocument,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { newProject, newRun, type ParamLocation } from '../src/domain.ts'
 import { upsertSurfaceParam } from '../src/server/discovery/providers/phase0/surface-classifier.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
@@ -138,7 +139,10 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
     assert.ok(isOpenApiDocument(doc))
     assert.deepEqual(doc.security, [{ bearerAuth: [] }])
     const ops = new Map(
-      declaredSpecDocumentOperations(doc).map(op => [`${op.method} ${op.rawPath}`, op]),
+      readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.map(op => [
+        `${op.method} ${op.rawPath}`,
+        op,
+      ]),
     )
     assert.deepEqual([...ops.keys()].sort(), [
       'GET /posts',
@@ -154,7 +158,9 @@ describe('OpenAPI YAML: declared security and bracket params preserved', () => {
       ['filter[author_id]', '$filter', 'ids[]'],
     )
     assert.ok(postsParams.every(p => isUseful(p.name, 'query')))
-    assert.deepEqual(ops.get('PATCH /admin/users/{id}')?.bodyKeys, ['user[role]'])
+    assert.deepEqual(declaredBodySlots(ops.get('PATCH /admin/users/{id}')?.bodies ?? []), [
+      { name: 'user[role]', location: 'form' },
+    ])
   })
 
   test('route IR carries the declared security as the guard chain', () => {
@@ -195,7 +201,7 @@ describe('declared document worker ceiling', () => {
   test('a 5 MiB document parses in the isolate', async () => {
     const doc = await parseJsonOrYamlInWorker(specOf(5 * 1024 * 1024), { signal: undefined })
     assert.ok(isOpenApiDocument(doc))
-    assert.equal(declaredSpecDocumentOperations(doc).length, 1)
+    assert.equal(readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations.length, 1)
   })
 
   test('clean twin: a document over the registered ceiling is refused by the worker', async () => {

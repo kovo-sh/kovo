@@ -8,10 +8,12 @@
  * declaring spec line; guard chains are the declared security scheme names as written.
  */
 import type { BodyParamLocation } from '../../core/http/body-media-location.ts'
+import { type DeclaredBodySlot, declaredBodySlots } from '../graph/world-graph-openapi-body.ts'
 import {
   type DeclaredSpecParam,
   readDeclaredSpecDocument,
   isOpenApiDocument,
+  type ServerMountGap,
 } from '../graph/world-graph-openapi.ts'
 import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
 import type {
@@ -70,7 +72,7 @@ const BODY_SLOT_LOCATION: Readonly<Record<BodyParamLocation, RouteIRParamLocatio
 function slotsOf(
   path: string,
   params: readonly DeclaredSpecParam[],
-  body: { readonly keys: readonly string[]; readonly location: BodyParamLocation },
+  body: readonly DeclaredBodySlot[],
 ): RouteIRParamSlot[] {
   const slots = new Map<string, RouteIRParamSlot>()
   const add = (s: RouteIRParamSlot): void => void slots.set(`${s.location}:${s.name}`, s)
@@ -79,7 +81,7 @@ function slotsOf(
   // Every declared location the shared reader maps (path / query / header / cookie / form) is kept: the same document
   // yields the same slots on the project-spec, repo route-IR, and runtime-served ingest paths.
   for (const p of params) add({ name: p.name, location: p.location })
-  for (const k of body.keys) add({ name: k, location: BODY_SLOT_LOCATION[body.location] })
+  for (const b of body) add({ name: b.name, location: BODY_SLOT_LOCATION[b.location] })
   return [...slots.values()]
 }
 
@@ -112,6 +114,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
   let dropped = 0
   let parseFailures = 0
   let unresolvedPathRefs = 0
+  let incompleteBodies = 0
+  const serverMountGaps = new Set<ServerMountGap>()
   // Documents reached through a relative-file `$ref`, parsed once (`null`: refused, unreadable or unparseable).
   const referenced = new Map<string, unknown>()
   const load = (path: string): unknown => {
@@ -131,6 +135,8 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
     }
     const read = readDeclaredSpecDocument(doc, { kind: 'repo_file', path: file.path, load })
     unresolvedPathRefs += read.unresolvedPathRefs
+    incompleteBodies += read.incompleteBodies
+    for (const gap of read.serverMountGaps) serverMountGaps.add(gap)
     for (const op of read.operations) {
       const pathTemplate = routeTemplateOf(op.routePath)
       const opKey = `http:${op.method} ${pathTemplate}`
@@ -153,10 +159,7 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
         line,
         mountChain: [],
         guardChain: op.securitySchemes,
-        paramSlots: slotsOf(pathTemplate, op.params, {
-          keys: op.bodyKeys,
-          location: op.bodyLocation,
-        }),
+        paramSlots: slotsOf(pathTemplate, op.params, declaredBodySlots(op.bodies)),
         provenance: 'proven',
         confidence: PROVEN_CONFIDENCE,
       })
@@ -171,7 +174,12 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
     records,
     filesScanned: input.files.length,
     truncated,
-    diagnostics: { parseFailures, unresolvedPathRefs },
+    diagnostics: {
+      parseFailures,
+      unresolvedPathRefs,
+      incompleteBodies,
+      serverMountGaps: [...serverMountGaps],
+    },
     coverage: input.coverage,
   }
 }
