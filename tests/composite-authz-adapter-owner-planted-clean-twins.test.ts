@@ -273,4 +273,28 @@ describe('composite AuthZ adapter: a JSON-RPC terminal whose URL carries a query
       assert.equal(replayCase(onUrl(KEPT, url)).confirmed, true, url)
     }
   })
+
+  it('takes two identical requests the core cannot read for one: the policy write between them refuses', () => {
+    const batched = (c: CorpusCase): CorpusCase => ({
+      ...c,
+      exchanges: c.exchanges.map(e =>
+        e.id === 'hop2_ctl' || e.id === 'hop2_prb'
+          ? { ...e, requestJson: [e.requestJson], body: `[${e.body}]` }
+          : e,
+      ),
+    })
+    const unread = [
+      batched,
+      ...['//rpc', '/a%2Fb/rpc', '/rpc;v=1', '/rpc#f'].map(
+        path => (c: CorpusCase) => onUrl(c, `${path}?workspace=w1`),
+      ),
+    ]
+    for (const [i, reshape] of unread.entries()) {
+      assert.equal(adapterKind(reshape(OPENED)), 'not_claimed', `shape ${i}`)
+      assert.equal(replayCase(reshape(OPENED)).confirmed, false, `shape ${i}`)
+      // TP twins: no policy write at all, or one that came before the refusal.
+      assert.equal(replayCase(reshape(plain(KEPT))).confirmed, true, `shape ${i}`)
+      assert.equal(replayCase(reshape(KEPT)).confirmed, true, `shape ${i}`)
+    }
+  })
 })

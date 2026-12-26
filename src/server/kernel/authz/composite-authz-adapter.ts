@@ -416,11 +416,14 @@ function controlScope(
   isObjectId: (value: string) => boolean,
 ): 'same' | 'sibling' | null {
   const [a, b] = [requestOf(c), requestOf(term)]
-  const [own, asked] = [askedBy(c), askedBy(term)]
   const isBound = a.method === b.method && onSamePlane(c, term)
-  if (!isBound || !own || !asked) return null
+  if (!isBound) return null
   const wire = (r: AddressRequest): string => JSON.stringify([r.target, r.body])
-  if (wire(a) === wire(b)) return 'same'
+  // One recorded text is one request even where no plane decodes it (a batch, `//rpc`); a lossy body is no such text.
+  const isRecorded = entryRequestBody(c).kind !== 'unreadable'
+  if (isRecorded && wire(a) === wire(b)) return 'same'
+  const [own, asked] = [askedBy(c), askedBy(term)]
+  if (!own || !asked) return null
   const [x, y] = [own, asked].map(o => [...o.address, ...o.args]) as [string[], string[]]
   if (x.length !== y.length) return null
   const swaps = x.flatMap((from, i) => (from === y[i] ? [] : [{ from, to: y[i]! }]))
