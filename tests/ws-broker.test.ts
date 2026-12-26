@@ -5,8 +5,9 @@
  *   1. `graphql-ws` init -> ack -> subscribe -> ping/pong -> next -> complete with vault persona headers,
  *      same-origin Origin, forced dialect subprotocol, and redaction of every recorded frame;
  *   2. `subscriptions-transport-ws` (legacy dialect) keepalive + data + complete + terminate;
- *   3. `untilFirstNext` client `complete` and wire-deadline `timeout` with zero leaked sockets;
- *   4. fail-closed frame budget (truncation counted) and fail-closed admission (bad plan, out of scope).
+ *   3. `untilFirstNext` client stop and wire-deadline cut with zero leaked sockets;
+ *   4. fail-closed frame budget (truncation counted) and fail-closed admission (bad plan, out of scope);
+ *   5. an upgrade that opens no conversation: a client-failed `101` names its reason, an HTTP refusal is no error.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -18,6 +19,7 @@ import { mock, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
@@ -203,7 +205,7 @@ test('graphql-ws round trip rides the broker: vault persona headers, forced subp
     )
     assert.deepEqual(result.graphqlWs, {
       dialect: 'graphql-ws',
-      outcome: 'completed',
+      end: { kind: 'server_complete' },
       acked: true,
       nextCount: 2,
       truncatedFrames: 0,
@@ -276,7 +278,8 @@ test('subscriptions-transport-ws dialect handles keepalive, data, complete, and 
         AbortSignal.timeout(10_000),
       ),
     )
-    assert.equal(result.graphqlWs?.outcome, 'completed')
+    assert.deepEqual(result.graphqlWs?.end, { kind: 'server_complete' })
+    assert.equal(result.captureTruncated, false)
     assert.equal(result.graphqlWs?.nextCount, 1)
     assert.equal(lb.upgrades[0]?.['sec-websocket-protocol'], 'graphql-ws')
     await waitFor(() => lb.received.length >= 3)
@@ -318,7 +321,8 @@ test('untilFirstNext completes after one event; a silent server ends on the wire
         labGrant(origin),
         AbortSignal.timeout(10_000),
       )
-      assert.equal(first.graphqlWs?.outcome, 'completed')
+      assert.deepEqual(first.graphqlWs?.end, { kind: 'client_stop', after: 'first_next' })
+      assert.equal(first.captureTruncated, true, 'later events are unseen')
       assert.equal(first.graphqlWs?.nextCount, 1)
       await waitFor(() => types(lb.received).includes('complete'))
 
@@ -335,7 +339,8 @@ test('untilFirstNext completes after one event; a silent server ends on the wire
           AbortSignal.timeout(10_000),
         )
         .finally(() => mock.restoreAll())
-      assert.equal(silent.graphqlWs?.outcome, 'timeout')
+      assert.deepEqual(silent.graphqlWs?.end, { kind: 'cut', by: 'duration_window' })
+      assert.equal(silent.captureTruncated, true)
       assert.equal(silent.graphqlWs?.acked, true)
     })
     await waitFor(() => lb.sockets.size === 0)
@@ -365,7 +370,7 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
         labGrant(origin),
         AbortSignal.timeout(10_000),
       )
-      assert.equal(capped.graphqlWs?.outcome, 'frame_budget_exhausted')
+      assert.deepEqual(capped.graphqlWs?.end, { kind: 'cut', by: 'event_budget' })
       assert.equal(capped.graphqlWs?.truncatedFrames, 1)
       assert.ok((capped.graphqlWs?.truncatedBytes ?? 0) > 0)
       assert.equal(capped.frames.length, 2)
@@ -422,4 +427,45 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
   } finally {
     await lb.close()
   }
+})
+
+test('a client-failed 101 keeps its reason; an HTTP refusal and a missing subprotocol are no error', async t => {
+  const run = async (origin: string) =>
+    withLab(broker =>
+      broker.probeWebsocket(
+        {
+          custody: { kind: 'grant' },
+          origin,
+          pathAndQuery: '/graphql',
+          graphqlSubscription: { dialect: 'graphql-ws', query: 'subscription { a }' },
+        },
+        labGrant(origin),
+        AbortSignal.timeout(10_000),
+      ),
+    )
+  for (const [selected, connected, why, error] of [
+    ['acme.chat.v3', false, 'upgrade_rejected', /subprotocol nobody offered.*kovo\.ws `protocol`/],
+    ['', true, 'subprotocol_rejected', null],
+  ] as const) {
+    const lb = await startLoopback(selected, () => {})
+    try {
+      const out = await run(`http://127.0.0.1:${lb.port}`)
+      assert.deepEqual([out.connected, out.upgradeStatus], [connected, 101])
+      assert.deepEqual(out.graphqlWs?.end, { kind: 'not_started', why })
+      if (error === null) assert.equal(out.error, null)
+      else assert.match(out.error ?? '', error)
+      assert.equal(lb.received.length, 0, 'no subscription frame was sent')
+    } finally {
+      await lb.close()
+    }
+  }
+
+  const refusing = await listenDisposable(t, (_req, res) => res.writeHead(426).end())
+  refusing.server.on('upgrade', (_req, socket: Socket) => {
+    socket.on('error', () => socket.destroy())
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+  })
+  const out = await run(refusing.origin)
+  assert.deepEqual([out.connected, out.upgradeStatus, out.error], [false, 403, null])
+  assert.deepEqual(out.graphqlWs?.end, { kind: 'not_started', why: 'upgrade_rejected' })
 })

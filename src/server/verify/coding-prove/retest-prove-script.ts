@@ -45,6 +45,7 @@ import {
 import { roundEphemeralJarSessionKeys } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
+import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
@@ -107,17 +108,42 @@ const COMPLETE: StreamCaptureExtent = Object.freeze({ kind: 'complete_eof' })
 const cutBy = (by: CutExtent['by']): CutExtent => Object.freeze({ kind: 'cut', by })
 
 /**
+ * The extent a GraphQL-over-WS end decides by itself; `null` when the socket facts decide (the subscription never ran,
+ * or stopped on an error, so only a server close frame shows its end). Read before `closeCode`: a server also answers
+ * the client's own close (a deadline, a client stop) with a close frame.
+ */
+function graphqlWsExtentOf(end: GraphqlWsEnd): StreamCaptureExtent | null {
+  switch (end.kind) {
+    case 'server_complete':
+      return COMPLETE
+    case 'client_stop':
+      return cutBy('event_budget')
+    case 'cut':
+      return cutBy(end.by)
+    case 'server_error':
+    case 'connection_error':
+    case 'socket_closed':
+    case 'not_started':
+      return null
+    default:
+      return assertNever(end, 'GraphqlWsEnd')
+  }
+}
+
+/**
  * A `kovo.ws` conversation's extent (`core/http/stream-horizon.ts`): a refused upgrade is a whole server answer; an
  * accepted one reached its end only when the server closed it (close frame) or completed the GraphQL-over-WS operation.
- * A broker capture cut is `broker_cut_mark`, an errored conversation `transport_error`, and one the server never ended
- * stopped at the host's `duration_window`: absence observed on any cut attests nothing.
+ * A broker capture cut is `broker_cut_mark` (or the bound a GraphQL-over-WS end names), an errored conversation
+ * `transport_error`, and one the server never ended stopped at the host's `duration_window`: absence observed on any cut
+ * attests nothing.
  */
 function wsStreamExtent(res: BrokerWebsocketResult): StreamCaptureExtent {
+  const ended = res.graphqlWs === null ? null : graphqlWsExtentOf(res.graphqlWs.end)
+  if (ended?.kind === 'cut') return ended
   if (res.captureTruncated) return cutBy('broker_cut_mark')
   if (res.error !== null) return cutBy('transport_error')
   if (!res.connected) return res.upgradeStatus !== null ? COMPLETE : cutBy('transport_error')
-  const serverEnded = res.closeCode !== null || res.graphqlWs?.outcome === 'completed'
-  return serverEnded ? COMPLETE : cutBy('duration_window')
+  return ended ?? (res.closeCode !== null ? COMPLETE : cutBy('duration_window'))
 }
 
 /** HTTP `429 Too Many Requests`: the target throttled the hop, so it never judged the probe. */

@@ -88,7 +88,7 @@ test(
       { dialect: 'graphql-ws', query: 'subscription { n }', untilFirstNext: true },
       AbortSignal.timeout(4_000),
     )
-    assert.equal(result.graphqlWs?.outcome, 'completed', JSON.stringify(result.graphqlWs))
+    assert.deepEqual(result.graphqlWs?.end, { kind: 'client_stop', after: 'first_next' })
     assert.equal(result.graphqlWs?.nextCount, 1)
     const sent = result.frames.filter(f => f.direction === 'sent')
     // init, pong, subscribe, complete: each one gated, each window released at close (none leaks).

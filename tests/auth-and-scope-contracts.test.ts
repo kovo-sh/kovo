@@ -1358,7 +1358,7 @@ describe('sockets of an unattended sign-in browser', () => {
         },
       )
       t.after(() => session.close())
-      assert.equal(session.handshake.accepted, true)
+      assert.equal(session.handshake.verdict.kind, 'accepted')
       return session
     }
     const live = await dial(`${LIVEVIEW_PATH}?vsn=2.0.0`, [])

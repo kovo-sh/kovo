@@ -144,11 +144,7 @@ export class WebSocketSession {
     headers: Record<string, string>
     /** Raw upgrade response header lines in wire order: never folded, duplicates and name case kept. */
     headerLines: readonly string[]
-    /** The one offered subprotocol the server selected; `null` when it named none, or the client failed the answer. */
-    subprotocol: string | null
-    accepted: boolean
-    /** Why the client failed a `101` (`null`: it stands, or the server did not upgrade). */
-    refusal: string | null
+    readonly verdict: WsUpgradeVerdict
   }
 
   private constructor(
@@ -253,8 +249,11 @@ export class WebSocketSession {
     const status = parseStatusLine(lines[0] ?? '') ?? 0
     const headerLines = Object.freeze(lines.slice(1))
     const responseHeaders = foldHeaderLines(headerLines)
-    const answer = upgradeAnswerOf(responseHeaders, expectedAccept, subprotocols)
-    const accepted = status === 101 && answer.kind === 'accepted'
+    const verdict: WsUpgradeVerdict =
+      status === 101
+        ? upgradeAnswerOf(responseHeaders, expectedAccept, subprotocols)
+        : { kind: 'http_refused', status }
+    const accepted = verdict.kind === 'accepted'
     // Read as frames only behind an accepted handshake: a failed one opens no conversation.
     const leftover = reader.takeBuffered()
     const session = new WebSocketSession(
@@ -263,9 +262,7 @@ export class WebSocketSession {
         status,
         headers: responseHeaders,
         headerLines,
-        subprotocol: accepted ? answer.subprotocol : null,
-        accepted,
-        refusal: status === 101 && answer.kind === 'refused' ? answer.reason : null,
+        verdict,
       },
       options.maxBufferedBytes,
     )
@@ -523,16 +520,45 @@ export class WebSocketSession {
   }
 }
 
-type UpgradeAnswer =
+/** How one opening handshake settled. */
+export type WsUpgradeVerdict =
+  /** `subprotocol`: the one offered subprotocol the server selected; `null` when it named none. */
   | { readonly kind: 'accepted'; readonly subprotocol: string | null }
-  | { readonly kind: 'refused'; readonly reason: string }
+  /** The server answered no `101` (`status` is `0` when its status line did not parse). */
+  | { readonly kind: 'http_refused'; readonly status: number }
+  /** The server answered `101`, and the client failed it (RFC 6455 §4.1). */
+  | { readonly kind: 'client_failed_101'; readonly reason: string }
+
+/**
+ * The conversation `error` of an upgrade: only a `101` the client failed or an unparseable answer is one. An HTTP
+ * refusal is a whole server answer, read off `upgradeStatus`.
+ */
+export function wsUpgradeErrorOf(verdict: WsUpgradeVerdict): string | null {
+  switch (verdict.kind) {
+    case 'accepted':
+      return null
+    case 'http_refused':
+      return verdict.status === 0
+        ? 'The target answered the WebSocket upgrade with no valid HTTP status line.'
+        : null
+    case 'client_failed_101':
+      return verdict.reason
+    default:
+      return assertNever(verdict, 'WsUpgradeVerdict')
+  }
+}
+
+/** The subprotocol an accepted upgrade negotiated; `null` when it named none or was not accepted. */
+export function wsNegotiatedSubprotocolOf(verdict: WsUpgradeVerdict): string | null {
+  return verdict.kind === 'accepted' ? verdict.subprotocol : null
+}
 
 /** RFC 6455 §4.1: the client fails a `101` whose key, extensions or subprotocol do not answer what it offered. */
 function upgradeAnswerOf(
   headers: FoldedUpgradeHeaders,
   expectedAccept: string,
   offered: readonly string[],
-): UpgradeAnswer {
+): Exclude<WsUpgradeVerdict, { readonly kind: 'http_refused' }> {
   if (headers['sec-websocket-accept'] !== expectedAccept)
     return refusedUpgrade('Invalid Sec-WebSocket-Accept header during handshake.')
   // The client offers no extension, and one it did not agree to changes what the frames mean.
@@ -558,7 +584,7 @@ function upgradeAnswerOf(
   }
 }
 
-const refusedUpgrade = (reason: string): UpgradeAnswer => ({ kind: 'refused', reason })
+const refusedUpgrade = (reason: string) => ({ kind: 'client_failed_101', reason }) as const
 
 declare const foldedUpgradeHeadersBrand: unique symbol
 
