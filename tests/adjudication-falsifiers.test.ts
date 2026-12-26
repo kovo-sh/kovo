@@ -745,20 +745,20 @@ lands(
 
 const ITEM = 'query Item($id: ID!) { item(id: $id) { id title } }'
 const DELETE_ITEM = 'mutation Delete($id: ID!) { deleteItem(id: $id) { ok } }'
-/** `actor_x` deletes item 7 and re-reads item `readId`, which is gone afterwards. */
+/** `actor_x` deletes item 7; `peer_x` reads item `readId` before and after, and it is gone afterwards. */
 const graphqlDelete = (readId: string): KernelInputSnapshotV1 =>
   round(
     [
-      graphql(ACTOR, ITEM, { id: readId }, 200, { data: { item: { id: readId, title: 'Memo' } } }),
+      graphql(PEER, ITEM, { id: readId }, 200, { data: { item: { id: readId, title: 'Memo' } } }),
       graphql(ACTOR, DELETE_ITEM, { id: '7' }, 200, { data: { deleteItem: { ok: true } } }),
-      graphql(ACTOR, ITEM, { id: readId }, 404, { errors: [{ message: 'not found' }] }),
+      graphql(PEER, ITEM, { id: readId }, 404, { errors: [{ message: 'not found' }] }),
     ],
     { probe: 1 },
   )
 
 lands(
   'wire_effects',
-  'G4 TP: a GraphQL delete of the exact object it read is a state delta',
+  'G4 TP: a GraphQL delete of the exact object a peer read is a state delta',
   () => {
     assert.equal(settledOf(graphqlDelete('7')), 'live_effect:state_delta')
   },
@@ -767,13 +767,13 @@ test('G4 clean twin: another object that went missing is not the one the probe d
   assert.equal(settledOf(graphqlDelete('8')), 'source_only')
 })
 
-/** The order read before and after an empty-body `approve`, one body per read. */
+/** The order `peer_x` read before and after an empty-body `approve`, one body per read. */
 const approval = (reads: readonly object[], tail: object): KernelInputSnapshotV1 =>
   round(
     [
-      ...reads.map((r): Step => [ACTOR, 'GET /api/orders/7', 200, body(r)]),
+      ...reads.map((r): Step => [PEER, 'GET /api/orders/7', 200, body(r)]),
       [ACTOR, 'POST /api/orders/7/approve', 200, { requestBody: '{}', ...body({ ok: true }) }],
-      [ACTOR, 'GET /api/orders/7', 200, body(tail)],
+      [PEER, 'GET /api/orders/7', 200, body(tail)],
     ],
     { probe: reads.length },
   )

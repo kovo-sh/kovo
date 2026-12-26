@@ -13,14 +13,11 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
-import { readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
+import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import {
   decodedRequestOf,
-  leafCarries,
-  mintsOf,
   outcomeExchangeOf,
-  requestTextOf,
   responseLeavesOf,
 } from '../policy-corroboration/wire-facts.ts'
 import {
@@ -60,14 +57,7 @@ function disclosesCounterpartyMint(s: KernelInputSnapshotV1, probe: KisFact): bo
     return false
   const projected = responseLeavesOf(probe)
   if (projected.kind !== 'json' && projected.kind !== 'markup') return false
-  const request = requestTextOf(probe)
-  const isDisclosed = [...mintsOf(s, probe)].some(
-    ([mint, custody]) =>
-      custody === 'counterparty' &&
-      !request.includes(mint.toLowerCase()) &&
-      leafCarries(projected.leaves, mint),
-  )
-  return isDisclosed && !isAddressedToProber(s, probe)
+  return carriesCounterpartyMint(s, probe, projected.leaves) && !isAddressedToProber(s, probe)
 }
 
 export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): ControlGapEffect {

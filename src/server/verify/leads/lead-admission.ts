@@ -83,7 +83,7 @@ import {
   wireReachabilityOf,
   type ProbeReachability,
 } from '../policy-corroboration/probe-reachability.ts'
-import { readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
+import { landedOnReadback } from '../policy-corroboration/readback-delta.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { factScopeOf, reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
@@ -407,7 +407,7 @@ function redirectTargetOf(f: KisFact): string | null {
 
 /**
  * What shows that a `302` / `303` write committed, the stronger evidence first:
- *   - `state_delta`: a sealed readback proves the effect of a non-login redirect (`readbackDeltaOf`), wherever it points:
+ *   - `state_delta`: a sealed readback proves the effect of a non-login redirect (`landedOnReadback`), wherever it points:
  *     an app may redirect a landed write to another origin or to a prefixed path;
  *   - `acknowledged`: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither a login sink nor a
  *     canonical path move);
@@ -420,7 +420,7 @@ type CommittedRedirectEvidence =
 function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): CommittedRedirectEvidence {
   const isLanded =
     (probe.status === 302 || probe.status === 303) && mayHaveLandedWrite(outcomeExchangeOf(probe))
-  if (isLanded && readbackDeltaOf(s, probe) !== null) return { kind: 'state_delta' }
+  if (isLanded && landedOnReadback(s, probe)) return { kind: 'state_delta' }
   return { kind: redirectAcknowledgesWrite(probe) ? 'acknowledged' : 'none' }
 }
 
