@@ -23,6 +23,7 @@ import {
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const ROUTE = 'DELETE /api/projects/:id'
@@ -158,21 +159,25 @@ function harness(t: TestContext, mode: 'whitebox' | 'blackbox' = 'whitebox') {
         roundId,
         personaCount: 2,
         plane: hostPlane.hostDir,
-        exchanges: answers.map(([persona, op, status]): ExploreScriptExchange => {
-          const [method = '', path = ''] = op.split(' ')
-          exchange += 1
-          return {
-            exchangeId: `e${exchange}`,
-            persona,
-            method,
-            path,
-            status,
-            bytes: 2,
-            preview: '{}',
-            bodyDigest: `sha256:${exchange}`,
-            foreignCanaryHits: [],
-          }
-        }),
+        exchanges: tapExchanges(
+          routeLedger,
+          'http://app-a.test',
+          answers.map(([persona, op, status]): ExploreScriptExchange => {
+            const [method = '', path = ''] = op.split(' ')
+            exchange += 1
+            return {
+              exchangeId: `e${exchange}`,
+              persona,
+              method,
+              path,
+              status,
+              bytes: 2,
+              preview: '{}',
+              bodyDigest: `sha256:${exchange}`,
+              foreignCanaryHits: [],
+            }
+          }),
+        ),
       }),
     acquittals: () =>
       store

@@ -49,6 +49,7 @@ import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { discoveredOps } from './helpers/route-coverage.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
 const TARGET = 'http://app-a.test'
@@ -381,7 +382,8 @@ describe('F-16: authentication and principal splits', () => {
     const diffs = rounds.map((exchanges, i) =>
       renderRouteLedgerDiff(
         h.ledger.foldExplore({
-          ...{ workerId: 'w1', roundId: `r${i + 1}`, exchanges },
+          ...{ workerId: 'w1', roundId: `r${i + 1}` },
+          exchanges: tapExchanges(h.ledger, TARGET, exchanges),
           ...{ personaCount: 4, plane },
         }),
       ),

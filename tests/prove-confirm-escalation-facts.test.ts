@@ -16,7 +16,7 @@ import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-rende
 import { createConfirmedEscalation } from '../src/server/engine/coding-swarm/seam-confirmed-escalation.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { judgedSettlementOf } from './helpers/proof-settlement.ts'
+import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 
 const SECRET_ID = '4f9c2a1e-7b3d-4c8e-9a51-2d6f0b7e13c4'
 const SECRET_TOKEN = 'sk_live_Q8z3Xw9Lk2Pq7Rt5Vn1Bm4'
@@ -36,30 +36,24 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
   ledger.recordProve({
     ...at('GET', '/v1/items/77'),
     ...verdictFacts,
-    outcome: 'confirmed',
-    settlement: judgedSettlementOf('confirmed'),
-    receiptId: 'rc-1',
+    verdict: judgedVerdictOf('confirmed'),
   })
   ledger.recordProve({
     ...at('DELETE', '/v1/projects/12'),
     ...verdictFacts,
-    outcome: 'enforced_control',
-    settlement: judgedSettlementOf('enforced_control'),
-    receiptId: null,
+    verdict: judgedVerdictOf('enforced_control'),
   })
   // Two declared id-shaped literals: confirming one covers its own denial and never its sibling's.
   for (const path of ['/rpc/getUserByIdV2', '/rpc/deleteUserByIdV2'])
     ledger.recordDiscovery({ ...at('GET', path), source: 'declared_spec' })
   for (const [path, outcome, receiptId] of [
     ['/rpc/getUserByIdV2', 'confirmed', 'rc-2'],
-    ['/rpc/deleteUserByIdV2', 'open', null],
+    ['/rpc/deleteUserByIdV2', 'open', undefined],
   ] as const)
     ledger.recordProve({
       ...at('GET', path),
       ...verdictFacts,
-      outcome,
-      settlement: judgedSettlementOf(outcome),
-      receiptId,
+      verdict: judgedVerdictOf(outcome, receiptId),
     })
   for (const path of ['/v1/orders', '/v1/roles/{id}'])
     ledger.recordDiscovery({ ...at('POST', path), source: 'declared_spec' })

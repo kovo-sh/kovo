@@ -11,7 +11,10 @@ import {
   type RunCoverageSummary,
 } from '../../shared/coverage-summary.ts'
 import { assertNever } from '../../shared/run-status.ts'
-import type { SurfaceOperationRecord, SurfaceProof } from '../core/coverage/surface-ledger-types.ts'
+import {
+  surfaceOutcomeOf,
+  type SurfaceOperationRecord,
+} from '../core/coverage/surface-ledger-types.ts'
 import { normalizeRouteTemplate } from '../core/url/route-template.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import {
@@ -49,11 +52,11 @@ function provedOutcomesOf(
   operations: readonly Pick<SurfaceOperationRecord, 'proofs'>[],
 ): RunCoverageOutcomeClass[] {
   return operations.flatMap(({ proofs }) => {
-    const byClaim = new Map<string, SurfaceProof['outcome'][]>()
-    for (const { phase, oracle, persona, outcome } of proofs) {
+    const byClaim = new Map<string, RunCoverageOutcomeClass[]>()
+    for (const { phase, oracle, persona, verdict } of proofs) {
       if (phase === 'prior_run') continue
       const claim = JSON.stringify([oracle, persona])
-      byClaim.set(claim, [...(byClaim.get(claim) ?? []), outcome])
+      byClaim.set(claim, [...(byClaim.get(claim) ?? []), surfaceOutcomeOf(verdict)])
     }
     return [...byClaim.values()].map(
       seen => OUTCOME_PRECEDENCE.find(o => seen.includes(o)) ?? 'open',

@@ -11,13 +11,13 @@ import {
   templateIdentityOf,
   type OperationIdentity,
 } from '../../core/coverage/operation-identity.ts'
-import type {
-  ObservedMountFact,
-  ProofSettlementState,
-  RunSurfaceSnapshot,
-  SurfaceOperationRecord,
+import {
+  surfaceOutcomeOf,
+  type ObservedMountFact,
+  type RunSurfaceSnapshot,
+  type SurfaceOperationRecord,
+  type SurfaceVerdict,
 } from '../../core/coverage/surface-ledger-types.ts'
-import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from './seam-contracts.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
@@ -27,7 +27,7 @@ const CHECKPOINT_ITEM_KEY = 'surface-checkpoint'
 
 const text = z.string().min(1)
 const phase = z.enum(['live', 'resumed', 'prior_run'])
-const answerSchema = z.strictObject({
+const legacyAnswerFields = {
   phase,
   exchangeId: text,
   persona: z.string(),
@@ -36,8 +36,40 @@ const answerSchema = z.strictObject({
   locationTemplate: z.string().nullable(),
   workerId: z.string(),
   roundId: z.string(),
-})
-const settlementSchema = z.discriminatedUnion('kind', [
+}
+const universeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('canonical') }),
+  z.strictObject({ kind: z.literal('fork'), forkId: text }),
+  z.strictObject({ kind: z.literal('unattested') }),
+])
+const answerSchema = z.strictObject({ ...legacyAnswerFields, universe: universeSchema })
+/** A version-3 answer never recorded its universe: it is `unattested`, never assumed to be the live target's. */
+const legacyAnswerSchema = z
+  .strictObject(legacyAnswerFields)
+  .transform(a => ({ ...a, universe: { kind: 'unattested' as const } }))
+
+const proofFields = {
+  phase,
+  oracle: text,
+  persona: z.string(),
+  reasonCode: z.string().nullable(),
+  attempts: z.number().int().positive(),
+}
+const verdictSchema = z.discriminatedUnion('kind', [
+  // A confirmation without its host receipt would settle work no kernel confirmed.
+  z.strictObject({ kind: z.literal('confirmed'), receiptId: text }),
+  z.strictObject({
+    kind: z.literal('kernel_judged'),
+    outcome: z.enum(['enforced_control', 'not_applicable', 'open']),
+  }),
+  z.strictObject({
+    kind: z.literal('host_unarmed'),
+    outcome: z.enum(['open', 'blocked_missing_prereq', 'transient_error']),
+  }),
+])
+const proofSchema = z.strictObject({ ...proofFields, verdict: verdictSchema })
+
+const legacySettlementSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('kernel_judged'),
     outcome: z.enum(['confirmed', 'enforced_control', 'not_applicable', 'kernel_open']),
@@ -48,62 +80,85 @@ const settlementSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
-/** The recorded outcome a settlement state stands for: an `open` round was judged and left open, or never judged. */
-function outcomeOfSettlement(s: ProofSettlementState): ObligationOutcome {
+/** The verdict a version-3 settlement names (`null`: a confirmation without its receipt). */
+function legacyVerdictOf(
+  s: z.infer<typeof legacySettlementSchema>,
+  receiptId: string | null,
+): SurfaceVerdict | null {
   switch (s.kind) {
     case 'kernel_judged':
-      return s.outcome === 'kernel_open' ? 'open' : s.outcome
+      if (s.outcome === 'confirmed')
+        return receiptId === null ? null : { kind: 'confirmed', receiptId }
+      return { kind: s.kind, outcome: s.outcome === 'kernel_open' ? 'open' : s.outcome }
     case 'unjudged':
-      return s.gap === 'host_unarmed' ? 'open' : s.gap
+      return { kind: 'host_unarmed', outcome: s.gap === 'host_unarmed' ? 'open' : s.gap }
     default:
-      return assertNever(s, 'ProofSettlementState')
+      return assertNever(s, 'legacy settlement')
   }
 }
 
-const proofSchema = z
+/** A version-3 proof spelled its verdict in three fields; ones that disagree refuse the row. */
+const legacyProofSchema = z
   .strictObject({
-    phase,
-    oracle: text,
-    persona: z.string(),
-    outcome: z.enum([
-      'confirmed',
-      'enforced_control',
-      'not_applicable',
-      'blocked_missing_prereq',
-      'transient_error',
-      'open',
-    ]),
-    settlement: settlementSchema,
-    reasonCode: z.string().nullable(),
+    ...proofFields,
+    outcome: z.string(),
+    settlement: legacySettlementSchema,
     receiptId: text.nullable(),
-    attempts: z.number().int().positive(),
   })
-  // A confirmation without its host receipt would settle work no kernel confirmed.
-  .refine(p => (p.outcome === 'confirmed') === (p.receiptId !== null))
-  .refine(p => outcomeOfSettlement(p.settlement) === p.outcome)
+  .transform(({ outcome, settlement, receiptId, ...proof }, ctx) => {
+    const verdict = legacyVerdictOf(settlement, receiptId)
+    const agrees =
+      verdict !== null &&
+      surfaceOutcomeOf(verdict) === outcome &&
+      (verdict.kind === 'confirmed') === (receiptId !== null)
+    if (agrees) return { ...proof, verdict }
+    ctx.addIssue({ code: 'custom', message: 'verdict fields disagree' })
+    return z.NEVER
+  })
+
+const operationFields = {
+  origin: text,
+  /** `METHOD /template[?dispatch][#protocol-op]`. */
+  op: text,
+  sources: z.array(z.enum(['declared_spec', 'served_spec', 'wire_index', 'source_attested'])),
+}
+const mounts = z.array(
+  z.strictObject({
+    kind: z.enum(['served_spec', 'root_redirect', 'auth_path']),
+    origin: text,
+    path: z.string().startsWith('/'),
+  }),
+)
 const checkpointSchema = z.strictObject({
-  version: z.literal(3),
+  version: z.literal(4),
   operations: z.array(
     z.strictObject({
-      origin: text,
-      /** `METHOD /template[?dispatch][#protocol-op]`. */
-      op: text,
-      sources: z.array(z.enum(['declared_spec', 'served_spec', 'wire_index', 'source_attested'])),
+      ...operationFields,
       answers: z.array(answerSchema),
       proofs: z.array(proofSchema),
     }),
   ),
-  mounts: z.array(
+  mounts,
+})
+/** A row saved before answers named their universe and proofs their closed verdict: read, never written. */
+const legacyCheckpointSchema = z.strictObject({
+  version: z.literal(3),
+  operations: z.array(
     z.strictObject({
-      kind: z.enum(['served_spec', 'root_redirect', 'auth_path']),
-      origin: text,
-      path: z.string().startsWith('/'),
+      ...operationFields,
+      answers: z.array(legacyAnswerSchema),
+      proofs: z.array(legacyProofSchema),
     }),
   ),
+  mounts,
 })
+const readableCheckpointSchema = z.discriminatedUnion('version', [
+  checkpointSchema,
+  legacyCheckpointSchema,
+])
 
 /** What a checkpoint holds: every recorded fact but the concrete paths (a resumed run probes its own). */
-export type SurfaceCheckpointV3 = z.infer<typeof checkpointSchema>
+export type SurfaceCheckpointV4 = z.infer<typeof checkpointSchema>
 
 /** A checkpoint read back: its facts as the ledger takes them (`RunSurfaceLedger.restore`). */
 export type RestorableSurface = Pick<RunSurfaceSnapshot, 'operations' | 'mounts'>
@@ -114,9 +169,9 @@ export type SurfaceCheckpointRead =
   | { readonly kind: 'invalid'; readonly reason: string }
   | { readonly kind: 'loaded'; readonly surface: RestorableSurface }
 
-export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV3 {
+export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
   return {
-    version: 3,
+    version: 4,
     operations: s.operations.map(({ identity, sources, answers, proofs }) => ({
       origin: identity.origin,
       op: identity.operation.key,
@@ -146,7 +201,7 @@ const canonicalOriginOf = (raw: string): CanonicalOrigin | null => {
 export function parseSurfaceCheckpoint(
   body: unknown,
 ): Exclude<SurfaceCheckpointRead, { readonly kind: 'absent' }> {
-  const parsed = checkpointSchema.safeParse(body)
+  const parsed = readableCheckpointSchema.safeParse(body)
   if (!parsed.success) {
     const [issue] = parsed.error.issues
     return { kind: 'invalid', reason: `${issue?.path.join('.') ?? ''}: ${issue?.code ?? ''}` }

@@ -13,7 +13,7 @@
  * canary, a browser template no round sent) must rest on host fact-log exchange ids (browser: the capture's
  * `visit#L<line>` ref) or it fails closed (`wire_lead.unbound`). Each bound anomaly no settled verdict retired is handed
  * ONCE to `onAnomaly` (a host-authored board lead). Settlements come solely from `proveDispositionOf`, keyed by origin,
- * operation AND oracle, and retire an anomaly only within its `AnomalyRetirement` scope.
+ * operation AND oracle, and retire an anomaly only as its kind's `ANOMALY_RETIREMENT` row allows.
  */
 import { join } from 'node:path'
 import type {
@@ -23,16 +23,17 @@ import type {
 } from '../../core/coverage/operation-identity.ts'
 import {
   classifyProveSettlement,
-  proofSettlementStateOf,
   reachedNoProveRound,
+  surfaceVerdictOf,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
-import type {
-  ObservedMountFact,
-  SurfaceAnswer,
-  SurfaceDiscoverySource,
-  SurfaceOperationRecord,
-  SurfaceProof,
+import {
+  surfaceOutcomeOf,
+  type ObservedMountFact,
+  type SurfaceAnswer,
+  type SurfaceDiscoverySource,
+  type SurfaceOperationRecord,
+  type SurfaceProof,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -66,12 +67,10 @@ import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
 import { attestedOperationOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import {
-  ANY_ORACLE,
-  CANARY_WITNESS,
   differentialsOf,
   renderSighting,
   RouteLedgerSettlement,
-  type AnomalyRetirement,
+  type OperationDifferential,
   type RouteLedgerFactKind,
   type WireAnomaly,
 } from './seam-surface-anomaly.ts'
@@ -257,7 +256,7 @@ export class RunSurfaceAdapter {
   private readonly target: CanonicalOrigin
   /** Answered sends per effective method: each tapped hop once, plus each folded exchange no tap saw. */
   private readonly verbsSent = new Map<string, number>()
-  /** Last rendered fact per operation and kind: a fact resurfaces only when its sightings change. */
+  /** Last rendered fact per operation, kind and universe: a fact resurfaces only when its sightings change. */
   private readonly surfaced = new Map<string, string>()
   private readonly settlement: RouteLedgerSettlement
   /** Declared operations (`publishedSpecKeyOf`) whose row this run's `openapi-routes.jsonl` already holds. */
@@ -443,16 +442,12 @@ export class RunSurfaceAdapter {
     if (this.settlement.holds('unexplored_template', { origin, route: operation.key })) return
     if (this.transportSent(known.identity)) return
     const bound = f.visit !== null && f.line !== null
-    this.open(
-      known.identity,
-      {
-        kind: 'unexplored_template',
-        exchangeIds: bound ? [`${f.visit}#L${f.line}`] : [],
-        origin: { kind: 'browser', visit: f.visit ?? '', line: f.line ?? 0 },
-        detail: `browser persona=${f.persona ?? 'none'}${this.authTag(f.persona)} status=${f.status}`,
-      },
-      ANY_ORACLE,
-    )
+    this.open(known.identity, {
+      kind: 'unexplored_template',
+      exchangeIds: bound ? [`${f.visit}#L${f.line}`] : [],
+      origin: { kind: 'browser', visit: f.visit ?? '', line: f.line ?? 0 },
+      detail: `browser persona=${f.persona ?? 'none'}${this.authTag(f.persona)} status=${f.status}`,
+    })
   }
 
   /** Whether `at` names a bare transport (a browser frame without a protocol op) some sent operation rides on. */
@@ -484,20 +479,19 @@ export class RunSurfaceAdapter {
 
   /**
    * Hand one anomaly to the sink once per kind and operation: an empty / blank exchange id fails closed
-   * (`wire_lead.unbound`, retried by a later bound sighting), an operation a settled oracle in `retirement` scope
-   * answered is never handed off.
+   * (`wire_lead.unbound`, retried by a later bound sighting), an operation a settled verdict already
+   * answered for this kind is never handed off.
    */
   private open(
     { origin, operation }: OperationIdentity,
     a: Omit<WireAnomaly, 'servedBy' | 'route'>,
-    retirement: AnomalyRetirement,
   ): void {
     if (a.exchangeIds.length === 0 || a.exchangeIds.some(id => id.trim() === '')) {
       this.counter('wire_lead.unbound')
       return
     }
     const route = operation.key
-    if (!this.settlement.admit(a.kind, { origin, route }, retirement)) return
+    if (!this.settlement.admit(a.kind, { origin, route })) return
     this.counter('wire_lead.posted')
     if (a.kind === 'unexplored_template') this.counter('wire_lead.browser_unexplored')
     this.onAnomaly({ ...a, servedBy: { origin, target: origin === this.target }, route })
@@ -633,13 +627,14 @@ export class RunSurfaceAdapter {
       if (record === null) continue
       const { identity } = record
       const answers = liveAnswersOf(record)
-      for (const { kind, sightings } of differentialsOf(identity, answers, fold.personaCount)) {
-        if (this.changed(key, kind, sightings))
+      for (const differential of differentialsOf(identity, answers, fold.personaCount)) {
+        const { kind, sightings } = differential
+        if (this.changed(key, differential))
           facts.push({ kind, route: this.shownRoute(identity), sightings })
         // A lead is decided on the operation's FULL sightings at every fold, never on the deduped delta fact.
         const exchangeIds = sightings.map(s => s.exchangeId)
         const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
-        this.open(identity, { kind, exchangeIds, origin, detail }, ANY_ORACLE)
+        this.open(identity, { kind, exchangeIds, origin, detail })
       }
     }
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
@@ -668,7 +663,7 @@ export class RunSurfaceAdapter {
   /** Record one answer of an operation, and what its tapped hop shows beside it (a refused answer is counted). */
   private sight(
     identity: OperationIdentity,
-    s: Omit<SurfaceAnswer, 'authenticated' | 'phase'>,
+    s: Omit<SurfaceAnswer, 'authenticated' | 'phase' | 'universe'>,
     hop: RouteHop | undefined,
   ): void {
     const { origin, operation } = identity
@@ -679,11 +674,14 @@ export class RunSurfaceAdapter {
       method,
       path,
       ...s,
+      // No tapped hop, no attested universe: the answer stays a fact and is compared with none.
+      universe: hop?.fork ?? { kind: 'unattested' },
       authenticated,
       liveExemplar: hop === undefined ? null : liveExemplarOf(hop),
     })
     if (out.kind === 'rejected') return this.counter(`route_ledger.${out.reason}`)
-    if (hop !== undefined) this.siblings.observe(identity, hop.allowedMethods, hop.exchangeId)
+    if (hop === undefined) this.counter('route_ledger.universe_unattested')
+    else this.siblings.observe(identity, hop.allowedMethods, hop.exchangeId)
     this.placeGraphql(identity, s.status)
   }
 
@@ -707,21 +705,20 @@ export class RunSurfaceAdapter {
       const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
       const tier = kind === 'vertical_canary' ? ` actor_privilege=${tiers}` : ''
       const detail = `${actor} ${kind}_owners=${owners.join(',')}${tier}`
-      this.open(identity, { kind, exchangeIds, origin, detail }, CANARY_WITNESS)
+      this.open(identity, { kind, exchangeIds, origin, detail })
     }
     if (ex.redirectCanaryOrigin !== undefined) {
       const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
-      this.open(identity, { kind: 'redirect_canary', exchangeIds, origin, detail }, CANARY_WITNESS)
+      this.open(identity, { kind: 'redirect_canary', exchangeIds, origin, detail })
     }
   }
 
-  /** Whether a differential's sightings differ from the ones last surfaced on the operation. */
+  /** Whether a differential's sightings differ from the ones last surfaced on the operation in its universe. */
   private changed(
     key: ScopedOperationKey,
-    kind: RouteLedgerFactKind,
-    sightings: readonly SurfaceAnswer[],
+    { kind, universe, sightings }: OperationDifferential,
   ): boolean {
-    const slot = `${kind} ${key}`
+    const slot = `${kind} ${universe} ${key}`
     const rendered = JSON.stringify(sightings)
     if (this.surfaced.get(slot) === rendered) return false
     this.surfaced.set(slot, rendered)
@@ -764,18 +761,18 @@ export function recordProveVerdict(
   const fact = probeExchangeId === null ? undefined : factLog.getExchange(probeExchangeId)
   const operation = attestedOperationOf(outcome)
   if (fact === undefined || operation === null) return bump('surface.prove_outcomes_unkeyed')
-  const settlement = classifyProveSettlement(outcome)
+  const verdict = surfaceVerdictOf(outcome)
   const recorded = ledger.recordProve({
     ...spelledOperation(operation),
     origin: fact.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
     persona: fact.actor ?? ANONYMOUS_PERSONA,
-    ...settlement,
-    settlement: proofSettlementStateOf(outcome),
+    verdict,
+    reasonCode: classifyProveSettlement(outcome).reasonCode,
   })
   bump(
     recorded.kind === 'recorded'
-      ? `surface.prove_outcome.${settlement.outcome}`
+      ? `surface.prove_outcome.${surfaceOutcomeOf(verdict)}`
       : 'surface.prove_outcomes_unkeyed',
   )
 }
