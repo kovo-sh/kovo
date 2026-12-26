@@ -232,14 +232,32 @@ function mapStrings(v: unknown, f: (s: string) => string): unknown {
 
 const ENCODED_RUN = /[A-Za-z0-9+/_-]{16,}/g
 
-/** A text and its decoded readings: `%XX`, `\uXXXX`, and every base64 / base64url run. */
+/** A text and its decoded readings: `%XX`, JSON escapes (`\uXXXX`, `\n`, ...), and every base64 / base64url run. */
 function* readingsOf(s: string): Generator<string> {
   yield s
   const char = (_: string, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))
   if (s.includes('%')) yield s.replace(/%([0-9a-f]{2})/gi, char)
-  if (s.includes('\\u')) yield s.replace(/\\u([0-9a-f]{4})/gi, char)
+  // A control escape reads as a space: its letter must not glue onto the word it precedes.
+  if (s.includes('\\'))
+    yield s.replace(/\\(?:u([0-9A-Fa-f]{4})|[bfnrt])/g, (m, hex?: string) =>
+      hex === undefined ? ' ' : char(m, hex),
+    )
   const runs = s.match(ENCODED_RUN)
   if (runs !== null) yield runs.map(r => Buffer.from(r, 'base64').toString('latin1')).join('\0')
+}
+
+/** Every target name the leak check would find in `v`: the same strings, keys and readings, so none is refused unscrubbed. */
+function scannedNamesOf(v: unknown, scan: TargetScanner): ReadonlySet<string> {
+  const found = new Set<string>()
+  const pending: unknown[] = [v]
+  while (pending.length > 0) {
+    const x = pending.pop()
+    if (typeof x === 'string') {
+      for (const reading of readingsOf(x)) for (const name of scan(reading)) found.add(name)
+    } else if (Array.isArray(x)) for (const item of x as readonly unknown[]) pending.push(item)
+    else if (isRec(x)) for (const [k, item] of Object.entries(x)) pending.push(k, item)
+  }
+  return found
 }
 
 // ---- hygiene ---------------------------------------------------------------------------------------------------------
@@ -421,7 +439,7 @@ function cassetteOf(
     }),
   )
   const inline = inlineKernelInputSnapshot(clean)
-  const names = nameMatcher([...ctx.names, ...located, ...ctx.scan(JSON.stringify(inline))])
+  const names = nameMatcher([...ctx.names, ...located, ...scannedNamesOf(inline, ctx.scan)])
   const scrub = (s: string): string =>
     names === null ? s : s.replace(names, m => ctx.anonymizer.pseudonym(m))
   const { id } = ctx.anonymizer
