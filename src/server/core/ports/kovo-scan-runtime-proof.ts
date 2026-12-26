@@ -429,16 +429,13 @@ export interface ExplorePriorRow {
   readonly sightings: readonly ExplorePriorSighting[]
 }
 
-export interface ExploreScriptOutcome {
-  readonly ok: boolean
-  readonly exitCode: 0 | 1
-  readonly returnValue?: unknown
+/** What every explore round reports, whether its script finished or failed. */
+interface ExploreScriptRoundFacts {
   readonly consoleLines: readonly string[]
   readonly notes: readonly { readonly label: string; readonly detail?: string }[]
   readonly exchanges: readonly ExploreScriptExchange[]
   /** Same-origin XHR / fetch exchanges the round's `kovo.browser` visits captured (live browser recon). */
   readonly browserExchanges: number
-  readonly error?: ExploreScriptErrorInfo
   /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); `none` when no round opened. */
   readonly autoSettle: ExploreAutoSettle
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
@@ -447,7 +444,26 @@ export interface ExploreScriptOutcome {
   readonly prior?: readonly ExplorePriorRow[]
   /** The round's `afterEach` cleanup failures (absent: none). */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
+  /** The round's `kovo.targetLogs` was bound (absent: unavailable); the opaque 5xx / 422 explore hint reads it. */
+  readonly targetLogs?: 'bound'
 }
+
+/** One explore round: a finished script may carry its return value, a failed one always names its error. */
+export type ExploreScriptOutcome = ExploreScriptRoundFacts &
+  (
+    | {
+        readonly ok: true
+        readonly exitCode: 0
+        readonly returnValue?: unknown
+        readonly error?: undefined
+      }
+    | {
+        readonly ok: false
+        readonly exitCode: 1
+        readonly returnValue?: undefined
+        readonly error: ExploreScriptErrorInfo
+      }
+  )
 
 /** A round's HAR artifact as the explore outcome cites it: the container path, or the write failure's code. */
 export type RoundHarArtifact =

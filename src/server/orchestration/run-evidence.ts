@@ -16,7 +16,8 @@
  *                  the denial index) and the earlier writes of the same universe that touch its probe
  *                  (`claims.priorRunGrants`). No model claim, label or prior judgment enters it. Either one also carries
  *                  the run's own reads that rank a same-operation principal above the probe actor (`withRunDominance`):
- *                  one round rarely records them.
+ *                  one round rarely records them. Every fact names the universe its broker row ran on
+ *                  (`withRowUniverses`), so another fork's grant never pollutes it.
  * `release` drops it all, the pass-scoped body reader included: the review calls it once every brief is built.
  */
 import {
@@ -54,7 +55,12 @@ import {
   type RunAuthority,
   type SealedAuthorityTaint,
 } from '../verify/policy-corroboration/state-pollution.ts'
-import { isSameOperation } from '../verify/policy-corroboration/wire-facts.ts'
+import {
+  withRowUniverse,
+  withRowUniverses,
+  type RowUniverseReader,
+} from '../verify/policy-corroboration/fork-universe-scope.ts'
+import { isSameOperation, operationKeyOf } from '../verify/policy-corroboration/wire-facts.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -102,7 +108,7 @@ export interface RunEvidence {
     witness: StoredWitnessRef,
     personas: EvidencePersonas,
   ) => KernelInputSnapshotV1 | null
-  /** Probes settled so far that a flip reached only across universes, so they kept their own settlement. */
+  /** Probes settled so far that a flip or a grant reached only across universes, so they kept their own settlement. */
   readonly forkScoped: () => number
   readonly release: () => void
 }
@@ -144,6 +150,8 @@ export function readRunEvidence(
     })
   })
   const flips = kept(() => authorityFlipReader(wire.get()))
+  const universes = kept(() => new Map(wire.get().map(r => [r.id, r.forkId])))
+  const rowUniverseOf: RowUniverseReader = id => universes.get().get(id)
   const taints = kept((): readonly SealedAuthorityTaint[] =>
     sealedAuthorityTaintsOf(
       {
@@ -151,6 +159,7 @@ export function readRunEvidence(
         createKisExchangeReader: id => storage.createKisExchangeReader(id),
       },
       runId,
+      rowUniverseOf,
     ),
   )
   const forkScoped = new Set<string>()
@@ -195,8 +204,10 @@ export function readRunEvidence(
     }
   }
 
-  const readExchange = (id: string): KisFact | null =>
-    wire.get().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
+  const readExchange = (id: string): KisFact | null => {
+    const fact = wire.get().some(r => r.id === id) ? hydrateWireFact(storage, runId, id) : null
+    return fact === null ? null : withRowUniverse(fact, rowUniverseOf)
+  }
 
   /** The capsule beside the run's own reads that rank its principals (`dominatesOnWire`). */
   const ranked = (snapshot: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
@@ -204,6 +215,12 @@ export function readRunEvidence(
       rows: wire.get(),
       readExchange,
       isFlipped: facts => flips.get()(facts).kind === 'flipped',
+      readAlone: read =>
+        exploreSnapshotOf(
+          operationKeyOf(read, null),
+          { kind: 'explore', probeExchangeId: read.exchangeId, denialExchangeIds: [] },
+          new Map(),
+        ),
     })
 
   function sealedSnapshotOf(kisSnapshotId: string): KernelInputSnapshotV1 | null {
@@ -211,7 +228,7 @@ export function readRunEvidence(
     if (row === undefined) return null
     reader ??= storage.createKisExchangeReader(runId)
     const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
-    return read.ok ? read.snapshot : null
+    return read.ok ? withRowUniverses(read.snapshot, rowUniverseOf) : null
   }
 
   function exploreSnapshotOf(
@@ -278,6 +295,7 @@ export function readRunEvidence(
       get sealedTaints() {
         return taints.get()
       },
+      onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
     },
     snapshotOf: (lead, witness, personas) => {
       const snapshot =
@@ -292,7 +310,7 @@ export function readRunEvidence(
     release: () => {
       reader?.dispose()
       reader = null
-      for (const part of [capsules, sealed, wire, explore, flips, taints]) part.drop()
+      for (const part of [capsules, sealed, wire, explore, flips, universes, taints]) part.drop()
     },
   }
 }

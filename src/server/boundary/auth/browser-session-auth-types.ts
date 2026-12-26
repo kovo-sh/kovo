@@ -7,6 +7,7 @@ import type { AdmittedRefreshTarget } from './browser-session-auth-refresh.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import type { PlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
+import type { CustodyHeaderMap } from '../custody/vault-bundle.ts'
 import type { ObservedCustodyManifest } from '../custody/vault-types.ts'
 import type {
   CaptureSnapshot,
@@ -105,7 +106,7 @@ export interface RefreshBrowserSessionOptions {
   /** Navigation timeout in ms (default 20_000). */
   timeoutMs?: number
   /** Previously observed auth headers from capture/prior refresh. */
-  priorObservedHeaders?: Record<string, string> | undefined
+  priorObservedHeaders?: CustodyHeaderMap | undefined
   /** Previously observed per-origin auth headers (preserved across refreshes). */
   priorObservedHeadersByOrigin?: Record<string, Record<string, string>> | undefined
   /** The persona's credential file: the refreshed state is committed to its session snapshot (mode 0600). */
@@ -122,7 +123,7 @@ export interface RefreshedBrowserSession {
   session: MintedPersonaSession
   capture: CaptureSnapshot
   cookiesCount: number
-  observedHeaders: Record<string, string>
+  observedHeaders: CustodyHeaderMap
   expiresAt?: number
 }
 

@@ -721,6 +721,28 @@ export function isRestrictedOnWire(snapshot: KernelInputSnapshotV1, probe: KisFa
   )
 }
 
+/**
+ * The recorded reads a rank above the probe actor, or the proof that it is restricted, can rest on: its own refusals on
+ * reads naming no object, and what served another principal there. Each was answered from its own universe's state.
+ */
+export function rankingReadsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly KisFact[] {
+  const actor = probe.actorPersona
+  if (actor === null) return []
+  const refused = objectFreeReadsOf(snapshot, actor, probe).filter(f =>
+    isPolicyRefusalOf(snapshot, f, f),
+  )
+  if (refused.length === 0) return []
+  const others = new Set(snapshot.facts.flatMap(f => f.actorPersona ?? []))
+  others.delete(actor)
+  const served = [...others]
+    .flatMap(who => objectFreeReadsOf(snapshot, who, probe))
+    .filter(f => isServedAnswer(f) && refused.some(r => isSameOperation(r, f, null)))
+  return [...refused, ...served]
+}
+
 /** `peer` was served an object of the probe's operation that refused the actor: each reads its own share of the route. */
 const partitionsRoute = (
   snapshot: KernelInputSnapshotV1,

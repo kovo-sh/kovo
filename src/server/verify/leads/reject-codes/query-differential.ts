@@ -68,7 +68,7 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
   refuted: {
     baseline_error: true,
     error_only_evidence: true,
-    // A false arm answering one stable 403 / 404 is the `status_abba` plane's evidence; any other error is none.
+    // Any refused false arm, a stable 403 / 404 included: an input filter answers it like a lookup that found no row.
     false_arm_error: true,
     false_arm_not_differs: 'target_safe',
     intentional_query_dsl_slot: true,

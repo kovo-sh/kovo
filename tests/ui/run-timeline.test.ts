@@ -53,7 +53,24 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
       refreshIntervalSec: 900,
       requests: {
         kind: 'recorded' as const,
-        requests: [{ method: 'POST', path: '/login', status: fails ? 401 : 200, durationMs: ms }],
+        requests: [
+          {
+            ...{ method: 'POST', path: '/login', purpose: 'sign_in' as const },
+            ...{ status: fails ? 401 : 200, durationMs: ms },
+          },
+          ...(fails
+            ? []
+            : [
+                {
+                  ...{ method: 'GET', path: '/api/me', purpose: 'token_baseline' as const },
+                  ...{ status: 401, durationMs: 3 },
+                },
+                {
+                  ...{ method: 'GET', path: '/api/me', purpose: 'token_replay' as const },
+                  ...{ status: 200, durationMs: 4 },
+                },
+              ]),
+        ],
       },
     })
     const run = () => {

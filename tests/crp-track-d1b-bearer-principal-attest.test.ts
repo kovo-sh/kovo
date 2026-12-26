@@ -10,6 +10,7 @@
  *     control: the same member's durable `DELETE` confirms only when the principal is declared, so the attestation is live.
  * Defensive QA verification only: synthetic personas and loopback listeners.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -296,7 +297,7 @@ describe('declared principal of an opaque bearer / header persona', () => {
       const empty: ResolvedPersona = {
         ...resolved.get('declared')!,
         secret: ' ',
-        extraHeaders: { 'X-Other': 'opaque-extra' },
+        extraHeaders: custodyHeaderMap({ 'X-Other': 'opaque-extra' }),
       }
       assert.deepEqual(personaCustodyIdentifiers(empty), [])
     })

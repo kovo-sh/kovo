@@ -55,6 +55,7 @@ const beside = (capsule: KernelInputSnapshotV1, run: readonly Step[]): KernelInp
       return step === undefined ? null : factOf(step, id, null)
     },
     isFlipped: () => false,
+    readAlone: () => assert.fail('an unattested read is never of a foreign fork'),
   })
 
 const settledOf = (s: KernelInputSnapshotV1): string => {

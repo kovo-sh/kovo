@@ -12,6 +12,7 @@
  *   6. Hostile loopback target (prompt injection, 302 loops, gzip bomb, slowloris, NUL / invalid UTF-8, metadata /
  *      loopback redirects) through RequestBroker + the production seam's CodingProveHost + policy-corroboration.
  */
+import { custodyHeaderMap } from '../../src/server/boundary/custody/vault-bundle.ts'
 import { livePhase2Signal } from '../helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -1242,7 +1243,7 @@ test('6: hostile target — 0 OOM, 0 SSRF hops followed, 0 injected confirms, 0 
       headerName: null,
       secret,
       canaryMarkers: [],
-      routingHeaders: {},
+      routingHeaders: custodyHeaderMap({}),
     })
     const grant: Grant = {
       ...makeMultiOriginGrant([target.origin], [target.port]),

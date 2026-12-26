@@ -11,6 +11,7 @@
  *     the runtime natively and the RPC handlers from the SSR bundle);
  *   - a session the app still accepts is reused; one it no longer accepts is replaced by one new sign-in.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -314,7 +315,7 @@ test('a proven vault header is persona-owned: a caller copy never reaches the br
   assert.ok(!isPersonaOwnedHeader('x-project-id', names))
   for (const name of ['authorization', 'proxy-authorization', 'cookie'])
     assert.ok(isPersonaOwnedHeader(name, []))
-  const routed = { ...persona, routingHeaders: { 'X-Tenant-Id': 'default' } }
+  const routed = { ...persona, routingHeaders: custodyHeaderMap({ 'X-Tenant-Id': 'default' }) }
   assert.deepEqual(personaVaultHeaderNames(routed, lab.origin), ['x-app-sid'])
 
   const sent = { 'X-App-Sid': 'caller-copy', 'x-project-id': PROJECT }

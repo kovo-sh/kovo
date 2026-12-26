@@ -1,3 +1,4 @@
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import assert from 'node:assert/strict'
 import type { JarPurgeScope } from '../src/server/boundary/transport/broker-jar-scope.ts'
 import { execFile } from 'node:child_process'
@@ -365,7 +366,7 @@ export async function setupApprovedRun(
         secret: p.secret,
         canaryMarkers: p.canaryMarkers ?? [],
         ...(p.plantedRows?.length ? { plantedRows: [...p.plantedRows] } : {}),
-        ...(p.extraHeaders ? { extraHeaders: { ...p.extraHeaders } } : {}),
+        ...(p.extraHeaders ? { extraHeaders: custodyHeaderMap(p.extraHeaders) } : {}),
         ...(p.principalIdentifier ? { principalIdentifier: p.principalIdentifier } : {}),
       })
     }

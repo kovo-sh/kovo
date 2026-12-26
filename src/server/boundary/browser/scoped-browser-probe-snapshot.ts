@@ -46,12 +46,12 @@ function listWindow(total: number, cap: number, totalIsLowerBound: boolean): Bro
 export function visitListTruncation(windows: Required<BrowserListTruncation>): {
   listTruncation?: BrowserListTruncation
 } {
-  const out: BrowserListTruncation = {}
+  const out = new Map<keyof BrowserListTruncation, BrowserListWindow>()
   for (const key of Object.keys(windows) as Array<keyof BrowserListTruncation>) {
     const w = windows[key]
-    if (w.shown < w.total || w.totalIsLowerBound) out[key] = w
+    if (w.shown < w.total || w.totalIsLowerBound) out.set(key, w)
   }
-  return Object.keys(out).length > 0 ? { listTruncation: out } : {}
+  return out.size > 0 ? { listTruncation: Object.fromEntries(out) } : {}
 }
 
 /** Facade-owned C-8 verified-sink builder (`buildVerifiedTraceSinks` in `scoped-browser.ts`). */

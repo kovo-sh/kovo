@@ -237,7 +237,7 @@ describe('2. a persona authority flip', () => {
     assert.equal(own.pollution?.code, PERSONA_AUTHORITY_CHANGED)
     assert.notEqual(own.wire.kind, 'live_effect')
     const flips = authorityFlipReader(flipOn(DOC).map((r, i) => ({ ...r, id: `x${i}` })))
-    const [entry] = intakeOf([capsule()], {}, { flips, sealedTaints: [] })
+    const [entry] = intakeOf([capsule()], {}, { ...NO_RUN_AUTHORITY, flips })
     const { unproved, brief } = sourceReviewOf(entry)
     const event = `GET ${DOC} answered one persona 403, then 200, across a served write`
     for (const text of [unproved, brief]) assert.ok(text.includes(event), text)

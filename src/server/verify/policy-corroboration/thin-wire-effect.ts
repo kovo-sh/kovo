@@ -90,7 +90,10 @@ type DisclosureWitness = Extract<SealedEffectWitness, { kind: 'disclosure' }>
 /** The witnesses that carry a Tier 2 review: `served_only`, a bare `answer` and an own-mint read are not assignable. */
 export type LiveEffectWitness =
   | (Omit<DisclosureWitness, 'bearing'> & {
-      readonly bearing: { readonly kind: 'principal'; readonly mint: 'counterparty' | 'none' }
+      readonly bearing:
+        | { readonly kind: 'principal'; readonly mint: 'counterparty' | 'none' }
+        /** No mint: only `admin_equals_member_identical_body` ties the body to another principal. */
+        | { readonly kind: 'two_role_identical_body' }
     })
   | Extract<SealedEffectWitness, { kind: 'state_delta' }>
 export type ServedOnlyWitness = Extract<SealedEffectWitness, { kind: 'served_only' }>
@@ -286,12 +289,7 @@ function settledWireOf(
       'intervening_state_pollution',
       `${pollution.code}: the run changed a grant, role or the state under test`,
     )
-  return isUnwitnessedRead(snapshot, settled)
-    ? refuse(
-        'wire_read_lacks_counterparty_data',
-        "no counterparty mint in the served body, and no recorded exchange attests that its data is not the actor's own",
-      )
-    : settled
+  return witnessedReadOf(snapshot, settled)
 }
 
 /**
@@ -309,20 +307,38 @@ function isAddressedToProber(
 }
 
 /**
- * An access-control / tenancy disclosure with no counterparty mint that no recorded fact ties to another principal.
+ * The settlement as it stands, unless it is an access-control / tenancy disclosure with no counterparty mint: that one is
+ * refused when no recorded fact ties it to another principal, and names the witness it rests on when two roles do.
  * A non-authz claim (`publicServeRefutes`) never rests on another principal's data, so the floor does not apply to it.
  */
-function isUnwitnessedRead(
+function witnessedReadOf(
   snapshot: KernelInputSnapshotV1,
   settled: Exclude<ThinWireSettlement, { readonly kind: 'refused' }>,
-): boolean {
-  if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return false
-  if (!publicServeRefutes(snapshot)) return false
+): ThinWireSettlement {
+  if (settled.kind !== 'live_effect' || settled.effect.kind !== 'disclosure') return settled
+  const { bearing } = settled.effect
+  if (!publicServeRefutes(snapshot) || bearing.kind !== 'principal' || bearing.mint !== 'none')
+    return settled
   const probe = probeOf(snapshot)
-  return (
-    settled.effect.bearing.mint === 'none' &&
-    (probe === undefined || counterpartyWitnessOf(snapshot, probe) === null)
-  )
+  const witness = probe === undefined ? null : counterpartyWitnessOf(snapshot, probe)
+  switch (witness) {
+    case null:
+      return refuse(
+        'wire_read_lacks_counterparty_data',
+        "no counterparty mint in the served body, and no recorded exchange attests that its data is not the actor's own",
+      )
+    case 'admin_equals_member_identical_body':
+      return {
+        ...settled,
+        effect: { ...settled.effect, bearing: { kind: 'two_role_identical_body' } },
+      }
+    case 'same_object_served':
+    case 'counterparty_written_value':
+    case 'same_object_refused':
+      return settled
+    default:
+      return assertNever(witness, 'CounterpartyWitness')
+  }
 }
 
 /** What the probe obtained, before asking whether the run itself changed the state it ran under. */

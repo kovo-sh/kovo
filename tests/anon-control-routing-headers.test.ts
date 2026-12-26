@@ -12,6 +12,7 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` with a run `HostFactLog`, against one
  * host-owned HTTP fixture. Defensive QA verification only: benign GETs to a loopback fixture.
  */
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
@@ -174,7 +175,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
       headerName: null,
       secret: `tok_${randomBytes(16).toString('hex')}`,
       canaryMarkers: [],
-      routingHeaders: { [ROUTING]: 'default' },
+      routingHeaders: custodyHeaderMap({ [ROUTING]: 'default' }),
     }
     const builder = createSecretNeedleBuilder()
     builder.addPersona(persona, { refreshFromDisk: false })

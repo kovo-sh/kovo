@@ -74,6 +74,11 @@ import {
 import { attestRowTool, rowToolBasePins } from './merge-train-row-tool-exit.mts'
 import { isPlansLedgerPath, resolvePlansAppend } from './merge-train-plans-append.mts'
 import { resolveRetiredPaths } from './merge-train-retired-paths.mts'
+import {
+  beyondRegistryReason,
+  regenRejectedLine,
+  resolveStepName,
+} from './merge-conflict-message.mts'
 import { thrownMergeFail } from './merge-train-thrown-fail.mts'
 import { resolveTimingsSeed, stageText } from './merge-train-conflict-stages.mts'
 import { ratchetRegenVerdict, recordRatchetGrowth } from './ratchet-regen-fence.mts'
@@ -444,8 +449,8 @@ type MergeCtx = {
   readonly wt: string
   readonly base: string
   readonly branch: string
-  /** The checkout whose deps a temporary worktree links (`linkWorktreeDeps`). */
-  readonly depsSource: string
+  /** Did git conflict, or is this a clean merge's freshness regen (`regenStaleMergeDetached`)? */
+  readonly merge: 'conflicted' | 'clean'
   readonly env: Env
 }
 
@@ -456,9 +461,11 @@ function rejectMerge(c: MergeCtx, fail: MergeFail | string): RegenFailed {
   const f: MergeFail = typeof fail === 'string' ? { kind: 'violation', note: fail } : fail
   trainGit(c.wt, ['merge', '--abort'], c.env) // best-effort cleanup: the verdict is already `fail`
   trainGit(c.wt, ['reset', '--hard', '-q', c.base], c.env)
-  const tag = f.kind === 'infra_fault' ? ` infra_fault=${f.fault}` : ''
   const reason = failText(f)
-  process.stderr.write(`MANIFEST_AUTO_REGEN_REJECTED ${c.branch} (${reason})${tag}\n`)
+  const fault = f.kind === 'infra_fault' ? f.fault : null
+  process.stderr.write(
+    `${regenRejectedLine({ branch: c.branch, reason, merge: c.merge, fault })}\n`,
+  )
   return { ok: false, reason, outcome: f }
 }
 
@@ -478,7 +485,7 @@ function completeMerge(
     for (const r of checkRows) toolCmd(env, r.check) // a malformed override fails before any step runs
     const checks = checkRows.map(r => [r.path, r.check] as const)
     const steps: Array<readonly [string, () => MergeFail | null]> = [
-      ...resolveRows.map(r => [`resolve ${r.path}`, () => resolveRow(r, c)] as const),
+      ...resolveRows.map(r => [resolveStepName(r.path), () => resolveRow(r, c)] as const),
       [
         'stage',
         () =>
@@ -536,7 +543,7 @@ export function resolveManifestConflict(opts: {
     wt: opts.worktree,
     base: opts.base,
     branch: opts.branch,
-    depsSource: opts.depsSource,
+    merge: 'conflicted',
     env: opts.env,
   }
   try {
@@ -545,10 +552,7 @@ export function resolveManifestConflict(opts: {
     // "resolved": reject with an explicit reason rather than an empty conflict list.
     if (conflicted.length === 0) return rejectMerge(c, 'merge failed without unmerged paths')
     if (!isGeneratedJsonOnlyConflict(conflicted))
-      return rejectMerge(
-        c,
-        `conflicts beyond the generated-JSON registry: ${conflicted.join(', ')}`,
-      )
+      return rejectMerge(c, beyondRegistryReason(conflicted))
     const ledgers = resolvePlansAppend(c.wt, conflicted.filter(isPlansLedgerPath), c.env)
     if (ledgers) return rejectMerge(c, ledgers)
     const gone = conflicted.filter(p => RETIRED_GENERATED_PATHS.has(p))
@@ -683,7 +687,8 @@ export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
   const unrepaired = (reason: string): CleanMergeRegen => ({ kind: 'unrepaired', reason })
   /** A failure before any worktree merge (rejectMerge prints the line for the rest). */
   const probeFailed = (reason: string): CleanMergeRegen => {
-    process.stderr.write(`MANIFEST_AUTO_REGEN_REJECTED ${opts.branch.name} (${reason})\n`)
+    const { name: branch } = opts.branch
+    process.stderr.write(`${regenRejectedLine({ branch, reason, merge: 'clean', fault: null })}\n`)
     return unrepaired(reason)
   }
   let rows: readonly RegistryRow[]
@@ -700,7 +705,7 @@ export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
         wt,
         base: opts.head,
         branch: opts.branch.name,
-        depsSource: opts.repo,
+        merge: 'clean',
         env,
       }
       if (!merged) return unrepaired(rejectMerge(c, 'merge conflicted in worktree').reason)
