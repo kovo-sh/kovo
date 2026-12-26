@@ -84,8 +84,56 @@ function cleanPrivateKeys(text: string): string {
   return cut === -1 ? cleaned : cleaned.slice(0, cut) + REDACTED
 }
 
+/** Where the string opened by the quote at `open` closes, or the end of the text when it was cut before that. */
+function stringEnd(text: string, open: number): number {
+  let end = text.indexOf('"', open + 1)
+  while (end !== -1) {
+    let slash = end
+    while (text[slash - 1] === '\\') slash -= 1
+    if ((end - slash) % 2 === 0) return end
+    end = text.indexOf('"', end + 1)
+  }
+  return text.length
+}
+
+const COOKIE_LIST_RE = /(?<!\\)"cookies"\s*:\s*\[/gi
+
+/** Every `"value"` string in a `"cookies": […]` list, whatever the cookie is called, up to the end of the list or of a cut text. */
+function cleanCookieLists(text: string): string {
+  let out = ''
+  let copied = 0
+  let after = 0
+  for (const list of text.matchAll(COOKIE_LIST_RE)) {
+    if (list.index < after) continue
+    const token = /["[\]]/g
+    token.lastIndex = list.index + list[0].length
+    let depth = 1
+    let last = { text: '', end: token.lastIndex }
+    after = text.length
+    for (let at = token.exec(text); at; at = token.exec(text)) {
+      if (at[0] === '[') depth += 1
+      else if (at[0] === ']') depth -= 1
+      else {
+        const end = stringEnd(text, at.index)
+        const isValue = last.text === 'value' && text.slice(last.end + 1, at.index).trim() === ':'
+        if (isValue && end > at.index + 1) {
+          out += text.slice(copied, at.index + 1) + REDACTED
+          copied = end
+        }
+        last = { text: text.slice(at.index + 1, end), end }
+        token.lastIndex = end + 1
+      }
+      if (depth === 0) {
+        after = token.lastIndex
+        break
+      }
+    }
+  }
+  return out + text.slice(copied)
+}
+
 function cleanKnownShapes(text: string): string {
-  return cleanPrivateKeys(text)
+  return cleanCookieLists(cleanPrivateKeys(text))
     .replace(HEADER_PAIR_TEXT_RE, (_match, lead: string) => lead + REDACTED)
     .replace(URL_PASSWORD_RE, (match, lead: string, password: string) =>
       isRedactionPlaceholder(password) ? match : lead + REDACTED,
@@ -97,12 +145,122 @@ function cleanKnownShapes(text: string): string {
 const cleanWholeText = (text: string, { secrets }: Cleaner): string =>
   cleanKnownShapes(redactExactValues(text, secrets))
 
+/** A way of writing text in which every match of `unit` stands for exactly one character. */
+interface Encoding {
+  readonly unit: RegExp
+  readonly decode: (unit: string) => string
+  readonly encode: (text: string) => string
+}
+
+/** `\u005c` stays as it is, so each decoding at least halves the backslashes. */
+const JSON_ESCAPES: Encoding = {
+  unit: /\\(?:["\\/bfnrt]|u(?!005[cC])[0-9A-Fa-f]{4})/g,
+  decode: unit => JSON.parse(`"${unit}"`) as string,
+  encode: text => JSON.stringify(text).slice(1, -1),
+}
+
+const percentEncode = (text: string): string =>
+  text.replace(/[^\w.~-]/g, char => {
+    const code = char.charCodeAt(0)
+    return code > 0xff ? char : `%${code.toString(16).toUpperCase().padStart(2, '0')}`
+  })
+
+/** One byte per character, however many times its `%` was itself encoded. */
+const PERCENT: Encoding = {
+  unit: /%(?:25)*[0-9A-Fa-f]{2}/g,
+  decode: unit => String.fromCharCode(Number.parseInt(unit.slice(-2), 16)),
+  encode: text => text.split(REDACTED).map(percentEncode).join(REDACTED),
+}
+/** The same in a form body, where `+` is a space. */
+const FORM: Encoding = {
+  ...PERCENT,
+  unit: /%(?:25)*[0-9A-Fa-f]{2}|\+/g,
+  decode: unit => (unit === '+' ? ' ' : PERCENT.decode(unit)),
+}
+
+/** Clean what `raw` says once decoded. Only the part a rule changed is written anew; all around it keeps its bytes. */
+function cleanDecoded(raw: string, { unit, decode, encode }: Encoding, cleaner: Cleaner): string {
+  const decoded = raw.replace(unit, decode)
+  if (decoded === raw) return raw
+  const cleaned = cleanText(decoded, cleaner)
+  if (cleaned === decoded) return raw
+  const shorter = Math.min(decoded.length, cleaned.length)
+  let head = 0
+  while (head < shorter && decoded[head] === cleaned[head]) head += 1
+  let tail = 0
+  while (tail < shorter - head && decoded.at(-1 - tail) === cleaned.at(-1 - tail)) tail += 1
+  const rawOffset = (offset: number): number => {
+    let extra = 0
+    for (const match of raw.matchAll(unit)) {
+      if (match.index - extra >= offset) break
+      extra += match[0].length - 1
+    }
+    return offset + extra
+  }
+  return (
+    raw.slice(0, rawOffset(head)) +
+    encode(cleaned.slice(head, cleaned.length - tail)) +
+    raw.slice(rawOffset(decoded.length - tail))
+  )
+}
+
+/**
+ * Clean the text inside JSON strings that no parser can read, such as those of a cut tool output. Every stretch between
+ * two unescaped quotes or line ends is read, so it does not matter whether the start or the end was cut off.
+ */
+function cleanEscaped(text: string, cleaner: Cleaner): string {
+  if (!text.includes('\\')) return text
+  let out = ''
+  let start = 0
+  for (const { 0: mark, index } of text.matchAll(/\\[^\n\r]|["\n\r]/g)) {
+    if (mark.startsWith('\\')) continue
+    out += cleanDecoded(text.slice(start, index), JSON_ESCAPES, cleaner) + mark
+    start = index + 1
+  }
+  return out + cleanDecoded(text.slice(start), JSON_ESCAPES, cleaner)
+}
+
+/** Clean percent-encoded text one URL part at a time, so a rule that reads to the end of a line stops at the next parameter. */
+function cleanPercentEncoded(text: string, cleaner: Cleaner): string {
+  if (!text.includes('%')) return text
+  return text.replace(/[?&#]?[^\s"'`<>\\?&#]+/g, part =>
+    part.includes('%')
+      ? cleanDecoded(cleanDecoded(part, PERCENT, cleaner), FORM, cleaner)
+      : part,
+  )
+}
+
+/** A credential field cut before its closing quote, which the general rules need: its value runs to the end of the text. */
+function cleanCutField(text: string, { isOwnId }: Cleaner): string {
+  let open = text.lastIndexOf('"')
+  while (open > 0 && text[open - 1] === '\\') open = text.lastIndexOf('"', open - 1)
+  const key = /"([^"\\]+)"\s*:\s*$/.exec(text.slice(0, Math.max(open, 0)))?.[1]
+  const value = text.slice(open + 1)
+  if (key === undefined || !isSensitiveCredentialKey(key)) return text
+  if (value.trim() === '' || isRedactionPlaceholder(value) || isOwnId(value)) return text
+  return text.slice(0, open + 1) + REDACTED
+}
+
 function cleanPlainText(text: string, cleaner: Cleaner): string {
   const { secrets } = cleaner
-  return splitForRedaction(cleanWholeText(text, cleaner))
+  const whole = cleanCutField(cleanWholeText(text, cleaner), cleaner)
+  return splitForRedaction(cleanPercentEncoded(cleanEscaped(whole, cleaner), cleaner))
     .map(piece => redact(piece, secrets))
     .join('')
 }
+
+const isCookieList = (key: string, item: unknown): item is unknown[] =>
+  key.toLowerCase() === 'cookies' && Array.isArray(item)
+
+/** A browser's saved cookies: the list's own key says what its values are, so the cookie names do not matter. */
+const cleanCookie = (cookie: unknown): unknown =>
+  cookie !== null &&
+  typeof cookie === 'object' &&
+  'value' in cookie &&
+  typeof cookie.value === 'string' &&
+  cookie.value !== ''
+    ? { ...cookie, value: REDACTED }
+    : cookie
 
 function cleanJson(value: unknown, cleaner: Cleaner): unknown {
   // A string may itself hold JSON, such as a saved tool output. A login that is JSON goes first, while it is whole.
@@ -118,7 +276,7 @@ function cleanJson(value: unknown, cleaner: Cleaner): unknown {
       const ownId = typeof item === 'string' && cleaner.isOwnId(item)
       return isSensitiveCredentialKey(key) && !ownId
         ? Object.entries(redactJsonValue({ [key]: item }, cleaner.secrets))
-        : [[cleanPlainText(key, cleaner), cleanJson(item, cleaner)]]
+        : [[cleanPlainText(key, cleaner), cleanJson(isCookieList(key, item) ? item.map(cleanCookie) : item, cleaner)]]
     }),
   )
 }

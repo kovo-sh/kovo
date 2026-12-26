@@ -496,6 +496,129 @@ test('known credential shapes are cleaned in every written form', () => {
   assert.equal(clean(once), once)
 })
 
+const EDGE = 'pLantedEdge0a1b2c3d'
+const ACCESS_KEY_ID = 'AKIAPLANTED012345678'
+const COOKIE_LIST = JSON.stringify({ cookies: [{ name: 'theme', value: EDGE, path: '/' }] })
+const CUT_JSON = JSON.stringify({
+  stdout: `ok\nCookie: a=${EDGE}\n${ACCESS_KEY_ID}\n${JSON.stringify({ SecretAccessKey: EDGE })}`,
+}).slice(0, -4)
+const ENCODED_PATH = `/p?token%3D${EDGE}&next=postgres%3A%2F%2Fu%3A${EDGE}%40h&k=%3D${ACCESS_KEY_ID}&q=a%20b`
+
+function assertEdgeClean(text: string): void {
+  for (const secret of [EDGE, ACCESS_KEY_ID])
+    assert.ok(!text.includes(secret), `${secret} in ${text}`)
+}
+
+test('cookie lists, cut JSON and percent-encoded queries are cleaned on every surface', t => {
+  const f = fixture(t)
+  const texts = [COOKIE_LIST, `got ${COOKIE_LIST} ok`, CUT_JSON, `GET ${ENCODED_PATH} 200`]
+  const db = new DatabaseSync(join(f.data, 'kovo.sqlite'))
+  const assignment = db.prepare('SELECT id FROM assignments').get()!.id!
+  const exchange = db.prepare(
+    `INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin,
+       redirect_origins, method, path_and_query, status, media_type, req_headers, resp_headers,
+       body_preview, body_sha256, duration_ms, created_at)
+     VALUES (?, ?, ?, 1, ?, ?, '[]', 'GET', ?, 200, 'text/plain', ?, ?, ?, '', 1, 0)`,
+  )
+  for (const text of texts)
+    exchange.run(
+      ...[randomUUID(), f.runId, assignment, ORIGIN, ORIGIN, ENCODED_PATH],
+      ...[JSON.stringify({ referer: ORIGIN + ENCODED_PATH }), JSON.stringify({ note: text }), text],
+    )
+  db.close()
+  const chat = new DatabaseSync(join(f.data, 'agent-sessions', `${f.sessionId}.sqlite`))
+  const insert = chat.prepare('INSERT INTO entries (record) VALUES (?)')
+  const scratch = join(f.data, 'scratch', f.runId)
+  for (const [i, text] of texts.entries()) {
+    insert.run(JSON.stringify({ role: 'assistant', content: text }))
+    insert.run(JSON.stringify({ role: 'tool', output: JSON.stringify({ stdout: text }) }))
+    write(join(scratch, `edge-${i}.txt`), text)
+    write(join(scratch, `edge-${i}.jsonl`), `${JSON.stringify({ text })}\n{"b":1}\n`)
+  }
+  chat.close()
+
+  assert.equal(collectRun(f.request).status, 'collected')
+  const copy = join(f.dest, 'runs', f.runId)
+  for (const name of filesUnder(copy))
+    if (lstatSync(join(copy, name)).isFile())
+      assertEdgeClean(readFileSync(join(copy, name), 'latin1'))
+  const copied = openReadOnlySqlite(join(copy, 'kovo.sqlite'))
+  const rows = copied.prepare('SELECT * FROM broker_exchanges').all()
+  copied.close()
+  assert.equal(rows.length, texts.length)
+  for (const row of rows)
+    assert.equal(
+      row.path_and_query,
+      '/p?[redacted]&next=postgres%3A%2F%2Fu%3A[redacted]%40h&k=%3D[redacted]&q=a%20b',
+    )
+})
+
+test('every value of a cookie list is cleaned, whatever the cookie is called', () => {
+  const clean = (text: string) => cleanFileText(text, NO_LOGINS)
+  const kept = COOKIE_LIST.replace(EDGE, '[redacted]')
+  assert.equal(clean(COOKIE_LIST), kept)
+  assert.equal(clean(`got ${COOKIE_LIST} ok`), `got ${kept} ok`)
+  assert.equal(clean(`got ${JSON.stringify(COOKIE_LIST)} ok`), `got ${JSON.stringify(kept)} ok`)
+  assert.equal(
+    clean(`{"Cookies": [{"name":"a]\\"b","value":"${EDGE}`),
+    '{"Cookies": [{"name":"a]\\"b","value":"[redacted]',
+  )
+  // The list ends where its bracket closes.
+  const after = '{"name":"theme","value":"dark"}'
+  assert.equal(clean(`got ${COOKIE_LIST} ${after}`), `got ${kept} ${after}`)
+})
+
+test('credentials in cut JSON are cleaned through its escapes', () => {
+  const clean = (text: string) => cleanFileText(text, NO_LOGINS)
+  for (const key of ['SecretAccessKey', 'cookie', 'Authorization']) {
+    const inner = JSON.stringify({ [key]: EDGE, n: 1 })
+    const twice = JSON.stringify({ b: inner })
+    for (const [text, by] of [
+      [JSON.stringify({ a: inner }).slice(0, -1), 1],
+      [JSON.stringify({ a: twice }).slice(0, -1), 2],
+      [JSON.stringify({ a: inner.slice(0, inner.indexOf(EDGE) + EDGE.length) }).slice(0, -2), 1],
+    ] as const)
+      assert.equal(clean(text), text.replace(EDGE, '[redacted]'), `${key}, escaped ${by} times`)
+  }
+  for (const secret of [`Cookie: a=${EDGE}`, ACCESS_KEY_ID, PROVIDER_KEY]) {
+    assert.equal(clean(`{"o":"a\\n${secret}\\nb \\/ c`), '{"o":"a\\n[redacted]\\nb \\/ c')
+    // Cut at the start instead: the quotes no longer pair up.
+    assert.equal(clean(`a\\n${secret}","b":"c\\td"}`), 'a\\n[redacted]","b":"c\\td"}')
+  }
+})
+
+test('credentials in percent-encoded text are cleaned, and the parameters around them kept', () => {
+  const clean = (text: string) => cleanFileText(text, NO_LOGINS)
+  const key = `-----BEGIN PRIVATE KEY-----\n${EDGE}\n-----END PRIVATE KEY-----`
+  for (const [secret, kept] of [
+    [`api_token%3D${EDGE}`, '[redacted]'],
+    [`api%5Ftoken=${EDGE}`, '[redacted]'],
+    [`h=Cookie%3A%20a%3D${EDGE}%3B%20b%3D1`, 'h=[redacted]'],
+    [`h=%3D${PROVIDER_KEY}`, 'h=%3D[redacted]'],
+    [`h=${encodeURIComponent(key)}`, 'h=[redacted]'],
+    [new URLSearchParams({ h: key }).toString(), 'h=[redacted]'],
+    [`h=${encodeURIComponent(COOKIE_LIST)}`, null],
+    [`h=%252Fq%253Ftoken%253D${EDGE}%2526c%253D1`, 'h=%252Fq%253F[redacted]%2526c%253D1'],
+  ] as const) {
+    const expected = kept ?? secret.replace(EDGE, '[redacted]')
+    assert.equal(clean(`/p?a=%C3%A9+x&${secret}&z=%2f`), `/p?a=%C3%A9+x&${expected}&z=%2f`)
+  }
+})
+
+test('benign escaped and percent-encoded text is kept byte for byte', () => {
+  const opaque = 'q7Zk2mX9vB4nR8tL1wY6cD3fG5hJ0pSa'
+  for (const text of [
+    `{"out":"line\\nnext \\"id\\":\\"${opaque}\\" \\/ \\u00e9","cut":"a\\tb`,
+    `C:\\new\\temp\\Users and \\d+\\s \\u005cn ${opaque}`,
+    `/p?q=a%20b+c&state%3D${opaque}&next=%2Fhome%3Ftab%3D1&e=%C3%A9%ff&p=100%&d=%252F`,
+    'https://app-a.example.test/a%2Fb?u=https%3A%2F%2Freader%40host.example.test%3A8443%2Fx',
+    '{"cookies":[],"n":{"cookies":[{"name":"a","value":""}, "text"]},  "value":"kept"}',
+    'the "cookies": 3 and "cookie list": [{"value":"kept"}]',
+    '{"SecretAccessKey":"',
+  ])
+    assert.equal(cleanFileText(text, NO_LOGINS), text)
+})
+
 test('text that only resembles a credential shape is kept byte for byte', () => {
   for (const text of [
     'see https://app-a.example.test:8443/@scope/pkg?to=a@b.test and http://localhost:3000/a',
