@@ -120,6 +120,28 @@ describe('a create whose only content is one word', () => {
       )
   })
 
+  it('reads a sent member no answer shows as withheld, unless it can be no content beside answered prose', () => {
+    const { id } = JSON.parse(String(PROBE.body)) as { id: string }
+    const terms = 'Terms agreed with the northern office'
+    const chain = (sent: object, answer: object): boolean => {
+      const body = JSON.stringify({ id, ...answer })
+      const created = patched(WORD, 'hop1_ex', { requestJson: sent, body })
+      return verdict(patched(created, 'hop2_prb', { body }))
+    }
+    const word = { title: 'Halcyon' }
+    // TP twins: the app echoes neither a short code nor the policy member, to its owner or to anyone.
+    for (const extra of [{ ref: 7 }, { ref: 'EUR' }, { visibility: 'private' }])
+      assert.equal(chain({ ...word, ...extra }, { ...word, terms }), true, JSON.stringify(extra))
+    // The create answers the short view the stub shows: what it leaves out may be the owner's content.
+    const status = { status: 'published' }
+    for (const extra of [word, { amount: 4200 }, { lines: [7] }, { note: null }])
+      for (const answer of [status, { ...status, terms }])
+        assert.equal(chain({ ...status, ...extra }, answer), false, JSON.stringify([extra, answer]))
+    for (const extra of [{ ref: 7 }, { visibility: 'private' }])
+      assert.equal(chain({ ...status, ...extra }, status), false, JSON.stringify(extra))
+    assert.equal(chain({ ...status, ref: 7 }, { ...status, terms, ref: null }), false, 'a null')
+  })
+
   it('never takes a word for content on its own: only prose and minted ids are', () => {
     assert.deepEqual([...contentOf(['Halcyon', 'active', 'EUR'])], [])
     const entry = {

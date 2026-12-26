@@ -734,8 +734,21 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
       served.every(now => created.some(was => answersAlike(was, now)))
     const isWord = ([k, v]: [string, unknown]): boolean =>
       typeof v === 'string' && !atoms.includes(v) && sentAuthoredWord(planned, k, v) && isFresh(v)
-    const holdsSent = (now: Record<string, unknown>): boolean =>
-      Object.entries(planned ?? {}).every(([k, v]) => answersAlike(v, now[k]))
+    // A sent member no answer shows was withheld, unless it can be no content (a short code, or who may read the object) and
+    // the record still carries prose the create answered.
+    const prose = answeredProseOf(setup)
+    const isNoContent = (k: string, v: unknown): boolean =>
+      hasShareOrGrantInput({ requestJson: { [k]: 'public' } }) ||
+      ((typeof v === 'string' || typeof v === 'number') &&
+        !sentAuthoredWord({ [k]: String(v) }, k, String(v)))
+    const holdsSent = (now: Record<string, unknown>): boolean => {
+      const hasProse = Object.values(now).some(
+        v => typeof v === 'string' && prose.has(v.trim().toLowerCase()) && isFresh(v),
+      )
+      return Object.entries(planned ?? {}).every(([k, v]) =>
+        Object.hasOwn(now, k) ? answersAlike(v, now[k]) : hasProse && isNoContent(k, v),
+      )
+    }
     const leaksWord =
       isWhole && served.some(now => holdsSent(now) && Object.entries(now).some(isWord))
     return leaksContent || leaksWord ? qualified : unproven('owner_planted_content_not_served')
