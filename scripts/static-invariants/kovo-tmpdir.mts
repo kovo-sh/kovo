@@ -17,6 +17,8 @@ const LEASE_SCRIPTS = [
   'scripts/lib/kovo-dispatch-kernel-review-lane.mts',
   'scripts/lib/kovo-dispatch-kernel-review.mjs',
   'scripts/lib/kovo-dispatch-results.mjs',
+  'scripts/lib/pool-remote-gate.mts',
+  'scripts/lib/pool-remote-job.mts',
   'scripts/pool-scheduler.mjs',
 ] as const
 const GATE = 'scripts/worker-gate.sh'

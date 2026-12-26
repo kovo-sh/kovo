@@ -10,3 +10,26 @@ export declare function leaseTtlMs(jobKind: unknown): number
 /** Placement role of a pool node (`general` unless assigned). */
 export type NodeRole = 'general' | 'merge_checks_first'
 export declare function nodeRole(node: { readonly name?: unknown } | null | undefined): NodeRole
+/** Predicted cost and capability needs of one job kind. */
+export interface JobProfile {
+  readonly cores: number
+  readonly burstCores: number
+  readonly ramGb: number
+  readonly requiresClaude: boolean
+  readonly yieldsGateNodes: boolean
+  readonly workloadClass?: string
+}
+/** A profile with the placement cost model applied (pool-headroom `billedProfile`). */
+export type BilledJobProfile = JobProfile & { readonly workloadClass: string }
+export declare const JOB_PROFILES: Readonly<Record<string, JobProfile>>
+export declare const DEFAULT_JOB_KIND: string
+export interface NodeRoleRefusal {
+  readonly node: string
+  readonly reason: string
+  readonly role: NodeRole
+}
+/** Split placeable nodes for a job of `workloadClass`; throws on an unknown role or class. */
+export declare function partitionByNodeRole<N extends { readonly name: string }>(
+  nodes: readonly N[],
+  workloadClass: string,
+): { readonly admitted: N[]; readonly refused: NodeRoleRefusal[]; readonly preferred: N[] }
