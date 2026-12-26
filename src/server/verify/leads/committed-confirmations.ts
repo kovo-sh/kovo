@@ -29,5 +29,7 @@ export function committedOperationsOf(
     const o = provedAs(splitOperationSuffix(p.operationKey).opId)
     return p.origin === o.origin && p.operationKey === o.operationKey ? [o] : []
   })
-  return cited.length === 0 ? [provedAs('')] : [...new Map(cited.map(o => [o.operationKey, o])).values()]
+  return cited.length === 0
+    ? [provedAs('')]
+    : [...new Map(cited.map(o => [o.operationKey, o])).values()]
 }

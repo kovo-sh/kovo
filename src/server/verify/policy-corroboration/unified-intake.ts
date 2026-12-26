@@ -581,7 +581,9 @@ function settledExclusionOf(
       settlesReviewOf(o.vulnClass, vulnClass),
   )
   if (isProved) return 'already_proved'
-  if (corroborated.some(o => settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject)))
+  if (
+    corroborated.some(o => settlesReviewOf(o.vulnClass, vulnClass) && coversOperation(o, subject))
+  )
     return 'already_corroborated'
   return reviewed.some(
     r => isExactlyOperation(r, subject) && asksSameQuestion(r.vulnClass, vulnClass),

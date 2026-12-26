@@ -30,7 +30,7 @@ import {
   serializeOperationKey,
   type CanonicalOperationKey,
 } from '../../protocol/operation-key-serializer.ts'
-import { wireOpId } from '../../protocol/codecs/jsonrpc.ts'
+import { WS_HANDSHAKE_OP_ID } from '../../protocol/operation-calls.ts'
 import { canonicalParamsOf } from './exact-operation.ts'
 import { foldHostMarkers } from './host-marker-path.ts'
 import { normalizePathTemplate } from './path-shape.ts'
@@ -205,7 +205,7 @@ function requestKeyOf(operationKey: string): string {
   const isSocketIo = method.startsWith(SOCKETIO_PREFIX)
   const verb = isSocketIo ? method.slice(SOCKETIO_PREFIX.length) : method
   const split = splitOperationSuffix(path)
-  const route = split.opId === wireOpId.handshake ? split.path : path
+  const route = split.opId === WS_HANDSHAKE_OP_ID ? split.path : path
   return serializeOperationKey(requestMethodOf(verb), route, '', isSocketIo)
 }
 
