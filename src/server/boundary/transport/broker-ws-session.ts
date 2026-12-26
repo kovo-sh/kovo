@@ -24,6 +24,7 @@ import {
   type WsAssembledMessage,
   type WsCaptureAccounting,
   WebSocketSession,
+  wsNegotiatedSubprotocolOf,
   type WsSessionOptions,
   type WsWireFrame,
 } from './transport-websocket.ts'
@@ -139,7 +140,7 @@ export class BrokerWsSession {
     const live = new BrokerWsSession(session, options)
     options.live.gate.releaseUpgrade()
     options.live.timeline.upgraded(session.handshake)
-    if (!session.handshake.accepted) live.close()
+    if (session.handshake.verdict.kind !== 'accepted') live.close()
     return live
   }
 
@@ -179,7 +180,8 @@ export class BrokerWsSession {
       throw new Error('WebSocket correlation nonce is not carried by the frame it correlates.')
     }
     if (!this.isOpen) throw new Error('WebSocket session is closed')
-    const hold = await this.#live.gate.enterFrame(this.#signal, frame, this.handshake.subprotocol)
+    const negotiated = wsNegotiatedSubprotocolOf(this.handshake.verdict)
+    const hold = await this.#live.gate.enterFrame(this.#signal, frame, negotiated)
     if (!this.isOpen) {
       hold.release()
       throw new Error('WebSocket session is closed')

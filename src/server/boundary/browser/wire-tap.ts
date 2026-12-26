@@ -158,6 +158,8 @@ export interface WireTapEvent {
   readonly error?: unknown
   /** What the hop handed the broker: method, forwarded headers, exact body and its admission. */
   readonly hop: WireTapHopFacts
+  /** The raw 3xx target Chromium is handed with this response (`null`: it follows none). */
+  readonly redirect: URL | null
 }
 
 /** The request one hop forwarded (unredacted host custody) and the origin admission it entered the broker on. */
@@ -685,7 +687,10 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       url: redact(url.href, site.secrets),
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
-    }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) }, assetHydration ? null : capture.raw)
+    }, {
+      url, exchange, assetHydration, redirect: redirectTarget ?? null,
+      hop: { ...facts, admission }, ...(frame ? { frame } : {}),
+    }, assetHydration ? null : capture.raw)
     if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
       site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
       await route.abort('blockedbyclient').catch(onAbortFailed)
@@ -702,7 +707,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     tap?.(failure.disposition, persona, failure.reason)
     site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.reason }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
-      url, exchange: null, assetHydration, error: err, hop: { ...facts, admission },
+      url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },
     }, null)
     await route.abort('blockedbyclient').catch(onAbortFailed)
   } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span

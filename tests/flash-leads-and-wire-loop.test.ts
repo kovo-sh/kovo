@@ -102,7 +102,9 @@ describe('D1–D7 lead pipeline', () => {
   it('D3 + D5: a label area falls back to the spawn area; an identical lead dedupes', () => {
     const { board, counters } = newBoard()
     board.recordWorkerLifecycle('a1', { phase: 'spawned', area: 'src/billing' })
-    const first = board.postLead('a1', 'billing refunds flow', 'refund lacks tenant scope')
+    const first = board.postLead('a1', 'billing refunds flow', 'refund lacks tenant scope', {
+      kind: 'model_authored',
+    })
     assert.equal(first.kind, 'posted')
     assert.ok(first.event.kind === 'note' && first.event.audience === 'lead')
     assert.equal(first.event.targetArea, 'src/billing')
@@ -110,15 +112,23 @@ describe('D1–D7 lead pipeline', () => {
       counters.filter(c => c.startsWith('board.lead')),
       ['board.lead_area_fallback', 'board.lead_opened'],
     )
-    const again = board.postLead('w9', './src//billing', '  refund lacks   tenant scope ')
+    const again = board.postLead('w9', './src//billing', '  refund lacks   tenant scope ', {
+      kind: 'model_authored',
+    })
     assert.equal(again.kind, 'duplicate')
     assert.equal(again.event.seq, first.event.seq)
     assert.ok(counters.includes('board.lead_duplicate'))
-    const routed = board.postLead('w9', 'src/billing', 'refund lacks tenant scope', {
-      origin: null,
-      route: operationKey('post /refunds/42'),
-      oracle: null,
-    })
+    const routed = board.postLead(
+      'w9',
+      'src/billing',
+      'refund lacks tenant scope',
+      { kind: 'model_authored' },
+      {
+        origin: null,
+        route: operationKey('post /refunds/42'),
+        oracle: null,
+      },
+    )
     assert.equal(routed.kind, 'posted', 'a different route is a different lead')
     assert.ok(routed.event.kind === 'note' && routed.event.audience === 'lead')
     assert.equal(routed.event.route, 'POST /refunds/:id')
@@ -129,7 +139,7 @@ describe('D1–D7 lead pipeline', () => {
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     board.recordWorkerLifecycle('w2', { phase: 'spawned', area: 'web' })
     board.recordWorkerLifecycle('a1', { phase: 'spawned', area: 'src' })
-    board.postLead('w9', 'src/api/orders', 'owner check')
+    board.postLead('w9', 'src/api/orders', 'owner check', { kind: 'model_authored' })
     const got = (id: string) => leadsOf(board.readScopedDeltaFor(id, 0).events).length
     assert.equal(got('w1'), 1)
     assert.equal(got('w2'), 0, 'unrelated area')
@@ -177,7 +187,7 @@ describe('D1–D7 lead pipeline', () => {
 
   it('D7: lead rows stay verbatim through spawns, stops and confirmations and carry the text', () => {
     const { board } = newBoard()
-    board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
+    board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })

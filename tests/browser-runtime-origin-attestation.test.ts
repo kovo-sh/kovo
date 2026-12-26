@@ -70,7 +70,8 @@ async function attach(opts: {
     await flush()
     return attestor.snapshot().callbackCount > before
   }
-  const treeReads = () => fake.sent.filter(m => m === 'Page.getFrameTree').length
+  const readsAt = fake.sent.length
+  const treeReads = () => fake.sent.slice(readsAt).filter(m => m === 'Page.getFrameTree').length
   return { attestor, call, fake, installed, treeReads }
 }
 

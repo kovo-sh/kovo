@@ -49,6 +49,7 @@ test('runSmartTriage ledgers the refused base member and re-gates it with the re
   await runSmartTriage([base, a, b], {
     batch: 'tip',
     triage: async () => culprits('origin/main', 'a'),
+    topUp: async () => [],
     regate: async members => {
       calls.push(members.map(m => m.name).join(','))
       return true

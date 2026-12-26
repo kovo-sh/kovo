@@ -70,6 +70,15 @@ for required in "${REQUIRED_SIM_TESTS[@]}"; do
   fi
 done
 
+# The recall contract cells run on both lanes (64 virtual seeds and six planted faults; 8 real-socket seeds). A suite
+# names its lane in a `@recall-contracts-lane` tag, so a rename keeps it required and a delete fails closed.
+for lane in virtual loopback; do
+  if ! grep -qE "^ \* @recall-contracts-lane ${lane}\$" "${SIM_TESTS[@]}"; then
+    echo "sim-gate: FAIL — no suite covers the ${lane} lane of the recall contracts (tests/sim/recall-contracts.ts)." >&2
+    exit 1
+  fi
+done
+
 printf '==> sim-gate: running %d zero-LLM suite(s) via node --test\n' "${#SIM_TESTS[@]}"
 node --test "${SIM_TESTS[@]}"
 

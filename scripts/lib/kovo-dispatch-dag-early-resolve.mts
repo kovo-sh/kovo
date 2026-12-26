@@ -4,7 +4,8 @@
  * current main and drop the record. A re-dispatch does it before planning (`resolveBeforeDispatch`); an operator runs
  *
  *   node scripts/lib/kovo-dispatch-dag-early-resolve.mts --branch agents/<stream> [--repo <dir>]
- *        [--resolved <sha>]    the replay conflicted, and the branch head <sha> now holds only its own change on main
+ *        [--resolved <sha>]    the branch head <sha> holds only its own change on main (checked by hand)
+ *        [--own-base <commit>] with --resolved: the own change is what <sha> has after <commit>, a commit of the branch
  *
  * Exit 0: no record is left; 1: branch and record are unchanged (the reason and next step on stderr); 2: usage.
  */
@@ -16,7 +17,7 @@ import {
   commitOf,
   plainGit,
   resolveCommand,
-  startBaseInHistory,
+  recordedStartIn,
   unresolvedStart,
 } from './kovo-dispatch-dag-early-record.mts'
 import { replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
@@ -43,51 +44,52 @@ function worktreeOf(git: Git, repoRoot: string, branch: string): string | null {
 interface ResolveInput {
   readonly repoRoot: string
   readonly branch: string
-  /** The head an operator resolved by hand. */
-  readonly resolvedTip?: string
+  /** The operator's answer: the head they checked, and the commit its own change starts after (null = its fork from main). */
+  readonly answer?: { readonly tip: string; readonly ownBase: string | null }
 }
 
 export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
-  const { repoRoot, branch, resolvedTip } = at
+  const { repoRoot, branch, answer } = at
   const tip = commitOf(git, repoRoot, `refs/heads/${branch}`)
   const kept = (why: string): Resolved => ({ kind: 'kept', why })
   const drop = (done: Resolved): Resolved => {
     const stuck = clearEarlyStart(git, repoRoot, branch)
     return stuck === null ? done : kept(`the record was not removed: ${stuck}`)
   }
-  if (resolvedTip !== undefined && tip !== resolvedTip)
-    return kept(`${resolvedTip} is not the head of ${branch}`)
+  if (answer && tip !== answer.tip) return kept(`${answer.tip} is not the head of ${branch}`)
   const cmd = `\`${resolveCommand(repoRoot, branch)} --resolved $(git rev-parse ${branch})\``
   let read = unresolvedStart(git, repoRoot, branch, tip)
   if (read.kind === 'none') return read
   if (read.kind === 'unreadable') {
     const { why } = read
     // The start base is also in the branch's own history, unless the branch was rebuilt without it.
-    read = tip === null ? { kind: 'none' } : startBaseInHistory(git, repoRoot, tip)
+    read = tip === null ? { kind: 'none' } : recordedStartIn(git, repoRoot, tip)
     if (read.kind === 'unreadable') return kept(`git cannot read the history: ${read.why}`)
     if (read.kind === 'none') {
-      if (tip === null || resolvedTip !== undefined) return drop({ kind: 'cleared' })
+      if (tip === null || answer?.ownBase === null) return drop({ kind: 'cleared' })
       return kept(
         `its record is unreadable (${why}) and its history names no start base. Check that ` +
-          `\`git diff main...${branch}\` is only its own change, then run ${cmd}`,
+          `\`git diff main...${branch}\` is only its own change, then run ${cmd} without --own-base`,
       )
     }
   }
-  let { landedMain } = read.record
-  if (resolvedTip !== undefined) {
-    const fork = git(repoRoot, ['merge-base', 'refs/heads/main', resolvedTip])
-    if (fork.code !== 0 || !fork.stdout) return kept(`no merge base with main: ${fork.stderr}`)
-    landedMain = fork.stdout.split('\n')[0]!
+  let ownBase: string | null = null
+  if (answer) {
+    const from = answer.ownBase
+    const fork = git(repoRoot, ['merge-base', 'refs/heads/main', answer.tip])
+    ownBase = from === null ? fork.stdout.split('\n')[0]! : commitOf(git, repoRoot, from)
+    if (!ownBase)
+      return kept(from ? `${from} is not a commit` : `no merge base with main: ${fork.stderr}`)
   }
   const worktree = worktreeOf(git, repoRoot, branch)
   if (worktree === null) return kept('git worktree list failed')
-  const { startBase } = read.record
-  const r = replayOwnChange(git, { repoRoot, branch, worktree, startBase, landedMain })
+  const { startBase, landedMain } = read.record
+  const r = replayOwnChange(git, { repoRoot, branch, worktree, startBase, landedMain, ownBase })
   if (r.kind === 'fault') return kept(r.detail)
   if (r.kind === 'conflict') {
     return kept(
       `its own change conflicts with main in ${r.files.join(' ')}. Its own change is ` +
-        `\`git diff ${startBase} ${branch}\`: put only that on main, commit it on ${branch}, then run ${cmd}`,
+        `\`git diff ${ownBase ?? startBase} ${branch}\`: put only that on main, commit it on ${branch}, then run ${cmd}`,
     )
   }
   return drop({ kind: 'replayed', base: r.base, tip: r.tip })
@@ -144,26 +146,27 @@ export function resolveBeforeDispatch(
 }
 
 const USAGE =
-  'usage: kovo-dispatch-dag-early-resolve.mts --branch <b> [--repo <dir>] [--resolved <sha>]'
+  'usage: kovo-dispatch-dag-early-resolve.mts --branch <b> [--repo <dir>] ' +
+  '[--resolved <sha> [--own-base <commit>]]'
 
 function main(argv: string[]): number {
   const say = (line: string) => void process.stderr.write(`early-start: ${line}\n`)
-  let values: { branch?: string; repo?: string; resolved?: string }
+  let values: { branch?: string; repo?: string; resolved?: string; 'own-base'?: string }
   try {
     const text = { type: 'string' } as const
     ;({ values } = parseArgs({
       args: argv,
-      options: { branch: text, repo: text, resolved: text },
+      options: { branch: text, repo: text, resolved: text, 'own-base': text },
     }))
   } catch (err) {
     return (say(`${(err as Error).message}\n${USAGE}`), 2)
   }
-  const { branch, repo, resolved } = values
-  if (!branch) return (say(USAGE), 2)
+  const { branch, repo, resolved, 'own-base': ownBase } = values
+  if (!branch || (ownBase !== undefined && resolved === undefined)) return (say(USAGE), 2)
   const r = resolveEarlyStart(plainGit, {
     repoRoot: resolve(repo ?? process.cwd()),
     branch,
-    ...(resolved !== undefined ? { resolvedTip: resolved } : {}),
+    ...(resolved !== undefined ? { answer: { tip: resolved, ownBase: ownBase ?? null } } : {}),
   })
   switch (r.kind) {
     case 'none':

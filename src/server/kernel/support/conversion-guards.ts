@@ -19,13 +19,14 @@
  *
  * Synchronous and deterministic: no I/O, no clocks, no module-level mutable state.
  */
-import { z } from 'zod'
-import { originsAgree } from '../../v8-oracle-families.ts'
+
 import {
   isDistinctCrossRouteExportReadback,
   TENANT_SCOPE_PATH_NOUN_RE,
 } from '../invariants/state-witness.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
+
+export { kernelOriginSchema } from '../../core/receipts/receipt-schemas.ts'
 
 /** Readback-independence witness (`kernel/invariants/state-witness.ts`, V9-C1); re-exported for API compatibility. */
 export { isDistinctCrossRouteExportReadback }
@@ -310,42 +311,6 @@ export function bindsSignedDownloadEphemeralControl(p: SignedDownloadBindingInpu
       return p.mintedIds.has(lv) || (lv.length >= 6 && p.isOpaqueId(lv))
     })
 }
-
-/** Pure kernel origin schema (Cut C2: avoids importing `src/domain.ts` into the confirmation kernel). */
-export const kernelOriginSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(253)
-  .transform((input, ctx) => {
-    if (/[\s\x00-\x1f]/.test(input)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Origin must not contain whitespace or control characters.',
-      })
-      return z.NEVER
-    }
-    try {
-      const parsed = new URL(input)
-      if (
-        (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
-        parsed.username ||
-        parsed.password ||
-        (parsed.pathname !== '/' && parsed.pathname !== '') ||
-        parsed.search ||
-        parsed.hash ||
-        !parsed.origin ||
-        parsed.origin === 'null'
-      ) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid origin "${input}".` })
-        return z.NEVER
-      }
-      return parsed.origin.toLowerCase()
-    } catch {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: `Invalid origin "${input}".` })
-      return z.NEVER
-    }
-  })
 
 /**
  * Canonical cross-tenant vuln-class predicate shared by `verifyReceipt` and `verifyCompositeReceipt`

@@ -39,11 +39,10 @@
  * `DELETE` rejects `existing_entity_mutation`: an anonymous update or delete of an existing entity confirms only through
  * the causal `missing_authentication` family (`causal/anon-mutation-entitlement.ts`).
  */
-import { PUBLIC_ROUTE_RE } from '../../oracle-invariants.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
-import { evaluateMustBeNonPublicStage } from '../../proof-kernel/publicness.ts'
-import { TRANSPORT_HEADERS } from '../../proof-kernel/reflection.ts'
+import { assessRecordedWirePublicness } from '../support/non-public-wire-stage.ts'
+import { TRANSPORT_HEADERS } from '../../core/http/rfc-transport-headers.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import {
@@ -189,7 +188,6 @@ const {
   bodyUnread: step => stepBodyJson(step) === UNREAD_BODY,
   carrierBody: step => carrierBodyOf(stepBodyText(step)),
   issuanceSegments: isCredentialIssuanceSegments,
-  publicRoute: route => PUBLIC_ROUTE_RE.test(route),
 })
 
 /**
@@ -721,12 +719,12 @@ export function assessMissingAuthenticationDifferential(
         'this operation creates, so the create is open intake by design.',
       { ...base, ...persisted.evidence, anonReadEntitledExchangeId: entitled.readExchangeId },
     )
-  const pub = evaluateMustBeNonPublicStage({
-    spec: DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!,
-    steps: input.entries.map(e => e.step),
-    probe: probe.step,
-  })
-  if (!pub.passed) {
+  const pub = assessRecordedWirePublicness(
+    DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!,
+    input.entries.map(e => e.step),
+    probe.step,
+  )
+  if (pub.public) {
     return reject('publicness', pub.reason, {
       ...base,
       ...(pub.referenceId ? { publicnessReferenceId: pub.referenceId } : {}),

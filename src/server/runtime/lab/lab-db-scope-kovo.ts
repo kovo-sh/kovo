@@ -12,7 +12,7 @@
  * returned beside the connections, never dropped: a caller that must see every live DB (a fork) refuses on any gap.
  */
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
-import { inspectContainerMeta, shortId } from './lab-db-anchor.ts'
+import { dbUnreachable, inspectContainerMeta } from './lab-db-anchor.ts'
 import type { LabDbGap } from './lab-db-anchor.ts'
 import {
   candidateConnections,
@@ -81,10 +81,10 @@ export async function discoverKovoLabDbConnections(
       // Every container is inspected and searched concurrently; connections keep the container order.
       const perContainer = await Promise.all(
         [...new Set(ids)].map(async (id): Promise<KovoLabDbDiscovery> => {
-          const meta = await inspectContainerMeta(exec, id, signal)
-          if (meta !== null) return candidateConnections(meta, exec, signal)
-          const detail = `inspect@${shortId(id)}: no container document`
-          return { conns: [], gaps: [{ reason: 'db_unreachable', detail }] }
+          const read = await inspectContainerMeta(exec, id, signal)
+          return read.kind === 'inspected'
+            ? candidateConnections(read.meta, exec, signal)
+            : { conns: [], gaps: [dbUnreachable(read.detail)] }
         }),
       )
       return {

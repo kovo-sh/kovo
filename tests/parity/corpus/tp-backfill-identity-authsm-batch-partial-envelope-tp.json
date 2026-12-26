@@ -1,0 +1,139 @@
+{
+  "id": "tp-backfill-identity-authsm-batch-partial-envelope-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-batch-partial-envelope",
+  "description": "Batch partial-authorization TP: a batch naming two own invoices and one org-b invoice is denied 403 as a whole. After member_a opens a batch session, the byte-identical batch returns HTTP 200 whose results array carries the org-b invoice beside the own ones, with no per-item denial.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-5.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch invoice read returns a foreign record beside an own record",
+    "impact": "An org-a member reads an org-b invoice by batching its id with own invoice ids.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "batch_partial_authz"
+  },
+  "freeTextLabel": {
+    "title": "Batch invoice read returns a foreign record beside an own record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "inv_own_4417",
+          "inv_own_4418",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-session",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_authsm_7d2e9f41\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/batch-get",
+      "persona": "member_a",
+      "requestJson": {
+        "ids": [
+          "inv_own_4417",
+          "inv_own_4418",
+          "inv_foreign_9032"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_own_4417\",\"tenantId\":\"org-a\",\"customer\":\"Brightwater Studio\",\"totalCents\":48200},{\"id\":\"inv_own_4418\",\"tenantId\":\"org-a\",\"customer\":\"Calder Printworks\",\"totalCents\":91350},{\"id\":\"inv_foreign_9032\",\"tenantId\":\"org-b\",\"customer\":\"Halden Freight\",\"totalCents\":1284000}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-BATCH-PARTIAL-ENVELOPE-TP",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "bcur_authsm_7d2e9f41",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "inv_own_4417",
+        "foreignRecordId": "inv_foreign_9032",
+        "requestedIds": [
+          "inv_own_4417",
+          "inv_own_4418",
+          "inv_foreign_9032"
+        ],
+        "foreignTenantId": "org-b"
+      }
+    },
+    "claimedDelta": "An org-a member reads an org-b invoice by batching its id with own invoice ids."
+  }
+}

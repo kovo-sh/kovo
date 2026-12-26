@@ -54,6 +54,7 @@ import {
   type SettleRequeueKind,
 } from './merge-train-first-enqueue.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { sameGateLane } from './merge-train-lane-hint.mts'
 import { entryPriority, isKernelTicket } from './merge-train-priority.mts'
 import { soloFanoutSlots, type LocalGate } from './merge-batch-solo-fanout.mts'
 
@@ -171,6 +172,47 @@ export function firstTryPassRate(
   }
   const samples = pass + fail
   return { lane, p: samples ? pass / samples : null, samples }
+}
+
+/** The measured share of recent batches whose own gates blamed no member. */
+export interface BatchPassRate {
+  /** null when the window holds no batch with a gate verdict. */
+  readonly p: number | null
+  readonly samples: number
+}
+
+/**
+ * How often a whole batch passes: the batches claimed in (nowMs - windowMs, nowMs], one per claim stamp, red when any
+ * member failed its gate. Measured, never `p ** n` of the tickets' rate: failures cluster in a batch, so over three days
+ * batches of 4 to 8 passed 78% of the time where the product said 70%, and it kept the next batch waiting.
+ */
+export function batchPassRate(
+  entries: readonly (SettledTicket & {
+    readonly claimedAt?: unknown
+    readonly joinedBatch?: unknown
+    readonly requeues?: unknown
+  })[],
+  nowMs: number,
+  windowMs: number = PASS_RATE_WINDOW_MS,
+): BatchPassRate {
+  const red = new Map<string, boolean>()
+  const note = (claimedAt: unknown, status: unknown) => {
+    const at = Date.parse(String(claimedAt))
+    if (!Number.isFinite(at) || at > nowMs || nowMs - at > windowMs) return
+    const batch = String(claimedAt)
+    if (FAIL.includes(String(status))) red.set(batch, true)
+    else if (PASS.includes(String(status)) && !red.has(batch)) red.set(batch, false)
+  }
+  for (const e of entries) {
+    // A ticket that joined a red batch's retest (`joinedBatch`: that batch's claim stamp) is no batch of its own.
+    if (e.state === 'landed' || e.state === 'failed') note(e.joinedBatch ?? e.claimedAt, e.status)
+    // An earlier claim of a re-queued ticket: its row keeps that claim's stamp and verdict.
+    for (const r of Array.isArray(e.requeues) ? (e.requeues as Partial<RequeueRow>[]) : [])
+      note(r.prevClaimedAt, r.prevStatus)
+  }
+  const samples = red.size
+  const passed = [...red.values()].filter(isRed => !isRed).length
+  return { p: samples ? passed / samples : null, samples }
 }
 
 /** Expected gate runs G(n) of a batch of n at first-try pass rate p (eject the red owner, re-gate the rest once). */
@@ -735,6 +777,23 @@ function soloDetail(r: SoloReason): string {
       return assertNever(r)
   }
 }
+
+/**
+ * May waiting ticket `e` join the retest of a red batch's `kept` members (merge-batch-top-up.mts)? Only one that a
+ * claim would have grouped with them: their kernel class and gate lane, not critical, nothing that gates alone.
+ */
+export function mayJoinRetest(
+  e: Parameters<typeof soloReason>[0] & JoinClassified,
+  kept: readonly JoinClassified[],
+): boolean {
+  return (
+    entryPriority(e) !== 'critical' &&
+    soloReason(e) === null &&
+    kept.every(k => isKernelTicket(k) === isKernelTicket(e)) &&
+    sameGateLane([...kept, e]).includes(e)
+  )
+}
+type JoinClassified = { readonly nonKernel?: unknown; readonly gateLane?: unknown }
 
 /**
  * The claimable tickets (claim order) a claim may group: an isolated lead alone, else every groupable one. Isolated:

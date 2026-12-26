@@ -12,6 +12,8 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import {
   selectLoginToken,
   discoverLoginTokenCandidates,
+  isRefusal,
+  sameDocument,
   type TokenReplayPurpose,
 } from './persona-token-discovery.ts'
 
@@ -163,10 +165,67 @@ export interface JsonLoginSessionResult {
   readonly carrier: JsonTokenCarrier
 }
 
+/** Why an accepted JSON login counts as signed in; `cookie_unproven` never mints a session. */
+export type JsonLoginStanding =
+  | { readonly kind: 'configured_token'; readonly path: string }
+  | { readonly kind: 'response_header_token' }
+  | { readonly kind: 'replay_confirmed_token'; readonly path: string }
+  | { readonly kind: 'cookie_differs_from_anonymous' }
+  | {
+      readonly kind: 'cookie_unproven'
+      readonly reason: 'same_as_anonymous' | 'probe_unavailable' | 'probe_error'
+    }
+
+type CookieStanding = Extract<
+  JsonLoginStanding,
+  { kind: 'cookie_differs_from_anonymous' | 'cookie_unproven' }
+>
+
 interface LoginToken {
   readonly token: string
-  readonly source: Exclude<JsonTokenSource, { kind: 'cookie_only' }>
+  readonly standing: Exclude<JsonLoginStanding, CookieStanding>
   readonly carrier: JsonTokenCarrier
+}
+
+/**
+ * A 2xx login that sets a cookie may be an error envelope with a locale or anti-forgery cookie: its jar is a session only
+ * when the probe target accepts it and answers it differently from an anonymous visitor.
+ */
+async function cookieStanding(
+  probe: JsonLoginReplayProbe | null,
+  bundle: PersonaCredentialBundle,
+): Promise<CookieStanding> {
+  if (!probe) return { kind: 'cookie_unproven', reason: 'probe_unavailable' }
+  const anonymous = await probe(null, undefined, 'token_baseline')
+  const signedIn = await probe(null, bundle, 'token_replay')
+  if (!anonymous || !signedIn) return { kind: 'cookie_unproven', reason: 'probe_error' }
+  if (anonymous.status === signedIn.status && sameDocument(anonymous, signedIn))
+    return { kind: 'cookie_unproven', reason: 'same_as_anonymous' }
+  // An error answer to the cookie, or a throttled or failing baseline, says nothing about the session.
+  if (signedIn.status >= 400 || (anonymous.status >= 400 && !isRefusal(anonymous.status)))
+    return { kind: 'cookie_unproven', reason: 'probe_error' }
+  return { kind: 'cookie_differs_from_anonymous' }
+}
+
+/** Where the refresh reads its next token, decided by what proved the login; an unproven cookie fails closed. */
+function provenTokenSource(standing: JsonLoginStanding): JsonTokenSource {
+  switch (standing.kind) {
+    case 'response_header_token':
+      return { kind: 'authorization_header' }
+    case 'configured_token':
+    case 'replay_confirmed_token':
+      return { kind: 'json_path', path: standing.path }
+    case 'cookie_differs_from_anonymous':
+      return { kind: 'cookie_only' }
+    case 'cookie_unproven':
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        `JSON login set a cookie, but nothing proves it signed the account in (${standing.reason}). Set verifyPath to a ` +
+          'page or API route that answers a signed-in account differently from an anonymous visitor.',
+      )
+    default:
+      return assertNever(standing)
+  }
 }
 
 async function readLoginToken(
@@ -179,7 +238,11 @@ async function readLoginToken(
   const headerSource = { kind: 'authorization_header' } as const
   const headerToken = readSourcedToken(headerSource, res.headers, body)
   if (headerToken)
-    return { token: headerToken, source: headerSource, carrier: declared ?? BEARER_CARRIER }
+    return {
+      token: headerToken,
+      standing: { kind: 'response_header_token' },
+      carrier: declared ?? BEARER_CARRIER,
+    }
   const { tokenJsonPath } = inputs
   // A configured tokenJsonPath is authoritative: a non-JSON/empty body (`body === null`) fails closed instead of
   // silently falling through to token discovery or a cookie-only session.
@@ -194,7 +257,7 @@ async function readLoginToken(
     }
     return {
       token,
-      source: { kind: 'json_path', path: tokenJsonPath },
+      standing: { kind: 'configured_token', path: tokenJsonPath },
       carrier: declared ?? BEARER_CARRIER,
     }
   }
@@ -220,12 +283,12 @@ async function readLoginToken(
       }
       return answer
     })
-  // A candidate replay cannot confirm never becomes the bearer: with a cookie session the login keeps that session;
-  // without one it fails closed.
+  // A candidate replay cannot confirm never becomes the bearer: with login cookies the login stands or falls by them
+  // (`cookieStanding`); without any it fails closed.
   const selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })
   if (selection.token) {
     const { value: token, path } = selection.token
-    return { token, source: { kind: 'json_path', path }, carrier }
+    return { token, standing: { kind: 'replay_confirmed_token', path }, carrier }
   }
   if (selection.verdict !== 'none' && !hasCookieSession) {
     throw new PersonaAuthError(
@@ -251,16 +314,16 @@ export async function assembleJsonLoginSession(
   if (found) {
     const cookies = new Map((bundle?.cookies ?? []).map(({ name, value }) => [name, value]))
     const scrubTokens = extractScrubbableCookieMapNeedles(cookies)
-    const { token, source: tokenSource, carrier } = found
+    const { token, standing, carrier } = found
     const { refreshToken } = inputs
     const session = buildJsonTokenSession(token, carrier, refreshToken, scrubTokens, bundle)
-    return { session, tokenSource, carrier }
+    return { session, tokenSource: provenTokenSource(standing), carrier }
   }
   // The scoped jar keeps `frameForSessionOrigin` from widening a login-host cookie to every allowlisted origin.
   if (bundle?.cookies?.length)
     return {
+      tokenSource: provenTokenSource(await cookieStanding(inputs.probe, bundle)),
       session: buildJsonCookieSession(bundle, []),
-      tokenSource: { kind: 'cookie_only' },
       carrier: inputs.tokenCarrier ?? BEARER_CARRIER,
     }
   throw new PersonaAuthError(

@@ -19,7 +19,11 @@ import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
 import type { CrossSiteLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
-import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import {
+  attachCrossSiteCdpWitness,
+  crossSiteFrameWitness,
+  viewportPoint,
+} from './cross-site-cdp-witness.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { CrossSiteCdpWitness, CrossSiteWitnessExecution } from './cross-site-cdp-witness.ts'
 import {
@@ -36,6 +40,7 @@ import {
 import { crossSiteCookieHmac, crossSiteHostNow } from './browser-witness-wire-ledger.ts'
 import {
   attachCrossSiteWireRecorder,
+  recordCrossSiteWire,
   type CrossSiteWireRecorder,
 } from './cross-site-ws-recorder.ts'
 import type { CrossSiteWsRecord } from './cross-site-ws-recorder.ts'
@@ -45,7 +50,12 @@ import {
   type PlaywrightLivePage as Page,
 } from './launch.ts'
 import type { BrowserSeedCookie } from './scoped-browser.ts'
-import { hostCdpSessionOf } from './browser-witness-cdp.ts'
+import { requiredHostCdpSession, type HostCdpSession } from './browser-witness-cdp.ts'
+import {
+  watchPopupTargets,
+  type PopupAttachState,
+  type PopupTargetWatch,
+} from './popup-target-watch.ts'
 import {
   attachPassiveDialogObserver,
   createHostExecutionAttestor,
@@ -66,7 +76,11 @@ import {
 import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
-import { isPlaywrightTargetClosed } from './browser-custody-failure.ts'
+import {
+  custodyErrorDetail,
+  isPlaywrightTargetClosed,
+  reportCustodyFailure,
+} from './browser-custody-failure.ts'
 
 // kovo-cap: physical:CROSS_SITE_ORIGIN_REQUEST_BODY — per-request body retained on the virtual origin server (clipped + flagged).
 export const CROSS_SITE_ORIGIN_REQUEST_MAX_BYTES = 256 * 1024
@@ -506,7 +520,6 @@ export async function openCrossSiteOriginPage(deps: {
   const recorderAttaches: Promise<void>[] = []
   /** Popups whose wire was never recorded. */
   const unrecorded: CrossSiteWireLog[] = []
-  const attachedPages = new WeakSet<Page>()
   const attestation: CrossSitePageAttestation =
     deps.arming.kind === 'armed'
       ? {
@@ -523,20 +536,20 @@ export async function openCrossSiteOriginPage(deps: {
   const execution: CrossSiteWitnessExecution = attestation
   const popupWitnesses: CrossSiteCdpWitness[] = []
   /**
-   * Install the armed attestor on `p`'s one host CDP session, before the witness joins it: its listeners must precede the
-   * session's first `Runtime.enable` (a failed install is a warned gap: never attests).
+   * Install the armed attestor on a page's one host CDP session, before the witness joins it: its listeners must precede
+   * the session's first `Runtime.enable` (a failed install is a warned gap: never attests).
    */
-  const armPage = async (p: Page, target: BrowserAttestTarget): Promise<void> => {
+  const armSession = async (
+    session: HostCdpSession,
+    target: BrowserAttestTarget,
+  ): Promise<void> => {
     if (attestation.kind === 'unarmed') return
-    const session = await hostCdpSessionOf(context, p)
-    if (session === null) throw new Error('cross_site_page_exposes_no_cdp_session')
     // Fails the attach: an unarmed popup is never witnessed (its receipts could only make a twin vacuous).
     const armed = await attestation.attestor.attachToCdp(session, target)
     if (armed.kind === 'failed')
       throw new Error(`cross_site_execution_attestor_install_failed: ${target}: ${armed.detail}`)
   }
   const recordPage = async (p: Page): Promise<CrossSiteWireRecorder> => {
-    attachedPages.add(p)
     deps.forbidRouting(p)
     const recorder = await attachCrossSiteWireRecorder(
       context,
@@ -548,30 +561,64 @@ export async function openCrossSiteOriginPage(deps: {
     recorders.push(recorder)
     return recorder
   }
-  /** A popup is recorded, armed and witnessed like the root page; one that cannot be recorded leaves a gap. */
-  const attachPopup = (p: Page): Promise<void> => {
-    if (attachedPages.has(p)) return Promise.resolve()
-    const warn = (err: unknown): void =>
-      process.emitWarning(`cross-site page attach failed: ${String(err)}`, {
-        code: 'KOVO_CROSS_SITE_RECORDER_ATTACH',
-      })
-    const task = recordPage(p).then(
-      async recorder => {
-        try {
-          await armPage(p, 'popup')
-          popupWitnesses.push(await attachCrossSiteCdpWitness(recorder.bus, execution))
-        } catch (err) {
-          warn(err)
-        }
-      },
-      (err: unknown) => {
-        const gap = { kind: 'attach_failed', target: 'popup', detail: String(err) } as const
-        unrecorded.push({ kind: 'incomplete', exchanges: [], gaps: [gap] })
-        warn(err)
-      },
-    )
+  const popupGap = (detail: string): void => {
+    const gap = { kind: 'attach_failed', target: 'popup', detail } as const
+    unrecorded.push({ kind: 'incomplete', exchanges: [], gaps: [gap] })
+    process.emitWarning(`cross-site page attach failed: ${detail}`, {
+      code: 'KOVO_CROSS_SITE_RECORDER_ATTACH',
+    })
+  }
+  /**
+   * Record, arm and witness a popup from its creation on, like the root page; one that cannot be recorded leaves a gap.
+   * Every command leaves here before the first answer: the popup's document does not wait for the host.
+   */
+  const instrumentPopup = (popup: PopupAttachState): Promise<void> => {
+    const attach = async (): Promise<void> => {
+      if (popup.kind === 'attach_failed') return popupGap(popup.detail)
+      const frames = crossSiteFrameWitness(execution)
+      // First of all: a document request Chromium issues before this is on no ledger.
+      const observed = popup.session.send('Network.enable')
+      const armed = armSession(popup.session, 'popup').then(
+        () => null,
+        (err: unknown) => custodyErrorDetail(err),
+      )
+      const recording = recordCrossSiteWire(
+        popup.session,
+        browserContextId,
+        deps.sessionKey,
+        deps.server.proxy.lookupWsHandshake,
+        [frames.consumer],
+      )
+      try {
+        const [recorder] = await Promise.all([recording, observed])
+        recorders.push(recorder)
+        const unarmed = await armed
+        if (unarmed === null) popupWitnesses.push(frames.over(recorder.bus))
+        else process.emitWarning(unarmed, { code: 'KOVO_CROSS_SITE_RECORDER_ATTACH' })
+      } catch (err) {
+        popupGap(custodyErrorDetail(err))
+      }
+    }
+    const task = attach()
     recorderAttaches.push(task)
     return task
+  }
+  let popupWatch: PopupTargetWatch | null = null
+  const reportedPopups = new WeakMap<Page, Promise<void>>()
+  /** Playwright reported `p`: settles once it is instrumented; one Chromium never announced leaves a gap. */
+  const popupReported = (p: Page): Promise<void> => {
+    let reported = reportedPopups.get(p)
+    if (reported !== undefined) return reported
+    deps.forbidRouting(p)
+    const settle = async (): Promise<void> => {
+      if (popupWatch === null) return popupGap('popup_watch_unavailable')
+      const popup = await popupWatch.popupOf(p)
+      if (popup === null) popupGap('popup_target_never_reported')
+    }
+    // A popup already gone was instrumented at its creation: only its own id can no longer be read.
+    reported = settle().catch(reportCustodyFailure('popup_instrument'))
+    reportedPopups.set(p, reported)
+    return reported
   }
   try {
     if (deps.seeds.length > 0) await context.addCookies([...deps.seeds])
@@ -584,19 +631,20 @@ export async function openCrossSiteOriginPage(deps: {
       dispose: opened => opened.close(),
     })
     // Registered after the root page exists: Playwright reports that one here too, and it is no popup.
-    context.on('page', popup => {
-      void attachPopup(popup)
-    })
+    context.on('page', popup => void popupReported(popup))
     const rootRecorder = await recordPage(rootPage)
-    await armPage(rootPage, 'page').catch((err: unknown) =>
-      process.emitWarning(
-        `cross-site execution attestor unarmed on the root page: ${String(err)}`,
-        {
-          code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
-        },
-      ),
-    )
+    await requiredHostCdpSession(context, rootPage)
+      .then(session => armSession(session, 'page'))
+      .catch((err: unknown) =>
+        process.emitWarning(
+          `cross-site execution attestor unarmed on the root page: ${String(err)}`,
+          {
+            code: 'KOVO_CROSS_SITE_ATTESTOR_ATTACH',
+          },
+        ),
+      )
     const witness = await attachCrossSiteCdpWitness(rootRecorder.bus, execution)
+    popupWatch = await watchPopupTargets(context, rootPage, instrumentPopup)
     combined.throwIfAborted()
 
     const drain = async (drainSignal?: AbortSignal): Promise<void> => {
@@ -620,6 +668,7 @@ export async function openCrossSiteOriginPage(deps: {
             if (!expected) process.emitWarning(`cross-site drain flush warning: ${String(err)}`)
           })
       }
+      await popupWatch?.instrumented()
       await Promise.allSettled(recorderAttaches)
       await Promise.allSettled([
         ...recorders.map(r => r.drain(waitSignal)),
@@ -639,6 +688,7 @@ export async function openCrossSiteOriginPage(deps: {
           if (!isPlaywrightTargetClosed(err))
             process.emitWarning(`cross-site context close warning: ${String(err)}`)
         })
+        await popupWatch?.close()
         for (const r of recorders) r.teardown()
       })())
 
@@ -655,14 +705,14 @@ export async function openCrossSiteOriginPage(deps: {
       if (box === null) throw new Error('cross_site_click_target_has_no_box')
       await drain()
       if (beforeClick !== null) await beforeClick()
-      await witness.dispatchClick({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+      await witness.dispatchClick(viewportPoint(box.x + box.width / 2, box.y + box.height / 2))
     }
     const scoped = wrapCrossSiteLivePage({
       page: rootPage,
       root: true,
       crossSiteOrigin: requireCanonicalOrigin(deps.server.origin),
       grant: deps.grant,
-      onPopup: attachPopup,
+      onPopup: popupReported,
       closeRoot: closePage,
       observers,
       latch,
@@ -694,6 +744,7 @@ export async function openCrossSiteOriginPage(deps: {
     }
     return session
   } catch (err) {
+    await popupWatch?.close()
     await context.close().catch(e => {
       process.emitWarning(`cross-site context cleanup after open error failed: ${String(e)}`)
     })

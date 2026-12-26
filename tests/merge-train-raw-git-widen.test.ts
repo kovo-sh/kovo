@@ -299,3 +299,48 @@ test('sibling rebase: conflicts with batch mates alone never spend the re-queue 
   assert.deepEqual([after.state, after.status], ['failed', 'CONFLICT_DEFERRED'])
   assert.match(String(after.reason), /^conflicts with main \w+: both\.txt$/)
 })
+
+test('sibling rebase: a generated file that cannot be regenerated fails a checked-out branch at once', t => {
+  const { repo, git, commit } = setup(t)
+  const pending = 'scripts/lossless-binding-pending.json'
+  const tool = 'scripts/check-lossless-binding-firewall.ts'
+  /** `agents/<name>` (checked out) and main both edit the generated file; `source` is its regen tool. */
+  const settle = (name: string, source: string) => {
+    commit(tool, source, `${name} tool`)
+    commit(pending, '{"base":1}\n', `${name} base`)
+    const branch = `agents/${name}`
+    git('checkout', '-q', '-b', branch)
+    const sha = commit(pending, '{"sibling":1}\n', name)
+    git('checkout', '-q', 'main')
+    git('worktree', 'add', '-q', join(repo, '..', name), branch)
+    const mainSha = commit(pending, '{"main":1}\n', `main after ${name}`)
+    const failed: string[] = []
+    const lines: string[] = []
+    rebaseConflictSiblings(
+      [{ branch, sha }],
+      [{ branch, status: MERGE_STATUS.CONFLICT_DEFERRED }],
+      () => ({ landed: [], requeued: [branch], failed: [], stale: [] }),
+      {
+        queue: {
+          withQueue: () => assert.fail('a checked-out branch ref is never moved'),
+          markFailed: (_b, _sha, o) => failed.push(o.reason) > 0,
+        },
+        repo,
+        file: 'unused',
+        mainSha,
+        log: l => void lines.push(l),
+      },
+    )
+    return { failed, lines }
+  }
+  const refused = settle('refused', "console.error('FAIL: lossy read')\nprocess.exit(1)\n")
+  assert.equal(refused.failed.length, 1, refused.lines.join('\n'))
+  assert.match(
+    refused.failed[0]!,
+    /conflicts with main \w+: scripts\/lossless-binding-pending\.json/,
+  )
+  const write = `import { writeFileSync } from 'node:fs'\nwriteFileSync('${pending}', '{"merged":1}\\n')\n`
+  const regenerable = settle('regenerable', write)
+  assert.deepEqual(regenerable.failed, [])
+  assert.match(regenerable.lines[0]!, /outcome=kept .*branch checked out at /)
+})

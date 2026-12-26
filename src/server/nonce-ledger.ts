@@ -17,10 +17,10 @@
  *     `crypto_signature`, etc.) for authz/economic/OOB oracles.
  */
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { sealHostMintedMacStamp, type HostMinted } from './evidence-provenance.ts'
+import { sealHostMintedMacStamp, type HostMinted } from './core/receipts/host-minted-seal.ts'
 import type { OracleBindingKind } from './oracle-spec.ts'
-
-export type NonceOracleId = 'timing' | 'redirect' | 'boolean' | 'expression' | 'canary'
+import type { NonceOracleId, NonceBinding, NonceStamp } from './core/receipts/receipt-records.ts'
+export type { NonceOracleId, NonceBinding, NonceStamp } from './core/receipts/receipt-records.ts'
 
 /** Authoritative mapping of non-nonce binding kinds preserved alongside nonce-bound oracles. */
 export const NON_NONCE_ORACLE_BINDING_KINDS: ReadonlySet<OracleBindingKind> = new Set([
@@ -30,32 +30,6 @@ export const NON_NONCE_ORACLE_BINDING_KINDS: ReadonlySet<OracleBindingKind> = ne
   'crypto_signature',
   'none_ticketed',
 ])
-
-export interface NonceBinding {
-  readonly runId: string
-  readonly oracleId: NonceOracleId
-  readonly armRole?: string | null
-  readonly origin?: string | null
-  readonly method?: string | null
-  readonly route?: string | null
-  readonly param?: string | null
-  readonly exchangeId?: string | null
-}
-
-export interface NonceStamp {
-  readonly stampId: string
-  readonly runId: string
-  readonly oracleId: NonceOracleId
-  readonly armRole: string | null
-  readonly origin: string | null
-  readonly method: string | null
-  readonly route: string | null
-  readonly param: string | null
-  readonly exchangeId: string | null
-  readonly payloadDigest: string
-  readonly mac: string
-  readonly mintedAtMs: number
-}
 
 export interface NonceVerifyExpected {
   readonly runId: string

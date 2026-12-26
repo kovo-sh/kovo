@@ -12,12 +12,17 @@
  * has no echoable slot), so each keeps its origin mutation window open until close (fail closed).
  *
  * Bounds are the broker-clamped wire options (`maxFrames`, `maxBytes`, `timeoutMs`); exhausting the frame
- * or byte budget fails closed (`frame_budget_exhausted` / `byte_budget_exhausted`) and counts the dropped
- * frames / bytes in the conversation summary instead of silently truncating.
+ * or byte budget fails closed (a `cut` {@link GraphqlWsEnd}) and counts the dropped frames / bytes in the
+ * conversation summary instead of silently truncating.
  */
 import type { PublicAddress } from './broker-types.ts'
 import { BrokerWsSession } from './broker-ws-session.ts'
 import type { WebsocketWireOptions, WebsocketWireResult } from './spi.ts'
+import {
+  type FrameLog,
+  wsNegotiatedSubprotocolOf,
+  wsUpgradeErrorOf,
+} from './transport-websocket.ts'
 
 /**
  * GraphQL-over-WebSocket dialects: `graphql-ws` (subprotocol `graphql-transport-ws`) and the legacy
@@ -159,22 +164,25 @@ export interface GraphqlWsSubscriptionPlan {
   readonly initPayload?: Readonly<Record<string, unknown>>
 }
 
-export type GraphqlWsConversationOutcome =
-  | 'completed'
-  | 'error'
-  | 'upgrade_rejected'
-  | 'subprotocol_rejected'
-  | 'ack_missing'
-  | 'connection_error'
-  | 'timeout'
-  | 'closed'
-  | 'frame_budget_exhausted'
-  | 'byte_budget_exhausted'
+/** Why a conversation ended. Only `server_complete` shows every event the operation will ever send. */
+export type GraphqlWsEnd =
+  | { readonly kind: 'server_complete' }
+  /** The client stopped a still-running operation (`untilFirstNext`): later events are unseen. */
+  | { readonly kind: 'client_stop'; readonly after: 'first_next' }
+  /** A broker bound stopped the capture. */
+  | { readonly kind: 'cut'; readonly by: 'duration_window' | 'event_budget' | 'byte_budget' }
+  /** `server_error` includes a frame the dialect does not allow there; `socket_closed` came before any `complete`. */
+  | { readonly kind: 'server_error' | 'connection_error' | 'socket_closed' }
+  /** No subscription was sent. */
+  | {
+      readonly kind: 'not_started'
+      readonly why: 'upgrade_rejected' | 'subprotocol_rejected' | 'ack_missing'
+    }
 
 /** Structured conversation result surfaced on `BrokerWebsocketResult.graphqlWs`. */
 export interface GraphqlWsConversationSummary {
   readonly dialect: GraphqlWsDialect
-  readonly outcome: GraphqlWsConversationOutcome
+  readonly end: GraphqlWsEnd
   /** `connection_ack` received (the endpoint speaks the dialect and admitted the `connection_init`). */
   readonly acked: boolean
   /** Number of `next` (legacy `data`) payloads delivered before termination. */
@@ -204,17 +212,33 @@ function subscribePayload(plan: GraphqlWsSubscriptionPlan): Record<string, unkno
   }
 }
 
-type BudgetExhausted = 'frame_budget_exhausted' | 'byte_budget_exhausted'
+type CutEnd = Extract<GraphqlWsEnd, { readonly kind: 'cut' }>
+type BudgetExhausted = NonNullable<ReturnType<FrameLog['record']>>
+
+const DEADLINE_CUT: CutEnd = { kind: 'cut', by: 'duration_window' }
+const BUDGET_CUTS: Readonly<Record<BudgetExhausted, CutEnd>> = {
+  frame_budget_exhausted: { kind: 'cut', by: 'event_budget' },
+  byte_budget_exhausted: { kind: 'cut', by: 'byte_budget' },
+}
+
+/** One read: the next conversation frame, or why there is none. */
+type ConversationRead =
+  | { readonly kind: 'frame'; readonly frame: GraphqlWsServerKind }
+  | { readonly kind: 'ended'; readonly end: GraphqlWsEnd }
 
 interface ConversationState {
-  outcome: GraphqlWsConversationOutcome
-  acked: boolean
-  nextCount: number
+  readonly end: GraphqlWsEnd
+  readonly acked: boolean
+  readonly nextCount: number
 }
+
+const notStarted = (
+  why: Extract<GraphqlWsEnd, { readonly kind: 'not_started' }>['why'],
+): ConversationState => ({ end: { kind: 'not_started', why }, acked: false, nextCount: 0 })
 
 /**
  * `connection_init` -> `connection_ack` -> `subscribe` -> `next`* -> `complete` over an accepted session.
- * The deadline is the broker wire deadline; on abort the session is closed and the outcome is `timeout`.
+ * The deadline is the broker wire deadline; on abort the session is closed and the end is a `duration_window` cut.
  */
 async function converse(
   session: BrokerWsSession,
@@ -223,89 +247,72 @@ async function converse(
   timeoutMs: number,
 ): Promise<ConversationState> {
   const { dialect } = plan
-  const state: ConversationState = { outcome: 'closed', acked: false, nextCount: 0 }
+  let acked = false
+  let nextCount = 0
   const endsAt = Date.now() + timeoutMs
-  const send = async (frame: GraphqlWsClientFrame): Promise<BudgetExhausted | null> => {
+  const send = async (frame: GraphqlWsClientFrame): Promise<CutEnd | null> => {
     const text = encodeGraphqlWsFrame(dialect, frame)
     if (text === null || !session.isOpen) return null
     const sent = await session.send(
       { opcode: 'text', data: Buffer.from(text) },
       { kind: 'until_close' },
     )
-    return sent.kind === 'budget_exhausted' ? sent.exhausted : null
+    return sent.kind === 'budget_exhausted' ? BUDGET_CUTS[sent.exhausted] : null
   }
   // A null read is an expired wait on a still-open session or a closed session. Classify it by session state,
   // never by re-reading the wall clock: libuv timers start from the cached loop time, so under load the wait
-  // expires before `Date.now()` reaches `endsAt` and a silent-but-open server would be misreported as `closed`.
-  const stopped = (): GraphqlWsConversationOutcome =>
-    deadline.aborted || session.isOpen ? 'timeout' : 'closed'
-  const read = async (): Promise<GraphqlWsServerKind | GraphqlWsConversationOutcome> => {
+  // expires before `Date.now()` reaches `endsAt` and a silent-but-open server would be misreported as closed.
+  const stopped = (): GraphqlWsEnd =>
+    deadline.aborted || session.isOpen ? DEADLINE_CUT : { kind: 'socket_closed' }
+  const read = async (): Promise<ConversationRead> => {
     for (;;) {
-      if (deadline.aborted) return 'timeout'
       const remaining = endsAt - Date.now()
-      if (remaining <= 0) return 'timeout'
+      if (deadline.aborted || remaining <= 0) return { kind: 'ended', end: DEADLINE_CUT }
       const got = await session.recv(remaining)
-      if (got.kind === 'idle') return stopped()
-      if (got.kind === 'budget_exhausted') return got.exhausted
+      if (got.kind === 'idle') return { kind: 'ended', end: stopped() }
+      if (got.kind === 'budget_exhausted') return { kind: 'ended', end: BUDGET_CUTS[got.exhausted] }
       const frame = decodeGraphqlWsFrame(dialect, got.message.text)
       if (frame.kind === 'ping') {
-        const pongExhausted = await send({ kind: 'pong' })
-        if (pongExhausted) return pongExhausted
+        const pongCut = await send({ kind: 'pong' })
+        if (pongCut) return { kind: 'ended', end: pongCut }
         continue
       }
       if (frame.kind === 'keepalive') continue
-      return frame.kind
+      return { kind: 'frame', frame: frame.kind }
     }
   }
-  const finish = (outcome: GraphqlWsConversationOutcome): ConversationState => {
-    state.outcome = outcome
-    return state
-  }
+  const finish = (end: GraphqlWsEnd): ConversationState => ({ end, acked, nextCount })
 
-  const initExhausted = await send({ kind: 'init', payload: plan.initPayload ?? null })
-  if (initExhausted) return finish(initExhausted)
+  const initCut = await send({ kind: 'init', payload: plan.initPayload ?? null })
+  if (initCut) return finish(initCut)
   const ack = await read()
-  if (ack !== 'ack') {
-    return finish(
-      ack === 'connection_error' ? 'connection_error' : isTerminal(ack) ? ack : 'ack_missing',
-    )
-  }
-  state.acked = true
+  if (ack.kind === 'ended') return finish(ack.end)
+  if (ack.frame === 'connection_error') return finish({ kind: 'connection_error' })
+  if (ack.frame !== 'ack') return finish({ kind: 'not_started', why: 'ack_missing' })
+  acked = true
   const id = '1'
-  const subExhausted = await send({ kind: 'subscribe', id, payload: subscribePayload(plan) })
-  if (subExhausted) return finish(subExhausted)
+  const subscribeCut = await send({ kind: 'subscribe', id, payload: subscribePayload(plan) })
+  if (subscribeCut) return finish(subscribeCut)
   for (;;) {
-    const kind = await read()
-    if (kind === 'next') {
-      state.nextCount += 1
-      if (plan.untilFirstNext) {
-        await send({ kind: 'complete', id })
-        return finish('completed')
-      }
-      continue
+    const got = await read()
+    if (got.kind === 'ended') {
+      if (got.end === DEADLINE_CUT) await send({ kind: 'complete', id })
+      return finish(got.end)
     }
-    if (kind === 'complete') {
+    if (got.frame === 'next') {
+      nextCount += 1
+      if (!plan.untilFirstNext) continue
+      await send({ kind: 'complete', id })
+      return finish({ kind: 'client_stop', after: 'first_next' })
+    }
+    if (got.frame === 'complete') {
       await send({ kind: 'terminate' })
-      return finish('completed')
+      return finish({ kind: 'server_complete' })
     }
-    if (kind === 'error' || kind === 'connection_error') return finish(kind)
-    if (isTerminal(kind)) {
-      if (kind === 'timeout' || kind === 'closed') await send({ kind: 'complete', id })
-      return finish(kind)
-    }
-    return finish('error')
+    return finish({
+      kind: got.frame === 'connection_error' ? 'connection_error' : 'server_error',
+    })
   }
-}
-
-const TERMINAL_OUTCOMES: Readonly<Partial<Record<GraphqlWsConversationOutcome, true>>> = {
-  timeout: true,
-  closed: true,
-  frame_budget_exhausted: true,
-  byte_budget_exhausted: true,
-}
-
-function isTerminal(v: string): v is GraphqlWsConversationOutcome {
-  return Object.hasOwn(TERMINAL_OUTCOMES, v)
 }
 
 /**
@@ -341,46 +348,38 @@ export async function runGraphqlWsExchange(
   const log = session.log
   const summary = (s: ConversationState): GraphqlWsConversationSummary => ({
     dialect: plan.dialect,
-    outcome: s.outcome,
+    end: s.end,
     acked: s.acked,
     nextCount: s.nextCount,
     truncatedFrames: log.truncatedFrames,
     truncatedBytes: log.truncatedBytes,
   })
   try {
-    const hs = session.handshake
-    const base = {
-      connected: hs.accepted,
-      upgradeStatus: hs.status,
-      upgradeHeaders: hs.headers,
-      upgradeHeaderLines: hs.headerLines,
-      subprotocol: hs.subprotocol,
-    }
+    const { verdict, status, headers, headerLines } = session.handshake
     // Read at return time: the server's close frame (e.g. `4401`/`4403` init rejection) lands mid-conversation; the
-    // frame log's honest capture accounting rides every settle.
-    const closed = () => ({
-      closeCode: session.closeInfo.code,
-      closeReason: session.closeInfo.reason,
-      ...session.accounting(),
-    })
-    if (!hs.accepted) {
-      const s = { outcome: 'upgrade_rejected' as const, acked: false, nextCount: 0 }
+    // frame log's honest capture accounting rides every settle. A client stop or a cut leaves later events unseen.
+    const settle = (s: ConversationState): WebsocketWireResult => {
+      const accounting = session.accounting()
       return {
-        ...base,
-        ...closed(),
-        frames: [],
-        error: `WebSocket upgrade rejected (status ${hs.status}).`,
+        connected: verdict.kind === 'accepted',
+        upgradeStatus: status || null,
+        upgradeHeaders: headers,
+        upgradeHeaderLines: headerLines,
+        subprotocol: wsNegotiatedSubprotocolOf(verdict),
+        frames: log.frames,
+        closeCode: session.closeInfo.code,
+        closeReason: session.closeInfo.reason,
+        ...accounting,
+        captureTruncated:
+          accounting.captureTruncated || s.end.kind === 'cut' || s.end.kind === 'client_stop',
+        error: wsUpgradeErrorOf(verdict),
         graphqlWs: summary(s),
       }
     }
-    if (hs.subprotocol !== subprotocol) {
-      const s = { outcome: 'subprotocol_rejected' as const, acked: false, nextCount: 0 }
-      return { ...base, ...closed(), frames: [], error: null, graphqlWs: summary(s) }
-    }
-    const state = deadline.aborted
-      ? { outcome: 'timeout' as const, acked: false, nextCount: 0 }
-      : await converse(session, plan, deadline, options.timeoutMs)
-    return { ...base, ...closed(), frames: log.frames, error: null, graphqlWs: summary(state) }
+    if (verdict.kind !== 'accepted') return settle(notStarted('upgrade_rejected'))
+    if (verdict.subprotocol !== subprotocol) return settle(notStarted('subprotocol_rejected'))
+    if (deadline.aborted) return settle({ end: DEADLINE_CUT, acked: false, nextCount: 0 })
+    return settle(await converse(session, plan, deadline, options.timeoutMs))
   } finally {
     deadline.removeEventListener('abort', onAbort)
     session.close()

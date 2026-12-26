@@ -2,13 +2,18 @@
  * Portable ProofReceipt export — composite patch-retest metadata resolution and extraction of
  * persisted `CompositeProofReceipt` records from `replay_specs` / `retest_runs`.
  */
+import { z } from 'zod'
 import {
   isKnownCompositeVerdict,
   mapCompositeVerdictToRetestVerdict,
   parseCompositeRetestObject,
   resolveCompositeRetestMeta,
 } from '../../../shared/composite-retest-meta.ts'
-import { compositeProofReceiptSchema } from '../../composite-receipt.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import {
+  compositeProofReceiptSchema,
+  type CausalEdgeKind,
+} from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { replaySpecs, retestRuns } from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
@@ -16,6 +21,8 @@ import { scrubText } from './receipt-export-common.ts'
 import type {
   CompositeReceiptExportInput,
   PortablePatchRetestProof,
+  StoredCompositeProof,
+  UndecodableCompositeProof,
 } from './receipt-export-types.ts'
 
 // Pure resolver lives in `src/shared/` so the UI DAG summary obeys the same fail-closed rules.
@@ -48,18 +55,82 @@ export function loadRetestCompositeArtifacts(
   return retestArtifactsById
 }
 
+/** Exhaustive over the edge union: a new kind is a compile error here until listed. */
+const EDGE_KINDS = {
+  value_binding: 'value_binding',
+  derived_crypto_binding: 'derived_crypto_binding',
+  state_transition_binding: 'state_transition_binding',
+  async_pivot_binding: 'async_pivot_binding',
+} as const satisfies { readonly [K in CausalEdgeKind]: K }
+
+/** The persisted composite envelope: its receipt plus the host annotations the exports read beside it. */
+const storedCompositeEnvelopeSchema = z.object({
+  compositeReceipt: compositeProofReceiptSchema,
+  compositeVerification: z
+    .object({
+      confirmed: z.boolean().optional(),
+      modeBVerified: z.boolean().optional(),
+      reason: z.string().optional(),
+      verifiedEdges: z
+        .array(
+          z.object({
+            edgeIndex: z.number(),
+            kind: z.enum(EDGE_KINDS),
+            fromHopId: z.string(),
+            toHopId: z.string(),
+            verified: z.boolean(),
+            reason: z.string(),
+            evidence: z.record(z.string(), z.unknown()).optional(),
+          }),
+        )
+        .optional(),
+    })
+    .nullish(),
+  hopActors: z.record(z.string(), z.string().nullable()).nullish(),
+})
+
+/**
+ * The one decoder of a persisted composite proof (nested `compositeReceipt`, or the legacy inline `hops` + `chainId`
+ * form). Backing classification and every export read this result, so they can never disagree on a damaged chain.
+ */
+export function decodeStoredCompositeProof(rawProof: unknown): StoredCompositeProof {
+  if (!rawProof || typeof rawProof !== 'object') return { kind: 'absent' }
+  const obj = rawProof as Record<string, unknown>
+  const candidate =
+    obj.compositeReceipt ??
+    (Array.isArray(obj.hops) && typeof obj.chainId === 'string' ? obj : undefined)
+  if (candidate === undefined) return { kind: 'absent' }
+  const parsed = storedCompositeEnvelopeSchema.safeParse({
+    compositeReceipt: candidate,
+    compositeVerification: obj.compositeVerification,
+    hopActors: obj.hopActors,
+  })
+  if (!parsed.success) {
+    return {
+      kind: 'undecodable',
+      issues: parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`),
+    }
+  }
+  return {
+    kind: 'decoded',
+    receipt: parsed.data.compositeReceipt,
+    verification: parsed.data.compositeVerification ?? null,
+    hopActors: parsed.data.hopActors ?? {},
+  }
+}
+
 /**
  * Extract persisted `CompositeProofReceipt` records from `replaySpecs` and matching `retestRuns`
  * using structured `patchBrokeHopId` and `compositeVerdict` metadata (selecting the newest
  * authoritative finding-level retest by `createdAt` and falling back cleanly only for legacy
- * pre-Q8 records that lack structured fields).
+ * pre-Q8 records that lack structured fields). A stored chain that fails to decode is returned in `undecodable`.
  */
 export function extractStoreCompositeReceipts(
   specRows: ReadonlyArray<typeof replaySpecs.$inferSelect>,
   retestRows: ReadonlyArray<typeof retestRuns.$inferSelect> = [],
   findingsById?: ReadonlyMap<string, { title?: string; severity?: string; cwe?: string | null }>,
   retestArtifactsById?: ReadonlyMap<string, Record<string, unknown>>,
-): CompositeReceiptExportInput[] {
+): { receipts: CompositeReceiptExportInput[]; undecodable: UndecodableCompositeProof[] } {
   const retestsByFinding = new Map<string, Array<typeof retestRuns.$inferSelect>>()
   for (const rt of retestRows) {
     const arr = retestsByFinding.get(rt.findingId) ?? []
@@ -72,43 +143,45 @@ export function extractStoreCompositeReceipts(
     }
   }
 
-  const extracted: CompositeReceiptExportInput[] = []
+  const receipts: CompositeReceiptExportInput[] = []
+  const undecodable: UndecodableCompositeProof[] = []
   for (const specRow of specRows) {
-    const rawProof = specRow.proofReceipt as unknown
-    if (!rawProof || typeof rawProof !== 'object') continue
-    const obj = rawProof as Record<string, unknown>
-    const candidate =
-      obj.compositeReceipt ??
-      (Array.isArray(obj.hops) && typeof obj.chainId === 'string' ? obj : undefined)
-    if (!candidate) continue
-    const parsed = compositeProofReceiptSchema.safeParse(candidate)
-    if (!parsed.success) continue
-
-    const findingMeta = findingsById?.get(specRow.findingId)
-    const latestRetest = (retestsByFinding.get(specRow.findingId) ?? [])[0]
-    const meta = resolveCompositeRetestMeta(obj, latestRetest, retestArtifactsById)
-    const rawVer = obj.compositeVerification as
-      | CompositeReceiptExportInput['verification']
-      | undefined
-    const hopActors =
-      obj.hopActors && typeof obj.hopActors === 'object'
-        ? (obj.hopActors as Record<string, string | null>)
-        : undefined
-
-    extracted.push({
-      findingId: specRow.findingId,
-      title: findingMeta?.title ?? null,
-      severity: findingMeta?.severity ?? null,
-      cwe: findingMeta?.cwe ?? null,
-      receipt: parsed.data,
-      ...(rawVer ? { verification: rawVer } : {}),
-      ...(hopActors ? { hopActors } : {}),
-      ...(meta.patchBrokeHopId ? { patchBrokeHopId: meta.patchBrokeHopId } : {}),
-      ...(meta.patchRetestVerdict ? { patchRetestVerdict: meta.patchRetestVerdict } : {}),
-      ...(meta.compositeVerdict ? { compositeVerdict: meta.compositeVerdict } : {}),
-    })
+    const rawProof: unknown = specRow.proofReceipt
+    const decoded = decodeStoredCompositeProof(rawProof)
+    switch (decoded.kind) {
+      case 'absent':
+        break
+      case 'undecodable':
+        undecodable.push({
+          findingId: specRow.findingId,
+          replaySpecId: specRow.id,
+          issues: decoded.issues,
+        })
+        break
+      case 'decoded': {
+        const findingMeta = findingsById?.get(specRow.findingId)
+        const latestRetest = (retestsByFinding.get(specRow.findingId) ?? [])[0]
+        const proofObj = rawProof as Record<string, unknown>
+        const meta = resolveCompositeRetestMeta(proofObj, latestRetest, retestArtifactsById)
+        receipts.push({
+          findingId: specRow.findingId,
+          title: findingMeta?.title ?? null,
+          severity: findingMeta?.severity ?? null,
+          cwe: findingMeta?.cwe ?? null,
+          receipt: decoded.receipt,
+          ...(decoded.verification ? { verification: decoded.verification } : {}),
+          hopActors: decoded.hopActors,
+          ...(meta.patchBrokeHopId ? { patchBrokeHopId: meta.patchBrokeHopId } : {}),
+          ...(meta.patchRetestVerdict ? { patchRetestVerdict: meta.patchRetestVerdict } : {}),
+          ...(meta.compositeVerdict ? { compositeVerdict: meta.compositeVerdict } : {}),
+        })
+        break
+      }
+      default:
+        assertNever(decoded)
+    }
   }
-  return extracted
+  return { receipts, undecodable }
 }
 
 /**

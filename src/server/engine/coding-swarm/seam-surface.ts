@@ -59,6 +59,7 @@ import {
   placeDeclaredRoute,
   type PlacedDeclaredRoute,
 } from '../../discovery/graph/world-graph-openapi.ts'
+import { multiplexSuffixOf } from '../../discovery/route-ir/declared-spec-routes.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -84,10 +85,11 @@ export const SURFACE_TOPOLOGY_DOCS: readonly string[] = [...REPO_TOPOLOGY_DOCS, 
 export interface OpenapiRouteRow {
   readonly opKey: string
   readonly method: string
+  /** Template as declared, `?dispatch` / `#fragment` of a multiplexed key included. */
   readonly pathTemplate: string
   readonly sourceFile: string
   readonly line: number
-  readonly guardChain: readonly string[]
+  readonly security: RouteGuardIRRecord['security']
   readonly paramSlots: RouteGuardIRRecord['paramSlots']
 }
 
@@ -103,14 +105,15 @@ export function openapiRouteRow(
   route: PlacedDeclaredRoute,
   target: string,
 ): OpenapiRouteRow {
-  const pathTemplate = declaredTemplateOf({ kind: 'openapi', route }, target)
+  const transport = declaredTemplateOf({ kind: 'openapi', route }, target)
+  const pathTemplate = `${transport}${multiplexSuffixOf(r.multiplex)}`
   return {
     opKey: `http:${r.method} ${pathTemplate}`,
     method: r.method,
     pathTemplate,
     sourceFile: r.sourceFile,
     line: r.line,
-    guardChain: r.guardChain,
+    security: r.security,
     paramSlots: r.paramSlots,
   }
 }
@@ -176,10 +179,13 @@ export function bumpSurfaceTopology(
   bump('surface.openapi_routes.records', t.openapiRoutes.records.length)
   const dropped = t.openapiRoutes.truncated.reduce((n, x) => n + x.dropped, 0)
   if (dropped > 0) bump('surface.openapi_routes.truncated', dropped)
-  const { parseFailures, unresolvedPathRefs } = t.openapiRoutes.diagnostics
+  const { parseFailures, unresolvedPathRefs, incompleteBodies, serverMountGaps } =
+    t.openapiRoutes.diagnostics
   if (parseFailures > 0) bump('surface.openapi_routes.parse_failures', parseFailures)
   if (unresolvedPathRefs > 0)
     bump('surface.openapi_routes.unresolved_path_refs', unresolvedPathRefs)
+  if (incompleteBodies > 0) bump('surface.openapi_routes.incomplete_bodies', incompleteBodies)
+  for (const gap of serverMountGaps) bump(`surface.openapi_routes.server_mount_gap.${gap}`)
   // Why an empty declared-spec walk is empty (counts-only): no spec-kind file vs non-spec JSON/YAML vs ceiling drops.
   const { eligibleFiles, ineligibleFiles, emptyReason } = t.openapiRoutes.coverage
   bump('surface.openapi_routes.eligible_files', eligibleFiles)

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 
 describe('declared request bodies are never truncated', () => {
   const names = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`)
@@ -11,12 +12,15 @@ describe('declared request bodies are never truncated', () => {
     properties: Object.fromEntries(keys.map(k => [k, { type: 'string' }])),
   })
   const keysOf = (schema: object) =>
-    declaredSpecDocumentOperations({
-      openapi: '3.0.0',
-      paths: {
-        '/items': { post: { requestBody: { content: { 'application/json': { schema } } } } },
+    readDeclaredSpecDocument(
+      {
+        openapi: '3.0.0',
+        paths: {
+          '/items': { post: { requestBody: { content: { 'application/json': { schema } } } } },
+        },
       },
-    })[0]?.bodyKeys
+      { kind: 'single_document' },
+    ).operations.flatMap(op => declaredBodySlots(op.bodies).map(b => b.name))
 
   test('direct properties', () => {
     const keys = names('field', 37)
