@@ -67,7 +67,10 @@ export async function ddminStaged<E extends { readonly site: string }>(
   return [...keptStructural, ...keptValues]
 }
 
-/** Shrink a failing trace to a minimal forced-choice repro (stage 1 structural, stage 2 values). */
+/**
+ * Shrink a failing trace to a minimal forced-choice repro (stage 1 structural, stage 2 values). Throws `ShrinkWitnessError`
+ * or `SynthReproTooLargeError` when there is no repro to report; the caller still owns reporting the observed violation.
+ */
 export async function shrinkSynthFailure(input: ShrinkInput): Promise<ShrinkResult> {
   const maxAttempts = input.maxAttempts ?? 400
   const cache = new Map<string, boolean>()
