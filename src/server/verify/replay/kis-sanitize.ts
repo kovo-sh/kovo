@@ -32,6 +32,13 @@ import type {
 } from '../../kernel/support/binding-ledger-types.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
+import {
+  authzCoreCanariesOf,
+  authzCoreOf,
+  type KisAuthzCoreCapsule,
+  type KisAuthzSighting,
+} from './kis-authz-core-shape.ts'
+import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import { kisArmsOf, kisPayloadOf, mapKisArms } from './kis-capsule-arms.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import {
@@ -334,10 +341,13 @@ function ownFieldsOf(arm: ExchangePlanes): object {
  */
 function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
   const { bindingLedger, policyPremise: _p, verdict: _v, runGrantCustody: _c, ...kept } = s
+  const core = authzCoreOf(s)
   const arms = kisArmsOf(s).map(({ arm }) => arm)
   const out = new Set<string>()
   // The arms are walked field by field below, never as part of the record that holds them.
   const seen = new Set<object>(arms)
+  // The AuthZ core input repeats raw request planes: only its host-signed DB bracket is kept as it is.
+  if (core !== undefined) seen.add(core)
   const add = (v: unknown): void => {
     if (typeof v === 'string') out.add(v)
     if (v === null || typeof v !== 'object' || v instanceof Uint8Array || seen.has(v)) return
@@ -346,6 +356,7 @@ function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
       add(x)
   }
   add(kept)
+  if (core?.claim.kind === 'db_row_diff') add(core.claim.effect.bracket)
   for (const arm of arms) add(ownFieldsOf(arm))
   for (const { observation: o } of bindingLedger?.entries ?? [])
     if (o.kind === 'db_create_span') add(o.span)
@@ -546,6 +557,78 @@ function sanitizeLedgerRefusal(
 }
 
 /**
+ * A principal custody key (`<handle>\0<credential fingerprint>`) with its fingerprint sealed and its handle kept, unless
+ * the sanitizer would rewrite it. Never through `redact()`: one placeholder would make two principals one.
+ */
+function sanitizePrincipalKey(key: string, str: (v: string) => string): string {
+  const at = key.indexOf('\0')
+  const handle = at < 0 ? key : key.slice(0, at)
+  const kept = str(handle) === handle ? handle : fingerprintOf(handle)
+  return at < 0 ? kept : `${kept}\0${fingerprintOf(key.slice(at + 1))}`
+}
+
+/**
+ * The AuthZ core input beside the facts. Its ledger rows are request planes like any arm's; exchange ids, tags, host
+ * canaries and the signed DB bracket are verbatim. A prober identity redaction would rewrite is withheld whole
+ * (`identity_redacted`: the core refuses an unattested identity, so withholding never clears a veto).
+ */
+function sanitizeAuthzCore(
+  core: KisAuthzCoreCapsule,
+  shield: CapsuleValueSeal,
+  planesOf: <E extends ExchangePlanes & AttestedPlane>(e: E) => E,
+): KisAuthzCoreCapsule {
+  const str = (v: string): string => sanitizeText(v, shield)
+  const principal = (key: string): string => sanitizePrincipalKey(key, str)
+  const row = (x: KisAuthzSighting): KisAuthzSighting => {
+    const { method, target, headers, attestedAuthHeaders, body } = x.request
+    const clean = planesOf({
+      pathAndQuery: target,
+      requestHeaders: headers.kind === 'folded' ? headers.entries : {},
+      attestedAuthHeaders,
+      ...(typeof body === 'string' ? { requestBody: body } : {}),
+    })
+    return {
+      exchangeId: x.exchangeId,
+      principal: x.principal === null ? null : principal(x.principal),
+      request: {
+        method,
+        target: clean.pathAndQuery,
+        headers:
+          headers.kind === 'folded' ? { ...headers, entries: clean.requestHeaders } : headers,
+        attestedAuthHeaders,
+        body: clean.requestBody ?? body,
+      },
+    }
+  }
+  const ledger = core.ledger.map(row)
+  const universe = ((u: KisAuthzCoreCapsule['universe']) => {
+    if (u.kind !== 'canonical_live') return u
+    const { mutations: m, dispatches } = u.exclusiveWindowQuiesce
+    const mutations = m.kind === 'unquiesced' ? { ...m, reason: str(m.reason) } : m
+    return { ...u, exclusiveWindowQuiesce: { mutations, dispatches } }
+  })(core.universe)
+  if (core.family === 'wire_rbac') {
+    const { claim } = core
+    if (claim.kind !== 'role_defining_mutation') return { ...core, universe, ledger }
+    const roles = { member: str(claim.roles.member), superior: str(claim.roles.superior) }
+    const subject = { principal: principal(claim.subject.principal), id: str(claim.subject.id) }
+    return { ...core, universe, ledger, claim: { ...claim, roles, subject } }
+  }
+  const { identity: i } = core
+  const persona = principal(i.persona)
+  return {
+    ...core,
+    universe,
+    ledger,
+    bornInRoundAddressAtoms: core.bornInRoundAddressAtoms.map(str),
+    identity:
+      i.kind === 'attested' && i.identities.some(v => str(v) !== v)
+        ? { kind: 'unattested', persona, reason: 'identity_redacted' }
+        : { ...i, persona },
+  }
+}
+
+/**
  * Secret-free copy: sensitive headers/fields -> stable fingerprints (equality-preserving), every other string through
  * `redact()` (bearer/JWT/known-credential/key=value shapes), canaries + markers preserved verbatim. Idempotent.
  */
@@ -554,8 +637,10 @@ export function sanitizeKernelInputSnapshotWith(
   s: KernelInputSnapshotV1,
 ): KernelInputSnapshotV1 {
   const payload = kisPayloadOf(s)
+  const core = authzCoreOf(s)
   const canaries = [
     ...capsuleShieldedCanariesOf(s),
+    ...(core === undefined ? [] : authzCoreCanariesOf(core).flatMap(mintWireSpellings)),
     ...(payload.kind === 'causal' ? forgedSlotTokens(payload.capsule.causal) : []),
   ]
   const forged = payload.kind === 'causal' ? forgedCredentialLine(payload.capsule.causal) : null
@@ -575,16 +660,20 @@ export function sanitizeKernelInputSnapshotWith(
       // A host-witnessed wire arm is compared per cookie / scheme credential, never by whole-value principal key.
       wire: e => sanitizeExchangePlanes(e, shield, h => sanitizeWireHeaders(h, shield)),
     })
-    return { arms, shield }
+    const authzCore = core && sanitizeAuthzCore(core, shield, byPrincipal)
+    return { arms, shield, authzCore }
   }
   const collected: CollectedCredentials = { slotValues: new Set(), headerLines: new Set() }
   armsUnder(collectingSeal(canaries, collected, kernelMaskedCredential))
-  const { arms, shield } = armsUnder(
+  const { arms, shield, authzCore } = armsUnder(
     capsuleValueSealOf({
       canaries,
       collected,
       verbatim: verbatimValuesOf(s),
-      pathSegments: decodedPathSegmentsOf(kisArmsOf(s).flatMap(({ arm }) => targetsOf(arm))),
+      pathSegments: decodedPathSegmentsOf([
+        ...kisArmsOf(s).flatMap(({ arm }) => targetsOf(arm)),
+        ...(core?.ledger ?? []).map(x => x.request.target),
+      ]),
       opId: s.opId,
     }),
   )
@@ -609,6 +698,7 @@ export function sanitizeKernelInputSnapshotWith(
   }
   return {
     ...arms,
+    ...(authzCore ? { authzCore } : {}),
     policyPremise: s.policyPremise
       ? (sanitizeValue(s.policyPremise, shield) as IntraTenantRolePremise)
       : null,

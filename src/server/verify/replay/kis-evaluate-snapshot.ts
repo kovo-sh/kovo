@@ -6,20 +6,30 @@
  * can replay a capsule without reaching any snapshot mutator (static guard in `tests/kis-replay-eval-isolation.test.ts`).
  */
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
-import { createKernel, evaluateHeaderContract } from '../../kernel/index.ts'
+import {
+  createKernel,
+  evaluateHeaderContract,
+  settleAuthzEffect,
+  settleWireRbac,
+  type WitnessedAuthzOutcome,
+} from '../../kernel/index.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
+  hydrateAuthzEffectInput,
   hydrateCausalProofInput,
   hydrateFlowCanaryInput,
   hydrateHeaderContractInput,
   hydrateIntraTenantRbacInput,
   hydrateTenancyCanaryInput,
+  hydrateWireRbacInput,
   kernelFamilyOf,
   type KernelInputSnapshotV1,
   type KisFact,
   type KisKernelResult,
 } from './kernel-input-snapshot.ts'
+import { authzOutcomeVerdictOf } from './kis-authz-core-capsule.ts'
+import { authzCoreOf, type KisAuthzCoreCapsule } from './kis-authz-core-shape.ts'
 import { kisPayloadOf } from './kis-capsule-arms.ts'
 import { causalKisVerdictOf } from './kis-causal-capsule.ts'
 import { evaluateScenarioSnapshot } from './kis-extended-capsules.ts'
@@ -92,11 +102,44 @@ export function evaluateSnapshot(
   }
 }
 
+/** The unchanged core over the re-sealed round (`null`: the capsule's custody is forged or no longer seals). */
+function settleAuthzCore(
+  s: KernelInputSnapshotV1,
+  family: KisAuthzCoreCapsule['family'],
+): WitnessedAuthzOutcome | null {
+  switch (family) {
+    case 'authz_effect': {
+      const input = hydrateAuthzEffectInput(s)
+      return input && settleAuthzEffect(input)
+    }
+    case 'wire_rbac': {
+      const input = hydrateWireRbacInput(s)
+      return input && settleWireRbac(input)
+    }
+    default:
+      return assertNever(family, 'KisAuthzCoreFamily')
+  }
+}
+
+/** An AuthZ core capsule re-judged by its own core. A refused capsule rejects; no other oracle ever reads it. */
+function evaluateAuthzCore(
+  s: KernelInputSnapshotV1,
+  family: KisAuthzCoreCapsule['family'],
+): KisKernelResult {
+  const outcome = settleAuthzCore(s, family)
+  if (outcome !== null) return authzOutcomeVerdictOf(outcome)
+  const refused = 'invalid_capsule'
+  const reason = `the ${family} capsule does not re-seal into a kernel input`
+  return { confirmed: false, reasonCode: refused, rejectedBy: refused, reason }
+}
+
 /** An exchange-fact capsule re-judged by its oracle's kernel family (`null`: a legacy oracle with no offline hydrator). */
 function evaluateExchangeFacts(
   s: KernelInputSnapshotV1,
   brokerCredentialFor?: (fact: KisFact) => string | null,
 ): KisReplayResult | null {
+  const core = authzCoreOf(s)
+  if (core !== undefined) return evaluateAuthzCore(s, core.family)
   const family = kernelFamilyOf(s.oracle)
   if (family === 'flow_canary') {
     const v = kernel.evaluateFlowCanary(hydrateFlowCanaryInput(s))
