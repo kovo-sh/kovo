@@ -384,6 +384,14 @@ export const extractTenantMarkers = (
   skipDenied = false,
   known?: ReadonlySet<string>,
 ): Set<string> => scanTenantMarkers(json, body, skipDenied, known).markers
+/**
+ * Own-tenant-only veto over a marker scan: a foreign marker seen lifts it; past a walk ceiling an own marker may be
+ * unseen, so a clipped walk that saw no foreign marker holds it (pmr-9d3674fd7605).
+ */
+export const holdsOwnTenantOnlyVeto = (
+  { markers, walk }: TenantMarkerScan,
+  isOwn: (tenant: string) => boolean,
+): boolean => (markers.size > 0 || walk.kind === 'budget_exhausted') && [...markers].every(isOwn)
 export function scanTenantMarkers(
   json: unknown,
   body?: string,
