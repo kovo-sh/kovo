@@ -250,6 +250,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
       void events.push({ kind, detail }),
     listVerificationLeadsForRun: () => [lead('done'), lead('hang')],
     listKernelInputSnapshots: () => [],
+    run: () => ({ budgetUsd: 1, spentUsd: 0 }),
     client: { prepare: () => ({ all: () => [] }) }, // no earlier close recorded an event
     listBoardLeads: () => [],
     listPolicyCorroboratedAssessmentsForRun: () => [],
