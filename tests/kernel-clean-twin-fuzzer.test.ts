@@ -12,7 +12,7 @@
  *   through the real-seam fast lane) plus the corpus seeds, the BMC families and the Tier-B axiom check, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
  *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
  * - Persisted replay and `--polarity both`: a clean twin only the stored bytes confirm, a lost true positive and a noise
- *   regression each fail the run; every known drift still drifts; the gate command runs as a real process (< 15s).
+ *   regression each fail the run; no drift is allowlisted; the gate command runs as a real process (< 15s).
  * The real-process entry and dispatcher pre-check cases are in `tests/kernel-clean-twin-fuzzer-precheck.test.ts` and
  * `tests/kernel-clean-twin-fuzzer-tp-precheck.test.ts`.
  */
@@ -41,7 +41,7 @@ import {
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { settleFuzzerRun, type FuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
 import { classifySoak } from '../scripts/post-merge-kernel-fp-fuzz.mts'
-import { loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { type CorpusPin, loadAllCorpusSeeds } from '../scripts/lib/clean-twin-corpus-seeds.mts'
 import { capsuleVerdict } from '../scripts/lib/clean-twin-obligation.mts'
 import { noiseSeedOf } from '../scripts/lib/clean-twin-noise-lane.mts'
 import {
@@ -745,19 +745,57 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
 
 describe('persisted replay and the two polarities', () => {
   const corpus = loadAllCorpusSeeds()
-  const known = corpus.sealerPins.filter(p => KNOWN_PERSISTED_DRIFT.has(p.fixture))
   const FULL = { kind: 'full' } as const
 
-  test('every known persisted drift still drifts the recorded way (delete a pin that stopped)', () => {
-    const { drift } = persistedPins(known)
+  test('no persisted drift is allowlisted', () => assert.equal(KNOWN_PERSISTED_DRIFT.size, 0))
+
+  /**
+   * Injected drift: a recorded pin with one fault, `key` made non-enumerable on every object `at` picks. The live kernel
+   * still reads the field by name and the production writer never copies it, as if the store had dropped it.
+   */
+  const storeDrops = (
+    fixture: string,
+    key: string,
+    at: (request: CorpusPin['pin']['request']) => readonly object[],
+  ): CorpusPin => {
+    const recorded = corpus.sealerPins.find(p => p.fixture === fixture)
+    assert.ok(recorded, fixture)
+    const request = structuredClone(recorded.pin.request)
+    const holders = at(request)
+    assert.ok(holders.length > 0 && holders.every(o => key in o), `${fixture}: no ${key} to drop`)
+    for (const o of holders) Object.defineProperty(o, key, { enumerable: false })
+    return { ...recorded, pin: { ...recorded.pin, request } }
+  }
+  // A clean twin whose planted row an earlier run already showed: without that exchange the stored copy confirms.
+  const storedOnly = storeDrops(
+    'tests/parity/corpus/r305-a3v2-planted-row-pre-anchor-poison-fp.json#fp-pre-anchor-body-pk-share-in-prior-run',
+    'method',
+    r => ('runWide' in r ? (r.runWide?.priorRunExchanges ?? []) : []),
+  )
+  // A true positive whose stored copy lost the auth custody of its arms.
+  const liveOnly = storeDrops(
+    'tests/parity/corpus/fn6-k7b-jwt-query-body-carriers-fp.json#query-tp',
+    'custody',
+    r =>
+      r.ledger.flatMap(e => (e.wireAuthCustody?.kind === 'projected' ? [e.wireAuthCustody] : [])),
+  )
+
+  test('an injected store fault is reported as a drift of its own polarity', () => {
+    const injected = [storedOnly, liveOnly]
+    const recorded = corpus.sealerPins.filter(p => injected.some(i => i.fixture === p.fixture))
+    assert.equal(recorded.length, 2)
+    assert.deepEqual(persistedPins(recorded).drift, [], 'without the fault neither pin drifts')
+    const { capsules, drift, uncapturable } = persistedPins(injected)
+    assert.deepEqual([capsules, uncapturable], [2, []])
     assert.deepEqual(
-      new Map(drift.map(d => [d.fixture, d.breach])),
-      new Map([...KNOWN_PERSISTED_DRIFT].sort(([a], [b]) => (a < b ? -1 : 1))),
+      drift.map(d => [d.fixture, d.breach, d.live === 'confirmed', d.stored === 'confirmed']),
+      [
+        [storedOnly.fixture, 'false_positive', false, true],
+        [liveOnly.fixture, 'lost_confirmation', true, false],
+      ],
     )
   })
 
-  // A recorded clean twin the live kernel rejects and its stored copy confirms.
-  const storedOnly = known.find(p => KNOWN_PERSISTED_DRIFT.get(p.fixture) === 'false_positive')!
   const seed = corpus.causal[0]!
   const mutator = CLEAN_TWIN_MUTATORS[0]!
   const fuzzOne = (mutated: FuzzSubject) => {
@@ -840,11 +878,18 @@ describe('persisted replay and the two polarities', () => {
     const fn = settle(drift('new', 'lost_confirmation'))
     assert.equal(fn.status, 2)
     assert.match(fn.stderr, /^PERSISTED_DRIFT /m)
-    // A recorded drift is reported, not failed; the same pin drifting the other way is a new breach.
-    const recorded = settle(drift(storedOnly.fixture, 'false_positive'))
-    assert.equal(recorded.status, 0)
-    assert.match(recorded.stderr, /^KNOWN_PERSISTED_DRIFT /m)
-    assert.equal(settle(drift(storedOnly.fixture, 'lost_confirmation')).status, 2)
+    // What the detector reports of an injected store fault settles the same way: nothing is allowlisted.
+    for (const [pin, status, line] of [
+      [storedOnly, 1, /^CLEAN_TWIN_FP /m],
+      [liveOnly, 2, /^PERSISTED_DRIFT /m],
+    ] as const) {
+      const injected = settle({ persisted: { ...empty, drift: persistedPins([pin]).drift } })
+      assert.equal(injected.status, status)
+      assert.match(injected.stderr, line)
+      assert.ok(injected.stderr.includes(JSON.stringify(pin.fixture)))
+      assert.match(injected.stderr, /repro: rerun this entry with --fast --seed 0x2f0a1505$/m)
+      assert.doesNotMatch(injected.stderr, /KNOWN_PERSISTED_DRIFT/)
+    }
 
     const cell = (side: 'tp' | 'fp', confirmed: boolean) => ({
       cell: `noise.m::${side}`,
@@ -906,8 +951,8 @@ describe('persisted replay and the two polarities', () => {
     for (const key of ['persisted_capsules', 'persisted_mutants', 'noise_decoys'])
       assert.ok(count(key) > 0, key)
     assert.deepEqual(
-      [count('fp'), count('noise_regressions'), count('noise_unbaselined')],
-      [0, 0, 0],
+      ['fp', 'persisted_known_drift', 'noise_regressions', 'noise_unbaselined'].map(count),
+      [0, 0, 0, 0],
     )
   })
 })

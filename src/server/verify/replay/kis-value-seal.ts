@@ -23,6 +23,7 @@ import {
   sealTravellingCredentials,
   travellingCredentials,
 } from './kis-credential-slot-seal.ts'
+import { userPassHalvesOf } from './kis-fingerprint.ts'
 import { redactKeepingCanaries } from './kis-wire-fidelity.ts'
 
 declare const SEALED_CREDENTIAL_TEXT: unique symbol
@@ -68,7 +69,11 @@ export function collectingSeal(
   }
   return {
     canaries,
-    sealSlot: v => (out.slotValues.add(v), v),
+    sealSlot: v => {
+      // A key relayed as half of a user-pass credential is a credential wherever else it is spelled.
+      for (const value of [v, ...userPassHalvesOf(v)]) out.slotValues.add(value)
+      return v
+    },
     sealText: scan,
     redact: v => v,
     isCredentialLine: (value, isNamed) => {
@@ -130,7 +135,12 @@ export function capsuleValueSealOf(capsule: {
     sealSlot,
     sealText: v =>
       sealedCredentialText(
-        sealTravellingCredentials(sealHandles(v, handles, sealSlot), travelling, canaries),
+        sealTravellingCredentials(
+          sealHandles(v, handles, sealSlot),
+          travelling,
+          canaries,
+          sealSlot,
+        ),
       ),
     redact: (v, keep = []) => redactKeepingCanaries(v, [...keep, ...canaries]),
     isCredentialLine: (value, isNamed) => isNamed || headerLines.has(value),

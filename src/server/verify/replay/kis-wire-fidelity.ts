@@ -8,7 +8,6 @@
  * raw bytes AND of every ZIP / gzip / tar member (`archive-member-bytes.ts`, nested archives included); any hit, or any
  * archive it cannot fully open, withholds the bytes; the broker's equal-length mask is no hit. Pure, idempotent, zero I/O.
  */
-import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
@@ -25,43 +24,9 @@ import { mintWireSpellings, tryParseJson } from '../coding-prove/prove-handle-su
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
 import { digestStandInRuns } from './kis-digest-stand-ins.ts'
+import { sealedSpansOf } from './kis-fingerprint.ts'
 
 const PLACEHOLDER = '[redacted]'
-
-/** The one minted fingerprint spelling: every char is unreserved, so a value reads the same in a JSON string, a header, a
- * cookie, a multipart part and a (percent-encoded) URL or form. */
-const FINGERPRINT_PREFIX = 'kis-fp-'
-// @syntactic-regex: canary `fingerprintOf()` grammar (`kis-fp:` is read from older capsules) plus the broker's `[redacted:<slot>]`
-const SEALED_RE = /kis-fp[-:](?:[0-9a-f]{16}|[g-v]{16})|\[redacted:[^\]\s"'&;]+\]/g
-
-/** The digest spelled in letters alone (`g`..`v`, disjoint from hex). */
-const inLetters = (hex: string): string =>
-  [...hex].map(c => String.fromCharCode(0x67 + Number.parseInt(c, 16))).join('')
-
-/**
- * `value` as its stable fingerprint; an empty or already sealed one is itself (sealing is idempotent). The kernel reads
- * a digit or a case change as the mark of an issued handle, so a value with neither keeps a digit-free fingerprint: a
- * word-like credential never turns into a handle on replay.
- */
-export function fingerprintOf(value: string): string {
-  if (value === '' || isSealedWhole(value)) return value
-  const hex = createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16)
-  // @syntactic-regex: rfc RFC 5234 DIGIT / upper-case ALPHA
-  return `${FINGERPRINT_PREFIX}${/[0-9A-Z]/.test(value) ? hex : inLetters(hex)}`
-}
-
-/** `[start, end)` of every sealed value in `text`: fingerprints and named scrub placeholders, which hold no secret. */
-export const sealedSpansOf = (text: string): readonly (readonly [number, number])[] =>
-  // @syntactic-regex: canary `SEALED_RE`
-  [...text.matchAll(SEALED_RE)].map(m => [m.index, m.index + m[0].length] as const)
-
-/** Whether `value` is one sealed value and nothing else. */
-const isSealedWhole = (value: string): boolean =>
-  sealedSpansOf(value).some(([start, end]) => start === 0 && end === value.length)
-
-/** Whether the whole value is a scrub placeholder (a hidden value equals nothing: it is never fingerprinted). */
-export const isScrubPlaceholder = (value: string): boolean =>
-  value === PLACEHOLDER || (value.startsWith('[') && isSealedWhole(value))
 
 const shieldToken = (i: number): string => `KISCANARYSHIELD${i}X`
 // @syntactic-regex: canary `shieldToken()` — host-minted shield-token grammar (its exact inverse), not semantic

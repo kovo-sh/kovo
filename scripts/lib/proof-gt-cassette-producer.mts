@@ -42,6 +42,7 @@ import {
   mapKisArms,
 } from '../../src/server/verify/replay/kis-capsule-arms.ts'
 import { sqliteKisExchangeResolvers } from '../../src/server/verify/replay/kis-v3-store-codec.ts'
+import { sealedSpansOf } from '../../src/server/verify/replay/kis-fingerprint.ts'
 import { capsuleShieldedCanariesOf } from '../../src/server/verify/replay/kis-wire-fidelity.ts'
 import type { TargetScanner } from '../check-no-oss-vuln-leaks.mts'
 import {
@@ -272,6 +273,7 @@ const isSealed = (value: string, canaries: readonly string[]): boolean =>
   value === '' ||
   // A pair that did not decode live keeps its seal behind a bare `%`.
   value.startsWith('kis-fp') ||
+  sealedSpansOf(value)[0]?.[0] === 0 ||
   value.startsWith('%kis-fp') ||
   value.toLowerCase().includes('[redacted]') ||
   canaries.some(c => value.includes(c))
