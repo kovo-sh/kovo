@@ -6,7 +6,7 @@ import type {
   CausalEdgeBinding,
   CompositeProofReceipt,
   HopReceipt,
-} from '../../composite-receipt.ts'
+} from '../../core/receipts/receipt-schemas.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { terminalImpactExchangeIds } from '../../verify/receipt-exchange-ids.ts'
 import { compositeRecordDigest, scrubText, scrubTranscriptSlice } from './receipt-export-common.ts'

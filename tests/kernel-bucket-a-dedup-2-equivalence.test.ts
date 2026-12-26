@@ -148,7 +148,7 @@ test('TRIVIAL_VALUES and TRANSPORT_HEADERS keep membership and carry a wire-gram
   assert.deepEqual(sorted(TRANSPORT_HEADERS), sorted(transportBase))
   for (const [rel, name] of [
     ['src/server/proof-kernel/owner-binding.ts', 'TRIVIAL_VALUES'],
-    ['src/server/proof-kernel/reflection.ts', 'TRANSPORT_HEADERS'],
+    ['src/server/core/http/rfc-transport-headers.ts', 'TRANSPORT_HEADERS'],
   ] as const) {
     const lines = src(rel).split('\n')
     const at = lines.findIndex(l => l.startsWith(`export const ${name}:`))

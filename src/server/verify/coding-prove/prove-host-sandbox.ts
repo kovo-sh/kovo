@@ -17,7 +17,7 @@ import {
   type ProofCleanupWarning,
   type ProofScriptInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { HostMintedOracle } from '../../proof-receipt.ts'
+import { HostMintedOracle } from '../../kernel/support/host-mint-oracle.ts'
 import { registerRoundRedeemedTokens } from './prove-redeemed-token-custody.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {

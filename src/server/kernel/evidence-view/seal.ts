@@ -60,7 +60,7 @@ import {
 } from '../support/request-credentials.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
 import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
-import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import {
   assessDecodedValue,
   EvidenceViewForeignRefError,

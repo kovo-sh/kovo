@@ -865,6 +865,10 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
       'isMatchEchoedFromRequest',
       'isBooleanDifferentialEchoOnly',
     ])
+    // LKD W0a: the signed-URL echo predicate moved beside the normalizer; `reflection.ts` only re-exports it.
+    const echoPredicateHomes = new Set([
+      'src/server/kernel/support/wire-carrier-primitives.ts::carrierEchoesSignedUrlNeedles',
+    ])
     const echoPredicatesOutsideReflection: string[] = []
     const booleanArmAdapters: string[] = []
 
@@ -873,7 +877,7 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
         if (name === 'normalizeRequestCarrier' || name === 'normalizeCarrierForAntiReflection' || name === 'normalizeSignedUrlExchangeCarrier') {
           carrierNormalizerDecls.push(`${rel}::${name}`)
         }
-        if (echoPredicateNames.has(name) && rel !== 'src/server/proof-kernel/reflection.ts') {
+        if (echoPredicateNames.has(name) && !echoPredicateHomes.has(`${rel}::${name}`) && rel !== 'src/server/proof-kernel/reflection.ts') {
           echoPredicatesOutsideReflection.push(`${rel}::${name}`)
         }
         if (name === 'impactStepToBooleanArm' || name === 'stepToBooleanArm') {
@@ -882,7 +886,7 @@ describe('proof-kernel carrier normalizer, control, publicness, and differential
       }
     }
 
-    assert.deepEqual(carrierNormalizerDecls, ['src/server/proof-kernel/reflection.ts::normalizeRequestCarrier'])
+    assert.deepEqual(carrierNormalizerDecls, ['src/server/kernel/support/wire-carrier-primitives.ts::normalizeRequestCarrier'])
     assert.deepEqual(echoPredicatesOutsideReflection, [])
     assert.deepEqual(booleanArmAdapters, ['src/server/proof-kernel/boolean-differential.ts::stepToBooleanArm'])
   })

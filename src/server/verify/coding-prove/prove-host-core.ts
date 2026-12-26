@@ -11,7 +11,10 @@ import type {
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
+import {
+  defaultHostMintedOracle,
+  type HostMintedOracle,
+} from '../../kernel/support/host-mint-oracle.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
