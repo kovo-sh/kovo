@@ -10,7 +10,8 @@ import {
   selectVerifiedPostMutationReadback,
 } from '../invariants/state-witness.ts'
 import {
-  extractTenantMarkers,
+  holdsOwnTenantOnlyVeto,
+  scanTenantMarkers,
   intermediateLifecycleState,
   isCapabilityMintReadback,
   isJobOrHandleStub,
@@ -72,10 +73,11 @@ export function isUnverifiedTargetProbeStub(
         ...(target.step.actor.tenants ?? []).map(t => t.toLowerCase()),
       ].filter((t): t is string => Boolean(t)),
     ),
-    ownTenantOnly = (e: ReceiptTranscriptEntry): boolean => {
-      const ts = extractTenantMarkers(e.step.json, e.step.body, false, probeTenants)
-      return ts.size > 0 && probeTenants.size > 0 && [...ts].every(t => probeTenants.has(t))
-    }
+    ownTenantOnly = (e: ReceiptTranscriptEntry): boolean =>
+      probeTenants.size > 0 &&
+      holdsOwnTenantOnlyVeto(scanTenantMarkers(e.step.json, e.step.body, false, probeTenants), t =>
+        probeTenants.has(t),
+      )
   const termHyd = hydrated.get(target.exchangeId)!,
     tf = routeFamily(routeOf(target.step)),
     sameTree = (e: ReceiptTranscriptEntry): boolean => {
