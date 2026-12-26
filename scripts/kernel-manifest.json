@@ -367,6 +367,7 @@
     "src/server/kernel/support/hydrate-6.ts",
     "src/server/kernel/support/hydrate-7.ts",
     "src/server/kernel/support/hydrated-entry-primitives.ts",
+    "src/server/kernel/support/identity-binding-cred-plane.ts",
     "src/server/kernel/support/identity-binding-idp-issuance.ts",
     "src/server/kernel/support/impact-target.ts",
     "src/server/kernel/support/int-key-plane.ts",
@@ -5619,6 +5620,14 @@
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/identity-binding-cred-plane.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/identity-binding-idp-issuance.ts",

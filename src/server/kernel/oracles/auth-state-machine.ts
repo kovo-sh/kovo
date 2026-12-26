@@ -31,8 +31,6 @@ import {
   bindingTargets,
   answersAttacker,
   bodiesUnobservable,
-  CRED_HDRS,
-  credAtoms,
   codesUnwalkable,
   handedCode,
   isInertRead,
@@ -43,12 +41,22 @@ import {
   serialize,
   untracedArtifact,
 } from './identity-binding.ts'
+import {
+  CRED_HDRS,
+  credentialPlaneOf,
+  credentialSeenOn,
+  holdsStrongCredential,
+  mayMintSealedCredential,
+  readableCredAtoms,
+  STRONG_ATOM_LEN,
+} from '../support/identity-binding-cred-plane.ts'
+import { isHostCsrfScrubDigest } from '../support/host-csrf-placeholder.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
-import { principalCredParity } from '../support/request-credentials.ts'
+import { isMaskedWireValue, principalCredParity } from '../support/request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/shared-authz-bedrock.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/auth-state-machine.ts` must classify (it fails `tsc` on a gap). */
@@ -122,8 +130,7 @@ export interface AuthStateMachineVerdict {
   }
 }
 
-const STRONG_ATOM_LEN = 12,
-  MIN_PARAM_LEN = 4 // aligned with hasReflectionInRequest's 4-char floor so encoded short parameters cannot escape both checks
+const MIN_PARAM_LEN = 4 // aligned with hasReflectionInRequest's 4-char floor so encoded short parameters cannot escape both checks
 const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
   NO_SKIP: ReadonlySet<string> = new Set()
 /** Per-request volatile headers excluded from control / readback parity. */
@@ -652,9 +659,12 @@ export function evaluateAuthStateMachineOracle(
   // or that issued a value a later minting exchange carried (one MFA-challenge hop). C60-S6C: "earlier" is sealed host
   // order, fail closed: a source counts unless the exchange it must precede provably ended before it was sent (a
   // straddling or unordered issuer may have handed the value over; a wider `held` only ever rejects).
-  const atoms = graph.exchanges
-    .filter(x => x.canonicalActor === attacker)
-    .flatMap(credAtoms)
+  // N-B1-1: a sealed credential has no text, so its minting exchange is found by HMAC custody
+  // (`mayMintSealedCredential`) and a value the broker masked in a field is an attacker-held secret.
+  const own = graph.exchanges.filter(x => x.canonicalActor === attacker),
+    sealed = own.some(x => x.wireAuthCustody !== null)
+  const atoms = own
+    .flatMap(readableCredAtoms)
     .filter(a => a.length >= STRONG_ATOM_LEN)
   // Token sets ([\w-]+ runs, built once per exchange) answer word-only values in O(1); other values pre-check their runs.
   const toks = (x: string): Set<string> => new Set(x.match(/[\w-]+/g) ?? [])
@@ -688,7 +698,11 @@ export function evaluateAuthStateMachineOracle(
     /^[\w-]+$/.test(v)
       ? p.valTok.has(v)
       : [...toks(v)].every(r => p.valTok.has(r)) && bounded(p.valText, v)
-  const m0 = prior.filter(p => atoms.some(a => p.res.includes(a) && !p.sent.includes(a)))
+  const m0 = prior.filter(
+    p =>
+      atoms.some(a => p.res.includes(a) && !p.sent.includes(a)) ||
+      mayMintSealedCredential(p.ex, own, t),
+  )
   // Hop sources: exact fields plus every word token of the minting request (a challenge in a GraphQL literal, JSON
   // string, header or path segment).
   const hop = m0.flatMap(m =>
@@ -709,7 +723,8 @@ export function evaluateAuthStateMachineOracle(
     const forms = [v, encodeURIComponent(v.toWellFormed())]
     const issued =
       v.length >= MIN_PARAM_LEN &&
-      (atoms.some(a => forms.some(f => f.includes(a))) ||
+      ((sealed && (isMaskedWireValue(v) || isHostCsrfScrubDigest(v))) ||
+        atoms.some(a => forms.some(f => f.includes(a))) ||
         (v.length >= STRONG_ATOM_LEN &&
           (!asKey || /^(?=\D*\d\D*\d)(?=[^a-z]*[a-z][^a-z]*[a-z])/i.test(v)) &&
           forms.some(f => prior.some(p => issuedBy(p, f)))))
@@ -760,12 +775,12 @@ export function evaluateAuthStateMachineOracle(
     return reject('credential_swap_unattested', 'transition not under baseline credential', ctx)
 
   // Credential custody: R under B's credential or a rotated C' minted verbatim by T and never presented to T.
-  const rAtoms = credAtoms(r)
-  if (!rAtoms.some(a => a.length >= STRONG_ATOM_LEN))
-    return reject('credential_weak', 'readback lacks strong credential', ctx)
   // Principal parity, sealed custody atoms first: a scrubbed / masked / one-sided plane is neither kept nor rotated.
-  const parity = principalCredParity(b, r),
+  const plane = credentialPlaneOf(r),
+    parity = principalCredParity(b, r),
     rotated = parity === 'distinct'
+  if (!holdsStrongCredential(plane, own, rotated))
+    return reject('credential_weak', 'readback lacks strong credential', ctx)
   ctx = { ...ctx, rotated }
   if (parity !== 'same' && (!rotated || !rotationAttested(graph, t, r))) {
     return reject(
@@ -774,11 +789,12 @@ export function evaluateAuthStateMachineOracle(
       ctx,
     )
   }
+  // A rotated sealed credential leaves T's own custody unchecked by the text scans below: both arms are held to it.
+  const planes = plane.kind === 'sealed_atoms' && rotated ? [plane, credentialPlaneOf(t)] : [plane]
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor === attacker) continue
-    if (
-      rAtoms.some(a => serialize(ex.requestHeaders).includes(a) || responseText(ex).includes(a))
-    ) {
+    const text = `${serialize(ex.requestHeaders)}\n${responseText(ex)}`
+    if (planes.some(p => credentialSeenOn(p, ex, text) !== 'absent')) {
       return reject('credential_cross_actor', 'readback credential seen on another principal', ctx)
     }
   }

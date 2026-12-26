@@ -21,6 +21,17 @@ import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { evaluateObligationTree, need, quiet } from '../primitives/index.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import {
+  CRED_HDRS,
+  credentialPlaneOf,
+  credentialRelation,
+  credentialSeenOn,
+  holdsStrongCredential,
+  mayIssueCredential,
+  readableCredAtoms,
+  sealedRotationAttested,
+  STRONG_ATOM_LEN,
+} from '../support/identity-binding-cred-plane.ts'
+import {
   readIdpBinding,
   type IdpIssuanceEvidence,
 } from '../support/identity-binding-idp-issuance.ts'
@@ -123,11 +134,8 @@ export interface IdentityBindingVerdict {
 }
 
 const MIN_CANARY_LEN = 12,
-  MIN_ATOM_LEN = 8,
-  STRONG_ATOM_LEN = 12,
   MIN_IDENT_LEN = 4,
   MAX_IDENT_LEN = 128
-export const CRED_HDRS: readonly string[] = ['authorization', 'cookie', 'x-api-key', 'x-auth-token']
 const TOKEN_HDRS: readonly string[] = [...CRED_HDRS, 'origin', 'referer']
 const SELF_READ_HDRS: ReadonlySet<string> = new Set(
   (
@@ -329,37 +337,21 @@ const bodyText = (k: Custody, ex: FactExchange): string => {
 }
 export const reqBody = (ex: FactExchange): string => bodyText(custodyOf([ex]), ex)
 
-/** Bearer / api-key tokens and cookie values (>= 8 chars). */
-export function credAtoms(ex: FactExchange): string[] {
-  const out: string[] = []
-  for (const h of CRED_HDRS) {
-    const v = ex.requestHeaders[h]
-    if (typeof v !== 'string' || !v.trim()) continue
-    const parts =
-      h === 'cookie'
-        ? v.split(';').map(p => p.slice(p.indexOf('=') + 1))
-        : [v.trim().split(/\s+/).pop() ?? '']
-    for (const p of parts) if (p.trim().length >= MIN_ATOM_LEN) out.push(p.trim())
-  }
-  return out
-}
-export const credKey = (ex: FactExchange): string =>
-  CRED_HDRS.map(h => ex.requestHeaders[h] ?? '').join('\u0000')
 const credSurface = (k: Custody, ex: FactExchange): string =>
   `${serialize(ex.requestHeaders)}\n${resText(k, ex)}`
 /** QA-5F6F7F95E n7: the control pairs with R on every request header (`requestHeaderIdentity`), so an account / tenant
- * selector header outside `CRED_HDRS` never lets a control read another object; only the `CRED_HDRS` slot may swap to
- * F's C. A repeated header name keys to the exchange itself (never pairs). */
-const shape = (k: Custody, ex: FactExchange, cred = credKey(ex)): string =>
+ * selector header outside `CRED_HDRS` never lets a control read another object; the credential pairs on its own plane
+ * (`credentialRelation`). A repeated header name keys to the exchange itself (never pairs). */
+const shape = (k: Custody, ex: FactExchange): string =>
   [
     ex.method,
     ex.pathAndQuery,
     bodyText(k, ex),
-    cred,
     requestHeaderIdentity(ex, CRED_HDRS) ?? JSON.stringify(['unbound', ex.exchangeId]),
   ].join('\u0000')
 /** Rotated C': every strong R atom F did not present is minted verbatim in F's response (Set-Cookie / JSON token), never
- * supplied on F's or any earlier request (echoed attacker token) and never seen in a response before F. */
+ * supplied on F's or any earlier request (echoed attacker token) and never seen in a response before F. With broker
+ * custody on either side the sealed atoms decide (`sealedRotationAttested`). */
 export const rotationAttested = (
   graph: EvidenceFactGraph,
   f: FactExchange,
@@ -372,8 +364,10 @@ function rotationIn(
   f: FactExchange,
   r: FactExchange,
 ): boolean {
-  const held = new Set(credAtoms(f)),
-    fresh = credAtoms(r).filter(a => !held.has(a))
+  if (f.wireAuthCustody !== null || r.wireAuthCustody !== null)
+    return sealedRotationAttested(graph.exchanges, f, r, k.before, x => resText(k, x))
+  const held = new Set(readableCredAtoms(f)),
+    fresh = readableCredAtoms(r).filter(a => !held.has(a))
   const prior = (x: FactExchange, a: string): boolean =>
     (x === f || !k.before(f, x)) &&
     (hasReflectionInRequest(x, a) ||
@@ -568,7 +562,7 @@ function handedIn(
 /** Token-shaped artifacts (>= 2 digits and letters) an exchange holds or was issued. */
 export const artifacts = (ex: FactExchange): Set<string> => artifactsIn(custodyOf([ex]), ex)
 const artifactsIn = (k: Custody, ex: FactExchange): Set<string> =>
-  new Set([...credAtoms(ex), ...(resText(k, ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
+  new Set([...readableCredAtoms(ex), ...(resText(k, ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
 
 /** Victim identifiers (claim custody, host-ledger ids, identifier-keyed victim JSON leaves); `null` when a victim JSON
  * body exceeds the kernel walk budget (the caller fails closed). */
@@ -793,20 +787,23 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   if (!k.before(f, r)) return reject('binding_not_before_self_read', 'F not before R', ctx)
   if (f.canonicalActor !== attacker || r.canonicalActor !== attacker)
     return reject('actor_not_attacker', 'F/R not attacker', ctx)
-  const atoms = credAtoms(r)
-  if (atoms.length === 0 || !atoms.some(a => a.length >= STRONG_ATOM_LEN))
-    return reject('credential_weak', 'R lacks strong C', ctx)
-  const rotated = credKey(f) !== credKey(r)
-  if (rotated && !rotationIn(k, graph, f, r))
+  const plane = credentialPlaneOf(r),
+    relation = credentialRelation(f, r),
+    rotated = relation === 'distinct'
+  const own = graph.exchanges.filter(x => x.canonicalActor === attacker)
+  if (!holdsStrongCredential(plane, own, rotated)) return reject('credential_weak', 'R lacks strong C', ctx)
+  if (relation !== 'same' && (!rotated || !rotationIn(k, graph, f, r)))
     return reject('binding_credential_mismatch', 'F not under C and C not minted by F', ctx)
+  // A sealed credential is no text artifact, so the hand-off scan below never sees F's: both arms are held to custody.
+  const planes = plane.kind === 'sealed_atoms' && rotated ? [plane, credentialPlaneOf(f)] : [plane]
   for (const ex of graph.exchanges) {
     if (ex.canonicalActor === attacker) continue
-    if (atoms.some(a => credSurface(k, ex).includes(a))) {
+    if (planes.some(p => credentialSeenOn(p, ex, credSurface(k, ex)) !== 'absent')) {
       return reject(
         ex.canonicalActor === victim
           ? 'credential_victim_owned'
           : 'credential_not_attacker_provenanced',
-        'C seen outside attacker',
+        'C seen (or not provably unseen) outside attacker',
         ctx,
       )
     }
@@ -869,8 +866,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   if ((graph.reflectedCanaries.get(r.exchangeId) ?? []).includes(c))
     return reject('canary_echo', 'R reflects c', ctx)
 
-  const issued = (ex: FactExchange): boolean =>
-    atoms.some(a => resText(k, ex).includes(a) && !serialize(ex.requestHeaders).includes(a))
+  const issued = (ex: FactExchange): boolean => mayIssueCredential(plane, ex, resText(k, ex))
   if (graph.exchanges.some(ex => issued(ex) && namesVictim(k, ex, idents))) {
     return reject('credential_victim_derived', 'C issued naming victim', ctx)
   }
@@ -878,7 +874,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
   // Causal control: a same-shape read under C sent after the mint completed and done before F lacks c; nobody else acts
   // after it. C-BIND-2D: the control is R's decoded operation on R's origin; shape pins the exact target and credential.
   const sameShape = (x: FactExchange): boolean =>
-    (shape(k, x) === shape(k, r) || (rotated && shape(k, x) === shape(k, r, credKey(f)))) &&
+    shape(k, x) === shape(k, r) &&
+    (credentialRelation(x, r) === 'same' || (rotated && credentialRelation(x, f) === 'same')) &&
     bindEvidence([operationRequirement(r, x)]).bound
   const ctl = graph.exchanges
     .filter(
