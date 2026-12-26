@@ -36,7 +36,14 @@ function makeCheckout(dir: string): string {
   writePackage(dir, { version: '9.9.9' })
   git(['init', '-q'])
   git(['add', '.'])
-  const author = ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false']
+  const author = [
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@example.test',
+    '-c',
+    'commit.gpgsign=false',
+  ]
   git([...author, 'commit', '-q', '-m', 'first'])
   return git(['rev-parse', 'HEAD']).slice(0, 10)
 }
@@ -66,10 +73,9 @@ test('without a checkout the package version is used, and none is made up', t =>
 test('a missing git falls back to the package; a repository around Kovo is not its checkout', t => {
   const dir = tempDir(t)
   makeCheckout(dir)
-  const git = () => {
-    throw new Error('spawn git ENOENT')
-  }
-  assert.equal(resolveKovoVersion({ appRoot: dir, git }), '9.9.9')
+  assert.equal(resolveKovoVersion({ appRoot: dir, git: () => null }), '9.9.9')
+  const noStatus = (args: readonly string[]) => (args[0] === 'status' ? null : gitIn(dir)(args))
+  assert.equal(resolveKovoVersion({ appRoot: dir, git: noStatus }), '9.9.9')
   const installed = join(dir, 'vendor')
   mkdirSync(installed)
   writePackage(installed, { version: '1.2.3' })

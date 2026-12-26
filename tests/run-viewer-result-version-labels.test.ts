@@ -20,7 +20,12 @@ import {
 } from '../tools/run-viewer/collect/manifest.ts'
 import { checkDiskReserve, sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
-import { filterRuns, resultText, type RunRow, splitCaseVariant } from '../tools/run-viewer/shared.ts'
+import {
+  filterRuns,
+  resultText,
+  type RunRow,
+  splitCaseVariant,
+} from '../tools/run-viewer/shared.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
