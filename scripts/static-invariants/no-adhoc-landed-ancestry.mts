@@ -308,11 +308,11 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('bundle shipping: the remote HEAD as an incremental prerequisite'),
   ],
   [
-    'scripts/pool-scheduler.mjs#buildRemoteJobScript',
+    'scripts/lib/pool-remote-script.mts#buildRemoteJobScript',
     not('bundle shipping: a thin out.bundle when the output descends from base'),
   ],
   [
-    'scripts/pool-scheduler.mjs#prepareAndShipBundle',
+    'scripts/lib/pool-remote-ship.mts#prepareAndShipBundle',
     not('bundle shipping: which prerequisites / extra refs the node already has'),
   ],
   [
