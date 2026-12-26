@@ -18,6 +18,7 @@ import type {
   KisScenarioCapsule,
   KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
+import { type ArmSender, recordedSenderOf } from './kis-arm-sender.ts'
 import type { KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import type {
   KernelInputSnapshotV1,
@@ -62,14 +63,14 @@ export type KisArm =
   | { readonly kind: 'fact'; readonly arm: KisFact }
   | { readonly kind: 'raw'; readonly plane: KisRawPlane; readonly arm: RawFactExchangeInput }
   | { readonly kind: 'wire'; readonly arm: KisWireExchange }
-  | { readonly kind: 'query_diff'; readonly arm: QueryDiffExchange }
+  | { readonly kind: 'query_diff'; readonly sender: ArmSender; readonly arm: QueryDiffExchange }
 
 /** One rewrite per recorded shape. */
 export interface KisArmMap {
   readonly fact: (f: KisFact) => KisFact
   readonly raw: <E extends RawFactExchangeInput>(e: E, plane: KisRawPlane) => E
   readonly wire: (e: KisWireExchange) => KisWireExchange
-  readonly queryDiff: (e: QueryDiffExchange) => QueryDiffExchange
+  readonly queryDiff: (e: QueryDiffExchange, sender: ArmSender) => QueryDiffExchange
 }
 
 /** The capsule fields that hold arms. */
@@ -111,7 +112,12 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
     return { ...c, input: { ...c.input, transcript } }
   }
   if (c.family === 'query_differential')
-    return { ...c, input: mapQueryDiffExchanges(c.input, m.queryDiff) }
+    return {
+      ...c,
+      input: mapQueryDiffExchanges(c.input, e =>
+        m.queryDiff(e, recordedSenderOf(c.senders, e.exchangeId)),
+      ),
+    }
   if (c.family !== 'economic_conservation') return assertNever(c, 'KisScenarioCapsule')
   const twin = <T extends KisConservationTwin>(t: T): T => ({
     ...t,
@@ -186,12 +192,12 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
     fact: arm => (out.push({ kind: 'fact', arm }), arm),
     raw: (arm, plane) => (out.push({ kind: 'raw', plane, arm }), arm),
     wire: arm => (out.push({ kind: 'wire', arm }), arm),
-    queryDiff: arm => (out.push({ kind: 'query_diff', arm }), arm),
+    queryDiff: (arm, sender) => (out.push({ kind: 'query_diff', sender, arm }), arm),
   })
   return out
 }
 
-/** A derived fact whose capsule names no actor (a query-differential arm): neither authenticated nor anonymous. */
+/** A derived fact whose capsule records no sender (an older query-differential arm): neither authenticated nor anonymous. */
 export const isActorlessKisFact = (f: Pick<KisFact, 'anonServeEligibility'>): boolean =>
   f.anonServeEligibility === 'actorless_capsule'
 

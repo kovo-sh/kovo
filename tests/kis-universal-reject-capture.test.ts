@@ -2,9 +2,9 @@
  * W0-KIS-SPINE (rung 1, `<5s`, $0, unmocked): the one `judgeKernelWithKis` KIS tap and the `custody: 'host_gap'` codec.
  *   - a live `query_differential` round over a loopback target persists a replayable capsule, confirmed (injectable
  *     filter) AND rejected (parameterized clean twin), and its activation counter fires;
- *   - those capsules stay Tier 1 diagnosis: they open no lead and mark no operation attempted;
+ *   - each capsule records who sent its arms, so the round binds: the clean twin's safe verdict opens no lead;
  *   - both capsules round-trip losslessly through `readKernelInputSnapshot`, and a malformed one is refused;
- *   - a query-differential capsule projects its sealed arms as actorless facts, which never read as anonymous serves;
+ *   - a query-differential capsule that records no sender projects actorless facts, never anonymous serves;
  *   - a causal capsule keeps the kernel's leaf reason; a browser-only round is sealed on its WireTap document load;
  *   - `check-kis-flips` counts host gaps and codec-less kernel rounds apart, never as a veto shift.
  */
@@ -184,7 +184,7 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
     assert.ok(!JSON.stringify(inlineKernelInputSnapshot(snapshot)).includes(TOKEN))
     assert.deepEqual(reread(inlineKernelInputSnapshot(snapshot)), { ...read, storage: 'v2_tagged' })
     leads.add({ id: row.id, snapshot })
-    // The sealed arms are readable facts, and none of them (all 2xx, no persona) is an anonymous serve.
+    // The sealed arms are readable facts under the persona that sent them, so none is an anonymous serve.
     assert.deepEqual(
       snapshot.facts.map(f => f.exchangeId),
       snapshot.claims.transcript,
@@ -192,11 +192,16 @@ test('judgeKernelWithKis captures query_differential live: replayable, secret-fr
     assert.ok(snapshot.facts.some(f => f.exchangeId === snapshot.claims.probe))
     for (const f of snapshot.facts) {
       assert.deepEqual([f.origin, f.status], [target, 200])
-      assert.equal(f.anonServeEligibility, 'actorless_capsule')
+      assert.deepEqual([f.actorPersona, f.actorTenant], ['reader', 'tenant-a'])
+      assert.equal(f.anonServeEligibility, undefined)
       assert.equal(isAnonymousKisFact(snapshot, f), false)
     }
   }
-  assert.deepEqual(leads.attemptedOperations(), [], 'explore_unproved is never suppressed')
+  // Only its own oracle is named, so the access-control explore intake of the operation stays open.
+  assert.deepEqual(
+    [...new Set(leads.attemptedOperations().map(o => o.oracle))],
+    ['query_differential'],
+  )
   const selection = leads.select([])
   assert.deepEqual([selection.leads, selection.refutingCapsules], [[], 0])
 
@@ -224,7 +229,7 @@ test('a stored store -> trigger round replays its live verdict from the persiste
   for (const mode of ['stored_rule_interpreted', 'stored_label_exact'] as const) {
     const round = await storedRound(await storeTarget(t, labelTwin(mode)), hostDraw())
     const live = settleQueryDifferentialRound(round)
-    const { read } = persisted(captureQueryDifferentialSnapshot(round, live))
+    const { read } = persisted(captureQueryDifferentialSnapshot(round, live, {}))
     assert.ok(read.ok, 'unreadable === 0')
     const replay = evaluateSnapshot(read.snapshot)
     const code = live.confirmed ? null : live.reasonCode
@@ -241,7 +246,7 @@ test('a stored store -> trigger round replays its live verdict from the persiste
 test('an actorless arm never makes a public object of the route an authenticated lead probed', async t => {
   const round = await storedRound(await storeTarget(t, labelTwin('stored_label_exact')), hostDraw())
   const { read } = persisted(
-    captureQueryDifferentialSnapshot(round, settleQueryDifferentialRound(round)),
+    captureQueryDifferentialSnapshot(round, settleQueryDifferentialRound(round), {}),
   )
   assert.ok(read.ok && 'baselines' in round)
   const arm = read.snapshot.facts.find(f => f.exchangeId === round.baselines[0].trigger.exchangeId)
@@ -290,7 +295,7 @@ test('a query-differential arm with no recorded origin or status projects no fac
     ] as const,
   }
   const { read } = persisted(
-    captureQueryDifferentialSnapshot(cut, settleQueryDifferentialRound(cut)),
+    captureQueryDifferentialSnapshot(cut, settleQueryDifferentialRound(cut), {}),
   )
   assert.ok(read.ok)
   const ids = read.snapshot.facts.map(f => f.exchangeId)

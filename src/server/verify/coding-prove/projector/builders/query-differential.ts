@@ -31,7 +31,11 @@ import type {
 } from '../../../../kernel/causal/effects/observational-quotient-effect.ts'
 import { settleQueryDifferentialRound } from '../../../../kernel/index.ts'
 import { queryDifferentialOutcomeOf } from '../../../inline/non-authz-dispatch.ts'
-import { captureQueryDifferentialSnapshot } from '../../../replay/kis-query-differential-capsule.ts'
+import { type ArmSenders, armSenderOf } from '../../../replay/kis-arm-sender.ts'
+import {
+  captureQueryDifferentialSnapshot,
+  queryDiffExchangesOf,
+} from '../../../replay/kis-query-differential-capsule.ts'
 import type { ProveArtifactQueryEvidence } from '../../prove-artifact.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { toOutcomeOracleExchange } from '../../prove-exchange-views.ts'
@@ -350,8 +354,20 @@ function mutatedIdsOf(round: QueryDiffRound): readonly string[] {
     : round.injected.map(x => x.store.exchangeId)
 }
 
-/** One sealed window on the untouched kernel, captured through the family's KIS codec. */
-export function judgeQueryDiffRound(port: JudgePort, round: QueryDiffRound): JudgedQueryDiffRound {
+/** Who sent each arm of `round`, off the host's own exchange records (an arm with no record stays unlisted). */
+function sendersOf(state: RoundState, round: QueryDiffRound): ArmSenders {
+  const ids = new Set(queryDiffExchangesOf(round).map(e => e.exchangeId))
+  return Object.fromEntries(
+    state.exchanges.flatMap(e => (ids.has(e.exchangeId) ? [[e.exchangeId, armSenderOf(e)]] : [])),
+  )
+}
+
+/** One sealed window on the untouched kernel, captured with its arms' senders through the family's KIS codec. */
+export function judgeQueryDiffRound(
+  port: JudgePort,
+  state: RoundState,
+  round: QueryDiffRound,
+): JudgedQueryDiffRound {
   const { verdict } = judgeKernelWithKis(port, {
     family: 'query_differential',
     evaluate: () => settleQueryDifferentialRound(round),
@@ -359,7 +375,9 @@ export function judgeQueryDiffRound(port: JudgePort, round: QueryDiffRound): Jud
     capture: judged => ({
       kind: 'codec',
       seal: snapshots =>
-        snapshots.onProjectorSettled(captureQueryDifferentialSnapshot(round, judged.verdict)),
+        snapshots.onProjectorSettled(
+          captureQueryDifferentialSnapshot(round, judged.verdict, sendersOf(state, round)),
+        ),
     }),
   })
   return { exchangeIds: citedIdsOf(round), mutatedIds: mutatedIdsOf(round), verdict }

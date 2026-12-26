@@ -32,6 +32,7 @@ import {
   kisCapturedArmIdentityOf,
   withKisArmIdentity,
 } from './kis-arm-identity.ts'
+import type { ArmSenders } from './kis-arm-sender.ts'
 import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -52,6 +53,7 @@ import {
   type KisCausalProofInput,
 } from './kis-causal-capsule.ts'
 import {
+  armSendersParse,
   queryDiffFactOf,
   queryDiffRoundParses,
   replayQueryDifferentialRound,
@@ -93,7 +95,12 @@ export type KisConservationInput = Omit<
 export type KisScenarioCapsule =
   | { readonly family: 'same_tenant_refused_then_done'; readonly input: RefusedThenDoneInput }
   | { readonly family: 'economic_conservation'; readonly input: KisConservationInput }
-  | { readonly family: 'query_differential'; readonly input: QueryDiffRound }
+  | {
+      readonly family: 'query_differential'
+      readonly input: QueryDiffRound
+      /** Who sent each arm; absent only on a capsule persisted before the host recorded it (every arm `unrecorded`). */
+      readonly senders?: ArmSenders
+    }
 export type KisScenarioFamily = KisScenarioCapsule['family']
 
 /** A `schemaVersion: 1` scenario capsule (`oracle` = its family, discriminated by `scenario`). */
@@ -521,7 +528,8 @@ export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boo
   if (v.oracle === 'query_differential' && c === undefined) return true
   if (!isRec(c) || c.family !== v.oracle || !isRec(c.input)) return false
   const i = c.input
-  if (c.family === 'query_differential') return queryDiffRoundParses(i)
+  if (c.family === 'query_differential')
+    return queryDiffRoundParses(i) && armSendersParse(c.senders)
   if (c.family === 'economic_conservation')
     return (
       isTwin(i.serialTwin) &&
@@ -713,7 +721,7 @@ function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
     case 'wire':
       return wireExchangeFactOf(a.arm, schema)
     case 'query_diff':
-      return queryDiffFactOf(a.arm, splitPathAndQuery(a.arm.pathAndQuery), schema)
+      return queryDiffFactOf(a.arm, splitPathAndQuery(a.arm.pathAndQuery), schema, a.sender)
     default:
       return assertNever(a, 'KisArm')
   }
@@ -766,7 +774,7 @@ export function capsuleRunWideClaimOf({ causal }: CapsuleBody): Pick<KisClaims, 
  * Every judged arm of a persisted capsule with its identity explicit under the capsule's schema (systemic-7f3a7c1298).
  * The kernel reads these fields directly (not only the derived fact view), so a stamped capsule's stripped identity
  * reads `fact_log_unbound` there too, and only an unstamped one reads `legacy_pre_w1`. Two arm kinds stay verbatim: a
- * run-wide exchange (capture records it exactly as the live kernel read it) and a query-differential arm (no actor).
+ * run-wide exchange (capture records it exactly as the live kernel read it) and a query-differential arm (its sender is recorded beside the round).
  */
 export function withCapsuleArmIdentities<S extends KisArmHolder>(
   s: S,

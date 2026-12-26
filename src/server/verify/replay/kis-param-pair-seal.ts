@@ -12,16 +12,8 @@
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { type CredentialSlotSeal, isKisCredentialKey } from './kis-credential-slot-seal.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
+import { type CapsuleValueSeal, sealedCredentialText } from './kis-value-seal.ts'
 import { fingerprintOf, isScrubPlaceholder, redactKeepingCanaries } from './kis-wire-fidelity.ts'
-
-interface PairShield {
-  readonly canaries: readonly string[]
-  readonly sealSlot: CredentialSlotSeal
-  /** Seals the capsule's credentials wherever they are spelled, in any text around the pairs. */
-  readonly sealText: (text: string) => string
-  /** The free-text scrub that finishes every plane. */
-  readonly redact: (text: string, keep?: readonly string[]) => string
-}
 
 /** `text` (one urlencoded value spelling) sealed over its decoded value and spelled urlencoded again. */
 const sealSpelling = (text: string, seal: CredentialSlotSeal): string => {
@@ -36,7 +28,7 @@ const isCredentialPair = (name: string): boolean =>
   isKisCredentialKey(new URLSearchParams(name).keys().next().value ?? '')
 
 /** One `&` segment with its credential value sealed under its kept `name=`; `null`: no credential pair to keep. */
-function sealedPair(segment: string, { canaries, sealSlot }: PairShield): string | null {
+function sealedPair(segment: string, { canaries, sealSlot }: CapsuleValueSeal): string | null {
   const eq = segment.indexOf('=')
   if (eq <= 0 || eq === segment.length - 1) return null
   const name = segment.slice(0, eq + 1)
@@ -55,7 +47,12 @@ function sealedPair(segment: string, { canaries, sealSlot }: PairShield): string
 }
 
 /** `head` + urlencoded `params` + `tail` through canary-shielded `redact()`, every credential pair's name kept. */
-function redactParams(head: string, params: string, tail: string, shield: PairShield): string {
+function redactParams(
+  head: string,
+  params: string,
+  tail: string,
+  shield: CapsuleValueSeal,
+): string {
   const sealed: string[] = []
   const kept = params.split('&').map(segment => {
     const pair = sealedPair(segment, shield)
@@ -64,15 +61,16 @@ function redactParams(head: string, params: string, tail: string, shield: PairSh
   })
   // A sealed pair holds no credential byte: shielding it (before the canaries it may embed) keeps it from `redact()`.
   const text = `${shield.sealText(head)}${kept.join('&')}${shield.sealText(tail)}`
-  return shield.redact(text, sealed)
+  return shield.redact(sealedCredentialText(text), sealed)
 }
 
 /** A urlencoded body, secret-free and decodable exactly when it was. */
-export const redactFormText = (text: string, shield: PairShield): string =>
+export const redactFormText = (text: string, shield: CapsuleValueSeal): string =>
   redactParams('', text, '', shield)
 
-/** A request target or `Location`, secret-free, its query pairs still named and equal exactly when they were. */
-export function redactUrlText(url: string, shield: PairShield): string {
+/** A request target or `Location`, secret-free: its query pairs keep their names, and a path segment that is a
+ * credential handle of the capsule carries the fingerprint its issuing body does (`sealText`). */
+export function redactUrlText(url: string, shield: CapsuleValueSeal): string {
   const hash = url.indexOf('#')
   const end = hash < 0 ? url.length : hash
   const mark = url.slice(0, end).indexOf('?')
