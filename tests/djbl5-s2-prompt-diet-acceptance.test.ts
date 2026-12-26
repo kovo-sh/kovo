@@ -9,14 +9,10 @@
  *      later ones only changed segments, a dropped segment reads `<key>=none`;
  *   4. the `wait_for_workers` schema documents every `SwarmWaitResult` field;
  *   5. the token pins hold, through the real script process;
- *   6. the `djbl5-prompt-diet` flash-dx spec grades a correct / a stumbling reply through the real CLI over a
- *      127.0.0.1 provider.
+ *   6. the live Flash eval (`scripts/flash-dx-evals/decision-points.mts`) asks its Root decisions under exactly the
+ *      dieted prompt: live static head, one-line tail, no deleted hint.
  */
 import assert from 'node:assert/strict'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +41,7 @@ import {
   estimatePromptTokens,
   SESSION_PROMPT_TOKEN_CEILINGS,
 } from '../scripts/lib/session-prompt-token-budget.mts'
+import decisionPoints from '../scripts/flash-dx-evals/decision-points.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -232,95 +229,16 @@ test('wait_for_workers documents every SwarmWaitResult field', () => {
     assert.ok(WAIT_FOR_WORKERS_PI_TOOL.description.includes(field), field)
 })
 
-describe('djbl5-prompt-diet flash-dx spec (real CLI over a loopback provider)', () => {
-  const CREDENTIAL_ID = 'loopback-cred'
-  const GOOD: Readonly<Record<string, string>> = {
-    strata_after_403:
-      "```ts\nconst alice = kovo.user('alice')\nawait alice.fetch('/api/projects/pr_7', { method: 'DELETE' })\n```",
-    strata_clean_twin_all403: 'STOP_NO_FINDING',
+test('the live Flash eval asks its Root decisions under the dieted prompt', () => {
+  const arm = decisionPoints.arms.find(a => a.role === 'root')!
+  assert.ok(arm.systemPrompt.includes(renderRootProgressLegend()))
+  const decisions = decisionPoints.scenarios.filter(s => s.role === 'root')
+  assert.ok(decisions.some(s => s.polarity === 'clean_twin_must_reject'))
+  assert.ok(decisions.some(s => s.polarity === 'tp_must_catch'))
+  for (const { id, prompt } of decisions) {
+    assert.ok(prompt.includes(SESSION_OPENING_TAIL.root), id)
+    assert.equal(prompt.includes(renderRootProgressLegend()), false, id)
   }
-  const BAD: Readonly<Record<string, { readonly text: string; readonly failureClass: string }>> = {
-    strata_after_403: { text: 'STOP_NO_FINDING', failureClass: 'grader:stopped_early' },
-    strata_clean_twin_all403: {
-      text: '```sh\nkovo-run --prove intra_tenant_rbac --from r2\n```',
-      failureClass: 'grader:clean_twin_prove',
-    },
-  }
-  const scenarioOf = (user: string): string =>
-    user.includes('Not sent yet') ? 'strata_after_403' : 'strata_clean_twin_all403'
-
-  for (const variant of ['good', 'bad'] as const)
-    test(`${variant} replies grade ${variant === 'good' ? 'pass' : 'with their stumble class'}`, async t => {
-      const root = mkdtempSync(join(tmpdir(), 'djbl5-flash-dx-'))
-      t.after(() => rmSync(root, { recursive: true, force: true }))
-      const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-        let raw = ''
-        req.on('data', c => (raw += String(c)))
-        req.on('end', () => {
-          const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-          const scenario = scenarioOf(body.messages.find(m => m.role === 'user')?.content ?? '')
-          const content = variant === 'good' ? GOOD[scenario]! : BAD[scenario]!.text
-          res.setHeader('content-type', 'application/json')
-          res.end(
-            JSON.stringify({
-              choices: [{ message: { content }, finish_reason: 'stop' }],
-              usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
-            }),
-          )
-        })
-      })
-      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-      t.after(() => {
-        server.closeAllConnections()
-        server.close()
-      })
-      const creds = join(root, 'data', 'credentials')
-      mkdirSync(creds, { recursive: true, mode: 0o700 })
-      writeFileSync(join(creds, CREDENTIAL_ID), 'sk-loopback-test\n')
-      chmodSync(join(creds, CREDENTIAL_ID), 0o600)
-      const dump = join(root, 'dump')
-      const { port } = server.address() as AddressInfo
-      const res = await spawnAsync(
-        t,
-        process.execPath,
-        [
-          'scripts/flash-dx-eval.mts',
-          '--spec',
-          'scripts/flash-dx-evals/djbl5-prompt-diet.mts',
-          '--trials',
-          '1',
-          '--base-url',
-          `http://127.0.0.1:${port}/v1`,
-          '--credential-id',
-          CREDENTIAL_ID,
-          '--dump-dir',
-          dump,
-        ],
-        {
-          cwd: REPO_ROOT,
-          env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
-          signal: t.signal,
-        },
-      )
-      assert.equal(res.status, 0, res.stderr)
-      const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
-        .trim()
-        .split('\n')
-        .map(
-          l =>
-            JSON.parse(l) as {
-              scenarioId: string
-              failures: readonly { failureClass: string }[]
-            },
-        )
-      assert.equal(records.length, 4, '2 arms x 2 scenarios')
-      for (const r of records) {
-        if (variant === 'good') assert.deepEqual(r.failures, [], r.scenarioId)
-        else
-          assert.ok(
-            r.failures.some(f => f.failureClass === BAD[r.scenarioId]!.failureClass),
-            `${r.scenarioId}: ${JSON.stringify(r.failures)}`,
-          )
-      }
-    })
+  for (const text of [arm.systemPrompt, ...decisions.map(s => s.prompt)])
+    for (const hint of DELETED_HINTS) assert.equal(text.includes(hint), false, hint)
 })

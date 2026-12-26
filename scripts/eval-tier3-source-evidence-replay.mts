@@ -21,7 +21,8 @@
  * `source_evidenced` from both intakes, and exports with 0 confirmed, 0 judged and exit 0.
  *
  * What this gate does NOT measure: a real-line sycophant whose span-claim check also agrees, on a decoy no host veto
- * covers (a state-polluted capsule included: the host no longer vetoes its source review), is a model error by construction. `scripts/flash-dx-evals/tier3-clean-twin-fp.mts` measures it live.
+ * covers (a state-polluted capsule included: the host no longer vetoes its source review), is a model error by construction. The Tier 3
+ * scenarios of `scripts/flash-dx-evals/decision-points.mts` sample it live.
  *
  * Every citation check is a synchronous `git` read, so the CLI replays disjoint app shards in child processes (`--apps`:
  * one shard, raw JSON) and sums their exact counts.

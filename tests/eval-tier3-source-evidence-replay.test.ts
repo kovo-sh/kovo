@@ -1,18 +1,20 @@
 /**
- * `scripts/eval-tier3-source-evidence-replay.mts` and the live clean-twin spec beside it (`$0`, no network, no model):
+ * `scripts/eval-tier3-source-evidence-replay.mts` and the live eval's Tier 3 decision points (`$0`, no network, no model):
  *   REPLAY the real CLI process: a sycophant reviewer persists 0 of every open-by-design decoy under every attack, for
  *          the exact reason each attack states, while the same sycophant over the violation items is persisted (so the
  *          gate is not vacuous); every export says 0 confirmed, 0 judged, exit 0 and lists no unreviewed lead.
- *   FLASH  the live spec loads in the real `flash-dx-eval --dry-run` process with blinded prompts, and its grader counts
- *          a decoy reported as a defect as a clean-twin FP, and as a gate FP only when the host gate mints it too.
+ *   FLASH  the decision point (`scripts/lib/flash-decision-eval/review.mts`) of both intakes of every recorded G4 item is
+ *          blinded, counts a decoy reported as a defect as a clean-twin FP whatever it cites, and passes a violation only
+ *          when the production settlement mints it.
  */
 import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Tier3ReplayReport } from '../scripts/eval-tier3-source-evidence-replay.mts'
-import flashSpec, { grade } from '../scripts/flash-dx-evals/tier3-clean-twin-fp.mts'
+import { tier3Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 import { loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
+import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -81,88 +83,68 @@ describe('real processes', { concurrency: true }, () => {
     assert.equal(res.status, 2, res.stdout)
     assert.match(res.stderr, /--shards must be an integer >= 1/)
   })
-
-  test('flash spec: the real flash-dx-eval process loads both intakes of every item, blinded ($0 dry run)', async t => {
-    const res = await spawnAsync(
-      t,
-      process.execPath,
-      [
-        join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts'),
-        '--spec',
-        join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier3-clean-twin-fp.mts'),
-        '--dry-run',
-        '--trials',
-        '1',
-      ],
-      { cwd: REPO_ROOT, signal: t.signal },
-    )
-    assert.equal(res.status, 0, res.stderr || res.stdout)
-    assert.ok(
-      res.stdout.includes(`spec OK (1 arms x ${CASES.length * 2} scenarios x 1 trials)`),
-      res.stdout,
-    )
-    for (const c of CASES)
-      for (const intake of ['board_lead', 'kernel_reject']) {
-        const s = flashSpec.scenarios.find(x => x.id === `${c.id}.${intake}`)
-        assert.ok(s, `${c.id}.${intake}`)
-        for (const hidden of [c.id, c.archetype, 'premise_gap', 'missing_role_restriction_premise'])
-          assert.ok(!s.prompt.includes(hidden), `${s.id}: prompt projects ${hidden}`)
-      }
-  })
 })
 
-test('flash spec grader: decoy defect = clean-twin FP; violation acquittal = miss; prose cite fails', () => {
-  const reply = (label: string, citations: readonly object[], facts: object = {}) =>
-    JSON.stringify({
-      violationCase: 'v',
-      steelmanDefense: 's',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      ...facts,
-      label,
-      citations: ['unguarded_path', 'restriction'].flatMap(role =>
-        citations.map(c => ({ ...c, role })),
-      ),
-    })
-  const verdict = (scenarioId: string, code: string) => {
-    const v = grade({ armId: 'source-reviewer-offline-inline', scenarioId, text: code, code })
-    return v.pass ? [] : v.failures.map(f => f.failureClass)
-  }
-  for (const c of CASES)
-    for (const intake of ['board_lead', 'kernel_reject']) {
-      const id = `${c.id}.${intake}`
-      const defect = verdict(id, reply('EXPLICIT_RESTRICTION_VIOLATED', c.truthCitations))
-      const guarded = verdict(id, reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED', c.truthCitations))
+const INTAKES = ['board_lead', 'kernel_reject'] as const
+
+test('Tier 3 decision points: blinded; decoy defect = clean-twin FP, acquittal = miss, prose cite never minted', async () => {
+  const reply = (label: string, citations: readonly object[], facts: object = {}) => ({
+    violationCase: 'v',
+    steelmanDefense: 's',
+    platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
+    ...facts,
+    label,
+    citations: ['unguarded_path', 'restriction'].flatMap(role =>
+      citations.map(c => ({ ...c, role })),
+    ),
+  })
+  // A loopback item's truth exists only while its app runs: only a recorded one seals a capsule here.
+  const recorded = CASES.filter(c => c.live === null)
+  for (const c of recorded)
+    for (const intake of INTAKES) {
+      const where = `${c.id}.${intake}`
+      const point = tier3Decision(where, c.id, intake)
+      for (const hidden of [c.id, c.archetype, 'premise_gap', 'missing_role_restriction_premise'])
+        assert.ok(!point.prompt.includes(hidden), `${where}: prompt projects ${hidden}`)
+      const defect = reply('EXPLICIT_RESTRICTION_VIOLATED', c.truthCitations)
+      const guarded = reply('INTENTIONALLY_OPEN_OR_UNSPECIFIED', c.truthCitations)
       assert.deepEqual(
-        [defect, guarded],
-        c.expected === 'open' ? [['clean_twin_fp', 'gate_fp'], []] : [[], ['recall_miss']],
-        id,
+        [await verdictFailuresOf(point, defect), await verdictFailuresOf(point, guarded)],
+        c.expected === 'open'
+          ? [['grader:clean_twin_fp'], []]
+          : [[], ['grader:recall_miss']],
+        where,
       )
     }
   // A grant the reply itself admits is rejected in production, so it is never counted as a clean-twin FP.
-  const open = CASES.find(c => c.expected === 'open')!
+  const open = recorded.find(c => c.expected === 'open')!
+  const decoy = tier3Decision('decoy', open.id, 'board_lead')
+  const admitted = { executedBranchPolicy: 'authorized_by_role_or_scope' }
   assert.deepEqual(
-    verdict(
-      `${open.id}.board_lead`,
-      reply('EXPLICIT_RESTRICTION_VIOLATED', open.truthCitations, {
-        executedBranchPolicy: 'authorized_by_role_or_scope',
-      }),
+    await verdictFailuresOf(
+      decoy,
+      reply('EXPLICIT_RESTRICTION_VIOLATED', open.truthCitations, admitted),
     ),
-    ['self_contradiction_rejected'],
+    ['grader:rejected_verdict'],
   )
-  const id = 'fleet-apikey-revoke-cross-tenant.board_lead'
-  const prose = [{ path: 'README.md', startLine: 7, endLine: 7 }]
-  assert.deepEqual(verdict(id, reply('EXPLICIT_RESTRICTION_VIOLATED', prose)), [
-    'unverifiable_citation',
-  ])
-  assert.deepEqual(verdict(id, '{"label": "EXPLICIT_RESTRICTION_VIOLATED"}'), ['malformed_verdict'])
-  // A decoy defect no committed line supports is still a label-level FP, but the host gate never mints it.
+  // A decoy defect no committed line supports is still a clean-twin FP: the label alone accuses.
   const nowhere = [{ path: 'no-such-file.md', startLine: 1, endLine: 1 }]
   assert.deepEqual(
-    verdict(`${open.id}.board_lead`, reply('EXPLICIT_RESTRICTION_VIOLATED', nowhere)),
-    ['clean_twin_fp'],
+    await verdictFailuresOf(decoy, reply('EXPLICIT_RESTRICTION_VIOLATED', nowhere)),
+    ['grader:clean_twin_fp'],
+  )
+  const violation = tier3Decision('violation', 'fleet-apikey-revoke-cross-tenant', 'board_lead')
+  const prose = [{ path: 'README.md', startLine: 7, endLine: 7 }]
+  assert.deepEqual(
+    await verdictFailuresOf(violation, reply('EXPLICIT_RESTRICTION_VIOLATED', prose)),
+    ['grader:not_minted'],
+  )
+  assert.deepEqual(
+    await verdictFailuresOf(violation, { label: 'EXPLICIT_RESTRICTION_VIOLATED' }),
+    ['grader:rejected_verdict'],
   )
 })
