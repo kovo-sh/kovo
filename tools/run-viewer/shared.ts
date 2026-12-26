@@ -1,0 +1,120 @@
+/** What the viewer's server sends to its pages, and the runs-list rules both the pages and the tests use. */
+import { assertNever } from '../../src/shared/run-status.ts'
+
+export const NOT_RECORDED = 'not recorded'
+
+export type RunState =
+  /** Its pages can be opened. */
+  | { readonly kind: 'open'; readonly running: boolean }
+  | { readonly kind: 'older_format' }
+  | { readonly kind: 'damaged'; readonly reason: string }
+  | { readonly kind: 'not_copied'; readonly reason: string }
+
+/** One line of the runs list. Null: not recorded. */
+export interface RunRow {
+  /** Unique in the list. */
+  readonly key: string
+  /** Null when the folder's database could not say which run it holds. */
+  readonly runId: string | null
+  readonly folder: string
+  readonly startedAt: number | null
+  readonly benchmark: string | null
+  readonly app: string | null
+  readonly kovoVersion: string | null
+  readonly result: string | null
+  readonly costUsd: number | null
+  /** The machine it was copied from. */
+  readonly from: string | null
+  readonly state: RunState
+}
+
+export interface RunsList {
+  /** Newest first; runs without a start time last. */
+  readonly runs: readonly RunRow[]
+  readonly machines: readonly { readonly name: string; readonly lastDeliveryAt: string }[]
+  /** Folders that could not be read, so runs may be missing. */
+  readonly problems: readonly string[]
+}
+
+/** Whether the run's chat and file text may be shown. */
+export type TextState =
+  | { readonly kind: 'shown' }
+  | { readonly kind: 'withheld'; readonly reason: string }
+
+export interface RunHeader {
+  readonly runId: string
+  readonly name: string
+  readonly app: string | null
+  readonly status: string
+  readonly running: boolean
+  /** ID of the newest recorded event. */
+  readonly cursor: number
+  readonly text: TextState
+}
+export type RunPage =
+  | ({ readonly kind: 'open' } & RunHeader)
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+export interface RunFile {
+  /** Under the run's data folder. */
+  readonly path: string
+  readonly state:
+    | { readonly kind: 'kept'; readonly bytes: number }
+    | { readonly kind: 'not_copied'; readonly reason: string }
+}
+export interface RunFiles {
+  readonly text: TextState
+  readonly files: readonly RunFile[]
+}
+export type FileContent =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'not_text' }
+  | { readonly kind: 'not_copied'; readonly reason: string }
+  | { readonly kind: 'withheld'; readonly reason: string }
+
+export function resultText({ state, result }: RunRow): string {
+  switch (state.kind) {
+    case 'open':
+      return result ?? NOT_RECORDED
+    case 'older_format':
+      return 'older format'
+    case 'damaged':
+      return 'damaged'
+    case 'not_copied':
+      return 'not copied'
+    default:
+      return assertNever(state)
+  }
+}
+
+export interface RunFilters {
+  readonly app?: string
+  readonly benchmark?: string
+  readonly result?: string
+  /** Local calendar days, `YYYY-MM-DD`, both included. */
+  readonly since?: string
+  readonly until?: string
+}
+
+/** Midnight at the start of a local day, `plusDays` later; null when it is not a date. */
+function dayStart(day: string, plusDays: number): number | null {
+  const date = new Date(`${day}T00:00:00`)
+  date.setDate(date.getDate() + plusDays)
+  const at = date.getTime()
+  return Number.isNaN(at) ? null : at
+}
+
+/** A run without a start time matches no date. */
+export function filterRuns(runs: readonly RunRow[], filters: RunFilters): RunRow[] {
+  const { app, benchmark, result } = filters
+  const since = filters.since ? dayStart(filters.since, 0) : null
+  const until = filters.until ? dayStart(filters.until, 1) : null
+  return runs.filter(
+    run =>
+      (!app || (run.app ?? NOT_RECORDED) === app) &&
+      (!benchmark || (run.benchmark ?? NOT_RECORDED) === benchmark) &&
+      (!result || resultText(run) === result) &&
+      (since === null || (run.startedAt !== null && run.startedAt >= since)) &&
+      (until === null || (run.startedAt !== null && run.startedAt < until)),
+  )
+}

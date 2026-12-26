@@ -33,6 +33,7 @@ import {
 
 export const CLEANED_MARKER = '.viewer-cleaned.json'
 const CLEANER_SCHEMA_VERSION = 1
+const CLEANER = 'vis2-collect'
 
 export interface Cleaner {
   readonly secrets: readonly NamedSecret[]
@@ -49,12 +50,30 @@ export function writeCleanedMarker(dir: string, runId: string, fromHost: string,
     cleanedAt: at,
     runId,
     fromHost,
-    cleaner: 'vis2-collect',
+    cleaner: CLEANER,
   }
   writeFileSync(join(dir, CLEANED_MARKER), `${JSON.stringify(marker, null, 2)}\n`, {
     mode: 0o600,
     flag: 'wx',
   })
+}
+
+/** Whether `dir` is a copy of this run that was marked cleaned; a missing, damaged or other run's marker says no. */
+export function isMarkedCleaned(dir: string, runId: string): boolean {
+  const path = join(dir, CLEANED_MARKER)
+  if (!existsSync(path)) return false
+  let marker: Record<string, unknown> | null
+  try {
+    marker = JSON.parse(readRegularFile(path).toString('utf8')) as Record<string, unknown> | null
+  } catch {
+    return false // half-written: nothing vouches for this folder's text
+  }
+  return (
+    marker?.version === CLEANER_SCHEMA_VERSION &&
+    marker.runId === runId &&
+    marker.cleaner === CLEANER &&
+    typeof marker.cleanedAt === 'string'
+  )
 }
 
 // Credential shapes cleaned in copies only. Kovo's own redactor leaves them in saved exchanges, which its confirmation

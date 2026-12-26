@@ -1,0 +1,260 @@
+/** The runs list: one line per run, newest first, filtered by app, benchmark, result and date. */
+import { Link } from '@tanstack/react-router'
+import { useMemo } from 'react'
+import type { ReactNode } from 'react'
+import { Notice } from '../../../src/components/run-timeline/page-frame.tsx'
+import {
+  fmtDate,
+  fmtFullDateTime,
+  fmtN,
+  fmtUsd,
+  plural,
+} from '../../../src/components/run/format.ts'
+import { cn, runBtn } from '../../../src/components/run/tw.ts'
+import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
+import {
+  filterRuns,
+  NOT_RECORDED,
+  resultText,
+  type RunFilters,
+  type RunRow,
+  type RunsList,
+} from '../shared.ts'
+import { useJson } from './use-json.ts'
+
+const REFRESH_MS = 10_000
+const CELL = 'border-b border-line px-2.5 py-1.5 align-top [overflow-wrap:anywhere]'
+const FIELD = 'h-[26px] rounded-control border border-line-2 bg-raise px-2 text-[12.5px] text-fg'
+
+export function RunsPage({
+  filters,
+  onFilter,
+}: {
+  filters: RunFilters
+  onFilter: (change: RunFilters) => void
+}) {
+  const state = useJson<RunsList>('/api/runs', REFRESH_MS)
+  return (
+    <main className="flex h-screen min-w-0 flex-col overflow-clip bg-panel text-fg">
+      <h1 className="m-0 flex h-11 flex-none items-center border-b border-line px-[18px] text-[13px] font-medium">
+        Runs
+      </h1>
+      {state.kind === 'loading' ? (
+        <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">Loading…</p>
+      ) : state.kind === 'failed' ? (
+        <div className="p-6">
+          <StatePanel
+            kind="error"
+            variant="page"
+            title="The runs could not be loaded"
+            description={state.message}
+          />
+        </div>
+      ) : (
+        <>
+          {state.problem && (
+            <Notice>
+              Showing the last loaded list. The latest refresh failed: {state.problem}
+            </Notice>
+          )}
+          <LoadedRuns list={state.data} filters={filters} onFilter={onFilter} />
+        </>
+      )}
+    </main>
+  )
+}
+
+function LoadedRuns({
+  list,
+  filters,
+  onFilter,
+}: {
+  list: RunsList
+  filters: RunFilters
+  onFilter: (change: RunFilters) => void
+}) {
+  const shown = useMemo(() => filterRuns(list.runs, filters), [list, filters])
+  const valuesOf = (of: (run: RunRow) => string | null) =>
+    [...new Set(list.runs.map(run => of(run) ?? NOT_RECORDED))].sort()
+  const pick = (name: 'app' | 'benchmark' | 'result', label: string, values: string[]) => (
+    <Field label={label}>
+      <select
+        className={FIELD}
+        value={filters[name] ?? ''}
+        onChange={event => onFilter({ [name]: event.target.value || undefined })}
+      >
+        <option value="">All</option>
+        {/* A shared link may name a value no run here has. */}
+        {[...new Set([...values, ...(filters[name] ? [filters[name]] : [])])].map(value => (
+          <option key={value}>{value}</option>
+        ))}
+      </select>
+    </Field>
+  )
+  const day = (name: 'since' | 'until', label: string) => (
+    <Field label={label}>
+      <input
+        type="date"
+        className={FIELD}
+        value={filters[name] ?? ''}
+        onChange={event => onFilter({ [name]: event.target.value || undefined })}
+      />
+    </Field>
+  )
+  const isFiltered = Object.values(filters).some(Boolean)
+  return (
+    <>
+      {list.problems.map(problem => (
+        <Notice key={problem}>{problem}</Notice>
+      ))}
+      <div className="flex flex-none flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-[18px] py-2">
+        {pick(
+          'app',
+          'App',
+          valuesOf(run => run.app),
+        )}
+        {pick(
+          'benchmark',
+          'Benchmark',
+          valuesOf(run => run.benchmark),
+        )}
+        {pick('result', 'Result', valuesOf(resultText))}
+        {day('since', 'From')}
+        {day('until', 'To')}
+        {isFiltered && (
+          <button
+            type="button"
+            className={runBtn({ variant: 'ghost' })}
+            onClick={() =>
+              onFilter({
+                ...{ app: undefined, benchmark: undefined, result: undefined },
+                ...{ since: undefined, until: undefined },
+              })
+            }
+          >
+            Clear filters
+          </button>
+        )}
+        <span role="status" className="ml-auto text-[12.5px] text-fg-subtle">
+          {isFiltered
+            ? `${fmtN(shown.length)} of ${plural(list.runs.length, 'run')}`
+            : plural(list.runs.length, 'run')}
+        </span>
+      </div>
+      {list.machines.length > 0 && (
+        <dl
+          aria-label="Last run copied from each machine"
+          className="m-0 flex flex-none flex-wrap gap-x-5 gap-y-1 border-b border-line px-[18px] py-1.5 text-[12.5px]"
+        >
+          <span className="text-fg-subtle">Last run copied from</span>
+          {list.machines.map(({ name, lastDeliveryAt }) => (
+            <div key={name} className="flex gap-1.5">
+              <dt className="text-fg">{name}</dt>
+              <dd className="m-0 text-fg-subtle">
+                <Time at={Date.parse(lastDeliveryAt)} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full min-w-[880px] border-separate border-spacing-0 text-left text-[12.5px]">
+          <thead className="sticky top-0 bg-panel text-fg-subtle">
+            <tr>
+              {['Started', 'Benchmark', 'App', 'Version', 'Result', 'Cost', 'From'].map(name => (
+                <th
+                  key={name}
+                  scope="col"
+                  className={cn(
+                    CELL,
+                    'font-medium first:pl-[18px]',
+                    name === 'Cost' && 'text-right',
+                  )}
+                >
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map(run => (
+              <Row key={run.key} run={run} />
+            ))}
+          </tbody>
+        </table>
+        {shown.length === 0 && (
+          <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">
+            {isFiltered ? 'No run matches these filters.' : 'No runs in these folders yet.'}
+          </p>
+        )}
+      </div>
+    </>
+  )
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="flex items-center gap-1.5 text-[12.5px] text-fg-subtle">
+      {label}
+      {children}
+    </label>
+  )
+}
+
+function Time({ at }: { at: number }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} title={fmtFullDateTime(at)}>
+      {fmtDate(at)}
+    </time>
+  )
+}
+
+const Missing = () => <span className="text-fg-faint">{NOT_RECORDED}</span>
+
+function Row({ run }: { run: RunRow }) {
+  const { runId, startedAt, state, folder } = run
+  const started = startedAt === null ? NOT_RECORDED : <Time at={startedAt} />
+  return (
+    <tr className={cn(state.kind === 'open' ? 'hover:bg-hover' : 'text-fg-subtle')}>
+      <td className={cn(CELL, 'pl-[18px] tabular-nums')}>
+        {state.kind === 'open' && runId !== null ? (
+          <Link
+            to="/runs/$runId"
+            params={{ runId }}
+            title={runId}
+            className="text-accent-text no-underline hover:underline"
+          >
+            {started}
+          </Link>
+        ) : (
+          <span title={runId ?? folder}>{started}</span>
+        )}
+      </td>
+      <td className={CELL}>{run.benchmark ?? <Missing />}</td>
+      <td className={CELL}>{run.app ?? <Missing />}</td>
+      <td className={cn(CELL, 'font-mono text-[12px]')}>{run.kovoVersion ?? <Missing />}</td>
+      <td className={CELL}>
+        <Result run={run} />
+      </td>
+      <td className={cn(CELL, 'text-right tabular-nums')}>
+        {run.costUsd === null ? <Missing /> : fmtUsd(run.costUsd)}
+      </td>
+      <td className={CELL}>{run.from ?? <Missing />}</td>
+    </tr>
+  )
+}
+
+function Result({ run }: { run: RunRow }) {
+  const { state, folder } = run
+  const text = resultText(run)
+  switch (state.kind) {
+    case 'open':
+      return text === NOT_RECORDED ? <Missing /> : text
+    case 'older_format':
+      return `${text} (${folder})`
+    case 'damaged':
+      return <span className="text-warn-text">{`${text}: ${state.reason} (${folder})`}</span>
+    case 'not_copied':
+      return <span className="text-warn-text">{`${text}: ${state.reason}`}</span>
+  }
+}

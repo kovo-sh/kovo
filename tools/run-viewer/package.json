@@ -1,0 +1,10 @@
+{
+  "name": "kovo-run-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node server.mts"
+  }
+}

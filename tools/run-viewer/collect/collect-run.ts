@@ -116,7 +116,8 @@ const isSqliteSideFile = (name: string): boolean =>
   SQLITE_SIDE_SUFFIXES.some(suffix => name.endsWith(suffix))
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0')
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 class Refusal extends Error {}
 /** A failure whose `reason` is safe to list: no path, no saved text. */
@@ -232,7 +233,7 @@ interface SourceFile {
 }
 
 /** Regular files under `dir`; symlinks, lock files, logins, lab data and source checkouts are never entered or listed. */
-function* workingFiles(dir: string, to: string): Generator<SourceFile> {
+export function* workingFiles(dir: string, to: string): Generator<SourceFile> {
   if (!isPlain(dir, 'dir') || existsSync(join(dir, '.git'))) return
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const { name } = entry
@@ -350,7 +351,8 @@ function stageRun(
   ]
   for (const file of files) {
     if (stageFile(file, staging, work, cleaner)) continue
-    if (file.need === 'required') throw new Error('a transcript or result file is not readable text')
+    if (file.need === 'required')
+      throw new Error('a transcript or result file is not readable text')
     omitted.push(redactExactValues(file.to, cleaner.secrets))
   }
   cleanSqlite(join(work, RUN_DB), cleaner, run.shared ? run.runId : null)
@@ -410,8 +412,7 @@ function deliver(
   const cleaner: Cleaner = {
     secrets,
     // Kovo names an agent by its transcript, or as `<run ID>:<agent>`.
-    isOwnId: value =>
-      value === runId || value.startsWith(`${runId}:`) || run.sessionIds.has(value),
+    isOwnId: value => value === runId || value.startsWith(`${runId}:`) || run.sessionIds.has(value),
   }
   const entry = (collectedAt: string, omittedFiles: string[]): ManifestEntry => ({
     status: 'collected',
@@ -486,7 +487,8 @@ function collectInto(dest: string, source: string, request: CollectRequest, work
   } catch (error) {
     if (!(error instanceof NotCopied)) throw error
     const { runId } = request
-    if (runId === null) return refusal(null, `${error.reason}; name the run with --run-id to list it`)
+    if (runId === null)
+      return refusal(null, `${error.reason}; name the run with --run-id to list it`)
     return withCollectionLock(dest, () => recordNotCopied(dest, request, runId, null, error))
   }
 }
