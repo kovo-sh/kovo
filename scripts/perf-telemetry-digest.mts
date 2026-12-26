@@ -387,11 +387,7 @@ export function computePerfTelemetry(s: Sources): PerfTelemetryDigest {
   const preEnqueue: Layer<PreEnqueueHealth> =
     dispatch.length || isRecord(timings)
       ? measuredSingle(
-          reducePreEnqueue(
-            dispatch,
-            isRecord(timings) ? numRecord(timings) : null,
-            testFiles,
-          ),
+          reducePreEnqueue(dispatch, isRecord(timings) ? numRecord(timings) : null, testFiles),
         )
       : unavailable('no dispatch logs or fast-test timings')
   const firstParent = mainCommitSubjects(s.repo, sinceMs, true)
@@ -495,8 +491,7 @@ export function renderPerfTelemetryMarkdown(d: PerfTelemetryDigest): string {
   ]
   for (const b of d.breaches)
     out.push(
-      `- BREACH \`${b.metric}\` = ${b.value} (threshold ${b.op} ${b.threshold})` +
-        breachDetail(b),
+      `- BREACH \`${b.metric}\` = ${b.value} (threshold ${b.op} ${b.threshold})` + breachDetail(b),
     )
   if (d.breaches.length) out.push('')
   for (const key of Object.keys(LAYER_TITLES) as (keyof typeof LAYER_TITLES)[]) {
@@ -530,7 +525,9 @@ function previousDigest(path: string): unknown {
   try {
     return readJsonFile(path)
   } catch (err) {
-    process.stderr.write(`perf-telemetry-digest: previous digest ignored: ${(err as Error).message}\n`)
+    process.stderr.write(
+      `perf-telemetry-digest: previous digest ignored: ${(err as Error).message}\n`,
+    )
     return null
   }
 }

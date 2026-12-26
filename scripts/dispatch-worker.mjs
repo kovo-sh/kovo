@@ -883,7 +883,8 @@ export function formatDispatchSummary({
   const lines = [
     `${DISPATCH_DONE_MARKER} status=${summaryStatus(res)} exit=${res.exitCode}${fallbackToken} mode=${one(mode)}` +
       ` model=${models.length ? models.map(one).join(',') : 'none'} branch=${one(branch)} head=${one(head)}` +
-      ` dur=${formatDuration(durationMs)} subagents=${subagentCount} mem_peak=${memPeak} mem_cap=${one(memCap)} log=${logPath ?? '-'} ${formatWorkerCost(cost)}`,
+      ` dur=${formatDuration(durationMs)} subagents=${subagentCount} mem_peak=${memPeak} mem_cap=${one(memCap)}` +
+      ` log=${logPath ?? '-'} ${formatWorkerCost(cost)}`,
   ]
   if (res.oom) {
     lines.push(`oom: worker scope ${res.oomUnit ?? '-'} killed at MemoryMax=${one(memCap)} (${res.oomEvidence ?? 'oom'}); worktree preserved, no escalation — split the task or re-dispatch with --mem-tier heavy`)

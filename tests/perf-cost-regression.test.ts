@@ -5,7 +5,7 @@
  * that made self-checks expensive on Dec 26.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -67,8 +67,8 @@ function recordedState(t: TestContext, until: string): string {
   for (const [hour, secs] of Object.entries(recorded.selfCheckSecByHour))
     if (Date.parse(`${hour}:00:00Z`) < Date.parse(until))
       secs.forEach((sec, i) =>
-      writeLog(dir, `${hour}-${i}`, checked(sec), Date.parse(`${hour}:30:00Z`)),
-    )
+        writeLog(dir, `${hour}-${i}`, checked(sec), Date.parse(`${hour}:30:00Z`)),
+      )
   return dir
 }
 
@@ -205,12 +205,21 @@ test('runDispatch records the scope CPU and the self-check of a real worker proc
     },
     { type: 'result', subtype: 'success', is_error: false, result: 'done' },
   ]
+  const shim = (name: string, body: string) =>
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  shim('systemd-run', 'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"')
   // Prints the session after the scope's first sample (1 s).
-  const script = `setTimeout(() => console.log(${JSON.stringify(
-    frames.map(f => JSON.stringify(f)).join('\n'),
-  )}), 1500)`
+  writeFileSync(join(dir, 'frames'), `${frames.map(f => JSON.stringify(f)).join('\n')}\n`)
+  shim('claude', `sleep 1.5; cat '${join(dir, 'frames')}'`)
   const res = await runDispatch(['--mode', 'research', '--worktree', dir, '--prompt', 'x'], {
-    env: { ...process.env, HOME: dir, KOVO_STATE_DIR: dir, KOVO_WORKER_MEM_CAP: '1' },
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH ?? ''}`,
+      HOME: dir,
+      KOVO_STATE_DIR: dir,
+      KOVO_WORKER_MEM_CAP: '1',
+    },
+    claudeBin: join(dir, 'claude'),
     platform: 'linux',
     cgroupRoot: dir,
     memCapRun: (_cmd: string, args: string[]) => ({
@@ -218,8 +227,6 @@ test('runDispatch records the scope CPU and the self-check of a real worker proc
       stdout: args.includes('ControlGroup') ? 'ControlGroup=/cg\n' : '',
       stderr: '',
     }),
-    spawnImpl: (_cmd: string, _args: string[], o: object) =>
-      spawn(process.execPath, ['-e', script], o),
     stdout: { write: () => true },
     stderr: { write: () => true },
   })
@@ -237,7 +244,10 @@ test('the digest CLI names the landing after the last healthy digest, then says 
     return execFileSync(
       'git',
       ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args],
-      { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } },
+      {
+        encoding: 'utf8',
+        env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+      },
     ).trim()
   }
   const land = (atMs: number, file: string, subject: string) => {
