@@ -68,7 +68,7 @@ export const R305_BH_FACTORIES: { readonly [N in R305BHMutatorName]: (v: V) => M
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */
 export const MUTATOR_FAMILY_MODULE = {
   kind: 'parameterized',
-  order: 100,
+  order: 58,
   variants: R305_BH_VARIANTS,
   factories: R305_BH_FACTORIES,
   families: { respellServedJws: 'r305_bh_respelled_served_jws' },
