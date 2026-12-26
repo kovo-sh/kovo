@@ -245,14 +245,17 @@ const FORM_CONTROL_ELEMENTS: ReadonlySet<string> = new Set([
 function htmlValues(s: Side, plane: WirePlane, text: string): void {
   const doc = htmlWireValues(text)
   if (doc.truncated) markBlind(s, 'html_truncated')
+  // Raw values whose every reading is listed. `s.listed` cannot say so: a JSON leaf is listed without its readings.
+  const read = s.listed === null ? null : { key: new Set<string>(), value: new Set<string>() }
   for (const v of doc.values) {
     const role =
       v.kind === 'attribute' && v.name === 'name' && FORM_CONTROL_ELEMENTS.has(v.element)
         ? 'key'
         : 'value'
     const json = v.kind === 'rawText' && startsJsonDocument(v.raw)
-    // A listed value is never decoded again, unless it is a JSON document with leaves of its own.
-    if (!json && s.listed?.[role].has(v.raw)) continue
+    // A raw value is read once, unless it is a JSON document with leaves of its own.
+    if (!json && read?.[role].has(v.raw)) continue
+    read?.[role].add(v.raw)
     const key =
       v.kind === 'attribute'
         ? `html:${v.element}@${v.name}`
