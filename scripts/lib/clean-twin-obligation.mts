@@ -161,7 +161,9 @@ const kernel = createKernel()
 
 /** The recorded exchanges a capsule's claim names (probe, anchor, then its controls). */
 function citationsOf({ claims }: KernelInputSnapshotV1): string[] {
-  const named = [claims.probe, claims.anchor, ...claims.controls, ...claims.anonControls]
+  // A caller's bare subject may claim no controls: that must not read as a kernel throw.
+  const { probe, anchor, controls = [], anonControls = [] } = claims
+  const named = [probe, anchor, ...controls, ...anonControls]
   return named.filter(id => typeof id === 'string')
 }
 
