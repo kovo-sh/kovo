@@ -63,11 +63,12 @@ export const testForkSizing =
 /** A fake fork's vitality: its containers never die on their own. */
 export const FORK_ALIVE = async (): Promise<ForkVitality> => ({ kind: 'alive' })
 
-/** A fake fork between rounds: always alive, and nobody ever needs its memory. */
+/** A fake fork as a cold checkout delivers it: always alive, and nobody ever needs its memory. */
 export const FORK_IDLE = Object.freeze({
+  servedFrom: 'cold_launch',
   isAlive: FORK_ALIVE,
   markReclaimable: () => () => {},
-} satisfies Pick<LabForkUniverse, 'isAlive' | 'markReclaimable'>)
+} satisfies Pick<LabForkUniverse, 'servedFrom' | 'isAlive' | 'markReclaimable'>)
 
 /**
  * A fake fork as its caller holds it: `launched` on the real fork lifetime, whose teardown is `dispose` (a throw

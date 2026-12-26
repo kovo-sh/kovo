@@ -26,6 +26,7 @@ import type {
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type {
   ForkabilityResolver,
+  ForkServedFrom,
   StandingUnforkableReason,
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
@@ -426,6 +427,8 @@ export type ProveForkVitality =
  */
 export interface ProveForkUniverse {
   readonly forkId: string
+  /** What the checkout that delivered THIS fork was served from (telemetry only). */
+  readonly servedFrom: ForkServedFrom
   /** The fork's host loopback forwarder origin (the physical dial; script URLs stay canonical). */
   readonly origin: string
   /** Host dir bound at the lab's sentinel write path inside THIS fork only, or none (its primary mounts no sentinel). */
@@ -465,12 +468,16 @@ export type ProveForkRefusal =
   | StandingUnforkableReason
   | Exclude<TransientForkFaultReason, 'fork_dials_live_target'>
 
+/** The kind of round a checkout is for (telemetry only: the lab serves both alike). */
+export type ForkCheckoutPurpose = 'prove' | 'explore'
+
 /** A run's fork source (`LabRunner.forkPortFor`, structurally): every `fork` checks out one fresh fork of `S_0`. */
 interface ProveForkPort {
   /** The target's frozen `S_0` forkability; an `unsettled` reading proves nothing. */
   readonly forkability: ForkabilityResolver
   fork(
     signal: AbortSignal,
+    purpose: ForkCheckoutPurpose,
   ): Promise<
     | { readonly kind: 'forked'; readonly fork: FreshForkUniverse }
     | { readonly kind: 'unavailable'; readonly reason: ProveForkRefusal }
