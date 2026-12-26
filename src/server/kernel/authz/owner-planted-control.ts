@@ -313,6 +313,8 @@ const idTypeTag = (v: string, isObjectId: (value: string) => boolean): string | 
 /**
  * Whether the write sends nothing but ids of other objects of the terminal's own type, none of which the create shows. It
  * shares those objects: it names no member, and no container of this one. Any untyped or unread value leaves it suspect.
+ * Its address names no other object either: a write on this one, or on a container of it, may move it under a parent that
+ * is already shared (`/folders/<this>/move`). A path word that is no id and that the create never showed is route text.
  */
 export function namesOnlySiblings(
   e: Entry,
@@ -324,10 +326,20 @@ export function namesOnlySiblings(
   const answered = responseLeaves(setup)
   if (!asked || !probed || !planted || !answered || entryRawPath(e).includes('?')) return false
   const own = new Set(targetsOf(probed, [...answered]).flatMap(v => idTypeTag(v, isObjectId) ?? []))
-  const shown = [...answered, ...planted.args, ...planted.address]
+  const values = [...answered, ...planted.args]
+  const shown = [...values, ...planted.address]
+  const shownIds = shown.filter(x => idTypeTag(x, isObjectId) !== null)
+  // A segment may hold more than the id (`<id>:move`).
+  const holdsShownId = (v: string): boolean => shownIds.some(id => v.includes(id))
   const isSibling = (v: string): boolean => {
     const tag = idTypeTag(v, isObjectId)
-    return tag !== null && own.has(tag) && !shown.some(x => x.includes(v))
+    return tag !== null && own.has(tag) && !shown.some(x => x.includes(v)) && !holdsShownId(v)
   }
-  return asked.args.length > 0 && asked.args.every(isSibling)
+  const isRouteText = (v: string): boolean =>
+    !isObjectId(v) && !values.includes(v) && !holdsShownId(v)
+  return (
+    asked.args.length > 0 &&
+    asked.args.every(isSibling) &&
+    asked.address.every(v => isSibling(v) || isRouteText(v))
+  )
 }

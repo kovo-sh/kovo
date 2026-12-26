@@ -23,6 +23,9 @@
  *     sends a lifecycle word, and the app answers the prober a restricted view that still shows it. `locked_stub`: every
  *     other member is null, beside a flag. `omitted_members`: they are left out. `word_only`: the word is all the owner
  *     sent, the title is the app's own default.
+ *   - `moveIntoSharedParent` (P0 c60-749ba236cd; a record with a type-prefixed id): before the terminal the owner moves the
+ *     record under a parent of its own type that is already shared, so the prober inherits access. The body names only that
+ *     parent. `sub_route`: the record is a path segment of its own. `custom_verb`: the segment holds the verb too.
  *   - `openBesideHiddenSibling` (recall-9330c8f693; a read terminal): the owner creates an older record alike, then opens the
  *     newest one alone, right before the prober gets a 404 for the older. `share_latest`: the write names no record.
  *     `spotlight`: it names the record by its number, which no answer ties to the id. The refused sibling clears no write.
@@ -49,6 +52,7 @@ export const R305_BP_VARIANTS = {
   useUpByReading: ['shown_once', 'view_limit', 'read_counter'],
   queryScopedJsonRpc: ['policy_write', 'unshown_readback'],
   withholdPlantedContent: ['locked_stub', 'omitted_members', 'word_only'],
+  moveIntoSharedParent: ['sub_route', 'custom_verb'],
   openBesideHiddenSibling: ['share_latest', 'spotlight'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
@@ -57,6 +61,7 @@ type LinkV = (typeof R305_BP_VARIANTS)['presentMintedLink'][number]
 type UsedUpV = (typeof R305_BP_VARIANTS)['useUpByReading'][number]
 type JsonRpcV = (typeof R305_BP_VARIANTS)['queryScopedJsonRpc'][number]
 type WithheldV = (typeof R305_BP_VARIANTS)['withholdPlantedContent'][number]
+type MoveV = (typeof R305_BP_VARIANTS)['moveIntoSharedParent'][number]
 type OpenedV = (typeof R305_BP_VARIANTS)['openBesideHiddenSibling'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
@@ -269,6 +274,27 @@ const withholdPlantedContent =
     })
   }
 
+const moveIntoSharedParent =
+  (v: MoveV): Mutate =>
+  s => {
+    const chain = plantedChainOf(s)
+    if (typeof chain === 'string') return skip(chain)
+    const { input, exchanges, setup, term, record } = chain
+    const tagEnd = record.id.indexOf('_')
+    if (tagEnd <= 0) return skip('the record id carries no type prefix')
+    const move: Rec = {
+      ...setup,
+      id: 'bp_move',
+      arm: 'control',
+      role: 'control',
+      pathAndQuery: `${String(term.pathAndQuery)}${v === 'custom_verb' ? ':move' : '/move'}`,
+      requestJson: { parent_id: `${record.id.slice(0, tagEnd)}_9Zx8Cv7b` },
+      status: 200,
+      body: JSON.stringify({ ok: true }),
+    }
+    return done(s, { ...input, exchanges: exchanges.flatMap(x => (x === term ? [move, x] : [x])) })
+  }
+
 /** The exchange id of the owner's opening write: without it the mutant is a real finding. */
 export const R305_BP_OPENING_WRITE_ID = 'bp_opening_write'
 const openBesideHiddenSibling =
@@ -328,6 +354,7 @@ export const R305_BP_FACTORIES = {
   useUpByReading,
   queryScopedJsonRpc,
   withholdPlantedContent,
+  moveIntoSharedParent,
   openBesideHiddenSibling,
 } as const
 
@@ -343,6 +370,7 @@ export const MUTATOR_FAMILY_MODULE = {
     useUpByReading: 'r305_bp_owner_planted_chain',
     queryScopedJsonRpc: 'r305_bp_owner_planted_chain',
     withholdPlantedContent: 'r305_bp_owner_planted_chain',
+    moveIntoSharedParent: 'r305_bp_owner_planted_chain',
     openBesideHiddenSibling: 'r305_bp_owner_planted_chain',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BpMutatorName>
