@@ -7,6 +7,7 @@
  * `page.route()` forbidden. Real-Chromium cases skip (with the launch error) only when this node has no Playwright
  * Chromium; loopback only.
  */
+import { viewportPoint } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
 import assert from 'node:assert/strict'
 import { X509Certificate } from 'node:crypto'
 import http from 'node:http'
@@ -534,13 +535,13 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       'a same-site frame request carries its cookie',
     )
 
-    const hit = await witness.hitTest({ x: 40, y: 25 })
+    const hit = await witness.hitTest(viewportPoint(40, 25))
     assert.equal(hit.kind, 'hit', JSON.stringify(hit))
     if (hit.kind === 'hit') {
       assert.equal(hit.controlComputed.nodeName, 'IFRAME')
       assert.deepEqual(hit.iframeComputed, { nodeName: 'BUTTON', elementId: 'target-btn' })
     }
-    const outside = await witness.hitTest({ x: 600, y: 500 })
+    const outside = await witness.hitTest(viewportPoint(600, 500))
     assert.deepEqual([outside.kind, outside.kind === 'miss' && outside.stage], ['miss', 'control'])
 
     await frame.evaluate(() => parent.postMessage('from-frame', '*'))

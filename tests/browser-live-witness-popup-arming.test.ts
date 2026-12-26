@@ -2,8 +2,7 @@
  * Live-page C-8 witness over every window of the lease (real Chromium, loopback app; skipped without a Playwright
  * Chromium):
  *   - a popup the viewer's page opens (`page.waitForEvent('popup')`) is armed with the lease's SAME host binding and
- *     nonce once Playwright surfaces it, so a stored payload the popup then renders attests (untainted); before this
- *     the popup window ran with no binding and its execution was never witnessed;
+ *     nonce, so a stored payload the popup then renders attests (untainted) on the popup's own document;
  *   - a popup armed by the lease never confirms a nonce the script itself delivered: a nonce-carrying `fill`,
  *     `setInputFiles` or `route.continue` header (on the root or the popup) taints the whole lease.
  */
@@ -138,10 +137,13 @@ describe('live lease arms every window with the host C-8 binding (real Chromium,
       assert.match(snap.attestation.callbacks[0]?.frameUrl ?? '', /\/feed$/)
       assert.deepEqual(snap.taints, [])
       assert.deepEqual(
-        snap.committedUrls,
-        [`${origin}/opener`],
-        'the root page stays the lease entry',
+        snap.windows.map(w => [w.target, w.committedUrls]),
+        [
+          ['root', [`${origin}/opener`]],
+          ['popup', [`${origin}/plain`, `${origin}/feed`]],
+        ],
       )
+      assert.equal(snap.execution?.window.target, 'popup')
     } finally {
       await live.close()
     }
