@@ -11,7 +11,7 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
-  effectPlane: 'state',
+  effectPlane: 'cross_site_boundary',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 258,
