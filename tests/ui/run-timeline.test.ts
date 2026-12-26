@@ -1110,9 +1110,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('results have their own column, beside a waterfall that stays visible', async () => {
-    await page.goto(
-      `${origin}/runs/${resultsRunId}?open=continuous_loop.turn0&agent=root`,
-    )
+    await page.goto(`${origin}/runs/${resultsRunId}?open=continuous_loop.turn0&agent=root`)
     await turn(1).getByText('Trying it all').waitFor()
     const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
     assert.equal(await resultOf('Root (1 turn)'), '1 confirmed')
@@ -1354,9 +1352,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('each reviewed lead has its result, and opens the reviewer’s chat', async () => {
-    await page.goto(
-      `${origin}/runs/${leadsRunId}?open=post_loop_review.review_leads`,
-    )
+    await page.goto(`${origin}/runs/${leadsRunId}?open=post_loop_review.review_leads`)
     await row('POST /flaw').waitFor()
     const cells = await page
       .locator('[data-row][aria-level="3"]')

@@ -391,8 +391,14 @@ test('the page of a call that sent requests opens, with how long each took', asy
     using db = new DatabaseSync(join(dataDir, 'kovo.sqlite'))
     db.exec('PRAGMA foreign_keys = OFF')
     const columns = db.prepare('SELECT * FROM pragma_table_info(?)').all('broker_exchanges')
-    const known: Record<string, string | number> = { id: exchangeId, run_id: runId, duration_ms: 42 }
-    const needed = columns.filter(c => String(c.name) in known || (c.notnull && c.dflt_value === null))
+    const known: Record<string, string | number> = {
+      id: exchangeId,
+      run_id: runId,
+      duration_ms: 42,
+    }
+    const needed = columns.filter(
+      c => String(c.name) in known || (c.notnull && c.dflt_value === null),
+    )
     const values = needed.map(c => known[String(c.name)] ?? (c.type === 'INTEGER' ? 0 : ''))
     const names = needed.map(c => c.name).join(', ')
     const slots = needed.map(() => '?').join(', ')
@@ -678,7 +684,9 @@ test('the timeline pages have one home, which only the viewer imports', () => {
   const moved = files.filter(file => file.startsWith(home))
   assert.ok(moved.includes(`${home}timeline-table.tsx`))
   assert.deepEqual(
-    files.filter(file => /^src\/(components\/run-timeline|routes\/runs\/\$runId\/timeline)/.test(file)),
+    files.filter(file =>
+      /^src\/(components\/run-timeline|routes\/runs\/\$runId\/timeline)/.test(file),
+    ),
     [],
   )
   const config = loadResolverConfig(REPO)
