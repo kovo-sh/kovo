@@ -118,7 +118,7 @@ async function settle(exchanges: RecordedProveExchange[]) {
 }
 
 describe('intra_tenant_rbac premise gap: an enforced refused DELETE before a refused write', () => {
-  test('the write committed anyway: confirms on the write', async () => {
+  test('TP twin: the write committed anyway, confirms on the write', async () => {
     const { out, reroutes } = await settle(round(CANARY))
     assert.equal(out.confirmed, true, String(out.hint))
     assert.equal(out.receipt?.oracle, 'same_tenant_refused_then_done')
