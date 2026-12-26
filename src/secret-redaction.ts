@@ -3,7 +3,7 @@
  *
  * One source of truth for the secret *shapes* Kovo scrubs (known token prefixes, JWTs, PEM private keys,
  * auth-scheme tokens, sensitive header names, signed-URL / secret query parameters, credential-named JSON
- * fields). Imported by the server redactor (`src/server/redact.ts`), the UI proof cards / clipboard /
+ * fields, URL userinfo passwords). Imported by the server redactor (`src/server/redact.ts`), the UI proof cards / clipboard /
  * fix-prompt (`src/components/run/views/finding-redaction.ts`) and the report summary
  * (`src/report-summary.ts`). The zero-dependency CLI (`packages/cli/src/fix-prompt.mjs`) ships standalone
  * and mirrors these rules; `tests/redaction-parity.test.ts` pins all surfaces to the same adversarial vector.
@@ -22,7 +22,7 @@ export const SENSITIVE_HTTP_HEADER_RE = /^(?:authorization|proxy-authorization|w
  * `ghs_`, `ghr_`, `github_pat_`), AWS access key ids (`AKIA` / `ASIA`), Stripe (`sk_live_`, `sk_test_`, `rk_live_`,
  * `whsec_`), Slack (`xox[baprs]-`), GitLab (`glpat-`), SendGrid, Google (`AIza`), npm, PyPI, Hugging Face.
  */
-export const KNOWN_CREDENTIAL_TOKEN_RE = /\b(?:sk-or-v1-[A-Za-z0-9_-]+|sk-ant-[A-Za-z0-9_-]+|sk-proj-[A-Za-z0-9_-]+|sk-[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9_]+|(?:AKIA|ASIA)[0-9A-Z]{16}|(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}|whsec_[0-9A-Za-z]{16,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{16,}|SG\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{16,}|AIza[0-9A-Za-z_-]{35}|npm_[0-9A-Za-z]{20,}|pypi-[0-9A-Za-z_-]{20,}|hf_[0-9A-Za-z]{20,})\b/g
+export const KNOWN_CREDENTIAL_TOKEN_RE = /\b(?:sk-or-v1-[A-Za-z0-9_-]+|sk-ant-[A-Za-z0-9_-]+|sk-proj-[A-Za-z0-9_-]+|sk-svcacct-[A-Za-z0-9_-]+|sk-[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]+|gh[pousr]_[A-Za-z0-9_]+|(?:AKIA|ASIA)[0-9A-Z]{16}|(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}|whsec_[0-9A-Za-z]{16,}|xox[baprs]-[0-9A-Za-z-]{10,}|glpat-[0-9A-Za-z_-]{16,}|SG\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{16,}|AIza[0-9A-Za-z_-]{35}|npm_[0-9A-Za-z]{20,}|pypi-[0-9A-Za-z_-]{20,}|hf_[0-9A-Za-z]{20,})\b/g
 
 /** Compact JWS/JWT (`eyJ<header>.<payload>[.<signature>]`). */
 export const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?/g
@@ -39,12 +39,19 @@ export const SECRET_QUERY_PARAM_RE = /([?&;][ \t]?)(x-amz-signature|x-amz-creden
 
 /** `Header-Name: value` at a line start or inside a quoted argument (`-H 'Cookie: …'`). */
 const HEADER_LINE_RE = /(^|['"`])([ \t]*)([A-Za-z][A-Za-z0-9_-]{0,63})([ \t]*:[ \t]*)([^'"`\n]*)/gm
-/** Inline `Cookie: a=b; …` / `Set-Cookie: …` anywhere in prose (the value must carry a cookie pair). */
-const INLINE_COOKIE_HEADER_RE = /\b((?:set-)?cookie[ \t]*:[ \t]*)([^\n\r'"`]*=[^\n\r'"`]*)/gi
+/** Inline `Cookie: a=b; …` / `Set-Cookie: …` / `Set-Cookie2: …` anywhere in prose ; the caller checks for a cookie pair. */
+const INLINE_COOKIE_HEADER_RE = /\b((?:set-cookie2?|cookie)[ \t]*:[ \t]*)([^\n\r'"`]+)/gi
 /** Inline credential header anywhere in prose; redacted only when the value is token-shaped. */
 const INLINE_TOKEN_HEADER_RE = /\b((?:proxy-)?authorization|x-api-key|api-key|apikey|x-auth-token|x-access-token|x-refresh-token|x-session-token|x-session-id|x-csrf-token|x-xsrf-token|x-amz-security-token|x-amz-signature|x-amz-credential|x-goog-signature|x-goog-credential)([ \t]*:[ \t]*)([^\s'"`<>]{6,})/gi
 /** Credential-named JSON string fields (`"password": "…"`, `"client_secret":"…"`, `"refresh_token": "…"`). */
 const SECRET_JSON_FIELD_RE = /("[A-Za-z0-9_-]{0,48}?(?:password|passwd|secret|token|api[_-]?key|apikey|session[_-]?id|credentials?|private[_-]?key|access[_-]?key|authorization|cookie)"[ \t]*:[ \t]*)"((?:[^"\\\n]|\\.){0,4096})"/gi
+
+/**
+ * Password of a URL userinfo (`scheme://user:PASS@host`, `redis://:PASS@host`, JSON-escaped `:\/\/`); the last `@` before
+ * the path wins. Anchored on `://`, which neither class can cross, so every start scans a disjoint run (linear). A
+ * leading `[…]` user is a placeholder, so `://[redacted:dsn]@host` holds no password.
+ */
+const URL_PASSWORD_RE = /(:(?:\/\/|\\\/\\\/)(?:\[[^\]\s/@]*\])?[^\s/?#:@"'<>`[\]]*:)([^\s/?#"'<>`]+)(?=@)/g
 
 /** Already-redacted placeholders (`[redacted]`, `[persona:user_a:secret]`) stay so commands remain runnable. */
 const PLACEHOLDER_RE = /^\[[^\]\n]{1,80}\]$/
@@ -87,6 +94,19 @@ const PEM_BEGIN_PREFIX = '-----BEGIN '
 const PEM_END_PREFIX = '-----END '
 const PEM_SUFFIX = 'PRIVATE KEY-----'
 const PEM_SUFFIX_LABEL = 'PRIVATE KEY'
+/** RFC 1421 encapsulated headers of an encrypted key, before its base64 body. */
+const PEM_ENCAPSULATED_HEADER_RE = /(?:\s|\\+[nrt])*(?:Proc-Type|DEK-Info):[^\n\\"'<]*/y
+/** Base64 key body with raw or string-escaped (`\n`, `\\n`) line breaks. */
+const PEM_BODY_RE = /[A-Za-z0-9+/=\s\\]*/y
+/** What may join two body runs: an HTML line-break reference, or line decoration (`" +`, `> `) before a full base64 run. */
+const PEM_BODY_JOINT_RE = /&#(?:[xX]0*[aAdD]|0*1[03]);|[^A-Za-z0-9]+[A-Za-z0-9+/=]{40}/y
+
+export interface PemPrivateKeySpan {
+  start: number
+  end: number
+  /** False when the `END` marker is missing (cut-off key): `end` is then the end of the key body that is there. */
+  closed: boolean
+}
 
 function findPemMarker(text: string, prefix: string, fromIndex: number): { start: number; end: number } | null {
   let pos = fromIndex
@@ -112,21 +132,55 @@ function findPemMarker(text: string, prefix: string, fromIndex: number): { start
   return null
 }
 
+/** End of the last match of sticky `re` at `pos`, or `pos` when it does not match there. */
+function stickyEnd(re: RegExp, text: string, pos: number): number {
+  re.lastIndex = pos
+  return re.test(text) ? re.lastIndex : pos
+}
+
 /**
- * Strictly linear O(n) spans of complete `-----BEGIN … PRIVATE KEY-----` … `-----END … PRIVATE KEY-----` blocks.
- * Never backtracks on unclosed BEGIN markers; public `CERTIFICATE` / `PUBLIC KEY` blocks are not matched.
+ * End of the key body after an unclosed `BEGIN` marker, or `from` when no body follows. It stops where the body grammar
+ * stops, so markup or JSON after a bare marker (a form placeholder, a doc example) stays readable. A marker's dashes
+ * end every scan, so repeated unclosed markers never rescan each other's tail.
  */
-export function findPemPrivateKeySpans(text: string, maxSpans = Infinity): Array<{ start: number; end: number }> {
-  if (!text.includes(PEM_BEGIN_PREFIX) || !text.includes(PEM_END_PREFIX)) return []
-  const spans: Array<{ start: number; end: number }> = []
+function unclosedPemBodyEnd(text: string, from: number): number {
+  let pos = from
+  for (let next = stickyEnd(PEM_ENCAPSULATED_HEADER_RE, text, pos); next > pos;) {
+    pos = next
+    next = stickyEnd(PEM_ENCAPSULATED_HEADER_RE, text, pos)
+  }
+  for (let joint = pos; ; pos = joint) {
+    pos = stickyEnd(PEM_BODY_RE, text, joint)
+    joint = stickyEnd(PEM_BODY_JOINT_RE, text, pos)
+    if (joint === pos) break
+  }
+  // Trailing line breaks and a lone escape before a quote belong to the surrounding text.
+  while (pos > from && /[\s\\]/.test(text[pos - 1]!)) pos -= 1
+  return pos
+}
+
+/**
+ * Strictly linear O(n) spans of `-----BEGIN … PRIVATE KEY-----` … `-----END … PRIVATE KEY-----` blocks, plus cut-off
+ * blocks whose `END` is missing. Once no `END` marker remains, later `BEGIN`s never search for one again. A bare
+ * marker without key body and public `CERTIFICATE` / `PUBLIC KEY` blocks are not matched.
+ */
+export function findPemPrivateKeySpans(text: string, maxSpans = Infinity): PemPrivateKeySpan[] {
+  if (!text.includes(PEM_BEGIN_PREFIX)) return []
+  const spans: PemPrivateKeySpan[] = []
   let pos = 0
+  let endsExhausted = !text.includes(PEM_END_PREFIX)
   while (spans.length < maxSpans && pos < text.length) {
     const begin = findPemMarker(text, PEM_BEGIN_PREFIX, pos)
     if (!begin) break
-    const end = findPemMarker(text, PEM_END_PREFIX, begin.end)
-    if (!end) break
-    spans.push({ start: begin.start, end: end.end })
-    pos = end.end
+    const close = endsExhausted ? null : findPemMarker(text, PEM_END_PREFIX, begin.end)
+    if (close) {
+      spans.push({ start: begin.start, end: close.end, closed: true })
+      pos = close.end
+      continue
+    }
+    endsExhausted = true
+    pos = unclosedPemBodyEnd(text, begin.end)
+    if (pos > begin.end) spans.push({ start: begin.start, end: pos, closed: false })
   }
   return spans
 }
@@ -147,6 +201,33 @@ export function redactPemPrivateKeys(text: string, replace: (block: string) => s
 
 // ---------------------------------------------------------------- composed redactors
 
+/**
+ * Redact URL userinfo passwords, keeping scheme, username, host, port and path. `render` returns the replacement for
+ * one password; placeholders are kept.
+ */
+export function redactUrlPasswords(text: string, render: (password: string) => string = () => REDACTED): string {
+  if (!text.includes('@')) return text
+  return text.replace(URL_PASSWORD_RE, (m, lead: string, password: string) =>
+    isRedactionPlaceholder(password) ? m : `${lead}${render(password)}`)
+}
+
+/**
+ * Redact the pairs of inline `Cookie:` / `Set-Cookie:` / `Set-Cookie2:` headers anywhere in text, also inside a quoted
+ * string. `render` returns the replacement for one header from its `Name: ` prefix and value; placeholders are kept.
+ */
+export function redactInlineCookiePairs(
+  text: string,
+  render: (prefix: string, value: string) => string = prefix => `${prefix}${REDACTED}`,
+): string {
+  return text.replace(INLINE_COOKIE_HEADER_RE, (m, prefix: string, value: string) => {
+    if (!value.includes('=') || isRedactionPlaceholder(value)) return m
+    // The backslash of an escaped closing quote (`\"`) belongs to the surrounding string.
+    let end = value.length
+    while (end > 0 && value[end - 1] === '\\') end -= 1
+    return `${render(prefix, value.slice(0, end))}${value.slice(end)}`
+  })
+}
+
 /** Redact secret-bearing query parameters (`name=[redacted]`), keeping placeholders and benign parameters. */
 export function redactSecretQueryParams(text: string): string {
   return text.replace(SECRET_QUERY_PARAM_RE, (m, lead: string, name: string, value: string) =>
@@ -155,7 +236,8 @@ export function redactSecretQueryParams(text: string): string {
 
 /**
  * Value-shape credential redaction for arbitrary free text (titles, narratives, bodies, cURL, Markdown): known token
- * prefixes, JWTs, PEM private keys, `Bearer`/`Basic`/`Token` credentials (scheme kept), sensitive header lines,
+ * prefixes, JWTs, PEM private keys, URL userinfo passwords, `Bearer`/`Basic`/`Token` credentials (scheme kept),
+ * sensitive header lines,
  * signed-URL / secret query parameters, and credential-named JSON string fields. Idempotent; never throws on junk.
  */
 export function redactCredentialText(input: string): string {
@@ -163,7 +245,7 @@ export function redactCredentialText(input: string): string {
   if (text.length < 6) return text
   text = text.replace(KNOWN_CREDENTIAL_TOKEN_RE, REDACTED)
   if (text.includes('eyJ')) text = text.replace(JWT_RE, REDACTED)
-  text = redactPemPrivateKeys(text)
+  text = redactUrlPasswords(redactPemPrivateKeys(text))
   text = text.replace(AUTH_SCHEME_TOKEN_RE, (m, scheme: string, sp: string, value: string) => (isTokenShaped(value) ? `${scheme}${sp}${REDACTED}` : m))
   if (text.includes(':')) {
     text = text
@@ -171,7 +253,7 @@ export function redactCredentialText(input: string): string {
         const v = value.trim()
         return v && isSensitiveHttpHeaderName(name) && !isRedactionPlaceholder(v) ? `${lead}${sp}${name}${sep}${REDACTED}` : m
       })
-      .replace(INLINE_COOKIE_HEADER_RE, (m, prefix: string, value: string) => (isRedactionPlaceholder(value) ? m : `${prefix}${REDACTED}`))
+    text = redactInlineCookiePairs(text)
       .replace(INLINE_TOKEN_HEADER_RE, (m, name: string, sep: string, value: string) =>
         !value.startsWith('[') && isTokenShaped(value) ? `${name}${sep}${REDACTED}` : m)
       .replace(SECRET_JSON_FIELD_RE, (m, prefix: string, value: string) => (!value || isRedactionPlaceholder(value) ? m : `${prefix}"${REDACTED}"`))

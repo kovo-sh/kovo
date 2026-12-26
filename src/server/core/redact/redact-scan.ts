@@ -210,6 +210,8 @@ function scanRegion(
   if (!text) return
   const safeFieldPath = safeMetadataPathOrGeneric(fieldPath, namedSecrets)
   for (const span of findPemPrivateKeySpans(text)) {
+    // A cut-off key is redacted but not fingerprinted: its digest depends on where the text was cut, not on the key.
+    if (!span.closed) continue
     const raw = text.slice(span.start, span.end)
     const fingerprint = sha256Prefix(raw)
     if (skipFingerprints?.has(fingerprint)) continue
