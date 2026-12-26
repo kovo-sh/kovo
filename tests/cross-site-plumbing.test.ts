@@ -474,7 +474,7 @@ describe('route / taxonomy scope parity', () => {
     }
   })
 
-  test('every route class of the repository is registered under its scope', () => {
+  test('every class a route of the repository settles is registered', () => {
     const report = runInvariants([invariant], createRepoContext(join(import.meta.dirname, '..')))
     assert.deepEqual(report.rules[0]?.violations, [])
   })

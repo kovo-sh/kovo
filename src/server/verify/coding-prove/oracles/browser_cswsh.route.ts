@@ -11,7 +11,7 @@ import { crossSiteClaimOf } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
-  nonAuthz: true,
+  nonAuthz: false,
   effectPlane: 'cross_site_boundary',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',

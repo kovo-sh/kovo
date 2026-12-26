@@ -435,8 +435,8 @@ export function oracleNotRoutableHint(name: unknown): string {
 
 /**
  * Whether a route settles a non-AuthZ class: the route row's own `nonAuthz` declaration (the custody settlements —
- * injection, expression, timing, browser execution, cross-site forgery / socket / framing, protocol state, file /
- * header boundary, OOB custody — declare `true`; tenancy, intra-tenant RBAC and the authentication / signed-URL / cross-tenant egress routes `false`).
+ * injection, expression, timing, browser execution, protocol state, file / header boundary, OOB custody — declare
+ * `true`; tenancy, intra-tenant RBAC and the authentication / signed-URL / cross-tenant egress routes `false`).
  */
 export function routeSettlesNonAuthz(route: Pick<ProveOracleRoute, 'spec'>): boolean {
   return route.spec.nonAuthz
