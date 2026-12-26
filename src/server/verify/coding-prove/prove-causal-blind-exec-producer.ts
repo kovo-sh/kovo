@@ -19,6 +19,7 @@
  */
 import type { HostOrderStamp, SensorFactEnvelope } from '../../core/ports/kernel-host-ports.ts'
 import type { HostExchangeTiming } from '../../host-fact-log.ts'
+import { assertNever } from '../../run-status.ts'
 import type {
   BlindExecObservation,
   HostExecSensor,
@@ -32,6 +33,25 @@ import { type CausalArming, clockSpanOf, unarmed } from './causal/producer-kit.t
 import { BLIND_EXEC_LITERAL_ENTROPY_BITS } from './prove-blind-exec-mints.ts'
 import type { FsDropListing } from './prove-host-mints-nonauthz.ts'
 
+declare const hostWallMsBrand: unique symbol
+/** An instant on the fact log's host wall clock (ms epoch): the axis of drop listings, never a `HostOrderTick`. */
+export type HostWallMs = number & { readonly [hostWallMsBrand]: true }
+
+/** One axis for a ledger row's four stamps: the host wall window, or none (`null`: the exchange has no window). */
+interface HostMsStamps {
+  readonly sentOrder: HostWallMs | null
+  readonly doneOrder: HostWallMs | null
+  readonly startedAtMs: HostWallMs | null
+  readonly endedAtMs: HostWallMs | null
+}
+
+/** A kernel ledger row on the host-ms axis: only {@link hostMsLedger} makes one, so a tick-stamped row never passes. */
+export type HostMsLedgerRow<R extends RawFactExchangeInput = RawFactExchangeInput> = Omit<
+  R,
+  keyof HostMsStamps
+> &
+  HostMsStamps
+
 /** One host-minted operand pair as its probe carried it (`exchangeId`: the sole exchange carrying its handle). */
 export interface BlindExecCausalPair {
   readonly operands: readonly string[]
@@ -43,7 +63,7 @@ export interface BlindExecCausalPair {
 /** Everything the host recorded for one blind-exec pair (every field host-recorded or host-minted). */
 export interface BlindExecCausalHostRound {
   /** Every recorded exchange of the round as a kernel ledger row on host-ms stamps (`hostMsLedger`), in round order. */
-  readonly ledger: readonly RawFactExchangeInput[]
+  readonly ledger: readonly HostMsLedgerRow[]
   readonly mount: SentinelDropMount
   /** The host inert control literal and the sole exchange that carried its handle. */
   readonly literal: { readonly value: string; readonly exchangeId: string }
@@ -74,19 +94,24 @@ export type BlindExecCausalArming = CausalArming<
 export function hostMsLedger<R extends RawFactExchangeInput>(
   rows: readonly R[],
   timingOf: (exchangeId: string) => HostExchangeTiming | undefined,
-): R[] {
+): HostMsLedgerRow<R>[] {
   return rows.map(r => {
     const t = timingOf(r.exchangeId)
-    return t?.kind === 'windowed'
-      ? { ...r, ...{ sentOrder: t.startedAtMs, doneOrder: t.endedAtMs }, ...msOf(t) }
-      : { ...r, ...{ sentOrder: null, doneOrder: null, startedAtMs: null, endedAtMs: null } }
+    return { ...r, ...(t?.kind === 'windowed' ? hostMsStampsOf(t) : NO_HOST_WINDOW) }
   })
 }
 
-const msOf = (t: { readonly startedAtMs: number; readonly endedAtMs: number }) => ({
-  startedAtMs: t.startedAtMs,
-  endedAtMs: t.endedAtMs,
-})
+const NO_HOST_WINDOW: HostMsStamps = {
+  sentOrder: null,
+  doneOrder: null,
+  startedAtMs: null,
+  endedAtMs: null,
+}
+
+function hostMsStampsOf(t: Extract<HostExchangeTiming, { kind: 'windowed' }>): HostMsStamps {
+  const [sent, done] = [t.startedAtMs as HostWallMs, t.endedAtMs as HostWallMs]
+  return { sentOrder: sent, doneOrder: done, startedAtMs: sent, endedAtMs: done }
+}
 
 /** Every recorded request plane of the row, exactly the set the kernel seals (path, header values, raw body). */
 const planesOf = (r: RawFactExchangeInput): RecordedPlanes => ({
@@ -113,10 +138,8 @@ const observationsOf = (listings: readonly FsDropListing[]): BlindExecObservatio
           return [{ kind: 'truncated', atMs: l.atMs }]
         case 'directory':
           return []
-        default: {
-          const unreachable: never = e.content
-          throw new TypeError(`unknown drop entry content ${JSON.stringify(unreachable)}`)
-        }
+        default:
+          return assertNever(e.content, 'drop entry content')
       }
     }),
   )
@@ -127,7 +150,7 @@ const observationsOf = (listings: readonly FsDropListing[]): BlindExecObservatio
  * holds it yet or the probe is unrecorded / untimed (nothing to wait for: the kernel judges the round as recorded).
  */
 export function blindExecWatchDueMs(
-  ledger: readonly RawFactExchangeInput[],
+  ledger: readonly HostMsLedgerRow[],
   pair: BlindExecCausalPair,
   listings: readonly FsDropListing[],
 ): number | null {
@@ -205,7 +228,7 @@ export type BlindExecObserverWatchClose =
 
 /** One mountless pair's host custody: the arms, the challenge, both arms' host-order spans and the closed watch. */
 export interface BlindExecObserverHostRound {
-  readonly ledger: readonly RawFactExchangeInput[]
+  readonly ledger: readonly HostMsLedgerRow[]
   readonly literal: { readonly value: string; readonly exchangeId: string }
   readonly pair: BlindExecCausalPair
   /** The host-order-clock span of an exchange id (`null`: unstamped or straddling epochs). */

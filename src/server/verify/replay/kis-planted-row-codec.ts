@@ -20,6 +20,7 @@ import type { PlantedRowOwnerFkWalk } from '../../../domain.ts'
 import type { AddressCarrier } from '../../kernel/support/object-address-planes.ts'
 import type { PlantedRowRef, PlantedRowSlot } from '../coding-prove/prove-db-plant-binding.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { ADDRESS_PLANES, closedTagOf } from './kis-closed-tags.ts'
 
 /** The capsule canary's slot tag of a host-custody planted row (absent on legacy and row-less canaries). */
 export const KIS_PLANTED_ROW_CUSTODY_TAG = 'custody' as const
@@ -60,7 +61,8 @@ function isAddressCarrier(v: unknown): v is AddressCarrier {
   const at = (k: string): unknown => Reflect.get(v, k),
     keys = Object.keys(v).sort().join(',')
   const text = (k: string): boolean => typeof at(k) === 'string'
-  switch (at('plane')) {
+  const tag = closedTagOf(ADDRESS_PLANES, at('plane'))
+  switch (tag) {
     case 'path': {
       const i = at('index')
       return (
@@ -83,8 +85,10 @@ function isAddressCarrier(v: unknown): v is AddressCarrier {
       )
     case 'header':
       return keys === 'name,plane' && text('name')
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag, 'AddressCarrier')
   }
 }
 

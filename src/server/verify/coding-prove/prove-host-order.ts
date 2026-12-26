@@ -15,6 +15,10 @@ import type { HostOrderStamp } from '../../core/ports/kernel-host-ports.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type { RoundState } from './prove-round-state.ts'
 
+declare const hostOrderTickBrand: unique symbol
+/** One tick of a host event counter (a round's or the run axis'): causal order, never an instant. */
+export type HostOrderTick = number & { readonly [hostOrderTickBrand]: true }
+
 /** Host order stamps as kernel exchange fields (`null` = not dispatched by this round's host: unstamped). */
 export interface HostOrderFields {
   readonly sentOrder: number | null
@@ -42,12 +46,12 @@ export const newRoundOrderClock = (): RoundOrderClock => ({
 })
 
 /** Next host event stamp of the round (synchronous, so concurrent hops interleave in true host order). */
-export function nextHostTick(state: RoundState): number {
+export function nextHostTick(state: RoundState): HostOrderTick {
   const o = state.hostClock
   o.tick += 1
   o.clockAt.push(crossSiteHostNow())
   o.nsAt.push(processHostOrderClock().stamp())
-  return o.tick
+  return o.tick as HostOrderTick
 }
 
 /** Bind a recorded exchange id to its send / completion stamps. */

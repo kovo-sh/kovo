@@ -312,11 +312,21 @@ export type AliveProbeSend = (
   signal: AbortSignal,
 ) => Promise<RecordedRequestExchange>
 
+/**
+ * Why no alive read was sent. `no_alive_probe_target`: the complete run transcript holds no self read of the principal;
+ * `alive_transcript_truncated`: the transcript was cut, so whether the principal has one is unknown.
+ */
+export type AliveProbeUnavailableReason =
+  | 'no_live_role_denial_ledger'
+  | 'no_alive_probe_target'
+  | 'alive_transcript_truncated'
+  | 'invalid_budget'
+
 export type MemberAliveOutcome =
   | { readonly kind: 'alive'; readonly exchange: RecordedRequestExchange }
   | {
       readonly kind: 'unavailable'
-      readonly reason: 'no_live_role_denial_ledger' | 'no_alive_probe_target' | 'invalid_budget'
+      readonly reason: AliveProbeUnavailableReason
     }
   | { readonly kind: 'not_alive'; readonly status: number; readonly exchangeId: string }
   | { readonly kind: 'budget_exhausted'; readonly timeoutMs: number }
@@ -387,9 +397,15 @@ function separatingSuperiorOf(
 /** The self read the broker re-sends: its target and the framing it was served with. */
 type SelfRead = Pick<ReplayHop, 'pathAndQuery' | 'framingHeaders'>
 
+/** A principal's self read, or why none is named (a cut transcript never reads as "this principal has none"). */
+export type SelfReadOutcome =
+  | { readonly kind: 'found'; readonly read: SelfRead }
+  | { readonly kind: 'none_recorded' }
+  | { readonly kind: 'transcript_truncated' }
+
 /**
  * The self read of `credKey` on `origin`: the ledger's custody-anchored target, else the principal's own latest served
- * id-free `GET` in the run's same-origin transcript (`null`: none, or a cut transcript). The ledger names only reads it
+ * id-free `GET` in the run's same-origin transcript. The ledger names only reads it
  * could anchor alone; a rendered page anchors through the markup triad, which starts from one alive read. The latter
  * re-sends a request this principal already made, never one that set a cookie; whether the answer attests the principal
  * stays the kernel's `differentialSelfIdentity`. Either goes out in the framing the principal was last served it with
@@ -399,7 +415,7 @@ export function selfReadOf(
   port: Extract<ProveRoleWitnessPort, { kind: 'bound' }>,
   credKey: string,
   origin: string,
-): SelfRead | null {
+): SelfReadOutcome {
   const target = port.aliveProbeTarget(credKey, origin)
   const transcript = port.sameOriginExchanges(origin)
   const self = credKey.trim().toLowerCase()
@@ -423,11 +439,10 @@ export function selfReadOf(
           idFree(e.pathAndQuery),
       )
   const pathAndQuery = target || read?.pathAndQuery
-  if (!pathAndQuery) return null
-  return {
-    pathAndQuery,
-    framingHeaders: replayFramingOf(read?.requestHeaders, 'ledger') ?? NO_FRAMING_HEADERS,
-  }
+  if (!pathAndQuery)
+    return { kind: transcript.kind === 'truncated' ? 'transcript_truncated' : 'none_recorded' }
+  const framingHeaders = replayFramingOf(read?.requestHeaders, 'ledger') ?? NO_FRAMING_HEADERS
+  return { kind: 'found', read: { pathAndQuery, framingHeaders } }
 }
 
 /** One brokered send under `req.timeoutMs` (the caller's registered budget): a lapse aborts it `budget_exhausted`. */

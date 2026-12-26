@@ -30,6 +30,18 @@ import {
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 import { isExportedArtifactRound } from './kis-causal-exported-artifact.ts'
+import { isChildLink, isRehomeMove } from './kis-causal-rehome.ts'
+import {
+  ANON_MUTATIONS,
+  AUTHZ_EFFECTS,
+  BOUNDARY_DIMENSIONS,
+  CAUSAL_FAMILIES,
+  closedTagOf,
+  DISCLOSURES,
+  INTRA_CONTROLS,
+  PROBE_FIELDS,
+  VISIBILITY_DENIALS,
+} from './kis-closed-tags.ts'
 
 /** The causal kernel input as persisted (already plain data: no Map / Set / brand / symbol survives or is needed). */
 export type KisCausalProofInput = CausalProofRequest
@@ -58,13 +70,16 @@ function isCrossTenantCapsule(
 export function isKisCausalCapsule(v: unknown): v is KisCausalProofInput {
   if (!isRec(v) || !isStr(v.family) || !Array.isArray(v.ledger) || !v.ledger.every(isLedgerFact))
     return false
-  switch (v.family) {
+  const family = closedTagOf(CAUSAL_FAMILIES, v.family)
+  switch (family) {
     case 'tenancy_canary':
     case 'field_scope_rls':
     case 'tenancy_numeric_delta':
       return isCrossTenantCapsule(v)
+    case 'unrecognized':
+      return false
     default:
-      return isFamilyCapsule(v)
+      return isFamilyCapsule(family, v)
   }
 }
 
@@ -103,7 +118,8 @@ const isAnonControl = (v: unknown): boolean => isRec(v) && v.kind === 'anon_deni
 
 function isIntraControl(v: unknown): boolean {
   if (!isRec(v)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(INTRA_CONTROLS, v.kind)
+  switch (tag) {
     case 'role_denied':
       return isStr(v.ctrl) && isTenancy(v.tenancy)
     case 'sibling_op_denied':
@@ -122,20 +138,25 @@ function isIntraControl(v: unknown): boolean {
       return isToggle(v.toggle)
     case 'same_request_withheld':
       return isStr(v.served) && isStr(v.withheld) && isTenancy(v.tenancy)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 /** C108: the peer's typed visibility denial (`kernel/causal/visibility-denial.ts`), id-cited. */
 function isVisibilityDenial(v: unknown): boolean {
   if (!isRec(v)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(VISIBILITY_DENIALS, v.kind)
+  switch (tag) {
     case 'bound_denial':
       return isStr(v.ctrl)
     case 'corroborated_row_withheld':
       return isStr(v.canonical) && isStr(v.list) && isCodecPath(v.entityPath)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 const isPeerEntitlement = (v: Record<string, unknown>): boolean =>
@@ -163,7 +184,8 @@ function isBoundary(v: unknown): boolean {
   if (!isRec(v) || !isStr(v.probe) || !isRec(v.control) || !isRec(v.entitlement)) return false
   const c = v.control
   const e = v.entitlement
-  switch (v.dimension) {
+  const tag = closedTagOf(BOUNDARY_DIMENSIONS, v.dimension)
+  switch (tag) {
     case 'authn':
       return isAnonControl(c) && e.kind === 'credential_custody' && isCredentialStanding(e.standing)
     case 'cross_tenant':
@@ -178,8 +200,10 @@ function isBoundary(v: unknown): boolean {
       )
     case 'intra_tenant_role':
       return isIntraControl(c) && isIntraEntitlement(e)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 
@@ -197,7 +221,8 @@ const isDelta = (v: unknown): boolean =>
 /** C101 M3: an anonymous update's typed delta or a twin delete, every arm a cited id. */
 function isAnonMutation(v: unknown): boolean {
   if (!isRec(v)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(ANON_MUTATIONS, v.kind)
+  switch (tag) {
     case 'update':
       return isDelta(v.delta)
     case 'delete':
@@ -218,8 +243,10 @@ function isAnonMutation(v: unknown): boolean {
         isStr(b.negControlExchangeId)
       )
     }
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 const isAnonReadControl = (v: unknown): boolean =>
@@ -233,7 +260,8 @@ const isTarget = (v: unknown): boolean =>
 
 function isDisclosure(v: unknown): boolean {
   if (!isRec(v) || !isStrList(v.otherWrites)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(DISCLOSURES, v.kind)
+  switch (tag) {
     case 'secret_mint':
       return (
         isSecretMint(v.mint) &&
@@ -251,13 +279,16 @@ function isDisclosure(v: unknown): boolean {
         v.targets.length >= 2 &&
         v.targets.every(isTarget)
       )
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 function isEffect(v: unknown): boolean {
   if (!isRec(v)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(AUTHZ_EFFECTS, v.kind)
+  switch (tag) {
     case 'typed_state_delta':
       return isDelta(v)
     case 'count_dose': {
@@ -281,40 +312,13 @@ function isEffect(v: unknown): boolean {
     }
     case 'read_disclosure':
       return isDisclosure(v.disclosure)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 
-/** Track 3: a dependent-child link, every arm a cited id (`DependentChildLink<string>`). */
-const isChildLink = (l: Record<string, unknown>): boolean =>
-  isStr(l.childCreate) &&
-  isCodecPath(l.childPath) &&
-  isCodecPath(l.linkPath) &&
-  isRec(l.twin) &&
-  [l.twin.parentCreate, l.twin.childCreate, l.twin.childAfter].every(isStr)
-/** CC-W1C: a `rehome` move of cited ids (`RehomeMove<string>`, a closed `kind`). */
-function isRehomeMove(m: unknown): boolean {
-  if (!isRec(m)) return false
-  switch (m.kind) {
-    case 'rehome_attach':
-      return (
-        isStr(m.proberContainer) &&
-        isCodecPath(m.containerHandlePath) &&
-        isCodecPath(m.containerPath)
-      )
-    case 'rehome_seizure':
-      return [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter].every(isStr)
-    case 'collection_removal':
-      return (
-        [m.listingBefore, m.listingAfter, m.proberListing].every(isStr) &&
-        isCodecPath(m.membersPath) &&
-        isCodecPath(m.memberHandlePath)
-      )
-    default:
-      return false
-  }
-}
 const isSmallDomainTarget = (v: unknown): boolean => {
   if (!isRec(v)) return false
   if (v.kind === 'existence') return v.link === undefined || (isRec(v.link) && isChildLink(v.link))
@@ -332,7 +336,6 @@ const isSmallDomainTarget = (v: unknown): boolean => {
       (d.kind === 'small_integer' && isNum(d.min) && isNum(d.max)))
   )
 }
-/** Gap 2A: an action-button probe's calibration custody (`CalibratedSubmitterField` of cited ids), every field required. */
 /**
  * CC-R3 `P_cal` / `P_cal2`: a REST/JSON command's calibration custody (two owner command cycles), every field required;
  * DJ-3 `P_term` adds the untouched control `C0` (its create and both reads), absent or whole.
@@ -353,6 +356,7 @@ const isCalibratedCommand = (v: Record<string, unknown>): boolean => {
     control(c.control)
   )
 }
+/** Gap 2A: an action-button probe's calibration custody (`CalibratedSubmitterField` of cited ids), every field required. */
 const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {
   const c = v.calibration
   return (
@@ -364,7 +368,8 @@ const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {
 /** Where the probe's body carries the intended value (a closed `kind`: anything else refuses the capsule). */
 function isProbeField(v: unknown): boolean {
   if (!isRec(v)) return false
-  switch (v.kind) {
+  const tag = closedTagOf(PROBE_FIELDS, v.kind)
+  switch (tag) {
     case 'none':
       return true
     case 'request_path':
@@ -373,8 +378,10 @@ function isProbeField(v: unknown): boolean {
       return isCalibratedSubmitter(v)
     case 'calibrated_command':
       return isCalibratedCommand(v)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag)
   }
 }
 /** K6: a small-domain transition, every arm a cited id and the owner re-read required. */
@@ -414,8 +421,8 @@ const isCrossCustody = (v: unknown): boolean =>
 const isKinded = (v: unknown, ...kinds: readonly string[]): boolean =>
   isRec(v) && kinds.includes(String(v.kind))
 
-function isFamilyBody(v: Record<string, unknown>): boolean {
-  switch (v.family) {
+function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown>): boolean {
+  switch (family) {
     case 'intra_tenant_rbac':
     case 'repeated_transition':
       return (
@@ -550,13 +557,13 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
     case 'exported_artifact_read':
       return isExportedArtifactRound(v)
     default:
-      return false
+      return assertNever(family)
   }
 }
 
-/** A family capsule: a known family, every premise a cited same-epoch union, its family body well-shaped. */
-function isFamilyCapsule(v: Record<string, unknown>): boolean {
-  return Array.isArray(v.premises) && v.premises.every(isPremise) && isFamilyBody(v)
+/** A family capsule: every premise a cited same-epoch union, its family body well-shaped. */
+function isFamilyCapsule(family: FamilyRequest['family'], v: Record<string, unknown>): boolean {
+  return Array.isArray(v.premises) && v.premises.every(isPremise) && isFamilyBody(family, v)
 }
 
 const boundaryControls = (b: Boundary): readonly string[] => {
@@ -762,7 +769,7 @@ function peerControlIds(e: {
 }
 
 function assertNever(x: never): never {
-  throw new TypeError(`kis: unknown causal capsule family ${JSON.stringify(x)}`)
+  throw new TypeError(`kis: unhandled causal capsule arm ${JSON.stringify(x)}`)
 }
 
 /** The kernel's own leaf reason of a miss (its `:arm` suffix cut); `null`: confirmed, or an obligation-tree miss. */
