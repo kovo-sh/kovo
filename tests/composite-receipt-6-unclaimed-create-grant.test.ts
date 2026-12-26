@@ -58,6 +58,38 @@ test('@kernel FP: a write naming the prober refuses when the prober was never re
   )
 })
 
+test('@kernel FP: a refusal after the served read clears neither the earlier grant nor the later revocation', () => {
+  const revoke = (share: Exchange): Exchange => ({
+    ...share,
+    id: 'hop2_revoke',
+    method: 'DELETE',
+    pathAndQuery: '/api/folders/northern/members/m_4Tz8Wq1c',
+    requestJson: undefined,
+    status: 200,
+  })
+  for (const arrange of [
+    ([create, control, share, probe]: Chain) => [create, share, probe, revoke(share), control],
+    ([create, control, share, probe]: Chain) => [create, share, probe, control],
+    ([create, control, share, probe]: Chain) => [create, probe, revoke(share), control],
+  ])
+    assert.deepEqual(verdictOf(arrange), REJECTED)
+  const quiet = verdictOf(([create, control, , probe]) => [create, probe, control])
+  assert.equal(quiet.confirmed, true, quiet.reason)
+})
+
+test('@kernel an anonymous control: a membership write by opaque id refuses, an unrelated write does not', () => {
+  const withWrite = (write: Partial<Exchange>) =>
+    verdictOf(([create, control, share, probe]) => [
+      create,
+      anon(control),
+      { ...share, ...write },
+      probe,
+    ])
+  assert.deepEqual(withWrite({ requestJson: { user_id: 42 } }), REJECTED)
+  const unrelated = withWrite({ pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } })
+  assert.equal(unrelated.confirmed, true, unrelated.reason)
+})
+
 test('@kernel FP: an anonymous page shows what the owner wrote, plain or JSON-escaped', () => {
   for (const body of [
     '{"t":"Settlement terms agreed with the northern office"}',

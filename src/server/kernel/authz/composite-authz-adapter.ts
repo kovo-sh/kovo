@@ -15,7 +15,13 @@ import {
   type DecodedOperation,
 } from '../../protocol/operation-ir.ts'
 import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
-import { hasShareOrGrantInput, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import {
+  detectShareOrGrantSignals,
+  hasShareOrGrantInput,
+  isHttp2xx,
+  isHttpAuthDenied,
+} from '../fact-graph/predicates.ts'
 import { readResponseJson, walkJson } from '../invariants/victim-setup-idor-response.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
@@ -478,7 +484,7 @@ interface PlantedClaim<E extends Entry> {
   readonly entries: readonly E[]
   readonly setup: E
   readonly term: E
-  /** The claim's denied control. The prober's own, on this very object: a write served before it granted nothing. */
+  /** The claim's denied control. The prober's own, on this very object: a write served before both arms granted nothing. */
   readonly control: E | undefined
   readonly unrefusedWrites: UnrefusedWrites
   readonly secrets: readonly string[]
@@ -486,10 +492,23 @@ interface PlantedClaim<E extends Entry> {
   readonly isCredentialless: (e: E) => boolean
 }
 
+/** Whether the write's route or operation shares or grants (the fact graph's own reading): its member may be an opaque id. */
+function isShareOrGrantCall(e: Entry): boolean {
+  const { path: pathAndQuery, body: requestJson } = toEntryReqInput(e)
+  const { body: responseBody = null, json: responseJson } = toEntryResInput(e)
+  const { requestHeaders = null, responseHeaders = null, method, status } = e.step
+  const requestBody = typeof requestJson === 'string' ? requestJson : null
+  const req = { pathAndQuery, requestHeaders, requestJson, requestBody, origin: e.origin ?? null }
+  const res = { exchangeId: e.exchangeId, seq: 0, method, status, responseHeaders, responseBody }
+  const { exchanges } = buildEvidenceFactGraph({ exchanges: [{ ...req, ...res, responseJson }] })
+  return exchanges.length === 0 || exchanges.some(f => detectShareOrGrantSignals(f).length > 0)
+}
+
 /**
  * The evidence against an owner-planted claim, for every arm that may qualify one: a write served between the create and
  * the terminal may be the grant, and a credential-free answer that shows a secret makes the object public. Once the prober
- * was refused this very object, any write before its success may be what changed the answer.
+ * was refused this very object, any write between its two answers may be what changed them. A refusal that follows the
+ * success clears no earlier write (it may be the grant) and no later one (it may be the revocation).
  */
 export function evidenceAgainstPlantedClaim<E extends Entry>(
   claim: PlantedClaim<E>,
@@ -500,23 +519,26 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
     control !== undefined &&
     !isCredentialless(control) &&
     controlScope(control, term, [], () => false) === 'same'
+  const isRefusedFirst = isOwnRefusal && before(control, term)
+  const last = isOwnRefusal && before(term, control) ? control : term
   const isSuspect = (e: E): boolean => {
     const { unrefusedWrites: writes } = claim
     if (isOwnRefusal || writes.kind === 'any') return true
     const { body } = requestOf(e)
-    return hasShareOrGrantInput({
+    const names = hasShareOrGrantInput({
       pathAndQuery: entryRawPath(e),
       requestJson: entryRequestJson(e)?.json,
       requestBody: typeof body === 'string' ? body : null,
       extraBlockedTokens: writes.handles,
     })
+    return names || isShareOrGrantCall(e)
   }
   const mayGrant = (e: E): boolean =>
     isMutationPossiblyLanded(e) &&
     isSuspect(e) &&
     !before(e, setup) &&
-    !before(term, e) &&
-    !(isOwnRefusal && before(e, control))
+    !before(last, e) &&
+    !(isRefusedFirst && before(e, control))
   if (others.some(mayGrant)) return 'owner_planted_chain_unlisted_hop'
   const sought = secrets.map(v => v.toLowerCase())
   // The decoded leaves too: a JSON encoder may escape what the owner wrote.
