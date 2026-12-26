@@ -478,13 +478,14 @@ const VISIT_FIELD_COPIERS: {
 
 /** Deep-frozen copy of every port field (absent optional fields stay absent). */
 function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
-  const out: Partial<Record<VisitField, unknown>> = {}
+  const out = new Map<VisitField, unknown>()
   for (const key of Object.keys(VISIT_FIELD_COPIERS) as VisitField[]) {
     const copy = VISIT_FIELD_COPIERS[key] as (v: unknown) => unknown
     const value = copy(r[key])
-    if (value !== undefined) out[key] = value
+    if (value !== undefined) out.set(key, value)
   }
-  return Object.freeze(out) as RuntimeBrowserVisitResult
+  const fields: Partial<Record<VisitField, unknown>> = Object.fromEntries(out)
+  return Object.freeze(fields) as RuntimeBrowserVisitResult
 }
 
 /**

@@ -555,9 +555,9 @@ function hostCryptoValue(v: unknown): unknown {
     return subtleInputWithin(bytes, () => new Uint8Array(hostBytes(v)))
   }
   if (Array.isArray(v)) return Array.from({ length: v.length }, (_, i) => hostCryptoValue(v[i]))
-  const out: Record<string, unknown> = {}
-  for (const k of Object.keys(v)) out[k] = hostCryptoValue((v as Record<string, unknown>)[k])
-  return out
+  return Object.fromEntries(
+    Object.keys(v).map(k => [k, hostCryptoValue((v as Record<string, unknown>)[k])]),
+  )
 }
 
 function hostKeyOf(token: unknown): webcrypto.CryptoKey {

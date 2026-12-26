@@ -159,9 +159,9 @@ export function collectTerminalEvidence(
   const negativeControlIds: string[] = []
   const termHopIds: string[] = []
   const readbackIds: string[] = []
-  const roleBindings: Record<string, string> = {}
+  const roleBindings = new Map<string, string>()
   const armOverrides = new Map<string, ImpactStep['arm']>()
-  const personaRoleLabels: Record<string, string> = {}
+  const personaRoleLabels = new Map<string, string>()
   for (const e of recorded) {
     const tag = e.roleTag
     if (tag === CONTROL_ROLE_TAG) {
@@ -182,22 +182,22 @@ export function collectTerminalEvidence(
       ROLE_FIELD_SHAPE.test(tag) &&
       !Object.hasOwn(HOST_OWNED_RAW_KEYS, tag) &&
       !(tag in Object.prototype) &&
-      !Object.hasOwn(roleBindings, tag)
+      !roleBindings.has(tag)
     ) {
-      roleBindings[tag] = e.exchangeId
+      roleBindings.set(tag, e.exchangeId)
     }
     if (e.actorRole !== null && !(e.actorPersona in Object.prototype)) {
-      personaRoleLabels[e.actorPersona] = e.actorRole
+      personaRoleLabels.set(e.actorPersona, e.actorRole)
     }
   }
   return {
     refs: recorded.map(e => e.exchangeId),
     negativeControlIds,
-    roleBindings,
+    roleBindings: Object.fromEntries(roleBindings),
     armOverrides,
     termHopIds,
     readbackIds,
-    personaRoleLabels,
+    personaRoleLabels: Object.fromEntries(personaRoleLabels),
   }
 }
 
