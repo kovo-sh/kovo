@@ -26,7 +26,7 @@ import { resolveReceiptRule } from '../../oracle-spec.ts'
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import type { ReceiptVerification } from '../../proof-receipt.ts'
 import { type CustodyOf, creditsClean } from '../support/session-custody.ts'
-import { isEntryReadOperation, isProtocolSucceedingEntry } from '../invariants/victim-setup-idor.ts'
+import { isEntryReadOperation, isProtocolSucceedingEntry } from '../support/protocol-entry-codec.ts'
 
 /** Single-hop rules whose arms are host-minted differential stamps (never AuthZ rules). */
 const DIFF_RULE_STAMP: Readonly<Record<string, 'pair' | 'timing'>> = Object.freeze({

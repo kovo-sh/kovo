@@ -53,6 +53,7 @@ function entry(
       sameSite: null,
     },
     json,
+    body: JSON.stringify(json),
     requestHeaders: actor ? { authorization: `Bearer tok-${actor}` } : {},
     responseHeaders: { 'content-type': 'application/json' },
   }
@@ -61,6 +62,7 @@ function entry(
     origin: ORIGIN,
     step,
     timestampMs,
+    seq: timestampMs,
     actorPersona: actor,
     actorRoleLabel: actor ? `member${tenant ? ` (${tenant})` : ''}` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),

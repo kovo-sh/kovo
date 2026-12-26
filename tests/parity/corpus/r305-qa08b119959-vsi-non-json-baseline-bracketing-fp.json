@@ -6,7 +6,7 @@
   "description": "Independent R3-05 review of FIX-QA-08B119959 (victim-setup IDOR bracketing-delta arm): victim user_a creates a private note, a pre-probe victim baseline read of the note metadata returns a 200 text/html SSO continue shell without a credential-entry form (fingerprinted as text:), attacker user_b issues a bodyless cross-tenant archive POST differential probe (200) while denied 403 on a protected sibling note, and victim user_a's post-probe readback returns the unchanged 200 application/json metadata object (json:). Both arms of a bracketing baseline delta must be structured JSON non-denial reads, so a non-JSON baseline cannot manufacture a persisted delta against an unchanged JSON readback.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

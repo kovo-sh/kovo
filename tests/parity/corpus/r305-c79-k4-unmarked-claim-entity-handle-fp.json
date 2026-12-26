@@ -6,7 +6,7 @@
   "description": "R3-05 rejecting pin for C79-W1-K4-ENTITY-HANDLE. Victim user_a (host-attested tenant_a) creates a private note; attacker user_b carries no host tenant mark (blank persona tenant: the absent TenantHandle arm). The only denied control is an anonymous 401 on the same note. An anonymous 401 proves only that authentication is required; it can stand in for the attacker-actor denial only when both tenants are host-attested and distinct. sameAttestedTenant(host_attested, absent) is undecidable, so victim-setup IDOR must reject with the missing denied control; a blank-tolerant tenant comparison would confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/entity-handle.ts",
       "src/server/composite-receipt.ts"
     ],

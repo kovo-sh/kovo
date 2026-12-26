@@ -6,7 +6,7 @@
   "description": "Independent R3-05 review of C69-W1-K1-FLOORS-AND-VSI (G4 / session-boundary): victim user_a creates and reads a note, attacker user_b issues a cross-tenant DELETE differential probe (200), and victim user_a's exact-path readback returns 404 on an expired bearer credential. Immediately after the readback the same expired credential hits a 401 session boundary, and later user_a re-authenticates with a fresh bearer credential (200 on /api/me). Post-readback liveness must bind to the readback's wire credential and reject once a post-readback session boundary intervened before any live witness.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/session-boundary.ts"
     ],
     "classes": [

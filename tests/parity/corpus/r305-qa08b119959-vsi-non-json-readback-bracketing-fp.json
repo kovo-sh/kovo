@@ -6,7 +6,7 @@
   "description": "FIX-QA-08B119959 (victim-setup IDOR bracketing-delta arm): victim user_a creates a private note and reads its JSON metadata baseline, attacker user_b issues a bodyless cross-tenant archive POST differential probe (200) while denied 403 on a protected sibling note, and victim user_a's post-probe readback returns a 200 text/html SSO continue page without a credential-entry form. A non-JSON readback never credits the bracketing-delta arm.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

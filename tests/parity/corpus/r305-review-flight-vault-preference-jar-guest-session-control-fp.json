@@ -6,7 +6,7 @@
   "description": "R3-05 review counterexample: sealed custody binds both arms to user_b, but the vault contributed only a locale cookie. The session cookie is an in-run jar value the login between the arms signs in, so the control row is a sign-in wall and the terminal is an ordinary member edit on a shared board; must reject.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/core/http/flight-row-classify.ts",
       "src/server/core/http/next-flight.ts",
       "src/server/protocol/operation-types.ts",

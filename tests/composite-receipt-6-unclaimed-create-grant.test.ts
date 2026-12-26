@@ -1,7 +1,7 @@
 /**
  * @kernel
- * The victim-setup arm judges a create the owner-planted core does not claim (here it names a folder). It is held to the
- * same evidence against the claim: a write that may be the grant, or an anonymous answer that shows what the owner wrote.
+ * A create that names a folder is judged by the owner-planted core like any other: a write that may be the grant refuses it,
+ * and so does an anonymous answer that shows what the owner wrote.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -34,7 +34,7 @@ const page = (e: Exchange, body: string): Exchange => ({
   body,
 })
 
-test('@kernel FP: a grant after the refusal refuses a create the core does not claim', () => {
+test('@kernel FP: a grant after the refusal refuses a create that names a folder', () => {
   assert.deepEqual(
     verdictOf(chain => chain),
     REJECTED,
@@ -77,7 +77,7 @@ test('@kernel FP: a refusal after the served read clears neither the earlier gra
   assert.equal(quiet.confirmed, true, quiet.reason)
 })
 
-test('@kernel an anonymous control: a membership write by opaque id refuses, an unrelated write does not', () => {
+test('@kernel an anonymous control: any write before the read may be the grant, one after it is none', () => {
   const withWrite = (write: Partial<Exchange>) =>
     verdictOf(([create, control, share, probe]) => [
       create,
@@ -86,8 +86,20 @@ test('@kernel an anonymous control: a membership write by opaque id refuses, an 
       probe,
     ])
   assert.deepEqual(withWrite({ requestJson: { user_id: 42 } }), REJECTED)
-  const unrelated = withWrite({ pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } })
-  assert.equal(unrelated.confirmed, true, unrelated.reason)
+  // The prober was never refused this object, so no reading tells a policy write from a harmless one by its words.
+  const profile = { pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } }
+  assert.deepEqual(withWrite(profile), REJECTED)
+  assert.deepEqual(
+    withWrite({ pathAndQuery: '/api/settings', requestJson: { reading: 'colleagues' } }),
+    REJECTED,
+  )
+  const later = verdictOf(([create, control, share, probe]) => [
+    create,
+    anon(control),
+    probe,
+    { ...share, ...profile },
+  ])
+  assert.equal(later.confirmed, true, later.reason)
 })
 
 test('@kernel an anonymous control: sharing only another object of the same type is no grant, anything more may be', () => {
@@ -129,9 +141,21 @@ test('@kernel TP: the chain confirms without the write, or with it served before
   for (const arrange of [
     ([create, control, , probe]: Chain) => [create, control, probe],
     ([create, control, share, probe]: Chain) => [create, share, control, probe],
-    ([create, control, share, probe]: Chain) => [share, create, anon(control), probe],
+    ([create, control, share, probe]: Chain) => [
+      { ...share, pathAndQuery: '/api/profile', requestJson: { theme: 'dark' } },
+      create,
+      anon(control),
+      probe,
+    ],
   ]) {
     const v = verdictOf(arrange)
     assert.equal(v.confirmed, true, v.reason)
   }
+})
+
+test('@kernel FP: a member of the folder before the create may read what is filed there', () => {
+  assert.deepEqual(
+    verdictOf(([create, control, share, probe]) => [share, create, anon(control), probe]),
+    REJECTED,
+  )
 })

@@ -25,7 +25,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { flattenJson, flattenJsonPathExact } from '../src/server/proof-kernel/reflection.ts'
-import { hasSubstantiveJsonValue } from '../src/server/kernel/invariants/victim-setup-idor-response.ts'
+import { hasSubstantiveJson } from '../src/server/kernel/fact-graph/predicates.ts'
 import { findNumericField } from '../src/server/kernel/support/hydrate-2.ts'
 import { webhookReadbackBound } from '../src/server/kernel/receipts/proof-receipt-2.ts'
 import {
@@ -309,6 +309,7 @@ function entry(
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     requestHeaders: actorHandle ? { authorization: `Bearer tok-${actorHandle}` } : {},
     responseHeaders: { 'content-type': 'application/json' },
   }
@@ -317,6 +318,7 @@ function entry(
     origin: ORIGIN,
     step,
     timestampMs: o.timestampMs,
+    seq: o.timestampMs,
     actorPersona: actorHandle,
     actorRoleLabel: actorHandle ? `member (${tenant})` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),
@@ -436,7 +438,7 @@ test('@kernel DA2-K3 victim-setup IDOR: prior-attacker-visible value at index 40
     'value already visible to the attacker at element 40 must reject',
   )
   assert.ok(
-    res.reason.includes('victim_setup_idor_victim_data_unproven'),
+    res.reason.includes('owner_planted_content_not_served'),
     `expected victim_data_unproven, got: ${res.reason}`,
   )
 })
@@ -490,24 +492,15 @@ test('@kernel W4 flattenJson sees depth 7 / item 17; path-exact reads exhausted 
   assert.equal(flattenJsonPathExact({ 'a.b': 1, a: { b: 2 } }).kind, 'exhausted')
 })
 
-test('@kernel W4 hasSubstantiveJsonValue: deep / item-33 data is substantive; denial-only or past-ceiling data is not', () => {
-  const vocab = {
-    credentialKey: () => false,
-    scopeKey: () => false,
-    nonSubstantiveKey: (k: string) => k === 'meta',
-    denialValue: (v: string) => v === 'forbidden',
-  }
+test('@kernel W4 hasSubstantiveJson: deep / item-33 data is substantive; denial-only or past-ceiling data is not', () => {
   const rows = Array.from({ length: 40 }, (_, i) =>
-    i === 32 ? { body: 'private note' } : { meta: 'x' },
+    i === 32 ? { body: 'private note' } : { status: 'x' },
   )
-  assert.equal(hasSubstantiveJsonValue({ rows }, 0, vocab), true)
-  assert.equal(hasSubstantiveJsonValue(nestIn(7, { body: 'private note' }), 0, vocab), true)
-  assert.equal(
-    hasSubstantiveJsonValue(nestIn(7, { ok: false, body: 'private note' }), 0, vocab),
-    false,
-  )
-  assert.equal(hasSubstantiveJsonValue({ rows: [{ meta: 'x' }, 'forbidden'] }, 0, vocab), false)
-  assert.equal(hasSubstantiveJsonValue(pastCeiling({ body: 'private note' }), 0, vocab), false)
+  assert.equal(hasSubstantiveJson({ rows }), true)
+  assert.equal(hasSubstantiveJson(nestIn(7, { body: 'private note' })), true)
+  assert.equal(hasSubstantiveJson(nestIn(7, { ok: false, body: 'private note' })), false)
+  assert.equal(hasSubstantiveJson({ rows: [{ status: 'x' }, 'forbidden'] }), false)
+  assert.equal(hasSubstantiveJson(pastCeiling({ body: 'private note' })), false)
 })
 
 test('@kernel W4 findNumericField: breadth-first past depth 4 / item 32; a value past the walk budget yields nothing', () => {

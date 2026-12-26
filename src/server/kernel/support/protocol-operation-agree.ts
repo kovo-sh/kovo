@@ -1,7 +1,7 @@
 /**
  * C60-S5C cycle-free leaf: the ONE "two decoded requests name the same protocol operation" predicate.
  *
- * It lived in `invariants/victim-setup-idor.ts`, so the EvidenceView seal's import chain (`seal.ts` ->
+ * It once lived in an invariant, so the EvidenceView seal's import chain (`seal.ts` ->
  * `v8-family-evidence.ts` -> `observed-operation.ts`, and `seal.ts` -> `impact-step-binding.ts`) reached that invariant
  * and closed an import cycle the moment the invariant read through the seal. This leaf depends only on the decoded
  * request type and the Next.js server-action header agreement, never on an invariant or the seal.

@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/invariants/oracle-invariants-4.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/family-3.ts"
     ],
     "classes": [

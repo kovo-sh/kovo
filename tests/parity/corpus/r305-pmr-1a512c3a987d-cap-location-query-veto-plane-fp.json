@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting pin for victim-setup IDOR veto plane. Victim user_a creates a draft via POST /api/drafts returning Location: /api/drafts?id=draft_r305cap1 and emitting a capability handle consumed by attacker user_b's GET /api/drafts?id=draft_r305cap1. An unauthenticated GET /api/drafts?id=draft_c0ffee11 returns 200 OK with a public draft. Because the setup object identifier is emitted in a Location query parameter under capability binding (boundDigest is null), vetoIdTokens must still carry the Location-query setup handle as an undecidable veto handle so the global public-route query-slot veto (and victimSharedLater / hasInterveningMutation) rejects instead of failing open.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

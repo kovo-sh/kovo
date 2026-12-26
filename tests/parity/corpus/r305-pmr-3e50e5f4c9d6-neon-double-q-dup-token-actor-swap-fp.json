@@ -6,7 +6,7 @@
   "description": "Independent R3-05 review (gemini-4-neon-high) FP bypass pin for composite-receipt-4: hop_1 (pre-seeded member_a) mints a share token and hop_2 switches to a different pre-seeded persona (helper_a) carrying a double-question-mark query whose leading-question-mark token parameter collides with the second token parameter once a WHATWG query parser strips the leading question mark (leading-question-mark duplicate-key collision class), mirrored on the denied ablation control. Because decodeUrlencodedPlane preserves a leading question mark as part of the first key, checking only the unstripped reading saw the second token key as single and exempted hop_2 from actor_continuity. Checking leading-question-mark-stripped variants catches the duplicate collision and rejects at attacker_provenance / actor_continuity.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/self-role-grant.ts",
       "src/server/kernel/receipts/composite-receipt-2.ts",
       "src/server/kernel/receipts/composite-receipt-4.ts",

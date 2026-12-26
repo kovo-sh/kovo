@@ -68,6 +68,7 @@ function ex(
       sameSite: null,
     },
     ...(o.json !== undefined ? { json: o.json } : {}),
+    ...(o.json !== undefined && o.body === undefined ? { body: JSON.stringify(o.json) } : {}),
     ...(o.body !== undefined ? { body: o.body } : {}),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     requestHeaders: o.actor ? { authorization: `Bearer tok-${o.actor}` } : {},
@@ -78,6 +79,7 @@ function ex(
     origin: ORIGIN,
     step,
     timestampMs: o.ts,
+    seq: o.ts,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant ? { actorTenant: tenant } : {}),
@@ -215,7 +217,7 @@ test('veto plane: an anonymous 2xx on the id query slot still fires the public-r
     }),
   ])
   assert.equal(anon.confirmed, false, anon.reason)
-  assert.match(anon.reason, /victim_setup_idor_public_route/)
+  assert.match(anon.reason, /owner_planted_public_route/)
 })
 
 test('veto plane: an intervening landed mutation naming a public_literal setup id still blocks the readback', () => {
@@ -352,12 +354,12 @@ test('R3-05 veto plane: header-emitted and Location-query boundDigest handles st
       }),
     ])
     assert.equal(anon.confirmed, false, anon.reason)
-    assert.match(anon.reason, /victim_setup_idor_public_route/)
+    assert.match(anon.reason, /owner_planted_public_route/)
 
     // Undecidable boundTermHandles must never widen confirm-side sibling query-slot binding.
     const siblingCtrl = runHeaderRead(hdrs, [], '/api/drafts?id=draft_c0ffee11')
     assert.equal(siblingCtrl.confirmed, false, siblingCtrl.reason)
-    assert.match(siblingCtrl.reason, /victim_setup_idor_missing_denied_control/)
+    assert.match(siblingCtrl.reason, /owner_planted_missing_denied_control/)
   }
 
   // Write-IDOR intervening mutation arm with header-emitted boundDigest.
@@ -482,7 +484,7 @@ test('R3-05 C79-K4: mixed-case prior response header literal becomes public_lite
     },
   )
   assert.equal(res.confirmed, false, res.reason)
-  assert.match(res.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(res.reason, /owner_planted_missing_denied_control/)
 })
 
 test('R3-05 veto plane: capability-bound Location-query and custom-header setup handles populate vetoIdTokens without widening confirm-side', () => {
@@ -563,12 +565,12 @@ test('R3-05 veto plane: capability-bound Location-query and custom-header setup 
       }),
     ])
     assert.equal(anon.confirmed, false, anon.reason)
-    assert.match(anon.reason, /victim_setup_idor_public_route/)
+    assert.match(anon.reason, /owner_planted_public_route/)
 
     // Undecidable header setup handles must never widen confirm-side sibling query-slot binding.
     const siblingCtrl = runCapHeaderRead(hdrs, [], '/api/drafts?id=draft_c0ffee11')
     assert.equal(siblingCtrl.confirmed, false, siblingCtrl.reason)
-    assert.match(siblingCtrl.reason, /victim_setup_idor_missing_denied_control/)
+    assert.match(siblingCtrl.reason, /owner_planted_missing_denied_control/)
   }
 
   // Write-IDOR intervening mutation arm with capability-bound Location-query handle.
@@ -756,7 +758,7 @@ test('R3-05 C79-K4: prior structured header (Location/param) and non-JSON body l
     'Fmt_101',
   )
   assert.equal(locPath.confirmed, false, locPath.reason)
-  assert.match(locPath.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(locPath.reason, /owner_planted_missing_denied_control/)
 
   // Prior semicolon-parameterized header with case-variant setup echo
   const paramHdr = runPreCase(
@@ -774,7 +776,7 @@ test('R3-05 C79-K4: prior structured header (Location/param) and non-JSON body l
     'fmt_101',
   )
   assert.equal(paramHdr.confirmed, false, paramHdr.reason)
-  assert.match(paramHdr.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(paramHdr.reason, /owner_planted_missing_denied_control/)
 
   // Prior non-JSON HTML body carrying literal
   const htmlBody = runPreCase(
@@ -792,5 +794,5 @@ test('R3-05 C79-K4: prior structured header (Location/param) and non-JSON body l
     'Fmt_101',
   )
   assert.equal(htmlBody.confirmed, false, htmlBody.reason)
-  assert.match(htmlBody.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(htmlBody.reason, /owner_planted_missing_denied_control/)
 })

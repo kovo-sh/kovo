@@ -6,7 +6,7 @@
   "description": "R3-05 independent review rejecting pin for C79-W1-K4-ENTITY-HANDLE. Victim user_a and teammate user_b share tenant_a. A pre-setup catalog read returns format code fmt_101, and victim setup POST creates note_c79k4r with format fmt_101 in the request body echoed in the 201 response. The only denied control is user_b receiving 403 on a different query format value fmt_999 (an unrelated privilege-gated export option, not a sibling victim object). Because fmt_101 is a pre-existing and setup-request-echoed literal rather than a fresh wire-minted object id, entity-handle must classify it as public_literal (undecidable, binding key null) rather than victim_private, so the query-slot sibling control must reject with missing denied control.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/entity-handle.ts",
       "src/server/composite-receipt.ts"
     ],

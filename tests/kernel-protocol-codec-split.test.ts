@@ -1,7 +1,6 @@
 // @kernel
 /**
- * Protocol entry codec split: `support/protocol-entry-codec.ts` holds the entry codec that lived in
- * `invariants/victim-setup-idor.ts`, and the old module re-exports the same functions, so no verdict moves.
+ * Protocol entry codec: `support/protocol-entry-codec.ts` is the one codec the composite provers read a control through.
  *
  * The FP pin and its TP twin replay one corpus chain end to end. They differ only in the refused control's request
  * record: a repeated `json` argument member (two readings, so the control binds nothing) against one reading.
@@ -18,7 +17,6 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import * as victimSetup from '../src/server/kernel/invariants/victim-setup-idor.ts'
 import * as codec from '../src/server/kernel/support/protocol-entry-codec.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 
@@ -162,18 +160,6 @@ test(`TP twin: ${PIN} confirms once the same refused control has one reading`, (
   assert.equal(bindsProbe(entries), true)
   const v = verify(entries)
   assert.equal(v.confirmed, true, v.reason)
-})
-
-test('codec parity: the old module re-exports the very functions of the codec module', () => {
-  assert.equal(victimSetup.decodeEntryRequest, codec.decodeEntryRequest)
-  assert.equal(victimSetup.decodeEntryResponse, codec.decodeEntryResponse)
-  assert.equal(victimSetup.effectiveProtocolControlStatus, codec.effectiveProtocolControlStatus)
-  assert.equal(victimSetup.hasTypedProtocolErrorCode, codec.hasTypedProtocolErrorCode)
-  assert.equal(victimSetup.isBoundProtocolSemanticDenial, codec.isBoundProtocolSemanticDenial)
-  assert.equal(victimSetup.isEntryReadOperation, codec.isEntryReadOperation)
-  assert.equal(victimSetup.isProtocolSucceedingEntry, codec.isProtocolSucceedingEntry)
-  assert.equal(victimSetup.isStructuredEnvelopeTransport, codec.isStructuredEnvelopeTransport)
-  assert.equal(victimSetup.protocolControlArgsMatch, codec.protocolControlArgsMatch)
 })
 
 test('codec parity: request body custody keeps its four readings', () => {

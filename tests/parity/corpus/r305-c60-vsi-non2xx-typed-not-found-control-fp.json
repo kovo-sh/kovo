@@ -6,7 +6,7 @@
   "description": "Independent review rejecting FP pin for victim-setup-idor hasTypedProtocolErrorCode / isBoundProtocolSemanticDenial / VSI deniedControl. An unauthenticated GraphQL control runs before victim setup ([10, 20]) and receives HTTP 400 carrying a typed NOT_FOUND error envelope because the target record does not exist yet; victim user_a then creates the private note via GraphQL ([100, 120]), and cross-tenant user_b reads it ([200, 220]). Structured-envelope typed error refinement applies only to 2xx responses, and VSI nextDenial applies only to next-action transports; otherwise a non-2xx typed NOT_FOUND body bypasses st404 pre-creation/sighting guards and anon-control checks on a public endpoint. Clean twin: a post-setup 2xx typed FORBIDDEN control confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

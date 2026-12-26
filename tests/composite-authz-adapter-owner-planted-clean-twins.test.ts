@@ -218,7 +218,7 @@ describe('composite AuthZ adapter: which minted value names the object', () => {
   })
 })
 
-// One pin per prover: on a credential route the core judges alone, on any other the victim-setup oracle stands behind it.
+// One pin per route kind: a credential collection and any other are judged by the same core.
 for (const id of [READ_ONCE, VIEW_LIMITED])
   describe(`composite receipt: a DELETE of an object its owner may have used up by reading it (${id})`, () => {
     const pin = caseOf(id)
@@ -275,12 +275,12 @@ for (const id of [READ_ONCE, VIEW_LIMITED])
       }
     })
 
-    it('refuses the chain for every arm, a create the core does not claim included', () => {
+    it('refuses the chain for every arm, a create that sets an unread flag included', () => {
       assert.equal(adapterKind(pin), 'refused')
       const flagged = patched(pin, 'hop1_ex', {
         requestJson: { ...(pin.exchanges[0]!.requestJson as object), pinned: true },
       })
-      assert.equal(adapterKind(flagged), 'not_claimed')
+      assert.equal(adapterKind(flagged), 'refused')
       assert.equal(replayCase(flagged).confirmed, false)
     })
   })
@@ -415,7 +415,7 @@ describe('composite AuthZ adapter: a JSON-RPC terminal whose URL carries a query
       ),
     ]
     for (const [i, reshape] of unread.entries()) {
-      assert.equal(adapterKind(reshape(OPENED)), 'not_claimed', `shape ${i}`)
+      assert.equal(adapterKind(reshape(OPENED)), 'refused', `shape ${i}`)
       assert.equal(replayCase(reshape(OPENED)).confirmed, false, `shape ${i}`)
       // TP twins: no policy write at all, or one that came before the refusal.
       assert.equal(replayCase(reshape(plain(KEPT))).confirmed, true, `shape ${i}`)

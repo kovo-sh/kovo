@@ -1,7 +1,7 @@
 // @kernel
 /**
  * C84-W2-OUTCOME-SWEEP-E: the signature-provenance denied control (`crypto-forgery.ts`), the owner-demotion "may have
- * mutated" read (`capability-lattice.ts`), and the victim-setup denied control / delete readback (`victim-setup-idor.ts`,
+ * mutated" read (`capability-lattice.ts`), and the victim-setup denied control / delete readback (`composite-authz-adapter.ts`,
  * pinned by corpus `r305-c84-w2-outcome-e-fp`) classify statuses through the `TypedOutcome` fold instead of raw status
  * literals. The k1 anon-control redirect band (`wire-leaves.ts`, a documented residual: k1 cannot import the k2 fold)
  * is pinned as-is for the follow-up. Pure behavioral suite: zero source reads.

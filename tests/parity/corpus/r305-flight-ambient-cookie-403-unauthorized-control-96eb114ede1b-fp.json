@@ -6,7 +6,7 @@
   "description": "R3-05 review counterexample: the control is labelled with the attacker principal but its request carries only a locale preference cookie, no session, and the Server Action answers a Flight row with a 403 status, the bare 401 reason phrase and a sign-in message. A non-empty Cookie header is not a principal credential, so the row shows only that the action requires sign-in; on a shared board where every signed-in member may edit the note it answers the same. It cannot control the terminal, which sends the same locale cookie beside a live session; must never confirm. Near miss of r305-flight-anon-403-unauthorized-control-96eb114ede1b-fp.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/core/http/flight-row-classify.ts",
       "src/server/core/http/next-flight.ts",
       "src/server/protocol/operation-types.ts",

@@ -28,7 +28,7 @@ import {
 } from '../support/text-export-evidence.ts'
 import { stepRequestBody } from '../support/v8-family-evidence.ts'
 import { isAnonEquivalentEntry } from './credential-provenance.ts'
-import { isEntryReadOperation } from './victim-setup-idor.ts'
+import { isEntryReadOperation } from '../support/protocol-entry-codec.ts'
 
 const PRIVILEGED_SENSITIVE_PATH_RE =
   /(?:^|\/)(?:vault|audit|secrets?|credentials?|keys?|tokens?|billing|payouts?|ledger|settlements?|treasury|backups?|exports?|downloads?|records?|admin|owner|internal|webhooks?|deployments?|releases?)(?:\/|$)/i

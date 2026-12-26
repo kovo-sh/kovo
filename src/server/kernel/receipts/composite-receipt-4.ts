@@ -21,11 +21,7 @@ import {
   sha256Hex,
 } from '../invariants/index.ts'
 import { evaluateCompositeAuthzTerminal } from '../authz/composite-authz-adapter.ts'
-import {
-  findVictimSetupCandidate,
-  isProtocolSucceedingEntry as isSuccProbe,
-  type VictimSetupActorHelpers,
-} from '../invariants/victim-setup-idor.ts'
+import type { ChainPersonas } from '../authz/owner-planted-control.ts'
 import {
   collectElevatedTenants,
   hasAuthorityInTenant,
@@ -59,7 +55,7 @@ import {
   oobBoundToProbes,
   type AnyRec,
 } from './composite-receipt-1.ts'
-import { collectEntryDigests, recordHopCapabilities } from './composite-receipt-2.ts'
+import { recordHopCapabilities } from './composite-receipt-2.ts'
 import {
   type ReceiptCtx,
   type ProvenanceOk,
@@ -340,10 +336,9 @@ export function verifyAttackerProvenance(
   }
   const isAllowed = (a: StrOpt, r: StrOpt = null, rl?: StrOpt): boolean =>
     allowedSet ? a !== null && !isBlockedByList(a) : !isForbiddenStatic(a, r, rl)
-  const victimSetupHelpers: VictimSetupActorHelpers = {
+  const personas: ChainPersonas<Ex> = {
     canonKey,
     sameAccount: c.sameAcct,
-    sameCredIdentity: c.sameCredAl,
     tenantOf: c.tenantOf,
     isLoginCap: c.isLogin,
     isAllowedAttacker: a => !allowedSet || inSet(allowedSet, a),
@@ -353,12 +348,9 @@ export function verifyAttackerProvenance(
       return p.alwaysForbidden || p.isMixedDual || p.adminTenants.size > 0 || authIn(a, r, rl, null)
     },
     roleOf,
-    isSucceedingEntry: isSuccProbe,
     isCredentialless: isCredentiallessEntry,
-    collectEntryDigests: (e, side) => collectEntryDigests(e, side, undefined, 'exclude'),
-    sha256Hex,
   }
-  const ownerChain = {
+  const owned = evaluateCompositeAuthzTerminal({
     receipt: c.r,
     entriesById: c.exMap,
     verifiedEdges: c.ves,
@@ -366,17 +358,13 @@ export function verifyAttackerProvenance(
     contract: c.contract,
     isPrivEscCls: c.isPrivEsc,
     ...(c.ti.oracleFamily !== undefined ? { explicitOracleFamily: c.ti.oracleFamily } : {}),
-    helpers: victimSetupHelpers,
-  }
-  const owned = evaluateCompositeAuthzTerminal({
-    ...ownerChain,
+    helpers: personas,
     isObjectId: isDynamicResourceIdSegment,
     movedSinceBaseline: (rb, t) =>
       hasBracketingBaselineDelta(rb, t, c.exMap) &&
       !isZeroDeltaPostMutationReadback(rb, t, c.exMap),
   })
-  const legacySetup = owned.kind === 'qualified' ? null : findVictimSetupCandidate(ownerChain)
-  const victimSetup = owned.kind === 'qualified' ? owned : legacySetup
+  const planted = owned.kind === 'qualified' ? owned : owned.planted
   const rootSet = new Set(c.dag.roots),
     dagCaps = new Set<string>(),
     probeTenants = new Set<string>(),
@@ -429,9 +417,9 @@ export function verifyAttackerProvenance(
       const em = c.capIdx.emitterActorOf(cap)
       const skipVictim =
         allowVictimCap &&
-        victimSetup &&
-        victimSetup.boundCap === cap &&
-        em?.exchangeId === victimSetup.setupEx.exchangeId &&
+        planted &&
+        planted.boundCap === cap &&
+        em?.exchangeId === planted.setupEx.exchangeId &&
         !c.isLogin(cap)
       if (em && !skipVictim) {
         if (isForbiddenOnEntry(em.actor, em.role, em.roleLabel, e, isTermHop))
@@ -537,7 +525,7 @@ export function verifyAttackerProvenance(
     const hop = c.dag.hopsById.get(hopId)!,
       isRoot = rootSet.has(hopId),
       isTermHop = hopId === c.ti.terminalHopId
-    const isVictimHop = Boolean(victimSetup && hopId === victimSetup.setupHopId)
+    const isVictimHop = planted?.setupHopId === hopId
     const nonControls = hop.exchangeIds
         .map(id => c.exOf(id)!)
         .filter(e => e.step.arm !== 'control'),
@@ -703,8 +691,6 @@ export function verifyAttackerProvenance(
       derivedCapabilities: [...dagCaps],
       attackerTenants: acctSpan ? admPT : probeTenants,
       owned,
-      victimSetup: legacySetup,
-      victimSetupHelpers,
     }
   )
 }

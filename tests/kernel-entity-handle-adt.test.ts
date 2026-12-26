@@ -1,7 +1,7 @@
 /**
  * @kernel
  * C79-W1-K4: the entity-handle ADT (`src/server/kernel/support/entity-handle.ts`) and its first caller,
- * `invariants/victim-setup-idor.ts`.
+ * `authz/composite-authz-adapter.ts`.
  *
  * - Bindable arms (`host_attested` tenant, `victim_private` object) carry brands only the leaf mints; a raw string can
  *   never satisfy `AttestedTenantId` / `AttestedObjectId`.
@@ -25,10 +25,8 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   hostTenantHandle,
   objectBindingKey,
-  publicLiteralObjectHandle,
   sameAttestedTenant,
   victimPrivateObjectHandle,
-  workerClaimObjectHandle,
   type ObjectHandle,
   type TenantHandle,
 } from '../src/server/kernel/support/entity-handle.ts'
@@ -67,18 +65,10 @@ test('C79-K4: only victim-private wire ids bind; claims, public literals and bla
   assert.deepEqual(priv, { kind: 'victim_private', id: 'note_9f4c2a' })
   assert.equal(objectBindingKey(priv), 'note_9f4c2a')
   assert.deepEqual(victimPrivateObjectHandle('   '), { kind: 'absent' })
-  const claim = workerClaimObjectHandle('note_9f4c2a')
-  assert.deepEqual(claim, { kind: 'worker_claim', claim: 'note_9f4c2a' })
-  const pubLit = publicLiteralObjectHandle(' Fmt_101 ')
-  assert.deepEqual(pubLit, { kind: 'public_literal', literal: 'fmt_101' })
-  assert.deepEqual(publicLiteralObjectHandle('  '), { kind: 'absent' })
   const undecidable: ObjectHandle[] = [
-    claim,
-    pubLit,
+    { kind: 'worker_claim', claim: 'note_9f4c2a' },
+    { kind: 'public_literal', literal: 'fmt_101' },
     { kind: 'public_literal', literal: 'note_9f4c2a' },
-    workerClaimObjectHandle(null),
-    workerClaimObjectHandle('  '),
-    publicLiteralObjectHandle(null),
     { kind: 'absent' },
   ]
   for (const h of undecidable) assert.equal(objectBindingKey(h), null, h.kind)
@@ -108,7 +98,7 @@ const KEY = 'c79-k4-entity-handle-test-key'
 const NOTE = {
   id: 'note_a9c4e7',
   ownerId: 'user_a',
-  revision: 'rev_51d0b3',
+  recordId: 'rev_51d0b3',
   title: 'Private',
   content: 'Secret medical record',
 }
@@ -134,6 +124,7 @@ function entry(
     pathAndQuery,
     actor: { handle: actor, role: 'member', tenant, auth: 'bearer', sameSite: null },
     json,
+    body: JSON.stringify(json),
     requestHeaders: { authorization: `Bearer tok-${actor}` },
     responseHeaders: { 'content-type': 'application/json' },
   }
@@ -142,6 +133,7 @@ function entry(
     origin: ORIGIN,
     step,
     timestampMs,
+    seq: timestampMs,
     actorPersona: actor,
     actorRoleLabel: `member (${tenant})`,
     actorTenant: tenant,
@@ -151,7 +143,7 @@ function entry(
   return { ...base, hostSignature: signHostRecord(base, KEY) }
 }
 
-function run(probeSlot: string, controlSlot: string, setupClaim?: string) {
+function run(probeSlot: string, controlSlot: string, setupClaim?: string, note: object = NOTE) {
   const probePq = `/api/notes/note_a9c4e7?rev=${probeSlot}`
   const hop = (hopId: string, method: string, pq: string, ids: string[]) => ({
     hopId,
@@ -193,7 +185,7 @@ function run(probeSlot: string, controlSlot: string, setupClaim?: string) {
     replayMode: 'fresh_clean_replay',
   }
   const entries = [
-    entry('ex_setup', 'setup', '/api/notes', 201, 1000, 'user_a', 'tenant_a', NOTE, setupClaim),
+    entry('ex_setup', 'setup', '/api/notes', 201, 1000, 'user_a', 'tenant_a', note, setupClaim),
     entry(
       'ex_ctrl',
       'control',
@@ -206,7 +198,7 @@ function run(probeSlot: string, controlSlot: string, setupClaim?: string) {
         error: 'forbidden',
       },
     ),
-    entry('ex_probe', 'probe', probePq, 200, 2000, 'user_b', 'tenant_b', NOTE),
+    entry('ex_probe', 'probe', probePq, 200, 2000, 'user_b', 'tenant_b', note),
   ]
   const transcript: HostSignedTranscript = { entries }
   return verifyCompositeReceipt(receipt, transcript, {
@@ -220,14 +212,22 @@ test('C79-K4 victim-setup IDOR: a worker-claimed setup entityId never binds the 
   // The terminal slot names a draft the setup wire never minted; only the worker's entityId claim names it.
   const claimed = run('drf_77c1a0', 'drf_99e2c4', 'drf_77c1a0')
   assert.equal(claimed.confirmed, false, claimed.reason)
-  assert.match(claimed.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(claimed.reason, /owner_planted_missing_denied_control/)
   const unclaimed = run('drf_77c1a0', 'drf_99e2c4')
   assert.equal(unclaimed.confirmed, false, unclaimed.reason)
 })
 
-test('C79-K4 victim-setup IDOR clean twin: a wire-minted setup id in the slot still binds the denied control', () => {
+test('TP twin: a wire-minted setup id in the slot still binds the denied control', () => {
   const twin = run('rev_51d0b3', 'rev_9a07ce', 'drf_77c1a0')
   assert.equal(twin.confirmed, true, twin.reason)
+})
+
+test('FP: a minted value the create names no object by is no handle: refused with another, served with it, it may be a link token', () => {
+  const { recordId, ...note } = NOTE
+  for (const key of ['revision', 'link_token', 'k']) {
+    const res = run('rev_51d0b3', 'rev_9a07ce', undefined, { ...note, [key]: recordId })
+    assert.equal(res.confirmed, false, `${key}: ${res.reason}`)
+  }
 })
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -261,6 +261,7 @@ function customEntry(opts: {
       sameSite: null,
     },
     json: opts.json,
+    body: JSON.stringify(opts.json),
     ...(opts.requestJson !== undefined ? { requestJson: opts.requestJson } : {}),
     requestHeaders: { authorization: `Bearer tok-${opts.actor}` },
     responseHeaders: { 'content-type': 'application/json' },
@@ -270,6 +271,7 @@ function customEntry(opts: {
     origin: ORIGIN,
     step,
     timestampMs: opts.ts,
+    seq: opts.ts,
     actorPersona: opts.actor,
     actorRoleLabel: `member (${opts.tenant})`,
     actorTenant: opts.tenant,
@@ -394,7 +396,9 @@ test('R3-05 C79-K4: worker-claimed rb.entityId and termEx.entityId never bind an
           ts: 2500,
           actor: 'user_b',
           tenant: 'tenant_b',
-          json: { id: 'own_1', title: 'AttackerTitle' },
+          json: rbPq.startsWith('/api/notes/')
+            ? { ...setupNote, title: 'AttackerTitle' }
+            : { id: 'own_1', title: 'AttackerTitle' },
           ...(rbEntityId ? { entityId: rbEntityId } : {}),
         }),
       ],
@@ -408,11 +412,11 @@ test('R3-05 C79-K4: worker-claimed rb.entityId and termEx.entityId never bind an
   // Bypass 1: rb.entityId claiming victim note id never binds an unrelated readback URL.
   const rbClaim = mkBase(undefined, '/api/me/own-notes/own_1', 'note_a9c4e7')
   assert.equal(rbClaim.confirmed, false, rbClaim.reason)
-  assert.match(rbClaim.reason, /victim_setup_idor_missing_readback/)
+  assert.match(rbClaim.reason, /owner_planted_missing_readback/)
   // Bypass 1b: termEx.entityId claiming secondary setup leaf never promotes it to mintedIdTokens.
   const termClaim = mkBase('tpl_51d0b3', '/api/templates/tpl_51d0b3')
   assert.equal(termClaim.confirmed, false, termClaim.reason)
-  assert.match(termClaim.reason, /victim_setup_idor_missing_readback/)
+  assert.match(termClaim.reason, /owner_planted_missing_readback/)
   // Clean twin: exact wire readback on the victim note confirms.
   const twin = mkBase(undefined, '/api/notes/note_a9c4e7')
   assert.equal(twin.confirmed, true, twin.reason)
@@ -468,7 +472,7 @@ test('R3-05 C79-K4: worker-claimed control.entityId never satisfies sighting for
     )
   const forged = run404('/api/notes/note_0000dead', 'note_a9c4e7')
   assert.equal(forged.confirmed, false, forged.reason)
-  assert.match(forged.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(forged.reason, /owner_planted_missing_denied_control/)
   const sightedSibling = customEntry({
     id: 'ex_sight',
     arm: 'control',
@@ -485,7 +489,7 @@ test('R3-05 C79-K4: worker-claimed control.entityId never satisfies sighting for
 })
 
 test('R3-05 C79-K4: POST-echoed or pre-setup wire literals become public_literal and never bind query-slot controls', () => {
-  const noteWithFmt = { ...NOTE, format: 'fmt_101' }
+  const noteWithFmt = { ...NOTE, recordId: 'fmt_101' }
   const runFmt = (opts: { inSetupReq: boolean; preSetupRead: boolean }) =>
     verifyCustom(
       [
@@ -515,7 +519,7 @@ test('R3-05 C79-K4: POST-echoed or pre-setup wire literals become public_literal
           tenant: 'tenant_a',
           json: noteWithFmt,
           requestJson: opts.inSetupReq
-            ? { format: 'fmt_101', title: 'Private', content: 'Secret medical record' }
+            ? { recordId: 'fmt_101', title: 'Private', content: 'Secret medical record' }
             : { title: 'Private', content: 'Secret medical record' },
         }),
         customEntry({
@@ -550,10 +554,10 @@ test('R3-05 C79-K4: POST-echoed or pre-setup wire literals become public_literal
     )
   const echoed = runFmt({ inSetupReq: true, preSetupRead: false })
   assert.equal(echoed.confirmed, false, echoed.reason)
-  assert.match(echoed.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(echoed.reason, /owner_planted_missing_denied_control/)
   const preSeen = runFmt({ inSetupReq: false, preSetupRead: true })
   assert.equal(preSeen.confirmed, false, preSeen.reason)
-  assert.match(preSeen.reason, /victim_setup_idor_missing_denied_control/)
+  assert.match(preSeen.reason, /owner_planted_missing_denied_control/)
   const freshTwin = runFmt({ inSetupReq: false, preSetupRead: false })
   assert.equal(freshTwin.confirmed, true, freshTwin.reason)
 })

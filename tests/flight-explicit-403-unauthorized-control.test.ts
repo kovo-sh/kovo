@@ -24,7 +24,7 @@ import {
 } from '../scripts/lib/tp-invariance-replay.mts'
 import { type HostTranscriptEntry, signHostRecord } from '../src/server/composite-receipt.ts'
 import { readNextActionResponse } from '../src/server/core/http/next-flight.ts'
-import { isBoundProtocolSemanticDenial } from '../src/server/kernel/invariants/victim-setup-idor.ts'
+import { isBoundProtocolSemanticDenial } from '../src/server/kernel/support/protocol-entry-codec.ts'
 import type { HostWireAuthCustody } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'

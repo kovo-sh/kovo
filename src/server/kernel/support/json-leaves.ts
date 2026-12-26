@@ -435,7 +435,7 @@ function isCutJsonFrame(frame: string): boolean {
 
 /**
  * QA c60-7ffe3e1256: the persisted-state fingerprint of a readback (family-3 structural deltas, state-witness,
- * crypto-forgery, victim-setup-idor, composite receipts) over the sealed reading of its whole response plane (`json`,
+ * crypto-forgery, owner-planted objects, composite receipts) over the sealed reading of its whole response plane (`json`,
  * `body` and `responseHeaders`, so the broker cut mark is seen). `json:` for a decoded document, `text:` for a non-JSON
  * body, a whole repeat-free JSON frame sequence or a declared-text body opening with a bracket, `null` when empty or `unread` (a cut, a repeated key, a refused
  * JSON-shaped body: no one state, never its last-wins fold or its cut text, so it never credits a persisted change).

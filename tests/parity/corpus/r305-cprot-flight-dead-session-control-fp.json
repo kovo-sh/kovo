@@ -6,7 +6,7 @@
   "description": "cprot-w3a denial-kind boundary: the anonymous control of an authenticated Server Action answers a Flight row naming a missing session (Unauthorized: 401), not an authorization refusal (403). It shows only that the action requires sign-in; on a shared board where every signed-in member may edit the note it answers the same, so it cannot control the authenticated terminal; must never confirm. Near miss of r305-cprot-flight-forbidden-control-tp.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/core/http/next-flight.ts",
       "src/server/protocol/wire-error.ts",
       "src/server/protocol/codecs/next-action.ts"

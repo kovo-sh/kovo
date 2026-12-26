@@ -1,10 +1,10 @@
 /**
  * @kernel
- * C60-S6E: `identity-binding.ts` reads bodies and host order through the C60 EvidenceView seal, and `victim-setup-idor.ts`
+ * C60-S6E: `identity-binding.ts` reads bodies and host order through the C60 EvidenceView seal, and the owner-planted core
  * reads request bodies wire-first through one accessor, so a pre-parsed record never stands in for the raw wire text.
  *   - promoted `identity-binding.ts:248`: the code hand-off guard walked the pre-parsed `requestJson`, which folds a
  *     repeated JSON key last-wins; a victim approval naming the attacker-issued code under a repeated key confirmed.
- *   - promoted `victim-setup-idor.ts:776`: the non-credential request walk read the pre-parsed `requestJson` and never
+ *   - promoted (:776): the non-credential request walk read the pre-parsed `requestJson` and never
  *     the raw body beside it; an in-window victim share naming the minted id under a repeated key lifted the veto.
  * TP twins stay green.
  */
@@ -196,6 +196,7 @@ function entry(
       sameSite: null,
     },
     json: o.json,
+    body: JSON.stringify(o.json),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     ...(o.requestBody !== undefined ? { requestBody: o.requestBody } : {}),
     requestHeaders: o.actor
@@ -208,6 +209,7 @@ function entry(
     origin: ORIGIN,
     step,
     timestampMs: o.timestampMs,
+    seq: o.timestampMs,
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${tenant})` : null,
     ...(tenant !== null ? { actorTenant: tenant } : {}),

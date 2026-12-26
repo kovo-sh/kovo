@@ -1,6 +1,6 @@
 /**
  * @kernel
- * C60-S5C: `victim-setup-idor.ts` reads host custody only through a sealed `hydratable_entries` EvidenceView.
+ * C60-S5C: the owner-planted AuthZ core reads host custody only through a sealed `hydratable_entries` EvidenceView.
  *
  * - Ordering: a wall-clock millisecond tie breaks only on sealed host order (`view.order`). An unsequenced arm, a
  *   reversed arm or a malformed sequence (straddling the seal's safe-integer gate) never orders, so the control is not
@@ -8,7 +8,7 @@
  * - Body custody: raw wire text wins over the folded `requestJson` record (lossless wire decoding); a body kept only
  *   pre-parsed still decodes; a pre-parsed record that cannot re-serialize losslessly is unreadable and vetoes the
  *   setup share / grant scan.
- * - Cycle break: `protocolOperationsAgree` lives in the cycle-free leaf and `victim-setup-idor.ts` re-exports it.
+ * - Cycle break: `protocolOperationsAgree` lives in the cycle-free leaf.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -22,8 +22,7 @@ import {
   type HostTranscriptEntry,
 } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import * as victimSetup from '../src/server/kernel/invariants/victim-setup-idor.ts'
-import { protocolOperationsAgree } from '../src/server/kernel/support/protocol-operation-agree.ts'
+import * as codec from '../src/server/kernel/support/protocol-entry-codec.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -38,7 +37,8 @@ interface EntryOpts {
   readonly timestampMs: number
   readonly startedAt?: number
   readonly endedAt?: number
-  readonly seq?: number
+  /** Host sequence (default: the wall clock, as the live log orders); `null` leaves the exchange unsequenced. */
+  readonly seq?: number | null
   readonly actor: string | null
   readonly tenant: string | null
   readonly json?: unknown
@@ -65,6 +65,7 @@ function entry(exchangeId: string, o: EntryOpts): HostTranscriptEntry {
       sameSite: null,
     },
     ...(o.json !== undefined ? { json: o.json } : {}),
+    ...(o.json !== undefined && o.body === undefined ? { body: JSON.stringify(o.json) } : {}),
     ...(o.body !== undefined ? { body: o.body } : {}),
     ...(o.requestJson !== undefined ? { requestJson: o.requestJson } : {}),
     ...(o.requestBody !== undefined ? { requestBody: o.requestBody } : {}),
@@ -78,7 +79,7 @@ function entry(exchangeId: string, o: EntryOpts): HostTranscriptEntry {
     timestampMs: o.timestampMs,
     ...(o.startedAt !== undefined ? { startedAt: o.startedAt } : {}),
     ...(o.endedAt !== undefined ? { endedAt: o.endedAt } : {}),
-    ...(o.seq !== undefined ? { seq: o.seq } : {}),
+    ...(o.seq !== null ? { seq: o.seq ?? o.timestampMs } : {}),
     actorPersona: o.actor,
     actorRoleLabel: o.actor ? `member (${o.tenant})` : null,
     ...(o.tenant !== null ? { actorTenant: o.tenant } : {}),
@@ -146,8 +147,8 @@ const RESOURCE = {
 /** Victim setup, then a control bound to the minted id, then the attacker read. */
 function chain(o: {
   readonly ctrlTs: number
-  readonly setupSeq?: number
-  readonly ctrlSeq?: number
+  readonly setupSeq?: number | null
+  readonly ctrlSeq?: number | null
   readonly setupBody?: Pick<EntryOpts, 'requestJson' | 'requestBody' | 'requestHeaders'>
   /** 404: an exact-path not-found control only witnesses a denial once it surely follows the setup. */
   readonly ctrlStatus?: 401 | 404
@@ -182,7 +183,6 @@ function chain(o: {
       pathAndQuery: `/api/notes/${MINTED}`,
       status: 200,
       timestampMs: 2000,
-      seq: 9,
       actor: 'user_b',
       tenant: 'tenant_b',
       json: RESOURCE,
@@ -210,9 +210,9 @@ test('C60-S5C TP preserved: distinct wall-clock order and a well-sequenced milli
 
 test('C60-S5C ordering fails closed: an unsequenced, reversed or malformed-seq tie never orders the control after setup', () => {
   for (const [label, o] of [
-    ['setup unsequenced', { ctrlTs: 1000, ctrlSeq: 2 }],
-    ['control unsequenced', { ctrlTs: 1000, setupSeq: 1 }],
-    ['both unsequenced', { ctrlTs: 1000 }],
+    ['setup unsequenced', { ctrlTs: 1000, setupSeq: null, ctrlSeq: 2 }],
+    ['control unsequenced', { ctrlTs: 1000, setupSeq: 1, ctrlSeq: null }],
+    ['both unsequenced', { ctrlTs: 1000, setupSeq: null, ctrlSeq: null }],
     ['reversed', { ctrlTs: 1000, setupSeq: 2, ctrlSeq: 1 }],
     ['equal seq', { ctrlTs: 1000, setupSeq: 2, ctrlSeq: 2 }],
     ['fractional seq straddle', { ctrlTs: 1000, setupSeq: 1.25, ctrlSeq: 1.75 }],
@@ -243,9 +243,9 @@ test('C60-S5C body custody: wire text wins, a pre-parsed record still decodes, a
     }),
   })
   const [dWire, dOnWire, dFolded] = [
-    victimSetup.decodeEntryRequest(wire),
-    victimSetup.decodeEntryRequest(gql('onWire')),
-    victimSetup.decodeEntryRequest(gql('folded')),
+    codec.decodeEntryRequest(wire),
+    codec.decodeEntryRequest(gql('onWire')),
+    codec.decodeEntryRequest(gql('folded')),
   ]
   assert.equal(dWire.transport, 'graphql')
   assert.equal(dWire.operationKey, dOnWire.operationKey, 'the raw wire body is the codec input')
@@ -287,18 +287,10 @@ test('C60-S5C body custody: wire text wins, a pre-parsed record still decodes, a
   assert.equal(single.confirmed, true, single.reason)
 })
 
-test('C60-S5C cycle break: victim-setup-idor re-exports the one leaf protocolOperationsAgree', () => {
-  assert.equal(victimSetup.protocolOperationsAgree, protocolOperationsAgree)
-})
-
 test('R3-05 QA-A306F7B55: protocolControlArgsMatch refuses folded JSON, form, multipart, and query keys across transports', () => {
   const match = (a: HostTranscriptEntry, b: HostTranscriptEntry): boolean =>
-    victimSetup.protocolControlArgsMatch(
-      a,
-      b,
-      victimSetup.decodeEntryRequest(a),
-      victimSetup.decodeEntryRequest(b),
-    ).matched
+    codec.protocolControlArgsMatch(a, b, codec.decodeEntryRequest(a), codec.decodeEntryRequest(b))
+      .matched
   const req = (id: string, o: Partial<EntryOpts> & { method: string; pathAndQuery: string }) =>
     entry(id, {
       arm: 'control',
@@ -1090,8 +1082,8 @@ test('R3-05 review: hasTypedProtocolErrorCode and VSI nextDenial fail closed on 
     })
   const checkRpc = (status: number, json: unknown) => {
     const e = rpcEntry(status, json),
-      dReq = victimSetup.decodeEntryRequest(e)
-    return victimSetup.hasTypedProtocolErrorCode(e, dReq, victimSetup.decodeEntryResponse(e, dReq))
+      dReq = codec.decodeEntryRequest(e)
+    return codec.hasTypedProtocolErrorCode(e, dReq, codec.decodeEntryResponse(e, dReq))
   }
   assert.equal(
     checkRpc(200, { jsonrpc: '2.0', id: 1, result: RESOURCE, error: { code: 'FORBIDDEN' } }),

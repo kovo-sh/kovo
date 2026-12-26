@@ -6,7 +6,7 @@
   "description": "Second independent R3-05 review (r2) near-miss for post-merge P0 pmr-3e50e5f4c9d6: same pre-seeded persona swap (member_a mints a share token, helper_a carries it on hop_2), but the junk parameter comes AFTER the token as a KEY-ONLY segment (no `=`) whose last escape is TRUNCATED at end of query and which also carries a `+` and a well-formed escape (`?token=<tok>&cb+%41%2`), mirrored on the same-credential denied ablation control (`?cb+%41%2`). The lenient URLSearchParams reading kept the truncated escape as raw text and still saw one well-formed `token` key (ablation leaves matched, binding live, hop exempt from actor_continuity). Through DecodedParamPlane a truncated escape is malformed wherever it sits: the plane is unreadable, the hop is never exempt, exclude-mode reads the query as lost (ablation control unusable), and the bind-side segment reading keeps only the raw spelling, so the chain rejects at attacker_provenance / actor_continuity.",
   "covers": {
     "files": [
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/oracles/self-role-grant.ts",
       "src/server/kernel/receipts/composite-receipt-2.ts",
       "src/server/kernel/receipts/composite-receipt-4.ts",

@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/core/graphql/lexer.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/protocol/codecs/graphql.ts",
       "src/server/protocol/operation-ir.ts"
     ],

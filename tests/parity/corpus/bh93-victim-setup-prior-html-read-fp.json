@@ -3,11 +3,11 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "2persona-victim-setup-read-idor-lossy-decode",
-  "description": "BH93 pin: twin of kern-2persona-victim-setup-read-idor-tp where the attacker already read an HTML page (a listing after the setup) serving every victim value. An undecoded prior attacker read was still seen, so its raw text marks those values as not victim-unique and the invariant rejects with victim_setup_idor_victim_data_unproven.",
+  "description": "BH93 pin: twin of kern-2persona-victim-setup-read-idor-tp where the attacker already read an HTML page (a listing after the setup) serving every victim value. An undecoded prior attacker read was still seen, so its raw text marks those values as not victim-unique and the invariant rejects with owner_planted_content_not_served.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts"
+      "src/server/kernel/authz/composite-authz-adapter.ts"
     ],
     "classes": [
       "idor",

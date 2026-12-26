@@ -651,7 +651,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/invariants/baseline-disclosure.ts": 1,
     "src/server/kernel/invariants/crypto-forgery.ts": 4,
     "src/server/kernel/invariants/state-witness.ts": 1,
-    "src/server/kernel/invariants/victim-setup-idor.ts": 4,
     "src/server/kernel/oracles/auth-state-machine.ts": 2,
     "src/server/kernel/oracles/boundary-witness.ts": 3,
     "src/server/kernel/oracles/effect-typing.ts": 1,

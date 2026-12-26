@@ -12,7 +12,7 @@ import { walkJsonLeavesBounded, type BoundedJsonResult } from '../support/bounde
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import { sha256Hex, edgeTargetEntries, verifyHostRecordSignature } from '../invariants/index.ts'
-import { isProtocolSucceedingEntry as isSuccProbe } from '../invariants/victim-setup-idor.ts'
+import { isProtocolSucceedingEntry as isSuccProbe } from '../support/protocol-entry-codec.ts'
 import type { ProofReceipt } from '../../proof-receipt.ts'
 import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import {

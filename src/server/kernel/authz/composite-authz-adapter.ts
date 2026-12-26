@@ -7,66 +7,71 @@
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
  * opaque id, is not told from content; nor is an object that vanishes on its own before the owner's last read (a lifetime
- * that ran out, a read limit no answer counts down). A chain with other reads and a `404` control are not claimed here.
+ * that ran out, a read limit no answer counts down). Words, flags and sightings are read by where they sit on the wire, never
+ * by a list of names: a short word is content only in the member the owner sent it as, a flag the create set may open the
+ * object until the prober is refused it (or a sibling flagged alike), and a `404` denies only an object known to exist.
  */
-import {
-  isBatchOperation,
-  protocolOperationsOverlapForPublicVeto,
-  type DecodedOperation,
-} from '../../protocol/operation-ir.ts'
-import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
-import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
-import {
-  detectShareOrGrantSignals,
-  hasShareOrGrantInput,
-  isHttp2xx,
-  isHttpAuthDenied,
-  isObjectIdKey,
-} from '../fact-graph/predicates.ts'
-import { readResponseJson, walkJson } from '../support/response-json.ts'
+import { protocolOperationsOverlapForPublicVeto } from '../../protocol/operation-ir.ts'
+import { hasShareOrGrantInput, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
-import type { ReceiptTranscriptEntry } from '../ir/proof-receipt-types.ts'
-import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import { hostTenantHandle, sameAttestedTenant } from '../support/entity-handle.ts'
-import { bindEvidence } from '../support/evidence-binding.ts'
 import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
 import { readbackStateFingerprint } from '../support/json-leaves.ts'
-import { classifySessionBoundary } from '../support/session-boundary.ts'
+import { readResponseJson } from '../support/response-json.ts'
+import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import {
-  foldStatus,
-  foldTranscriptEntryOutcome,
-  outcomeIsNotFound,
-} from '../support/typed-outcome.ts'
-import {
-  extractRequestAddressSurface,
-  type RequestAddressSurface,
-} from '../support/object-address.ts'
-import { foldRequestHeaders, type AddressRequest } from '../support/object-address-planes.ts'
-import {
-  decodeEntryCallArgs,
   decodeEntryRequest,
-  decodeEntryResponse,
   effectiveProtocolControlStatus,
   entryRawPath,
   entryRequestBody,
-  entryRequestJson,
-  hasTypedProtocolErrorCode,
-  headerPlaneOf,
-  isBoundProtocolSemanticDenial,
   isEntryReadOperation,
   isMutationPossiblyLanded,
   isProtocolSucceedingEntry,
-  protocolControlArgsMatch,
   toEntryReqInput,
   toEntryResInput,
 } from '../support/protocol-entry-codec.ts'
-import { protocolOperationsAgree } from '../support/protocol-operation-agree.ts'
-import { freshLeaves } from '../support/value-provenance.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
 import type { AuthzEffectInput } from './authz-effect-witness.ts'
 import { verifyScopeProof, type ScopeProofResult } from './scope-proof-core.ts'
+import {
+  answersGone,
+  controlScope,
+  deniesObject,
+  hidesObject,
+  mayGrantBeforeCreate,
+  namesAny,
+  namesOnlySiblings,
+  outlivesReadback,
+  presentsNoCredential,
+  sightingsOf,
+  type ChainPersonas,
+} from './owner-planted-control.ts'
+import {
+  addressedRequestOf,
+  answeredProseOf,
+  answersAlike,
+  answersAsObjectId,
+  askedBy,
+  askedVerbatim,
+  contentOf,
+  hopActor,
+  isOwnLink,
+  isWhollyRead,
+  openingFlagsOf,
+  plantedContentOf,
+  recordsNaming,
+  requestDocumentOf,
+  requestOf,
+  responseLeaves,
+  sameMember,
+  sameWireRequest,
+  sentAuthoredWord,
+  sentMembers,
+  targetsOf,
+  type Entry,
+} from './owner-planted-wire.ts'
 import type { AuthzVerdict } from './types.ts'
 import { evaluateWireRbac, type WireRbacInput, type WireRbacVerdict } from './wire-rbac-core.ts'
 
@@ -106,10 +111,6 @@ export const settleAuthzEffect = (input: AuthzEffectInput): AuthzCoreOutcome =>
 export const settleWireRbac = (input: WireRbacInput): AuthzCoreOutcome =>
   outcomeOf(evaluateWireRbac(input), input.claim.kind)
 
-/** One host transcript entry, on the k0 types (a composite receipt's entry is assignable). */
-type Entry = ReceiptTranscriptEntry &
-  HydratableEntry & { readonly cleanSession?: boolean; readonly actorRoleLabel?: string | null }
-
 interface ChainHop {
   readonly hopId: string
   readonly exchangeIds: readonly string[]
@@ -130,23 +131,6 @@ interface ChainEdge {
   readonly fromHopId: string
   readonly toHopId: string
   readonly evidence?: unknown
-}
-
-/** Host persona custody of a chain, as the receipt verifier already resolved it. */
-export interface ChainPersonas<E extends Entry> {
-  readonly canonKey: (handle: string | null | undefined) => string | null
-  readonly tenantOf: (e: E) => string | null
-  readonly roleOf: (e: E) => string | null
-  readonly sameAccount: (a: E, b: E) => boolean
-  readonly isCredentialless: (e: E) => boolean
-  readonly isAllowedAttacker: (actor: string) => boolean
-  readonly isForbiddenShortcut: (actor: string) => boolean
-  readonly isElevatedActor: (
-    actor: string,
-    role: string | null,
-    label: string | null | undefined,
-  ) => boolean
-  readonly isLoginCap: (cap: string) => boolean
 }
 
 export interface OwnerPlantedChain<E extends Entry> {
@@ -171,133 +155,10 @@ interface OwnerPlantedObject<E extends Entry> {
   readonly boundCap: string | null
   /** The ids the create minted that the terminal names as its exact leaf target. */
   readonly atoms: readonly string[]
-}
-
-const hopActor = ({ step, actorPersona = step.actor.handle ?? null }: Entry): string | null =>
-  actorPersona
-const requestOf = (e: Entry): AddressRequest => {
-  const body = entryRequestBody(e)
-  const text =
-    body.kind === 'wire'
-      ? body.text
-      : body.kind === 'none'
-        ? null
-        : body.kind === 'pre_parsed'
-          ? JSON.stringify(body.record)
-          : ({ kind: 'pre_parsed_lossy' } as const)
-  return {
-    method: e.step.method.toUpperCase(),
-    target: entryRawPath(e),
-    headers: foldRequestHeaders(e.step.requestHeaders),
-    attestedAuthHeaders: e.wireCredentialProvenance?.vaultHeaderNames ?? [],
-    body: text,
-  }
-}
-/** Every string leaf of a whole JSON response (`null`: absent, cut, repeated keys, or past the walk budget). */
-function responseLeaves(e: Entry): ReadonlySet<string> | null {
-  const reading = readResponseJson(e)
-  const leaves = new Set<string>()
-  const add = (v: unknown): void => void (typeof v === 'string' && leaves.add(v))
-  return reading.kind === 'parsed' && walkJson(reading.value, add) === 'complete' ? leaves : null
-}
-/** Every object of `e`'s whole JSON response that names one of `ids` as its own member. */
-function recordsNaming(e: Entry, ids: readonly string[]): readonly Record<string, unknown>[] {
-  const reading = readResponseJson(e)
-  const found: Record<string, unknown>[] = []
-  if (reading.kind !== 'parsed') return found
-  const skipObj = (o: Record<string, unknown>): boolean => {
-    if (Object.values(o).some(v => ids.includes(String(v)))) found.push(o)
-    return false
-  }
-  return walkJson(reading.value, () => {}, { skipObj }) === 'complete' ? found : []
-}
-/** Whether member `k` holds one persisted state in both records (volatile members always do). */
-const sameMember = (a: Record<string, unknown>, b: Record<string, unknown>, k: string): boolean =>
-  readbackStateFingerprint({ json: { [k]: a[k] } }) ===
-  readbackStateFingerprint({ json: { [k]: b[k] } })
-/**
- * Whether `e` answers `id` as an object's own id: every leaf that carries it is that id whole, under an id member. A bare
- * `key` names an access key as often as an object, so it is no id here.
- */
-function answersAsObjectId(e: Entry, id: string): boolean {
-  const reading = readResponseJson(e)
-  const readings: boolean[] = []
-  const isId = (key: string): boolean => isObjectIdKey(key) && key.toLowerCase() !== 'key'
-  const add = (v: unknown, key: string): void => {
-    if (String(v).includes(id)) readings.push(String(v) === id && isId(key))
-  }
-  const whole = reading.kind === 'parsed' && walkJson(reading.value, add) === 'complete'
-  return whole && readings.length > 0 && readings.every(Boolean)
-}
-/** An ISO 8601 date or date-time. */
-const isIsoInstant = (v: string): boolean => {
-  const at = new Date(v)
-  return (
-    v.length >= 10 && !Number.isNaN(at.getTime()) && at.toISOString().startsWith(v.slice(0, 10))
-  )
-}
-/**
- * Whether two successive answers are one, member by member: only an instant may move, and only forward. No key name excuses
- * a change: a read counter, a used flag or a shortened lifetime shows that reading uses the object up.
- */
-function answersAlike(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a === 'string' && typeof b === 'string')
-    return isIsoInstant(a) && isIsoInstant(b) && Date.parse(a) < Date.parse(b)
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
-  const members = new Map<string, unknown>(Object.entries(b))
-  const was = Object.entries(a)
-  return (
-    Array.isArray(a) === Array.isArray(b) &&
-    was.length === members.size &&
-    was.every(([k, v]) => members.has(k) && answersAlike(v, members.get(k)))
-  )
-}
-/** The members of `values` that can only be content or an id: prose, or a minted-id shape, never a flag or an enum. */
-const contentOf = (values: readonly string[]): ReadonlySet<string> =>
-  freshLeaves({
-    authorship: { kind: 'unobserved', suffix: 'request_absent' },
-    setupResponseLeaves: new Set(values),
-    proberObserved: () => false,
-  })
-
-/** A request as its server reads it: where it names an object, and every argument value it sent. */
-interface AskedOperation {
-  readonly transport: DecodedOperation['transport']
-  readonly surface: RequestAddressSurface
-  /** Path segments and query values (`address`), body or call arguments (`args`), each as its exact text. */
-  readonly address: readonly string[]
-  readonly args: readonly string[]
-}
-
-/** `e`'s one reading (`null`: a batch, a repeated key, or a plane that does not decode whole). */
-function askedBy(e: Entry): AskedOperation | null {
-  const operation = decodeEntryRequest(e)
-  const { transport } = operation
-  const surface = extractRequestAddressSurface(requestOf(e))
-  const body = entryRequestJson(e)
-  if (body === null || surface.kind === 'undecidable' || isBatchOperation(operation)) return null
-  const on = (...planes: readonly string[]): readonly string[] =>
-    surface.slots.filter(s => planes.includes(s.carrier.plane)).map(s => s.exact)
-  const address = on('path', 'query')
-  if (transport === 'rest') return { transport, surface, address, args: on('body_json', 'form') }
-  const call = decodeEntryCallArgs(e, operation)
-  const args: string[] = []
-  const walk = walkJson(call.args, v => void args.push(String(v)))
-  const whole = call.decodeSucceeded && walk === 'complete'
-  return whole ? { transport, surface, address, args } : null
-}
-/** The `ids` the request names as its exact leaf target; a REST body only references an object. */
-function targetsOf(asked: AskedOperation, ids: readonly string[]): readonly string[] {
-  const { transport, surface, address, args } = asked
-  const isQuery = (v: string): boolean =>
-    surface.kind === 'decoded' &&
-    surface.slots.some(s => s.exact === v && s.carrier.plane === 'query')
-  return ids.filter(v => {
-    if (transport !== 'rest') return args.includes(v)
-    const once = address.filter(x => x === v).length === 1
-    return once && (isQuery(v) || isDeepestSmallIntPathSlot(surface, v))
-  })
+  /** The wire shows the id only weakly, so nothing but the prober's own refusal of this very request binds it. */
+  readonly needsOwnRefusal: boolean
+  /** Flags the create set that may open the object to the prober, until a control rules that out (`rulesOutFlags`). */
+  readonly openingFlags: readonly string[]
 }
 
 /** A chain sealed once: its exchanges in host order, and each as the sighting ledger reads it. */
@@ -307,7 +168,7 @@ function sealChain<E extends Entry>({ entriesById, helpers }: OwnerPlantedChain<
   const rows = [...entriesById.values()].flatMap(e => {
     const ref = refIn(view, e.exchangeId)
     const principal = helpers.isCredentialless(e) ? null : helpers.canonKey(hopActor(e))
-    return ref === null ? [] : [{ e, at: { ref, principal, request: requestOf(e) } }]
+    return ref === null ? [] : [{ e, at: { ref, principal, request: addressedRequestOf(e) } }]
   })
   const before = (a: E, b: E): boolean => {
     const [x, y] = [refIn(view, a.exchangeId), refIn(view, b.exchangeId)]
@@ -337,12 +198,53 @@ function isPlainMember<E extends Entry>(h: ChainPersonas<E>, e: E): boolean {
   )
 }
 
+const sentPlanesOf = (e: Entry): readonly string[] => [
+  entryRawPath(e),
+  JSON.stringify(requestOf(e).body),
+  ...Object.values(e.step.requestHeaders ?? {}),
+]
+const answeredHeadersOf = (e: Entry): readonly string[] =>
+  Object.values(e.step.responseHeaders ?? {})
+const carriedBy = (planes: readonly string[], v: string): boolean =>
+  planes.some(plane => plane.toLowerCase().includes(v.toLowerCase()))
+
+/** Whether an exchange not after the create sent or showed `v`, on any plane. */
+const isShownBefore = <E extends Entry>(setup: E, v: string, s: SealedChain<E>): boolean =>
+  s.rows.some(
+    ({ e }) =>
+      e !== setup &&
+      !s.before(setup, e) &&
+      (carriedBy([...sentPlanesOf(e), ...answeredHeadersOf(e)], v) || showsAny(e, [v])),
+  )
+
+/** Whether a response header carried `v` before the create: a published literal, which the sighting ledger does not read. */
+const isHeaderLiteral = <E extends Entry>(setup: E, v: string, s: SealedChain<E>): boolean =>
+  // A bare number (a length, a date, a quota) names nothing in a header.
+  Number.isNaN(Number(v)) &&
+  s.rows.some(({ e }) => e !== setup && !s.before(setup, e) && carriedBy(answeredHeadersOf(e), v))
+
+/**
+ * Whether the create is the first exchange to show the object id `v`, though its body mints none: only a response header
+ * carries it, or the owner chose it (`isBound`: under a capability the create emitted) and the create answered it back.
+ */
+function isFirstShownBy<E extends Entry>(
+  setup: E,
+  v: string,
+  isBound: boolean,
+  sealed: SealedChain<E>,
+): boolean {
+  if (isShownBefore(setup, v, sealed)) return false
+  return carriedBy(sentPlanesOf(setup), v)
+    ? isBound && answersAsObjectId(setup, v)
+    : carriedBy(answeredHeadersOf(setup), v)
+}
+
 /**
  * The owner's object the chain's terminal addresses, by provenance alone (`null`: the chain plants none): a verified
  * value edge leads from the owner's one create into the terminal, the create minted an id no earlier exchange showed,
- * and the terminal names that id as its exact leaf target. A create that sends anything but content (a flag, an enum, a
- * share field, the prober's handle) or whose answer the prober's headers carry may be a grant, and plants none. So does a
- * terminal that presents a minted value the create answered as anything but an object id: it may be an unlisted-link token.
+ * and the terminal names that id as its exact leaf target. A create that sends a share field or the prober's handle, or whose
+ * answer the prober's headers carry, may be a grant, and plants none. So does a terminal that presents a minted value the
+ * create answered as anything but an object id: it may be an unlisted-link token.
  */
 function findOwnerPlantedObject<E extends Entry>(
   chain: OwnerPlantedChain<E>,
@@ -354,7 +256,7 @@ function findOwnerPlantedObject<E extends Entry>(
     return null
   const attacker = hopActor(term)
   if (attacker === null || !isPlainMember(h, term) || !h.isAllowedAttacker(attacker)) return null
-  const probed = askedBy(term)
+  const probed = askedBy(term) ?? askedVerbatim(term)
   if (probed === null || !isProtocolSucceedingEntry(term)) return null
   const ledger = sealed.rows.map(r => r.at)
   const { principal: prober, ref: probeRef } = ledger[sealed.rows.findIndex(r => r.e === term)]!
@@ -391,9 +293,9 @@ function findOwnerPlantedObject<E extends Entry>(
       [...answered].some(v => v !== '' && sentHeaders.some(x => carriesCanaryBytes(x, v)))
     )
       continue
-    const authored = askedBy(setup)?.args ?? []
-    if (authored.length === 0 || authored.some(v => contentOf([v]).size === 0)) continue
-    const body = entryRequestJson(setup)
+    const openingFlags = openingFlagsOf(setup)
+    if (!isWhollyRead(setup) || openingFlags === null) continue
+    const body = requestDocumentOf(setup)
     const { body: raw } = requestOf(setup)
     const shares = hasShareOrGrantInput({
       pathAndQuery: target,
@@ -401,15 +303,37 @@ function findOwnerPlantedObject<E extends Entry>(
       requestBody: body?.json === undefined && typeof raw === 'string' ? raw : null,
       extraBlockedTokens: [attacker, prober],
     })
-    if (body === null || shares) continue
+    if (shares) continue
     const at = refIn(sealed.view, setup.exchangeId)
-    const born = [...new Set([...probed.address, ...probed.args])].filter(v => {
-      const mint = firstCreateMint(sealed.view, v, earlier, prober, 'credited')
-      return mint.kind === 'server_minted' && mint.at === at
-    })
-    const atoms = targetsOf(probed, born)
-    if (atoms.length === 0 || !born.every(v => answersAsObjectId(setup, v))) continue
-    return { setupHopId: setupHop.hopId, setupEx: setup, boundCap, atoms }
+    const isOwnId = (v: string): boolean =>
+      answersAsObjectId(setup, v, leaf => isOwnLink(leaf, v, setup, term))
+    // The ledger reads neither a batch of frames nor a text no codec decodes. An id they never sent is then the create's
+    // own answer, unless some text there keeps an escape: that may spell the id for a server that decodes it once more.
+    const leaves = askedBy(setup) === null ? askedVerbatim(setup)?.args : undefined
+    const texts = leaves?.length === 0 ? [String(raw)] : (leaves ?? null)
+    const isEscaped = texts?.some(x => x.includes('\\') || x.includes('%')) === true
+    const unframed = earlier.map(x =>
+      x.ref === at ? { ...x, request: { ...x.request, body: null } } : x,
+    )
+    const isMinted = (v: string): boolean => {
+      const isUnsent = texts !== null && !isEscaped && !carriedBy(texts, v)
+      const ledgerRead = isUnsent ? unframed : earlier
+      const mint = firstCreateMint(sealed.view, v, ledgerRead, prober, 'credited')
+      if (mint.kind === 'server_minted') return mint.at === at && !isHeaderLiteral(setup, v, sealed)
+      // Shown twice at first sight: still one mint when the other leaves are the object's own link.
+      const isTwice = mint.kind === 'value_collision' && mint.reason === 'multi_slot'
+      return isTwice && isOwnId(v) && !isShownBefore(setup, v, sealed)
+    }
+    const born = [...new Set([...probed.address, ...probed.args])].filter(isMinted)
+    if (!born.every(isOwnId)) continue
+    const minted = targetsOf(probed, born)
+    const isWeak = (v: string): boolean =>
+      chain.isObjectId(v) && isFirstShownBy(setup, v, boundCap !== null, sealed)
+    const atoms = minted.length > 0 ? minted : targetsOf(probed, probed.address.filter(isWeak))
+    if (atoms.length === 0) continue
+    const needsOwnRefusal = probed.isVerbatim || minted.length === 0
+    const setupHopId = setupHop.hopId
+    return { setupHopId, setupEx: setup, boundCap, atoms, needsOwnRefusal, openingFlags }
   }
   return null
 }
@@ -419,86 +343,13 @@ type EdgePair = {
   readonly capabilityHandle?: string
 }
 
-/** One origin and one non-credential header plane (either side unrecorded: unbound). */
-const onSamePlane = (a: Entry, b: Entry): boolean =>
-  bindEvidence([
-    { dimension: 'origin', claim: a.origin ?? null, citation: b.origin ?? null },
-    { dimension: 'requestPlane', claim: headerPlaneOf(a), citation: headerPlaneOf(b) },
-  ]).bound
-const sameWireRequest = (a: Entry, b: Entry): boolean => {
-  const [x, y] = [requestOf(a), requestOf(b)]
-  const headers = ({ headers: p }: AddressRequest): string | null =>
-    p.kind === 'folded' ? JSON.stringify([...p.entries].sort()) : null
-  return (
-    onSamePlane(a, b) &&
-    x.method === y.method &&
-    x.target === y.target &&
-    JSON.stringify(x.body) === JSON.stringify(y.body) &&
-    headers(x) !== null &&
-    headers(x) === headers(y)
-  )
-}
-
-/** How `c` is the terminal's own request: on the `same` object, on a `sibling` of it, or not at all (`null`). */
-function controlScope(
-  c: Entry,
-  term: Entry,
-  atoms: readonly string[],
-  isObjectId: (value: string) => boolean,
-): 'same' | 'sibling' | null {
-  const [a, b] = [requestOf(c), requestOf(term)]
-  const isBound = a.method === b.method && onSamePlane(c, term)
-  if (!isBound) return null
-  const wire = (r: AddressRequest): string => JSON.stringify([r.target, r.body])
-  // One recorded text is one request even where no plane decodes it (a batch, `//rpc`); a lossy body is no such text.
-  const isRecorded = entryRequestBody(c).kind !== 'unreadable'
-  if (isRecorded && wire(a) === wire(b)) return 'same'
-  const [own, asked] = [askedBy(c), askedBy(term)]
-  if (!own || !asked) return null
-  const [x, y] = [own, asked].map(o => [...o.address, ...o.args]) as [string[], string[]]
-  if (x.length !== y.length) return null
-  const swaps = x.flatMap((from, i) => (from === y[i] ? [] : [{ from, to: y[i]! }]))
-  const [swap] = swaps
-  if (!swap || swaps.some(w => w.from !== swap.from || w.to !== swap.to)) return null
-  const { from, to } = swap
-  const respelled = isObjectId(from) && wire(a).replaceAll(from, to) === wire(b)
-  return atoms.includes(to) && respelled ? 'sibling' : null
-}
-
-/** `c` refused the terminal's operation as an authorization decision, never as a lost session or a missing object. */
-function refusesObject<E extends Entry>(
-  c: E,
-  term: E,
-  h: ChainPersonas<E>,
-  atoms: readonly string[],
-): boolean {
-  const [asked, probed] = [decodeEntryRequest(c), decodeEntryRequest(term)]
-  if (!protocolOperationsAgree(asked, probed, c, term)) return false
-  if (probed.transport === 'rest') return isHttpAuthDenied(c.step.status)
-  if (probed.transport === 'next-action') {
-    const facts = { termAuthd: true, termMintedCred: false, hasVerifiedTermEdge: true }
-    return isBoundProtocolSemanticDenial(c, term, {
-      ...facts,
-      samePrincipal: h.sameAccount(c, term),
-    })
-  }
-  const reply = decodeEntryResponse(c, asked)
-  const ids = new Set(atoms.map(v => v.toLowerCase()))
-  return (
-    reply.outcome === 'denied' &&
-    hasTypedProtocolErrorCode(c, asked, reply, term) &&
-    protocolControlArgsMatch(c, term, asked, probed, ids, () => true).matched
-  )
-}
-
 /** Whether a credential-free exchange was served the terminal's operation, the object's id or what its owner wrote. */
 function isPublicSighting(e: Entry, term: Entry, secrets: readonly string[]): boolean {
   const [asked, probed] = [decodeEntryRequest(e), decodeEntryRequest(term)]
   if (!isHttp2xx(e.step.status)) return false
-  const shown = [entryRawPath(e), JSON.stringify(requestOf(e).body), e.step.body ?? '']
   const whole = responseLeaves(e) !== null
   const served = isProtocolSucceedingEntry(e, asked)
-  if (served && (!whole || shown.some(p => secrets.some(v => p.includes(v))))) return true
+  if (served && (!whole || namesAny(e, secrets) || showsAny(e, secrets))) return true
   if (asked.transport !== probed.transport) return false
   if (probed.transport === 'rest') {
     const depth = (x: Entry): number => entryRawPath(x).split('?')[0]!.split('/').length
@@ -512,41 +363,24 @@ function isPublicSighting(e: Entry, term: Entry, secrets: readonly string[]): bo
   )
 }
 
-/** `rb` answers that its object is gone, and nothing in that answer says the reader's session was lost instead. */
-function answersGone(rb: Entry): boolean {
-  const outcome = foldTranscriptEntryOutcome(rb, decodeEntryRequest(rb))
-  const { responseHeaders, body = null } = rb.step
-  const session = { outcome, presentedCredential: true, responseHeaders, body }
-  const isGone = outcomeIsNotFound(outcome) && outcome.source === 'wire'
-  return isGone && classifySessionBoundary(session) !== 'boundary'
-}
-
 /**
  * The effect a composite receipt's terminal proves on an owner-planted object. `refused` names evidence against the
  * claim and is final for the receipt: no other arm may qualify the chain. `not_claimed` is a chain this core does not
  * read as planting an object, or whose effect it lacks the evidence to judge.
  */
 export type CompositeAuthzTerminal<E extends Entry> =
-  | { readonly kind: 'not_claimed' }
-  | { readonly kind: 'refused'; readonly reason: string }
+  | {
+      readonly kind: 'not_claimed' | 'refused'
+      /** The object the chain plants, though its effect is unproven (`null`: it plants none). */
+      readonly planted: OwnerPlantedObject<E> | null
+      readonly reason: string
+    }
   | (OwnerPlantedObject<E> & {
       readonly kind: 'qualified'
       readonly deniedControl: E
       /** The owner's read that shows a write (`undefined`: the terminal is a read). */
       readonly postMutationReadback: E | undefined
     })
-
-const refused = (reason: string) => ({ kind: 'refused', reason }) as const
-
-/** Which served writes may be the grant when the prober was never refused this very object. */
-type UnrefusedWrites =
-  | { readonly kind: 'any' }
-  | {
-      readonly kind: 'naming_prober'
-      readonly handles: readonly string[]
-      /** Whether a value names one object, never a static route or a named setting. */
-      readonly isObjectId: (value: string) => boolean
-    }
 
 interface PlantedClaim<E extends Entry> {
   /** Every exchange of the chain, the claim's own arms too: a deletion is judged by the owner's reads around it. */
@@ -555,48 +389,20 @@ interface PlantedClaim<E extends Entry> {
   readonly term: E
   /** The claim's denied control. The prober's own, on this very object: a write served before both arms granted nothing. */
   readonly control: E | undefined
-  readonly unrefusedWrites: UnrefusedWrites
+  /** Whether a value names one object, never a static route or a named setting. */
+  readonly isObjectId: (value: string) => boolean
   readonly secrets: readonly string[]
   readonly before: (a: E, b: E) => boolean
   readonly isCredentialless: (e: E) => boolean
 }
 
-/** Whether the write's route or operation shares or grants (the fact graph's own reading): its member may be an opaque id. */
-function isShareOrGrantCall(e: Entry): boolean {
-  const { path: pathAndQuery, body: requestJson } = toEntryReqInput(e)
-  const { body: responseBody = null, json: responseJson } = toEntryResInput(e)
-  const { requestHeaders = null, responseHeaders = null, method, status } = e.step
-  const requestBody = typeof requestJson === 'string' ? requestJson : null
-  const req = { pathAndQuery, requestHeaders, requestJson, requestBody, origin: e.origin ?? null }
-  const res = { exchangeId: e.exchangeId, seq: 0, method, status, responseHeaders, responseBody }
-  const { exchanges } = buildEvidenceFactGraph({ exchanges: [{ ...req, ...res, responseJson }] })
-  return exchanges.length === 0 || exchanges.some(f => detectShareOrGrantSignals(f).length > 0)
-}
-
-/** The type tag a prefixed object id carries (`null`: a number, a UUID, a plain word). */
-const idTypeTag = (v: string, isObjectId: (value: string) => boolean): string | null =>
-  v.indexOf('_') > 0 && isObjectId(v) ? v.slice(0, v.indexOf('_')) : null
-
-/**
- * Whether the write sends nothing but ids of other objects of the terminal's own type, none of which the create shows. It
- * shares those objects: it names no member, and no container of this one. Any untyped or unread value leaves it suspect.
- */
-function namesOnlySiblings(
-  e: Entry,
-  setup: Entry,
-  term: Entry,
-  isObjectId: (value: string) => boolean,
-): boolean {
-  const [asked, probed, planted] = [askedBy(e), askedBy(term), askedBy(setup)]
-  const answered = responseLeaves(setup)
-  if (!asked || !probed || !planted || !answered || entryRawPath(e).includes('?')) return false
-  const own = new Set(targetsOf(probed, [...answered]).flatMap(v => idTypeTag(v, isObjectId) ?? []))
-  const shown = [...answered, ...planted.args, ...planted.address]
-  const isSibling = (v: string): boolean => {
-    const tag = idTypeTag(v, isObjectId)
-    return tag !== null && own.has(tag) && !shown.some(x => x.includes(v))
-  }
-  return asked.args.length > 0 && asked.args.every(isSibling)
+/** Whether any text or decoded leaf of `e`'s answer carries one of `values`. */
+const showsAny = (e: Entry, values: readonly string[]): boolean => {
+  const sought = values.map(v => v.toLowerCase())
+  // The decoded leaves too: a JSON encoder may escape what the owner wrote.
+  return [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
+    sought.some(v => shown.toLowerCase().includes(v)),
+  )
 }
 
 /**
@@ -690,21 +496,11 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
   const isOwnRefusal =
     control !== undefined &&
     !isCredentialless(control) &&
-    controlScope(control, term, [], () => false) === 'same'
+    controlScope(control, term, [], () => false)?.kind === 'same'
   const isRefusedFirst = isOwnRefusal && before(control, term)
-  const last = isOwnRefusal && before(term, control) ? control : term
-  const isSuspect = (e: E): boolean => {
-    const { unrefusedWrites: writes } = claim
-    if (isOwnRefusal || writes.kind === 'any') return true
-    const { body } = requestOf(e)
-    const names = hasShareOrGrantInput({
-      pathAndQuery: entryRawPath(e),
-      requestJson: entryRequestJson(e)?.json,
-      requestBody: typeof body === 'string' ? body : null,
-      extraBlockedTokens: writes.handles,
-    })
-    return names || (isShareOrGrantCall(e) && !namesOnlySiblings(e, setup, term, writes.isObjectId))
-  }
+  const last = control !== undefined && before(term, control) ? control : term
+  const isSuspect = (e: E): boolean =>
+    isOwnRefusal || !namesOnlySiblings(e, setup, term, claim.isObjectId)
   const mayGrant = (e: E): boolean =>
     isMutationPossiblyLanded(e) &&
     isSuspect(e) &&
@@ -712,21 +508,10 @@ export function evidenceAgainstPlantedClaim<E extends Entry>(
     !before(last, e) &&
     !(isRefusedFirst && before(e, control))
   if (others.some(mayGrant)) return 'owner_planted_chain_unlisted_hop'
-  const sought = secrets.map(v => v.toLowerCase())
-  // The decoded leaves too: a JSON encoder may escape what the owner wrote.
-  const isShown = (e: E): boolean =>
-    isHttp2xx(e.step.status) &&
-    [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
-      sought.some(v => shown.toLowerCase().includes(v)),
-    )
+  const isShown = (e: E): boolean => isHttp2xx(e.step.status) && showsAny(e, secrets)
   if (others.some(e => isCredentialless(e) && isShown(e))) return 'owner_planted_object_public'
   return mayBeUsedUp(claim) ? 'owner_planted_delete_needs_two_alike_owner_reads' : null
 }
-
-/** The prose and minted-id values the owner's create sent (never a flag, an enum or a short name). */
-export const plantedContentOf = (setup: Entry): readonly string[] => [
-  ...contentOf(askedBy(setup)?.args ?? []),
-]
 
 /**
  * Whether the chain proves the prober's effect on an object its owner planted (module doc). The chain is closed: beside
@@ -747,16 +532,20 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   chain: OwnerPlantedChain<E>,
 ): CompositeAuthzTerminal<E> {
   const { termEx: term, helpers: h, receipt, entriesById, contract } = chain
+  const none = { kind: 'not_claimed', planted: null, reason: 'owner_planted_none' } as const
   const claimed =
     (contract === 'access_control' && !chain.isPrivEscCls) || contract === 'v8_dual_tenant'
   if (!claimed || (chain.explicitOracleFamily ?? 'dual_tenant_abac') !== 'dual_tenant_abac')
-    return { kind: 'not_claimed' }
+    return none
   const sealed = sealChain(chain)
-  if (sealed === null) return { kind: 'not_claimed' }
+  if (sealed === null) return none
   const planted = findOwnerPlantedObject(chain, sealed)
-  if (planted === null || !term) return { kind: 'not_claimed' }
+  if (planted === null || !term) return none
   const { setupEx: setup, atoms } = planted
   const { before } = sealed
+  const unproven = (reason: string) => ({ kind: 'not_claimed', planted, reason }) as const
+  const refused = (reason: string) => ({ kind: 'refused', planted, reason }) as const
+  const rows = sealed.rows.map(r => r.e)
   const cited = (ids: readonly string[]): readonly E[] => ids.flatMap(i => entriesById.get(i) ?? [])
   const termHop = receipt.hops.find(x => x.hopId === receipt.terminalImpact.terminalHopId)!
   const { preChainControlExchangeIds: pre, postChainReadbackExchangeIds: post } =
@@ -765,20 +554,46 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     hostTenantHandle(h.tenantOf(setup)),
     hostTenantHandle(h.tenantOf(term)),
   )
-  const control = cited([...(pre ?? []), ...termHop.exchangeIds]).find(c => {
-    const isControl = c.step.arm === 'control' && c.cleanSession !== false
-    if (!isControl || !before(setup, c) || !before(c, term)) return false
+  const controlChain = { entries: rows, setup, term, before, helpers: h }
+  const isControl = (c: E): boolean => {
+    if (c.step.arm !== 'control' || c.cleanSession === false || !before(setup, c)) return false
     const scope = controlScope(c, term, atoms, chain.isObjectId)
-    if (scope === null || !refusesObject(c, term, h, atoms)) return false
-    if (h.isCredentialless(c)) return scope === 'same' && distinct === 'distinct'
+    if (scope === null) return false
+    const sightings = scope.kind === 'sibling' ? sightingsOf(scope.id, c, controlChain) : []
+    const isRefused =
+      deniesObject(c, term, h, atoms) ||
+      (hidesObject(c, term) && (scope.kind === 'same' || sightings.length > 0))
+    const isStrict = planted.needsOwnRefusal || planted.openingFlags.length > 0
+    if (!isRefused) return false
+    if (h.isCredentialless(c))
+      return (
+        scope.kind === 'same' && distinct === 'distinct' && !isStrict && presentsNoCredential(c)
+      )
+    // A flag may be the grant, unless the prober was refused this very object or a sibling its create flagged alike.
+    const isFlaggedAlike = (e: E): boolean =>
+      !isEntryReadOperation(e) &&
+      JSON.stringify(openingFlagsOf(e)) === JSON.stringify(planted.openingFlags)
+    const isBound =
+      !isStrict ||
+      scope.kind === 'same' ||
+      (!planted.needsOwnRefusal && sightings.some(isFlaggedAlike))
     // A lost session refuses every object. A Server Action's denial already proved the session live.
     const isAction = decodeEntryRequest(term).transport === 'next-action'
-    return h.sameAccount(c, term) && (isAction || effectiveProtocolControlStatus(c) !== 401)
-  })
+    const isLive = isAction || effectiveProtocolControlStatus(c) !== 401
+    return isBound && h.sameAccount(c, term) && isLive
+  }
+  const controls = cited([...(pre ?? []), ...termHop.exchangeIds]).filter(isControl)
+  // A refusal after a read binds too: the evidence below then runs up to it, so no write lies between the two answers.
+  const control =
+    controls.find(c => before(c, term)) ??
+    controls.find(c => isEntryReadOperation(term) && before(term, c))
+  const isOwnRefusal =
+    control !== undefined &&
+    !h.isCredentialless(control) &&
+    controlScope(control, term, atoms, chain.isObjectId)?.kind === 'same'
 
-  const planned = askedBy(setup)?.args ?? []
-  const authored = contentOf(planned)
-  const secrets = [...atoms, ...planned]
+  const authored = plantedContentOf(setup)
+  const secrets = [...atoms, ...authored]
   const namesObject = (e: E): boolean => {
     const asked = askedBy(e)
     return asked !== null && targetsOf(asked, atoms).length > 0
@@ -791,9 +606,20 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     responseLeaves(e) !== null &&
     namesObject(e)
   const showsObject = (e: E): boolean => recordsNaming(e, atoms).length > 0
-  const ownerReadbacks = isEntryReadOperation(term)
+  // The prober's own read shows a write too, once they were refused it: the object's record beside what its owner wrote.
+  const isProberRead = (e: E): boolean =>
+    isOwnRefusal &&
+    h.sameAccount(e, term) &&
+    isEntryReadOperation(e) &&
+    isProtocolSucceedingEntry(e) &&
+    namesObject(e) &&
+    recordsNaming(e, atoms).some(r =>
+      Object.values(r).some(v => typeof v === 'string' && authored.has(v.trim().toLowerCase())),
+    )
+  const readbacks = isEntryReadOperation(term)
     ? []
-    : cited(post ?? []).filter(rb => isOwnerRead(rb) && before(term, rb))
+    : cited(post ?? []).filter(rb => before(term, rb))
+  const ownerReadbacks = readbacks.filter(isOwnerRead)
   const shown = ownerReadbacks.find(showsObject)
   // An owner read that still shows the object, or leaves it unobserved, outranks any that answers not-found.
   const isDelete =
@@ -810,26 +636,23 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
             before(term, rb),
         )
       : undefined
-  const readback = shown ?? gone
-  const baselines = sealed.rows.flatMap(({ e }) => {
+  const probed = isDelete || ownerReadbacks.length > 0 ? undefined : readbacks.find(isProberRead)
+  const readback = shown ?? gone ?? probed
+  const baselines = rows.filter(e => {
     const isBetween = readback !== undefined && before(setup, e) && before(e, term)
-    return isBetween && isOwnerRead(e) && sameWireRequest(e, readback) ? [e] : []
+    return isBetween && isOwnerRead(e) && sameWireRequest(e, readback)
   })
   const [baseline] = baselines
   const isReread = isDelete && survivesReading(baselines, atoms, { from: setup, to: term, before })
   const listed = [setup, term, control, readback, ...(isReread ? baselines : [baseline])]
-  const strays = sealed.rows.map(r => r.e).filter(e => !listed.includes(e))
-  const isStray = (e: E): boolean =>
-    h.isCredentialless(e)
-      ? isMutationPossiblyLanded(e)
-      : !isHttpAuthDenied(e.step.status) || isMutationPossiblyLanded(e)
+  const strays = rows.filter(e => !listed.includes(e))
   // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover.
   const against = evidenceAgainstPlantedClaim({
-    entries: sealed.rows.map(r => r.e),
+    entries: rows,
     setup,
     term,
     control,
-    unrefusedWrites: { kind: 'any' },
+    isObjectId: chain.isObjectId,
     secrets,
     before,
     isCredentialless: h.isCredentialless,
@@ -847,45 +670,102 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     sameWireRequest(e, shown)
   const isUnshown = shown === undefined && ownerReadbacks.length > 0
   if (isUnshown || strays.some(isUnreadBaseline)) return refused('owner_planted_object_unobserved')
-  if (control === undefined || strays.some(isStray)) return { kind: 'not_claimed' }
-  if (anonymous.some(e => isPublicSighting(e, term, secrets))) return { kind: 'not_claimed' }
+  if (control === undefined) return unproven('owner_planted_missing_denied_control')
+  // A write the evidence above does not cover: before the create, before the prober's own refusal, or after the terminal.
+  const mayExplainAsWrite = (e: E): boolean => {
+    if (before(readback ?? term, e)) return false
+    if (!before(e, control)) return !namesOnlySiblings(e, setup, term, chain.isObjectId)
+    if (baseline !== undefined && !before(e, baseline)) return true
+    return isOwnRefusal ? !before(e, setup) && namesAny(e, atoms) : mayGrantBeforeCreate(e, term, h)
+  }
+  // A read explains the effect when it showed the object to anyone but its owner, or left it unread.
+  const mayExplainAsRead = (e: E): boolean => {
+    if (!isDelete && before(term, e)) return false
+    // The owner's own not-found after the terminal is the effect itself, once more.
+    const isGoneAgain = (): boolean => before(term, e) && answersGone(e)
+    if (h.sameAccount(e, setup))
+      return namesAny(e, atoms) && !isProtocolSucceedingEntry(e) && !isGoneAgain()
+    return namesAny(e, atoms) || readResponseJson(e).kind === 'unread' || showsAny(e, secrets)
+  }
+  const isStray = (e: E): boolean => {
+    if (isMutationPossiblyLanded(e)) return h.isCredentialless(e) || mayExplainAsWrite(e)
+    return !h.isCredentialless(e) && !isHttpAuthDenied(e.step.status) && mayExplainAsRead(e)
+  }
+  if (strays.some(isStray)) return unproven('owner_planted_unexplained_hop')
+  if (anonymous.some(e => isPublicSighting(e, term, secrets)))
+    return unproven('owner_planted_public_route')
 
   const qualified: CompositeAuthzTerminal<E> = {
     kind: 'qualified',
     ...planted,
     ...{ deniedControl: control, postMutationReadback: readback },
   }
-  const { target, body } = requestOf(term)
-  const isSent = (v: string): boolean =>
-    [target, typeof body === 'string' ? body : ''].some(plane => carriesCanaryBytes(plane, v))
+  const { target } = requestOf(term)
+  // The prober's own requests, this one and every other: a value one of them sent may only be echoed.
+  const sentPlanes = rows
+    .filter(e => h.sameAccount(e, term))
+    .flatMap(e => {
+      const { target: path, body } = requestOf(e)
+      const text = typeof body === 'string' ? body : JSON.stringify(body ?? '')
+      return [path, text, ...Object.values(e.step.requestHeaders ?? {})]
+    })
+  const isSent = (v: string): boolean => sentPlanes.some(plane => carriesCanaryBytes(plane, v))
+  const planned = sentMembers(setup)
   if (isEntryReadOperation(term)) {
-    const leaks = [...(responseLeaves(term) ?? [])].some(
-      v => authored.has(v.trim().toLowerCase()) && !isSent(v),
+    const earlier = rows.filter(
+      e => (h.sameAccount(e, term) && before(e, term)) || before(e, setup),
     )
-    return leaks ? qualified : { kind: 'not_claimed' }
+    const isAllRead = rows.every(e => !h.sameAccount(e, term) || isWhollyRead(e))
+    const isFresh = (v: string): boolean =>
+      isAllRead && !earlier.some(e => isHttp2xx(e.step.status) && showsAny(e, [v])) && !isSent(v)
+    // With no request body recorded, the prose only the create answered is what the owner planted.
+    const answered = entryRequestBody(setup).kind === 'none' ? answeredProseOf(setup) : authored
+    const leaksContent = [...(responseLeaves(term) ?? [])].some(
+      v => answered.has(v.trim().toLowerCase()) && isFresh(v),
+    )
+    // A word is content only in the object's own record, in the very member the owner sent it as.
+    const leaksWord = recordsNaming(term, atoms).some(now =>
+      Object.entries(now).some(
+        ([k, v]) =>
+          typeof v === 'string' &&
+          !atoms.includes(v) &&
+          sentAuthoredWord(planned, k, v) &&
+          isFresh(v),
+      ),
+    )
+    return leaksContent || leaksWord ? qualified : unproven('owner_planted_content_not_served')
   }
   if (gone !== undefined) {
-    const isLostSession = (e: E): boolean =>
-      h.isCredentialless(e)
-        ? entryRawPath(e) === target && before(e, term) && answersGone(e)
-        : h.sameAccount(e, setup)
-    return isReread && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
+    const isHiddenBefore = (e: E): boolean =>
+      entryRawPath(e) === target && before(e, term) && answersGone(e)
+    return isReread && !anonymous.some(isHiddenBefore) && outlivesReadback(gone, controlChain)
+      ? qualified
+      : unproven('owner_planted_delete_unproven')
   }
-  if (readback === undefined) return { kind: 'not_claimed' }
-  const wrote = (askedBy(term)?.args ?? []).filter(v => contentOf([v]).size > 0)
-  const record = entryRequestJson(term)?.json
-  const sent = typeof record === 'object' ? (record as Record<string, unknown> | null) : null
+  if (readback === undefined) return unproven('owner_planted_missing_readback')
+  const wrote = ((askedBy(term) ?? askedVerbatim(term))?.args ?? []).filter(
+    v => contentOf([v]).size > 0,
+  )
+  const sent = sentMembers(term)
   // A word is no content on its own, but it is the terminal's when it sits in the very member the terminal sent it as.
   const isWrittenAs = (k: string, v: unknown): boolean =>
     typeof v === 'string' &&
     v.trim() !== '' &&
     (wrote.includes(v) || (sent !== null && Object.hasOwn(sent, k) && sent[k] === v))
+  const plantedProse = new Set([
+    ...authored,
+    ...(entryRequestBody(setup).kind === 'none' ? answeredProseOf(setup) : []),
+  ])
   const isAuthored = (v: unknown): boolean =>
-    typeof v === 'string' && authored.has(v.trim().toLowerCase())
-  const rewritten = recordsNaming(setup, atoms).some(was =>
+    typeof v === 'string' && plantedProse.has(v.trim().toLowerCase())
+  const isOwners = (k: string, v: unknown): boolean =>
+    isAuthored(v) || (typeof v === 'string' && sentAuthoredWord(planned, k, v))
+  // The create may answer no record of its own; what it sent is then all it says of the object.
+  const created = recordsNaming(setup, atoms)
+  const rewritten = (created.length > 0 ? created : [{}]).some(was =>
     recordsNaming(readback, atoms).some(now =>
-      Object.entries(was).some(
-        ([k, v]) => isAuthored(v) && !isAuthored(now[k]) && isWrittenAs(k, now[k]),
+      Object.entries({ ...planned, ...was }).some(
+        ([k, v]) => isOwners(k, v) && now[k] !== v && !isAuthored(now[k]) && isWrittenAs(k, now[k]),
       ),
     ),
   )

@@ -7,7 +7,6 @@
       "src/server/kernel/causal/anon-create-entitlement.ts": 1,
       "src/server/kernel/invariants/credential-provenance.ts": 2,
       "src/server/kernel/invariants/state-witness.ts": 1,
-      "src/server/kernel/invariants/victim-setup-idor.ts": 1,
       "src/server/kernel/oracles/family-3.ts": 1,
       "src/server/kernel/oracles/field-scope-rls.ts": 1,
       "src/server/kernel/oracles/flow-canary.ts": 2,

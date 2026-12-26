@@ -178,8 +178,16 @@ function unquotePairs(text: string): string {
 const TRANSCRIPT_HEAD = '--part '
 const PART_FIELDS: ReadonlySet<string> = new Set(['name', 'filename', 'contentType', 'value'])
 
+/** One declared-text part of a host part record. `line`: its raw head line (transcript only). */
+export interface HostPartField {
+  readonly line?: string
+  readonly name: string
+  readonly filename?: string
+  readonly value: string
+}
+
 /**
- * The leaves of a host part record whose every part is declared text: the prove transcript (`--part name="n"[;
+ * The parts of a host part record whose every part is declared text: the prove transcript (`--part name="n"[;
  * filename="f"][; type="t"]` + CRLF + content per part, an untyped part sent with no `Content-Type`: RFC 7578
  * `text/plain`; per part its raw head line, its JSON-decoded `name` / `filename` and its raw content) or the live JSON
  * part list (`live-wire-body.ts` `recordedRequestBody`: `{ name, filename?, contentType?, value }`, an untyped text part
@@ -187,21 +195,22 @@ const PART_FIELDS: ReadonlySet<string> = new Set(['name', 'filename', 'contentTy
  * wrapper). A hashed (`content`) part, any other field, a repeated key or a transcript head line (a value spelling one
  * included) that does not parse reads `null`.
  */
-function hostPartLeaves(body: string): readonly string[] | null {
+export function hostPartFields(body: string): readonly HostPartField[] | null {
   if (body.startsWith(TRANSCRIPT_HEAD)) {
-    const leaves: string[] = []
+    const fields: HostPartField[] = []
     for (const seg of `\r\n${body}`.split(`\r\n${TRANSCRIPT_HEAD}`).slice(1)) {
       const eol = seg.indexOf('\r\n')
       const line = eol < 0 ? seg : seg.slice(0, eol)
       const head = transcriptHead(line)
       if (head === null || (head.type !== undefined && !isTextType(head.type))) return null
-      leaves.push(line, head.name, head.filename ?? '', eol < 0 ? '' : seg.slice(eol + 2))
+      const { type: _type, ...named } = head
+      fields.push({ line, ...named, value: eol < 0 ? '' : seg.slice(eol + 2) })
     }
-    return leaves
+    return fields
   }
   const list = jsonReading(body)
   if (!Array.isArray(list) || list.length === 0) return null
-  const leaves: string[] = []
+  const fields: HostPartField[] = []
   for (const p of list as unknown[]) {
     if (typeof p !== 'object' || p === null || Array.isArray(p)) return null
     const part = p as Record<string, unknown>
@@ -214,10 +223,17 @@ function hostPartLeaves(body: string): readonly string[] | null {
       (type !== undefined && (typeof type !== 'string' || !isTextType(type)))
     )
       return null
-    leaves.push(name, filename ?? '', value)
+    fields.push({ name, ...(filename === undefined ? {} : { filename }), value })
   }
-  return leaves
+  return fields
 }
+
+/** Every leaf of a host part record ({@link hostPartFields}). */
+const hostPartLeaves = (body: string): readonly string[] | null =>
+  hostPartFields(body)?.flatMap(({ line, name, filename = '', value }) => [
+    ...(line === undefined ? [] : [line]),
+    ...[name, filename, value],
+  ]) ?? null
 
 /**
  * A prove transcript part head (after `--part `) as its JSON-decoded fields, or `null` when the head is not exactly

@@ -16,7 +16,7 @@
       "src/server/kernel/floor/recipe-verdicts.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/invariants/state-witness.ts",
-      "src/server/kernel/invariants/victim-setup-idor.ts",
+      "src/server/kernel/authz/composite-authz-adapter.ts",
       "src/server/kernel/support/signed-url-mint.ts",
       "src/server/kernel/support/stale-privilege-guard.ts",
       "src/server/oracle-invariants.ts",
