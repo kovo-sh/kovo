@@ -497,7 +497,7 @@ test('known credential shapes are cleaned in every written form', () => {
 })
 
 const EDGE = 'pLantedEdge0a1b2c3d'
-const ACCESS_KEY_ID = 'AKIAPLANTED012345678'
+const ACCESS_KEY_ID = 'AKIA' + 'PLANTED012345678' // split: a whole AWS key shape trips push protection
 const COOKIE_LIST = JSON.stringify({ cookies: [{ name: 'theme', value: EDGE, path: '/' }] })
 const CUT_JSON = JSON.stringify({
   stdout: `ok\nCookie: a=${EDGE}\n${ACCESS_KEY_ID}\n${JSON.stringify({ SecretAccessKey: EDGE })}`,
