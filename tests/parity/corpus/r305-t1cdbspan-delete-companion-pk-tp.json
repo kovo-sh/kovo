@@ -62,12 +62,12 @@
         64
       ],
       "prb": [
-        69,
-        70
+        701,
+        702
       ],
       "after": [
-        73,
-        74
+        7031,
+        7032
       ],
       "anon1": [
         65,
@@ -277,8 +277,8 @@
                 "phase": "sPreProbe",
                 "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
                 "span": {
-                  "startOrder": 67,
-                  "endOrder": 68
+                  "startOrder": 661,
+                  "endOrder": 662
                 },
                 "catalogDigest": "catalog-1",
                 "tables": [
@@ -370,7 +370,7 @@
                   "rowCount": 3,
                   "digest": "26142f0738bc59af84f5705ffc0b899babff47a4bd5a3bbd8d97b7025d97df5b"
                 },
-                "hostSignature": "2ddca16854630b0d0a6e3407b9197f79391cbfe40b4c8a16eec22cffb6223c3c"
+                "hostSignature": "8d8edcdbd8fabeac7db9809bb1a0dc734e6383735e622240f3d3da24bf2700ac"
               },
               "sPostProbe": {
                 "kind": "read",
@@ -380,8 +380,8 @@
                   "phase": "sPostProbe",
                   "ownershipDigest": "a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4",
                   "span": {
-                    "startOrder": 71,
-                    "endOrder": 72
+                    "startOrder": 7021,
+                    "endOrder": 7022
                   },
                   "catalogDigest": "catalog-1",
                   "tables": [
@@ -454,7 +454,7 @@
                     "rowCount": 3,
                     "digest": "fb1a238756b8ce41137cf709b0756cdfe1c7bd61f4429758f678c24085ece6fb"
                   },
-                  "hostSignature": "7bcc2043fa871a2766b5a344ed8c6a5a8b8372cf1155a7610cd32f30b0424916"
+                  "hostSignature": "45585f169022e49d05cded29827f26b31ea196a6da6be96b18134b164008f32d"
                 }
               },
               "originQuiesce": {
@@ -464,14 +464,14 @@
                 "ownMutatingExchanges": 2,
                 "epochDelta": 2,
                 "windowStartOrder": 1,
-                "windowEndOrder": 800
+                "windowEndOrder": 8000
               }
             }
           },
           "anchor": {
             "exchangeId": "prb",
-            "sentOrder": 69,
-            "doneOrder": 70
+            "sentOrder": 701,
+            "doneOrder": 702
           }
         }
       ],
@@ -496,8 +496,8 @@
         {
           "span": {
             "exchangeId": "prb",
-            "sentOrder": 69,
-            "doneOrder": 70
+            "sentOrder": 701,
+            "doneOrder": 702
           },
           "principal": "member_b\u0000tenant-b",
           "roleTier": "member",
