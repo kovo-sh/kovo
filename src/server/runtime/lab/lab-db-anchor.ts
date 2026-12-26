@@ -36,6 +36,7 @@ import {
   parseMounts,
   parseRamMounts,
 } from './lab-db-discovery.ts'
+import { engineItems, readEngineList, readEngineStrings } from './lab-engine-list.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
@@ -106,9 +107,6 @@ const run = (exec: DbPlantExecutor, argv: string[], signal: AbortSignal): Promis
 
 export const shortId = (id: string): string => id.slice(0, 12)
 
-const stringList = (raw: unknown): string[] =>
-  Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string' && s.length > 0) : []
-
 /** `inspect {{json .NetworkSettings.Networks}}` (null / absent: no networks). Throws on any other shape. */
 function parseEndpoints(raw: unknown): NetworkEndpoint[] {
   if (raw === null || raw === undefined) return []
@@ -118,8 +116,9 @@ function parseEndpoints(raw: unknown): NetworkEndpoint[] {
     const endpoint = ep as { NetworkID?: unknown; Aliases?: unknown; DNSNames?: unknown } | null
     if (typeof endpoint?.NetworkID !== 'string' || endpoint.NetworkID.length === 0)
       throw new Error('container engine: a network endpoint has no NetworkID')
-    const names = [...new Set([...stringList(endpoint.Aliases), ...stringList(endpoint.DNSNames)])]
-    return { network: endpoint.NetworkID, names: names.sort() }
+    const aliases = engineItems(readEngineStrings(endpoint.Aliases, 'Aliases'))
+    const dnsNames = engineItems(readEngineStrings(endpoint.DNSNames, 'DNSNames'))
+    return { network: endpoint.NetworkID, names: [...new Set([...aliases, ...dnsNames])].sort() }
   })
 }
 
@@ -144,7 +143,7 @@ export async function inspectContainerMeta(
     return { kind: 'unreadable', id, detail: `inspect@${shortId(id)}: no container document` }
   const [name, envList, workdir, mounts, networks, tmpfs, ipcMode] = raw as unknown[]
   const env = new Map<string, string>()
-  for (const kv of Array.isArray(envList) ? envList : []) {
+  for (const kv of engineItems(readEngineList(envList, '.Config.Env'))) {
     if (typeof kv !== 'string' || !kv.includes('=')) continue
     env.set(kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1))
   }

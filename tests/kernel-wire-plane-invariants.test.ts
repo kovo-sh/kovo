@@ -30,6 +30,7 @@ test('the violating fixture trips every fixture ban', () => {
     'bare-numeral',
     'last-wins-param',
     'json-without-wire-body',
+    'rounded-numerals',
   ])
     assert.ok(found.includes(` ${ban}: `), ban)
 })

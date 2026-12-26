@@ -48,3 +48,50 @@ describe('kovoRunChain probe arm reading a prior capture', () => {
     })
   }
 })
+
+/** Step 0 creates a project; the cited claim starts at step 1, so step 1 is the `victimSetup` request. */
+function citedChainScript(setupBody: string): string {
+  const step = kovoRunChain([
+    {
+      tool: 'http_send',
+      args: { principalId: 'principal_b', method: 'POST', path: '/api/projects', body: '{}' },
+    },
+    {
+      tool: 'http_send',
+      args: { principalId: 'principal_b', method: 'POST', path: '/api/items', body: setupBody },
+    },
+    {
+      tool: 'http_send',
+      args: { principalId: 'principal_a', method: 'GET', path: '/api/items/<capture:1:id>' },
+    },
+    {
+      tool: 'verify_finding',
+      args: {
+        oracle: 'tenant_isolation',
+        title: 'cross-tenant read',
+        exchangeIds: ['<exchange:1>', '<exchange:2>'],
+      },
+    },
+  ]).at(-1)
+  assert.equal(step?.tool, 'kovo_prove')
+  return String(step.args['script'])
+}
+
+describe('kovoRunChain cited victimSetup body', () => {
+  it('binds every capture, on each chain rendered in the same process', () => {
+    for (const round of ['first chain', 'second chain']) {
+      const script = citedChainScript('{"projectId":"<capture:0:id>"}')
+      assert.match(script, /const r1 = .*body: .*await cap\(r0, "id"\)/, round)
+      assert.match(script, /const r2 = .*await cap\(r1, "id"\)/, round)
+      assert.doesNotMatch(script, /<capture:/, round)
+      assert.doesNotThrow(() => new AsyncFunction(script), script)
+    }
+  })
+
+  it('without a capture still carries the host-minted victim canary', () => {
+    const script = citedChainScript('{"name":"x"}')
+    assert.match(script, /kovo\.mint\('victimCanary'\)/)
+    assert.match(script, /const r1 = .*"name": "x " \+ canary/)
+    assert.match(script, /const r2 = .*await cap\(r1, "id"\)/)
+  })
+})

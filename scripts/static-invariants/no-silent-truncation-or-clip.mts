@@ -11,8 +11,14 @@
  *  - `ceiling-as-target-error`: a `json_oversized` reading, or a `<text>.length > <ceiling>` test, answered with
  *    `outcome: 'error'` (use `host_ceiling`); the length test may not answer a bare `truncated: true` (no `kind` tag)
  *    either, which reads like a stream the target cut.
+ *  - `unread-as-data-free` (review, codecs): review code reads `.hasSubstantiveData` only through {@link REPLY_SERVING_OWNER}
+ *    (an unread body is no refusal); a codec never states `hasSubstantiveData: false` past a cap (`.overflow`,
+ *    `<items>.length > max…`), nor over the facts it folded from items it had classified;
+ *  - `silent-depth-clip` (`discovery/**`, `verify/inline/**`): a `depth` ceiling answered by a bare `continue` / `return`, or
+ *    by the partial collection, with nothing recording the clip beside it;
+ *  - `route-collision-dropped` (route-IR producers): `if (byKey.has(key)) continue`, neither merged nor counted.
  *
- * Three shapes hold everywhere. `silent-json-walk` does not yet: {@link WALK_DEBT} names the kernel walks that predate the
+ * The first two and `ceiling-as-target-error` hold everywhere. `silent-json-walk` does not yet: {@link WALK_DEBT} names the kernel walks that predate the
  * rule, so a new one fails and a migrated one must leave the list.
  *
  * A ceiling is a numeric literal or an UPPER_CASE constant (bare or as a member), never a local index.
@@ -29,6 +35,18 @@ const ROOTS = [
   'src/server/core/json',
   'src/server/boundary/identity',
 ] as const
+const REVIEW = 'src/server/verify/policy-corroboration'
+const CODECS = 'src/server/protocol/codecs'
+const DISCOVERY = 'src/server/discovery'
+/** Walkers of target and spec documents, whose reader must learn that a depth ceiling hid nodes. */
+const DOCUMENT_WALKERS = [DISCOVERY, 'src/server/verify/inline'] as const
+/** What turns declared or parsed routes into route-IR records. */
+const ROUTE_IR_PRODUCERS = [
+  `${DISCOVERY}/route-ir`,
+  `${DISCOVERY}/providers/code-routes.ts`,
+] as const
+/** The module that reads a decoded reply as `served | data_free | unread`. */
+const REPLY_SERVING_OWNER = `${REVIEW}/reply-serving.ts`
 /** The module that owns `WireHeaderValue`. */
 const HEADER_VALUE_OWNER = 'src/server/kernel/evidence-view/wire-leaf-primitives.ts'
 /**
@@ -54,7 +72,14 @@ const HEADER_RECORDS: ReadonlySet<string> = new Set([
   'responseHeaders',
 ])
 
-type Shape = 'clipped-loop' | 'clipped-header' | 'silent-json-walk' | 'ceiling-as-target-error'
+type Shape =
+  | 'clipped-loop'
+  | 'clipped-header'
+  | 'silent-json-walk'
+  | 'ceiling-as-target-error'
+  | 'unread-as-data-free'
+  | 'silent-depth-clip'
+  | 'route-collision-dropped'
 interface Hit {
   readonly node: ts.Node
   readonly shape: Shape
@@ -292,6 +317,126 @@ function ceilingErrors(sf: ts.SourceFile, out: Hit[]): void {
   visit(sf)
 }
 
+const statesDataFree = (n: ts.Node): boolean =>
+  ts.isPropertyAssignment(n) &&
+  n.name.getText() === 'hasSubstantiveData' &&
+  n.initializer.kind === K.FalseKeyword
+/** `<frame>.overflow`, or `<items>.length > max…`: some item was never read. */
+const pastItemCap = (test: ts.Node): boolean =>
+  some(
+    test,
+    x =>
+      (ts.isPropertyAccessExpression(x) && x.name.text === 'overflow') ||
+      (ts.isBinaryExpression(x) &&
+        x.operatorToken.kind === K.GreaterThanToken &&
+        ts.isPropertyAccessExpression(x.left) &&
+        x.left.name.text === 'length' &&
+        (isCeiling(x.right) || (ts.isIdentifier(x.right) && x.right.text.startsWith('max')))),
+  )
+const FOLDS: ReadonlySet<string> = new Set(['worstFacts', 'foldItems'])
+/** `worstFacts(items…)` over items read elsewhere: a list written on the spot carries no data the fold could drop. */
+const foldsItems = (e: ts.Expression): boolean => {
+  const x = unwrapExpression(e)
+  return (
+    ts.isCallExpression(x) &&
+    ts.isIdentifier(x.expression) &&
+    FOLDS.has(x.expression.text) &&
+    x.arguments.some(a => !ts.isArrayLiteralExpression(unwrapExpression(a)))
+  )
+}
+function dataFreeClaims(sf: ts.SourceFile, out: Hit[]): void {
+  const folded = new Set<string>()
+  const index = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && n.initializer && ts.isIdentifier(n.name))
+      if (foldsItems(n.initializer)) folded.add(n.name.text)
+    ts.forEachChild(n, index)
+  }
+  index(sf)
+  const visit = (n: ts.Node): void => {
+    const arm = ts.isIfStatement(n)
+      ? pastItemCap(n.expression) && n.thenStatement
+      : ts.isConditionalExpression(n) && pastItemCap(n.condition) && n.whenTrue
+    const overFold =
+      ts.isObjectLiteralExpression(n) &&
+      n.properties.some(statesDataFree) &&
+      n.properties.some(
+        p =>
+          ts.isSpreadAssignment(p) &&
+          (foldsItems(p.expression) ||
+            (ts.isIdentifier(p.expression) && folded.has(p.expression.text))),
+      )
+    if ((arm && some(arm, statesDataFree)) || overFold)
+      out.push({ node: n, shape: 'unread-as-data-free' })
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+}
+function rawDataReads(sf: ts.SourceFile, out: Hit[]): void {
+  const visit = (n: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(n) && n.name.text === 'hasSubstantiveData')
+      out.push({ node: n, shape: 'unread-as-data-free' })
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+}
+
+/** `depth > 8`, `depth >= MAX_DEPTH`, `depth >= maxDepth`, `depth + 1 > budget.maxDepth`. */
+const overDepth = (test: ts.Node): boolean =>
+  some(test, x => {
+    if (!ts.isBinaryExpression(x)) return false
+    const op = x.operatorToken.kind
+    if (op !== K.GreaterThanToken && op !== K.GreaterThanEqualsToken) return false
+    const right = unwrapExpression(x.right)
+    const bound = ts.isPropertyAccessExpression(right) ? right.name : right
+    const isBound = isCeiling(right) || (ts.isIdentifier(bound) && bound.text === 'maxDepth')
+    return isBound && some(x.left, l => ts.isIdentifier(l) && l.text === 'depth')
+  })
+/** Whether a guard's branch does nothing but leave, with no value or with the bare collection. */
+function leavesSilently(s: ts.Statement): boolean {
+  const [only, ...rest] = branch(s)
+  if (only === undefined || rest.length > 0) return false
+  if (ts.isContinueStatement(only)) return true
+  if (!ts.isReturnStatement(only)) return false
+  const value = only.expression && unwrapExpression(only.expression)
+  return (
+    value === undefined ||
+    ts.isIdentifier(value) ||
+    (ts.isArrayLiteralExpression(value) && value.elements.length === 0)
+  )
+}
+const silentDepthClip = (n: ts.Node): boolean =>
+  ts.isIfStatement(n) && overDepth(n.expression) && leavesSilently(n.thenStatement)
+
+const droppedCollision = (n: ts.Node): boolean => {
+  if (!ts.isIfStatement(n) || !leavesSilently(n.thenStatement)) return false
+  const test = unwrapExpression(n.expression)
+  return (
+    ts.isCallExpression(test) &&
+    ts.isPropertyAccessExpression(test.expression) &&
+    test.expression.name.text === 'has' &&
+    test.arguments.some(a =>
+      some(a, x => ts.isIdentifier(x) && x.text.toLowerCase().endsWith('key')),
+    )
+  )
+}
+const within = (rel: string, roots: readonly string[]): boolean =>
+  roots.some(root => rel === root || rel.startsWith(`${root}/`))
+/** The shapes of one module family, outside {@link ROOTS}' own. */
+function scopedHits(rel: string, sf: ts.SourceFile): Hit[] {
+  const out: Hit[] = []
+  if (within(rel, [CODECS])) dataFreeClaims(sf, out)
+  if (within(rel, [REVIEW]) && rel !== REPLY_SERVING_OWNER) rawDataReads(sf, out)
+  const walker = within(rel, DOCUMENT_WALKERS)
+  const producer = within(rel, ROUTE_IR_PRODUCERS)
+  const visit = (n: ts.Node): void => {
+    if (walker && silentDepthClip(n)) out.push({ node: n, shape: 'silent-depth-clip' })
+    if (producer && droppedCollision(n)) out.push({ node: n, shape: 'route-collision-dropped' })
+    ts.forEachChild(n, visit)
+  }
+  if (walker || producer) visit(sf)
+  return out
+}
+
 const FIX: Readonly<Record<Shape, string>> = {
   'clipped-loop':
     'returns a raw collection cut at a ceiling; return a tagged clipped / complete result',
@@ -299,6 +444,12 @@ const FIX: Readonly<Record<Shape, string>> = {
   'silent-json-walk': 'stops at a ceiling and records nothing; walk through `walkJsonBounded`',
   'ceiling-as-target-error':
     "reports the host's size ceiling as a target `error` or a cut stream; name it `host_ceiling`",
+  'unread-as-data-free':
+    'reads an answer the host did not (fully) read as one without data; ask `replyServingOf`, or fold an `unread` item',
+  'silent-depth-clip':
+    'stops at a depth ceiling and records nothing; answer `clipped` / incomplete beside what was read',
+  'route-collision-dropped':
+    'drops a route record whose key is taken; merge it into the held one, or count it as dropped',
 }
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -327,6 +478,17 @@ function check(ctx: RepoInvariantContext): string[] {
           owed.add(debt)
           continue
         }
+        const line = sf.getLineAndCharacterOfPosition(h.node.getStart(sf)).line + 1
+        out.push(`${rel}:${line} ${h.shape}: ${FIX[h.shape]}`)
+      }
+    }
+  }
+  for (const root of [REVIEW, CODECS, ...DOCUMENT_WALKERS]) {
+    if (!ctx.exists(root)) continue
+    for (const rel of ctx.files(root)) {
+      if (!rel.endsWith('.ts')) continue
+      const sf = ctx.sourceFile(rel)
+      for (const h of scopedHits(rel, sf)) {
         const line = sf.getLineAndCharacterOfPosition(h.node.getStart(sf)).line + 1
         out.push(`${rel}:${line} ${h.shape}: ${FIX[h.shape]}`)
       }
@@ -438,6 +600,96 @@ const CEILING_AS_ERROR = [
   '',
 ].join('\n')
 
+const CLEAN_SCOPED = {
+  [REPLY_SERVING_OWNER]: 'export const served = d => d.hasSubstantiveData\n',
+  [`${REVIEW}/facts.ts`]: "export const refused = d => replyServingOf(d).kind === 'data_free'\n",
+  [`${CODECS}/batch.ts`]: [
+    'export function decode(frame, items) {',
+    "  if (frame.overflow) return foldItems([{ kind: 'unread', reason: 'past_item_cap' }])",
+    "  if (items.length === 0) return { outcome: 'ok', hasSubstantiveData: false }",
+    '  return foldItems(items)',
+    '}',
+    'export const refused = errors => ({ ...worstFacts([errorsOf(errors), ERROR]), hasSubstantiveData: false })',
+    '',
+  ].join('\n'),
+  [`${DISCOVERY}/route-ir/records.ts`]: [
+    'export function records(rows, budget, dropped) {',
+    '  const byKey = new Map()',
+    '  for (const { key, row, depth } of rows) {',
+    '    if (depth + 1 > budget.maxDepth) { dropped.maxDepth++; continue }',
+    '    const held = byKey.get(key)',
+    '    byKey.set(key, held ? merge(held, row) : row)',
+    '  }',
+    '  return { records: [...byKey.values()], dropped }',
+    '}',
+    '',
+  ].join('\n'),
+  'src/server/verify/inline/walk.ts': [
+    'export function walk(queue, maxDepth) {',
+    '  let clipped = false',
+    '  for (const { node, depth } of queue) {',
+    '    if (depth >= maxDepth) {',
+    '      clipped ||= hasChildren(node)',
+    '      continue',
+    '    }',
+    '    push(queue, node, depth + 1)',
+    '  }',
+    "  return { kind: clipped ? 'clipped' : 'complete' }",
+    '}',
+    '',
+  ].join('\n'),
+}
+/** One shape per file. */
+const VIOLATING_SCOPED = {
+  [`${REVIEW}/facts.ts`]:
+    "export const refused = d => d.outcome !== 'ok' && !d.hasSubstantiveData\n",
+  [`${CODECS}/overflow.ts`]:
+    "export const decode = f => (f.overflow ? { outcome: 'error', hasSubstantiveData: false } : read(f))\n",
+  [`${CODECS}/arity.ts`]: [
+    'export function decode(items) {',
+    "  if (items.length > maxBatchItems) return { outcome: 'error', hasSubstantiveData: false }",
+    '  return foldItems(items)',
+    '}',
+    '',
+  ].join('\n'),
+  [`${CODECS}/folded.ts`]: [
+    'export function decode(items) {',
+    '  const facts = worstFacts(items.map(i => i.facts))',
+    "  return facts.outcome === 'ok' ? served(items) : { ...facts, hasSubstantiveData: false }",
+    '}',
+    '',
+  ].join('\n'),
+  [`${DISCOVERY}/graph/schema.ts`]: [
+    'export function keys(schema, out = [], depth = 0) {',
+    '  if (depth >= 3) return out',
+    '  for (const child of schema.allOf) keys(child, out, depth + 1)',
+    '  return out',
+    '}',
+    '',
+  ].join('\n'),
+  [`${DISCOVERY}/route-ir/records.ts`]: [
+    'export function records(rows) {',
+    '  const byKey = new Map()',
+    '  for (const { key, row } of rows) {',
+    '    if (byKey.has(key)) continue',
+    '    byKey.set(key, row)',
+    '  }',
+    '  return [...byKey.values()]',
+    '}',
+    '',
+  ].join('\n'),
+  'src/server/verify/inline/walk.ts': [
+    'export function walk(queue, maxDepth) {',
+    '  for (const { node, depth } of queue) {',
+    '    if (depth >= maxDepth) continue',
+    '    push(queue, node, depth + 1)',
+    '  }',
+    '  return { visited: queue.length }',
+    '}',
+    '',
+  ].join('\n'),
+}
+
 export const invariant: RepoInvariant = {
   id: 'no-silent-truncation-or-clip',
   description: 'a host ceiling is never silent and never reads as an answer of the target',
@@ -449,6 +701,7 @@ export const invariant: RepoInvariant = {
       'src/server/core/http/header.ts': CLEAN_HEADER,
       'src/server/protocol/ceiling.ts': CLEAN_CEILING,
       'src/server/core/http/rows.ts': CLEAN_LENGTH,
+      ...CLEAN_SCOPED,
     },
     violating: {
       'src/server/kernel/support/walk.ts': SILENT_WALK,
@@ -456,6 +709,7 @@ export const invariant: RepoInvariant = {
       'src/server/core/http/header.ts': CLIPPED_HEADER,
       'src/server/protocol/ceiling.ts': CEILING_AS_ERROR,
       'src/server/core/http/rows.ts': LENGTH_AS_ERROR,
+      ...VIOLATING_SCOPED,
     },
   },
 }

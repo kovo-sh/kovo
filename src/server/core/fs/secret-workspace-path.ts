@@ -2,11 +2,11 @@
  * Single authoritative secret-path classifier for repository / workspace files: a path is withheld when any segment
  * names a credential-store dot-directory (`.git` — so `.git/config` remote credentials — `.ssh`, cloud / orchestration
  * CLI config dirs), when the leaf is a secret-bearing file (`.env*`, private keys and key stores, `.netrc`, client
- * credential files), or when a `credentials/` directory holds it and it is not program source: a first-party
- * `src/credentials/service.ts` module is read like any other. Lives in `core/fs` so every layer that reads repo files (`discovery` snapshot
- * walk, `verify` repo reads, `engine` source tools, sandbox `/repos` mounts via `isSensitiveRepoPath`) shares one
- * definition; the `ScopedRepoPath` jail (`scoped-path.ts`) receives it as its `isSecretPath` policy. Malformed paths
- * (`..` segments, NUL bytes) fail closed as secret.
+ * credential files), or when a directory named like a credential (`credentials/`, `aws-credentials/`) holds it and it is
+ * not program source: a first-party `src/credentials/service.ts` module is read like any other. Lives in `core/fs` so
+ * every layer that reads repo files (`discovery` snapshot walk, `verify` repo reads, `engine` source tools, sandbox
+ * `/repos` mounts via `isSensitiveRepoPath`) shares one definition; the `ScopedRepoPath` jail (`scoped-path.ts`)
+ * receives it as its `isSecretPath` policy. Malformed paths (`..` segments, NUL bytes) fail closed as secret.
  */
 import { extname } from 'node:path'
 import { isSourceCodeExtension, tableHas } from './source-code-extensions.ts'
@@ -113,8 +113,6 @@ const CREDENTIAL_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
   bak: true,
 }
 const CREDENTIAL_STEM = 'credentials'
-/** The directory that may hold credential data or a first-party module: only program source below one is admitted. */
-const DATA_ONLY_SECRET_DIR = 'credentials'
 /** Leaf suffixes that always name a secret file (`app.credentials`, `db.secret`, `prod.secrets`). */
 const SECRET_LEAF_SUFFIXES = ['.credentials', '.secret', '.secrets'] as const
 /** SSH identity key algorithms (`id_rsa`, `id_ed25519`, ...). */
@@ -160,9 +158,14 @@ function isSshIdentityBase(base: string): boolean {
   return false
 }
 
-/** True when one directory segment names a credential store that is withheld whole. */
+/** A lowercased name that is exactly a known secret file (`.env`, `.env.local`, `.npmrc`, `secrets.json`, ...). */
+const isExactSecretName = (base: string): boolean =>
+  base !== '.env.example' && (base.startsWith('.env.') || tableHas(SECRET_EXACT_BASENAMES, base))
+
+/** True when one directory segment names a credential store or an exact secret, withheld whole. */
 export function isSecretWorkspaceDirSegment(segment: string): boolean {
-  return tableHas(UNCONDITIONAL_SECRET_DIRS, segment.toLowerCase())
+  const name = segment.toLowerCase()
+  return tableHas(UNCONDITIONAL_SECRET_DIRS, name) || isExactSecretName(name)
 }
 
 const ADMITTED: WorkspacePathCustody = { kind: 'admitted' }
@@ -175,10 +178,12 @@ function segmentsOf(path: string): readonly string[] | null {
   return segments.includes('..') ? null : segments
 }
 
-/** Why the name of one file or directory is secret by itself, wherever it sits (`null`: it is not). */
+/**
+ * Why the name of one file is secret by itself, wherever it sits (`null`: it is not). A directory with such a name may
+ * hold credential data or a first-party module, so only program source below one is admitted.
+ */
 function secretLeafCause(base: string): WithheldCause | null {
-  if (base === '.env.example') return null
-  if (base.startsWith('.env.') || tableHas(SECRET_EXACT_BASENAMES, base)) return 'secret_filename'
+  if (isExactSecretName(base)) return 'secret_filename'
   if (tableHas(SECRET_EXTENSIONS, extname(base))) return 'secret_extension'
   return isSshIdentityBase(base) || isCredentialFileBase(base) ? 'secret_filename' : null
 }
@@ -189,24 +194,24 @@ export function workspacePathCustodyOf(filePath: string): WorkspacePathCustody {
   if (segments === null) return withheld('malformed')
   const base = segments.at(-1)
   if (base === undefined) return ADMITTED
-  if (segments.some(isSecretWorkspaceDirSegment)) return withheld('secret_dot_dir')
+  const parents = segments.slice(0, -1)
+  if (tableHas(UNCONDITIONAL_SECRET_DIRS, base) || parents.some(isSecretWorkspaceDirSegment))
+    return withheld('secret_dot_dir')
   const leaf = secretLeafCause(base)
   if (leaf !== null) return withheld(leaf)
-  const inDataOnlyDir = segments.slice(0, -1).includes(DATA_ONLY_SECRET_DIR)
+  const inDataOnlyDir = parents.some(parent => secretLeafCause(parent) !== null)
   return inDataOnlyDir && !isSourceCodeExtension(extname(base))
     ? withheld('secret_data_in_credentials_dir')
     : ADMITTED
 }
 
 /**
- * Whether a walk must not descend into this DIRECTORY. A `credentials/` directory is descended: each file in it answers
- * for itself through {@link workspacePathCustodyOf}.
+ * Whether a walk must not descend into this DIRECTORY: it is, or sits below, a store withheld whole. Any other directory
+ * named like a credential is descended: each file in it answers for itself through {@link workspacePathCustodyOf}.
  */
 export function isSecretWorkspaceDir(dirPath: string): boolean {
   const segments = segmentsOf(dirPath)
-  if (segments === null || segments.some(isSecretWorkspaceDirSegment)) return true
-  const base = segments.at(-1)
-  return base !== undefined && base !== DATA_ONLY_SECRET_DIR && secretLeafCause(base) !== null
+  return segments === null || segments.some(isSecretWorkspaceDirSegment)
 }
 
 /** True when {@link workspacePathCustodyOf} withholds a file path (`''` = root is never secret). */
