@@ -14,7 +14,6 @@ import {
   fmtSpan,
   hasRunningRow,
   keyAction,
-  NO_LOOP_ROWS,
   parseOpen,
   serializeOpen,
   timeAxis,
@@ -132,14 +131,15 @@ const table = (phases: ReturnType<typeof phasesOf>, open: ReadonlySet<string>) =
   renderToStaticMarkup(
     createElement(TimelineTable, {
       timeline: { phases },
-      loopRows: NO_LOOP_ROWS,
       open,
       now: START,
       activeId: null,
+      chatAgentId: null,
       stepHref: stepId => `/step/${stepId}`,
       onActivate: ignore,
       onOpenChange: ignore,
       onOpenStep: ignore,
+      onOpenChat: ignore,
     }),
   )
 

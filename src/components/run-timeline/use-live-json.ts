@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { GLOBAL_TIMERS } from '../retry-backoff.ts'
 import { createSseRefreshCoalescer } from '../run/data.tsx'
-import type { AgentTurns, RunTimeline, TurnSteps } from '../../actions/run-timeline.ts'
+import type { AgentChat, RunTimeline } from '../../actions/run-timeline.ts'
+import { openChatFeed, type ChatFeed, type ChatRequest, type ChatState } from './chat-feed.ts'
 import { watchRunEvents } from './feed.ts'
-import { loopRequests, NO_LOOP_ROWS, type Fetched, type LoopRows } from './model.ts'
 
 export type LiveJson<T> =
   | { readonly kind: 'loading' }
@@ -58,51 +58,52 @@ export function useLiveJson<T>(runId: string, path: string, since: number): Live
   return state
 }
 
-async function fetchRows<T>(url: string, signal: AbortSignal): Promise<Fetched<T>> {
-  try {
-    const response = await fetch(url, { signal })
-    if (!response.ok) throw new Error(`The server answered ${response.status}.`)
-    return { kind: 'ready', data: (await response.json()) as T }
-  } catch (error) {
-    return { kind: 'failed', message: error instanceof Error ? error.message : String(error) }
-  }
+async function fetchChat(url: string, signal: AbortSignal): Promise<AgentChat> {
+  const response = await fetch(url, { signal })
+  if (response.status === 404) throw new Error('This run recorded no such agent.')
+  if (!response.ok) throw new Error(`The server answered ${response.status}.`)
+  return (await response.json()) as AgentChat
 }
 
-async function fetchAll<T>(
-  ids: readonly string[],
-  urlOf: (id: string) => string,
-  signal: AbortSignal,
-) {
-  const load = async (id: string) => [id, await fetchRows<T>(urlOf(id), signal)] as const
-  return new Map(await Promise.all(ids.map(load)))
-}
-
-/** The rows under the open agents and turns, fetched when one is opened and again whenever `timeline` is refreshed. */
-export function useLoopRows(
-  runId: string,
-  timeline: RunTimeline,
-  open: ReadonlySet<string>,
-): LoopRows {
-  const [rows, setRows] = useState(NO_LOOP_ROWS)
-  const openKey = [...open].sort().join('.')
+/**
+ * One agent's chat, loaded in pieces around `firstTurn` (null: the newest turns) and brought up to date whenever
+ * `timeline` is refreshed. `onBeforeChange` runs while the previous state is still on screen.
+ */
+export function useAgentChat(opts: {
+  readonly runId: string
+  readonly agentId: string
+  readonly firstTurn: number | null
+  readonly timeline: RunTimeline
+  readonly onBeforeChange: () => void
+}): { readonly state: ChatState; readonly ask: (request: ChatRequest) => void } {
+  const { runId, agentId, timeline } = opts
+  const [state, setState] = useState<ChatState>({ kind: 'loading' })
+  const feed = useRef<ChatFeed | null>(null)
+  const seen = useRef(timeline)
   useEffect(() => {
     const abort = new AbortController()
-    const { signal } = abort
-    const base = `/api/runs/${runId}/timeline`
-    const load = async () => {
-      const { agentIds } = loopRequests(timeline.phases, open, NO_LOOP_ROWS)
-      const turnsOf = await fetchAll<AgentTurns>(agentIds, id => `${base}/agents/${id}`, signal)
-      if (signal.aborted) return
-      // Rows already on screen stay until their own refresh arrives.
-      setRows(({ stepsOf }) => ({ turnsOf, stepsOf }))
-      const { turnIds } = loopRequests(timeline.phases, open, { ...NO_LOOP_ROWS, turnsOf })
-      const stepsOf = await fetchAll<TurnSteps>(turnIds, id => `${base}/turns/${id}`, signal)
-      if (!signal.aborted) setRows({ turnsOf, stepsOf })
-    }
-    void load()
+    const path = `/api/runs/${runId}/timeline/agents/${encodeURIComponent(agentId)}`
+    feed.current = openChatFeed({
+      firstTurn: opts.firstTurn,
+      load: (start, end) => {
+        const query = new URLSearchParams({ start: String(start) })
+        if (end !== null) query.set('end', String(end))
+        return fetchChat(`${path}?${query}`, abort.signal)
+      },
+      onChange: next => {
+        if (abort.signal.aborted) return
+        opts.onBeforeChange()
+        setState(next)
+      },
+    })
     return () => abort.abort()
-  }, [runId, timeline, openKey])
-  return rows
+  }, [runId, agentId])
+  useEffect(() => {
+    if (seen.current === timeline) return
+    seen.current = timeline
+    feed.current?.ask('refresh')
+  }, [timeline])
+  return { state, ask: request => feed.current?.ask(request) }
 }
 
 /** The current time, ticking only while something is running. */

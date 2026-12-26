@@ -132,21 +132,31 @@ function tracer(sink: ConstructorParameters<typeof StepAttempt>[0], runId: strin
 
 const UPDATE = `Board update (#4..#5):\n${'- lead #5 GET /items/{id}\n'.repeat(60)}LAST LINE OF THE UPDATE`
 
-/** Records a Root loop of `turnCount` turns through the real recorder and transcript writer; turn 2 runs two calls at once. */
-async function recordLoop(store: Store, runId: string, turnCount: number) {
+const progressOf = (turn: number) =>
+  `[host progress] turn ${turn} · ${'open_leads 3 · queued_provers 1 · '.repeat(8)}END OF PROGRESS`
+
+/**
+ * A Root loop recorded turn by turn through the real recorder and transcript writer. Turn 2 runs two calls at once,
+ * turn 3's call fails, turn 4's reply is empty, and turn 5's model call fails.
+ */
+function loopRecorder(
+  sink: Parameters<typeof openLoopTimeline>[0],
+  dataDir: string,
+  runId: string,
+) {
   let now = Date.now()
   const clock = { wallNow: () => now, monotonicNow: () => now }
   const file = randomUUID()
-  const loop = openLoopTimeline(store, runId, file, clock)
-  const transcript = createV9DurableTranscriptWriter({
-    directory: store.directory,
-    sessionId: file,
-  })
+  const loop = openLoopTimeline(sink, runId, file, clock)
+  const transcript = createV9DurableTranscriptWriter({ directory: dataDir, sessionId: file })
   const { signal } = new AbortController()
   const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
-  for (let turn = 1; turn <= turnCount; turn += 1) {
+  const say = (text: string) =>
+    loop.hostMessage({ sessionId: 'root', role: 'user', text: () => text })
+  const record = async (turn: number) => {
     root.beginTurn(turn)
-    if (turn > 1) loop.hostMessage({ sessionId: 'root', role: 'user', text: () => UPDATE })
+    if (turn > 1) say(UPDATE)
+    say(progressOf(turn))
     now += 2
     const calls = (turn === 2 ? ['slow', 'fast'] : ['only']).map(name => ({
       ...{
@@ -161,31 +171,37 @@ async function recordLoop(store: Store, runId: string, turnCount: number) {
       outputTokens: 312,
       costUsd: 0.0021,
     }
-    const ask = root.ask(turn, async () => {
+    const asked = root.ask(turn, async () => {
       now += 2100
+      if (turn === 5) throw Object.assign(new Error('The provider hung up.'), { code: 'HUNG_UP' })
       return { model: 'mock-model', finishReason: 'tool_calls', toolCalls: calls, usage }
     })
-    await ask
+    if (turn === 5) return void (await asked.catch(() => {}))
+    await asked
     const from = now
     const running = calls.map(call => {
-      const { promise, resolve: finish } = Promise.withResolvers<void>()
-      return { ...call, finish, done: root.tool(call, () => promise) }
+      const { promise, resolve: finish, reject: fail } = Promise.withResolvers<void>()
+      return { ...call, finish, fail, done: root.tool(call, () => promise) }
     })
     for (const call of running.toSorted((a, b) => a.ms - b.ms)) {
       now = from + call.ms
-      call.finish()
-      await call.done
+      if (turn === 3) call.fail(new Error('The shell went away.'))
+      else call.finish()
+      await call.done.catch(() => {})
     }
     transcript.recordTurn({
       ...{ assetId: 'root', branchId: 'root', turn, turnsExecuted: turn },
-      ...{ thinking: `Weighing turn ${turn}`, text: `The reply of turn ${turn}` },
+      ...{
+        thinking: `Weighing turn ${turn}`,
+        text: turn === 4 ? '' : `The reply of turn ${turn}`,
+      },
       entries: calls.map(({ id, function: { name } }) => ({
         ...{ callId: id, tool: name, arguments: { command: `rg -n handler # ${id}` } },
         result: `exit=0\noutput of ${id}`,
       })),
     })
   }
-  await transcript.close()
+  return { record, close: () => transcript.close() }
 }
 
 /** Writes event rows beside the running server, which holds the store's lock. */
@@ -218,7 +234,10 @@ test('run timeline page', async t => {
   const olderRunId = createRun(store, projectId, 'An older run')
   const loopRunId = createRun(store, projectId, 'A run with a loop')
   tracer(store, runId).failedAttempt()
-  await recordLoop(store, loopRunId, 30)
+  const liveRunId = createRun(store, projectId, 'A run still going')
+  const finished = loopRecorder(store, dataDir, loopRunId)
+  for (let turn = 1; turn <= 30; turn += 1) await finished.record(turn)
+  await finished.close()
   store.close() // the server takes the data directory's lock
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
@@ -328,14 +347,31 @@ test('run timeline page', async t => {
     await checkLayout('written-files')
   })
 
+  const chat = page.getByTestId('agent-chat')
+  const turns = page.getByTestId('agent-chat-turns')
+  const turn = (position: number) => turns.locator(`[data-turn="${position}"]`)
+  const inUrl = () => {
+    const { searchParams } = new URL(page.url())
+    return [searchParams.get('agent'), searchParams.get('turn')]
+  }
+  const untilTurnInUrl = (position: number) =>
+    page.waitForURL(url => url.searchParams.get('turn') === String(position))
+  const fromBottom = () =>
+    turns.evaluate(el => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop))
+  const scrollToTop = (el: Element) =>
+    void (el.parentElement!.scrollTop = (el as HTMLElement).offsetTop)
+  /** Where a turn's top edge is, below the top edge of the panel. */
+  const topOf = async (position: number) =>
+    (await turn(position).boundingBox())!.y - (await turns.boundingBox())!.y
+
   await t.test(
-    'the loop opens agent, turn and step, and fetches each level only when opened',
+    'clicking the Root opens its chat beside the table, newest turns first',
     async () => {
       const fetched: string[] = []
       page.on('request', request => {
-        const { pathname } = new URL(request.url())
+        const { pathname, search } = new URL(request.url())
         const [, rest] = pathname.split(`/api/runs/${loopRunId}/timeline`)
-        if (rest !== undefined && !fetched.includes(rest)) fetched.push(rest)
+        if (rest !== undefined && !fetched.includes(rest + search)) fetched.push(rest + search)
       })
       await page.goto(`${server.origin}/runs/${loopRunId}/timeline`)
       await row('Continuous loop').click()
@@ -343,47 +379,160 @@ test('run timeline page', async t => {
       assert.deepEqual(fetched, [''])
       await checkLayout('loop-agents')
       await row('Root (30 turns)').click()
-      await row('Turn 30').waitFor()
-      assert.deepEqual(fetched, ['', '/agents/root'])
-      assert.equal(await page.locator('[data-row][aria-level="3"]').count(), 30)
-      await checkLayout('loop-root-open')
-      await row('Turn 2').first().press('ArrowRight')
-      await row('spawn_worker').waitFor()
-      assert.equal(fetched.length, 3)
-      assert.match(fetched[2]!, /^\/turns\/turn-/)
-      const names = await page
-        .locator('[data-row][aria-level="4"] [role=gridcell]:first-child')
-        .allTextContents()
-      assert.deepEqual(names, ['read updates from Kovo', 'ask the model', 'bash', 'spawn_worker'])
-      const barOf = async (name: string) =>
-        (await page
-          .locator('[data-row][aria-level="4"]')
-          .filter({ hasText: name })
-          .locator('[data-bar]')
-          .boundingBox())!
-      const [slow, fast] = [await barOf('bash'), await barOf('spawn_worker')]
-      assert.ok(Math.abs(slow.x - fast.x) < 1 && slow.width > fast.width, 'the two bars overlap')
-      await checkLayout('loop-turn-open')
-
-      await row('ask the model').click()
-      await page.getByText('The reply of turn 2').waitFor()
-      await page.getByText('Weighing turn 2').waitFor()
-      await checkLayout('loop-model-call')
-      await page.goBack()
-      await row('spawn_worker').click()
-      await page.getByText('output of call_2_fast').waitFor()
-      await checkLayout('loop-tool-call')
-      await page.goBack()
-      await row('read updates from Kovo').click()
-      const text = await page.locator('[data-testid=timeline-step] pre').textContent()
-      assert.equal(text, UPDATE)
-      await checkLayout('loop-updates')
-      await page.reload()
-      await page.getByText('LAST LINE OF THE UPDATE').waitFor()
-      await page.goBack()
-      await row('spawn_worker').waitFor()
+      await turn(30).waitFor()
+      assert.deepEqual(fetched, ['', '/agents/root?start=-20'])
+      assert.equal(await row('Root (30 turns)').getAttribute('aria-expanded'), null)
+      assert.equal(await page.locator('[data-row][aria-level="3"]').count(), 0)
+      assert.equal(await row('Turn-0').isVisible(), true)
+      assert.equal(await turns.locator('[data-turn]').count(), 20)
+      assert.equal(
+        await page.getByTestId('agent-chat-earlier').innerText(),
+        'Earlier turns not loaded (10 remaining)\nLoad earlier',
+      )
+      await untilTurnInUrl(30)
+      assert.deepEqual(inUrl(), ['root', '30'])
+      assert.ok((await fromBottom()) <= 1)
+      await checkLayout('chat-open')
     },
   )
+
+  await t.test(
+    'Escape and the close button close it; the keyboard stays on the agent',
+    async () => {
+      await page.keyboard.press('Escape')
+      await chat.waitFor({ state: 'detached' })
+      assert.deepEqual(inUrl(), [null, null])
+      assert.match(await focused(), /^Root/)
+      await page.keyboard.press('ArrowUp')
+      assert.match(await focused(), /^Continuous loop/)
+      await page.keyboard.press('ArrowDown')
+      await page.keyboard.press('Enter')
+      await turn(30).waitFor()
+      await page.getByRole('button', { name: 'Close chat' }).click()
+      await chat.waitFor({ state: 'detached' })
+      assert.match(await focused(), /^Root/)
+      await page.keyboard.press('Enter')
+      await turn(30).waitFor()
+    },
+  )
+
+  await t.test(
+    'scrolling up loads earlier turns in place and puts the turn in the URL',
+    async () => {
+      const before = await turn(11).locator('[data-testid=turn-divider]').textContent()
+      await turns.evaluate(el => void (el.scrollTop = 0))
+      await turn(1).waitFor({ state: 'attached' })
+      assert.ok(Math.abs(await topOf(11)) < 60, 'the turn being read did not move')
+      assert.equal(await page.getByTestId('agent-chat-earlier').count(), 0)
+      const dividers = await turns.getByTestId('turn-divider').allTextContents()
+      assert.equal(dividers.length, 30)
+      assert.equal(dividers[10], before)
+      dividers.forEach((text, index) => assert.ok(text.startsWith(`Turn ${index + 1} -- `), text))
+      assert.match(
+        dividers[1]!,
+        /^Turn 2 -- \d\d:\d\d:\d\d\.\d{3} -- 3\.3 s -- 41,562 tokens -- \$0\.0021$/,
+      )
+      await turn(2).evaluate(scrollToTop)
+      await untilTurnInUrl(2)
+      await page.reload()
+      await turn(2).waitFor()
+      assert.ok(Math.abs(await topOf(2)) < 2)
+      assert.deepEqual(inUrl(), ['root', '2'])
+    },
+  )
+
+  await t.test('Kovo and the Root speak on opposite sides, with every text in full', async () => {
+    const update = turn(2).locator('[data-from=kovo]').filter({ hasText: 'Board update' })
+    assert.equal(await update.locator('p').textContent(), UPDATE)
+    const progress = turn(2).locator('[data-progress]')
+    assert.equal(await progress.textContent(), progressOf(2))
+    assert.ok(await progress.evaluate(el => el.scrollHeight <= el.clientHeight + 1))
+    const reply = turn(2).locator('[data-from=agent]')
+    await reply.getByText('The reply of turn 2').waitFor()
+    const [left, right] = [(await update.boundingBox())!, (await reply.boundingBox())!]
+    assert.ok(left.x < right.x && left.x + left.width < right.x + right.width)
+    await turn(4).getByText('(empty reply)').waitFor()
+
+    assert.equal(await reply.getByText('Weighing turn 2').count(), 0)
+    await reply.getByRole('button', { name: 'Reasoning' }).click()
+    await reply.getByText('Weighing turn 2').waitFor()
+    await reply.scrollIntoViewIfNeeded()
+    await checkLayout('chat-reasoning')
+  })
+
+  await t.test('overlapping calls are grouped, and failures are red up to the phase', async () => {
+    const together = turns.getByTestId('ran-together')
+    assert.equal(await together.count(), 1)
+    const group = turn(2).getByRole('group', { name: 'Ran together (2 calls)' })
+    assert.equal(await group.locator('[data-step]').count(), 2)
+    const card = group.locator('[data-step]').filter({ hasText: 'spawn_worker' })
+    assert.match(
+      (await card.innerText()).replace(/\s+/g, ' '),
+      /^spawn_worker ok Result — rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
+    )
+    const danger = await page.evaluate(() => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      probe.className = 'text-danger'
+      const { color } = getComputedStyle(probe)
+      probe.remove()
+      return color
+    })
+    const failedCard = turn(3).locator('[data-step][data-failed]')
+    await failedCard.getByText('The shell went away.').waitFor()
+    for (const failed of [failedCard, row('Root (30 turns)'), row('Continuous loop')])
+      assert.equal(await failed.evaluate(el => getComputedStyle(el).color), danger)
+    await row('Root (30 turns)').getByText('has failure').waitFor()
+    await turn(5).getByText('HUNG_UP: The provider hung up.').waitFor()
+    await failedCard.scrollIntoViewIfNeeded()
+    await checkLayout('chat-failures')
+  })
+
+  await t.test('a card opens its step page, and Back returns to the same card', async () => {
+    const card = turn(2).locator('[data-step]').filter({ hasText: 'spawn_worker' })
+    const returned = async () => {
+      await card.waitFor()
+      assert.deepEqual(inUrl(), ['root', '2'])
+      const [box, panel] = [(await card.boundingBox())!, (await turns.boundingBox())!]
+      assert.ok(box.y >= panel.y && box.y + box.height <= panel.y + panel.height, 'in view')
+      assert.equal(await card.evaluate(el => el === document.activeElement), true)
+    }
+    await card.click()
+    await page.getByText('output of call_2_fast').waitFor()
+    await checkLayout('loop-tool-call')
+    await page.goBack()
+    await returned()
+    await page.keyboard.press('Enter')
+    await page.getByText('output of call_2_fast').waitFor()
+    await page.getByRole('link', { name: 'Timeline' }).click()
+    await returned()
+  })
+
+  await t.test('a live run adds turns below, followed only from the bottom', async () => {
+    const live = loopRecorder(eventsTable(dataDir), dataDir, liveRunId)
+    t.after(() => live.close())
+    for (let n = 1; n <= 7; n += 1) await live.record(n)
+    await page.goto(`${server.origin}/runs/${liveRunId}/timeline?open=continuous_loop&agent=root`)
+    await turn(7).waitFor()
+    await untilTurnInUrl(7)
+    await live.record(8)
+    await turn(8).waitFor()
+    await untilTurnInUrl(8)
+    assert.ok((await fromBottom()) <= 1, 'followed')
+    const jump = page.getByTestId('agent-chat-jump')
+    assert.equal(await jump.count(), 0)
+
+    await turn(6).evaluate(scrollToTop)
+    await jump.waitFor()
+    await untilTurnInUrl(6)
+    await live.record(9)
+    await turn(9).waitFor({ state: 'attached' })
+    assert.ok(Math.abs(await topOf(6)) < 2, 'the reader was left alone')
+    assert.deepEqual(inUrl(), ['root', '6'])
+    await checkLayout('chat-live')
+    await jump.click()
+    await untilTurnInUrl(9)
+    assert.ok((await fromBottom()) <= 1)
+  })
 
   await t.test('an older run says it was not recorded', async () => {
     await page.goto(`${server.origin}/runs/${olderRunId}/timeline?open=turn0`)
