@@ -1,6 +1,3 @@
-import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
-import { requestPlaneParityGap } from '../support/signed-url-exchange.ts'
-import * as SC from '../invariants/impact-step-custody.ts'
 import type { HostEvidence, HostSanitizedReceipt } from '../../evidence-provenance.ts'
 import { assessInjectionImpact } from '../../oracle-invariants.ts'
 import {
@@ -8,8 +5,8 @@ import {
   type BooleanDifferentialArm,
   type BooleanDifferentialRound,
 } from '../../proof-kernel/boolean-differential.ts'
+import { adaptWebhookForgery } from '../causal/adapters/webhook-causal-adapter.ts'
 import { verifyHostRecordSignature } from '../invariants/crypto-forgery.ts'
-import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { deriveBooleanRemediationCode } from '../../retry-governor.ts'
 import {
   type ReceiptTranscript,
@@ -22,16 +19,12 @@ import {
   type ReceiptTranscriptEntry,
   type ReceiptOobEvent,
   rejectOffOrigin,
-  webhookAcknowledged,
-  webhookReadbackBound,
 } from './proof-receipt-2.ts'
-import { inlineWebhookSignature, refusesWebhookSignature } from './webhook-inline-signature.ts'
 import { entryHasVaultScrubbedRequestPlane } from './proof-receipt-3.ts'
 import {
   normalizeOrigin,
   deriveDifferingParam,
   entryWireBody,
-  hostOrderRanks,
   statusDifferentialWireArms,
   stripBodyParamPrefix,
   statusDifferentialRounds,
@@ -39,7 +32,7 @@ import {
 } from './proof-receipt-4.ts'
 import type { HostMintedOracle } from './proof-receipt-1.ts'
 import { verifyStampedBooleanPairRound } from './proof-receipt-5.ts'
-import { entryCarriesTokenInRequest, entryToSignedUrlMintExchange } from './proof-receipt-6.ts'
+import { entryCarriesTokenInRequest } from './proof-receipt-6.ts'
 
 /**
  * C63-W15: the host-sealed inputs `verifyReceipt` resolves once (schema parse, host custody, citation boundary)
@@ -485,154 +478,30 @@ export function verifyStatusDifferentialRule(ctx: ReceiptRuleContext): ReceiptVe
 }
 
 /**
- * The `webhook` rule: a tampered-signature control rejected while the inline-key-signed delivery is accepted.
- * Extracted verbatim from `verifyReceipt` (C63-W15).
+ * The `webhook` rule: an altered-signature control refused while the inline-key-signed delivery is accepted, judged by
+ * the webhook causal adapter over the whole host transcript (a cited id recorded twice is ambiguous and rejects).
  */
 export function verifyWebhookRule(ctx: ReceiptRuleContext): ReceiptVerification {
-  const { receipt, rule, entriesById } = ctx
-  if (receipt.exchangeIds.length < 2)
-    return reject(
-      receipt,
-      rule,
-      'An inline-key webhook receipt needs a rejected control and an accepted probe delivery.',
-    )
-  const entries = receipt.exchangeIds.map(id => entriesById.get(id)!)
-  const refused = entries.filter(
-    entry => entry.step.arm === 'control' && refusesWebhookSignature(entry.step.status),
-  )
-  const probe = entries.find(entry => entry.step.arm === 'probe' && is2xxStatus(entry.step.status))
-  if (refused.length === 0 || !probe)
-    return reject(
-      receipt,
-      rule,
-      'An inline-key webhook receipt needs a control refused with 400, 401 or 403 and a 2xx probe on the recorded receiver route.',
-    )
-  // c60-ceb3de985e: a refusal not strictly before the accepted delivery may be a replay / duplicate answer to it.
-  const control = refused.find(entry => {
-    const ranks = hostOrderRanks([entry, probe])
-    const [refusedAt, acceptedAt] = [ranks.get(entry), ranks.get(probe)]
-    return refusedAt !== undefined && acceptedAt !== undefined && refusedAt < acceptedAt
+  const { receipt, rule } = ctx
+  const verdict = adaptWebhookForgery({
+    entries: ctx.entries,
+    citedExchangeIds: receipt.exchangeIds,
+    target: receipt.target,
   })
-  if (!control)
-    return reject(
-      receipt,
-      rule,
-      'The webhook control was not refused strictly before the accepted delivery was sent (host order).',
-    )
-  if (
-    control.step.method.toUpperCase() !== probe.step.method.toUpperCase() ||
-    routeOf(control.step) !== routeOf(probe.step)
-  ) {
-    return reject(
-      receipt,
-      rule,
-      'The webhook control and probe deliveries do not target the same method and route.',
-    )
-  }
-  if ((control.step.actor.handle ?? null) !== (probe.step.actor.handle ?? null)) {
-    return reject(receipt, rule, 'The webhook control and probe deliveries use different actors.')
-  }
-  // BH48: the tampered control must be the accepted delivery's own request on the query and header planes
-  // (the bidirectional BH39 parity primitive), or an extra query parameter or header sent by only one arm
-  // explains the 4xx instead of the signature. The body plane is bound by the delivery comparison below.
-  const webhookPlaneGap = requestPlaneParityGap(
-    entryToSignedUrlMintExchange(control, receipt.target.origin),
-    entryToSignedUrlMintExchange(probe, receipt.target.origin),
-  )
-  if (webhookPlaneGap)
-    return reject(
-      receipt,
-      rule,
-      `The webhook control and probe deliveries differ on the request ${webhookPlaneGap} plane, not only in the signature.`,
-    )
-  if (
-    receipt.target.method &&
-    receipt.target.method.toUpperCase() !== probe.step.method.toUpperCase()
-  ) {
-    return reject(
-      receipt,
-      rule,
-      'The webhook receipt target method does not match the accepted delivery.',
-    )
-  }
-  if (
-    receipt.target.pathAndQuery &&
-    normalizePath(receipt.target.pathAndQuery) !== routeOf(probe.step)
-  ) {
-    return reject(
-      receipt,
-      rule,
-      'The webhook receipt target route does not match the accepted delivery.',
-    )
-  }
-  const webhookOriginParity = evaluateOriginParity(control, probe)
-  if (!webhookOriginParity.ok)
-    return reject(receipt, rule, `${webhookOriginParity.rejectedBy}: ${webhookOriginParity.reason}`)
-  if (
-    (control.origin &&
-      normalizeOrigin(control.origin) !== normalizeOrigin(receipt.target.origin)) ||
-    (probe.origin && normalizeOrigin(probe.origin) !== normalizeOrigin(receipt.target.origin))
-  ) {
-    return reject(receipt, rule, 'The webhook delivery origin does not match the receipt target.')
-  }
-  const controlSignature = inlineWebhookSignature(control.step)
-  const probeSignature = inlineWebhookSignature(probe.step)
-  if (!controlSignature || !probeSignature)
-    return reject(
-      receipt,
-      rule,
-      'The host-recorded webhook bodies do not carry inline key/signature fields.',
-    )
-  if (controlSignature.valid)
-    return reject(
-      receipt,
-      rule,
-      'The webhook control signature is valid; it is not a tampered-signature control.',
-    )
-  if (!probeSignature.valid)
-    return reject(
-      receipt,
-      rule,
-      'The accepted webhook probe body does not carry a valid signature under its inline key.',
-    )
-  if (
-    controlSignature.keyField !== probeSignature.keyField ||
-    controlSignature.signatureField !== probeSignature.signatureField
-  ) {
-    return reject(
-      receipt,
-      rule,
-      'The webhook control and probe use different inline key/signature fields.',
-    )
-  }
-  if (controlSignature.delivery === null || controlSignature.delivery !== probeSignature.delivery) {
-    return reject(
-      receipt,
-      rule,
-      'The webhook control and probe bodies differ beyond the signature value: send the same body, key and timestamp included.',
-    )
-  }
-  const steps = entries.map(entry => entry.step)
-  const probeIndex = steps.indexOf(probe.step)
-  if (
-    !webhookAcknowledged(probe.step) &&
-    !webhookReadbackBound(steps, probeIndex, SC.stepBodyFields(probe.step))
-  ) {
-    return reject(
-      receipt,
-      rule,
-      'The accepted webhook delivery has neither a processing acknowledgement nor an identifier-bound readback.',
-    )
-  }
+  if (!verdict.confirmed)
+    return {
+      ...reject(receipt, rule, verdict.reason),
+      expected: verdict.expected,
+      evidence: { rejectedBy: verdict.rejectedBy },
+    }
   return {
     confirmed: true,
     vulnClass: receipt.vulnClass,
     rule,
-    reason:
-      'A tampered inline signature was rejected while the same delivery signed with an attacker-supplied inline key was accepted and acknowledged.',
+    reason: verdict.reason,
     observed: receipt.claimedDelta,
-    expected: 'webhook deliveries signed with an attacker-supplied key are rejected',
-    evidence: { controlExchangeId: control.exchangeId, probeExchangeId: probe.exchangeId },
+    expected: verdict.expected,
+    evidence: verdict.evidence,
   }
 }
 
