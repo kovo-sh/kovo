@@ -712,11 +712,19 @@ export const unroutedLeadHint = ({ seq, route }: Pick<BoardLeadEvent, 'seq' | 'r
       `kovo-board attach ${seq} --route 'METHOD /path'.`
     : ''
 
+/** The proof flag of a lead that names an oracle (`''`: it names none, so the host picks one from the wire). */
+const leadOracleHint = ({ oracle }: Pick<BoardLeadEvent, 'oracle'>): string =>
+  oracle
+    ? `It names oracle ${oracle}: \`kovo-run --oracle ${oracle} --dry-run\` prints that oracle's contract (0 requests); ` +
+      `run your proof script with \`kovo-run --oracle ${oracle}\`.`
+    : ''
+
 /** The line closing a prover's brief: its claim, and that every other session-authored lead has a prover of its own. */
-export const heldLeadLine = (lead: Pick<BoardLeadEvent, 'seq' | 'route'>): string =>
+export const heldLeadLine = (lead: Pick<BoardLeadEvent, 'seq' | 'route' | 'oracle'>): string =>
   [
     `[board] You hold the claim on lead #${lead.seq}.`,
     unroutedLeadHint(lead),
+    leadOracleHint(lead),
     'It is your one lead: the host starts another prover on every other open lead except [wire_fact] ones. A claim you ' +
       'still hold when you stop reopens the lead for the Root.',
   ]
