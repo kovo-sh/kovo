@@ -244,6 +244,7 @@
     "src/server/kernel/oracles/protocol-state.ts",
     "src/server/kernel/oracles/resource-scoped-rbac.ts",
     "src/server/kernel/oracles/same-tenant-refused-then-done.ts",
+    "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/tenancy-canary-admission.ts",
@@ -4074,6 +4075,14 @@
       "reachableFrom": [
         "src/server/kernel/index.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/oracles/sca-corroborated-cve.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/self-role-grant.ts",
