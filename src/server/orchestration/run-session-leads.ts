@@ -219,6 +219,7 @@ export function settleRunSessionLeads(
       malformedExisting,
       refutingCapsules: selection.refutingCapsules,
       dropReasons: sortedCounts(selection.drops),
+      unregisteredRejectCodes: sortedCounts(selection.unregisteredRejectCodes),
       exploreDropReasons: sortedCounts(explore.drops),
     },
   )

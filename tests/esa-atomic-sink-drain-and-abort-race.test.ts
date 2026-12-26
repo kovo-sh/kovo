@@ -83,6 +83,7 @@ function kernelOutcome(path: string): ConfirmedOutcome {
     origin: ORIGIN,
     method: 'GET',
     path,
+    mutation: { kind: 'whole_operation' },
     vulnClass: 'bola',
     sourceOrigins: [ORIGIN],
     receipt: {

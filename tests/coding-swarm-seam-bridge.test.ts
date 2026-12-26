@@ -1021,12 +1021,14 @@ describe('coding swarm seam bridge: host custody into the run FindingSink', () =
       mode: 'code_eval',
       script: CALC_SCRIPT,
       stamp: 'hostExpressionChallenge',
+      param: 'v',
     },
     {
       oracle: 'query_differential',
       mode: 'sqli_boolean',
       script: ROWS_SCRIPT,
       stamp: 'hostBooleanPair',
+      param: 'id',
     },
   ] as const) {
     it(`settles a ${c.oracle} (${c.mode}) proof into the FindingSink; the echo twin never does`, async () => {
@@ -1045,6 +1047,10 @@ describe('coding swarm seam bridge: host custody into the run FindingSink', () =
         cited.some(f => f[c.stamp]),
         `${c.stamp} stamps reach the fact log`,
       )
+      assert.deepEqual(settled.mutation, {
+        kind: 'input',
+        input: { kind: 'param', name: c.param, location: 'query' },
+      })
       const counters = bridge.snapshot().counters
       assert.equal(counters['kernel.script_host_receipt_persisted'], 1, JSON.stringify(counters))
       await bridge.close()
@@ -1081,6 +1087,7 @@ describe('coding swarm seam bridge: host custody into the run FindingSink', () =
         .every(f => !f.hostExpressionChallenge),
       'no custody stamp reached the fact log',
     )
+    assert.deepEqual(live.sunk[0]!.mutation, { kind: 'unrecorded' })
     await bridge.close()
     const twin = custodyHarness('twin-unstamped', true)
     const twinBridge = buildCodingSwarmRuntimeFromSeam(unstamped(twin), { id: 'twin-unstamped' })

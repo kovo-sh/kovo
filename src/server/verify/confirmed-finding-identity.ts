@@ -4,11 +4,17 @@
  * {@link resolveConfirmedOpId} and hash through {@link confirmedFindingFingerprint}, so a multiplexed operation
  * (`POST /graphql#gql:mutation:x`, Server Action, JSON-RPC method) keys identically on both paths and distinct
  * operations sharing one URL never collapse into one fingerprint / dedup bucket. REST opIds are dropped, so REST
- * fingerprints stay byte-identical to the legacy `(origin, cwe, category, endpoint, method)` key.
+ * fingerprints stay byte-identical to the legacy `(origin, cwe, category, endpoint, method)` key, extended only by a
+ * host-attested mutated input ({@link MutationIdentity}), so two injectable parameters of one route stay two findings.
  */
-import { computeFindingFingerprint } from '../core/dedup/finding-fingerprint.ts'
+import {
+  computeFindingFingerprint,
+  type MutatedInput,
+  type MutationIdentity,
+} from '../core/dedup/finding-fingerprint.ts'
 import { decodeProtocolRequest, type ProtocolRequestInput } from '../protocol/operation-ir.ts'
 import { protocolOpIdOf, splitOperationSuffix } from '../protocol/operation-key.ts'
+import { assertNever } from '../../shared/run-status.ts'
 
 export interface ConfirmedOpIdSource {
   /** Producer-declared protocol opId (already decoded upstream). Wins when protocol shaped. */
@@ -42,6 +48,20 @@ export interface ConfirmedFindingIdentityInput {
   readonly method: string | null
   /** Resolved protocol opId ({@link resolveConfirmedOpId}); `''` for REST. */
   readonly opId: string
+  /** What the proof mutated; every arm but `input` hashes to the operation-wide key. */
+  readonly mutation: MutationIdentity
+}
+
+function mutatedInputOf(mutation: MutationIdentity): MutatedInput | null {
+  switch (mutation.kind) {
+    case 'input':
+      return mutation.input
+    case 'whole_operation':
+    case 'unrecorded':
+      return null
+    default:
+      return assertNever(mutation)
+  }
 }
 
 /** The fingerprint hash a confirmed finding row persists (dedup / supersede / SARIF partial fingerprint key). */
@@ -53,5 +73,6 @@ export function confirmedFindingFingerprint(input: ConfirmedFindingIdentityInput
     endpoint: input.endpoint,
     method: input.method,
     ...(input.opId ? { opId: input.opId } : {}),
+    mutated: mutatedInputOf(input.mutation),
   }).hash
 }

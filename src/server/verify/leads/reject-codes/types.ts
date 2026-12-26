@@ -49,7 +49,6 @@ export type RejectCodeTable = 'kernel' | 'host' | 'refuted'
 declare const registeredRejectCodeTag: unique symbol
 /**
  * c85 W0: a reason code registered in exactly one table of the closed reject registry (`ORACLE_REJECT_CODE_REGISTRIES`).
- * Nominal so a raw string can never fill a `rejected` outcome's `reasonCode`; the registry-membership minter in
- * `registry.ts` lands with its first production settlement caller (W1), so W0 reserves the brand only.
+ * Nominal so a raw string can never pass for a registered code; minted only by `readRejectCode` (`reject-lattice.ts`).
  */
 export type RegisteredRejectCode = string & { readonly [registeredRejectCodeTag]: true }

@@ -22,7 +22,11 @@ import {
   type SecondaryEndpointAnchor,
 } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
-import { normalizeEndpointTemplate, normalizeOrigin } from '../core/dedup/finding-fingerprint.ts'
+import {
+  normalizeEndpointTemplate,
+  normalizeOrigin,
+  type MutationIdentity,
+} from '../core/dedup/finding-fingerprint.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import { canonicalMethod } from '../core/http/method-semantics.ts'
 import {
@@ -82,6 +86,8 @@ interface ConfirmedOutcomeBase {
    * Falls back to a protocol `#<opId>` suffix on `path`; REST outcomes omit it (keys stay byte-identical).
    */
   readonly opId?: string
+  /** What the confirming rounds mutated, from host facts only: distinct inputs of one operation are distinct rows. */
+  readonly mutation: MutationIdentity
   readonly vulnClass: string
   readonly sourceOrigins: readonly string[]
   readonly finding: ConfirmedFindingCopy
@@ -299,8 +305,8 @@ interface FindingAttribution extends Pick<Finding, 'codeLocations'> {
 
 /**
  * Canonical endpoint attribution: endpoint-inventory row, redacted template, clean code locations (producer-supplied
- * handler locations win over the inventory row's), and the `(origin, template, method, cwe)` fingerprint shared with
- * dedup + SARIF partial fingerprints.
+ * handler locations win over the inventory row's), and the `(origin, template, method, mutated input, cwe)` fingerprint
+ * shared with dedup + SARIF partial fingerprints.
  */
 function resolveFindingAttribution(
   deps: Pick<FindingSinkDeps, 'storage' | 'run' | 'secrets'>,
@@ -328,6 +334,7 @@ function resolveFindingAttribution(
     endpoint,
     method: resolved.method,
     opId,
+    mutation: outcome.mutation,
   })
   const raw = outcome.finding.codeLocations?.length
     ? outcome.finding.codeLocations
@@ -565,7 +572,7 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       run.candidates?.find(c => run.approved?.includes(c.id)) ??
       run.candidates?.[0]
     const assetId = asset?.id ?? assignment.assetId ?? outcome.origin
-    // Canonical attribution dedupes same (origin, template, method, cwe) terminals into one row: keep the PERSISTED id.
+    // Canonical attribution dedupes same (origin, template, method, input, cwe) terminals into one row: keep the PERSISTED id.
     // Validated lineage only: the store's provenance rules decide `chain_from_floor` (a floor parent, distinct key).
     const lineage = lineageIds.length > 0 ? { parentFindingIds: lineageIds } : {}
     const stored = storage.upsertChainFinding(run, assetId, finding, specRow.id, origins, lineage)

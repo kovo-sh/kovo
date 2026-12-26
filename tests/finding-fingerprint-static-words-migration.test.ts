@@ -195,7 +195,10 @@ test('a store already stamped v16 re-keys protocol operations on open, and a sec
       fingerprintHash,
     }) as unknown as Finding
   const keyOf = (endpoint: string, opId: string): string =>
-    confirmedFindingFingerprint({ origin: ORIGIN, cwe: 'CWE-639', endpoint, method: 'POST', opId })
+    confirmedFindingFingerprint({
+      ...{ origin: ORIGIN, cwe: 'CWE-639', endpoint, method: 'POST', opId },
+      mutation: { kind: 'whole_operation' },
+    })
   const formerKey = (opId: string): string =>
     createHash('sha256').update(`${ORIGIN}|/:id#${opId}|POST||CWE-639`).digest('hex')
   const seed = (endpoint: string, hash: string, exchangeIds: string[]): string => {

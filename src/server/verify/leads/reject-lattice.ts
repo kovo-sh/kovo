@@ -32,6 +32,7 @@ import type {
   IntegrityReading,
   NonRefutedRejectClass,
   RefutedReading,
+  RegisteredRejectCode,
 } from './reject-codes/types.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
@@ -247,18 +248,17 @@ const classOfReading = (reading: NonRefutedRejectClass): LeadRejectClass =>
 /** The fail-safe class of every unregistered / unknown / empty code: never a lead, never a refutation. */
 const UNKNOWN_CODE_CLASS: LeadRejectClass = 'inconclusive'
 
-/**
- * Total, closed, fail-safe classification. Unknown / empty codes ALWAYS return `'inconclusive'` (a hard drop that never
- * poisons the lead escrow); `'refuted'` requires an explicit `refuted` table entry. Pinned in
- * tests/settlement-reject-code-registration-guard.
- */
-export function classifyKernelRejectCode(
-  code: string,
-  witness: RejectCodeWitness = { kind: 'code_only' },
-): LeadRejectClass {
-  if (typeof code !== 'string') return UNKNOWN_CODE_CLASS
-  const c = code.trim().toLowerCase()
-  if (!c) return UNKNOWN_CODE_CLASS
+/** A reject code read against the closed registry: a registered code and its class, or the raw token nobody registered. */
+export type RejectCodeReading =
+  | {
+      readonly kind: 'registered'
+      readonly code: RegisteredRejectCode
+      readonly cls: LeadRejectClass
+    }
+  | { readonly kind: 'unregistered'; readonly token: string }
+
+/** The class of a normalized code under its witness, or `null` when no table or registered prefix names it. */
+function registeredClassOf(c: string, witness: RejectCodeWitness): LeadRejectClass | null {
   if (c === VICTIM_ANCHOR_PUBLIC_OR_SHARED) {
     const anonDenied = witness.kind === 'sealed_capsule' && witness.anonDeniedOnSameObject
     return anonDenied ? 'unseedable_custody' : 'refuted'
@@ -272,8 +272,33 @@ export function classifyKernelRejectCode(
   if (c.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) return 'premise_gap'
   if (own(REFUTED_KERNEL_REJECT_CODES, c)) return 'refuted'
   const lit = prefixedKernelLiteral(c)
-  if (lit === null) return UNKNOWN_CODE_CLASS
+  if (lit === null) return null
   return own(KERNEL_CODE_CLASS, lit) ? classOfReading(KERNEL_CODE_CLASS[lit]!) : 'refuted'
+}
+
+/** Read `code` against the registry; the only minter of {@link RegisteredRejectCode}. */
+export function readRejectCode(
+  code: string,
+  witness: RejectCodeWitness = { kind: 'code_only' },
+): RejectCodeReading {
+  const token = typeof code === 'string' ? code.trim().toLowerCase() : ''
+  const cls = registeredClassOf(token, witness)
+  return cls === null
+    ? { kind: 'unregistered', token }
+    : { kind: 'registered', code: token as RegisteredRejectCode, cls }
+}
+
+/**
+ * Total, closed, fail-safe classification. Unknown / empty codes ALWAYS return `'inconclusive'` (a hard drop that never
+ * poisons the lead escrow); `'refuted'` requires an explicit `refuted` table entry. Pinned in
+ * tests/settlement-reject-code-registration-guard.
+ */
+export function classifyKernelRejectCode(
+  code: string,
+  witness: RejectCodeWitness = { kind: 'code_only' },
+): LeadRejectClass {
+  const reading = readRejectCode(code, witness)
+  return reading.kind === 'registered' ? reading.cls : UNKNOWN_CODE_CLASS
 }
 
 /**

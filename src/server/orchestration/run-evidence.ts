@@ -222,7 +222,13 @@ export function readRunEvidence(
     return {
       selection:
         unreadable > 0
-          ? { leads: [], drops: new Map(), refutingCapsules: 0, wireVetoes }
+          ? {
+              leads: [],
+              drops: new Map(),
+              unregisteredRejectCodes: new Map(),
+              refutingCapsules: 0,
+              wireVetoes,
+            }
           : selected,
       attempted: accumulator.attemptedOperations(),
       ...{ evaluated, unreadable, hostGaps },
