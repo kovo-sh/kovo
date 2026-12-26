@@ -38,6 +38,7 @@ import {
   parseCodingSwarmCommand,
   type ParsedCodingSwarmCommand,
 } from './builtin-command-parser.ts'
+import type { RelayBuiltinCall } from './builtin-sandbox-relay.ts'
 import { KOVO_RUN_INLINE_FLAG } from './kovo-run-inline.ts'
 import { renderKovoRunDiscoveryLine } from './kovo-run-render.ts'
 import { KOVO_BOARD_USAGE } from './kovo-board-command.ts'
@@ -148,6 +149,22 @@ export interface CodingSwarmToolHandlers {
   ): Promise<CodingSwarmToolOutput>
   counter(name: string): void
 }
+
+/**
+ * What a workspace relay serves in-container builtins with: `run` answers one call with the handlers it is given, and
+ * its own promise is returned.
+ */
+export interface RelayedToolHandlers {
+  serve(
+    call: RelayBuiltinCall,
+    run: (handlers: CodingSwarmToolHandlers) => Promise<CodingSwarmToolOutput>,
+  ): Promise<CodingSwarmToolOutput>
+}
+
+/** The same handlers for every relayed call, with no record of any. */
+export const relayedTo = (handlers: CodingSwarmToolHandlers): RelayedToolHandlers => ({
+  serve: (_call, run) => run(handlers),
+})
 
 /** The `command` parameter both `bash` surfaces (worker and attorney) share verbatim. */
 const BASH_COMMAND_PARAM = { type: 'string', description: 'The command line.' } as const

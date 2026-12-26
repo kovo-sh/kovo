@@ -8,6 +8,8 @@
  * A run without loop records (it is older than they are) shows its agents from the saved transcript alone. That says what
  * was done and when each turn was saved, but not when anything started: such rows are `from_transcript`.
  *
+ * What a call did (`result`, `facts`) is redacted again with the run's current keyring, as its transcript texts are.
+ *
  * Without the dev setting every request gets the same 404, before the run is looked up.
  */
 import { createHash } from 'node:crypto'
@@ -50,7 +52,7 @@ import {
   type RunTimelineEvent,
   type TimelineStepPage as Turn0StepPage,
 } from '../../observability/run-timeline-tracer.ts'
-import { TEXT_WITHHELD } from '../../observability/step-record.ts'
+import { cleanTexts, TEXT_WITHHELD } from '../../observability/step-record.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
 import {
   createSessionQuery,
@@ -76,6 +78,7 @@ interface SavedTimes {
 }
 /** A step known from the saved transcript alone. */
 interface SavedStepRow extends Pick<LoopStepRow, 'stepId' | 'name'> {
+  readonly result: null
   readonly kind: 'model_asked' | 'tool_called'
   readonly startedAt: null
   readonly state: SavedTimes & { readonly outcome: 'returned' | 'returned_error' | 'no_result' }
@@ -98,17 +101,25 @@ export interface RunTimeline extends Omit<RecordedTimeline, 'phases'> {
 export type TimelineStepPage = Turn0StepPage | (RecordedPostLoopPage & { readonly runId: string })
 export interface LoopStepPage extends Omit<RecordedStepPage, 'row'> {
   readonly row: LoopStepRow | SavedStepRow
+  /** How long each request of the step took, in milliseconds, by exchange ID; none for one no longer saved. */
+  readonly requestMs: Readonly<Record<string, number>>
 }
 
 /** One step of a chat turn: its page's detail, except that a tool call's output stays on that page. */
 export interface ChatStep {
   readonly row: LoopStepPage['row']
   readonly detail:
-    | Exclude<TurnStepDetail, { kind: 'tool_called' }>
+    | Exclude<TurnStepDetail, { kind: 'tool_called' | 'relayed_tool_called' }>
     | {
         readonly kind: 'tool_called'
         readonly startedAgent: AgentRef | null
         readonly saved: SavedTranscript<Pick<SavedToolCall, 'arguments'>>
+      }
+    | {
+        readonly kind: 'relayed_tool_called'
+        readonly argv: readonly string[]
+        /** The card of the shell command it ran in; null when nothing says which one. */
+        readonly parentStepId: string | null
       }
 }
 export interface ChatTurn extends Pick<LoopTurnRow, 'name'> {
@@ -180,7 +191,7 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
       const { agentId } = query
       const readTurn = savedTurnReader(store.directory, secretsOf)
       const chat = hasLoopRecords
-        ? buildAgentChat(new LoopReader(events, executing), agentId, range.data, readTurn)
+        ? buildAgentChat(new LoopReader(events, executing), agentId, range.data, readTurn, clean)
         : savedAgentChat(readSavedAgents(store, runId), agentId, range.data, secretsOf)
       return answer(chat, 'Agent not found.')
     }
@@ -189,9 +200,14 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
         buildTimelineStepPage(events, executing, query.stepId) ??
         buildPostLoopStepPage(events, query.stepId, clean) ??
         (hasLoopRecords
-          ? new LoopReader(events, executing).stepPage(
-              query.stepId,
-              savedTurnReader(store.directory, secretsOf),
+          ? recordedStepPage(
+              store,
+              runId,
+              new LoopReader(events, executing).stepPage(
+                query.stepId,
+                savedTurnReader(store.directory, secretsOf),
+              ),
+              clean,
             )
           : savedStepPage(readSavedAgents(store, runId), query.stepId, secretsOf))
       return answer(page, 'Step not found.')
@@ -209,12 +225,75 @@ const turnOffset = z
 
 type TurnRange = readonly [start: number | undefined, end: number | undefined]
 
+type Clean = (text: string) => string
+
+const cleanRow = (row: LoopStepRow, clean: Clean): LoopStepRow => ({
+  ...row,
+  name: clean(row.name),
+  result: cleanTexts(row.result, clean),
+  state:
+    row.state.kind === 'failed'
+      ? { ...row.state, error: cleanTexts(row.state.error, clean) }
+      : row.state,
+})
+
+/** `page` with the facts of its call cleaned; any other step has none. */
+function cleanPage(page: RecordedStepPage, clean: Clean): RecordedStepPage {
+  const { row, detail } = page
+  return detail.kind === 'tool_called' || detail.kind === 'relayed_tool_called'
+    ? { ...page, row: cleanRow(row, clean), detail: cleanCall(detail, clean) }
+    : page
+}
+
+function recordedStepPage(
+  store: Store,
+  runId: string,
+  recorded: RecordedStepPage | null,
+  clean: Clean,
+): LoopStepPage | null {
+  if (!recorded) return null
+  const page = cleanPage(recorded, clean)
+  const facts = 'facts' in page.detail ? page.detail.facts : null
+  return { ...page, requestMs: requestMsOf(store, runId, facts) }
+}
+
+type CallStepDetail = Extract<TurnStepDetail, { kind: 'tool_called' | 'relayed_tool_called' }>
+
+/** A direct call's transcript texts are already clean. */
+function cleanCall(detail: CallStepDetail, clean: Clean): CallStepDetail {
+  const facts = cleanTexts(detail.facts, clean)
+  const leads = cleanTexts(detail.leads, clean)
+  return detail.kind === 'tool_called'
+    ? { ...detail, facts, leads, relayed: detail.relayed.map(row => cleanRow(row, clean)) }
+    : { ...detail, facts, leads, argv: cleanTexts(detail.argv, clean) }
+}
+
+function requestMsOf(store: Store, runId: string, facts: CallStepDetail['facts']) {
+  const requests =
+    facts?.kind === 'probe'
+      ? facts.requests
+      : facts?.kind === 'proof' && facts.requests.kind === 'recorded'
+        ? [...facts.requests.round1, ...facts.requests.round2]
+        : []
+  if (!requests.length) return {}
+  const read = store.client.prepare(
+    'SELECT duration_ms AS ms FROM broker_exchanges WHERE run_id = ? AND id = ?',
+  )
+  return Object.fromEntries(
+    requests.flatMap(({ exchangeId }) => {
+      const ms = read.get(runId, exchangeId)?.ms
+      return typeof ms === 'number' ? [[exchangeId, ms]] : []
+    }),
+  )
+}
+
 /** The chosen turns of one agent, or null when the run recorded no such agent. */
 function buildAgentChat(
   loop: LoopReader,
   agentId: string,
   range: TurnRange,
   readTurn: (ref: TranscriptRef) => SavedTranscript<SavedTurn>,
+  clean: Clean,
 ): AgentChat | null {
   const chat = loop.chat(agentId)
   if (!chat) return null
@@ -225,7 +304,9 @@ function buildAgentChat(
     .map(({ name, state, position, stepIds }): ChatTurn => {
       const steps = stepIds.flatMap(stepId => {
         const page = loop.stepPage(stepId, readTurn)
-        return page && isTurnStep(page.detail) ? [chatStepOf(page.row, page.detail)] : []
+        if (!page) return []
+        const { row, detail } = cleanPage(page, clean)
+        return isTurnStep(detail) ? [chatStepOf(row, detail)] : []
       })
       return { position, name, state, steps }
     })
@@ -237,6 +318,7 @@ function isTurnStep(detail: RecordedStepPage['detail']): detail is TurnStepDetai
     case 'updates_read':
     case 'model_asked':
     case 'tool_called':
+    case 'relayed_tool_called':
       return true
     case 'agent_started':
     case 'workspace_opened':
@@ -246,6 +328,10 @@ function isTurnStep(detail: RecordedStepPage['detail']): detail is TurnStepDetai
 }
 
 function chatStepOf(row: ChatStep['row'], detail: TurnStepDetail): ChatStep {
+  if (detail.kind === 'relayed_tool_called') {
+    const { kind, argv, parent } = detail
+    return { row, detail: { kind, argv, parentStepId: parent?.stepId ?? null } }
+  }
   if (detail.kind !== 'tool_called') return { row, detail }
   const { kind, startedAgent, saved } = detail
   if (saved.kind !== 'saved') return { row, detail: { kind, startedAgent, saved } }
@@ -413,7 +499,8 @@ function withSavedAgents(
   { agents, unreadable }: SavedAgents,
 ): RunTimeline {
   const rows = agents.map(({ id: agentId, name }) => ({
-    ...{ id: agentId, name, state: FROM_TRANSCRIPT, stop: null },
+    ...{ id: agentId, name, state: FROM_TRANSCRIPT },
+    ...{ stop: null, finished: false, confirmed: null },
   }))
   return {
     ...timeline,
@@ -468,6 +555,7 @@ function savedStepPage(
       agent: { id: agentId, name },
       turn: { id: `saved-turn-${index + 1}`, name: savedTurnName(index) },
       systemPrompt: null,
+      requestMs: {},
     }
   }
   return null
@@ -494,6 +582,7 @@ function savedSteps(
       kind: 'model_asked',
       name: 'ask the model',
       startedAt: null,
+      result: null,
       state: {
         kind: 'from_transcript',
         outcome: 'returned',
@@ -516,12 +605,14 @@ function savedSteps(
         kind: 'tool_called',
         name: clean(call.name),
         startedAt: null,
+        result: null,
         state: savedCallState(call),
       },
       detail: {
         kind: 'tool_called',
         toolCallId: clean(call.id),
         startedAgent: null,
+        ...{ facts: null, leads: [], relayed: [] },
         saved: twin ? SHARED_CALL_ID : text ? available(text) : WITHHELD,
       },
     } as const

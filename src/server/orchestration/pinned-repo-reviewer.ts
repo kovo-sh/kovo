@@ -23,7 +23,11 @@ import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-c
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
 import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
-import { ATTORNEY_BASH_TOOL, attorneyBashPiToolOf } from '../engine/coding-swarm/tool-surface.ts'
+import {
+  ATTORNEY_BASH_TOOL,
+  attorneyBashPiToolOf,
+  relayedTo,
+} from '../engine/coding-swarm/tool-surface.ts'
 import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
@@ -352,7 +356,7 @@ export function bindPinnedRepoReviewer(
     const llm = llmOf([bashPiTool, verdictTool], callSignal)
     const workspace = await sandbox.openWorkspace(`${reviewerId}-${brief.leadId}`, callSignal)
     const unbind = workspace.bindBuiltinRelayDispatcher(
-      attorneyBuiltinsOf(workspace.shared, bumpGraph),
+      relayedTo(attorneyBuiltinsOf(workspace.shared, bumpGraph)),
     )
     try {
       const messages: SwarmLlmMessage[] = [

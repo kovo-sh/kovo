@@ -83,6 +83,7 @@ import {
   STOP_WORKER_PI_TOOL,
   WAIT_FOR_WORKERS_PI_TOOL,
 } from './coordinator-tool-surface.ts'
+import type { LoopStepResult } from '../../observability/loop-call-facts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { assertNever } from './seam-contracts.ts'
 import { finishScanDrained, observeProverStarvation } from './swarm-contracts.ts'
@@ -200,9 +201,16 @@ export interface RootOrchestratorOptions {
   readonly now: () => number
 }
 
+/** Text to append as the tool message; `decision` is what it says, typed, for the run timeline alone. */
+interface RootToolOutput {
+  readonly kind: 'output'
+  readonly text: string
+  readonly decision: LoopStepResult
+}
+
 /** A Root control-tool result: text to append as the tool message, or the accepted terminal finish. */
 export type RootToolOutcome =
-  | { readonly kind: 'output'; readonly text: string }
+  | RootToolOutput
   | {
       readonly kind: 'finished'
       readonly disposition: TerminalDisposition
@@ -217,7 +225,10 @@ export interface RootNarrationOutcome {
 
 type ToolArgs = Readonly<Record<string, unknown>>
 
-const output = (text: string): RootToolOutcome => ({ kind: 'output', text })
+const output = (text: string, decision: LoopStepResult): RootToolOutput => ({
+  ...{ kind: 'output', text, decision },
+})
+const refusal = (text: string): RootToolOutput => output(text, { kind: 'refused', reason: text })
 
 /** Raw call arguments as an object (blank = zero-parameter call); a string is the usage error text. */
 function rootToolArgs(call: SwarmLlmToolCall): ToolArgs | string {
@@ -339,22 +350,22 @@ export class RootOrchestrator {
     this.o.host.counter(`root.tool.${name}`)
     this.burnMeter.sample()
     if (this.finished !== null)
-      return output(`[host facts] finish_scan already accepted (disposition=${this.finished})`)
+      return refusal(`[host facts] finish_scan already accepted (disposition=${this.finished})`)
     const args = rootToolArgs(call)
-    if (typeof args === 'string') return output(args)
+    if (typeof args === 'string') return refusal(args)
     switch (name) {
       case SPAWN_WORKER_PI_TOOL.name:
-        return output(this.spawn(args, call.id))
+        return this.spawn(args, call.id)
       case WAIT_FOR_WORKERS_PI_TOOL.name:
-        return output(await this.wait(args))
+        return await this.wait(args)
       case MESSAGE_WORKER_PI_TOOL.name:
-        return output(this.message(args))
+        return this.message(args)
       case STOP_WORKER_PI_TOOL.name:
-        return output(this.stopWorker(args))
+        return this.stopWorker(args)
       case FINISH_SCAN_PI_TOOL.name:
         return this.finishScan(args)
       default:
-        return output(
+        return refusal(
           `unknown tool '${name}' (root tools: ${COORDINATOR_SWARM_TOOLS.map(t => t.name).join(', ')})`,
         )
     }
@@ -424,26 +435,28 @@ export class RootOrchestrator {
     return rootFooterFactsOf(this.surface(), events)
   }
 
-  private spawn(args: ToolArgs, toolCallId: string): string {
+  private spawn(args: ToolArgs, toolCallId: string): RootToolOutput {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
     const rawArea = nonEmpty(args.area)
     if (rawArea === null || brief === null)
-      return 'spawn_worker: area and brief are required non-empty strings'
+      return refusal('spawn_worker: area and brief are required non-empty strings')
     const area = canonicalLeaseArea(rawArea)
     if (area === null)
-      return `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`
+      return refusal(
+        `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`,
+      )
     const focus = parseSpawnFocus(args, board, this.o.leadPacket)
-    if (typeof focus === 'string') return focus
+    if (typeof focus === 'string') return refusal(focus)
     const active = host.activeChildren()
     const live = this.liveMaxChildren('finder')
-    if (this.queue.finderLoad() >= live.maxChildren) return this.refuseSpawn(active, live)
+    if (this.queue.finderLoad() >= live.maxChildren) return refusal(this.refuseSpawn(active, live))
     const openingWave = this.topologyFor('finder').maxChildren
     const workerId = this.nextWorkerId()
     const lease = this.claimAttempt(workerId, area, focus)
     if (typeof lease === 'string') {
       this.spawned -= 1
-      return lease
+      return refusal(lease)
     }
     const lead: LeadAnchor =
       focus.lead === null
@@ -475,9 +488,10 @@ export class RootOrchestrator {
     const queued = started
       ? ''
       : ` queued_finders=${this.queue.queuedFinders} (starts in the next free slot, ahead of every queued prover)`
-    return (
+    return output(
       `${started ? 'spawned' : 'queued'} ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
-      `mode=finder active_children=${host.activeChildren()} max_children=${live.maxChildren}${forkRoom}${queued}`
+        `mode=finder active_children=${host.activeChildren()} max_children=${live.maxChildren}${forkRoom}${queued}`,
+      { kind: started ? 'started' : 'queued', agentId: workerId },
     )
   }
 
@@ -504,11 +518,11 @@ export class RootOrchestrator {
     }
   }
 
-  private async wait(args: ToolArgs): Promise<string> {
+  private async wait(args: ToolArgs): Promise<RootToolOutput> {
     // A JSON `null` on the optional `waitSec` means omitted (DeepSeek Flash emits `"waitSec": null`).
     const waitSec = args.waitSec ?? undefined
     if (waitSec !== undefined && (typeof waitSec !== 'number' || !(waitSec > 0)))
-      return 'wait_for_workers: waitSec must be a positive number'
+      return refusal('wait_for_workers: waitSec must be a positive number')
     const delivery = await this.o.host.waitForWorkers(waitSec, () =>
       rootHostSummaryOf(this.surface()),
     )
@@ -518,40 +532,54 @@ export class RootOrchestrator {
       reports: reports + delivery.reports,
       openLeads: openLeads + delivery.openLeads,
     }
-    return delivery.text
+    const brought = { reports: delivery.reports, openLeads: delivery.openLeads }
+    return output(delivery.text, { kind: 'delivered', ...brought })
   }
 
-  private message(args: ToolArgs): string {
+  private message(args: ToolArgs): RootToolOutput {
     const { board, host, rootId } = this.o
     const workerId = nonEmpty(args.workerId)
     const text = nonEmpty(args.message)
     if (workerId === null || text === null)
-      return 'message_worker: workerId and message must be non-empty strings'
+      return refusal('message_worker: workerId and message must be non-empty strings')
     if (!host.isRunning(workerId))
-      return `[host facts] message_worker refused: ${workerId} is not running (active_children=${host.activeChildren()})`
+      return refusal(
+        `[host facts] message_worker refused: ${workerId} is not running (active_children=${host.activeChildren()})`,
+      )
     const event = board.postMessage(rootId, workerId, text)
-    return (
+    return output(
       `queued for ${workerId} as board #${event.seq}: read before its next turn; ` +
-      `if it settles without one, its report lists #${event.seq} under undelivered_messages`
+        `if it settles without one, its report lists #${event.seq} under undelivered_messages`,
+      { kind: 'message_sent', agentId: workerId, seq: event.seq },
     )
   }
 
-  private stopWorker(args: ToolArgs): string {
+  private stopWorker(args: ToolArgs): RootToolOutput {
     const { host } = this.o
     const workerId = nonEmpty(args.workerId)
     const reason = nonEmpty(args.reason)
     if (workerId === null || reason === null)
-      return 'stop_worker: workerId and reason must be non-empty strings'
+      return refusal('stop_worker: workerId and reason must be non-empty strings')
     if (this.queue.withdrawFinder(workerId))
-      return `withdrew queued finder ${workerId}: it never started, so no report follows`
+      return output(`withdrew queued finder ${workerId}: it never started, so no report follows`, {
+        kind: 'withdrawn',
+        agentId: workerId,
+      })
     const outcome = host.stopWorker(workerId, reason)
     switch (outcome) {
       case 'stop_requested':
-        return `stop requested for ${workerId}: its report arrives through wait_for_workers once it settles`
+        return output(
+          `stop requested for ${workerId}: its report arrives through wait_for_workers once it settles`,
+          { kind: 'stop_requested', agentId: workerId },
+        )
       case 'already_stopping':
-        return `[host facts] stop_worker: ${workerId} is already stopping (its report arrives through wait_for_workers)`
+        return refusal(
+          `[host facts] stop_worker: ${workerId} is already stopping (its report arrives through wait_for_workers)`,
+        )
       case 'not_running':
-        return `[host facts] stop_worker refused: ${workerId} is not running (active_children=${host.activeChildren()})`
+        return refusal(
+          `[host facts] stop_worker refused: ${workerId} is not running (active_children=${host.activeChildren()})`,
+        )
       default:
         return assertNever(outcome, 'RootStopWorkerOutcome')
     }
@@ -564,7 +592,7 @@ export class RootOrchestrator {
   private async finishScan(args: ToolArgs): Promise<RootToolOutcome> {
     const summary = nonEmpty(args.summary)
     if (!isDisposition(args.disposition) || summary === null)
-      return output(
+      return refusal(
         `finish_scan: disposition (${ROOT_TERMINAL_DISPOSITIONS.join(' | ')}) and a non-empty summary are required`,
       )
     const { disposition } = args
@@ -574,13 +602,15 @@ export class RootOrchestrator {
     // With no child in flight nothing below awaits, so a queued dispatch cannot start one before the acceptance.
     const held = inFlight === null ? null : await this.joinChildrenInFlight(inFlight)
     const unread = spent || held !== null ? null : this.unreadDelivery()
-    if (unread !== null) return output(unread)
+    if (unread !== null) return unread
     const spill = this.spillFinishFacts(
       disposition,
       held === null ? 'accepted' : 'held_children_in_flight',
     )
     if (held !== null)
-      return output(spill === null ? held : `${held}\n[host facts] finish_facts=${spill}`)
+      return spill === null
+        ? held
+        : { ...held, text: `${held.text}\n[host facts] finish_facts=${spill}` }
     const [active, uncollected] = [host.activeChildren(), host.uncollectedReports()]
     finishScanDrained({ runwaySpent: spent, active, uncollected })
     this.finished = disposition
@@ -697,7 +727,7 @@ export class RootOrchestrator {
    * `wait_for_workers` deliveries or other tool results no served turn has read yet (paired with `finish_scan` in one
    * turn, or archived by a checkpoint reset first): one raw fact line, applied by a call in a later turn.
    */
-  private unreadDelivery(): string | null {
+  private unreadDelivery(): RootToolOutput | null {
     const { reports, openLeads, toolResults } = this.unread
     const facts: string[] = []
     if (reports > 0 || openLeads > 0) {
@@ -711,9 +741,10 @@ export class RootOrchestrator {
       facts.push(`tool calls returned tool_results=${toolResults}`)
     }
     if (facts.length === 0) return null
-    return (
-      `[host facts] finish_scan not applied: ${facts.join(' and ')} ` +
-      'that no earlier turn has read yet; a finish_scan in a later turn applies'
+    const reason = `${facts.join(' and ')} that no earlier turn has read yet`
+    return output(
+      `[host facts] finish_scan not applied: ${reason}; a finish_scan in a later turn applies`,
+      { kind: 'held_back', reason },
     )
   }
 
@@ -728,14 +759,20 @@ export class RootOrchestrator {
    * Hold a `finish_scan` on the children in flight. The held call waits like `wait_for_workers` and returns what it
    * delivered: an earlier wait may have woken on a board post, and a Root that only re-issues `finish_scan` would otherwise spend a turn per poll and never collect the report.
    */
-  private async joinChildrenInFlight({ active, uncollected }: ChildrenInFlight): Promise<string> {
+  private async joinChildrenInFlight({
+    active,
+    uncollected,
+  }: ChildrenInFlight): Promise<RootToolOutput> {
     this.o.host.counter('root.finish.refused_children_in_flight')
-    const delivered = await this.wait({})
-    return (
-      `[host facts] finish_scan not applied: sub-worker results not delivered yet (active_children=${active} ` +
-      `uncollected_reports=${uncollected}; ${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
-      `[host facts] ${WAIT_FOR_WORKERS_PI_TOOL.name} delivery (a finish_scan in a later turn applies once no sub-worker ` +
-      `result is outstanding): ${delivered}`
+    const { text: delivered } = await this.wait({})
+    const why = 'sub-worker results not delivered yet'
+    const counts = `active_children=${active} uncollected_reports=${uncollected}`
+    return output(
+      `[host facts] finish_scan not applied: ${why} (${counts}; ` +
+        `${WAIT_FOR_WORKERS_PI_TOOL.name} delivers them): ${this.hostFacts()}\n` +
+        `[host facts] ${WAIT_FOR_WORKERS_PI_TOOL.name} delivery (a finish_scan in a later turn applies once no sub-worker ` +
+        `result is outstanding): ${delivered}`,
+      { kind: 'held_back', reason: `${why} (${counts})` },
     )
   }
 }

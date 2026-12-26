@@ -15,12 +15,12 @@ import {
   type AgentStop,
   type EndedRecord,
   type LoopStep,
-  type SavedFile,
   type ServedModelCall,
   type StartedRecord,
   type StopReason,
   type TranscriptRef,
 } from './loop-timeline.ts'
+import type { CallDetail, LeadMove, LoopStepResult, SavedFile } from './loop-call-facts.ts'
 import {
   NOT_RECORDED,
   type AtomicState,
@@ -37,7 +37,10 @@ export interface LoopStepRow {
   readonly kind: LoopStep['kind']
   readonly name: string
   readonly startedAt: number
+  /** Whether Kovo managed to run it. */
   readonly state: LoopStepState
+  /** What came out of a tool call; null for every other step, and when it was not recorded. */
+  readonly result: LoopStepResult | null
 }
 
 /** The time a group of steps covers. `unknown`: a step in it never finished, so it has no end. */
@@ -66,8 +69,12 @@ export interface AgentRef {
 /** One agent's summary. Its turns, and their steps, are read on their own. */
 interface LoopAgentRow extends AgentRef {
   readonly state: LoopSpan
-  /** What cut it off; null unless `state` is `stopped`. */
+  /** What cut it off; null when it was not. */
   readonly stop: StopReason | null
+  /** Ended by itself: a sub-worker's last reply, or the Root's accepted `finish_scan`. */
+  readonly finished: boolean
+  /** Confirmations it scored; null when a call's result was not recorded. */
+  readonly confirmed: number | null
 }
 
 export interface LoopPhase {
@@ -97,6 +104,24 @@ export interface SavedTurn {
   readonly toolCalls: readonly SavedToolCall[]
 }
 
+/** One thing that happened to a lead, and the step it happened in. */
+interface LeadEvent {
+  readonly kind: LeadMove['kind'] | 'prover_started' | 'left_unsettled'
+  readonly at: number
+  readonly stepId: string
+  readonly agent: AgentRef
+}
+/** A lead a call moved, and everything recorded about it afterwards. */
+export interface LeadHistory extends LeadMove {
+  readonly later: readonly LeadEvent[]
+}
+/** What the pages of a tool call and of a relayed one share. */
+interface CallPage {
+  /** Null when it was not recorded. */
+  readonly facts: CallDetail | null
+  readonly leads: readonly LeadHistory[]
+}
+
 export type TurnStepDetail =
   | { readonly kind: 'updates_read'; readonly texts: readonly string[] }
   | {
@@ -105,13 +130,24 @@ export type TurnStepDetail =
       readonly served: ServedModelCall | null
       readonly saved: SavedTranscript<Pick<SavedTurn, 'reasoning' | 'reply'>>
     }
-  | {
+  | (CallPage & {
       readonly kind: 'tool_called'
       readonly toolCallId: string
       /** The sub-worker this call started, if any. */
       readonly startedAgent: AgentRef | null
       readonly saved: SavedTranscript<SavedToolCall>
-    }
+      /** The host builtins this shell command called, by start time. */
+      readonly relayed: readonly LoopStepRow[]
+    })
+  | (CallPage & {
+      readonly kind: 'relayed_tool_called'
+      readonly toolName: string
+      readonly argv: readonly string[]
+      /** The shell command it ran in; null when nothing says which one. */
+      readonly parent: Pick<LoopStepRow, 'stepId' | 'name'> | null
+      readonly stdin: SavedFile | null
+      readonly output: SavedFile | null
+    })
 
 /** A sub-worker's step outside its turns. */
 export type AgentLifeDetail =
@@ -204,6 +240,8 @@ const agentKeyOf = (attemptId: string, agentId: string): string =>
 const callKeyOf = (attemptId: string, toolCallId: string): string =>
   JSON.stringify([attemptId, toolCallId])
 
+const leadKeyOf = (attemptId: string, seq: number): string => JSON.stringify([attemptId, seq])
+
 const turnIdOf = ({ attemptId, agentId, turn }: StartedRecord): string =>
   `turn-${attemptId}-${agentId}-${turn}`
 
@@ -220,6 +258,12 @@ export class LoopReader {
   private readonly startedByCall = new Map<string, AgentRef>()
   /** How many tool calls of the Root share an ID within one attempt. */
   private readonly rootCalls = new Map<string, number>()
+  /** By `turnCallKeyOf`: more than one when the model reused a call ID within a turn. */
+  private readonly callsOfTurn = new Map<string, ReadStep[]>()
+  /** By the step ID of the shell command they ran in. */
+  private readonly relayedBy = new Map<string, LoopStepRow[]>()
+  /** By `leadKeyOf`, in start order. */
+  private readonly leadEvents = new Map<string, LeadEvent[]>()
 
   /** Only an executing run, in its latest attempt, can have a running step. */
   constructor(events: readonly RunTimelineEvent[], runIsExecuting: boolean) {
@@ -240,7 +284,39 @@ export class LoopReader {
           this.rootCalls.set(key, (this.rootCalls.get(key) ?? 0) + 1)
         } else if (what.kind === 'agent_started' && what.start.by === 'root')
           this.startedByCall.set(callKeyOf(attemptId, what.start.toolCallId), refOf(row))
+        if (what.kind === 'tool_called')
+          append(this.callsOfTurn, turnCallKeyOf(step.stored.record, what.toolCallId), step)
+        for (const { kind, seq } of leadEventsOf(step.stored)) {
+          const { stepId, startedAt: at } = step.row
+          append(this.leadEvents, leadKeyOf(attemptId, seq), {
+            kind,
+            at,
+            stepId,
+            agent: refOf(row),
+          })
+        }
       }
+    for (const step of this.steps.values()) {
+      const parent = this.shellOf(step.stored.record)
+      if (parent) append(this.relayedBy, parent.row.stepId, step.row)
+    }
+    for (const seen of this.leadEvents.values()) seen.sort((a, b) => a.at - b.at)
+  }
+
+  /** The shell command a relayed call ran in; null when nothing says which one, or it is no relayed call. */
+  private shellOf(record: StartedRecord): ReadStep | null {
+    const { step } = record
+    if (step.kind !== 'relayed_tool_called' || step.parentToolCallId === null) return null
+    const named = this.callsOfTurn.get(turnCallKeyOf(record, step.parentToolCallId)) ?? []
+    return named.length === 1 ? named[0]! : null
+  }
+
+  private leadsOf(detail: CallDetail | null, { attemptId, stepId }: StartedRecord): LeadHistory[] {
+    if (detail?.kind !== 'leads_board' && detail?.kind !== 'proof') return []
+    return detail.leads.map(move => {
+      const all = this.leadEvents.get(leadKeyOf(attemptId, move.seq)) ?? []
+      return { ...move, later: all.slice(all.findLastIndex(event => event.stepId === stepId) + 1) }
+    })
   }
 
   /** The phase with its agents' summaries: no turn and no step. */
@@ -314,7 +390,9 @@ export class LoopReader {
     if (agentId === ROOT_AGENT_ID) {
       const turns = new Set(own.map(({ record }) => turnIdOf(record))).size
       const name = `Root (${turns} ${turns === 1 ? 'turn' : 'turns'})`
-      return { row: { id: ROOT_AGENT_ID, name, state: span, stop: cutOffOf(span, steps) }, steps }
+      const finished = steps.some(({ row }) => row.result?.kind === 'accepted')
+      const ending = { stop: cutOffOf(span, steps), finished, confirmed: confirmedIn(steps) }
+      return { row: { id: ROOT_AGENT_ID, name, state: span, ...ending }, steps }
     }
     const start = own.find(({ record }) => record.step.kind === 'agent_started')?.record.step
     const name = start?.kind === 'agent_started' ? `${agentId} ${jobOf(start)}` : agentId
@@ -323,7 +401,8 @@ export class LoopReader {
       row: {
         id: attempt === 1 ? agentId : `${agentId}~${attempt}`,
         name: this.attempts.length > 1 ? `${name} (attempt ${attempt})` : name,
-        ...{ state, stop: cutOffOf(state, steps) },
+        ...{ state, stop: cutOffOf(state, steps), confirmed: confirmedIn(steps) },
+        finished: stop?.kind === 'ended' && stop.record.outcome.kind === 'succeeded',
       },
       steps,
     }
@@ -331,7 +410,9 @@ export class LoopReader {
 
   private rowOf(stored: StoredStep, stop: StoredStep | undefined): LoopStepRow {
     const { stepId, step, startedAt, attemptId } = stored.record
-    const row = { stepId, kind: step.kind, name: nameOf(step), startedAt }
+    const { result } = callOf(stored)
+    const name = nameOf(step, factsOf(stored))
+    const row = { stepId, kind: step.kind, name, startedAt, result }
     if (stored.kind === 'open') {
       // The agent was cut off with this step still open: what cut the agent off cut the step off.
       if (stop?.kind === 'ended' && stop.record.outcome.kind === 'stopped') {
@@ -394,6 +475,7 @@ export class LoopReader {
       case 'updates_read':
       case 'model_asked':
       case 'tool_called':
+      case 'relayed_tool_called':
         return null
     }
   }
@@ -418,12 +500,25 @@ export class LoopReader {
         const key = callKeyOf(attemptId, toolCallId)
         // Two calls with one ID: nothing says which of them started the agent.
         const started = agentId === ROOT_AGENT_ID && this.rootCalls.get(key) === 1
+        const facts = factsOf(stored)
         return {
-          ...{ kind: step.kind, toolCallId },
+          ...{ kind: step.kind, toolCallId, facts, leads: this.leadsOf(facts, stored.record) },
+          relayed: this.relayedBy.get(stored.record.stepId) ?? [],
           startedAgent: (started && this.startedByCall.get(key)) || null,
           saved: this.sharesCallId(stored.record, step)
             ? SHARED_CALL_ID
             : savedCall(readTurn(step.turn), toolCallId),
+        }
+      }
+      case 'relayed_tool_called': {
+        const { kind, toolName, argv } = step
+        const facts = factsOf(stored)
+        const parent = this.shellOf(stored.record)?.row
+        const texts = callOf(stored).facts?.relayed
+        return {
+          ...{ kind, toolName, argv, facts, leads: this.leadsOf(facts, stored.record) },
+          parent: parent ? { stepId: parent.stepId, name: parent.name } : null,
+          ...{ stdin: texts?.stdin ?? null, output: texts?.output ?? null },
         }
       }
       default:
@@ -433,21 +528,54 @@ export class LoopReader {
 
   /** True when the model reused one call ID within a turn: the transcript then cannot say which call is which. */
   private sharesCallId(
-    { attemptId, agentId }: StartedRecord,
-    step: Extract<LoopStep, { kind: 'tool_called' }>,
+    record: StartedRecord,
+    { toolCallId }: Extract<LoopStep, { kind: 'tool_called' }>,
   ): boolean {
-    const own = this.agents.get(agentKeyOf(attemptId, agentId))?.steps ?? []
-    const twins = own.filter(({ stored: { record } }) => {
-      const other = record.step
-      return (
-        other.kind === 'tool_called' &&
-        other.toolCallId === step.toolCallId &&
-        other.turn.index === step.turn.index &&
-        record.attemptId === attemptId
-      )
-    })
-    return twins.length > 1
+    return (this.callsOfTurn.get(turnCallKeyOf(record, toolCallId)) ?? []).length > 1
   }
+}
+
+const turnCallKeyOf = (record: StartedRecord, toolCallId: string): string =>
+  JSON.stringify([turnIdOf(record), toolCallId])
+
+function append<T>(lists: Map<string, T[]>, key: string, item: T): void {
+  const list = lists.get(key)
+  if (list) list.push(item)
+  else lists.set(key, [item])
+}
+
+/** What a tool call's record says of it: nothing for any other step, a call still running, or an older record. */
+function callOf(stored: StoredStep) {
+  const none = { result: null, facts: null }
+  if (stored.kind === 'open') return none
+  const { outcome } = stored.record
+  if (outcome.kind === 'failed') return { result: null, facts: outcome.facts }
+  if (outcome.kind === 'stopped') return none
+  const { result } = outcome
+  return result.kind === 'tool_called' || result.kind === 'relayed_tool_called' ? result : none
+}
+
+const factsOf = (stored: StoredStep): CallDetail | null => callOf(stored).facts?.detail ?? null
+
+function leadEventsOf(
+  stored: StoredStep,
+): readonly (Pick<LeadEvent, 'kind'> & Pick<LeadMove, 'seq'>)[] {
+  const { step } = stored.record
+  if (step.kind === 'agent_started')
+    return step.lead ? [{ kind: 'prover_started', seq: step.lead.seq }] : []
+  if (step.kind === 'agent_stopped')
+    return step.unsettled.map(({ seq }) => ({ kind: 'left_unsettled', seq }))
+  const detail = factsOf(stored)
+  return detail?.kind === 'leads_board' || detail?.kind === 'proof' ? detail.leads : []
+}
+
+/** Null when a call that ended says nothing of its result: its record is older than results are. */
+function confirmedIn(steps: readonly ReadStep[]): number | null {
+  const calls = steps.filter(
+    ({ row }) => row.kind === 'tool_called' && row.state.kind === 'succeeded',
+  )
+  if (calls.some(({ row }) => row.result === null)) return null
+  return steps.filter(({ row }) => row.result?.kind === 'confirmed' && row.result.scored).length
 }
 
 const refOf = ({ id, name }: AgentRef): AgentRef => ({ id, name })
@@ -467,12 +595,14 @@ const resultOf = (stored: StoredStep) =>
     ? stored.record.outcome.result
     : null
 
-const cutOffOf = ({ outcome }: LoopSpan, steps: readonly ReadStep[]): StopReason | null =>
-  outcome === 'stopped'
-    ? (steps
-        .flatMap(({ row }) => (row.state.kind === 'stopped' ? [row.state.reason] : []))
-        .at(-1) ?? null)
-    : null
+/** `steps` in start order. A failure on the way does not hide what cut the agent off in the end. */
+function cutOffOf({ outcome }: LoopSpan, steps: readonly ReadStep[]): StopReason | null {
+  const from = outcome === 'stopped' ? steps : outcome === 'failed' ? steps.slice(-1) : []
+  const reasons = from.flatMap(({ row }) =>
+    row.state.kind === 'stopped' ? [row.state.reason] : [],
+  )
+  return reasons.at(-1) ?? null
+}
 
 /** A sub-worker with no recorded stop is still at work, or was lost with its host. */
 function unstopped(span: LoopSpan, live: boolean): LoopSpan {

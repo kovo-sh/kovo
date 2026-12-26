@@ -88,7 +88,9 @@ async function realBashWorkspace(t: TestContext): Promise<SwarmWorkspace> {
       const origin = { kind: 'relayed' } as const
       dispatch = async ({ builtin, argv, stdin }) => ({
         outcome: 'relay_builtin',
-        ...(await dispatchCodingSwarmBuiltin(builtin, [...argv], stdin, handlers, origin)),
+        ...(await handlers.serve({ builtin, argv, stdin }, own =>
+          dispatchCodingSwarmBuiltin(builtin, [...argv], stdin, own, origin),
+        )),
       })
       return () => void (dispatch = refuseInContainerBuiltin)
     },

@@ -51,9 +51,9 @@ import { proveDiagnosticsOf, type ProveDiagnostics } from './kovo-run-prove-text
 import { KOVO_SHARED_DIR, listSharedPlaneDir, readSharedPlaneFile } from './shared-plane-readme.ts'
 import {
   usageError,
-  type CodingSwarmToolHandlers,
   type CodingSwarmToolOutput,
   type KovoRunOrigin,
+  type RelayedToolHandlers,
 } from './tool-surface.ts'
 
 /** The run-shared, host-written plane (read-only in every workspace): wire index + archived page bundles. */
@@ -79,7 +79,7 @@ export interface SwarmWorkspace {
    * same builtin table as a direct `bash` call); until bound and after unbinding they are refused (exit 2). One session
    * at a time: a second bind throws. Returns the idempotent unbind.
    */
-  bindBuiltinRelayDispatcher(handlers: CodingSwarmToolHandlers): () => void
+  bindBuiltinRelayDispatcher(handlers: RelayedToolHandlers): () => void
   /** Dispose the container and remove the scratch dir (idempotent). */
   release(): Promise<void>
 }
@@ -217,7 +217,7 @@ interface ProveRunRecord {
 }
 
 /** One `--prove` execution to stage: its script, rendered stdout and the host outcome it rendered. */
-interface ProveRunStage {
+export interface ProveRunStage {
   readonly script: string
   readonly output: string
   readonly exitCode: number
@@ -238,7 +238,7 @@ function proveDispositionOf(run: ProveRunStage): ProveRunDisposition {
 }
 
 /** The `p<N>.json` record of one staged `--prove` run (before redaction). */
-function proveRunRecordOf(id: string, run: ProveRunStage): ProveRunRecord {
+export function proveRunRecordOf(id: string, run: ProveRunStage): ProveRunRecord {
   const o = run.outcome
   const receiptless = o.confirmed && !run.confirmed
   return {

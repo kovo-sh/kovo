@@ -12,6 +12,12 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import {
+  failedWith,
+  type CallDetail,
+  type CallFacts,
+  type CallOutput,
+} from '../../src/server/observability/loop-call-facts.ts'
+import {
   openLoopTimeline,
   type LoopAgentLife,
   type StartedAgent,
@@ -286,6 +292,125 @@ async function recordAgents(
   await transcript.close()
 }
 
+/** One Root turn with a call of every kind, each with the facts the engine hands the recorder. */
+async function recordResults(
+  sink: Parameters<typeof openLoopTimeline>[0],
+  dataDir: string,
+  runId: string,
+) {
+  let now = Date.now()
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const file = randomUUID()
+  const loop = openLoopTimeline(sink, runId, file, clock)
+  const transcript = createV9DurableTranscriptWriter({ directory: dataDir, sessionId: file })
+  const { signal } = new AbortController()
+  const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
+  const scratch = join(dataDir, 'scratch', runId, 'timeline')
+  mkdirSync(scratch, { recursive: true })
+  const save = (name: string, text: string) => {
+    writeFileSync(join(scratch, name), text)
+    return { path: `timeline/${name}`, bytes: text.length }
+  }
+  const request = (persona: string, method: string, path: string, status: number) => ({
+    ...{ exchangeId: randomUUID(), persona, method, path, status },
+  })
+  const script = save('p1.js', "await kovo.prove({ probe: () => fetch('/api/items/7') })\n")
+  const proof = (proofId: string): CallDetail => ({
+    ...{ kind: 'proof', proofId, script, oracle: 'bola', mode: 'read' },
+    ...{ target: 'GET /api/items/:id', leads: [] },
+    requests: {
+      kind: 'recorded',
+      round1: [
+        request('user_a', 'GET', '/api/items/7', 200),
+        request('user_b', 'GET', '/api/items/7', 403),
+      ],
+      round2: [request('user_a', 'GET', '/api/items/8', 200)],
+    },
+  })
+  const calls: {
+    id: string
+    name: string
+    args: Record<string, unknown>
+    run: (facts: CallFacts) => CallOutput
+  }[] = []
+  const call = (
+    id: string,
+    args: Record<string, unknown>,
+    run: (facts: CallFacts) => CallOutput,
+    name = 'bash',
+  ) => calls.push({ id, name, args, run })
+  call('call_probe', { command: 'kovo-run' }, facts => {
+    facts.describe(() => ({
+      ...{ kind: 'probe', roundId: 'r1', script, consoleLines: 2 },
+      requests: [request('user_a', 'GET', '/api/items', 200)],
+    }))
+    return { exitCode: 0, text: '' }
+  })
+  call('call_rejected', { command: 'kovo-run --oracle bola' }, facts => {
+    facts.describe(() => proof('p1'))
+    const reasonCode = 'missing_host_victim_canary'
+    const witness = { kind: 'none', round: 1, stage: 'settlement' } as const
+    facts.settle(() => ({ kind: 'result', result: { kind: 'rejected', reasonCode, witness } }))
+    return { exitCode: 1, text: '' }
+  })
+  call('call_confirmed', { command: 'kovo-run --oracle bola' }, facts => {
+    facts.describe(() => proof('p2'))
+    const result = { kind: 'confirmed', receiptId: 'receipt-1', scored: true } as const
+    facts.settle(() => ({ kind: 'result', result }))
+    return { exitCode: 0, text: '' }
+  })
+  call('call_crashed', { command: 'kovo-run --oracle bola' }, facts => {
+    facts.describe(() => proof('p3'))
+    facts.settle(() => failedWith('ProofScriptError', 'TypeError: no such field', 'script_error'))
+    return { exitCode: 1, text: '' }
+  })
+  call('call_shell', { command: 'kovo-board claim 5; exit 1' }, facts => {
+    facts.describe(() => ({ kind: 'shell' }))
+    return { exitCode: 1, text: '' }
+  })
+  call(
+    'call_finish',
+    { disposition: 'verified' },
+    facts => {
+      const reason = 'sub-worker results not delivered yet (active_children=2)'
+      facts.settle(() => ({ kind: 'result', result: { kind: 'held_back', reason } }))
+      return { exitCode: 0, text: '' }
+    },
+    'finish_scan',
+  )
+  root.beginTurn(1)
+  const toolCalls = calls.map(({ id, name }) => ({ id, function: { name } }))
+  const usage = { inputTokens: 900, cachedInputTokens: 0, outputTokens: 80, costUsd: 0.001 }
+  await root.ask(1, async () => {
+    now += 700
+    return { model: 'mock-model', finishReason: 'tool_calls', toolCalls, usage }
+  })
+  for (const { id, name, run } of calls)
+    await root.tool({ id, function: { name } }, async facts => {
+      const output = run(facts)
+      now += 150
+      if (id === 'call_shell')
+        await root.relayed(
+          { builtin: 'kovo-board', argv: ['claim', '5'], stdin: undefined, save },
+          async own => {
+            now += 20
+            const move = { kind: 'claimed', seq: 5, route: 'GET /api/items/:id' } as const
+            own.describe(() => ({ kind: 'leads_board', leads: [move] }))
+            return { exitCode: 0, text: 'claimed #5' }
+          },
+        )
+      now += 100
+      return output
+    })
+  transcript.recordTurn({
+    ...{ assetId: 'root', branchId: 'root', turn: 1, turnsExecuted: 1, text: 'Trying it all' },
+    entries: calls.map(({ id, name, args }) => ({
+      ...{ callId: id, tool: name, arguments: args, result: `output of ${id}` },
+    })),
+  })
+  await transcript.close()
+}
+
 /** The Root's and one sub-agent's transcript of a run older than the loop's records. */
 async function saveOldTranscript(store: Store, runId: string) {
   const { sessionId } = store.makeWorker(
@@ -412,6 +537,8 @@ test('run timeline page', async t => {
   await saveOldTranscript(store, transcriptRunId)
   const agentsRunId = createRun(store, projectId, 'A run with sub-agents')
   await recordAgents(store, dataDir, agentsRunId)
+  const resultsRunId = createRun(store, projectId, 'A run with results')
+  await recordResults(store, dataDir, resultsRunId)
   store.close() // the server takes the data directory's lock
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
@@ -639,10 +766,10 @@ test('run timeline page', async t => {
     assert.equal(await together.count(), 1)
     const group = turn(2).getByRole('group', { name: 'Ran together (2 calls)' })
     assert.equal(await group.locator('[data-step]').count(), 2)
-    const card = group.locator('[data-step]').filter({ hasText: 'spawn_worker' })
+    const card = group.locator('[data-step]').filter({ hasText: 'start a finder' })
     assert.match(
       (await card.innerText()).replace(/\s+/g, ' '),
-      /^spawn_worker ok Result — rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
+      /^start a finder ok rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
     )
     const danger = await page.evaluate(() => {
       const probe = document.body.appendChild(document.createElement('i'))
@@ -662,7 +789,7 @@ test('run timeline page', async t => {
   })
 
   await t.test('a card opens its step page, and Back returns to the same card', async () => {
-    const card = turn(2).locator('[data-step]').filter({ hasText: 'spawn_worker' })
+    const card = turn(2).locator('[data-step]').filter({ hasText: 'start a finder' })
     const returned = async () => {
       await card.waitFor()
       assert.deepEqual(inUrl(), ['root', '2'])
@@ -794,6 +921,82 @@ test('run timeline page', async t => {
     await page.goBack()
     await started.getByRole('link', { name: 'w1 finder: src/items' }).click()
     await turn(1).getByText('w1 speaking').waitFor()
+  })
+
+  await t.test('results have their own column, beside a waterfall that stays visible', async () => {
+    await page.goto(
+      `${server.origin}/runs/${resultsRunId}/timeline?open=continuous_loop.turn0&agent=root`,
+    )
+    await turn(1).getByText('Trying it all').waitFor()
+    const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
+    assert.equal(await resultOf('Root (1 turn)'), '1 confirmed')
+    assert.equal(await resultOf('Continuous loop'), '1 confirmed')
+    for (const name of ['Turn-0', 'Run persona auth preflight', 'Post-loop review'])
+      assert.equal(await resultOf(name), '', name)
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await settleUi(page)
+    const table = page.getByRole('treegrid')
+    assert.ok(await table.evaluate(el => el.scrollWidth <= el.clientWidth), 'no sideways scroll')
+    const right = await table.evaluate(el => el.getBoundingClientRect().right)
+    const headers = await table
+      .getByRole('columnheader')
+      .evaluateAll(all =>
+        all.map(el => ({ name: el.firstChild?.textContent, box: el.getBoundingClientRect() })),
+      )
+    assert.deepEqual(
+      headers.map(({ name }) => name),
+      ['Name', 'Status', 'Result', 'Started', 'Time', 'Waterfall'],
+    )
+    for (const { name, box } of headers) assert.ok(box.right <= right + 1, name ?? '')
+    assert.ok(headers[2]!.box.width >= 150 && headers[5]!.box.width >= 150)
+    assert.ok((await turns.boundingBox())!.width >= 420)
+    await checkLayout('results-chat')
+  })
+
+  await t.test('a rejected proof is no failure; a crashed script is', async () => {
+    const card = (id: string) => turns.locator('[data-step]').filter({ hasText: id })
+    const rejected = card('rejected: missing_host_victim_canary')
+    assert.equal(await rejected.getAttribute('data-failed'), null)
+    await rejected.getByText('ok', { exact: true }).waitFor()
+    const crashed = turns.locator('a[data-step][data-failed]')
+    assert.equal(await crashed.count(), 1)
+    await crashed.getByText('script_error: TypeError: no such field').waitFor()
+    await card('held back').getByText('active_children=2').waitFor()
+    await card('exit 1').waitFor()
+    const relayed = turns.getByRole('list', { name: 'Kovo tools this command called' })
+    assert.match(await relayed.innerText(), /use the leads board/)
+
+    const opened = async (link: ReturnType<typeof card>, name: string) => {
+      await link.click()
+      const step = page.getByTestId('timeline-step')
+      await step.waitFor()
+      await settleUi(page)
+      await checkLayout(`results-${name}`)
+      return step.innerText()
+    }
+    const proof = await opened(rejected, 'rejected-proof')
+    assert.match(proof, /Result\s+rejected: missing_host_victim_canary/)
+    assert.match(proof, /Round 1, 2 requests[^]*user_b[^]*403[^]*Round 2, 1 request/)
+    await page.getByText("fetch('/api/items/7')").waitFor()
+    await page.goBack()
+    const confirmed = await opened(card('confirmed').last(), 'confirmed-proof')
+    assert.match(confirmed, /Finding\s+bola \(receipt receipt-1\)/)
+    await page.goBack()
+    await opened(crashed, 'crashed-proof')
+    await page.goBack()
+    assert.match(await opened(card('probe the target'), 'probe'), /Requests, 1 request[^]*user_a/)
+    await page.goBack()
+    assert.match(await opened(card('exit 1'), 'shell'), /output of call_shell/)
+    await page.getByRole('link', { name: 'use the leads board' }).click()
+    await page.getByRole('heading', { name: 'use the leads board' }).waitFor()
+    await page.getByText('claimed #5').waitFor()
+    await checkLayout('results-relayed-call')
+    await page.getByRole('link', { name: 'run a shell command' }).click()
+    await page.getByRole('heading', { name: 'run a shell command' }).waitFor()
+    await page.getByRole('link', { name: 'Timeline' }).click()
+    await turn(1).waitFor()
+    assert.equal(inUrl()[0], 'root')
   })
 
   await t.test('the post-loop review opens to how the leads were chosen', async () => {
