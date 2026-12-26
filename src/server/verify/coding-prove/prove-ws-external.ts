@@ -300,7 +300,7 @@ interface SubscribePayload {
   readonly operationName?: string
 }
 type SubscribePayloadKey = 'query' | 'variables' | 'operationName'
-const SUBSCRIBE_PAYLOAD_KEYS: Readonly<Record<SubscribePayloadKey, true>> = {
+const SUBSCRIBE_PAYLOAD_KEYS: Record<SubscribePayloadKey, true> = {
   query: true,
   variables: true,
   operationName: true,
