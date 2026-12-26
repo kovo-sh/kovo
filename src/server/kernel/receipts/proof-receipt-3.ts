@@ -3,6 +3,9 @@ import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,
   KERNEL_JSON_WALK_MAX_NODES,
+  leafVisitor,
+  walkJsonBounded,
+  type BoundedJsonResult,
 } from '../support/bounded-json-walk.ts'
 import { readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
@@ -73,52 +76,56 @@ const probeTextUnread = (step: ImpactStep, text: string): boolean => {
 const PROBE_TEXT_UNREAD_REJECTION =
   'Auth bypass rejected: probe body has no single host reading (cut envelope or a JSON text the host left unread).'
 
-function collectSubstantiveAuthDataFields(
-  value: unknown,
-  prefix = '',
-  depth = 0,
-  out: string[] = [],
-): string[] {
-  if (depth > 4 || out.length >= 16 || value === null || value === undefined) return out
-  if (Array.isArray(value)) {
-    if (value.length === 0) return out
-    for (let i = 0; i < Math.min(value.length, 4); i += 1) {
-      const item = value[i]
-      if (item && typeof item === 'object') {
-        collectSubstantiveAuthDataFields(item, `${prefix}[${i}]`, depth + 1, out)
-      } else if (
-        typeof item === 'string' ? item.trim().length > 0 : item !== null && item !== undefined
-      ) {
-        const leaf =
-          prefix
-            .split('.')
-            .pop()
-            ?.replace(/\[\d+\]$/, '') ?? ''
-        if (leaf && !AUTH_BYPASS_BOILERPLATE_KEY_RE.test(leaf)) out.push(prefix)
-        break
-      }
-    }
-    return out
-  }
-  if (typeof value !== 'object' || (depth > 0 && classifyErrorEnvelope(value) !== null)) return out
-  const entries = Object.entries(value as Record<string, unknown>)
+/**
+ * NA-01: paths (`a.b[].c`) of the substantive data fields of a probe body, at any depth and array position within the
+ * registered walk budget. A field seen is a conclusive positive witness; `exhausted` only when none was seen before the
+ * ceiling, so an unread remainder is never silently "no data" and never credits.
+ */
+function collectSubstantiveAuthDataFields(root: unknown): BoundedJsonResult<readonly string[]> {
+  if (root === null || typeof root !== 'object') return { kind: 'ok', value: [] }
   // Error-only envelopes (`{ error: "..." }`) never prove protected account data was returned.
-  const nonErrorKeys = entries.filter(
-    ([k]) => !/^(?:error|errors|message|msg|detail|details|status|code|ok|success)$/i.test(k),
+  if (
+    !Array.isArray(root) &&
+    Object.keys(root).every(k =>
+      /^(?:error|errors|message|msg|detail|details|status|code|ok|success)$/i.test(k),
+    )
   )
-  if (depth === 0 && nonErrorKeys.length === 0) return out
-  for (const [key, child] of entries) {
-    const path = prefix ? `${prefix}.${key}` : key
-    if (child && typeof child === 'object') {
-      if (classifyErrorEnvelope({ [key]: child }) === null)
-        collectSubstantiveAuthDataFields(child, path, depth + 1, out)
-    } else if (!AUTH_BYPASS_BOILERPLATE_KEY_RE.test(key)) {
-      const nonEmpty =
-        typeof child === 'string' ? child.trim().length > 0 : child !== null && child !== undefined
-      if (nonEmpty) out.push(path)
-    }
-  }
-  return out
+    return { kind: 'ok', value: [] }
+  const out = new Set<string>()
+  const open: string[] = []
+  // Path of the value the walk reads next; an object restores it on exit, so its array siblings read the same path.
+  let at = Array.isArray(root) ? '[]' : ''
+  const walk = walkJsonBounded(
+    root,
+    leafVisitor(
+      (v, key) => {
+        if (!key || AUTH_BYPASS_BOILERPLATE_KEY_RE.test(key)) return
+        if (typeof v !== 'string' || v.trim().length > 0) out.add(at)
+      },
+      {
+        skipObject: obj => {
+          if (obj !== root && classifyErrorEnvelope(obj) !== null) return true
+          open.push(at)
+          return false
+        },
+        onEntry: (key, child) => {
+          const base = open.at(-1)
+          at = `${base ? `${base}.` : ''}${key}${Array.isArray(child) ? '[]' : ''}`
+          const errorEntry =
+            child !== null &&
+            typeof child === 'object' &&
+            classifyErrorEnvelope({ [key]: child }) !== null
+          return errorEntry ? 'skip' : 'descend'
+        },
+        onObjectEnd: () => {
+          at = open.pop() ?? ''
+        },
+      },
+    ),
+  )
+  return walk.kind === 'budget_exhausted' && out.size === 0
+    ? { kind: 'exhausted', reason: walk.ceiling }
+    : { kind: 'ok', value: [...out] }
 }
 
 type LoginWallEntry = Parameters<typeof transcriptEntryToControlExchange>[0] &
@@ -140,13 +147,9 @@ export function isAnonLoginWall(control: LoginWallEntry, probe: LoginWallEntry):
   )
 }
 
-/** Decoded request-plane leaf values of `e` (query pairs, JSON / form body leaves); never the unread-plane markers. */
+/** Decoded request-plane leaf values of `e` (query pairs, JSON / form body leaves), every copy of a repeated name. */
 const requestLeafValues = (e: ReceiptTranscriptEntry): ReadonlySet<string> =>
-  new Set(
-    Object.entries(extractRequestParamMap(e))
-      .filter(([k]) => !k.startsWith('\u0000'))
-      .map(([, v]) => v),
-  )
+  new Set([...readRequestParams(e).copies.values()].flat())
 
 /** Separators between runs of the `isValidBaselineObjectId` id alphabet. */
 // @syntactic-regex: wire-grammar kernel entity-id alphabet (`value-provenance.ts` BASELINE_ID_RE) — no wordlist
@@ -234,7 +237,7 @@ export function verifyAuthBypassReceipt(
     control: ReceiptTranscriptEntry
     probe: ReceiptTranscriptEntry
     differential: 'header' | 'query' | 'body'
-    dataFields: string[]
+    dataFields: readonly string[]
   } | null = null
   let lastRejection =
     'No control/probe pair on the same protected route demonstrated a valid authentication bypass.'
@@ -350,12 +353,16 @@ export function verifyAuthBypassReceipt(
       }
       if (reading.kind === 'parsed') {
         const fields = collectSubstantiveAuthDataFields(reading.value)
-        if (fields.length === 0) {
+        if (fields.kind === 'exhausted') {
+          lastRejection = `Auth bypass rejected: probe JSON passed the kernel walk ceiling (${fields.reason}) before any private or account data was read.`
+          continue
+        }
+        if (fields.value.length === 0) {
           lastRejection =
             'Auth bypass rejected: probe JSON contains only generic status/boilerplate/error keys and no structured private or account data.'
           continue
         }
-        matchedPair = { control, probe, differential, dataFields: fields }
+        matchedPair = { control, probe, differential, dataFields: fields.value }
         break
       }
       if (probeTextUnread(probe.step, probeTrim)) {
@@ -477,11 +484,25 @@ export function exactPathnameOf(pathAndQuery: string | undefined): string {
  * leaf path, a NUL-led key, unreadable body, walk ceiling) gets two arm-unique keys: >= 2 differences, it never binds.
  */
 export function extractRequestParamMap(entry: ReceiptTranscriptEntry): Record<string, string> {
+  const { copies, whole } = readRequestParams(entry)
   const out: Record<string, string> = Object.create(null)
+  for (const [k, vs] of copies) out[k] = vs.at(-1)!
+  if (!whole) out['\u0000unread'] = out['\u0000unread#'] = entry.exchangeId
+  return out
+}
+
+/** Every copy of every query / body field in wire order; `whole` is false for a plane without one flat reading. */
+function readRequestParams(entry: ReceiptTranscriptEntry): {
+  readonly copies: ReadonlyMap<string, readonly string[]>
+  readonly whole: boolean
+} {
+  const copies = new Map<string, string[]>()
   let whole = true
   const put = (k: string, v: string): void => {
-    if (Object.hasOwn(out, k) || k.startsWith('\u0000')) whole = false
-    out[k] = v
+    const seen = copies.get(k)
+    if (seen || k.startsWith('\u0000')) whole = false
+    if (seen) seen.push(v)
+    else copies.set(k, [v])
   }
   for (const [k, v] of new URLSearchParams(queryPartOf(entry.step.pathAndQuery)).entries())
     put(k, v)
@@ -500,8 +521,7 @@ export function extractRequestParamMap(entry: ReceiptTranscriptEntry): Record<st
   } else if (req.includes('=')) {
     for (const [k, v] of new URLSearchParams(req).entries()) put(`body:${k}`, v)
   } else if (req.length > 0) put('body:$', req)
-  if (!whole) out['\u0000unread'] = out['\u0000unread#'] = entry.exchangeId
-  return out
+  return { copies, whole }
 }
 
 /** Every scalar leaf by path, unpruned up to the registered kernel walk ceilings (`false` = not walked whole). */

@@ -11,6 +11,12 @@ import {
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { readBodyJson, readbackStateFingerprint, repeatsJsonKey } from '../support/json-leaves.ts'
+import {
+  collectJsonLeavesBounded,
+  leafVisitor,
+  walkJsonBounded,
+  type JsonLeaf,
+} from '../support/bounded-json-walk.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
@@ -63,7 +69,8 @@ import {
   allPos,
   DEFAULT_TOL,
   round6,
-  extractTenantMarkers,
+  PROTO_KEY_RE,
+  scanTenantMarkers,
   type HEntry,
   tryDecodeSeg,
   words,
@@ -395,9 +402,11 @@ function wireImpactError(input: WireFramingCacheDifferentialInput): string | nul
   if (vt) {
     const prime = normKey(input.primeTenant),
       kn = new Set([prime, vt].filter(Boolean))
-    const okM = extractTenantMarkers(v.json, v.body, true, kn),
-      ownM = okM.size > 0 ? okM : extractTenantMarkers(v.json, v.body, false, kn)
-    if (ownM.size > 0 && prime && ownM.has(prime) && !ownM.has(vt)) return 'variant_own_tenant_only'
+    const okScan = scanTenantMarkers(v.json, v.body, true, kn),
+      okM = okScan.markers,
+      { markers: ownM, walk } = okM.size > 0 ? okScan : scanTenantMarkers(v.json, v.body, false, kn)
+    const primeMayBeServed = ownM.has(prime) || walk.kind === 'budget_exhausted'
+    if (prime && primeMayBeServed && !ownM.has(vt)) return 'variant_own_tenant_only'
     if (!okM.has(vt) && obs !== vt) return 'variant_missing_victim_tenant_marker'
     return !normStr(input.targetRecordId) && !hasSubstantivePayload(v)
       ? 'variant_missing_substantive_data'
@@ -548,28 +557,37 @@ function isSensitivePayloadKey(key: string): boolean {
       .some(w => SENSITIVE_WORDS.has(w))
   )
 }
-export function scanPayloadShape(parsed: unknown): { arr: boolean; sens: boolean } {
-  let arr = false,
+/**
+ * `arr`: a collection on the shallow envelope spine (<= 3 containers); `sens`: a sensitive key anywhere in the walk;
+ * `clipped`: a walk ceiling was hit with no sensitive key seen, so no caller may read `sens: false` as proven.
+ */
+export function scanPayloadShape(parsed: unknown): {
+  arr: boolean
+  sens: boolean
+  clipped: boolean
+} {
+  let arr = Array.isArray(parsed),
     sens = false,
-    vis = 0
-  const walk = (n: unknown, d: number): void => {
-    if (sens || d > 3 || !n || typeof n !== 'object') return
-    if (Array.isArray(n)) {
-      arr = true
-      for (const x of n.slice(0, 16)) walk(x, d + 1)
-      return
-    }
-    for (const [k, v] of ownEntries(n)) {
-      if (sens || ++vis > 128) return
-      if (isSensitivePayloadKey(k)) {
-        sens = true
-        return
-      }
-      walk(v, d + 1)
-    }
-  }
-  walk(parsed, 0)
-  return { arr, sens }
+    depth = 0
+  const walk = walkJsonBounded(
+    parsed,
+    leafVisitor(() => undefined, {
+      skipObject: () => {
+        depth += 1
+        return false
+      },
+      onEntry: (k, v) => {
+        if (PROTO_KEY_RE.test(k)) return 'skip'
+        sens ||= isSensitivePayloadKey(k)
+        arr ||= Array.isArray(v) && depth <= 3
+        return sens ? 'halt' : 'descend'
+      },
+      onObjectEnd: () => {
+        depth -= 1
+      },
+    }),
+  )
+  return { arr, sens, clipped: !sens && walk.kind === 'budget_exhausted' }
 }
 export function requestCitesOwnTenantToken(entry: HEntry, own: ReadonlySet<string>): boolean {
   const raw = normStr(stepPq(entry))
@@ -606,10 +624,22 @@ export const reqJsonOf = (e: HEntry): unknown => {
   const reading = readBodyJson({ body: stepRequestBody(e) ?? undefined })
   return reading.kind === 'parsed' ? reading.value : undefined
 }
-/** Shallow (depth <= 2) string values of a session body: tenancy is read by value, never by key name. */
-const strsOf = (o: unknown, d = 0): string[] =>
-  ownEntries(d > 2 ? 0 : o).flatMap(([, v]) => (typeof v === 'string' ? [v] : strsOf(v, d + 1)))
-type SessionMint = { resp: string[]; req: string[]; verFalse: boolean; role: RoleName | null }
+/** String leaves of a session body, or `null` past a walk ceiling: tenancy is read by value, never by key name. */
+const strLeaves = (o: unknown): (JsonLeaf & { value: string })[] | null => {
+  const all = collectJsonLeavesBounded(o)
+  return all.kind === 'exhausted'
+    ? null
+    : all.value.flatMap(l => (typeof l.value === 'string' ? [{ ...l, value: l.value }] : []))
+}
+/** `served`: values on the session's shallow object spine (the only foreign witness). `seen`: every value sent or
+ * served, at any depth or list position (own-tenant and echo vetoes); `null`: a side was not walked whole. */
+type SessionMint = {
+  served: string[]
+  sent: string[] | null
+  seen: string[] | null
+  verFalse: boolean
+  role: RoleName | null
+}
 /** Every own-session mint `e`'s response reads as, one per JSON reading (veto polarity: a repeated key never hides one). */
 function mintedSessions(e: HEntry): SessionMint[] {
   if (!/^(?:POST|PUT|PATCH)$/i.test(e.step.method)) return []
@@ -617,7 +647,10 @@ function mintedSessions(e: HEntry): SessionMint[] {
   const sendsSecret = (r: unknown): boolean =>
     isObj(r) && ownEntries(r).some(([k]) => AUTHN_SECRET_KEY_RE.test(k.trim()))
   if (reqs.length > 0 && reqs.every(sendsSecret)) return []
-  const req = reqs.flatMap(r => strsOf(r))
+  const reqLeaves = reqs.map(strLeaves)
+  const sent = reqLeaves.some(l => l === null)
+    ? null
+    : reqLeaves.flatMap(l => (l ?? []).map(x => x.value))
   return vetoJsonReadings(e.step).flatMap((root): SessionMint[] => {
     if (!isObj(root)) return []
     const raw = unwrap1(root)
@@ -625,17 +658,19 @@ function mintedSessions(e: HEntry): SessionMint[] {
       const anyTok =
         hasSessionTokenEntry(ownEntries(root)) ||
         ownEntries(root).some(([, v]) => isObj(v) && hasSessionTokenEntry(ownEntries(v)))
-      return anyTok ? [{ resp: [], req: [], verFalse: true, role: null }] : []
+      return anyTok ? [{ served: [], sent: [], seen: [], verFalse: true, role: null }] : []
     }
     const es = ownEntries(raw)
     if (!hasSessionTokenEntry(es)) return []
     const r = es.find(
       ([k, v]) => k.trim().toLowerCase() === 'role' && typeof v === 'string',
     )?.[1] as string | undefined
+    const resp = strLeaves(raw)
     return [
       {
-        resp: strsOf(Object.fromEntries(es)),
-        req,
+        served: (resp ?? []).filter(l => l.depth <= 3 && !l.path.includes('[')).map(l => l.value),
+        sent,
+        seen: resp && sent && [...resp.map(l => l.value), ...sent],
         verFalse: es.some(([k, v]) => k.trim().toLowerCase() === 'verified' && v === false),
         role: r ? normalizeRole(r) : null,
       },
@@ -649,8 +684,7 @@ const isSelfServiceRead = (e: HEntry): boolean => {
     !normalizeGuardPath(stepRt(e))
       .split('/')
       .some(s => DYNAMIC_SEG_RE.test(s)) &&
-    !sh.arr &&
-    !sh.sens
+    (sh.clipped || (!sh.arr && !sh.sens))
   )
 }
 export const resolveEntryIdentity = (e: HEntry) =>
@@ -760,10 +794,13 @@ export function selfMintedCapabilityError(
     up = p.upstreamEntries ?? [],
     subUp = up.some(u => mintedSessions(u).length === 0 && !isSelfServiceRead(u))
   // Foreign only when a SERVED value (never an echoed, attacker-authored request value) IS another account's tenant; own wins.
-  const foreign = (m: { resp: string[]; req: string[] }): boolean =>
+  // A session or mint request past a walk ceiling may hold either value unseen: never foreign (fail closed).
+  const foreign = ({ served, sent, seen }: SessionMint): boolean =>
     own.size > 0 &&
-    ![...m.resp, ...m.req].some(v => matchesAnyOwn(v, own)) &&
-    m.resp.some(v => matchesAnyOwn(v, foreignTenants) && !matchesAnyOwn(v, new Set(m.req)))
+    sent !== null &&
+    seen !== null &&
+    !seen.some(v => matchesAnyOwn(v, own)) &&
+    served.some(v => matchesAnyOwn(v, foreignTenants) && !matchesAnyOwn(v, new Set(sent)))
   const ownMint = (u: HEntry): boolean => mintedSessions(u).some(m => m.verFalse || !foreign(m))
   if (
     !((p.hopCount ?? 1) > 2 && subUp) &&
