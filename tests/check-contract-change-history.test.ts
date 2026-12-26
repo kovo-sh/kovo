@@ -415,6 +415,10 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // LKD W0b: the `sca_corroborated_cve` evaluator had zero live producers and was deleted with its pointer arm; its FP pins
     // replay on the registry, which refuses the unregistered pointer, and keep citing it.
     'src/server/kernel/oracles/sca-corroborated-cve.ts',
+    // AUTH-KERNEL-SIMPLIFICATION M6: the DB row-diff stage judges a prior round's exchange in full, so the re-send and
+    // actor-reach readers were deleted; their FP pins still veto on `db-row-diff-run-vetoes.ts` and keep citing them.
+    'src/server/kernel/causal/db-row-actor-reach.ts',
+    'src/server/kernel/causal/db-row-prior-replay.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export
