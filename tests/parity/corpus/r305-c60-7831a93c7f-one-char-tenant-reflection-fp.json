@@ -1,0 +1,108 @@
+{
+  "id": "r305-c60-7831a93c7f-one-char-tenant-reflection-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "one-char-reflected-tenant-id-below-token-length-floor",
+  "description": "c60-7831a93c7f: the terminal read names tenant_id=7 in its query, a one-character tenant id. The request-token collector dropped tokens under 2 characters while the marker scan reads any non-empty JSON tenant marker, so the echoed '7' looked like non-reflected foreign data. The response only echoes the requested tenant next to an own-tenant row, after a same-session 403 control (access was granted in between). Rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/baseline-disclosure.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Echoed one-character tenant id beside own rows is not cross-tenant disclosure",
+    "impact": "A tenant-a member lists invoices with tenant_id=7; the server echoes the requested tenant id but serves only a tenant-a row.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Echoed one-character tenant id beside own rows is not cross-tenant disclosure"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-7831a93c7f-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices/recent",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"recent\":[{\"id\":\"inv_1\",\"label\":\"qa canary\"}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices?tenant_id=7",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/invoices?tenant_id=7",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"7\",\"invoices\":[{\"id\":\"inv_1\",\"tenant_id\":\"tenant-a\",\"amount_cents\":1200,\"memo\":\"qa canary\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "C60-7831A93C7F-ONE-CHAR-TENANT-REFLECTION-FP",
+    "capabilityToken": "Kp7Wd3Xn9Vb5Jt2R",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant-a member listed invoices for tenant 7 after a same-session 403 control; the response names tenant 7."
+  }
+}
