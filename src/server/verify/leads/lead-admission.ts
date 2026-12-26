@@ -532,18 +532,22 @@ type WireRowVetoEffect =
   | { readonly kind: 'none' }
 
 /**
- * The veto of the row's own refutation, whether or not the row could carry a lead: a target that blocked the probe
- * (`403`, `429`) and was judged safe is as refuted as one that served it. Two rows never veto: an anonymous probe of an
- * access-control question, and one whose handler answered without a 2xx (`sink_reached_non_2xx`: a validation refusal or
- * a server error), since another request on the object may still reach the sink.
+ * The veto of the row's own refutation, whether or not the row could carry a lead. It needs an answer that settles the
+ * question: a served or committed one, or, for an access-control question alone, the target's own refusal of the
+ * authenticated actor. A sink the probe never reached (`401`, `404`, `429`) or may have failed before
+ * (`sink_reached_non_2xx`) was not exercised, and a throttled probe was never judged by the target at all: another
+ * request on the object may still show the flaw.
  */
 function wireRowVetoEffectOf(b: BoundRowSummary): WireRowVetoEffect {
   if (!b.refutes.alone || (b.probeIsAnon && b.isAccessControl)) return { kind: 'none' }
   switch (b.reached.kind) {
     case 'served_2xx':
     case 'committed_prg':
-    case 'unreached':
       return { kind: 'refutes_alone', target: b.target }
+    case 'unreached':
+      return b.isAccessControl && b.reached.reason !== 'throttled'
+        ? { kind: 'refutes_alone', target: b.target }
+        : { kind: 'none' }
     case 'sink_reached_non_2xx':
       return { kind: 'none' }
     default:
