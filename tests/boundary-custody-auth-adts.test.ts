@@ -138,8 +138,10 @@ test('routing-header sidecar round-trips only validated maps', t => {
   const primary = { authKind: 'bearer' }
   const routing = normalizePersonaRoutingHeaders({ 'X-Tenant-Id': 'default' }, primary, undefined)
   writePersonaRoutingHeadersFile(credentialPath, routing)
-  const read: CustodyHeaderMap | undefined = readPersonaRoutingHeadersFile(credentialPath, primary)
-  assert.deepEqual({ ...read }, { 'X-Tenant-Id': 'default' })
+  assert.deepEqual(readPersonaRoutingHeadersFile(credentialPath, primary), {
+    kind: 'declared',
+    headers: { 'X-Tenant-Id': 'default' },
+  })
   assert.throws(
     () => normalizePersonaRoutingHeaders({ Authorization: 'x' }, primary, undefined),
     /carries credentials/,
