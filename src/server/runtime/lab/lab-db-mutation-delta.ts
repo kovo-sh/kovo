@@ -156,7 +156,8 @@ function mutatedRowsOf(
 
 /**
  * The tables whose rows moved between two whole reads that no probe sat between (a bracket's control window): the
- * witness's `ambientTables`, frontier rows included (a link only one read holds counts, whatever moved it). `null`: a read is not whole, so no drift can be ruled out (seal nothing).
+ * witness's `ambientTables`, frontier rows included (a link only one read holds counts, whatever moved it).
+ * `null`: a read is not whole, so no drift can be ruled out (seal nothing).
  */
 export function changedTablesOf(
   before: HostDbRowSnapshotFact,

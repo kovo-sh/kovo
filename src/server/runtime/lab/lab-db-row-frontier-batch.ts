@@ -9,7 +9,8 @@
  *     the capture (a shared FK ancestor, a party identity row) is answered from that same read.
  * The view lives for ONE capture only: every later capture re-reads every row live, so a mid-bracket mutation is
  * always observed. A row the capture found gone whose bracket read it present before (`ObservedRowTarget`) keeps its
- * surviving frontier: the same walk from its last present cells, every link read live. Results are merged in located order exactly as the sequential walk did (the first thrown read error
+ * surviving frontier: the same walk from its last present cells, every link read live.
+ * Results are merged in located order exactly as the sequential walk did (the first thrown read error
  * or ceiling breach in located order wins), so the rows, links, custody and owner proofs are identical.
  */
 import type {
