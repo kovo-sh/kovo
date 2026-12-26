@@ -47,7 +47,10 @@ async function plantedRouter(
     import(pathToFileURL(join(dir, file)).href)
   const { Router } = (await load('src/lib/router.mjs')) as { Router: new () => RepoRouter }
   const { mount } = (await load(gc.routeModule(variant).file)) as {
-    mount: (router: RepoRouter, ctx: { readonly principals: unknown; readonly sockets: RepoRouter }) => void
+    mount: (
+      router: RepoRouter,
+      ctx: { readonly principals: unknown; readonly sockets: RepoRouter },
+    ) => void
   }
   const router = new Router()
   // A `webSockets` case mounts its upgrade routes on a second router; their plain `GET` twins are on `router`.

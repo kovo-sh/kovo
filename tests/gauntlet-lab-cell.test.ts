@@ -66,7 +66,10 @@ test('argv: SANDBOX-RULE holds, one loopback publish, and every weakening is ref
     ['--publish=127.0.0.1::3000'],
   )
   assert.ok(!argv.join(' ').includes('docker.sock'))
-  assert.ok(!argv.join(' ').includes(sentinel.readSecret), 'the secret is a file, never an argument')
+  assert.ok(
+    !argv.join(' ').includes(sentinel.readSecret),
+    'the secret is a file, never an argument',
+  )
   assertLabCellArgv(argv)
 
   const swap = (from: string, to: string) => argv.map(a => (a === from ? to : a))

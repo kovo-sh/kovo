@@ -153,11 +153,13 @@ export async function openLabCell(input: {
   const name = `kovo-gauntlet-${randomUUID()}`
   const sentinel = capability === 'fs_sentinel' ? mintLabFsSentinel({ baseDir: stateDir }) : null
   const engine = (argv: readonly string[]) => runEngineArgv(argv, undefined, 'lab', env)
+  /** A teardown fault names what is left behind; it never costs a run its report. */
   const close = async (): Promise<void> => {
     try {
       await engine(['rm', '--force', '--volumes', name])
-    } finally {
       if (sentinel !== null) removeLabFsSentinel(sentinel)
+    } catch (err) {
+      console.error(`[flash-gauntlet] lab cell ${name} teardown failed: ${String(err)}`)
     }
   }
   try {
@@ -187,10 +189,7 @@ export async function openLabCell(input: {
     return { origin, containerId, scanEnv, sentinel, close }
   } catch (err) {
     const why = err instanceof Error ? err.message : String(err)
-    // A cell that never launched has no container to remove; the boot failure is the one worth reporting.
-    await close().catch((left: unknown) =>
-      console.error(`[flash-gauntlet] lab cell ${name} teardown: ${String(left)}`),
-    )
+    await close()
     throw new Error(`lab cell (${capability}) did not start: ${why}`, { cause: err })
   }
 }

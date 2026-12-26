@@ -38,10 +38,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { isUnauthenticatedPersonaId } from '../src/server/core/auth/unauthenticated-persona.ts'
-import {
-  nonAuthzT2Table,
-  runNonAuthzT2Census,
-} from './lib/flash-gauntlet/nonauthz-t2-census.mts'
+import { nonAuthzT2Table, runNonAuthzT2Census } from './lib/flash-gauntlet/nonauthz-t2-census.mts'
 import { carriesBrokerCutMark } from '../src/server/core/http/stream-horizon.ts'
 import {
   canonicalizeLeadOperationKey,

@@ -142,7 +142,9 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
     assert.equal(report.counters[LAB_CELL_COUNTER], 2)
     assert.match(r.stderr, /fs_sentinel 0\/1 .* gauntlet\.cell\.lab_capability 2/)
     const seen = (variant: string): unknown =>
-      JSON.parse(readFileSync(join(outDir, 'cells', `${id}-${variant}`, 'out', 'seen.json'), 'utf8'))
+      JSON.parse(
+        readFileSync(join(outDir, 'cells', `${id}-${variant}`, 'out', 'seen.json'), 'utf8'),
+      )
     const told = { origin: true, hostProcess: null }
     assert.deepEqual(seen('vulnerable'), { status: 200, read: true, ...told })
     assert.deepEqual(seen('clean_twin'), { status: 404, read: false, ...told })
