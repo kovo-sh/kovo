@@ -134,7 +134,8 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
   }
   /** Post `n` leads and let the host start their provers; the provers running after that. */
   const prove = (n: number): number => {
-    for (let i = 0; i < n; i++) board.postLead('w9', 'src', `flaw ${board.head}`, { kind: 'model_authored' }, UNANCHORED_LEAD)
+    for (let i = 0; i < n; i++)
+      board.postLead('w9', 'src', `flaw ${board.head}`, { kind: 'model_authored' }, UNANCHORED_LEAD)
     root.dispatchQueued()
     return running.filter(s => s.mode === 'prover').length
   }

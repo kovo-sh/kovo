@@ -527,7 +527,13 @@ describe('a confirmation settles leads on its own origin only', () => {
     const { board } = factBoundBoard()
     t.after(() => board.dispose())
     for (const origin of [fx.app, fx.side])
-      board.postLead('w1', 'records', 'no owner check seen', { kind: 'model_authored' }, leadOn(origin))
+      board.postLead(
+        'w1',
+        'records',
+        'no owner check seen',
+        { kind: 'model_authored' },
+        leadOn(origin),
+      )
     assert.ok(board.markConfirmed({ kind: 'floor', ...confirmation() }))
     assert.deepEqual(
       board.leads.rows().map(r => [r.lead.origin, r.state.kind]),

@@ -181,7 +181,11 @@ describe('[cell-tick] ctrip / leads_open / provers', () => {
     openNow(2)
     // The routed form takes the place of an open lead, then of a claimed one.
     const attach = (seq: number, text: string) =>
-      leads.attachRoute(seq, 'w3', () => board.postLead('w3', 'src', text, { kind: 'model_authored' }).event)
+      leads.attachRoute(
+        seq,
+        'w3',
+        () => board.postLead('w3', 'src', text, { kind: 'model_authored' }).event,
+      )
     attach(first, 'first, routed')
     openNow(2)
     leads.claim(second, 'w3', host)

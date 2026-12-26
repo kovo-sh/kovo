@@ -109,10 +109,7 @@ describe('LeadAuthorship decides the durable source of a board lead', () => {
     const h = harness(t)
     h.sink.refusedWrite('DELETE', SHAPE, FORK)
     h.sink.refusedWrite('DELETE', SHAPE, FORK)
-    assert.deepEqual(h.counters, [
-      'board.refused_write_posted',
-      'board.refused_write_duplicate',
-    ])
+    assert.deepEqual(h.counters, ['board.refused_write_posted', 'board.refused_write_duplicate'])
     const text = refusedWriteLeadText('DELETE', SHAPE, FORK)
     const route = parseCanonicalOperationKey(`DELETE ${SHAPE}`)
     const anchor = { origin: null, route, oracle: null }

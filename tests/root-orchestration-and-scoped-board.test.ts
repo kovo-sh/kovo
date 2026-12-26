@@ -377,7 +377,8 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     const lead = board.postLead(
       'host',
       WHOLE_TARGET_LEASE_AREA,
-      'cross-principal 2xx on GET /api/x', { kind: 'model_authored' },
+      'cross-principal 2xx on GET /api/x',
+      { kind: 'model_authored' },
     )
     assert.equal(lead.kind, 'posted')
     const delivered = board.readScopedDeltaFor('w1', 0).events

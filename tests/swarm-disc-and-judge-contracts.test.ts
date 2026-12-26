@@ -98,7 +98,9 @@ describe('board leads', () => {
   it('a host step naming a lead the board does not hold trips', () => {
     const { board } = factBoundBoard()
     assertTrips('engine.board.lead_on_board', () => board.leads.bindWireFact(7, 'principal_split'))
-    const { seq } = board.postLead('w1', 'src', 'owner check skipped', { kind: 'model_authored' }).event
+    const { seq } = board.postLead('w1', 'src', 'owner check skipped', {
+      kind: 'model_authored',
+    }).event
     assertTrips('engine.board.lead_on_board', () =>
       board.leads.attachRoute(seq, 'w1', () => ({ seq: 99 })),
     )
@@ -106,7 +108,9 @@ describe('board leads', () => {
 
   it('a stopped worker that still holds a claim trips; its board stop event releases it', () => {
     const { board } = factBoundBoard()
-    const { seq } = board.postLead('w1', 'src', 'owner check skipped', { kind: 'model_authored' }).event
+    const { seq } = board.postLead('w1', 'src', 'owner check skipped', {
+      kind: 'model_authored',
+    }).event
     board.leads.claim(seq, 'w2', boardLeadHost())
     const check = () => stoppedWorkerHoldsNoClaim(board.leads.rows(), 'w2')
     const scope = assertTrips('engine.board.lead_claim_conservation', check)

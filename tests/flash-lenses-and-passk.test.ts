@@ -144,11 +144,17 @@ describe('pass@k attempt slots', () => {
   it('follows one board lead (#seq): any area; refuses a non-lead', async () => {
     const { spawn, board, launched } = harness()
     board.postNote('w9', 'plain note')
-    board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' }, {
-      origin: null,
-      route: operationKey('GET /items/1'),
-      oracle: 'bola',
-    })
+    board.postLead(
+      'w9',
+      'src/items',
+      'owner check skipped',
+      { kind: 'model_authored' },
+      {
+        origin: null,
+        route: operationKey('GET /items/1'),
+        oracle: 'bola',
+      },
+    )
     board.postLead('w9', 'src/items', 'free-text hunch', { kind: 'model_authored' })
     assert.match(await spawn({ area: 'src/items', lead: 1 }), /board #1 is not a kovo-board lead/)
     assert.match(
