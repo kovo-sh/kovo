@@ -13,7 +13,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
 import { Store } from '../src/server/store.ts'
-import { type ManifestEntry, readManifest, recordRun } from '../tools/run-viewer/collect/manifest.ts'
+import {
+  type ManifestEntry,
+  readManifest,
+  recordRun,
+} from '../tools/run-viewer/collect/manifest.ts'
 import { checkDiskReserve, sweepRoots } from '../tools/run-viewer/collect/sweep-runs.ts'
 import { RunIndex } from '../tools/run-viewer/server/run-index.ts'
 import { filterRuns, resultText, splitCaseVariant } from '../tools/run-viewer/shared.ts'
@@ -317,7 +321,10 @@ test('the result and app filters pick runs by the values the list shows', t => {
   const dest = tempDir(t)
   const [none, two] = [addCopy(dest), addCopy(dest, 'complete', 2)]
   const { runs } = new RunIndex([dest], tempDir(t)).list()
-  assert.deepEqual(runs.map(resultText).sort(), ['complete · 0 confirmed', 'complete · 2 confirmed'])
+  assert.deepEqual(runs.map(resultText).sort(), [
+    'complete · 0 confirmed',
+    'complete · 2 confirmed',
+  ])
   const ids = (filters: Parameters<typeof filterRuns>[1]) =>
     filterRuns(runs, filters).map(({ runId }) => runId)
   assert.deepEqual(ids({ result: 'complete · 0 confirmed' }), [none.runId])
