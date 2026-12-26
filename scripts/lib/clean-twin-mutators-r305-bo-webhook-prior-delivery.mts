@@ -8,7 +8,9 @@
  *   - `accepted`: the copy was answered like the probe; `unanswered`: no status; `server_error`: a `500` that may have
  *     stored it; `repeated_key`: accepted, but a repeated JSON key leaves its body no single reading; `other_route`:
  *     accepted on another route that shares the idempotency store; `conflict`: a `409`, the receiver already holds it;
- *     `untyped_4xx`: a `408` that may have processed it; `tampered_copy`: the control's own body, accepted.
+ *     `untyped_4xx`: a `408` that may have processed it; `tampered_copy`: the control's own body, accepted;
+ *     `tampered_signature`: another event accepted under the control's signature, so a replay check keyed by the signature
+ *     value refuses the control; `form_encoded` / `query_signature`: the signature sent percent-encoded.
  *
  * Subject: the exact `verifyReceipt(receipt, { entries })` arguments, replayed by
  * `tests/webhook-inline-signature-prior-delivery.test.ts`.
@@ -35,6 +37,9 @@ export const R305_BO_VARIANTS = {
     'conflict',
     'untyped_4xx',
     'tampered_copy',
+    'tampered_signature',
+    'form_encoded',
+    'query_signature',
   ],
 } as const
 export type R305BOMutatorName = keyof typeof R305_BO_VARIANTS
@@ -63,6 +68,22 @@ function priorStep(step: Rec, control: Rec, variant: V): Rec {
       return { ...prior, status: 408 }
     case 'tampered_copy':
       return { ...prior, requestJson: control.requestJson }
+    case 'tampered_signature': {
+      const body = isRec(control.requestJson) ? control.requestJson : {}
+      return { ...prior, requestJson: { ...body, event: { id: 'evt_r305_bo_other_5d1e' } } }
+    }
+    case 'form_encoded':
+    case 'query_signature': {
+      const { requestJson, ...rest } = prior
+      const sent = Object.entries(isRec(requestJson) ? requestJson : {}).map(([k, v]) => [
+        k,
+        typeof v === 'string' ? v : JSON.stringify(v),
+      ])
+      const form = new URLSearchParams(sent).toString()
+      return variant === 'form_encoded'
+        ? { ...rest, requestBody: form }
+        : { ...rest, requestBody: '', pathAndQuery: `${str(step.pathAndQuery)}?${form}` }
+    }
   }
 }
 

@@ -16,6 +16,11 @@
  * route, an unread response never acknowledges, and an ambiguous citation rejects.
  */
 import { createHmac } from 'node:crypto'
+import {
+  allDecodedValues,
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+} from '../../../core/http/decoded-param-plane.ts'
 import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
 import {
   foldStatus,
@@ -175,6 +180,12 @@ export function inlineWebhookSignature(step: SC.StepBody): InlineWebhookSignatur
   return result
 }
 
+/** Every parameter value `plane` spells, under both `+` readings. A plane with a malformed escape spells none here. */
+const sentParamValues = (plane: string): string[] =>
+  [parseDecodedQueryPlane(plane), parseDecodedFormUrlEncodedPlane(plane)].flatMap(p =>
+    p.kind === 'malformed_percent_encoding' ? [] : [...allDecodedValues(p)],
+  )
+
 /**
  * P0 643a73dc8c: whether a recorded request may already have delivered the signed body, on any route (idempotency keys
  * are often shared across routes). The receiver can then answer a tampered copy as a reused key and the signed copy as a
@@ -182,24 +193,33 @@ export function inlineWebhookSignature(step: SC.StepBody): InlineWebhookSignatur
  * delivery, and any other answer (an untyped `4xx`, a `5xx`, a redirect or none included) may have delivered it.
  * The signature value names the signed body, so it is read off the raw text too (a repeated JSON key has no single
  * reading); a lost body may be the signed one. The same body around another signature counts as well: once a tampered
- * copy is taken, a duplicate check explains the refusal of its repeat.
+ * copy is taken, a duplicate check explains the refusal of its repeat. So does any accepted request that carried the
+ * control's own signature: a replay check keyed by the signature value refuses that value whatever it signs (a conflict on
+ * another body took nothing, so it never counts here). A form body or the query carries either signature
+ * percent-encoded, so those fields are read decoded.
  */
 function mayHaveDelivered(
   entry: WebhookTranscriptEntry,
-  signed: Pick<InlineWebhookSignature, 'signature' | 'delivery'>,
+  signed: InlineWebhookSignature,
+  tampered: InlineWebhookSignature | null,
 ): boolean {
   const outcome = foldStatus(entry.step.status)
   const conflict = outcome.kind === 'refused' && outcome.refusal === 'conflict'
   if (outcomeIsClientRejection(outcome) && outcome.kind !== 'ambiguous' && !conflict) return false
   const text = SC.stepBodyText(entry.step)
   if (text === null) return true
-  const spelled = `${entry.carrierText ?? ''}\n${text}`.replaceAll('\\/', '/') // JSON may escape a base64 `/`
+  const target = entry.step.pathAndQuery ?? ''
+  const spelled = `${entry.carrierText ?? ''}\n${target}\n${text}`.replaceAll('\\/', '/') // JSON may escape a base64 `/`
   if (spelled.includes(signed.signature)) return true
+  // The control's signature is free text (it may be one short word), so only a whole field value names it.
+  const used = conflict ? undefined : tampered?.signature
+  if (used !== undefined && spelled.includes(JSON.stringify(used))) return true
   const own = inlineWebhookSignature(entry.step)
-  if (own === null) return false
+  const sent = [target.slice(target.indexOf('?') + 1), text].flatMap(sentParamValues)
+  if (own !== null) sent.push(own.signature)
   return (
-    own.signature === signed.signature ||
-    (own.delivery !== null && own.delivery === signed.delivery)
+    sent.some(value => value === signed.signature || value === used) ||
+    (own !== null && own.delivery !== null && own.delivery === signed.delivery)
   )
 }
 
@@ -460,21 +480,24 @@ export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVer
     )
   // P0 643a73dc8c: the same holds for every recorded delivery of the signed body or a tampered copy, cited or not.
   const probeSignature = inlineWebhookSignature(probe.step)
-  const deliveries = input.entries.filter(
-    e => probeSignature !== null && mayHaveDelivered(e, probeSignature),
-  )
   // The host runs each proof twice against one transcript: the control's exact request, refused before any delivery,
   // still judged only the signature. A refusal of any other request says nothing about this one.
-  const firstRefusals = input.entries.filter(
-    e => refusesWebhookSignature(e.step.status) && deliveries.every(d => strictlyBefore(e, d)),
-  )
-  const control = ordered.find(e =>
-    firstRefusals.some(first => first === e || sameRequest(first, e, target.origin)),
-  )
+  const control = ordered.find(e => {
+    const tampered = inlineWebhookSignature(e.step)
+    const deliveries = input.entries.filter(
+      d => probeSignature !== null && mayHaveDelivered(d, probeSignature, tampered),
+    )
+    return input.entries.some(
+      first =>
+        refusesWebhookSignature(first.step.status) &&
+        (first === e || sameRequest(first, e, target.origin)) &&
+        deliveries.every(d => strictlyBefore(first, d)),
+    )
+  })
   if (!control)
     return reject(
       'webhook_prior_delivery_possible',
-      'The receiver may already have processed this delivery before the control, so a replay or idempotency check can explain the refusal: use a new event id and idempotency key, and send the altered delivery first.',
+      'The receiver may already have processed this delivery before the control, so a replay or idempotency check can explain the refusal: use a new event id, idempotency key and altered signature, and send the altered delivery first.',
     )
   if (operationKey(control) !== operationKey(probe))
     return reject(

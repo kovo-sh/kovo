@@ -130,10 +130,13 @@ describe('webhook control: no earlier delivery of the signed body (P0 643a73dc8c
     assert.deepEqual(points.map(p => p.variant).sort(), [
       'accepted',
       'conflict',
+      'form_encoded',
       'other_route',
+      'query_signature',
       'repeated_key',
       'server_error',
       'tampered_copy',
+      'tampered_signature',
       'unanswered',
       'untyped_4xx',
     ])
