@@ -32,6 +32,7 @@ import type {
 } from '../src/server/kernel/evidence-view/types.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { ContractViolationError } from '../src/server/core/contracts/index.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const GUARD = join(ROOT, 'scripts/check-live-custody.mts')
@@ -51,8 +52,11 @@ function eventStore(events: Ev[]) {
 describe('mandatory wire-event signing key', () => {
   test('a missing, empty, short, or all-zero key throws; a minted key is a private 32-byte copy', () => {
     for (const bad of [undefined, null, 'k'.repeat(32), new Uint8Array(0), new Uint8Array(16)])
-      assert.throws(() => requireWireEventSigningKey(bad), TypeError)
-    assert.throws(() => requireWireEventSigningKey(new Uint8Array(32)), /all-zero/)
+      assert.throws(() => requireWireEventSigningKey(bad), ContractViolationError)
+    assert.throws(() => requireWireEventSigningKey(new Uint8Array(32)), {
+      message:
+        'soundness contract violated: core.host_fact.wire_signing_key_usable (is_bytes=true, byte_length=32, zeroed=true)',
+    })
     const src = new Uint8Array(32).fill(7)
     const key = requireWireEventSigningKey(src)
     src.fill(0)
@@ -74,7 +78,7 @@ describe('mandatory wire-event signing key', () => {
       signingKey: signingKey as WireEventSigningKey,
     })
     for (const bad of [undefined, new Uint8Array(0), new Uint8Array(31), new Uint8Array(32)])
-      assert.throws(() => new HostWireEventLog(init(bad)), TypeError)
+      assert.throws(() => new HostWireEventLog(init(bad)), ContractViolationError)
     const log = new HostWireEventLog(init(mintWireEventSigningKey()))
     const ev = log.recordHttpExchangeEvent({
       exchangeId: 'ex-1',

@@ -569,10 +569,10 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     const { seam } = live
     const kis = seamKernelSnapshotPort(seam, live.runId, () => {}, 1024)
     const preKernel = { kind: 'pre_kernel', stage: 'oracle_unroutable' } as const
-    assert.throws(
-      () => verifyResultLinkageOf(true, preKernel, kis.linkage),
-      /cannot carry a confirmed verdict/,
-    )
+    assert.throws(() => verifyResultLinkageOf(true, preKernel, kis.linkage), {
+      message:
+        'soundness contract violated: engine.seam.pre_kernel_never_confirmed (stage=oracle_unroutable)',
+    })
     const forged = {
       confirmed: true,
       oracle: 'x',

@@ -11,12 +11,22 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import {
+  currentContractScope,
+  defineContract,
+  invariant,
+} from '../src/server/core/contracts/index.ts'
 import { composeRun, type RunComposeDeps } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker.ts'
+import { capturedWireTierCounters } from '../src/server/engine/captured-wire-vault.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import { openRunSession, type RunSession } from '../src/server/orchestration/run-session.ts'
+import {
+  openRunSession,
+  runRunSession,
+  type RunSession,
+} from '../src/server/orchestration/run-session.ts'
 import {
   createLlmTurnSource,
   createNullTurnSource,
@@ -24,6 +34,7 @@ import {
 import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
+import { withEnv } from './helpers/with-env.ts'
 import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -63,7 +74,8 @@ const REPO: Readonly<Record<string, string>> = {
     '  return req.params.id\n}\n',
 }
 
-test('agentic and --no-llm open an identical RunSession digest over the declared-spec static pass', async t => {
+/** A running white-box run over a real store, and the inputs `composeRun` builds its graph from. */
+async function whiteBoxRun(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-mode-parity-'))
   const storage = new Store(dir)
   t.after(() => {
@@ -114,6 +126,11 @@ test('agentic and --no-llm open an identical RunSession digest over the declared
     maxDurationMs: 60_000,
     permitted: () => true,
   }
+  return { storage, runId, deps }
+}
+
+test('agentic and --no-llm open an identical RunSession digest over the declared-spec static pass', async t => {
+  const { storage, runId, deps } = await whiteBoxRun(t)
 
   const digestOf = async (
     source: Parameters<typeof openRunSession>[2],
@@ -142,4 +159,74 @@ test('agentic and --no-llm open an identical RunSession digest over the declared
   assert.ok(agentic.digest.sdlOperations >= 1, 'disk SDL feeds the session SDL catalog')
   assert.deepEqual(agentic.digest.personas, ['member-b', 'owner-a'])
   assert.deepEqual(agentic.digest.approvedOrigins, [ORIGIN])
+})
+
+const DROVE_BROKEN = defineContract('orchestration.test.drove_broken', 'hard_abort')
+const DROVE_ODD = defineContract('orchestration.test.drove_odd', 'diagnostic')
+
+test("a run drives under its own contract scope: trips reach the run's events, its close and the supervisor", async t => {
+  const { storage, runId, deps } = await whiteBoxRun(t)
+  const stderr: string[] = []
+  t.mock.method(process.stderr, 'write', (chunk: unknown) => (stderr.push(String(chunk)), true))
+  const run = storage.run(runId)
+  const graph = withEnv({ KOVO_RUN_TAG: 'pulse-1', KOVO_TRIP_NONCE: '9f2a' }, () =>
+    composeRun(deps, run),
+  )
+  await runRunSession(graph, run, {
+    ...createNullTurnSource(),
+    drive: async () => {
+      assert.equal(currentContractScope(), graph.contracts)
+      invariant(DROVE_ODD, false, { odd: 1 })
+      // A `catch` around the check hides nothing.
+      assert.throws(() => invariant(DROVE_BROKEN, false, { live: 2, forks: 1 }))
+    },
+  })
+  t.mock.restoreAll()
+  assert.equal(currentContractScope(), null)
+  assert.equal(graph.trace.get('contract.scope.bound'), 1)
+  const detailsOf = (kind: string) =>
+    storage.client
+      .prepare('SELECT detail FROM events WHERE run_id = ? AND kind = ? ORDER BY id')
+      .all(runId, kind)
+      .map(row => JSON.parse(String(row.detail)) as Record<string, unknown>)
+  assert.deepEqual(
+    detailsOf('contract.violation').map(d => [d.id, d.severity, d.facts]),
+    [
+      ['orchestration.test.drove_odd', 'diagnostic', { odd: 1 }],
+      ['orchestration.test.drove_broken', 'hard_abort', { live: 2, forks: 1 }],
+    ],
+  )
+  assert.deepEqual(detailsOf('seam.session.closed').at(-1)?.contractTrips, [
+    { id: 'orchestration.test.drove_odd', severity: 'diagnostic', count: 1 },
+    { id: 'orchestration.test.drove_broken', severity: 'hard_abort', count: 1 },
+  ])
+  assert.deepEqual(
+    stderr.filter(line => line.startsWith('[contract-trip] ')),
+    [
+      `[contract-trip] tag=pulse-1 nonce=9f2a run=${runId} sev=hard_abort id=orchestration.test.drove_broken` +
+        ' fact.live=2 fact.forks=1\n',
+    ],
+  )
+})
+
+test('a Phase-0 frame the vault evicted is on record, and the session still opens and closes', async t => {
+  const { storage, runId, deps } = await whiteBoxRun(t)
+  const graph = composeRun(deps, storage.run(runId))
+  const responseBody = JSON.stringify({ text: 'x'.repeat(1024 * 1024) })
+  const tiers = () => capturedWireTierCounters(graph.capturedWireVault)
+  for (let i = 0; tiers()?.['vault.phase0_evictions'] === 0; i += 1)
+    graph.capturedWireVault.record({
+      ...{ origin: ORIGIN, method: 'GET', path: `/page-${i}`, responseStatus: 200, responseBody },
+      responseHeaders: { 'content-type': 'application/json' },
+    })
+  await runRunSession(graph, storage.run(runId), {
+    ...createNullTurnSource(),
+    drive: async () => undefined,
+  })
+  assert.deepEqual(
+    graph.contracts.trips().map(({ first, count }) => [first.id, first.severity, count]),
+    [['orchestration.session.phase0_zero_evictions', 'diagnostic', 2]],
+    'once at the Phase-0 seal, once at close',
+  )
+  graph.contracts.assertClean()
 })

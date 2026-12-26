@@ -28,6 +28,7 @@ import {
   type OobBoundaryPinInput,
 } from './helpers/oob-boundary-causal-replay.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const ORIGIN = 'https://app.product.example'
 const A = 2n ** 96n + 12_345n
@@ -152,7 +153,7 @@ function memoryKisStore() {
 function persistOobCausal(input: OobBoundaryPinInput) {
   const kis = memoryKisStore()
   const taps = liveKernelKisTaps(
-    () => liveKisSink(kis.store, 'qa-run'),
+    () => liveKisSink(withKisReadBack(kis.store), 'qa-run'),
     new Map<string, ResolvedPersona>(),
   )
   const request = oobBoundaryPinCausalRequest(input)

@@ -12,6 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { ContractViolationError } from '../src/server/core/contracts/index.ts'
 import type { HostTick } from '../src/server/core/http/stream-horizon.ts'
 import {
   attestWsUpgradeCredentials,
@@ -177,7 +178,7 @@ describe('HostWireEventLog', () => {
           epochId: 'e',
           signingKey: new Uint8Array(0) as WireEventSigningKey,
         }),
-      TypeError,
+      ContractViolationError,
     )
     assert.throws(
       () =>
@@ -186,7 +187,7 @@ describe('HostWireEventLog', () => {
           epochId: 'e',
           signingKey: undefined as unknown as WireEventSigningKey,
         }),
-      TypeError,
+      ContractViolationError,
     )
   })
 })

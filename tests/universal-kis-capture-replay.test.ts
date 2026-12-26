@@ -27,6 +27,7 @@ import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 /** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
 const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
@@ -170,7 +171,7 @@ function persistLive(input: TenancyCanaryInput) {
     event: () => undefined,
   }
   const taps = liveKernelKisTaps(
-    () => liveKisSink(store, 'qa-run'),
+    () => liveKisSink(withKisReadBack(store), 'qa-run'),
     new Map<string, ResolvedPersona>(),
   )
   const verdict = evaluateTenancyCanary(input)

@@ -31,6 +31,7 @@ import {
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { settleCorsRead } from './helpers/cors-read-settlement.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const TARGET = 'https://qa-host.invalid'
 const CANARY = 'https://kovo-canary-7f3a9c.invalid'
@@ -139,7 +140,7 @@ function persistThroughLiveTap(input: HeaderContractInput) {
     event: () => undefined,
   }
   const personas = new Map([[VICTIM, {} as ResolvedPersona]])
-  const taps = liveKernelKisTaps(() => liveKisSink(store, 'qa-run'), personas)
+  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'qa-run'), personas)
   const verdict = evaluateHeaderContract(input)
   taps.onProjectorSettled(captureHeaderContractSnapshot(input, verdict))
   assert.equal(rows.length, 1)

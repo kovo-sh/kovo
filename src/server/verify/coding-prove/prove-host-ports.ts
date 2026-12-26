@@ -464,9 +464,7 @@ export type FreshForkUniverse = ProveForkUniverse & { readonly heap: CleanS0Heap
  * Every reason a lab refuses a fork (`LabForkUnavailableReason`, structurally). A reason only explains the refusal: that
  * the target can never fork is proven by {@link ProveForkPort.forkability} alone.
  */
-export type ProveForkRefusal =
-  | StandingUnforkableReason
-  | Exclude<TransientForkFaultReason, 'fork_dials_live_target'>
+export type ProveForkRefusal = StandingUnforkableReason | TransientForkFaultReason
 
 /** The kind of round a checkout is for (telemetry only: the lab serves both alike). */
 export type ForkCheckoutPurpose = 'prove' | 'explore'

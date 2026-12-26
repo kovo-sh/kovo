@@ -47,7 +47,6 @@ import { evaluateSnapshot } from '../../../src/server/verify/diagnostics/counter
 import { brokerBodyFields } from '../../../src/server/boundary/transport/broker-wire-body.ts'
 import { sendBrokerProveHop } from '../../../src/server/verify/replay/broker-prove-hop.ts'
 import {
-  type KisStoreLike,
   readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../../../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -81,6 +80,7 @@ import {
   type TwinMode,
   type WireFireLedger,
 } from './record-cell.ts'
+import type { KisReadBackStore } from '../../../src/server/verify/replay/kis-live-parity.ts'
 
 // ---- KIS ------------------------------------------------------------------------------------------------------------
 
@@ -129,7 +129,7 @@ export function assertKisRoundTrip(
 }
 
 /** An in-memory KIS store (the fast lane has no run row for the Store's foreign key). */
-function memoryKisStore(runId: string): KisStoreLike & {
+function memoryKisStore(runId: string): KisReadBackStore & {
   readonly rows: KernelInputSnapshotRow[]
   readonly exchanges: KisExchangeResolver
 } {
@@ -138,6 +138,7 @@ function memoryKisStore(runId: string): KisStoreLike & {
   return {
     rows,
     exchanges: sha256 => bodies.get(sha256) ?? null,
+    readKisExchange: (_runId, sha256) => bodies.get(sha256) ?? null,
     insertKernelInputSnapshot: insert => {
       for (const e of insert.exchanges) bodies.set(e.sha256, e.body)
       const row: KernelInputSnapshotRow = {

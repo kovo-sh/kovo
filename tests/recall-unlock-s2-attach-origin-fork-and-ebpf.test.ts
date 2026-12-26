@@ -516,10 +516,14 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
   }
 
   // A fork tuple that does not pair index-for-index with the live tuple is never launched: the router's pairing
-  // (`forkDbPairs`) refuses it (`db_env_unrewritable`). The real pool always mints a full tuple, so pin the guard itself.
+  // (`forkDbPairs`) throws. The real pool always mints a full tuple, so pin the guard itself.
   const fork = (database: string): DbConnection => ({ ...LIVE_PG, database })
-  assert.equal(forkDbPairs([LIVE_PG, REPORTS_PG], [fork('kovo_fork_a')]), null)
-  assert.equal(forkDbPairs([LIVE_PG], [fork('kovo_fork_a'), fork('kovo_fork_b')]), null)
+  const misaligned = /runtime\.lab_fork\.universe_tuple_aligned/
+  assert.throws(() => forkDbPairs([LIVE_PG, REPORTS_PG], [fork('kovo_fork_a')]), misaligned)
+  assert.throws(
+    () => forkDbPairs([LIVE_PG], [fork('kovo_fork_a'), fork('kovo_fork_b')]),
+    misaligned,
+  )
   assert.deepEqual(forkDbPairs([LIVE_PG, REPORTS_PG], [fork('kovo_fork_a'), fork('kovo_fork_b')]), [
     { live: LIVE_PG, fork: fork('kovo_fork_a') },
     { live: REPORTS_PG, fork: fork('kovo_fork_b') },

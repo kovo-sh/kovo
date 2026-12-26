@@ -15,6 +15,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import {
+  ContractViolationError,
+  createContractScope,
+  currentContractScope,
+  withContractScope,
+} from '../src/server/core/contracts/index.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
@@ -279,13 +285,16 @@ describe('DB brackets read only the universe their round dials', () => {
 })
 
 type Refusal = Parameters<typeof refusedAtS0>[0]
-type Answer = 'fork' | 'throw' | 'abort' | Refusal
+/** `live_dial`: a served fork whose origin is the live target; `stuck_live_dial`: one whose disposal throws too. */
+type Answer = 'fork' | 'throw' | 'abort' | 'live_dial' | 'stuck_live_dial' | Refusal
 
 /** `checkoutFork` over a lab answering `answers` in turn (`abort`: the round ends while the launch runs). */
 async function checkout(...answers: Answer[]) {
   const round = new AbortController()
   const counters: string[] = []
   let calls = 0
+  /** Contract trips on record when each fork was disposed. */
+  const tripsAtDispose: number[] = []
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
@@ -298,9 +307,14 @@ async function checkout(...answers: Answer[]) {
           round.abort(new Error('round over'))
           signal.throwIfAborted()
         }
-        if (answer !== 'fork' && answer !== 'abort') return { kind: 'unavailable', reason: answer }
-        const fork = { forkId: 'kovo_fork_1', origin: 'http://127.0.0.1:4202' }
-        const dispose = async () => undefined
+        const onLive = answer === 'live_dial' || answer === 'stuck_live_dial'
+        if (answer !== 'fork' && answer !== 'abort' && !onLive)
+          return { kind: 'unavailable', reason: answer }
+        const fork = { forkId: 'kovo_fork_1', origin: `http://127.0.0.1:${onLive ? 4201 : 4202}` }
+        const dispose = async () => {
+          tripsAtDispose.push(currentContractScope()?.trips().length ?? 0)
+          if (answer === 'stuck_live_dial') throw new Error('docker rm refused')
+        }
         return {
           kind: 'forked',
           fork: {
@@ -315,7 +329,7 @@ async function checkout(...answers: Answer[]) {
       },
     },
   }
-  const out = await checkoutFork(
+  const checkedOut = checkoutFork(
     {
       forkUniverse,
       targetOrigin: 'http://127.0.0.1:4201',
@@ -323,8 +337,12 @@ async function checkout(...answers: Answer[]) {
     },
     { explore: false, signal: round.signal, clock: new ProveRoundClock(liveHostRuntime) },
   )
+  const out = await checkedOut.catch((err: unknown) => {
+    if (err instanceof ContractViolationError) return { kind: 'breached', id: err.violation.id }
+    throw err
+  })
   const retried = counters.filter(c => c === 'coding_prove.fork.checkout_retried').length
-  return { out, calls, retried }
+  return { out, calls, retried, tripsAtDispose }
 }
 
 describe('a transient fork checkout failure is re-issued once', () => {
@@ -337,26 +355,40 @@ describe('a transient fork checkout failure is re-issued once', () => {
 
   it('two transient failures: the second one stands as failed', async () => {
     const { out, calls } = await checkout('throw', 'not_started')
-    assert.deepEqual(out, { kind: 'failed', reason: 'not_started' })
+    assert.deepEqual(out, { kind: 'failed', failure: { kind: 'refused', refusal: 'not_started' } })
     assert.equal(calls, 2)
   })
 
-  for (const settled of ['run_disposed', 'no_lab_db'] as const)
+  for (const settled of ['run_disposed', 'no_lab_db', 'attach_databaseless_settled'] as const)
     it(`${settled}: never retried`, async () => {
       const { out, calls, retried } = await checkout(settled)
-      assert.deepEqual(out, { kind: 'failed', reason: settled })
+      assert.deepEqual(out, { kind: 'failed', failure: { kind: 'refused', refusal: settled } })
       assert.deepEqual([calls, retried], [1, 0])
     })
 
   it('an aborted round is never retried', async () => {
     const { out, calls, retried } = await checkout('abort')
-    assert.deepEqual(out, { kind: 'failed', reason: 'aborted: round over' })
+    assert.deepEqual(out, { kind: 'failed', failure: { kind: 'aborted', detail: 'round over' } })
     assert.deepEqual([calls, retried], [1, 0])
   })
 
   it('an abort during the second attempt ends the checkout', async () => {
     const { out, calls } = await checkout('throw', 'abort')
-    assert.deepEqual(out, { kind: 'failed', reason: 'aborted: round over' })
+    assert.deepEqual(out, { kind: 'failed', failure: { kind: 'aborted', detail: 'round over' } })
     assert.equal(calls, 2)
   })
+})
+
+describe('a fork whose dial is the live target', () => {
+  for (const answer of ['live_dial', 'stuck_live_dial'] as const)
+    it(`${answer}: the breach is on record before the disposal and is never retried`, async t => {
+      t.mock.method(console, 'warn', () => {})
+      const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+      const got = await withContractScope(scope, () => checkout(answer))
+      assert.deepEqual(got, {
+        out: { kind: 'breached', id: 'verify.prove_fork.dial_isolated' },
+        ...{ calls: 1, retried: 0, tripsAtDispose: [1] },
+      })
+      assert.throws(() => scope.assertClean(), /verify\.prove_fork\.dial_isolated/)
+    })
 })
