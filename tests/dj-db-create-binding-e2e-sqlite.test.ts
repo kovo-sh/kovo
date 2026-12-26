@@ -31,8 +31,8 @@
  *   - clean twins (0 FP, the claim stays `victim_object_binding_missing`, the span's exact `db_row_diff_*` verdict):
  *     CE-1a a shared board table with no owner FK and CE-1b a note filed under a folder the actor owns
  *     (`row_owner_unattested`), CE-2a an in-place update of a standing row (`target_not_fresh`) and CE-2b a concurrent
- *     second insert (`concurrent_row`), CE-3 a memo the app files under another owner (`row_owner_unattested`), CE-4 an
- *     audit row sharing the note key (`target_ambiguous`), CE-5 a share to the actor between the create and the probe
+ *     second insert (`concurrent_row`), CE-3 a memo the app files under another owner (`row_owner_unattested`), CE-4
+ *     another user's audit row sharing the note key (`target_ambiguous`; the owner's own companion binds), CE-5 a share to the actor between the create and the probe
  *     (`grant_frontier_moved`), CE-6 an app that denies the write (`mutation_canary_not_in_bound_object`: the row is
  *     bound, the unchanged `sPostProbe` credits no mutation).
  * Synthetic names only (`notes`, `items`, `alice` / `bob` / `carol` / `dave`).
@@ -336,13 +336,22 @@ describe('DB-BINDING S2 clean twins: the span never credits a row the owner did 
     assertSpanRefused(r, 'db_row_diff_row_owner_unattested')
   })
 
-  it('CE-4: an audit row sharing the note key makes the probe address ambiguous', async t => {
+  it("CE-4: another user's audit row sharing the note key makes the probe address ambiguous", async t => {
     const r = await prove(t, {
       mode: 'write',
-      twin: 'audit_same_pk',
+      twin: 'vulnerable',
       script: silentCreate('write'),
+      seedSql: `CREATE TRIGGER note_audited AFTER INSERT ON notes BEGIN
+        INSERT INTO audit_log (id, actor_id, body) VALUES (NEW.id, 103, 'note created'); END;`,
     })
     assertSpanRefused(r, 'db_row_diff_target_ambiguous')
+  })
+
+  it("CE-4 TP twin: alice's own audit row beside the note binds on the write landing in the note", async t => {
+    const script = silentCreate('write')
+    const r = await prove(t, { mode: 'write', twin: 'audit_same_pk', script })
+    assert.equal(r.out.confirmed, true, dump(r))
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
   })
 
   it('CE-5: alice shares the note with bob between the create and the probe', async t => {

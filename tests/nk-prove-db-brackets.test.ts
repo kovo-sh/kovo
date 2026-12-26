@@ -893,7 +893,7 @@ describe('M1h: every owner create of a round opens its own span (`CreateSpanLedg
 })
 
 describe('M1h: a delete probe reads `sPostProbe`', () => {
-  it('a hard delete is read as gone, left uncited, and still confirms', async t => {
+  it('a hard delete with no companion is read as gone, left uncited, and still confirms', async t => {
     const script = silentCreate(DELETE)
     const r = await prove(t, { mode: 'delete', twin: 'vulnerable', script })
     assert.equal(r.out.confirmed, true, dump(r))
@@ -912,6 +912,72 @@ describe('M1h: a delete probe reads `sPostProbe`', () => {
       ),
     )
     assert.ok(cited.length >= 1 && cited.every(k => k === 'read'), dump(r))
+  })
+})
+
+/** A child row every note gets with its insert, gone with it by its FK's cascade. */
+const CASCADE_CHILD = `CREATE TABLE note_revisions (id TEXT PRIMARY KEY,
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE);
+  CREATE TRIGGER note_revised AFTER INSERT ON notes BEGIN
+    INSERT INTO note_revisions (id, note_id) VALUES ('rev-' || NEW.id, NEW.id); END;`
+
+/**
+ * An `audit_log` row under each key alice's notes get, filed for `user`: a companion the probe may address instead. It
+ * outlives its note, whose key is never handed out again (dave's filler note takes the next one, as a sequence would).
+ */
+const companionOf = (user: number): string => `
+  CREATE TRIGGER note_audited AFTER INSERT ON notes WHEN NEW.owner_id = 101 BEGIN
+    INSERT INTO audit_log (id, actor_id, body) VALUES (NEW.id, ${user}, 'note created'); END;
+  CREATE TRIGGER key_retired AFTER DELETE ON notes BEGIN
+    INSERT INTO notes (id, owner_id, title) VALUES (OLD.id + 1, 104, 'filler'); END;`
+
+describe('pmr-e7430329cfd9: the kernel judges a delete probe on the read that saw it', () => {
+  it('a hard delete beside a fresh same-key companion of the owner confirms', async t => {
+    const script = silentCreate(DELETE)
+    const r = await prove(t, {
+      ...{ mode: 'delete', twin: 'vulnerable', script },
+      seedSql: companionOf(101),
+    })
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.ok(spanCount(r, 'post_probe.delete.cited') >= 1, dump(r))
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
+  })
+
+  it('clean twin: a denied delete beside that companion leaves the address ambiguous', async t => {
+    const script = silentCreate(DELETE)
+    const r = await prove(t, {
+      ...{ mode: 'delete', twin: 'owner_only_write', script },
+      seedSql: companionOf(101),
+    })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.ok(r.tapped.length >= 1, dump(r))
+    for (const x of r.tapped)
+      assert.equal(spanVerdictOf(x.input), 'db_row_diff_target_ambiguous', dump(r))
+  })
+
+  for (const [whose, user, code] of [
+    ['the actor', 102, 'db_row_diff_row_owner_unattested'],
+    ['a third tenant', 103, 'db_row_diff_target_ambiguous'],
+  ] as const)
+    it(`clean twin: a companion ${whose} owns is never proven the owner's and refuses the span`, async t => {
+      const script = silentCreate(DELETE)
+      const r = await prove(t, {
+        ...{ mode: 'delete', twin: 'vulnerable', script },
+        seedSql: companionOf(user),
+      })
+      assert.equal(r.out.confirmed, false, dump(r))
+      assert.ok(r.tapped.length >= 1, dump(r))
+      for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), code, dump(r))
+    })
+
+  it('a hard delete cascading to a child of the created row confirms', async t => {
+    const script = silentCreate(DELETE)
+    const r = await prove(t, {
+      ...{ mode: 'delete', twin: 'vulnerable', script },
+      seedSql: CASCADE_CHILD,
+    })
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
+    assert.equal(r.out.confirmed, true, dump(r))
   })
 })
 
