@@ -439,8 +439,29 @@ function protocolArgsFolded(e: HostTranscriptEntry, transport: string): boolean 
  * (multipart tRPC, scalar JSON-RPC params, positional params past the decode bound) leaves `args` empty or a prefix, equal
  * across calls on different objects; a call that carries no argument decodes. GraphQL binds on its per-slot signature.
  */
-const protocolArgsDecoded = (e: HostTranscriptEntry, req: DecodedOperation): boolean =>
-  decodeRequestArgsMeta(toEntryReqInput(e), req).decodeSucceeded
+const protocolArgsDecoded = (e: HostTranscriptEntry, req: DecodedOperation): boolean => {
+  const input = toEntryReqInput(e)
+  // JSON-RPC decodes no query pair into `args`; `jsonRpcQueriesAgree` compares that plane, so only the body is asked.
+  const path = req.transport === 'jsonrpc' ? input.path.split('?', 1)[0]! : input.path
+  return decodeRequestArgsMeta({ ...input, path }, req).decodeSucceeded
+}
+/** The raw URL query of a hop (`''`: none); `null` when it does not decode or repeats a key. */
+function singleReadingQuery(e: HostTranscriptEntry): string | null {
+  const rawPath = entryRawPath(e),
+    q = rawPath.indexOf('?')
+  const raw = q < 0 ? '' : rawPath.slice(q + 1).split('#', 1)[0]!
+  const plane = decodeUrlencodedPlane(raw, 'form')
+  if (plane.kind === 'unreadable') return null
+  return new Set(plane.pairs.map(([k]) => k)).size === plane.pairs.length ? raw : null
+}
+/**
+ * recall-e86cac805e: a JSON-RPC endpoint may take its scope from the URL (`/rpc?workspace=w1`), which the call's `args`
+ * never hold. Both arms must send the same query text: another value, spelling or order may address another object.
+ */
+function jsonRpcQueriesAgree(c: HostTranscriptEntry, termEx: HostTranscriptEntry): boolean {
+  const query = singleReadingQuery(c)
+  return query !== null && query === singleReadingQuery(termEx)
+}
 /** B1+B2 fail-closed control-vs-probe argument, per-slot GraphQL query text, and persisted-hash matcher. */
 export function protocolControlArgsMatch(
   c: HostTranscriptEntry,
@@ -469,7 +490,11 @@ export function protocolControlArgsMatch(
       cSlots.some((s, i) => s.canonicalSignature !== tSlots[i]!.canonicalSignature)
     )
       return NO_ARG_MATCH
-  } else if (!protocolArgsDecoded(c, cReq) || !protocolArgsDecoded(termEx, tReq)) {
+  } else if (
+    !protocolArgsDecoded(c, cReq) ||
+    !protocolArgsDecoded(termEx, tReq) ||
+    (tReq.transport === 'jsonrpc' && !jsonRpcQueriesAgree(c, termEx))
+  ) {
     return NO_ARG_MATCH
   }
   const cKeys = Object.keys(cReq.args).sort(),
