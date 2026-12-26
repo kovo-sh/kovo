@@ -56,6 +56,7 @@
     "src/server/kernel/authz/scope-proof-core.ts",
     "src/server/kernel/authz/types.ts",
     "src/server/kernel/authz/universe-isolation.ts",
+    "src/server/kernel/authz/wire-rbac-core.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
@@ -1832,6 +1833,14 @@
     },
     {
       "file": "src/server/kernel/authz/universe-isolation.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/authz/wire-rbac-core.ts",
       "reasons": [
         "kernel_directory"
       ],
