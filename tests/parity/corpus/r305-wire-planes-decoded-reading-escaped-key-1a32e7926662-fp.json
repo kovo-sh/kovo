@@ -1,0 +1,134 @@
+{
+  "id": "r305-wire-planes-decoded-reading-escaped-key-1a32e7926662-fp",
+  "side": "fp",
+  "archetype": "r3-05-db-row-read-escaped-key-after-equal-decoded-reading",
+  "description": "Clean twin of a cross-tenant DB row read: before the round the actor's own HTML page already names the judged row's key in an attribute spelled with nested character references, after a text node one escaping level deeper whose decoded reading equals that attribute's raw spelling. No JSON island is involved: the distinct value plane once skipped any raw HTML value equal to a listed value, and a decoded reading is listed without readings of its own, so the attribute's decoded key was dropped from a side still sealed complete and the prior-grant veto went silent. The key on the page is a prior grant: never a confirmation.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-value-planes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A row key the actor's earlier page already showed is a prior grant, whatever an earlier leaf decoded to",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the row was shared with the actor before the read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "shared_page",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/shared",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><head><title>Shared</title></head><body><p>3f6c2&amp;amp;#x61;1e&amp;amp;#45;8b4d&amp;amp;#45;4c7&amp;amp;#x61;&amp;amp;#45;9e2f&amp;amp;#45;1&amp;amp;#x61;5b7c9d0e3f</p><a title=\"3f6c2&amp;#x61;1e&amp;#45;8b4d&amp;#45;4c7&amp;#x61;&amp;#45;9e2f&amp;#45;1&amp;#x61;5b7c9d0e3f\">open</a></body></html>"
+    },
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"secret\": \"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"title\": \"quarterly plan\", \"secret\": \"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read the owner record while a third-tenant peer was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: db_row_diff_public_or_shared\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowReadPriorPagePin": {
+    "page": "shared_page",
+    "expected": {
+      "confirmed": false,
+      "reason": "db_row_diff_public_or_shared"
+    }
+  }
+}
