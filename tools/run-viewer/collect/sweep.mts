@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Collect every finished benchmark run under the given folders into the folder the run viewer reads, and deliver the
+ * Collect every finished benchmark run anywhere under the given folders into the folder the run viewer reads, and deliver the
  * copies to the shared machine when asked to. Running it again changes nothing. Exits 0 when all went through (runs listed
  * as not copied included), 1 when something was refused or a delivery failed, 2 on wrong usage or an unsafe destination.
  */
@@ -11,7 +11,7 @@ import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
 import { realTarget } from './collect-run.ts'
 import { deliver, isMachineName, parseRemoteDest, receiveDeliveries } from './deliver.ts'
-import { ownerOnlyDir, readManifest } from './manifest.ts'
+import { dropOlderFormat, ownerOnlyDir, readManifest } from './manifest.ts'
 import { destProblem, storageReport, type SweepOutcome, sweepRoots } from './sweep-runs.ts'
 
 const DEFAULT_BENCH_HOST = 'kovo-worker-4'
@@ -84,14 +84,17 @@ if (args.check) {
 }
 
 ownerOnlyDir(dest)
+dropOlderFormat(dest)
 const received = receiveDeliveries(dest)
 const problems = [...received.problems]
 const counts: Record<SweepOutcome['status'], number> = {
   ...{ collected: 0, already_collected: 0, not_copied: 0, refused: 0, unfinished: 0 },
+  ...{ older_format: 0, unreadable_folder: 0 },
 }
 const notCopied: Record<string, number> = {}
 for (const outcome of sweepRoots({ roots, dest, from, workRoot })) {
   counts[outcome.status] += 1
+  if (outcome.status === 'unreadable_folder') console.error(`passed over: ${outcome.detail}`)
   if (outcome.status !== 'not_copied' && outcome.status !== 'refused') continue
   const { status, runId, reason, detail } = outcome
   console.error(`${status}: ${reason} (${runId ?? 'unknown run'}): ${detail}`)
@@ -107,10 +110,12 @@ if (remote && !onBenchHost)
   }
 for (const text of problems) console.error(`failed: ${text}`)
 
+const { older_format: olderFormatSkipped, unreadable_folder: unreadableFolders, ...listed } = counts
 const storage = storageReport(dest, readManifest(dest), Date.now())
 if (args.json) {
   const place = { benchHost, dest, onBenchHost, received: received.runs, delivered }
-  console.log(JSON.stringify({ ...counts, notCopied, ...place, problems, ...storage }))
+  const passedOver = { olderFormatSkipped, unreadableFolders }
+  console.log(JSON.stringify({ ...listed, ...passedOver, notCopied, ...place, problems, ...storage }))
 } else {
   const reasons = Object.entries(notCopied).map(([reason, n]) => `${reason}: ${n}`)
   const why = reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
@@ -120,6 +125,8 @@ if (args.json) {
   )
   const { totalRuns, totalBytes, bytesPerDay } = storage
   console.log(`storage: ${totalRuns} runs, ${totalBytes} bytes, ~${bytesPerDay} bytes/day`)
+  if (olderFormatSkipped > 0) console.log(`skipped, in an older format: ${olderFormatSkipped}`)
+  if (unreadableFolders > 0) console.log(`folders that could not be read: ${unreadableFolders}`)
   if (received.runs > 0) console.log(`received from other machines: ${received.runs}`)
   if (delivered !== null) console.log(`delivered to ${benchHost}: ${delivered}`)
   else if (!remote && !onBenchHost)

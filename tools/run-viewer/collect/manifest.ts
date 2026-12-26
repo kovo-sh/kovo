@@ -64,6 +64,10 @@ export function readManifest(dest: string): Manifest {
   return manifestSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
 }
 
+function writeManifest(dest: string, manifest: Manifest): void {
+  writeFileAtomic(manifestPath(dest), `${JSON.stringify(manifest, null, 2)}\n`, 0o600)
+}
+
 /** Add or replace one run's entry; a collected run also counts as a delivery from its machine. */
 export function recordRun(dest: string, entry: ManifestEntry): void {
   const manifest = readManifest(dest)
@@ -71,12 +75,27 @@ export function recordRun(dest: string, entry: ManifestEntry): void {
     entry.status === 'collected'
       ? { ...manifest.machines, [entry.from]: { lastDeliveryAt: entry.collectedAt } }
       : manifest.machines
-  const next: Manifest = {
-    ...manifest,
-    runs: { ...manifest.runs, [entry.runId]: entry },
-    machines,
-  }
-  writeFileAtomic(manifestPath(dest), `${JSON.stringify(next, null, 2)}\n`, 0o600)
+  writeManifest(dest, { ...manifest, runs: { ...manifest.runs, [entry.runId]: entry }, machines })
+}
+
+/** Why a run whose database lacks tables or columns of the current format is not copied. Never listed. */
+export const OLDER_FORMAT = 'older format'
+/** Earlier sweeps did list such runs, also under the second reason, which nothing gives any more. */
+const OLDER_FORMAT_REASONS: ReadonlySet<string> = new Set([
+  OLDER_FORMAT,
+  'run database is damaged or from another Kovo version',
+])
+export const isOlderFormatEntry = (entry: ManifestEntry): boolean =>
+  entry.status === 'not_copied' && OLDER_FORMAT_REASONS.has(entry.reason)
+
+/** Take the older-format runs an earlier sweep listed off the list. */
+export function dropOlderFormat(dest: string): void {
+  withCollectionLock(dest, () => {
+    const manifest = readManifest(dest)
+    const kept = Object.entries(manifest.runs).filter(([, entry]) => !isOlderFormatEntry(entry))
+    if (kept.length === Object.keys(manifest.runs).length) return
+    writeManifest(dest, { ...manifest, runs: Object.fromEntries(kept) })
+  })
 }
 
 /** `mkdir -p` that leaves `dir` owner-only whatever the umask or its earlier mode. */
