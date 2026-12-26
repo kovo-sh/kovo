@@ -226,7 +226,10 @@ describe('runCell over createInProcessExecutionSeam', () => {
 })
 
 describe('the fork universe of an in-process cell', () => {
-  type Target = Pick<InProcessExecutionSeamOptions, 'target' | 'environment' | 'fsSentinel'>
+  type Target = Pick<
+    InProcessExecutionSeamOptions,
+    'target' | 'environment' | 'fsSentinel' | 'targetHosting'
+  >
 
   async function forkUniverseOf(cell: Target) {
     const { dir, storage } = await dataDirWithProfile()
@@ -269,12 +272,27 @@ describe('the fork universe of an in-process cell', () => {
       assert.deepEqual(await forkUniverseOf(lab), { kind: 'unavailable', reason }, lab.target)
   })
 
-  it('a remote target attests that the run has no lab', async () => {
-    const universe = await forkUniverseOf({ target: REMOTE, environment: 'public' })
-    assert.ok(universe.kind === 'no_lab')
-    assert.equal(universe.reason, reason)
-    const reading = await universe.forkability(new AbortController().signal)
-    assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
-    assert.equal(reading.value.standingReason, 'run_has_no_lab')
+  it('a remote target, or a loopback one its caller runs as a host process, attests that the run has no lab', async () => {
+    const targetHosting = 'host_process'
+    for (const cell of [
+      { target: REMOTE, environment: 'public' },
+      { target: origin, environment: 'local-lab', targetHosting },
+    ] as const) {
+      const universe = await forkUniverseOf(cell)
+      assert.ok(universe.kind === 'no_lab')
+      assert.equal(universe.reason, reason)
+      const reading = await universe.forkability(new AbortController().signal)
+      assert.ok(reading.kind === 'attested' && reading.value.kind === 'permanently_unforkable')
+      assert.equal(reading.value.standingReason, 'run_has_no_lab')
+    }
+  })
+
+  it('a host_process declaration the cell contradicts binds nothing', async () => {
+    const targetHosting = 'host_process'
+    for (const cell of [
+      { target: REMOTE, environment: 'public', targetHosting },
+      { target: origin, environment: 'local-lab', targetHosting, fsSentinel: mounted },
+    ] as const)
+      await assert.rejects(forkUniverseOf(cell), /host_process target is a loopback origin/)
   })
 })
