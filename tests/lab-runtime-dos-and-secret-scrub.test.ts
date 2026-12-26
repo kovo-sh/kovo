@@ -365,7 +365,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
     image: 'sha256:0011',
     primaryContainer: { name: 'app-a-web-1', id: 'cid-primary' },
     env: {},
-    entrypoint: [],
+    entrypoint: { kind: 'none' },
     cmd: ['node', 'server.js'],
     workdir: '/app',
     user: { kind: 'non_root', user: '1000:1000' },
