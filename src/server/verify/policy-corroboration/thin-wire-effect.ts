@@ -29,7 +29,8 @@
  *     from source alone (Tier 3);
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
- *     `db_row_mutation` upgrades it. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
+ *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
+ *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing.
  *
  * How a `state_delta` is read off HTTP alone: `readback-delta.ts`.
@@ -54,7 +55,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
-import { readbackDeltaOf } from './readback-delta.ts'
+import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import {
   NO_RUN_AUTHORITY,
@@ -71,7 +72,6 @@ import {
   outcomeExchangeOf,
   probedObjectServedAnonymously,
   publicServeRefutes,
-  requestTextOf,
   responseLeavesOf,
   wirePeerDenialsOf,
 } from './wire-facts.ts'
@@ -184,11 +184,11 @@ function disclosedMintOf(
   probe: KisFact,
   leaves: ReadonlyMap<string, string>,
 ): Extract<DisclosureBearing, { kind: 'principal' }>['mint'] {
-  const request = requestTextOf(probe)
-  const mints = [...mintsOf(snapshot, probe)].filter(([value]) => leafCarries(leaves, value))
-  if (mints.some(([v, c]) => c === 'counterparty' && !request.includes(v.toLowerCase())))
-    return 'counterparty'
-  return mints.some(([, c]) => c === 'own') ? 'own' : 'none'
+  if (carriesCounterpartyMint(snapshot, probe, leaves)) return 'counterparty'
+  const isOwn = [...mintsOf(snapshot, probe)].some(
+    ([v, c]) => c === 'own' && leafCarries(leaves, v),
+  )
+  return isOwn ? 'own' : 'none'
 }
 
 /** Whether the owner's anchor write settles that the object was addressed to the prober; a serial match is the reviewer's. */
@@ -251,10 +251,18 @@ export function wireEffectOf(
 
 /**
  * The status alone may stand for a landed probe: a `2xx`, or the redirect of a landed form write (`redirectAcknowledgesWrite`).
- * Any other redirect (a cross-origin hop, a canonical-path move answered before routing) needs a delta or a sensor's mutation.
+ * Any other redirect (a cross-origin hop, a canonical-path move answered before routing) needs a readback or a sensor's mutation.
  */
 const acknowledgesProbe = (probe: KisFact): boolean =>
   outcomeIsOk(foldStatus(probe.status)) || redirectAcknowledgesWrite(probe)
+
+/**
+ * A write whose effect on another principal nothing shows may still have landed: the prober's own readback says so. It
+ * keeps the attempt reviewable from source and is never a live effect.
+ */
+const mayStandOnSource = (snapshot: KernelInputSnapshotV1, probe: KisFact): boolean =>
+  acknowledgesProbe(probe) ||
+  (!decodedRequestOf(probe).isReadOperation && landedOnReadback(snapshot, probe))
 
 /** An `explore_unproved` read reaches a reviewer only beside a cited peer denial on the same object. */
 function exploreFloorHolds(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
@@ -385,7 +393,7 @@ function obtainedEffectOf(
   switch (plane) {
     case 'sink_boundary': {
       const { exchangeId: probeExchangeId, status } = probe
-      return acknowledgesProbe(probe) || provesLanding(witness, effects)
+      return mayStandOnSource(snapshot, probe) || provesLanding(witness, effects)
         ? {
             kind: 'source_only',
             witness: { kind: 'served_only', probeExchangeId, status },
@@ -394,7 +402,7 @@ function obtainedEffectOf(
         : notServed()
     }
     case 'state':
-      return stateEffectOf(probe, witness, effects, notServed)
+      return stateEffectOf(snapshot, probe, witness, effects, notServed)
     default:
       return assertNever(plane, 'RouteEffectPlane')
   }
@@ -408,6 +416,7 @@ function provesLanding(witness: SealedEffectWitness, effects: SealedEffectSource
 
 /** The effect of a claim on state or served data, settled against the sensor plane. */
 function stateEffectOf(
+  snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   witness: SealedEffectWitness,
   effects: SealedEffectSource,
@@ -425,7 +434,7 @@ function stateEffectOf(
   const { witness: effect, bearing } = settled
   switch (effect.kind) {
     case 'served_only':
-      return acknowledgesProbe(probe)
+      return mayStandOnSource(snapshot, probe)
         ? { kind: 'source_only', witness: effect, bearing }
         : notServed()
     case 'state_delta':

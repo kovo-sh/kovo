@@ -122,8 +122,9 @@ export class SourceLeadEmitter {
     this.o = o
     const { board, workerId } = o
     board.observeOwnLeads(workerId, (lead, attachedFrom) => {
-      const { seq: boardSeq, targetArea, route, routePath, oracle, authorship } = lead
-      const facts = { targetArea, route, routePath, oracle, text: board.uncutTextOf(lead) }
+      const { seq: boardSeq, targetArea, origin, route, routePath, oracle, authorship } = lead
+      const text = board.uncutTextOf(lead)
+      const facts = { targetArea, origin, route, routePath, oracle, text }
       switch (authorship.kind) {
         case 'model_authored':
           return this.emit({ ...facts, source: 'board_lead', boardSeq, attachedFrom })
@@ -161,8 +162,13 @@ export class SourceLeadEmitter {
   finalReply(text: string): void {
     if (this.o.role.kind === 'root' || !text.trim() || text === this.lastReply) return
     this.lastReply = text
-    const { route, oracle } = UNANCHORED_LEAD
-    this.emit({ source: 'final_reply', targetArea: null, route, routePath: null, oracle, text })
+    this.emit({
+      source: 'final_reply',
+      targetArea: null,
+      ...UNANCHORED_LEAD,
+      routePath: null,
+      text,
+    })
   }
 
   private emit(post: EmittedLead): void {
@@ -206,9 +212,7 @@ export function postWireFactLead(sink: WireFactLeadSink, a: WireAnomaly): void {
     mode: 'host',
     area,
     targetArea,
-    // A durable lead names a route of the target; an operation elsewhere names its origin in the text.
-    route: target ? a.route : null,
-    oracle: null,
+    ...anchor,
     routePath: null,
     text,
     source: 'wire_fact',

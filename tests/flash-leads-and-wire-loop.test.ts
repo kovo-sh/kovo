@@ -386,8 +386,8 @@ describe('wire leads: bind, post once, retire', () => {
       /^\[wire_fact foreign_canary\] GET \/api\/a\/:id .* exchanges=e\d+ .*--from w1:r5$/,
     )
     assert.deepEqual(
-      durable.map(l => [l.workerId, l.source]),
-      [['host', 'wire_fact']],
+      durable.map(l => [l.workerId, l.source, l.origin, l.route]),
+      [['host', 'wire_fact', new URL(TARGET).origin, 'GET /api/a/:id']],
     )
   })
 

@@ -816,6 +816,7 @@ test('a dead run store costs a source lead its row and its event, never the work
     targetArea: null,
     source: 'final_reply',
     route: null,
+    origin: null,
     routePath: null,
     oracle: null,
     text: 'lead',

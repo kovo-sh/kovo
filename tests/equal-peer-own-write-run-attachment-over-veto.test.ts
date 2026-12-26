@@ -68,9 +68,9 @@ const INVITES = '/api/teams/7/invites'
 const SENT = { email: 'new@app-a.test', role: 'viewer' }
 const ROUND: readonly Step[] = [
   ['peer', `POST ${INVITES}`, 403, { error: 'forbidden' }, SENT],
-  ['actor', 'GET /api/teams/7', 200, { id: 7, pending: [] }],
+  ['owner', 'GET /api/teams/7', 200, { id: 7, pending: [] }],
   ['actor', `POST ${INVITES}`, 201, { ok: true }, SENT],
-  ['actor', 'GET /api/teams/7', 200, { id: 7, pending: [SENT] }],
+  ['owner', 'GET /api/teams/7', 200, { id: 7, pending: [SENT] }],
 ]
 const OTHER = { email: 'else@app-a.test', role: 'viewer' }
 const PEER_WRITE: readonly Step[] = [

@@ -320,7 +320,7 @@ describe('F-15: one operation key from the prover to the board', () => {
           routes: [{ origin: second, method: 'POST', pathTemplate: '/graphql' }],
           boardLeads: [
             {
-              ...{ id: 'p1', area: 'src', route: OP_A, routePath: null },
+              ...{ id: 'p1', area: 'src', route: OP_A, origin: null, routePath: null },
               ...{ oracle: 'bola', text: 'No check.' },
             },
           ],

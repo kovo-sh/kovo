@@ -14,7 +14,8 @@
  *    hidden input the re-rendered form declares), and every guess rode the post-control's exact jar state (same jar,
  *    same incarnation): each guess reached the stage the control passed (a fresh, unprimed jar never stands in).
  * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
- *    redirect target and minted / cleared cookie names (a step-up or pending-MFA answer after the burst differs).
+ *    whole redirect target (fragment included) and minted / cleared cookie names (a step-up or pending-MFA answer after
+ *    the burst differs).
  * 6. Session carrier: a cookie both controls mint afresh (distinct value HMACs and raw values) and no guess mints,
  *    proven a session carrier by ablation on BOTH controls: a readback carrying the control's minted value on a
  *    non-login, non-public route answers a substantive `ok`, the same request with only that value swapped answers a
@@ -254,8 +255,7 @@ function twinControls(
     const raw = values[0]?.trim()
     if (raw === undefined) return null
     if (!URL.canParse(raw, origin)) return undefined
-    const url = new URL(raw, origin)
-    return `${url.origin}${url.pathname}${url.search}`
+    return new URL(raw, origin).href // the fragment too: a shell route may name a step-up only there
   }
   const loc = location(pre)
   return (

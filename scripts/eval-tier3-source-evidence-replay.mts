@@ -378,6 +378,7 @@ async function runScenario(
             id: `board-${c.id}`,
             area: 'src',
             route: `${c.method} ${c.pathTemplate}`,
+            origin: null,
             routePath: null,
             oracle: 'auth_bypass',
             text: 'The handler returns data without checking the caller.',
