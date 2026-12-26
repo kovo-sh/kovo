@@ -117,6 +117,7 @@ import { defaultGit, extractFinalResult, finalExitCode, formatSummary, readOr } 
 import { readJobLog, readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { RESULT_LOG_UNREADABLE, readWorkerResult } from './lib/worker-result-relay.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
+import { resolveBeforeDispatch } from './lib/kovo-dispatch-dag-early-resolve.mts'
 import { earlyStartPlan } from './lib/kovo-dispatch-dag-early-rule.mts'
 import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
@@ -2444,6 +2445,8 @@ function planForCwd(cwd, env, deps, external = false) {
     const git = deps.git ?? defaultGit
     const isDocsAuthor = isGeminiAgentDocsAuthor
     checkpointDirtyResumes(o, ctx, { branchPrefix: BRANCH_PREFIX, git, excludes: CHECKPOINT_EXCLUDES, claim, isDocsAuthor, say })
+    const early = { branchPrefix: BRANCH_PREFIX, git, claim, say, UsageError: KovoDispatchUsageError }
+    resolveBeforeDispatch(o, ctx.repoRoot, early) // a branch started on unlanded upstream code: only its own change stays
     const mainCtx = o.nodeStart?.context(ctx) ?? ctx // an early-started DAG node branches from its upstreams' checked heads
     const plan = buildDispatchPlan(o, o.targetBranch ? targetContext(ctx, o.targetBranch, deps.git ?? defaultGit) : mainCtx)
     return assertLocalPlacementAllowed(plan, o, env, say)

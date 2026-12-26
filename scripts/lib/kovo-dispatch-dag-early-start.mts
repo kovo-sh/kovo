@@ -6,12 +6,15 @@
  * repair of the node:
  *   1. `context`: until the upstreams land, each plan branches from main plus their checked tips (`composeStartBase`).
  *   2. `finishJob`: the worker runs without the on-job-done hook. After it succeeds, the dispatcher waits for the last
- *      upstream to land, replays only the job's own change onto that main (`replayOwnChange`) and only then runs the
+ *      upstream to land (a landed retry counts), replays only the job's own change onto that main and only then runs the
  *      real `job-done` hook, so every gate, the lease audit and the reviews see one ordinary branch cut from main. A
- *      conflict settles as the ordinary pre-enqueue conflict row (auto-repair owns it).
+ *      conflict settles as the ordinary pre-enqueue conflict row (auto-repair owns it). When an upstream failed for
+ *      good, the own change is replayed onto main too, but the job ends skipped.
  *   3. `land`: the one enqueue seam. It publishes a plain job's checked head to the scheduler while the head waits to
  *      land, and refuses to enqueue an early job whose own change was not replayed yet.
- * A job whose start base cannot be built, or whose branch already exists, waits for the landings as before.
+ * The start is recorded as git refs before the worker runs and until the replay (kovo-dispatch-dag-early-record.mts):
+ * the queue refuses the branch while the record exists, whoever dispatches or enqueues it.
+ * A job whose start base cannot be built or recorded, or whose branch already exists, waits for the landings as before.
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,11 +23,13 @@ import { runJobDoneHook } from './deliverable-retry-resume.mts'
 import { JOB_DONE_RESULT_SCHEMA, type JobDoneResultV1 } from './harness-contracts.mts'
 import type { RebaseInput, RebaseVerdict } from './kovo-dispatch-auto-repair.mts'
 import {
+  clearEarlyStart,
   commitOf,
-  composeStartBase,
-  replayOwnChange,
-  type Git,
-} from './kovo-dispatch-dag-early-replay.mts'
+  markUpstreamsLanded,
+  resolveCommand,
+  writeEarlyStart,
+} from './kovo-dispatch-dag-early-record.mts'
+import { composeStartBase, replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
 import { DAG_SKIPPED, type DagNodeStart, type UpstreamsSettled } from './kovo-dispatch-dag-run.mts'
 import { parseJobLog, readJobLog, resolveJobExit } from './kovo-dispatch-job-log.mts'
 import { MERGE_FAILED, preEnqueueMerge } from './kovo-dispatch-merge-failure.mts'
@@ -90,6 +95,7 @@ interface StartDeps {
 
 /** One early start of a node, kept for the whole DAG run (a landed upstream retry can restart the node). */
 interface EarlyRecord {
+  readonly branch: string
   readonly startBase: string
   readonly upstreams: DagNodeStart['unlanded']
   readonly startedAt: number
@@ -115,11 +121,7 @@ export function createEarlyStarts(deps: StartDeps) {
   const track = (rec: EarlyRecord, start: DagNodeStart) => {
     rec.start = start
     rec.outcome = null
-    void start.upstreams.then(o => {
-      rec.outcome = o
-      rec.landedAt = deps.now()
-      rec.landedMain = commitOf(deps.git, deps.repoRoot, 'refs/heads/main')
-    })
+    void start.upstreams.then(o => observe(rec, o, deps))
   }
   const begin = (id: string, stream: string, start: DagNodeStart): EarlyRecord | string => {
     const branch = `${STREAM_BRANCH_PREFIX}${stream}`
@@ -127,10 +129,15 @@ export function createEarlyStarts(deps: StartDeps) {
     const tips = start.unlanded.map(u => u.sha)
     const base = composeStartBase(deps.git, deps.repoRoot, tips)
     if (base.kind === 'blocked') return base.why
+    const at = { branch, composed: base.sha, upstreams: start.unlanded }
+    const recorded = writeEarlyStart(deps.git, deps.repoRoot, at)
+    if (recorded.kind === 'failed') return `record-failed:${recorded.why}`
+    const { startBase } = recorded
     const upstreams = start.unlanded.map(u => `${u.id}@${u.sha}`).join(',')
-    deps.say(`${PRE} DAG_EARLY_START id=${id} upstreams=${upstreams} base=${base.sha}`)
+    deps.say(`${PRE} DAG_EARLY_START id=${id} upstreams=${upstreams} base=${startBase}`)
     return {
-      startBase: base.sha,
+      branch,
+      startBase,
       upstreams: start.unlanded,
       startedAt: deps.now(),
       start,
@@ -146,6 +153,11 @@ export function createEarlyStarts(deps: StartDeps) {
   return {
     async open(id: string, stream: string, start: DagNodeStart): Promise<OpenedNode> {
       let rec = records.get(id) ?? null
+      if (rec?.replayedOnto) {
+        // restarted after its own change was replayed: an ordinary branch of main, whose plan base is main again
+        records.delete(id)
+        rec = null
+      }
       if (!rec && start.unlanded.length) {
         const begun = begin(id, stream, start)
         if (typeof begun === 'string') {
@@ -158,6 +170,20 @@ export function createEarlyStarts(deps: StartDeps) {
       return { kind: 'run', nodeStart: new NodeStart(id, start, rec, deps) }
     },
   }
+}
+
+/** Note the upstreams' newest state; the first sight of the landing fixes the main the branch is replayed against. */
+function observe(rec: EarlyRecord, o: UpstreamsSettled, deps: StartDeps): void {
+  if (rec.outcome?.kind === 'landed') return
+  rec.outcome = o
+  rec.landedAt = deps.now()
+  if (o.kind !== 'landed') return
+  const { git, repoRoot, say } = deps
+  rec.landedMain = commitOf(git, repoRoot, 'refs/heads/main')
+  if (!rec.landedMain || rec.replayedOnto) return
+  const failed = markUpstreamsLanded(git, repoRoot, rec.branch, rec.landedMain)
+  // Without it a later replay leaves the upstream content out all the same; it only may report more conflicts.
+  if (failed !== null) say(`${PRE} DAG_EARLY_LANDED_UNRECORDED branch=${rec.branch} ${failed}`)
 }
 
 function unlandedOutcome(o: Exclude<UpstreamsSettled, { kind: 'landed' }>): NodeOutcome {
@@ -264,11 +290,16 @@ export class NodeStart {
       worktree: null,
       handoffPath: null,
     })
-    const outcome = await rec.start.upstreams
-    if (outcome.kind !== 'landed') return refuse(unlandedOutcome(outcome))
+    const outcome = await rec.start.upstreams // read now: a retry may have landed since an earlier failure
+    observe(rec, outcome, this.#deps)
     const job = plan.jobs.find(j => j.stream === bj.name)
     if (!job) throw new Error(`finishJob(${this.#id}): ${bj.name} is not in the plan`)
-    const r = this.#replayBranch(rec, job.branch, job.local.worktree)
+    if (outcome.kind === 'failed') {
+      const note = this.#keepOwnChange(rec, job.local.worktree)
+      return refuse({ exit: 1, detail: `${DAG_SKIPPED}: ${note}` })
+    }
+    if (outcome.kind !== 'landed') return refuse(unlandedOutcome(outcome))
+    const r = this.#replayBranch(rec, job.local.worktree)
     if (r.kind === 'replayed') {
       plan.baseSha = r.base
       job.baseSha = r.base
@@ -293,12 +324,28 @@ export class NodeStart {
     return refuse({ exit: 1, detail: MERGE_FAILED }, preEnqueueMerge(bj.name, conflict))
   }
 
-  #replayBranch(rec: EarlyRecord, branch: string, worktree: string) {
+  /** An upstream failed for good: leave the job's branch holding only its own change on main, or say why it does not. */
+  #keepOwnChange(rec: EarlyRecord, worktree: string): string {
+    const r = this.#replayBranch(rec, worktree)
+    if (r.kind === 'replayed') {
+      this.#deps.say(`${PRE} DAG_EARLY_KEPT id=${this.#id} branch=${rec.branch} main=${r.base}`)
+      return `own change kept on main ${r.base.slice(0, 12)}`
+    }
+    const why = r.kind === 'conflict' ? `conflict: ${r.files.join(' ')}` : r.detail
+    const fix = resolveCommand(this.#deps.repoRoot, rec.branch)
+    this.#deps.say(
+      `${PRE} DAG_EARLY_UNRESOLVED id=${this.#id} branch=${rec.branch} start_base=${rec.startBase} ${why} fix: ${fix}`,
+    )
+    return `branch still holds upstream code; fix: ${fix} (${why})`
+  }
+
+  #replayBranch(rec: EarlyRecord, worktree: string) {
     const { git, repoRoot } = this.#deps
-    if (!rec.landedMain) return { kind: 'fault', detail: 'landed-main-unresolved' } as const
-    const { startBase, landedMain } = rec
+    const { branch, startBase, landedMain } = rec
     const r = replayOwnChange(git, { repoRoot, branch, worktree, startBase, landedMain })
     if (r.kind !== 'replayed') return r
+    const stuck = clearEarlyStart(git, repoRoot, branch)
+    if (stuck !== null) return { kind: 'fault', detail: `record-kept: ${stuck}` } as const
     rec.replayedOnto = r.base
     rec.changedUpstreams = rec.upstreams
       .filter(u => commitOf(git, repoRoot, `refs/heads/${u.branch}`) !== u.sha)
