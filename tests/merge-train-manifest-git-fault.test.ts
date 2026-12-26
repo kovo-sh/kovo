@@ -12,7 +12,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { blobAt } from '../scripts/lib/merge-infra-git.mts'
-import { resolveManifestConflict } from '../scripts/lib/merge-train-manifest-conflict.mts'
+import {
+  isGeneratedJsonOnlyConflict,
+  resolveManifestConflict,
+} from '../scripts/lib/merge-train-manifest-conflict.mts'
+import {
+  GENERATED_JSON_REGISTRY,
+  KERNEL_MANIFEST_PATH,
+} from '../scripts/lib/merge-train-regen-registry.mts'
 import { MergeInfraFault, thrownMergeFail } from '../scripts/lib/merge-train-thrown-fail.mts'
 import { gitFaultRepo, REAL_GIT } from './helpers/git-fault-shim.ts'
 
@@ -104,4 +111,17 @@ test('blobAt: a killed listing or an unknown rev is an infra fault', t => {
   f.shim('ls-tree', 'kill')
   const k = faultOf(() => blobAt(f.repo, 'HEAD', 'a.txt', process.env))
   assert.equal(k.kind === 'infra_fault' && k.fault, 'crash')
+})
+
+test('two branches that each add a true-positive fixture conflict only in the invariance baseline: the train regenerates it', () => {
+  const path = 'scripts/tp-invariance-baseline.json'
+  assert.ok(isGeneratedJsonOnlyConflict([path, KERNEL_MANIFEST_PATH]))
+  assert.ok(!isGeneratedJsonOnlyConflict([path, 'scripts/kernel-tp-invariance-fuzzer.mts']))
+  const row = GENERATED_JSON_REGISTRY.find(r => r.path === path)
+  assert.ok(row?.resolution.kind === 'regen')
+  // The generator refuses a recorded survivor that now drops; the plain run re-proves the merged tree.
+  const fuzzer = 'scripts/kernel-tp-invariance-fuzzer.mts'
+  assert.deepEqual(row.resolution.regen.argv.slice(-2), [fuzzer, '--update-baseline'])
+  assert.deepEqual(row.resolution.regen.host.writes, [path])
+  assert.equal(row.check.argv.at(-1), fuzzer)
 })
