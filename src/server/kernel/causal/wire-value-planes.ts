@@ -98,12 +98,21 @@ export type WireMediaCodec = 'json' | 'html' | 'form' | 'other'
 /** One side under construction: values in wire order and the first blind cause met. */
 interface Side {
   readonly values: WirePlaneValue[]
+  /** The response-body values already listed, per role (`null`: every repeat is listed at its own coordinate). */
+  readonly listed: { readonly key: Set<string>; readonly value: Set<string> } | null
   blind: WirePlaneBlindCause | null
 }
 
-const push = (s: Side, plane: WirePlane, key: string, role: WireValueRole, value: string): void => {
-  if (value.length > 0) s.values.push({ plane, key, role, value })
+function pushValue(s: Side, v: WirePlaneValue): void {
+  if (v.value.length === 0) return
+  if (s.listed !== null && v.plane === 'response_body' && v.role !== 'raw') {
+    if (s.listed[v.role].has(v.value)) return
+    s.listed[v.role].add(v.value)
+  }
+  s.values.push(v)
 }
+const push = (s: Side, plane: WirePlane, key: string, role: WireValueRole, value: string): void =>
+  pushValue(s, { plane, key, role, value })
 const markBlind = (s: Side, cause: WirePlaneBlindCause): void => {
   s.blind ??= cause
 }
@@ -237,21 +246,24 @@ function htmlValues(s: Side, plane: WirePlane, text: string): void {
   const doc = htmlWireValues(text)
   if (doc.truncated) markBlind(s, 'html_truncated')
   for (const v of doc.values) {
+    const role =
+      v.kind === 'attribute' && v.name === 'name' && FORM_CONTROL_ELEMENTS.has(v.element)
+        ? 'key'
+        : 'value'
+    const json = v.kind === 'rawText' && startsJsonDocument(v.raw)
+    // A listed value is never decoded again, unless it is a JSON document with leaves of its own.
+    if (!json && s.listed?.[role].has(v.raw)) continue
     const key =
       v.kind === 'attribute'
         ? `html:${v.element}@${v.name}`
         : v.kind === 'rawText'
           ? `html:${v.element}`
           : `html:#${v.kind}`
-    const role: WireValueRole =
-      v.kind === 'attribute' && v.name === 'name' && FORM_CONTROL_ELEMENTS.has(v.element)
-        ? 'key'
-        : 'value'
-    for (const reading of htmlReadings(v.raw))
+    // No `&`, no character reference: every reading is the raw value itself.
+    for (const reading of v.raw.includes('&') ? htmlReadings(v.raw) : [v.raw])
       if (v.kind !== 'attribute') push(s, plane, key, role, reading)
-      else if (reading.length > 0)
-        s.values.push({ plane, key, role, value: reading, htmlTag: v.tag })
-    if (v.kind === 'rawText' && startsJsonDocument(v.raw)) jsonDocumentValues(s, plane, v.raw, key)
+      else pushValue(s, { plane, key, role, value: reading, htmlTag: v.tag })
+    if (json) jsonDocumentValues(s, plane, v.raw, key)
   }
 }
 
@@ -320,7 +332,7 @@ function headerReadings(value: string): readonly string[] {
 }
 
 function requestSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
-  const s: Side = { values: [], blind: null }
+  const s: Side = { values: [], listed: null, blind: null }
   const q = f.pathAndQuery.indexOf('?')
   const path = q < 0 ? f.pathAndQuery : f.pathAndQuery.slice(0, q)
   for (const [i, seg] of path.split('/').entries()) {
@@ -348,8 +360,12 @@ function requestSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
   return sealSide(s)
 }
 
-function responseSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
-  const s: Side = { values: [], blind: null }
+function responseSide(
+  view: FactCustodyView,
+  f: FactExchange,
+  listed: Side['listed'],
+): WireSidePlanes {
+  const s: Side = { values: [], listed, blind: null }
   for (const [name, value] of Object.entries(f.responseHeaders)) {
     push(s, 'response_header', name, 'raw', value)
     if (name !== 'set-cookie') {
@@ -371,7 +387,20 @@ function responseSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
   return sealSide(s)
 }
 
+/** `f`'s request value plane alone (`exchangeValuePlanes`' `request`): never decodes the response body. */
+export const requestValuePlane = (view: FactCustodyView, f: FactExchange): WireSidePlanes =>
+  requestSide(view, f)
+
 /** Both value planes of `f` as the sealed custody `view` shows its request and response. */
 export function exchangeValuePlanes(view: FactCustodyView, f: FactExchange): ExchangeValuePlanes {
-  return { request: requestSide(view, f), response: responseSide(view, f) }
+  return { request: requestSide(view, f), response: responseSide(view, f, null) }
+}
+
+/**
+ * `exchangeValuePlanes` for a reader that asks only whether some value is carried, never how often or at which
+ * coordinate: a value the response body repeats (a class, a label, an id) is listed at its first coordinate alone.
+ */
+export function distinctValuePlanes(view: FactCustodyView, f: FactExchange): ExchangeValuePlanes {
+  const listed = { key: new Set<string>(), value: new Set<string>() }
+  return { request: requestSide(view, f), response: responseSide(view, f, listed) }
 }
