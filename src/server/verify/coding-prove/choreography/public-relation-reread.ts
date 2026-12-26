@@ -8,7 +8,10 @@
  * record). A script reads its anchor once, so the kernel could never tell a rotating notice from a stable public
  * relation. This arm replays that one read before the probe; a relation both reads hold keeps refusing.
  */
-import { isBodilessReadMethod, isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
+import {
+  isBodilessReadMethod,
+  isReplaySafeReadMethod,
+} from '../../../core/http/method-semantics.ts'
 import {
   objectHasPublicShareIntent,
   objectHasShareKey,
