@@ -128,43 +128,6 @@
         ]
       }
     ],
-    "src/server/boundary/custody/vault-login-headers.ts": [
-      {
-        "symbol": "resolvePostLoginHeaders",
-        "binding": "resolved",
-        "uses": [
-          "resolved[name] ="
-        ]
-      },
-      {
-        "symbol": "loginPersonaFrame",
-        "binding": "primaryHeaders",
-        "uses": [
-          "primaryHeaders[name] ="
-        ]
-      },
-      {
-        "symbol": "loginPersonaFrame",
-        "binding": "sessionHeaders",
-        "uses": [
-          "sessionHeaders[name] ="
-        ]
-      },
-      {
-        "symbol": "loginSessionCaptures",
-        "binding": "captures",
-        "uses": [
-          "captures[name] ="
-        ]
-      },
-      {
-        "symbol": "bindLoginExtraHeaders",
-        "binding": "considered",
-        "uses": [
-          "considered[header] ="
-        ]
-      }
-    ],
     "src/server/boundary/egress/gateway-headers.ts": [
       {
         "symbol": "headersToRecord",
@@ -679,30 +642,12 @@
         ]
       }
     ],
-    "src/server/verify/coding-prove/prove-auth-handshake.ts": [
-      {
-        "symbol": "substituteSecrets",
-        "binding": "headers",
-        "uses": [
-          "headers[name] ="
-        ]
-      }
-    ],
     "src/server/verify/coding-prove/prove-browser.ts": [
       {
         "symbol": "plainCopy",
         "binding": "out",
         "uses": [
           "out[key] ="
-        ]
-      }
-    ],
-    "src/server/verify/coding-prove/prove-chain-ablation.ts": [
-      {
-        "symbol": "resolveProveWire",
-        "binding": "resolvedHeaders",
-        "uses": [
-          "resolvedHeaders[k] ="
         ]
       }
     ],
@@ -721,43 +666,6 @@
         "binding": "topLevel",
         "uses": [
           "topLevel[key] ="
-        ]
-      }
-    ],
-    "src/server/verify/coding-prove/prove-host-dispatch.ts": [
-      {
-        "symbol": "prepareHop",
-        "binding": "rawHeaders",
-        "uses": [
-          "rawHeaders[k] ="
-        ]
-      }
-    ],
-    "src/server/verify/coding-prove/prove-host-persona-sessions.ts": [
-      {
-        "symbol": "carriedHeaders",
-        "binding": "out",
-        "uses": [
-          "out[name] =",
-          "out[name] ="
-        ]
-      }
-    ],
-    "src/server/verify/coding-prove/choreography/families/rbac.choreography.ts": [
-      {
-        "symbol": "framingHeaderBag",
-        "binding": "bag",
-        "uses": [
-          "bag[name] ="
-        ]
-      }
-    ],
-    "src/server/verify/coding-prove/prove-sandbox-api.ts": [
-      {
-        "symbol": "normalizeHttpArgs",
-        "binding": "headers",
-        "uses": [
-          "headers[k] ="
         ]
       }
     ],

@@ -925,15 +925,13 @@ const WITNESS_BROKER = 'coding_prove.rbac.witness_broker'
 
 /** The replay's framing as a request header bag; a repeated name never collapses last-wins (the plan rejects them). */
 function framingHeaderBag(pairs: FramingHeaderSet): Record<string, string> {
-  const bag: Record<string, string> = {}
   const names = new Set<string>()
-  for (const [name, value] of pairs) {
+  for (const [name] of pairs) {
     const folded = name.trim().toLowerCase()
     if (names.has(folded)) throw new Error(`witness completion: repeated framing header ${folded}`)
     names.add(folded)
-    bag[name] = value
   }
-  return bag
+  return Object.fromEntries(pairs)
 }
 
 /** One brokered read of `hop` with the request's credential, redirect and re-auth policy, recorded as a round hop. */
