@@ -6771,10 +6771,13 @@
     {
       "file": "src/server/kernel/support/session-custody.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/support/signed-url-exchange.ts",
