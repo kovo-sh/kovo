@@ -98,7 +98,8 @@ describe('Root untouched-surface raw facts', () => {
         {
           activeChildren: active,
           maxChildren: 2,
-          unassignedLeads: 0,
+          queuedFinders: 0,
+          queuedProvers: 0,
           liveRoutes: 3,
           routeCoverageFile: null,
           spendUsd: 0.25,

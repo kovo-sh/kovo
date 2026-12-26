@@ -16,6 +16,7 @@
  *
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
+import { defineContract, pre } from '../../core/contracts/index.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
   ARRAY_SLOTS,
@@ -35,6 +36,9 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { retagRecordedExchange } from './prove-recorded-wire-body.ts'
 
 export { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-binding-keys.ts'
+
+/** A bind the host refuses because its exchange fills another slot; the ledger's trip count shows a script looping on it. */
+const DUPLICATE_SLOT = defineContract('verify.prove.duplicate_slot_binding_loop', 'diagnostic')
 
 const PARAMS_KEY = 'params'
 /** Non-slot `kovo.bind` keys (control alias, the secondary-FK leaf, settlement params). */
@@ -187,6 +191,7 @@ export function applyProveBindCall(
       !hostControl &&
       isExclusiveTag(held)
     ) {
+      pre(DUPLICATE_SLOT, false, { recorded: exchanges.length })
       throw new ProveSandboxApiMisuseError(
         `${where}: ${ex.exchangeId} already holds slot "${held}": send a separate request for "${slot}"` +
           `${slotOrderHint(held, slot)}; no retry or fork lets one exchange fill both`,

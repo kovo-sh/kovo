@@ -455,8 +455,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '03e46697be9a4adb174ccf44bfef931d2be1892a52b732cc7b27c63f7a3eaaae',
-    child_verify: 'a274822e4a7bec0b6b84d7d9e1a6fc3a1a774370dc91345d68355f97528de7a9',
+    root: '1b80712d15fdfb2596b0f2532c5b37626d871807b528699bfdb2bd1b18522b88',
+    child_verify: 'f7ba3e22e13434693435e96ac6f4e98c0d8eca06a92c4db7152b58725869ba4a',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -494,6 +494,18 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   // The route lives in the oracle doc only: the spawn_worker schema carries no choreography recipe of its own.
   assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
+})
+
+test('provers are started by the host alone: no tool offers one and every session is told so', () => {
+  const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
+  assert.ok(spawn)
+  assert.equal(JSON.stringify(spawn.parameters).includes('"mode"'), false)
+  assert.match(spawn.description, /The host itself starts one prover on every open kovo-board lead/)
+  for (const kind of sessionKinds)
+    assert.match(
+      workerPrompt(kind),
+      /the host starts one prover on every open kovo-board lead by itself and compares no two of them/,
+    )
 })
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')

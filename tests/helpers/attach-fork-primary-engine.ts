@@ -12,7 +12,6 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
 import { AttachLabForks } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { createLabUniversePort } from '../../src/server/runtime/lab/lab-universe-pool.ts'
 import { fromTest, listenDisposable } from './disposable.ts'
 import { loopbackApp, withForkIngress } from './fork-ingress-engine.ts'
 import { flagValues, pgForkEngine } from './pg-fork-server-engine.ts'
@@ -113,8 +112,6 @@ export async function attachedStack(
   }
   const ingress = withForkIngress(fromTest(t), engineCli, loopbackApp(health.port))
   const { docker } = ingress
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   const router = new AttachLabForks({
     watchForkSensors: async () => async () => undefined,
     s0: new S0Ledger(),
@@ -130,7 +127,6 @@ export async function attachedStack(
       ],
     }),
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-    universe,
     healthTimeoutMs: 3_000,
     fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },

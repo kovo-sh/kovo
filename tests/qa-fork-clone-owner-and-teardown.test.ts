@@ -4,6 +4,7 @@
  *     app mount, a cloned server and a frozen `S_0`;
  *   - a clone helper whose CLI was cut off, by its own timeout or the caller's abort, is force-removed by name before
  *     its volume; the timeout is the typed `fork_volume_clone_failed`, the abort stays the caller's;
+ *   - a caller's abort ends its wait at once; the boot nobody wants any more is torn down behind it, before the run ends;
  *   - a cold fork whose live stack changed while it booted is re-admitted once healthy, and refused.
  */
 import assert from 'node:assert/strict'
@@ -23,6 +24,8 @@ import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 type Stack = Awaited<ReturnType<typeof attachedStack>>
 
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
+/** A cancelled boot's teardown outlives the caller's rejection, never the run's own disposal. */
+const REAPED = { interval: 5, timeout: 4_000 }
 const isContainerRm = (argv: readonly string[], name: string): boolean =>
   argv[0] === 'container' && argv[1] === 'rm' && argv.includes('--force') && argv.includes(name)
 
@@ -52,7 +55,7 @@ for (const [label, prefix] of [
     })
     await assert.rejects(h.port.fork(caller.signal), /caller gone/)
     assert.ok(aborted !== '' && h.pg.volumes.includes(aborted), 'the engine did create it')
-    assert.ok(h.pg.removedVolumes.includes(aborted))
+    await t.waitFor(() => assert.ok(h.pg.removedVolumes.includes(aborted)), REAPED)
     await assertNothingLeaks(h)
   })
 
@@ -99,6 +102,7 @@ for (const cutBy of ['timeout', 'caller'] as const)
     const helper = nameOfRun(h.calls.find(isStateCopy) ?? [])
     const volume = helper.slice('kovo-lab-volclone-'.length)
     assert.ok(h.pg.volumes.includes(volume), `${helper} is named after its volume`)
+    await t.waitFor(() => assert.ok(h.pg.removedVolumes.includes(volume)), REAPED)
     const removed = h.calls.findIndex(a => isContainerRm(a, helper))
     const dropped = h.calls.findIndex(
       a => a[0] === 'volume' && a[1] === 'rm' && a.at(-1) === volume,

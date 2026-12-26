@@ -4,6 +4,9 @@
  * seals it as the host's six-arm round, `base_2` a SYNTHETIC verbatim repeat of the baseline sent right after it (a
  * stable baseline: only ever easier to confirm, so an FP fixture that still rejects rejects on its own defect).
  *
+ * A six-arm round is only the screen (`schedule_entropy_too_low` at best), so `settleQueryDiffFixture` mirrors the live
+ * preparation: a clean screen is settled again as the host's 16-pair randomized schedule (`randomizedFixtureRound`).
+ *
  * QA-C60-D6BF58B14D fixture factory: the host-minted round canaries a live prove round hands `query_differential`
  * (`projector/builders/query-differential.ts` `roundCanaryOf`). A fixture's true / false arms model a host mint, so each round's
  * canary is the words whose position differs between the two arms' request planes (`t1 f1` / `f1 t1` -> `t1 f1`),
@@ -15,13 +18,15 @@ import { unicodeTokens } from '../../src/server/core/text/unicode-tokens.ts'
 import {
   settleQueryDifferentialRound,
   type FirstOrderQueryDiffRound,
+  type RandomizedQueryDiffRound,
   type QueryDiffVerdict,
   type QueryDiffVulnClass,
 } from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
-import type {
-  QuotientArmName,
-  QuotientCanary,
-  RoundCanaries,
+import {
+  FIRST_ORDER_PAIR_FLOOR,
+  type QuotientArmName,
+  type QuotientCanary,
+  type RoundCanaries,
 } from '../../src/server/kernel/causal/effects/observational-quotient-effect.ts'
 import { decodeComponentOrNull } from '../../src/server/kernel/wire-leaves.ts'
 import type { OutcomeExchange } from '../../src/server/kernel/support/typed-outcome.ts'
@@ -83,9 +88,108 @@ export function sixArmRound(input: QueryDiffInput): FirstOrderQueryDiffRound {
   }
 }
 
+/**
+ * SYNTHETIC: the host's randomized schedule over a fixture's target. Pair `k` clones the fixture's pair `k % 2` with every
+ * canary word replaced by a fresh one of the same length and alphabet, in the request and wherever the response reflects
+ * it; a per-request nonce the fixture varies keeps varying. Orientations alternate `TF TF FT FT` (deterministic).
+ */
+export function randomizedFixtureRound(
+  screen: FirstOrderQueryDiffRound,
+  pairs = FIRST_ORDER_PAIR_FLOOR,
+): RandomizedQueryDiffRound {
+  const { base_1, base_2, true_1, false_1, true_2, false_2 } = screen.arms
+  const sources = [
+    { t: true_1, f: false_1, c: screen.roundCanaries.round_1 },
+    { t: true_2, f: false_2, c: screen.roundCanaries.round_2 },
+  ]
+  const used = new Set(
+    sources.flatMap(s => (s.c.kind === 'host_minted' ? unicodeTokens(s.c.value) : [])),
+  )
+  /** `w` lengthened by its own alphabet, never a word already used (both arms of a pair swap alike). */
+  const freshWord = (w: string, k: number): string => {
+    for (let n = 100 + k; ; n += 1) {
+      const tail = /^[0-9]+$/.test(w)
+        ? String(n)
+        : [...String(n)].map(d => 'abcdefghij'[+d]).join('')
+      if (used.has(w + tail)) continue
+      used.add(w + tail)
+      return w + tail
+    }
+  }
+  // A header every injected arm sends with its own value, never the arm's whole canary (that is the slot), is the
+  // client's per-request nonce: it stays one per clone.
+  const arms = sources.flatMap(({ t, f, c }) => [t, f].map(e => ({ e, c })))
+  const isNonce = (h: string): boolean =>
+    new Set(arms.map(({ e }) => String(e.requestHeaders?.[h]))).size === arms.length &&
+    !arms.some(({ e, c }) => {
+      const tokens = unicodeTokens(String(e.requestHeaders?.[h]))
+      return c.kind === 'host_minted' && unicodeTokens(c.value).every(w => tokens.includes(w))
+    })
+  const renonce = <E extends typeof true_1>(e: E, k: number): E =>
+    k < 2 || !e.requestHeaders
+      ? e
+      : {
+          ...e,
+          requestHeaders: Object.fromEntries(
+            Object.entries(e.requestHeaders).map(([h, v]) => [
+              h,
+              isNonce(h) ? String(v).replace(/[\p{L}\p{N}]+/gu, w => `${w}n${k}`) : v,
+            ]),
+          ),
+        }
+  let order = 0
+  const stamped = <E extends { exchangeId: string }>(e: E, exchangeId: string) => {
+    const span = { orderEpochId: FIXTURE_EPOCH, startOrder: order++, endOrder: order++ }
+    return { ...e, exchangeId, stamp: { kind: 'stamped', span } } as const
+  }
+  const baselines = [
+    stamped(base_1, base_1.exchangeId),
+    stamped(base_2, base_2.exchangeId),
+  ] as const
+  const pairCanaries: QuotientCanary[] = []
+  const injected: RandomizedQueryDiffRound['injected'][number][] = []
+  for (let k = 0; k < pairs; k += 1) {
+    const { t, f, c } = sources[k % 2]!
+    const words = c.kind === 'host_minted' ? unicodeTokens(c.value) : []
+    const swaps = new Map(words.map(w => [w, k < 2 ? w : freshWord(w, k)]))
+    const swap = <T>(v: T): T => {
+      if (typeof v === 'string') {
+        // One pass over whole words, never the hex digits of a percent-escape.
+        const word = /%[0-9A-Fa-f]{2}|[\p{L}\p{N}]+/gu
+        const out = v.replace(word, w => swaps.get(w.toLowerCase()) ?? w)
+        return out as T
+      }
+      if (Array.isArray(v)) return v.map(swap) as T
+      if (v !== null && typeof v === 'object')
+        return Object.fromEntries(Object.entries(v).map(([n, x]) => [n, swap(x)])) as T
+      return v
+    }
+    pairCanaries.push(c.kind === 'host_minted' ? { ...c, value: swap(c.value) } : c)
+    const steps = [
+      { polarity: 'true', src: t },
+      { polarity: 'false', src: f },
+    ] as const
+    for (const { polarity, src } of k % 4 < 2 ? steps : [steps[1], steps[0]])
+      injected.push({ polarity, arm: stamped(renonce(swap(src), k), `${src.exchangeId}#${k}`) })
+  }
+  const { vulnClass } = screen
+  return {
+    ...{ vulnClass, order: 'randomized_pairs', scheduleCustody: 'host_randomized' },
+    ...{ baselines, injected, pairCanaries },
+  }
+}
+
+/** The round the live preparation settles on: a clean screen's randomized schedule, else the screen itself. */
+export const decidingRound = (
+  screen: FirstOrderQueryDiffRound,
+): FirstOrderQueryDiffRound | RandomizedQueryDiffRound =>
+  settleQueryDifferentialRound(screen).reasonCode === 'schedule_entropy_too_low'
+    ? randomizedFixtureRound(screen)
+    : screen
+
 /** Settles a fixture through the one authoritative `query_differential` path. */
 export const settleQueryDiffFixture = (input: QueryDiffInput): QueryDiffVerdict =>
-  settleQueryDifferentialRound(sixArmRound(input))
+  settleQueryDifferentialRound(decidingRound(sixArmRound(input)))
 
 /** Entropy a fixture attests for its minted words (a host `booleanOperands` alnum draw attests ~70 bits). */
 export const FIXTURE_CANARY_BITS = 64

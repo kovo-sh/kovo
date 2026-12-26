@@ -1,8 +1,8 @@
 /**
- * P33 (`<5s`, `$0`): a fork's volume clone races the warm SQLite pool, and a cancelled checkout is not a lab failure.
- *  1. The real pool mints / drops real SQLite files in a data dir while the real clone path copies it through the real
- *     engine runner; only the container CLI is a PATH shim, which runs the real `cp`. The shim splits `cp`'s own walk
- *     in two (list the source, then copy what was listed), so a drop lands in the race window on every run.
+ * P33 (`<5s`, `$0`): the `S_0` clone of a live volume races the live app, and a cancelled checkout is not a lab failure.
+ *  1. Files vanish from a data dir while the real clone path copies it through the real engine runner; only the
+ *     container CLI is a PATH shim, which runs the real `cp`. The shim splits `cp`'s own walk in two (list the source,
+ *     then copy what was listed), so a removal lands in the race window on every run.
  *  2. A thrown checkout records `aborted` when its signal fired or it threw an `AbortError`, else `checkout failed`.
  */
 import assert from 'node:assert/strict'
@@ -11,7 +11,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -23,13 +22,11 @@ import { describe, it, type TestContext } from 'node:test'
 
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
-import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   copyIntoLabVolumeClone,
   LabVolumeCloneError,
 } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import {
@@ -38,7 +35,6 @@ import {
   testProvePersona,
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const RUN = 'run-p33'
 const LIVE_VOLUME = 'app-a-data'
@@ -70,30 +66,9 @@ const forced = path.join(dir, 'exit')
 process.exit(fs.existsSync(forced) ? Number(fs.readFileSync(forced, 'utf8')) : out.status)
 `
 
-/** The container exec edge of the pool: `sqlite3` / `rm` run for real against the volume's host dir. */
-const hostExec: DbPlantExecutor = {
-  async run(argv) {
-    const [, , client, ...rest] = argv
-    if (client === 'rm') {
-      for (const file of rest.slice(2)) rmSync(file, { force: true })
-      return ''
-    }
-    const [file, sql] = rest.slice(-2) as [string, string]
-    const db = new DatabaseSync(file, { readOnly: true })
-    try {
-      db.exec(sql)
-      return ''
-    } finally {
-      db.close()
-    }
-  },
-  readSession: HERMETIC_READS,
-}
-
 interface Bench {
   readonly dir: string
   readonly live: string
-  readonly fork: string
   /** Clone the live volume, running `between` after `cp` listed it and before it copies. */
   clone(between: (listed: readonly string[]) => Promise<void> | void): Promise<void>
 }
@@ -121,7 +96,6 @@ function bench(t: TestContext): Bench {
   return {
     dir,
     live,
-    fork,
     async clone(between) {
       const cloning = copyIntoLabVolumeClone(
         docker,
@@ -138,7 +112,11 @@ function bench(t: TestContext): Bench {
           imageName: 'app-a:latest',
           labels: [],
           context: 'p33 clone',
-          content: { kind: 'whole' },
+          content: {
+            kind: 'sqlite_fork',
+            liveFile: '/app/data/app.sqlite',
+            forkFile: '/app/data/s0.sqlite',
+          },
         },
         signal,
       )
@@ -159,77 +137,42 @@ function bench(t: TestContext): Bench {
   }
 }
 
-const ownersOf = (file: string): unknown[] => {
-  const db = new DatabaseSync(file, { readOnly: true })
-  try {
-    return db
-      .prepare('SELECT owner FROM note ORDER BY owner')
-      .all()
-      .map(r => r.owner)
-  } finally {
-    db.close()
-  }
-}
+const JOURNAL = 'app.sqlite-wal'
 
-const vanishedName = `kovo-fork-${'0f'.repeat(8)}.sqlite`
-
-describe('volume clone vs. the warm SQLite pool', () => {
-  it('a sibling fork dropped mid-clone leaves a whole clone with this fork in it', async t => {
-    const b = bench(t)
-    const file = join(b.live, 'app.sqlite')
-    const port = createLabUniversePort({ standby: 2 })
-    await port.start(RUN, [{ engine: 'sqlite', container: 'app-a', file }], hostExec, signal)
-    t.after(() => port.disposeAll())
-    const [own, sibling] = [port.checkout(RUN), port.checkout(RUN)]
-    assert.ok(own.kind === 'forked' && sibling.kind === 'forked')
-    const gone = `${sibling.handle.forkId}.sqlite`
-
-    await b.clone(async listed => {
-      assert.ok(listed.includes(gone), 'the clone listed the sibling before its drop')
-      await sibling.handle.dispose()
-      assert.ok(!existsSync(join(b.live, gone)))
-    })
-
-    const cloned = readdirSync(b.fork)
-    assert.ok(!cloned.includes(gone))
-    assert.deepEqual(ownersOf(join(b.fork, `${own.handle.forkId}.sqlite`)), [
-      'tenant-a',
-      'tenant-b',
-    ])
-    assert.equal(readFileSync(join(b.fork, 'uploads', 'note.txt'), 'utf8'), 'app upload')
-    assert.equal(readFileSync(join(b.fork, 'app.key'), 'utf8'), 'app key')
-    assert.deepEqual(ownersOf(join(b.fork, 'app.sqlite')), ['tenant-a', 'tenant-b'])
-  })
-
-  it('a vanished app file still fails the clone, alone or beside a vanished pool file', async t => {
-    for (const names of [['app.key'], ['app.key', vanishedName], ['kovo-fork-notes.sqlite']]) {
+describe('volume clone vs. a live SQLite app', () => {
+  it('a vanished journal of the live file is fine; any other file fails the clone, a host-minted one too', async t => {
+    const clones = (names: readonly string[]) => {
       const b = bench(t)
       for (const name of names) writeFileSync(join(b.live, name), 'x')
+      return b.clone(() => {
+        for (const name of names) rmSync(join(b.live, name))
+      })
+    }
+    await clones([JOURNAL])
+    const minted = `kovo-s0-${'0f'.repeat(8)}.sqlite`
+    for (const names of [['app.key'], ['app.key', JOURNAL], ['notes.sqlite-wal'], [minted]])
       await assert.rejects(
-        b.clone(() => {
-          for (const name of names) rmSync(join(b.live, name))
-        }),
+        clones(names),
         (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(names[0]!),
       )
-    }
   })
 
-  it('a cp killed after it named only vanished pool files is a partial copy, never a clone', async t => {
+  it('a cp killed after it named only the vanished journal is a partial copy, never a clone', async t => {
     const b = bench(t)
-    writeFileSync(join(b.live, vanishedName), 'x')
+    writeFileSync(join(b.live, JOURNAL), 'x')
     writeFileSync(join(b.dir, 'exit'), '137')
     await assert.rejects(
-      b.clone(() => rmSync(join(b.live, vanishedName))),
+      b.clone(() => rmSync(join(b.live, JOURNAL))),
       LabVolumeCloneError,
     )
   })
 
-  it('any other stderr line beside a vanished pool file fails the clone', async t => {
+  it('any other stderr line beside the vanished journal fails the clone', async t => {
     const b = bench(t)
-    writeFileSync(join(b.live, vanishedName), 'x')
+    writeFileSync(join(b.live, JOURNAL), 'x')
     writeFileSync(join(b.dir, 'noise'), 'engine: write error\n')
     await assert.rejects(
-      b.clone(() => rmSync(join(b.live, vanishedName))),
+      b.clone(() => rmSync(join(b.live, JOURNAL))),
       LabVolumeCloneError,
     )
   })

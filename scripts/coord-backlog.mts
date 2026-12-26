@@ -12,6 +12,7 @@
  *   claim <id...> [--by <name>]
  *   done  <id...> [--sha <sha>]   (the last open item of an origin room closing prints SIGNOFF_DUE)
  *   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
+ *   reconcile-pmr [--ledger <post-merge-reviews.jsonl>] [--json]
  *
  * Global: `--file <path>` overrides the store (hermetic tests). Exit 0 ok, 1 store/IO failure, 2 usage/validation.
  */
@@ -41,6 +42,8 @@ import {
   triageReport,
 } from './c100-delete-triage.mts'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
+import { reconcileSettledPmrBacklogItems } from './lib/pmr-backlog-reconcile.mts'
+import { ledgerPath, resolveStateDir } from './lib/post-merge-review-ledger.mts'
 
 type Writable = { write(chunk: string): unknown }
 
@@ -73,7 +76,7 @@ export function rankWithRecallLane(
 }
 type Flags = Record<string, string | true>
 
-const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|prune-stale-merge-noise> [options] [--file <path>]
+const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|prune-stale-merge-noise|reconcile-pmr> [options] [--file <path>]
   add   --json '<obj>' | --source <room> --track <t> --priority p0|p1|p2|p3 --urgency pull|interrupt
         --files a,b --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel]
         [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0)
@@ -87,8 +90,11 @@ const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|
   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
         Preview by default. Close duplicate test classes or classes superseded by a green main commit.
         Only consider rows last updated more than 24 hours ago by default.
+  reconcile-pmr [--ledger <file>] [--json]
+        Mark open r305-pm-* rows done once every post-merge finding they reference is closed or overridden.
 `
 const PRUNE = 'prune-stale-merge-noise'
+const RECONCILE_PMR = 'reconcile-pmr'
 const VALUE_FLAGS: Record<string, readonly string[]> = {
   add: [
     '--json',
@@ -109,6 +115,7 @@ const VALUE_FLAGS: Record<string, readonly string[]> = {
   claim: ['--by'],
   done: ['--sha'],
   [PRUNE]: ['--older-than-hours'],
+  [RECONCILE_PMR]: ['--ledger'],
 }
 
 function parse(argv: readonly string[]): { cmd: string; flags: Flags; ids: string[] } {
@@ -333,6 +340,17 @@ export function main(
         rows,
         `${action} ${rows.length} stale merge failure class rows\n` +
           rows.map(i => `${i.id}  ${i.resolutionNote}\n`).join(''),
+      )
+      return 0
+    }
+    if (cmd === RECONCILE_PMR) {
+      const ledger = val(flags, '--ledger')
+      const pmrLedgerPath = ledger ? resolve(cwd, ledger) : ledgerPath(resolveStateDir(env))
+      const r = reconcileSettledPmrBacklogItems({ backlogPath: file, pmrLedgerPath }, now())
+      if (r.kind === 'skipped') throw new Error(`reconcile-pmr closed nothing: ${r.reason}`)
+      print(
+        r,
+        `closed ${r.closed.length} settled r305-pm rows\n${r.closed.map(i => `${i}\n`).join('')}`,
       )
       return 0
     }

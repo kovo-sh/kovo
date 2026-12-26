@@ -46,7 +46,7 @@ import {
   type ProveForkUniverse,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
@@ -262,7 +262,7 @@ async function forkedHost(t: TestContext, twin: Twin) {
             origin: (await serveUniverse(t, twin, secretOf)).origin,
             dbSnapshots: { kind: 'unavailable', reason: 'test_no_fork_db' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => undefined,
           },
@@ -353,7 +353,7 @@ describe('the epoch filter reads one universe', () => {
         kind: 'fork_settling',
         entry: 'auto',
         fork,
-        dial: forkHopDialOf('probe', fork, ORIGIN),
+        dial: forkHopDialOf('probe', fork, ORIGIN, null),
         roles: { witnesses, close: () => undefined },
         epochs: new OriginStateEpochLedger(() => undefined),
       },

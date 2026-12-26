@@ -20,6 +20,7 @@ import type { StoredVerificationLead } from '../src/server/storage/repos/verific
 import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
 import {
   authorityFlipReader,
+  NO_RUN_AUTHORITY,
   PERSONA_AUTHORITY_CHANGED,
   statePollutionOf,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
@@ -227,7 +228,7 @@ describe('4. pollution reaches the reads the claim rests on', () => {
 
   /** `who`'s own answer on the document flipped across a served write. */
   const flippedFor = (who: string) => ({
-    sealedTaints: [],
+    ...NO_RUN_AUTHORITY,
     flips: authorityFlipReader(
       wireSummariesOf(
         [

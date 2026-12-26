@@ -28,7 +28,7 @@ import {
   labFsSentinelPortOf,
   type ProvePlaneCapturePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
@@ -168,7 +168,7 @@ async function labRun(
                 origin: await startApp(hostDir),
                 fsSentinel: { kind: 'private_write_dir' as const, hostDir },
                 ...FRESH_FORK_POD,
-                isAlive: FORK_ALIVE,
+                ...FORK_IDLE,
                 dbSnapshots: NO_FORK_DB,
                 dispose: async () => rmSync(hostDir, { recursive: true, force: true }),
               },

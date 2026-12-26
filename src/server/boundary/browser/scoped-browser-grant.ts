@@ -21,6 +21,7 @@ import { redact, redactExactValues } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import type { VisitExchangeSink } from './wire-tap-page-response.ts'
 import type { Grant } from '../transport/broker.ts'
+import { capturedBodyText } from '../transport/broker-response-custody.ts'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { createBoundedBrowserPort, isCanonicalHttpOrigin, type BrowserPort } from './port.ts'
@@ -132,10 +133,10 @@ function openJsChunkArchiveSink(
         return
       }
       try {
-        const upstreamTruncated = chunk.truncated
+        const upstreamTruncated = chunk.body.kind === 'truncated'
         scratch.bundles.save({
           kind: 'js',
-          body: scrub(chunk.body),
+          body: scrub(capturedBodyText(chunk.body)),
           url: scrub(chunk.url),
           persona,
           upstreamTruncated,

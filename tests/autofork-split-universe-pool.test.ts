@@ -1,17 +1,12 @@
 /**
  * An auto-forked explore round never reads two universes, and one failed fork checkout never wedges the run (`<5s`,
- * `$0`, no Docker). Real prove host, universe pool, fork run state and mount attestation; only the target transport,
- * the browser runtime and the container engine CLI (SQLite execs run on real files) are scripted edges.
+ * `$0`, no Docker). Real prove host, fork run state and mount attestation; only the target transport, the browser
+ * runtime and the container engine CLI are scripted edges.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { describe, it, type TestContext } from 'node:test'
 import { recordingForkUniverse } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import type { LaunchedForkUniverse } from '../src/server/runtime/lab/lab-fork-coordinator.ts'
 import { LabForkPool } from '../src/server/runtime/lab/lab-fork-pool.ts'
@@ -19,8 +14,7 @@ import type {
   ForkTemplateKey,
   StartedUniverse,
 } from '../src/server/runtime/lab/lab-fork-pool-types.ts'
-import { checkoutFaultOf, S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
+import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-port-seams.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { LoginUniverse } from '../src/server/broker-session-isolation.ts'
@@ -32,8 +26,8 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import {
-  testStandbyDepth,
-  FORK_ALIVE,
+  testForkSizing,
+  FORK_IDLE,
   NO_FORK_DB,
   FRESH_FORK_POD,
   pooledLaunch,
@@ -69,7 +63,7 @@ function exploreLab(forkable: boolean) {
             origin: 'http://127.0.0.1:41001',
             fsSentinel: { kind: 'not_mounted' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,
             dispose: async () => {},
           },
@@ -182,76 +176,11 @@ describe('a persona reserved for proof rounds opens pages on a fork alone', () =
 
 const RUN = 'run-a'
 
-/** A live SQLite DB and its engine edge; `failMints` makes that many next fork mints (never the freeze) fail. */
-function sqliteLab(t: TestContext) {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-link4-'))
-  const file = join(dir, 'app.db')
-  const db = new DatabaseSync(file)
-  db.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY); INSERT INTO notes VALUES (1)')
-  db.close()
-  const live: DbConnection = { engine: 'sqlite', container: 'app-a', file }
-  const engine = { failMints: 0, mints: 0 }
-  const exec: DbPlantExecutor = {
-    run: async argv => {
-      if (argv[2] === 'rm') {
-        for (const path of argv.slice(5)) rmSync(path, { force: true })
-        return ''
-      }
-      const [source, sql] = argv.slice(-2) as [string, string]
-      if (source !== file) {
-        engine.mints++
-        if (engine.failMints > 0) {
-          engine.failMints--
-          throw new Error('engine: disk I/O error')
-        }
-      }
-      const from = new DatabaseSync(source, { readOnly: true })
-      try {
-        from.exec(sql)
-      } finally {
-        from.close()
-      }
-      return ''
-    },
-    readSession: HERMETIC_READS,
-  }
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(async () => {
-    await universe.disposeAll()
-    rmSync(dir, { recursive: true, force: true })
-  })
-  return { live, exec, engine, universe }
-}
-
 const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 10))
 
-describe('lab universe pool: a failed refill never latches the pool shut', () => {
-  it('the drained checkout rejects once with the engine cause, then the cold re-mint serves the next one', async t => {
-    const { live, exec, engine, universe } = sqliteLab(t)
-    await universe.start(RUN, [live], exec, SIGNAL())
-    engine.failMints = 1
-    assert.equal(universe.checkout(RUN).kind, 'forked')
-    await settle()
-    const settled = engine.mints
-    await settle()
-    assert.equal(engine.mints, settled, 'nothing retries without a checkout')
-    assert.throws(
-      () => universe.checkout(RUN),
-      (err: Error) => /disk I\/O error/.test(String(err.cause)),
-    )
-    await settle()
-    const next = universe.checkout(RUN)
-    assert.equal(next.kind, 'forked', JSON.stringify(next))
-    if (next.kind !== 'forked') return
-    const [conn] = next.handle.connections
-    assert.ok(conn.engine === 'sqlite' && existsSync(conn.file))
-  })
-})
-
 describe('lab fork pool: a claimed standby launch that fails is retried cold and refill unlatches', () => {
-  /** The real run state over the real pool; `launch` checks a pool fork out, failing its first `failures` calls. */
+  /** The real run state over a scripted launch that fails its first `failures` calls. */
   function runState(t: TestContext, failures: number) {
-    const { live, exec, universe } = sqliteLab(t)
     const gate = Promise.withResolvers<void>()
     const count = { launches: 0 }
     const state = new LabForkPool<StartedUniverse, ForkTemplateKey, LaunchedForkUniverse>({
@@ -260,33 +189,30 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
       primaryIdOf: () => undefined,
       label: 'lab fork',
       now: () => performance.now(),
-      start: async (runId, signal) => {
-        await universe.start(runId, [live], exec, signal)
-        return { kind: 'ready' }
-      },
-      exec,
+      start: async () => ({ kind: 'ready' }),
+      exec: { run: argv => Promise.reject(new Error(`no engine to run ${argv.join(' ')}`)) },
       survey: async () => ({ kind: 'forkable' }),
       keyOf: () => ({ id: 'template' }),
-      standbyDepth: testStandbyDepth(),
-      launch: async runId => {
+      sizing: testForkSizing(),
+      launch: async () => {
         const at = ++count.launches
         if (at === 1) await gate.promise
         if (at <= failures) throw new Error(`launch ${at}: container start failed`)
-        await settle() // the pool refills behind the previous checkout
-        const out = universe.checkout(runId)
-        if (out.kind === 'unsupported')
-          return { kind: 'unavailable', reason: checkoutFaultOf(out.reason) }
-        const { handle } = out
-        const { forkId, backend, connections } = handle
         return pooledLaunch(
           {
-            ...{ forkId, backend, connections, origin: ORIGIN, containerName: `c-${at}` },
+            ...{
+              forkId: `f-${at}`,
+              backend: 'sqlite_s0',
+              origin: ORIGIN,
+              containerName: `c-${at}`,
+            },
+            connections: [{ engine: 'sqlite', container: `c-${at}`, file: '/data/app.db' }],
             fsSentinel: { kind: 'not_mounted' },
           },
-          () => handle.dispose(),
+          async () => {},
         )
       },
-      dropStarted: runId => universe.disposeRun(runId),
+      dropStarted: async () => {},
     })
     t.after(() => state.disposeAll())
     return { state, gate, count }
@@ -328,7 +254,7 @@ describe('lab fork pool: a claimed standby launch that fails is retried cold and
 })
 
 describe('fork checkout failure: the whole cause chain is persisted, redacted', () => {
-  it('a drained pool names the engine error, not only its wrapper', async t => {
+  it('a failed checkout names the engine error, not only its wrapper', async t => {
     const warn = t.mock.method(console, 'warn', () => {})
     const persisted: string[] = []
     const looped = new Error('connect postgres://app:dsn-pw-1@db:5432/x refused')

@@ -440,6 +440,11 @@ export interface ProveForkUniverse {
   readonly heap: PodHeapIsolation
   /** Whether every container THIS fork runs on still runs; rejects when the engine gives no answer. */
   isAlive(signal: AbortSignal): Promise<ProveForkVitality>
+  /**
+   * Offer THIS fork while it idles between two rounds: when a waiting checkout needs its memory, the lab calls `evict`
+   * and reaps the fork on `true` (its holder let go in that very call). The answered function takes the offer back.
+   */
+  markReclaimable(evict: () => boolean): () => void
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

@@ -243,7 +243,7 @@ test('a kernel-touching target-sync resolver always takes the kernel review lane
       script: 'scripts/kovo-dispatch.mjs',
       scratchRoot: root,
       pool: 'auto',
-      run: async req => (reqs.push(req), { exit: 0 }),
+      run: async req => (reqs.push(req), { exit: 0, failedCheck: null }),
       resync: async () => ({ ok: true, status: 'merged', sha: 'b'.repeat(40), line: 'synced' }),
       say: line => lines.push(line),
       now: () => new Date('2026-12-23T23:11:51.000Z'),
@@ -261,13 +261,13 @@ test('a kernel-touching target-sync resolver always takes the kernel review lane
     kernel.lines.some(l => l.includes('kernel_lane=review')),
     kernel.lines.join('\n'),
   )
-  // The dispatcher accepts --kernel-review beside --target-branch / --no-target-sync / --auto-repair 0 / --no-auto-escalate.
+  // The dispatcher accepts --kernel-review beside --target-branch / --no-target-sync / --no-auto-escalate / --lease.
   const parsed = parseDispatchArgs(kernel.req.argv.slice(1))
   assert.equal(parsed.allowKernel, true)
   assert.equal(parsed.kernelReview, true)
   assert.equal(parsed.targetBranch, 'agents/int-kernel')
   assert.equal(parsed.noTargetSync, true)
-  assert.equal(parsed.autoRepair, 0)
+  assert.equal(parsed.autoRepair, undefined, 'the resolver keeps the normal repair budget')
 
   const plain = await resolve('agents/int-plain')
   assert.deepEqual(plain.req.kernelFiles, [])

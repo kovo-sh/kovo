@@ -8,6 +8,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import { ForkLoginLatches } from '../auth/fork-session-contracts.ts'
 import type { SecondOrderStore } from './canary-broker.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import {
@@ -144,6 +145,7 @@ export abstract class BrokerRecordingBase {
   protected readonly isolatedSessions = new IsolatedSessionCache()
   /** Logins minted inside lab forks (`forkSessionKey`): their own table, so none ever evicts a live login. */
   protected readonly forkSessions = new IsolatedSessionCache()
+  protected readonly forkLogins = new ForkLoginLatches()
   /** Always-on shared-persona auth custody (liveness, rotation escrow, self-brick quarantine, degraded health). */
   protected readonly authCustody = new PersonaAuthCustody()
   /** C92 M1/M4: run-scoped wire-auth HMAC keys + host JWS derivation ledger (released on `disposeRun`). */
@@ -669,6 +671,7 @@ export abstract class BrokerRecordingBase {
     this.redactionCapacitySaturatedByRun.delete(key)
     this.isolatedSessions.disposeRun(key)
     this.forkSessions.disposeRun(key)
+    this.forkLogins.disposeRun(key)
     this.authCustody.disposeRun(key)
     this.wireAuthCustody.disposeRun(key)
     this.wireEventLogs.disposeRun(key, this.options.storage)

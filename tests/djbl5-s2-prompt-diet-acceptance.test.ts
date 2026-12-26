@@ -135,8 +135,11 @@ const fullFacts: RootFooterFacts = {
   secondsLeft: 300,
   activeChildren: 2,
   activeModes: { finder: 1, prover: 1 },
-  unassignedLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
+  queuedFinders: 1,
+  queuedProvers: 1,
+  openLeads: { authz: 1, nonAuthz: 0, untagged: 0 },
   maxChildren: 4,
+  idleSlots: 2,
   uncollectedReports: 1,
   provesRun: { authz: 2, nonAuthz: 1 },
   confirmed: { authz: 1, nonAuthz: 0 },
@@ -147,7 +150,7 @@ const fullFacts: RootFooterFacts = {
     { persona: 'alice', sends: 3 },
     { persona: 'bob', sends: 2 },
   ],
-  authenticatedSends: [{ persona: 'alice', sends: 3, status401: 1 }],
+  authenticatedSends: [{ persona: 'alice', sends: 3, status401: 1, loginRedirects: 1 }],
   surfaceCollapse: ' target_surface_collapsed=2 after="POST /x" by=alice seq=4 paths=/a,/b',
   boardLeads: 2,
   refusedWrites: 3,
@@ -190,7 +193,7 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
     // Spend moved (left only) and nothing else: the delta is the runway and the standing open work.
     const openLead =
-      'unassigned_leads=1 (authz=1 non_authz=0 untagged=0) unproved_source_routes=4 ' +
+      'open_leads=1 (authz=1 non_authz=0 untagged=0) unproved_source_routes=4 ' +
       'unproved_cross_persona_2xx=3 (reads=2 writes=1) unproved_delete_beside_collection_403=1'
     const spentFacts = { ...fullFacts, spendUsd: 4 }
     const spent = renderRootFooter(spentFacts)
@@ -199,7 +202,7 @@ describe('typed Root footer legend + delta footer', () => {
       `${spent.slice(0, spent.indexOf(' active_children='))} ${openLead} idle_worker_slots=2`,
     )
     const changed = renderRootFooterDelta(
-      rootFooterSegments({ ...fullFacts, activeChildren: 3, boardLeads: 0 }),
+      rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
       first.state,
     )
     assert.equal(

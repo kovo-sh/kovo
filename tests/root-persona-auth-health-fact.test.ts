@@ -12,6 +12,7 @@ import { describe, it } from 'node:test'
 import {
   authenticatedPersonaSends,
   renderPersonaAuth401Counts,
+  renderPersonaLoginRedirects,
 } from '../src/server/engine/coding-swarm/persona-auth-401-rate.ts'
 import {
   RootOrchestrator,
@@ -40,7 +41,7 @@ function sends(
   persona: string,
   statuses: number[],
 ): void {
-  for (const status of statuses) tallyLedgerSend(ledger, persona, status, null)
+  for (const status of statuses) tallyLedgerSend(ledger, persona, status, null, null)
 }
 
 function harness(ledger: ReturnType<typeof createSwarmRunLedger>) {
@@ -118,13 +119,27 @@ describe('root persona_401 footer host fact', () => {
     sends(ledger, 'unattested', [401, 401, 401, 401, 401, 401])
     assert.doesNotMatch(harness(ledger).root.hostFacts(), /persona_401=/)
     assert.deepEqual(authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS), [
-      { persona: 'alice', sends: 10, status401: 0 },
+      { persona: 'alice', sends: 10, status401: 0, loginRedirects: 0 },
     ])
     // No minimum-sends threshold: a single 1/1 expiry renders.
     assert.equal(
-      renderPersonaAuth401Counts([{ persona: 'bob', sends: 1, status401: 1 }]),
+      renderPersonaAuth401Counts([{ persona: 'bob', sends: 1, status401: 1, loginRedirects: 0 }]),
       ' persona_401=bob:1/1',
     )
+  })
+
+  it('counts sign-in redirects beside the 401s, and no other redirect', () => {
+    const ledger = createSwarmRunLedger()
+    tallyLedgerSend(ledger, 'alice', 302, null, '/en/login')
+    tallyLedgerSend(ledger, 'alice', 303, null, '/orders/:id')
+    tallyLedgerSend(ledger, 'alice', 302, null, null)
+    tallyLedgerSend(ledger, 'alice', 200, null, null)
+    tallyLedgerSend(ledger, 'bob', 200, null, null)
+    tallyLedgerSend(ledger, 'anonymous', 302, null, '/login')
+    const text = harness(ledger).root.hostFacts()
+    assert.match(text, / persona_login_redirect=alice:1\/4,bob:0\/1( |$)/)
+    assert.doesNotMatch(text, /persona_401=/)
+    assert.equal(renderPersonaLoginRedirects([]), '')
   })
 
   it('carries persona ids and counts only, never a credential value', () => {

@@ -16,7 +16,6 @@
  */
 import type { Tool } from '@earendil-works/pi-ai'
 import type { TerminalDisposition } from '../../core/ports/kovo-scan-runtime.ts'
-import { WORKER_MODES } from './worker-mode.ts'
 
 /** Every `TerminalDisposition`, in schema order. */
 export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
@@ -28,18 +27,19 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 
 /**
  * `spawn_worker`: launch one sub-worker on a path-prefix area (refused with raw host facts when no slot is free;
- * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split); the optional `mode` only frames
- * the worker's brief (`worker-mode.ts`), never its tools.
+ * areas may overlap). The schema offers no lens (DJBLH S2a: the model decides the split); every worker it
+ * launches is a finder: provers are started by the host alone, one per open board lead (`worker-dispatch-queue.ts`).
  */
 export const SPAWN_WORKER_PI_TOOL: Tool = {
   name: 'spawn_worker',
   description:
-    'Launch one parallel sub-worker on an independent area while you investigate another (idle slots = spare wall). It has ' +
-    'your bash tool. A finder sweeps an area and posts kovo-board leads; a prover settles one focused hypothesis on ' +
-    'its exact HTTP verb with a kovo.prove script (plain `kovo-run`, no flag). Areas of running ' +
-    'workers may overlap. When one attempt of a group confirms, the host posts that fact to its running ' +
+    'Launch one parallel finder on an independent area while you investigate another (idle slots = spare wall). It has ' +
+    'your bash tool, sweeps its area and posts kovo-board leads. The host itself starts one prover on every open ' +
+    'kovo-board lead, so to have a hypothesis proved, post it as a lead. Areas of running ' +
+    'workers may overlap. When provers hold every slot the finder is queued and starts in the next free one, ahead of ' +
+    'every queued prover. When one attempt of a group confirms, the host posts that fact to its running ' +
     'siblings and you. ' +
-    'Refused with raw host facts (never an error) when every sub-worker slot is busy or the run grants none.',
+    'Refused with raw host facts (never an error) when finders hold every sub-worker slot or the run grants none.',
   parameters: {
     type: 'object',
     properties: {
@@ -50,18 +50,14 @@ export const SPAWN_WORKER_PI_TOOL: Tool = {
       brief: {
         type: 'string',
         description:
-          'What to sweep, or the hypothesis to prove or rule out on the live wire (handler, HTTP verb, personas), ' +
-          'with concrete starting points.',
-      },
-      mode: {
-        type: 'string',
-        enum: [...WORKER_MODES],
-        description: 'Default: prover with a lead, else finder.',
+          'What to sweep, with concrete starting points (directories, handlers, route families).',
       },
       lead: {
         type: 'integer',
         minimum: 1,
-        description: 'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N',
+        description:
+          'Omit for a plain area spawn; pass ONLY an existing kovo-board lead #N the finder should explore around ' +
+          '(its prover is started by the host)',
       },
       attempt: {
         type: 'object',
@@ -94,7 +90,7 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'confirmations so far). openLeadCount counts the board leads open right now (not claimed, ' +
     'acquitted or confirmed); openLeads lists only the open leads posted, or given back by a stopped worker, ' +
     'since your previous call that no board update has shown you yet. hostSummary ' +
-    'is {activeChildren, maxChildren, unassignedLeads, liveRoutes (a count), routeCoverageFile (route-coverage.json: ' +
+    'is {activeChildren, maxChildren, queuedFinders, queuedProvers, liveRoutes (a count), routeCoverageFile (route-coverage.json: ' +
     'one raw row per operation, sent or not), spendUsd, budgetUsd, secondsLeft}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
@@ -119,7 +115,11 @@ export const MESSAGE_WORKER_PI_TOOL: Tool = {
   parameters: {
     type: 'object',
     properties: {
-      workerId: { type: 'string', description: 'Id of the running worker (from spawn_worker).' },
+      workerId: {
+        type: 'string',
+        description:
+          'Id of the running worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+      },
       message: { type: 'string', description: 'The note to deliver.' },
     },
     required: ['workerId', 'message'],
@@ -135,11 +135,14 @@ export const STOP_WORKER_PI_TOOL: Tool = {
     'slot frees, and its report arrives through wait_for_workers. Other workers and the scan keep running. ' +
     'Before cancelling, read its raw counters in wait_for_workers (status, turns, wireHops, proves, confirmed, ' +
     'elapsedSec): a worker still taking turns may be mid prove. The host enforces the wall deadline, so never stop a worker just to wrap up. ' +
-    'Refused with host facts when the worker is no longer running.',
+    'A finder still queued is withdrawn. Refused with host facts when the worker is no longer running.',
   parameters: {
     type: 'object',
     properties: {
-      workerId: { type: 'string', description: 'Id of the running worker (from spawn_worker).' },
+      workerId: {
+        type: 'string',
+        description: 'Id of the worker (from spawn_worker, wait_for_workers or kovo-board leads).',
+      },
       reason: { type: 'string', description: 'Why it is stopped (recorded in its report).' },
     },
     required: ['workerId', 'reason'],
@@ -167,7 +170,7 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (unassigned_leads, unproved_*, unsent_operations, refused_writes, ' +
+          'the open surface in [host progress] (open_leads, queued_provers, unproved_*, unsent_operations, refused_writes, ' +
           'anchored_dirs, live_routes; ' +
           'route_coverage is the jq-able file with one raw row per operation).',
       },

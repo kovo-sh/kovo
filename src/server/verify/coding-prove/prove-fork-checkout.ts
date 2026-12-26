@@ -5,6 +5,7 @@
  * checkout was refused with; every `failed` checkout fails closed.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import { assertInvariant, InvariantViolationError } from '../../core/fx/assert-invariant.ts'
 import { redact } from '../../redact.ts'
@@ -23,7 +24,7 @@ export const FORK_COUNTER = 'coding_prove.fork'
  * fork; a round's ledger may also hold an explore round's warm one (`ForkCheckout<ProveForkUniverse>`).
  */
 export type ForkCheckout<F extends ProveForkUniverse = FreshForkUniverse> =
-  | { readonly kind: 'forked'; readonly fork: F }
+  | { readonly kind: 'forked'; readonly fork: F; readonly s0Epoch: RuntimeForkDial['s0Epoch'] }
   | {
       readonly kind: 'unforkable'
       readonly witness: PermanentlyUnforkableWitness
@@ -52,6 +53,26 @@ async function unforkableWitnessOf(
     default:
       return assertNever(universe, 'ProveForkUniversePort')
   }
+}
+
+/**
+ * The attested `S_0` the run's forks are clones of; `null` when the attestation cannot be read now. A served fork proves
+ * it was frozen before, so the read starts nothing.
+ */
+export async function s0EpochOf(
+  { forkUniverse: universe, onCounter }: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  signal: AbortSignal,
+): Promise<RuntimeForkDial['s0Epoch']> {
+  if (universe.kind !== 'bound') return null
+  try {
+    const reading = await universe.port.forkability(signal)
+    if (reading.kind === 'attested' && reading.value.kind === 'forkable')
+      return reading.value.s0Epoch
+  } catch {
+    // The fork itself is served and isolated: only what its siblings taught about its sessions is unknown.
+  }
+  onCounter?.(`${FORK_COUNTER}.s0_epoch_unread`)
+  return null
 }
 
 /** A checkout nothing was forked for: `unforkable` on the target's own attestation alone, else `failed`. */
@@ -164,13 +185,11 @@ function refusalMayPass(reason: ProveForkRefusal): boolean {
     case 'template_retargeting':
     case 'fork_peers_unattested':
     case 'fork_volume_clone_failed':
-    case 'pool_exhausted':
     case 'db_discovery_incomplete':
     case 'db_sibling_discovery_gap':
     case 'not_started':
       return true
     case 'run_disposed':
-    case 'disposed':
     case 'run_has_no_lab':
     case 'engine_unforkable':
     case 'no_lab_db':
@@ -218,7 +237,7 @@ async function attemptCheckout(
     })
     if (!isolated) return settledAs({ kind: 'failed', reason: 'fork_dials_live_target' })
     forkedUniverses.add(universe)
-    return settledAs(outcome)
+    return settledAs({ kind: 'forked', fork, s0Epoch: await s0EpochOf(core, signal) })
   } catch (err) {
     if (err instanceof InvariantViolationError) throw err
     const checkout = { kind: 'failed', reason: checkoutFailureReasonOf(err, signal) } as const

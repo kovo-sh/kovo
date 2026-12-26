@@ -5,16 +5,8 @@
  * the header and window checks on scrubbed planes.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import {
-  createRepoContext,
-  runInvariants,
-  type FixtureFiles,
-} from '../scripts/check-repo-invariants.mts'
-import { invariant } from '../scripts/static-invariants/no-absence-collapse.mts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
@@ -31,7 +23,7 @@ import {
 interface PinCase {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly headerOrderPins: readonly {
+  readonly headerOrderPins?: readonly {
     readonly id: string
     readonly side: 'fp' | 'tp'
     readonly expectedRejectedBy: string | null
@@ -42,12 +34,13 @@ const CORPUS = new URL('./parity/corpus/', import.meta.url)
 const cases = readdirSync(CORPUS)
   .filter(f => f.startsWith('r305-tsafd3-'))
   .map(f => JSON.parse(readFileSync(new URL(f, CORPUS), 'utf8')) as PinCase)
+  .filter(c => c.headerOrderPins !== undefined)
 
 describe('r305-tsafd3 corpus pins', () => {
   test('both a rejecting and a confirming case are discovered', () =>
     assert.deepEqual([...new Set(cases.map(c => c.side))].sort(), ['fp', 'tp']))
   for (const c of cases)
-    for (const p of c.headerOrderPins)
+    for (const p of c.headerOrderPins ?? [])
       test(`${c.id}: ${p.id}`, () => {
         const v = evaluateAppStatedLimits(p.input)
         assert.equal(v.confirmed, p.side === 'tp', v.reason)
@@ -88,7 +81,7 @@ describe('request header custody', () => {
 
   test('an omitted or null plane seals unobserved; a recorded empty one seals as no header', () => {
     for (const f of [omitted, nulled]) {
-      assert.equal(f.requestHeaderCustody, 'unrecorded')
+      assert.equal(f.hasRecordedRequestPlane, false)
       assert.deepEqual(view.wireHeaders(refOf(f), 'request', 'authorization'), {
         kind: 'unobserved',
         suffix: 'headers_unrecorded',
@@ -96,7 +89,7 @@ describe('request header custody', () => {
       const op = view.decodedOperation(refOf(f))
       assert.equal(op.ok ? null : op.reason, 'headers_unrecorded')
     }
-    assert.equal(empty.requestHeaderCustody, 'recorded')
+    assert.equal(empty.hasRecordedRequestPlane, true)
     assert.deepEqual(view.wireHeaders(refOf(empty), 'request', 'authorization'), [])
     assert.equal(view.decodedOperation(refOf(empty)).ok, true)
   })
@@ -116,11 +109,11 @@ describe('request header custody', () => {
     })
     const custodyOf = (over: object) =>
       buildOracleFactGraphWith([ex(over)], { isAnon: () => false, headerKey: h => h ?? null })
-        .exchanges[0]?.requestHeaderCustody
+        .exchanges[0]?.hasRecordedRequestPlane
     assert.deepEqual([{}, { requestHeaders: null }, { requestHeaders: {} }].map(custodyOf), [
-      'unrecorded',
-      'unrecorded',
-      'recorded',
+      false,
+      false,
+      true,
     ])
   })
 
@@ -153,78 +146,4 @@ test('a malformed stamp is unordered and may lie in any window; an unstamped arm
     [cv.mayLieIn(late, open, close, []), cv.mayLieIn(half, open, close, [])],
     [false, true],
   )
-})
-
-test('wholly zero-width arms order strictly as host instants; beside a span one orders nothing', () => {
-  const at = (id: string, seq: number, n: number) => raw(id, seq, { sentOrder: n, doneOrder: n })
-  const facts = factsOf(
-    at('open', 1, 3),
-    at('close', 2, 5),
-    at('inside', 3, 4),
-    at('after', 4, 6),
-    at('tied', 5, 5),
-    raw('inverted', 6, { sentOrder: 9, doneOrder: 8 }),
-    raw('span', 7, { sentOrder: 7, doneOrder: 8 }),
-  )
-  const [open, close, inside, after, tied, inverted, span] = facts as [
-    FactExchange,
-    FactExchange,
-    FactExchange,
-    FactExchange,
-    FactExchange,
-    FactExchange,
-    FactExchange,
-  ]
-  const cv = sealFactCustodyView(facts)
-  assert.ok(cv)
-  assert.deepEqual(
-    [open.hostOrder, open.hostOrderStamp, open.hostInstant, inverted.hostInstant],
-    [null, 'malformed', 3, null],
-  )
-  assert.deepEqual(
-    [inside, after, tied, inverted, span].map(x => cv.before(close, x)),
-    [false, true, false, false, false],
-  )
-  assert.deepEqual(
-    [inside, after, tied, inverted, span].map(x => cv.mayLieIn(x, open, close, [])),
-    [true, false, true, true, true],
-  )
-})
-
-describe('no-absence-collapse', () => {
-  const shapesOf = (files: FixtureFiles): readonly string[] => {
-    const root = mkdtempSync(join(tmpdir(), 'kovo-absence-'))
-    try {
-      for (const [rel, text] of Object.entries(files)) {
-        mkdirSync(dirname(join(root, rel)), { recursive: true })
-        writeFileSync(join(root, rel), text)
-      }
-      const { violations } = runInvariants([invariant], createRepoContext(root)).rules[0]!
-      return violations.map(v => /^\S+ ([a-z-]+): /.exec(v)?.[1] ?? v)
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  }
-  test('every banned shape has a violating control', () =>
-    assert.deepEqual([...new Set(shapesOf(invariant.fixtures.violating))].sort(), [
-      'absent-from-unobserved',
-      'arity-one-to-null',
-      'decode-error-as-wire-failure',
-      'header-plane-coalesce',
-      'host-order-stamp-dropped',
-      'unguarded-header-spread',
-    ]))
-  const guarded: readonly (readonly [string, number])[] = [
-    ['r => (hasRecordedRequestPlane(r) ? { ...r.requestHeaders } : null)', 0],
-    ['r => (hasRecordedRequestPlane(r) ? null : { ...r.requestHeaders })', 1],
-    ['r => (!hasRecordedRequestPlane(r) || r.x ? null : { ...r.requestHeaders })', 0],
-    ['r => (hasRecordedRequestPlane(r) || r.x ? { ...r.requestHeaders } : null)', 1],
-    ['r => hasRecordedRequestPlane(r) && { ...r.requestHeaders }', 0],
-  ]
-  for (const [fn, hits] of guarded)
-    test(`header spread guard: ${fn}`, () =>
-      assert.equal(
-        shapesOf({ 'src/server/kernel/fact-graph/a.ts': `const f = ${fn}\n` }).length,
-        hits,
-      ))
 })

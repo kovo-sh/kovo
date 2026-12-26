@@ -89,6 +89,9 @@ function holdTargetSlice(q: SliceQueue, branch: string) {
 const landedBranch = (q: SliceQueue, branch: string) =>
   q.entries.some(e => e.branch === branch && e.state === 'landed')
 
+const inFlight = (q: SliceQueue, branch: string) =>
+  q.entries.some(e => e.branch === branch && e.state === 'in_flight')
+
 function retire(losers: readonly SliceTicket[], winner: string, at: string): string[] {
   const reason = `superseded by ${winner}`
   for (const e of losers)
@@ -104,7 +107,8 @@ function retire(losers: readonly SliceTicket[], winner: string, at: string): str
 
 /**
  * Re-point holds waiting on a `targets` branch to `winner`; `carry` moves a retired ticket's own hold to `winner`
- * (no hold of its own yet), else retired tickets' holds are dropped. `tag` prefixes the log lines.
+ * (no hold of its own yet), else retired tickets' holds are dropped. `winner`'s own hold on the branch it replaces is
+ * dropped, never re-pointed at itself. `tag` prefixes the log lines.
  */
 function repointHolds(
   q: SliceQueue,
@@ -120,6 +124,13 @@ function repointHolds(
   const kept: SliceHold[] = []
   for (const h of q.holds ?? []) {
     if (h.untilLanded !== o.winner && o.targets(h.untilLanded) && !landedBranch(q, h.untilLanded)) {
+      if (h.branch === o.winner) {
+        // Re-pointed, the winner would wait for itself for ever. It replaces its target, so the hold is met, unless the
+        // target is mid-landing: that landing still settles it.
+        if (inFlight(q, h.untilLanded)) kept.push(h)
+        else lines.push(`${o.tag}_HOLD_DROPPED branch=${h.branch}`)
+        continue
+      }
       lines.push(
         `${o.tag}_HOLD_REPOINTED branch=${h.branch} until-landed=${h.untilLanded}->${o.winner}`,
       )

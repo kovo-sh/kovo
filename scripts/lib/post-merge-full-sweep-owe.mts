@@ -10,9 +10,10 @@ import { readSweepMark } from './post-merge-full-sweep-mark.mts'
 
 /**
  * merge-batch-landing `fastForward` / merge-stream-sweep-mark `landed` hook: a FAST_IMPACT_P0- or SCOPED_GATE-marked
- * tip ledgers its owed full sweep (a `scheduled` row) and nothing else — no runner is spawned per landing. The hourly
- * `kovo-merge-hourly-sweep.timer` (scripts/install-merge-hourly-sweep-timer.sh) runs `run`, which sweeps the newest owed base head once (`sweepTarget`); that head
- * contains, and so settles, every older owed landing. An unmarked (full-gate) tip owes nothing. Never throws.
+ * tip ledgers its owed full sweep (a `scheduled` row) and nothing else — no runner is spawned per landing. The next
+ * completed GitHub Verify run on main whose sha contains the tip settles it (ci-heal-sweep-settle.mts), as does the
+ * local hourly sweep while its timer is installed (scripts/install-merge-hourly-sweep-timer.sh). An unmarked (full-gate) tip
+ * owes nothing. Never throws.
  */
 export function scheduleFullSweepAfterLanding(repo: string, base: string, landedSha: string): void {
   const read = readSweepMark(repo, landedSha)
@@ -29,16 +30,16 @@ export function scheduleFullSweepAfterLanding(repo: string, base: string, landed
       const stateDir = resolveKovoStatePath('gate')
       appendSweepRow(stateDir, landedSha, { event: 'scheduled', base })
       process.stderr.write(
-        `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${stateDir} runner=hourly-timer ` +
+        `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${stateDir} runner=github-verify ` +
           `reason=mark_read_fault detail=${JSON.stringify(read.detail)}\n`,
       )
       return
     }
     case 'mark':
-      // Ledgered once the tip is published (never for a rejected push): the next hourly runner always sees it.
+      // Ledgered once the tip is published (never for a rejected push): the next covering run always settles it.
       appendSweepRow(read.mark.stateDir, landedSha, { event: 'scheduled', base })
       process.stderr.write(
-        `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${read.mark.stateDir} runner=hourly-timer\n`,
+        `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${read.mark.stateDir} runner=github-verify\n`,
       )
       return
     default:

@@ -31,7 +31,7 @@ import {
   type FixtureRequest,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -152,7 +152,7 @@ async function prove(t: TestContext, on: 'live' | 'auto' | 'fork', proof: Proof,
           origin,
           fsSentinel: { kind: 'not_mounted' },
           ...FRESH_FORK_POD,
-          isAlive: FORK_ALIVE,
+          ...FORK_IDLE,
           dbSnapshots: NO_FORK_DB,
         } as const
         return { kind: 'forked', fork: { ...fork, dispose: async () => undefined } }
@@ -307,7 +307,7 @@ async function checkout(...answers: Answer[]) {
             ...fork,
             fsSentinel: { kind: 'not_mounted' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,
             dispose,
           },
@@ -328,7 +328,7 @@ async function checkout(...answers: Answer[]) {
 }
 
 describe('a transient fork checkout failure is re-issued once', () => {
-  for (const first of ['throw', 'fork_volume_clone_failed', 'pool_exhausted'] as const)
+  for (const first of ['throw', 'fork_volume_clone_failed', 'not_started'] as const)
     it(`${first}, then a fork: the checkout is forked`, async () => {
       const { out, calls, retried } = await checkout(first, 'fork')
       assert.equal(out.kind, 'forked')
@@ -336,12 +336,12 @@ describe('a transient fork checkout failure is re-issued once', () => {
     })
 
   it('two transient failures: the second one stands as failed', async () => {
-    const { out, calls } = await checkout('throw', 'pool_exhausted')
-    assert.deepEqual(out, { kind: 'failed', reason: 'pool_exhausted' })
+    const { out, calls } = await checkout('throw', 'not_started')
+    assert.deepEqual(out, { kind: 'failed', reason: 'not_started' })
     assert.equal(calls, 2)
   })
 
-  for (const settled of ['run_disposed', 'disposed', 'no_lab_db'] as const)
+  for (const settled of ['run_disposed', 'no_lab_db'] as const)
     it(`${settled}: never retried`, async () => {
       const { out, calls, retried } = await checkout(settled)
       assert.deepEqual(out, { kind: 'failed', reason: settled })

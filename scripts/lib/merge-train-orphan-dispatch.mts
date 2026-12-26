@@ -21,7 +21,8 @@ import {
   spawnScopedChild,
 } from './post-merge-review-spawn.mts'
 import { withGeneratedRawFactsLine } from './raw-facts-justification.mts'
-import type { TicketPriority } from './merge-train-priority.mts'
+import type { CriticalReason, TicketPriority } from './merge-train-priority.mts'
+import { repairLanes } from './pool-scheduler-priority.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -34,7 +35,8 @@ export interface DispatchObservation {
 
 /**
  * The repair's one-node `--dag` job list: the brief, the kernel-lane route, the ticket's landing lease and its
- * merge-train lane (`mergePriority`), so the repaired head re-enters the queue in the original ticket's lane.
+ * merge-train lane (`mergePriority`), so the repaired head re-enters the queue in the original ticket's lane. The
+ * repair itself is placed first (`repairLanes`).
  */
 export function orphanDispatchManifest(o: {
   stream: string
@@ -45,6 +47,9 @@ export function orphanDispatchManifest(o: {
   /** Typed owner / derived source: a derived scope rides as `leaseOrigin` so it never lands as the owner's lease. */
   lease: LeaseSource | null
   mergePriority: TicketPriority
+  criticalReason: CriticalReason | null
+  /** The open post-merge P0 the branch fixes: its repair keeps the fix-forward's repeat-patch exemption. */
+  openP0: string | null
 }) {
   // A plain non-kernel repair omits `model`: the dispatcher's own non-kernel implement default applies.
   const route = o.bounded
@@ -61,9 +66,18 @@ export function orphanDispatchManifest(o: {
         leaseOrigin: leaseOriginOf(o.lease),
       }
     : {}
-  const { mergePriority } = o
+  const p0 = o.openP0 === null ? {} : { emergency: 'post-merge-p0', emergencyRef: o.openP0 }
   return {
-    jobs: [{ stream: o.stream, promptFile: o.promptFile, ...route, ...lease, mergePriority }],
+    jobs: [
+      {
+        stream: o.stream,
+        promptFile: o.promptFile,
+        ...route,
+        ...lease,
+        ...p0,
+        ...repairLanes(o),
+      },
+    ],
   }
 }
 

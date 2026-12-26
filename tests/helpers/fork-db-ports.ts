@@ -4,6 +4,7 @@
  * the prove host through the production run binding ({@link boundForkUniverse}), exactly as a live run session's does.
  */
 import { resolveLabForkStandbyDepth } from '../../src/server/run-safety-budgets.ts'
+import type { LabForkStandbySizing } from '../../src/server/run-safety-budgets.ts'
 import { runForkUniverseBinding } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type { ForkDbSnapshotBinder } from '../../src/server/orchestration/run-fork-prewarm.ts'
 import type {
@@ -14,9 +15,9 @@ import type {
 import { openForkLifetime } from '../../src/server/runtime/lab/lab-fork-lifetime.ts'
 import type {
   ForkLease,
+  ForkSupplyDemand,
   ForkVitality,
   PoolLaunchOutcome,
-  StandbyDemand,
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
 import { CLEAN_S0_HEAP } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { WarmPodResetPort } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
@@ -43,18 +44,30 @@ export const FRESH_FORK_POD = Object.freeze({
 
 const GIB = 1024 ** 3
 
-/** A scripted pool engine's standby sizing: forks of `forkBytes` on a host with `available()` memory left. */
-export const testStandbyDepth =
-  (forkBytes = GIB, available: () => number = () => 64 * GIB) =>
-  (_runId: string, _started: unknown, _key: unknown, demand: StandbyDemand): number =>
+/** A scripted pool engine's sizing: 1-CPU forks of `forkBytes` on a `hostCpus` host with `available()` memory left. */
+export const testForkSizing =
+  (forkBytes = GIB, available: () => number = () => 64 * GIB, hostCpus = 64) =>
+  (
+    _runId: string,
+    _started: unknown,
+    _key: unknown,
+    demand: ForkSupplyDemand,
+  ): LabForkStandbySizing =>
     resolveLabForkStandbyDepth({
       ...demand,
       forkMemoryBytes: forkBytes,
       hostAvailableBytes: available(),
-    }).depth
+      ...{ hostCpus, forkCpus: 1 },
+    })
 
 /** A fake fork's vitality: its containers never die on their own. */
 export const FORK_ALIVE = async (): Promise<ForkVitality> => ({ kind: 'alive' })
+
+/** A fake fork between rounds: always alive, and nobody ever needs its memory. */
+export const FORK_IDLE = Object.freeze({
+  isAlive: FORK_ALIVE,
+  markReclaimable: () => () => {},
+} satisfies Pick<LabForkUniverse, 'isAlive' | 'markReclaimable'>)
 
 /**
  * A fake fork as its caller holds it: `launched` on the real fork lifetime, whose teardown is `dispose` (a throw
@@ -72,7 +85,7 @@ export function pooledFork(
     ...launched,
     ...FRESH_FORK_POD,
     lifetime,
-    isAlive: FORK_ALIVE,
+    ...FORK_IDLE,
     dispose: async () => {
       const outcome = await lifetime.close()
       const [error] = outcome.kind === 'gone' ? outcome.faults : outcome.errors

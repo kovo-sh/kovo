@@ -36,7 +36,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import { ensureAnonControl } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-dispatch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
@@ -106,7 +106,7 @@ async function harness(t: TestContext) {
         fork: {
           ...{ forkId: FORK_ID, origin: fork.origin, dbSnapshots: unavailable },
           ...{ ...FRESH_FORK_POD, fsSentinel: { kind: 'not_mounted' } },
-          isAlive: FORK_ALIVE,
+          ...FORK_IDLE,
           dispose: async () => undefined,
         },
       }),
@@ -213,7 +213,12 @@ describe('a round vault login signs in to its own universe', () => {
       return { headers: { Authorization: `Bearer gen-${minted.length}-0123456789abcdef` } }
     })
     const dial: RuntimeForkDial = {
-      ...{ forkId: FORK_ID, loopbackOrigin: fork.origin, canonicalOrigin: live.origin },
+      ...{
+        forkId: FORK_ID,
+        loopbackOrigin: fork.origin,
+        canonicalOrigin: live.origin,
+        s0Epoch: null,
+      },
     }
     const login = async (forkDial: RuntimeForkDial | null): Promise<string> => {
       const out = await broker.mintRoundPersonaLogin({

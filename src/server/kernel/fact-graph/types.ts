@@ -47,21 +47,6 @@ export interface FactBinaryCustody {
   readonly truncated: boolean
 }
 
-declare const FOLDED_HEADERS_BRAND: unique symbol
-/**
- * One header plane folded to a single value per trimmed lowercase name, repeated names joined in recorded order. The
- * brand is optional like `FactId`'s: it names the fold, and a plain record still enters (this is no proof of custody).
- */
-export type FoldedHeaders = Readonly<Record<string, string>> & {
-  readonly [FOLDED_HEADERS_BRAND]?: true
-}
-
-/**
- * Whether the host recorded an exchange's request header plane. An `unrecorded` plane folds to an empty
- * `FactExchange.requestHeaders`, which alone cannot be told from a request observed to carry no header.
- */
-export type RequestHeaderCustody = 'recorded' | 'unrecorded'
-
 export interface RawFactExchangeInput {
   readonly exchangeId: FactExchangeId
   readonly seq: number
@@ -83,7 +68,7 @@ export interface RawFactExchangeInput {
   readonly cleanSession?: boolean | null
   readonly status?: number | null
   readonly entityId?: string | null
-  /** Request header plane as recorded (`null` / absent = unrecorded, never an observed-empty plane). */
+  /** Absent / `null` = custody recorded no request header plane (`FactExchange.hasRecordedRequestPlane`). */
   readonly requestHeaders?: Readonly<Record<string, string>> | null
   /** Broker / vault-attested custody auth header names for this exchange (names only; shaping names drop fail-closed). */
   readonly attestedAuthHeaders?: readonly string[] | null
@@ -142,12 +127,6 @@ export interface FactExchange {
    */
   readonly hostOrderStamp: HostOrderStamp
   /**
-   * The host event number of a zero-width stamp (`sent === done`, a non-negative safe integer), which `hostOrder` drops
-   * and `hostOrderStamp` calls `malformed`. The seal orders wholly zero-width arms strictly by it; beside a span or an
-   * unstamped arm it stays malformed and orders nothing. `null` = no zero-width stamp.
-   */
-  readonly hostInstant: number | null
-  /**
    * Host wall-clock ms window (latency, listener receipts; `startedAtMs <= endedAtMs`, so a 0 ms loopback exchange
    * stays stamped). Never causal order: `hostOrder` alone orders exchanges (`null` = unstamped).
    */
@@ -190,9 +169,12 @@ export interface FactExchange {
   readonly isMasked: boolean
   readonly entityId: string | null
   readonly objectIds: readonly FactObjectId[]
-  readonly requestHeaders: FoldedHeaders
-  /** `unrecorded`: `requestHeaders` is empty because nothing was recorded; the seal attests no header of it. */
-  readonly requestHeaderCustody: RequestHeaderCustody
+  readonly requestHeaders: Readonly<Record<string, string>>
+  /**
+   * L9-01: whether custody recorded the request header plane at all. `false`: `requestHeaders` is an empty stand-in, not
+   * an observed empty plane, so the seal reads the plane as unrecorded and no credit may rest on a header's absence.
+   */
+  readonly hasRecordedRequestPlane: boolean
   /** Canonical attested auth header names (lowercase, sorted, shaping/volatile headers filtered out). */
   readonly attestedAuthHeaders: readonly string[]
   readonly requestBody: string | null
@@ -200,7 +182,7 @@ export interface FactExchange {
   readonly args: Readonly<Record<string, unknown>>
   readonly argSlots: readonly ArgSlot[]
   readonly decodeSucceeded: boolean
-  readonly responseHeaders: FoldedHeaders
+  readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string | null
   readonly responseJson: unknown
   /**

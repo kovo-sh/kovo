@@ -100,6 +100,8 @@ import {
 } from './post-merge-review-ledger.mts'
 import { type ReviewState, foldReviewStates, settledVerdict } from './post-merge-review-state.mts'
 import { commitTerminal, commitTerminalRows, uncommittedNote } from './post-merge-review-writer.mts'
+import { BACKLOG_FILENAME } from './coord-backlog.mts'
+import { reconcilePmrBacklogAfterSettle } from './pmr-backlog-reconcile.mts'
 import {
   type KernelSettled,
   advisoryBacklogLine,
@@ -657,6 +659,11 @@ async function runKernelPostMergeReview(
     }
     const v = c.value
     if (v.kind === 'skipped') return skipped(v.prior, late)
+    // After the commit: this verdict's own P0 rows must be in the ledger before any backlog row is judged settled.
+    reconcilePmrBacklogAfterSettle(
+      { backlogPath: join(o.stateDir, BACKLOG_FILENAME), pmrLedgerPath: ledger },
+      o.say,
+    )
     if (v.kind === 'enqueue_failed') {
       say('R305_POST_MERGE_ERROR', `class=review_failed ${v.reason}`)
       return 1

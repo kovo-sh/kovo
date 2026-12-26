@@ -42,7 +42,7 @@ import type {
   ProveForkUniverse,
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_ALIVE } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -146,7 +146,7 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
             fsSentinel: { kind: 'not_mounted' },
             dbSnapshots: port,
             warmReset: openForkWarmReset(exec, { kind: 'sqlite', store: store(file, s0File) }),
-            ...{ writeSurface, heap: CLEAN_S0_HEAP, isAlive: FORK_ALIVE },
+            ...{ writeSurface, heap: CLEAN_S0_HEAP, ...FORK_IDLE },
             dispose: async () => void (forks.disposed += 1),
           },
         }

@@ -37,7 +37,7 @@ import {
 import type { ResolvedModelProfile } from '../../src/server/runtime/llm/model-settings.ts'
 import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
 import { newRoundForkLedger } from '../../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './fork-db-ports.ts'
 import type {
   FreshForkUniverse,
   ProveForkUniversePort,
@@ -313,7 +313,7 @@ export function labForkSource(
         origin,
         fsSentinel: { kind: 'not_mounted' },
         ...FRESH_FORK_POD,
-        isAlive: FORK_ALIVE,
+        ...FORK_IDLE,
         dbSnapshots: NO_FORK_DB,
         async dispose() {
           attempts.push(forkId)
@@ -340,7 +340,11 @@ export async function exploreOnFork<T>(
 ): Promise<T> {
   const checkout = source
     .fork(new AbortController().signal)
-    .then(out => (out.kind === 'forked' ? out : { kind: 'failed' as const, reason: out.reason }))
+    .then(out =>
+      out.kind === 'forked'
+        ? { ...out, s0Epoch: null }
+        : { kind: 'failed' as const, reason: out.reason },
+    )
   const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }
   try {
     const out = await checkout

@@ -218,7 +218,8 @@ function effectivePort(url: URL): number {
   return url.protocol === 'https:' ? 443 : 80
 }
 
-function sameIpAddress(a: string, b: string): boolean {
+/** Whether two IP literals are one address (IPv4-mapped IPv6 unmapped); `false` when either is none. */
+export function sameIpAddress(a: string, b: string): boolean {
   try {
     return ipaddr.process(a).toString() === ipaddr.process(b).toString()
   } catch {

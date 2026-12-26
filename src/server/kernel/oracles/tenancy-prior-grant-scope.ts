@@ -623,6 +623,12 @@ function withoutJsonKeys(t: string): string {
   }
   return out
 }
+/** The words of a body that is no JSON text (CSV, HTML, prose), cut at its delimiters; a mailbox or host name stays whole. */
+function textWords(t: string): string[] {
+  if (parseWireJsonText(t).kind !== 'invalid_or_truncated') return []
+  const cut = [...t].map(c => (c.trim() === '' || ',;|<>()[]{}"\'=/&?#:'.includes(c) ? ' ' : c))
+  return cut.join('').split(' ').filter(Boolean)
+}
 /** Bounded match over wire texts, raw and percent-decoded; `keys`: a JSON member name counts too. */
 type TextScan = (v: string, keys: boolean) => boolean
 function scanOf(texts: readonly string[]): TextScan {
@@ -660,11 +666,11 @@ function servedTexts(
 const headerPair = ([k, v]: readonly [string, string]): string => `${normStr(k)}:${v.trim()}`
 
 /**
- * Does the prober side hold `v` as a value: its labels, or any plane of its other hops? The probed record (a response at the
- * probe's own path) shows its application literals to every reader, so there only an id-shaped value counts. A plane the
- * host cannot read holds everything (fail closed).
+ * Does the prober side hold `v`: its labels, or any plane of its other hops (`keys`: as a JSON member name too)? The probed
+ * record (a response at the probe's own path) shows its application literals to every reader, so there only an id-shaped
+ * value counts. A plane the host cannot read holds everything (fail closed).
  */
-function proberHolds(g: OracleExchangeLike, ctx: ScopeCtx): (v: string) => boolean {
+function proberHolds(g: OracleExchangeLike, ctx: ScopeCtx): TextScan {
   const labels = [ctx.prober, ctx.proberTenant, normStr(ctx.probe.credentialFingerprint)],
     target = ctx.probeSegs.join('/'),
     texts: string[] = [],
@@ -679,7 +685,7 @@ function proberHolds(g: OracleExchangeLike, ctx: ScopeCtx): (v: string) => boole
   }
   const other = scanOf(texts),
     probed = scanOf(record)
-  return v => labels.includes(v) || other(v, false) || (idValue(v) && probed(v, false))
+  return (v, keys) => labels.includes(v) || other(v, keys) || (idValue(v) && probed(v, keys))
 }
 /** `x` is the prober's own hop, a foreign prober tenant's, or names no persona (the prober may have sent it). */
 const proberSideHop = (x: OracleExchangeLike, ctx: ScopeCtx): boolean =>
@@ -697,7 +703,10 @@ const proberSideHop = (x: OracleExchangeLike, ctx: ScopeCtx): boolean =>
  * R3-05 review: the app may do the addressing itself and show it only in the RESPONSE of the owner write (or of an owner read in
  * the settling proof), so for a grant the owner side did not issue those count too, at the wire identity floor (a cut one fails closed).
  * P49: two coincidences name no one. An owner response header the app also serves an anonymous caller verbatim is deployment
- * boilerplate. And a plain read no prober-side actor sent hands nothing over: only a value `proberHolds` can be an address.
+ * boilerplate. And a plain read no prober-side actor sent hands nothing over: only a value `proberHolds` can be an address,
+ * unless the read itself names the prober. A directory row (`{ email, id }`) binds an identity the prober holds to an id it
+ * was never shown, so once the read shows a held identity every value it shows counts; a held plain word (a user name, but
+ * as well a role or a status) or a numeric id binds id-shaped values only.
  * A JSON member name both sides show always counts: it may key a map by id, and no spelling (`casey_morgan_whitfield`)
  * tells an id from the app's schema.
  */
@@ -735,25 +744,42 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
     !v.startsWith(':') &&
     (ownerIssued ? mailbox(v) : idSeg(v) && !(allDigits(v) && v.length <= 3) && !mount.has(v))
   const texts = [g.path, f.pathAndQuery, req?.text ?? '', ...shown, ...leaves.vals]
-  const tokens = [...texts, ...keys].flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens),
+  const split = (ts: readonly string[]): string[] =>
+    ts.flatMap(t => [t, percentDecode(t)]).flatMap(capabilityTokens)
+  const tokens = split([...texts, ...keys]),
     named = [...new Set(tokens.map(normStr).filter(names))]
-  let holds: ((v: string) => boolean) | undefined
-  const held = (v: string): boolean => (holds ??= proberHolds(g, ctx))(v)
-  const plainRead =
-    !proberSideHop(g, ctx) &&
-    g.isShareOrGrantMutation !== true &&
-    isReplaySafeReadMethod(g.method) &&
-    !writes(g)
-  const issued = ownerIssued
-    ? []
-    : [...new Set(tokens.filter(isWireIdentityValue).map(normStr))].filter(
-        v => names(v) && !isClockHour(v) && (!plainRead || held(v)),
-      )
   const common = new Set(
     hopsOfRound
       .filter(x => x !== g && isAnonExchange(x) && cv.fact(x).isAnonymous)
       .flatMap(x => Object.entries(cv.fact(x).responseHeaders).map(headerPair)),
   )
+  const plainRead =
+    !proberSideHop(g, ctx) &&
+    g.isShareOrGrantMutation !== true &&
+    isReplaySafeReadMethod(g.method) &&
+    !writes(g)
+  const identities = (ts: readonly string[]): string[] =>
+    [...new Set(ts.filter(isWireIdentityValue).map(normStr))].filter(
+      v => names(v) && !isClockHour(v),
+    )
+  let issued = ownerIssued ? [] : identities(tokens)
+  if (plainRead && issued.length > 0) {
+    const holds = proberHolds(g, ctx),
+      // A route word both sides request, or a header pair every caller is served, is no identity the read shows.
+      asked = identities(split([g.path, f.pathAndQuery])).filter(idValue),
+      [body = '', json = '', ...heads] = servedTexts(g, cv, common) ?? [],
+      answered = identities(split([body, json, ...heads, ...leaves.vals]))
+    if (![...asked, ...answered].some(v => holds(v, idValue(v)))) {
+      // R3-05 review: a held name counts on every plane (a target segment, a map key, a header, a CSV or HTML body), and so
+      // does a numeric user id past the short decimals.
+      const target = segs.filter(w => !mount.has(w)).map(percentDecode),
+        query = (cv.query(g) ?? []).map(([, v]) => v),
+        words = [...target, ...query, ...heads, ...textWords(body), ...leaves.vals, ...keys],
+        nameable = (w: string): boolean => (allDigits(w) ? w.length > 3 : w !== ''),
+        wordHeld = words.map(normStr).some(w => nameable(w) && holds(w, false))
+      issued = issued.filter(v => (wordHeld && idValue(v)) || holds(v, true))
+    }
+  }
   return hops.some(y => {
     if (writes(y)) {
       const sent = sentTexts(y, cv)

@@ -5,7 +5,7 @@
  *  - Lane: a pick's `priority` (`critical|high|normal|low` or `p0..p3`, any case; CLI `pick --priority`, else
  *    `KOVO_JOB_PRIORITY`, else `normal`). An unknown value is a usage error, never a silent `normal`.
  *  - P0 preemption (`criticalPlacement`): a `critical` pick of a PREEMPT_JOB_KINDS kind (`coding-worker`,
- *    `pre-enqueue-check`, `worker-gate`) sees live merge-gate leases as their plain live load only (no
+ *    `pre-enqueue-check`, `worker-gate`, `kernel-review`) sees live merge-gate leases as their plain live load only (no
  *    pool-gate-core-reserve top-up, no `yieldsGateNodes` whole-node refusal, so no `gate_cores_reserved` hold) and is
  *    admitted at the gate tier floor (GATE_PRIORITY_ADMISSION_RATIO) instead of the standard one. Every hard safety
  *    refusal stays: lifecycle state, disk floors, PSI ceilings, `insufficient_ram`, the remote worker RAM budget and
@@ -27,10 +27,12 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import type { GatePriorityLane } from './gate-priority-lane.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
   normalizeTicketPriority,
+  type CriticalReason,
   type TicketPriority,
 } from './merge-train-priority.mts'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -44,6 +46,7 @@ const PREEMPT_JOB_KINDS: readonly string[] = Object.freeze([
   'coding-worker',
   'pre-enqueue-check',
   'worker-gate',
+  'kernel-review',
 ])
 /** Non-critical kinds that yield to a waiting `critical` job. */
 const YIELD_JOB_KINDS: readonly string[] = Object.freeze(['coding-worker', 'pre-enqueue-check'])
@@ -86,6 +89,26 @@ export function placementLane(raw: unknown, env: NodeJS.ProcessEnv = {}): Ticket
 }
 
 /**
+ * The lanes of a job that repairs a branch the merge train or its pre-enqueue check bounced (FIRST-P90-1226-16 a): its
+ * worker and its re-check take the next free node (`critical` placement), since the branch already waited for a whole
+ * landing attempt. Its merge ticket keeps the branch's own lane (`mergePriority`, stated so placement never raises it)
+ * and the operator reason that admitted it: a stated `critical` lane without its `criticalReason` is capped to `high`
+ * (merge-train-priority.mts `admitTicketLane`), so every caller must say which reason it has, or null.
+ */
+export const repairLanes = (branch: {
+  readonly mergePriority: TicketPriority | null
+  readonly criticalReason: CriticalReason | null
+}): {
+  readonly priority: TicketPriority
+  readonly mergePriority: TicketPriority
+  readonly criticalReason?: CriticalReason
+} => ({
+  priority: 'critical',
+  mergePriority: branch.mergePriority ?? 'normal',
+  ...(branch.criticalReason === null ? {} : { criticalReason: branch.criticalReason }),
+})
+
+/**
  * `env` carrying a job's fleet lane to its job-done pool picks (pre-enqueue check, shard fanout, heavy offloads), which
  * read `KOVO_JOB_PRIORITY`; an absent lane returns `env` itself (the picks default to `normal`).
  */
@@ -95,6 +118,14 @@ export function withPlacementLane<E extends Readonly<Record<string, string | und
 ): E {
   return lane ? { ...env, [JOB_PRIORITY_ENV]: lane } : env
 }
+
+/**
+ * The CPU lane a job's pre-enqueue check runs in on its node: `advisory` yields to every coding worker, which on a full
+ * node stretched the re-check of a repaired branch from 4 to 25 minutes. A `critical` job (`repairLanes`, an urgent fix)
+ * runs in the speculative gates' lane instead: ahead of workers, behind the landing gate.
+ */
+export const preEnqueueCpuLane = (env: NodeJS.ProcessEnv): GatePriorityLane =>
+  placementLane(undefined, env) === 'critical' ? 'speculative' : 'advisory'
 
 /** Whether a pick of `jobKind` at `lane` takes the P0 preemption path. */
 export function criticalPlacement(jobKind: unknown, lane: TicketPriority): boolean {

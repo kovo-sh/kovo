@@ -82,6 +82,7 @@ import { readExploreStateSnapshot } from '../../verify/coding-prove/prove-explor
 import { SessionShell } from './session-shell.ts'
 import { LENGTH_CONTINUATION_NOTICE, WorkerTurnShape } from './worker-turn-shape.ts'
 import { renderCheckpointResumeFacts } from './worker-checkpoint-state.ts'
+import { ContractBreachLatch } from './swarm-contracts.ts'
 import { SourceLeadEmitter } from './source-leads.ts'
 import { SourceRouteSink } from './source-route-sink.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
@@ -240,14 +241,17 @@ class MinimalCodingWorker {
   private seenResets = 0 // the checkpoint reset whose resume facts were appended
   private roleProgress = role.FRESH_ROLE_PROGRESS // the role facts this session was already shown
   private readonly turnShape = new WorkerTurnShape()
+  private readonly breach = new ContractBreachLatch()
   private readonly leads: SourceLeadEmitter // own board leads + final reply -> the durable run board at emission
   private readonly shellExec: SessionShell // sandbox shell + spill-before-append (feeds the run ledger's shell tally)
   /** Per-worker billed usage + true last-active time, emitted once at the session's end (`worker-usage-telemetry.ts`). */
   readonly usage = new WorkerUsageTally()
   private readonly o: MinimalWorkerOptions
   readonly toolHandlers: CodingSwarmToolHandlers = {
-    kovoRun: async (argv, stdin, origin) =>
-      this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
+    kovoRun: (argv, stdin, origin) =>
+      this.breach.watch(async () =>
+        this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
+      ),
     kovoBoard: (argv, stdin) => this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin),
     kovoGraph: (argv, stdin) =>
       this.refuseAfterStop('kovo-graph') ??
@@ -430,6 +434,7 @@ class MinimalCodingWorker {
         break
       }
       await runToolCallBatch(res.toolCalls, this.toolBatch)
+      this.breach.rethrow()
       if (this.finished) break // the Root's accepted finish_scan (stopReason stays `finished`)
     }
     // A cut reply the stop left without its continuation is still the session's last word.
@@ -638,6 +643,7 @@ class MinimalCodingWorker {
         ...kovoRunTimeoutInput(a, this.deadlineMs, this.now, n => this.counter(n)),
       })
     } catch (err) {
+      this.breach.note(err)
       this.counter('kovo_run.error')
       return kovoRunHostError('kovo-run: host error: ', err)
     } finally {
@@ -667,7 +673,7 @@ class MinimalCodingWorker {
         const where = url.origin === targetOrigin ? '' : url.origin
         op = `${ex.method.toUpperCase()} ${where}${url.pathname}`
       } else this.counter('kovo_run.unparsable_exchange_path')
-      tallyLedgerSend(ledger, ex.persona, ex.status, op)
+      tallyLedgerSend(ledger, ex.persona, ex.status, op, ex.redirectLocationTemplate ?? null)
     }
   }
 
@@ -711,6 +717,7 @@ class MinimalCodingWorker {
         ...(args.parentReceiptIds.length > 0 ? { parentReceiptIds: args.parentReceiptIds } : {}),
       })
     } catch (err) {
+      this.breach.note(err)
       this.counter('prove.error')
       return kovoRunHostError('kovo-run --prove: kernel error: ', err)
     }
@@ -774,7 +781,12 @@ class MinimalCodingWorker {
   }
   private kovoBoard(argv: string[], stdin: string | undefined): ToolOutput {
     this.counter('tool.kovo_board')
-    return this.leads.runBoardCommand(argv, stdin)
+    try {
+      return this.leads.runBoardCommand(argv, stdin)
+    } catch (err) {
+      this.breach.note(err)
+      throw err
+    }
   }
 }
 

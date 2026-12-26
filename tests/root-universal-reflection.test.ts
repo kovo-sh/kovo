@@ -120,7 +120,7 @@ describe('C49 6B (c): [host progress] reports the explicit remaining runway', ()
     const { root } = orchestrator({})
     assert.equal(
       root.hostFacts(),
-      'left=$4.56 (76%) / 890s active_children=0 active_provers=0 idle_worker_slots=0 max_children=0 proves_run=5 (authz=3 non_authz=2) ' +
+      'left=$4.56 (76%) / 890s active_children=0 active_finders=0 active_provers=0 queued_provers=0 idle_worker_slots=0 max_children=0 proves_run=5 (authz=3 non_authz=2) ' +
         'confirmed=1 (authz=1 non_authz=0) anchored_dirs=0/0 ' +
         'route_ledger=0d/0s unsent_operations=0 live_routes=0 verbs_sent(GET=0 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=0',
     )

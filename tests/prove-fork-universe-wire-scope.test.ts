@@ -62,7 +62,7 @@ function harness(round: 0 | 1 = 1) {
         kind: 'forked',
         fork: pooledFork(
           {
-            ...{ forkId, backend: 'sqlite_tmpfs', origin: FORK_ORIGIN, connections: [connection] },
+            ...{ forkId, backend: 'sqlite_s0', origin: FORK_ORIGIN, connections: [connection] },
             ...{ containerName: connection.container, fsSentinel: { kind: 'not_mounted' } },
           },
           async () => {},
@@ -116,10 +116,13 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     assert.ok(h.sends.length > 0, 'the warm-up sent')
     for (const req of h.sends) {
       assert.equal(new URL(req.url).origin, ORIGIN, 'the warm-up URL stays canonical')
+      const s0Epoch = req.forkDial?.s0Epoch
+      assert.equal(typeof s0Epoch, 'string', 'the dial names the attested S_0 it was cloned from')
       assert.deepEqual(req.forkDial, {
         forkId: h.forks[0],
         loopbackOrigin: FORK_ORIGIN,
         canonicalOrigin: ORIGIN,
+        s0Epoch,
       })
     }
   })
@@ -186,6 +189,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       forkId: 'kovo_fork_a1',
       loopbackOrigin: FORK_ORIGIN,
       canonicalOrigin: ORIGIN,
+      s0Epoch: null,
     }
     assert.ok(brokerForkDialOf({ origin: ORIGIN, forkDial }))
     assert.throws(() => brokerForkDialOf({ origin: SECOND, forkDial }), /canonical target origin/)

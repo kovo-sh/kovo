@@ -1,7 +1,7 @@
 import type { OracleRejectCodes } from './types.ts'
 
 /**
- * `query_differential` reject codes: the six-arm `observational_quotient` round settled by
+ * `query_differential` reject codes: the `observational_quotient` rounds (six-arm screen, randomized, stored) settled by
  * `settleQueryDifferentialRound` (`kernel/causal/adapters/observational-quotient-adapter.ts`) and its effect
  * (`kernel/causal/effects/observational-quotient-effect.ts`). `duplicate_exchange`, `route_mismatch` and
  * `operation_unbound` are shared (`shared.ts`).
@@ -40,6 +40,12 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
     // The host sends each trigger right after its own store (`store_n < trigger_n < store_{n+1}`).
     trigger_not_after_store: 'integrity',
     trigger_bracket_unbound: 'integrity',
+    // The host draws the first-order schedule itself (2 baselines + K >= 16 ADJACENT fresh pairs, each pair's orientation
+    // one uniform CSPRNG bit: <= 2^-32 across the two prove rounds) once the six-arm screen shows no other defect. An
+    // unattested, unpaired or too short one (the screen's own two pairs) is a host integrity fault, never a refutation.
+    schedule_unattested: 'integrity',
+    schedule_not_paired: 'integrity',
+    schedule_entropy_too_low: 'integrity',
     // The host draws the stored schedule (2 baselines + K >= 34 ADJACENT fresh pairs `[inj[2k], inj[2k + 1]]`, each
     // pair's orientation an independent CSPRNG bit, >= floor(K / 4) pairs of each orientation, never globally
     // alternating) after every pre-window exchange: a schedule it never attested, one too short, or one that is
@@ -62,6 +68,7 @@ export const QUERY_DIFFERENTIAL_REJECT_CODES: OracleRejectCodes = {
   refuted: {
     baseline_error: true,
     error_only_evidence: true,
+    // Any refused false arm, a stable 403 / 404 included: an input filter answers it like a lookup that found no row.
     false_arm_error: true,
     false_arm_not_differs: 'target_safe',
     intentional_query_dsl_slot: true,

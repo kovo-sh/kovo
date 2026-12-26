@@ -158,7 +158,7 @@ const FIX_HINTS = {
   DAG_PARALLELISM_VIOLATION:
     'Follow each "fix:" line in the message (drop unneeded dependsOn/afterBranches edges, split a Wave 0 contract ' +
     'job or an oversized blocker); for a genuinely unavoidable serial cutover pass --allow-deep-dag "<reason>" / ' +
-    'manifest "allowDeepDagReason" (>= 8 chars, logged as DAG_PARALLELISM_OVERRIDE).',
+    'manifest "allowDeepDagReason" (>= 8 chars, names every flagged job id, logged as DAG_PARALLELISM_OVERRIDE).',
   DELIVERABLE_SCHEMA_INVALID:
     'Fix the brief\'s "## Deliverable Check" section: exactly one fenced ```json block with only must_exist / ' +
     'must_not_exist / exit_commands arrays of typed rules (scripts/lib/cutover-manifest-check.mts); exit_commands ' +

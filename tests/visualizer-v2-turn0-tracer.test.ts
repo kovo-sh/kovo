@@ -49,6 +49,7 @@ function runWithPersonas(t: TestContext) {
         adapter: 'json',
         email: `${handle}@app-a.example`,
         loginUrl: `${ORIGIN}/login`,
+        verifyPath: '/api/me',
       },
       secret: PASSWORD,
     }).id
@@ -148,7 +149,12 @@ const loginCall = <T>(handle: string, run: () => T) => ({
     refreshIntervalSec: null,
     requests: {
       kind: 'recorded' as const,
-      requests: [{ method: 'POST', path: '/login', status: 200, durationMs: 12 }],
+      requests: [
+        {
+          ...{ method: 'POST', path: '/login', purpose: 'sign_in' as const },
+          ...{ status: 200, durationMs: 12 },
+        },
+      ],
     },
   }),
   failed: () => null,
@@ -182,6 +188,40 @@ test('a passing sign-in records every persona and login; steps with no record ar
   assert.equal(step('workspace').state.kind, 'not_recorded')
   assert.ok(phase.state.kind === 'recorded')
   assert.equal(phase.state.outcome, 'partially_recorded')
+})
+
+test('a passing sign-in says why it sent each request, refused controls included', async t => {
+  const { signIn, events } = runWithPersonas(t)
+  await signIn(null)
+  const login = turn0(events())
+    .step('persona_auth')
+    .steps.find(row => row.name === 'user_a login')!
+  const detail = buildTimelineStepPage(events(), false, login.stepId)?.detail
+  assert.ok(detail?.kind === 'persona_login' && detail.requests.kind === 'recorded')
+  assert.deepEqual(
+    detail.requests.requests.map(sent => [sent.method, sent.path, sent.purpose, sent.status]),
+    [
+      ['POST', '/login', 'sign_in', 200],
+      ['GET', '/api/me', 'token_baseline', 401],
+      ['GET', '/api/me', 'forged_token', 401],
+      ['GET', '/api/me', 'token_replay', 200],
+      ['GET', '/api/me', 'forged_token', 401],
+    ],
+  )
+})
+
+test('a sign-in recorded before purposes were reads back without one', () => {
+  const memory = memoryAttempts()
+  memory.open().trace(loginCall('user_a', () => 'signed in'))
+  const events = JSON.parse(
+    JSON.stringify(memory.events).replace('"purpose":"sign_in",', ''),
+  ) as RunTimelineEvent[]
+  const { timeline, step } = turn0(events)
+  assert.equal(timeline.unreadableRecords, 0)
+  const { stepId } = step('persona_auth').steps[0]!
+  const detail = buildTimelineStepPage(events, false, stepId)?.detail
+  assert.ok(detail?.kind === 'persona_login' && detail.requests.kind === 'recorded')
+  assert.equal(detail.requests.requests[0]?.purpose, null)
 })
 
 test('a failed sign-in still rejects, marks its parents, and leaves no planted credential in events or API output', async t => {

@@ -72,6 +72,7 @@ import {
   MAX_WIRE_BODY_CHARS,
   wireHeaderValues,
   type WitnessedWireExchange,
+  wholeWireLeaves,
 } from '../wire-leaves.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
 import { SIMPLE_MEDIA } from '../support/fetch-cors-safelist.ts'
@@ -848,13 +849,13 @@ const queryPairs = (ex: WitnessedWireExchange): string[][] => {
 const bodyPairs = (ex: WitnessedWireExchange): string[][] | null => {
   const body = requestText(ex)
   if (body === null) return null
-  const set = extractWireLeafSet({
-    body,
-    contentType: requestHeaderValues(ex, 'content-type')[0] ?? '',
-  })
-  return set.truncated || (body.trim() && set.bodyFormat === 'opaque')
-    ? null
-    : set.leaves.map(l => [l.path, l.value, l.key])
+  const leaves = wholeWireLeaves(
+    extractWireLeafSet({
+      body,
+      contentType: requestHeaderValues(ex, 'content-type')[0] ?? '',
+    }),
+  )
+  return leaves === null ? null : leaves.map(l => [l.path, l.value, l.key])
 }
 
 /** Request header values in order per `hdr:<name>` / `cookie:<cookie name>` (host transport headers dropped); `null` when

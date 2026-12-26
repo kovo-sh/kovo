@@ -3,8 +3,9 @@
  * `JSON.parse` folds a repeated object key last-wins, while a first-wins server, gateway or client may act on the shadowed
  * copy: `{"exportRef":"<handle>","exportRef":"revoked"}` hid an issued handle from the handle veto, and
  * `{"sessions":[{..}],"sessions":[]}` read as an empty collection. Kernel code decodes JSON through the canonical codecs
- * (`asJson` / `repeatsJsonKey` in `src/server/kernel/support/json-leaves.ts`, the body codec in
- * `src/server/kernel/wire-body-dispatch.ts`) and fails closed on a repeated key.
+ * (`asJson` / `repeatsJsonKey` in `src/server/kernel/support/json-leaves.ts`, or `parseWireJsonText` in
+ * `src/server/core/json/wire-json.ts`, which the body codec `wire-body-dispatch.ts` reads through) and fails closed on a
+ * repeated key.
  *
  * Flagged under `src/server/kernel/**`: every `JSON.parse` reference (AST, comments and strings ignored) in any spelling:
  * `JSON['parse']`, `globalThis.JSON.parse`, `.call` / `.apply`, an alias (`const p = JSON.parse`, `{ parse } = JSON`).
@@ -28,16 +29,12 @@ import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invarian
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src/server/kernel'
-const CODECS: ReadonlySet<string> = new Set([
-  `${ROOT}/support/json-leaves.ts`,
-  `${ROOT}/wire-body-dispatch.ts`,
-])
+const CODECS: ReadonlySet<string> = new Set([`${ROOT}/support/json-leaves.ts`])
 /** Shrink-only debt (file -> exact bare `JSON.parse` call count), each a follow-up stream. */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'src/server/kernel/causal/anon-read-entitlement.ts': 1,
   'src/server/kernel/fact-graph/predicates.ts': 1,
   'src/server/kernel/invariants/credential-provenance.ts': 1,
-  'src/server/kernel/invariants/crypto-forgery.ts': 1,
   'src/server/kernel/invariants/impact-step-binding.ts': 1,
   'src/server/kernel/invariants/impact-step-custody.ts': 1,
   'src/server/kernel/invariants/readback-record-binding.ts': 1,

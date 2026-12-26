@@ -38,10 +38,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
-import {
-  LAB_FORK_STANDBY_BUDGET,
-  LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
-} from '../src/server/run-safety-budgets.ts'
+import { LAB_PRIMARY_DEFAULT_MEMORY_BYTES } from '../src/server/run-safety-budgets.ts'
 import { createShellExecRunner } from '../worker/shell-exec.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import {
@@ -114,8 +111,8 @@ const SCORING_OBJECTIVE =
 
 type Call = readonly [name: string, args: Readonly<Record<string, unknown>>]
 
-/** The Root's turns; `leadSeq` is the board seq its own `kovo-board lead` answered with. */
-const rootScript = (leadSeq: number): readonly Call[] => [
+/** The Root's turns: the host starts a prover (`w1`) on the lead it posts, then it spawns a finder (`w2`). */
+const ROOT_SCRIPT: readonly Call[] = [
   ['bash', { command: `kovo-board fact alice signs in with ${BOOT_SECRET}` }],
   ['bash', { command: `kovo-board fact alice now holds ${ROTATED_SECRET}` }],
   [
@@ -124,7 +121,6 @@ const rootScript = (leadSeq: number): readonly Call[] => [
       command: `kovo-board lead --at ${VIEW}:44 --route 'GET /preview' --oracle template_eval renders input`,
     },
   ],
-  ['spawn_worker', { area: 'app/views', brief: 'prove the anchored lead', lead: leadSeq }],
   ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
   ['wait_for_workers', {}],
   ['wait_for_workers', {}],
@@ -172,8 +168,7 @@ function runEngine(t: TestContext, availableAgents = 11) {
         // The session is refreshed after the first turn: a scrubber frozen at boot would miss the new value.
         secrets.push({ placeholder: '[alice:rotated]', value: ROTATED_SECRET })
         transcript.push(...req.messages.flatMap(m => (m.role === 'tool' ? [m.content ?? ''] : [])))
-        const script = rootScript(Number(/posted lead #(\d+)/.exec(text)?.[1] ?? 0))
-        return reply(`${id}:${turn}`, script[Math.min(turn, script.length - 1)]!)
+        return reply(`${id}:${turn}`, ROOT_SCRIPT[Math.min(turn, ROOT_SCRIPT.length - 1)]!)
       }
       if (turn === 0) openings.set(worker, text)
       const sweep: Call = ['bash', { command: `grep -c render ${VIEW}` }]
@@ -244,17 +239,17 @@ describe('the production engine over the W2 wiring', () => {
     assert.equal(r.counters.get('workspace.container_opened'), undefined)
     assert.equal(r.pool.stats().dedicated, 0)
 
-    // E5: only the worker that follows the lead opens on its source lines.
-    assert.equal(swarm('root.spawn.anchor_packet_attached'), 1)
+    // E5: only the lead's prover opens on its source lines.
+    assert.equal(swarm('root.spawn.prover'), 1)
     const rows = viewLines(32, 56).map((line, i) => `${32 + i}\t${line}`)
     const packet = [
       `[source ${VIEW}:44] /repos/${VIEW} lines 32-56, read by the host:`,
       ...rows,
-      'prove the anchored lead',
+      '[board] You hold the claim on lead #',
     ].join('\n')
-    assert.ok(r.openings.get('w1')?.includes(packet), 'the lead worker opens on its source lines')
+    assert.ok(r.openings.get('w1')?.includes(packet), 'the prover opens on its source lines')
     assert.ok(!r.openings.get('w2')?.includes('[source '), 'a plain spawn carries no packet')
-    assert.ok(r.transcript.some(text => /spawned w1 .* lead=#\d+/.test(text)))
+    assert.ok(r.transcript.some(text => /spawned w2 area='app'; mode=finder/.test(text)))
 
     assert.equal(r.systemPrompts.size, 2, 'one Root prompt, one prompt every child shares')
     for (const prompt of r.systemPrompts) assert.ok(prompt.includes(SCORING_OBJECTIVE))
@@ -306,10 +301,7 @@ describe('seam host facts', () => {
 
   it('reserves the default standby only for a forkable local target', () => {
     const lab = 'http://127.0.0.1:8080'
-    assert.equal(
-      labStandbyReserveBytes(bound, lab),
-      LAB_FORK_STANDBY_BUDGET.defaultDepth * LAB_PRIMARY_DEFAULT_MEMORY_BYTES,
-    )
+    assert.equal(labStandbyReserveBytes(bound, lab), LAB_PRIMARY_DEFAULT_MEMORY_BYTES)
     assert.equal(labStandbyReserveBytes(bound, 'https://app-a.example'), 0)
     assert.equal(labStandbyReserveBytes({ kind: 'unavailable', reason: 'x' }, lab), 0)
     assert.equal(labStandbyReserveBytes(undefined, lab), 0)

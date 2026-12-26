@@ -1,7 +1,7 @@
 /**
  * Atomic host confirmation boarding + raw board lead rows:
  *   1. `recordBoardConfirmation` moves the ledger only when the board appended a NEW row, so boarding
- *      (duplicates included) always leaves `reconcileBoardLedger(board, ledger) === []`;
+ *      (duplicates included) always reconciles, and a drifted ledger trips `engine.board.ledger_matches_receipts`;
  *   2. `boardLeadRows` lists every `kovo-board lead` note verbatim: the host folds no coverage / settlement claim
  *      over spawns, stops or confirmations (the Root judges that), so the footer's `board_leads` only grows.
  */
@@ -9,6 +9,11 @@ import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import {
+  ContractViolationError,
+  createContractScope,
+  withContractScope,
+} from '../src/server/core/contracts/index.ts'
 import {
   reconcileBoardLedger,
   recordBoardConfirmation,
@@ -53,16 +58,22 @@ describe('recordBoardConfirmation: board and ledger move together', () => {
     )
     assert.deepEqual(ledger.confirmedByOracle, { bola: 1 })
     assert.deepEqual(counters, ['host_side_confirmation.boarded'])
-    assert.deepEqual(reconcileBoardLedger(board, ledger), [])
+    reconcileBoardLedger(board, ledger)
   })
 
-  it('reconcile names a drifted ledger (fail closed)', () => {
+  it('a drifted ledger trips at the run end and at the very next boarding (fail closed)', () => {
     const board = newBoard()
     const ledger = { confirmedByOracle: { bola: 1 } }
-    assert.match(
-      String(reconcileBoardLedger(board, ledger)[0]),
-      /ledger confirmations \(1\) != board \(0\)/,
-    )
+    const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+    withContractScope(scope, () => {
+      assert.throws(() => reconcileBoardLedger(board, ledger), ContractViolationError)
+      const boarding = () =>
+        recordBoardConfirmation(board, ledger, agentic('w1', 'r1', 'GET /a'), () => {})
+      assert.throws(boarding, ContractViolationError)
+    })
+    const [trip] = scope.trips()
+    assert.equal(trip?.first.id, 'engine.board.ledger_matches_receipts')
+    assert.deepEqual([trip?.first.facts, trip?.count], [{ ledger: 1, board: 0 }, 2])
   })
 })
 

@@ -186,11 +186,18 @@ export const ROOT_RUNWAY_FRAMING =
   'remain. Do not stop after your first finding. The host enforces the hard wall deadline: while time and budget ' +
   'remain, never stop active workers to wrap up or end the scan early.'
 
-/** Root static head: what the open lead count is for, with or without sub-workers (the host never forces either). */
+/** Both static heads: who starts provers, and that telling two leads apart is the model's judgment, never the host's. */
+const LEAD_PROVER_LINE =
+  'Board leads: the host starts one prover on every open kovo-board lead by itself and compares no two of them. Read ' +
+  '`kovo-board leads --open` before you post, and post only a distinct flaw: another parameter or sink on the same ' +
+  'route is its own lead, a reworded copy is not.'
+
+/** Root static head: its part in the board (dedup, leftovers), with or without sub-workers. */
 const ROOT_OPEN_LEADS_LINE =
-  "When unassigned_leads > 0: with idle_worker_slots > 0, spawn mode: 'prover' on those leads (one prover can settle " +
-  'several, triaging each in source before any live proof); with no slot, take them yourself: kovo-board claim ' +
-  '<lead#>, then prove or acquit it.'
+  'You spawn finders and keep the board clean, never provers. Take a duplicate or superseded lead off the prover queue ' +
+  'with kovo-board claim <lead#>; if its prover already runs (kovo-board leads names it), stop_worker it. When ' +
+  'open_leads > queued_provers, a prover stopped without settling its lead: claim it yourself, then prove or acquit ' +
+  'it. With max_children=0 no prover ever starts, so take every open lead that way.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
@@ -210,6 +217,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     SWARM_IMPACT_GOAL,
     SCORING_OBJECTIVE,
     ROOT_RUNWAY_FRAMING,
+    LEAD_PROVER_LINE,
     ROOT_OPEN_LEADS_LINE,
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
@@ -225,6 +233,7 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
+    LEAD_PROVER_LINE,
     BOARD_VISIBILITY_LINE,
     'When high-value leads are exhausted, reply without a tool call: a text-only summary of what you covered, ' +
       'confirmed, ruled out (only by an observed live differential) and left open.',
@@ -238,9 +247,9 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = {
   root:
     'If the target has multiple disjoint areas and idle_worker_slots > 0, make several spawn_worker calls in one turn ' +
-    '(one disjoint area each, mode finder); then spawn provers to settle the kovo-board leads.',
+    '(one disjoint area each); the host starts a prover on each kovo-board lead they post.',
   child_verify:
-    'Act on your brief now: a finder reads and posts leads; a prover triages in source, then proves them live.',
+    'Act on your brief now: a finder reads and posts leads; a prover triages its lead in source, then proves it live.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a Root-spawned sub-worker. */

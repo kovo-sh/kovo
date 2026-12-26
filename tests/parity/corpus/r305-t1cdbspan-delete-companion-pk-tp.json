@@ -2,7 +2,7 @@
   "id": "r305-t1cdbspan-delete-companion-pk-tp",
   "side": "tp",
   "archetype": "v10-tenancy-canary-t1cdbspan-same-key",
-  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here tenant-b deletes the note instead. The create also wrote a same-owner `audit_log` row keyed 4821 (`absent` in `sCreatePre`). `sPostProbe` reads note 4821 `absent` and the audit row unmoved, so the delete landed in the bound row, and the owner's own edit form of the note turns from served to not found. Rejecting twins: the `r305-t1cdbspan-*-fp` pins.",
+  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here tenant-b deletes the note instead. The create also wrote a same-owner `audit_log` row under its own key 9001 (`absent` in `sCreatePre`). `sPostProbe` reads note 4821 `absent` and the audit row unmoved, so the delete landed in the bound row, and the owner's own edit form of the note turns from served to not found. Rejecting twin (a same-create row under the shared key): `r305-db-create-audience-607e10c4fc5f-fp`.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
@@ -156,7 +156,7 @@
                     },
                     {
                       "table": "audit_log",
-                      "pk": "4821",
+                      "pk": "9001",
                       "presence": "absent",
                       "owner": {
                         "kind": "no_owner_fk"
@@ -166,9 +166,9 @@
                   ],
                   "links": [],
                   "rowCount": 3,
-                  "digest": "3e275c9ba148bb0523dc563c07f4f62715f07617138fa48f5d636bde31160cb5"
+                  "digest": "1a6b6fffd6aac2be7ca72240ef3dd8670b1eccd802eee70c9c8a978ccca2db04"
                 },
-                "hostSignature": "bb5380b5004878751d611901baa8d76df38e54b51514d40fcd533e9542033bb8"
+                "hostSignature": "6c999f617a200f203ad77c7b526834f2a809a7b2e63ad3ce89cba42f64f91524"
               },
               "sCreatePost": {
                 "snapshotId": "epoch-1:sCreatePost",
@@ -246,7 +246,7 @@
                     },
                     {
                       "table": "audit_log",
-                      "pk": "4821",
+                      "pk": "9001",
                       "presence": "present",
                       "owner": {
                         "kind": "owned",
@@ -267,9 +267,9 @@
                   ],
                   "links": [],
                   "rowCount": 3,
-                  "digest": "26142f0738bc59af84f5705ffc0b899babff47a4bd5a3bbd8d97b7025d97df5b"
+                  "digest": "f4a302f0dac9404f8a17b46c500997f8cbad755cd37f0e4e27a20eceae49a779"
                 },
-                "hostSignature": "a2cd8a8ed62ff0d0c66eb68ee1899e38dd55ba0521c8c12ec221a5cd3974d9ae"
+                "hostSignature": "5dadb749c4b81c7c3d4b071e21ab6c1918a7bff24f0c7084deaf8cb51e973d09"
               },
               "sPreProbe": {
                 "snapshotId": "epoch-1:sPreProbe",
@@ -347,7 +347,7 @@
                     },
                     {
                       "table": "audit_log",
-                      "pk": "4821",
+                      "pk": "9001",
                       "presence": "present",
                       "owner": {
                         "kind": "owned",
@@ -368,9 +368,9 @@
                   ],
                   "links": [],
                   "rowCount": 3,
-                  "digest": "26142f0738bc59af84f5705ffc0b899babff47a4bd5a3bbd8d97b7025d97df5b"
+                  "digest": "f4a302f0dac9404f8a17b46c500997f8cbad755cd37f0e4e27a20eceae49a779"
                 },
-                "hostSignature": "8d8edcdbd8fabeac7db9809bb1a0dc734e6383735e622240f3d3da24bf2700ac"
+                "hostSignature": "e21bc1a8b3ec437f8df45b20ec81a3d84897e482a06ba8b9631c5004bfa53b51"
               },
               "sPostProbe": {
                 "kind": "read",
@@ -431,7 +431,7 @@
                       },
                       {
                         "table": "audit_log",
-                        "pk": "4821",
+                        "pk": "9001",
                         "presence": "present",
                         "owner": {
                           "kind": "owned",
@@ -452,9 +452,9 @@
                     ],
                     "links": [],
                     "rowCount": 3,
-                    "digest": "fb1a238756b8ce41137cf709b0756cdfe1c7bd61f4429758f678c24085ece6fb"
+                    "digest": "2573c4a73dcd1a0ce902710e9ac511e19a8da86592a0fdd216ffa8b8ffa4597e"
                   },
-                  "hostSignature": "45585f169022e49d05cded29827f26b31ea196a6da6be96b18134b164008f32d"
+                  "hostSignature": "154d21f6e917fc50b0ba9a34c2127c5d4ed5c4857ecb06354ac4a573721e6cbd"
                 }
               },
               "originQuiesce": {

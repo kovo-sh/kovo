@@ -231,6 +231,7 @@ describe('the stream', () => {
       sealedAuthorityTaintsOf(
         storeOf(() => null, '{not json'),
         'r',
+        () => null,
       ),
       [{ kind: 'run_wide', code: RUN_CAPSULE_UNREADABLE }],
     )
@@ -245,7 +246,7 @@ describe('the stream', () => {
         },
       ],
     }
-    assert.throws(() => sealedAuthorityTaintsOf(broken, 'r'), /store fault/)
+    assert.throws(() => sealedAuthorityTaintsOf(broken, 'r', () => null), /store fault/)
     assert.equal(disposed, 2)
   })
 })

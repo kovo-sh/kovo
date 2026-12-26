@@ -233,6 +233,49 @@ describe('sendBrokerProveHop -> recordBrokerExchange -> xff_ratelimit_bypass rou
     assert.equal(res.confirmed, true, JSON.stringify(res))
   })
 
+  test('a hop the broker held before its wire send still encloses the instant the target received it', async t => {
+    const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+    t.after(() => env[Symbol.dispose]())
+    let receivedAt = Number.NaN
+    const { origin } = await listenDisposable(t, (_req, res) => {
+      receivedAt = Date.now()
+      res.end('ok')
+    })
+    const grant: Grant = {
+      ...{ origin, tier: 2, allowLocalLab: true, personas: new Map() },
+      canRead: o => o === origin,
+      audit: () => undefined,
+    }
+    const broker = new RequestBroker({ rejectUnauthorized: false })
+    const factLog = new HostFactLog()
+    await sendBrokerProveHop({
+      factLog,
+      exchangeIdOf: () => 'held-1',
+      scriptRequest: {
+        ...{ method: 'GET', url: `${origin}/x`, headers: {} },
+        round: { kind: 'no_round', reason: 'test' },
+      },
+      brokerRequest: {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        ...{ origin, method: 'GET', pathAndQuery: '/x', headers: {} },
+      },
+      // The broker's `durationMs` starts at its wire send, so an admission wait before it is not in that duration.
+      execute: async req => {
+        await new Promise(r => setTimeout(r, 250))
+        return broker.executeHttp(req, grant, AbortSignal.timeout(4_000))
+      },
+      ...{ grant, actorTenant: null },
+      onRecordedUnadmitted: () => undefined,
+      onWireBodyRecorded: () => undefined,
+    })
+    const { startedAt = Number.NaN, endedAt = Number.NaN } = factLog.getExchange('held-1') ?? {}
+    assert.ok(
+      startedAt <= receivedAt && receivedAt <= endedAt,
+      `${startedAt} ${receivedAt} ${endedAt}`,
+    )
+  })
+
   test('clean twin: a peer-socket limiter rejects in the kernel, not at attestation (0 FP)', async t => {
     const { res } = await brokeredRound(t, 'peer_socket', true)
     assert.equal(res.confirmed, false)

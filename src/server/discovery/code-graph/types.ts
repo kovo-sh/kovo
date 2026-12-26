@@ -157,6 +157,8 @@ export interface BuildStats {
   readonly oversizeSkipped: number
   /** Skipped paths per reason (absent reason = none). */
   readonly skipped: Readonly<Partial<Record<SkipReason, number>>>
+  /** Parser threads whose files were all accounted for (one per shard, plus one per restart after a failed file). */
+  readonly workerShards: number
   /** Indexed files holding at least one syntax-error region (the region itself is not extracted). */
   readonly parseErrorFiles: number
   readonly walkMs: number

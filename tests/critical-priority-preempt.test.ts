@@ -24,6 +24,7 @@ import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import {
   memoryBoard,
   placementLane,
+  preEnqueueCpuLane,
   withPlacementLane,
   type WaiterBoard,
 } from '../scripts/lib/pool-scheduler-priority.mts'
@@ -178,11 +179,15 @@ describe('pool-scheduler P0 placement', () => {
     assert.equal(lane, 'critical')
     assert.equal(withPlacementLane(env, undefined), env)
     assert.equal(placementLane(undefined, withPlacementLane(env, null)), 'normal')
+    // On its node the critical check also runs ahead of the coding workers; any other one yields to them.
+    assert.equal(preEnqueueCpuLane(withPlacementLane(env, 'critical')), 'speculative')
+    assert.equal(preEnqueueCpuLane(withPlacementLane(env, 'high')), 'advisory')
+    assert.equal(preEnqueueCpuLane(env), 'advisory')
   })
 
-  it('a critical coding-worker / pre-enqueue-check is placed past gate_cores_reserved; normal waits', () => {
+  it('a critical coding-worker / pre-enqueue-check / kernel-review is placed past gate_cores_reserved; normal waits', () => {
     const inflight = gateInflight(20)
-    for (const job of ['coding-worker', 'pre-enqueue-check']) {
+    for (const job of ['coding-worker', 'pre-enqueue-check', 'kernel-review']) {
       const normal = selectNode([node()], job, inflight, { priority: 'normal' }) as Decision
       const p0 = selectNode([node()], job, inflight, { priority: 'critical' }) as Decision
       assert.deepEqual([normal.action, normal.reason], ['wait', 'gate_cores_reserved'], job)

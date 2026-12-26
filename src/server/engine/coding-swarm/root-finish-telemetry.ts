@@ -18,7 +18,11 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
-import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
+import {
+  renderPersonaAuth401Counts,
+  renderPersonaLoginRedirects,
+  type PersonaSendTally,
+} from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -63,11 +67,11 @@ export function openLeadSplitOf(oracles: readonly (string | null)[]): OpenLeadSp
   return { authz: tagged.length - nonAuthz, nonAuthz, untagged: oracles.length - tagged.length }
 }
 
-/** `unassigned_leads=N (authz=A non_authz=B untagged=C)`, elided (lossless) at zero. */
+/** `open_leads=N (authz=A non_authz=B untagged=C)`, elided (lossless) at zero. */
 function openLeadSegment(s: OpenLeadSplit): RootFooterSegment[] {
   const total = splitTotal(s) + s.untagged
-  const text = `unassigned_leads=${total} (authz=${s.authz} non_authz=${s.nonAuthz} untagged=${s.untagged})`
-  return total === 0 ? [] : [{ key: 'unassigned_leads', text }]
+  const text = `open_leads=${total} (authz=${s.authz} non_authz=${s.nonAuthz} untagged=${s.untagged})`
+  return total === 0 ? [] : [{ key: 'open_leads', text }]
 }
 
 /** Prove keys (`oracle` + `opId`, else `pathTemplate`) whose LATEST verdict is a transport failure (`http_error`). */
@@ -176,9 +180,15 @@ export interface RootFooterFacts {
   readonly activeChildren: number
   /** The running sub-workers by mode (`active_finders`, `active_provers`). */
   readonly activeModes: WorkerModeCounts
-  /** Board leads in state `open`: not claimed, acquitted or confirmed (`unassigned_leads`; raw counts, never a gate). */
-  readonly unassignedLeads: OpenLeadSplit
+  /** Finders the Root spawned that wait for a slot (`queued_finders`). */
+  readonly queuedFinders: number
+  /** Open leads still waiting for the prover the host starts on each (`queued_provers`). */
+  readonly queuedProvers: number
+  /** Board leads in state `open`: not claimed, acquitted or confirmed (raw counts, never a gate). */
+  readonly openLeads: OpenLeadSplit
   readonly maxChildren: number
+  /** Finder spawns still admitted (`idle_worker_slots`): a running prover takes none of them. */
+  readonly idleSlots: number
   /** Settled sub-worker reports `wait_for_workers` has not delivered yet (`uncollected_reports`). */
   readonly uncollectedReports: number
   readonly provesRun: OracleClassSplit
@@ -266,10 +276,10 @@ const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
       ]
 
 /**
- * The footer's segments in render order. Elided segments (`active_finders`, `unassigned_leads`, `unproved_*`, `uncollected_reports`,
+ * The footer's segments in render order. Elided segments (`queued_finders`, `open_leads`, `unproved_*`, `uncollected_reports`,
  * `transport_error_unresolved`, `reject_split`, `status_403`,
  * `board_leads`, `refused_writes`, `unanchored_sibling_files`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
- * `unvisited_graph_*` on a run without a code graph). `active_provers`, `proves_run`,
+ * `unvisited_graph_*` on a run without a code graph). `active_finders`, `active_provers`, `queued_provers`, `proves_run`,
  * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
  * `declared_spec_ops` always render, zeros included.
  */
@@ -280,14 +290,13 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   return [
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
-    ...counted('active_finders', f.activeModes.finder),
+    { key: 'active_finders', text: `active_finders=${f.activeModes.finder}` },
     { key: 'active_provers', text: `active_provers=${f.activeModes.prover}` },
-    ...openLeadSegment(f.unassignedLeads),
+    ...counted('queued_finders', f.queuedFinders),
+    { key: 'queued_provers', text: `queued_provers=${f.queuedProvers}` },
+    ...openLeadSegment(f.openLeads),
     ...unprovedSegments(f.surface.unproved),
-    {
-      key: 'idle_worker_slots',
-      text: `idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)}`,
-    },
+    { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
     ...counted('uncollected_reports', f.uncollectedReports),
     { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
@@ -308,6 +317,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
       : []),
     ...spaced('persona_exchanges', renderPersonaExchanges(f.personaExchanges)),
     ...spaced('persona_401', renderPersonaAuth401Counts(f.authenticatedSends)),
+    ...spaced('persona_login_redirect', renderPersonaLoginRedirects(f.authenticatedSends)),
     ...spaced('target_surface_collapsed', f.surfaceCollapse),
     ...counted('board_leads', f.boardLeads),
     ...counted('refused_writes', f.refusedWrites),
@@ -340,7 +350,7 @@ export interface RootFooterDeltaState {
 /** Open work the Root can act on now, repeated on every delta until zero (all but `idle_worker_slots` elide at zero). */
 function standsOpen({ key, text }: RootFooterSegment): boolean {
   switch (key) {
-    case 'unassigned_leads':
+    case 'open_leads':
     case 'unproved_source_routes':
     case 'unproved_cross_persona_2xx':
     case 'unproved_delete_beside_collection_403':

@@ -12,6 +12,7 @@
  *  - pre-enqueue tree checks (`node scripts/lib/pre-enqueue-check.mts tree ...`, never a worker-gate.sh run):
  *    `laneExecCmd` runs the command through the helper's exec mode, so the node check and every child it spawns
  *    (tsc, static ratchets, the fast suites) run in the lane, inside the lane's transient `systemd-run --user --scope`.
+ *    The lane is `advisory`, or `speculative` for a critical job (pool-scheduler-priority `preEnqueueCpuLane`).
  */
 export type GatePriorityLane = 'landing' | 'speculative' | 'advisory'
 

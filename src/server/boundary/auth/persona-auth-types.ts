@@ -22,6 +22,7 @@ import type { PersonaLoginAdapter, PersonaLoginConfig } from '../../../domain.ts
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
+import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 export type PersonaAuthErrorCode =
@@ -297,6 +298,8 @@ export interface PersonaAuthStrategyDeps {
     url: string,
     init: RequestInit,
     target: ValidatedCredentialTarget,
+    /** Why this request is sent, for the run timeline; it never changes what goes on the wire. */
+    purpose: LoginRequestPurpose,
     signal?: AbortSignal,
     timeoutMs?: number,
     tenantId?: string | null,

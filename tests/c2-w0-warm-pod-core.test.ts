@@ -137,10 +137,11 @@ test('measured RSS sizes standby depth instead of the cgroup limit, and falls ba
   assert.equal(forkSetRssOf(stats, [...set, 'missing']).kind, 'unmeasured')
   assert.equal(forkSetRssOf('kovo-lab-fork-a\t-- / --\n', ['kovo-lab-fork-a']).kind, 'unmeasured')
 
-  const ledger = new LabForkRssLedger()
+  const ledger = new LabForkRssLedger(() => {})
   const none = { kind: 'none' } as const
-  const host = { readyStandbys: 0, hostAvailableBytes: 16 * GIB }
-  const load = { observedBootMs: null, demand: 3, ...host }
+  const demand = { armed: true, waiting: 0, activeNonIdle: 3, arrivalsInFastestBootWindow: 0 }
+  const host = { hostAvailableBytes: 16 * GIB, hostCpus: 8, forkCpus: 1 }
+  const load = { ...demand, stocked: 0, launching: 0, ...host }
   const estimate = ledger.forkMemoryBytes('run-1', '4g', none)
   assert.equal(estimate, 4 * GIB) // limit-only until a fork set is measured
   assert.equal(resolveLabForkStandbyDepth({ ...load, forkMemoryBytes: estimate }).depth, 2)

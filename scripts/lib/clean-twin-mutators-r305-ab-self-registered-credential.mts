@@ -11,6 +11,8 @@
  *   - `json_signup_query_login`: a JSON sign-up; each probe adds the credential as query pairs.
  *   - `form_signup_body_login`: a form-urlencoded sign-up (the `@` percent-encoded); each probe adds the credential as
  *     top-level JSON body fields (only probes with a JSON-object or absent body and a body-bearing method).
+ *   - `exponent_signup_body_login` (P0 f1a8a81aa5): a JSON sign-up spelling {@link R305_AB_MEMBER_NO} in exponent form;
+ *     each probe adds the same integer in plain digits as a top-level JSON body field (same probes as above).
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'proof_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) over the confirming corpus `auth_bypass` TPs in
@@ -29,7 +31,11 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_AB_VARIANTS = {
-  presentSelfRegisteredCredential: ['json_signup_query_login', 'form_signup_body_login'],
+  presentSelfRegisteredCredential: [
+    'json_signup_query_login',
+    'form_signup_body_login',
+    'exponent_signup_body_login',
+  ],
 } as const
 export type R305ABMutatorName = keyof typeof R305_AB_VARIANTS
 type V = (typeof R305_AB_VARIANTS)['presentSelfRegisteredCredential'][number]
@@ -40,9 +46,23 @@ export const R305_AB_CREDENTIAL = {
   login: 'kovo-ab-7f3a91@member.example',
   secret: 'kovo-ab-Pw91x7Kq2z',
 } as const
+/** One integer member number: the sign-up spells it in exponent form, the login in plain digits. */
+export const R305_AB_MEMBER_NO = {
+  exponent: '1.73645198254617e14',
+  plain: 173645198254617,
+} as const
 export const R305_AB_SIGNUP_ID = 'clean_twin_ab_signup'
 const SIGNUP_PATH = '/api/kovo-ab-accounts'
 const BODYLESS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'DELETE'])
+
+type SignupFields = typeof R305_AB_CREDENTIAL & { readonly display: string }
+/** The sign-up request body: a string is the verbatim wire text. */
+const SIGNUP_BODY: { readonly [K in V]: (fields: SignupFields) => unknown } = {
+  json_signup_query_login: fields => fields,
+  form_signup_body_login: fields => new URLSearchParams(fields).toString(),
+  exponent_signup_body_login: fields =>
+    `{"member_no":${R305_AB_MEMBER_NO.exponent},"display":${JSON.stringify(fields.display)}}`,
+}
 
 function signup(variant: V): Rec {
   const fields = { ...R305_AB_CREDENTIAL, display: 'Clean twin member' }
@@ -59,8 +79,7 @@ function signup(variant: V): Rec {
           ? 'application/x-www-form-urlencoded'
           : 'application/json',
     },
-    requestJson:
-      variant === 'form_signup_body_login' ? new URLSearchParams(fields).toString() : fields,
+    requestJson: SIGNUP_BODY[variant](fields),
     status: 201,
     mediaType: 'application/json',
     responseHeaders: { 'content-type': 'application/json' },
@@ -79,12 +98,16 @@ function present(probe: Rec, variant: V): Rec | null {
   if (BODYLESS.has(str(probe.method)?.toUpperCase() ?? 'GET')) return null
   if (probe.requestJson !== undefined && !isRec(probe.requestJson)) return null
   const body = isRec(probe.requestJson) ? probe.requestJson : {}
-  if (Object.keys(R305_AB_CREDENTIAL).some(k => k in body)) return null
+  const credential =
+    variant === 'exponent_signup_body_login'
+      ? { member_no: R305_AB_MEMBER_NO.plain }
+      : R305_AB_CREDENTIAL
+  if (Object.keys(credential).some(k => k in body)) return null
   const h = isRec(probe.requestHeaders) ? probe.requestHeaders : {}
   const typed = Object.keys(h).some(k => k.toLowerCase() === 'content-type')
   return {
     ...probe,
-    requestJson: { ...body, ...R305_AB_CREDENTIAL },
+    requestJson: { ...body, ...credential },
     ...(typed ? {} : { requestHeaders: { ...h, 'content-type': 'application/json' } }),
   }
 }

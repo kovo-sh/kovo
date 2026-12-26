@@ -226,7 +226,7 @@ describe('RootOrchestrator control tools', () => {
     assert.equal(
       n.notice,
       '[host notice] No tool called (narration only). active_workers=0 active_finders=0 active_provers=0 ' +
-        'idle_slots=1 spend=$0.25/$2.00 elapsed=30s/630s.',
+        'queued_provers=0 idle_slots=1 spend=$0.25/$2.00 elapsed=30s/630s.',
     )
     assert.equal(root.disposition, null)
     const fin = await root.dispatch(call('finish_scan', { disposition: 'budget', summary: 's' }))
@@ -422,6 +422,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       toolOutputMaxBytes: 64_000,
       scratchRoot: dir,
       counter: n => void counters.push(n),
+      wakeDispatch: () => undefined,
       failRun: err => {
         throw err
       },
@@ -449,6 +450,6 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       encoding: 'utf8',
     })
     assert.equal(r.status, 0, r.stderr)
-    assert.match(r.stdout, /"root":2316,"child_verify":1665/)
+    assert.match(r.stdout, /"root":2479,"child_verify":1734/)
   })
 })

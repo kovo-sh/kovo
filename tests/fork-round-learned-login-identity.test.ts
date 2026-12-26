@@ -33,7 +33,7 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   type SequentialDenialExchange,
@@ -205,7 +205,7 @@ async function proveOnFork(
             origin: (await serveUniverse(t, twin, secretOf)).origin,
             dbSnapshots: { kind: 'unavailable', reason: 'test_no_fork_db' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => undefined,
           },

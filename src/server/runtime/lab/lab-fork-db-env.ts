@@ -48,8 +48,8 @@ export type LabForkDbEnvRewrite =
     }
   /**
    * Booted lab, SQLite on the primary's named data volume (env- or code-configured): the env stays verbatim and the
-   * fork mounts its own clone of `volume` instead of it, with the `S_0` fork file (`forkFile`, a sibling of the live
-   * file inside that volume) moved over `liveFile` and the live file's `-wal` / `-shm` / `-journal` removed.
+   * fork mounts its own copy of `volume` instead of it (`lab-fork-sqlite-s0.ts`), with `S_0` at `liveFile` and none of
+   * the live file's journals.
    */
   | {
       readonly kind: 'exact_volume_clone'
@@ -57,7 +57,6 @@ export type LabForkDbEnvRewrite =
       readonly extraEnv: Record<string, string>
       readonly volume: LabPrimaryVolume
       readonly liveFile: string
-      readonly forkFile: string
     }
   /**
    * Server engines: the env stays verbatim; the fork runs on its own `--internal` bridge where a clone of each live server
@@ -79,31 +78,10 @@ export type LabForkSqliteVolumeClone = {
   readonly volume: LabPrimaryVolume
 }
 
-/** One live DB and its checked-out fork (index-aligned members of one universe tuple). */
+/** One live DB and what replaces it in a fork (index-aligned members of one universe tuple). */
 export interface LabForkDbPair {
   readonly live: DbConnection
   readonly fork: DbConnection
-}
-
-/**
- * The pairs a checkout of `live` would rewrite, before any fork exists: a SQLite fork is a sibling file of the live one
- * under a host-minted name (`lab-universe-pool.ts`), so the rewrite's answer is the one every checkout gets.
- */
-export function s0ForkDbPairs(
-  live: LabUniverseMembers,
-): readonly [LabForkDbPair, ...LabForkDbPair[]] {
-  const pairOf = (conn: DbConnection): LabForkDbPair => ({
-    live: conn,
-    fork:
-      conn.engine === 'sqlite'
-        ? {
-            ...conn,
-            file: posix.join(posix.dirname(conn.file), 'kovo-fork-0000000000000000.sqlite'),
-          }
-        : conn,
-  })
-  const [head, ...rest] = live
-  return [pairOf(head), ...rest.map(pairOf)]
 }
 
 export const REFUSED_UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const
@@ -193,7 +171,6 @@ export function rewriteForkDbEnv(input: {
               extraEnv: { ...input.extraEnv },
               volume: data.volume,
               liveFile: live.file,
-              forkFile: fork.file,
             }
           : { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       const shared =

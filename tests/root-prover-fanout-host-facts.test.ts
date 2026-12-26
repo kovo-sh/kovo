@@ -152,9 +152,10 @@ describe('the unproved facts', () => {
     for (const persona of ['alice', 'bob']) answer('DELETE', '/keys/7', persona, 204)
     answer('GET', '/keys', 'bob', 403)
     const facts = (): RootFooterFacts => ({
-      ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null, maxChildren: 0, activeChildren: 0 },
+      ...{ budgetUsd: 10, spendUsd: 0, secondsLeft: null },
+      ...{ maxChildren: 0, activeChildren: 0, idleSlots: 0, queuedFinders: 0, queuedProvers: 0 },
       activeModes: { finder: 0, prover: 0 },
-      unassignedLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
+      openLeads: { authz: 0, nonAuthz: 0, untagged: 0 },
       uncollectedReports: 0,
       provesRun: { authz: 0, nonAuthz: 0 },
       confirmed: { authz: 0, nonAuthz: 0 },

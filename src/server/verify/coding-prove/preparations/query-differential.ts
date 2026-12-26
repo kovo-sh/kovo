@@ -1,6 +1,9 @@
 /**
  * Host preparation of `query_differential` (`layer: verify`): completes the round's boolean pairs (host-replayed base /
- * second pair when missing) into one six-arm window (`sixArmWindow`). A window the kernel would reject `true_arm_error`
+ * second pair when missing) into one six-arm screen (`sixArmWindow`). A screen with no defect but its missing schedule
+ * entropy earns the first-order proof window (`randomizedWindow`: 16 fresh pairs, each orientation a CSPRNG bit drawn
+ * after every pre-window exchange), so a target that fails the screen costs six requests, never 34. A round sends at most
+ * one proof window: a second draw would double the kernel's false-confirmation bound. A screen the kernel would reject `true_arm_error`
  * over a 2xx baseline is followed by the untried boolean styles' windows; a rejected round whose recorded true / false
  * stores were each followed by one identical handle-free read (`recordedTrigger`) by a two-step `store -> trigger`
  * schedule: the host mints K fresh pairs, draws each pair's orientation (true first or false first) by CSPRNG only after
@@ -17,7 +20,9 @@ import { randomInt } from 'node:crypto'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { queryDifferentialOutcomeOf } from '../../inline/non-authz-dispatch.ts'
 import {
+  FIRST_ORDER_PAIR_FLOOR,
   STORED_SCHEDULE_PAIR_FLOOR,
+  type RandomizedSchedule,
   type StoredInjectedStep,
   type StoredPolarity,
   type StoredSchedule,
@@ -28,8 +33,10 @@ import {
   judgeQueryDiffRound,
   queryDiffClassOf,
   sealContainmentRound,
+  sealRandomizedRound,
   sealSixArmRound,
   sealStoredRound,
+  type JudgedQueryDiffRound,
   type QueryDiffEvidence,
   type QueryDiffFallback,
 } from '../projector/builders/query-differential.ts'
@@ -108,25 +115,38 @@ async function replayWindows(
   const abba = [trueEx, falseEx, pair2.trueEx, pair2.falseEx]
   const first = await sixArmWindow(replayCtx, baselineEx, abba)
   if (first.kind === 'refused') return { ...first, path }
-  const judgeWindow = (window: HostSixArmWindow) =>
-    buffer.judge(port => judgeQueryDiffRound(port, sealSixArmRound(core, state, vulnClass, window)))
+  let proofWindowSent = false
+  /** The window's screen verdict, or its randomized schedule's when entropy is the screen's one missing premise. */
+  const judgeWindow = async (window: HostSixArmWindow): Promise<JudgedQueryDiffRound> => {
+    const screen = buffer.judge(port =>
+      judgeQueryDiffRound(port, sealSixArmRound(core, state, vulnClass, window)),
+    )
+    if (screen.verdict.reasonCode !== 'schedule_entropy_too_low') return screen
+    const schedule = await randomizedWindow(replayCtx, baselineEx, window)
+    if (schedule === null) return screen
+    proofWindowSent = true
+    return buffer.judge(port =>
+      judgeQueryDiffRound(port, sealRandomizedRound(core, state, vulnClass, schedule)),
+    )
+  }
   const fallbacks: QueryDiffFallback[] = []
-  const firstJudged = judgeWindow(first.window)
+  const firstJudged = await judgeWindow(first.window)
   let confirmed: boolean = firstJudged.verdict.confirmed
-  if (firstJudged.verdict.reasonCode === 'true_arm_error' && isHttp2xx(baselineEx.status)) {
+  const framesBroken = !proofWindowSent && firstJudged.verdict.reasonCode === 'true_arm_error'
+  if (framesBroken && isHttp2xx(baselineEx.status)) {
     for await (const { style: label, arms } of untriedBooleanStyleReplays(replayCtx)) {
       const styled = await sixArmWindow(replayCtx, baselineEx, arms)
       if (styled.kind === 'refused') {
         fallbacks.push({ label, ...styled })
         continue
       }
-      const judged = judgeWindow(styled.window)
+      const judged = await judgeWindow(styled.window)
       fallbacks.push({ label, kind: 'judged', judged })
       confirmed = judged.verdict.confirmed
-      if (confirmed) break
+      if (proofWindowSent) break
     }
   }
-  const trigger = confirmed ? null : recordedTrigger(state, trueEx, falseEx)
+  const trigger = confirmed || proofWindowSent ? null : recordedTrigger(state, trueEx, falseEx)
   if (trigger !== null) {
     const label = 'store_then_trigger'
     const stored = await storedRandomizedWindow(replayCtx, baselineEx, trigger)
@@ -166,6 +186,41 @@ async function sixArmWindow(
   const recorded = recordedWindow(ctx.state, baselineEx, abba)
   if (recorded !== null) return { kind: 'replayed', window: recorded }
   return replayHostSixArmWindow(ctx, baselineEx, abba[0]!, abba[1]!)
+}
+
+/** `k` pairs' flat injected polarities, each pair's orientation one independent uniform CSPRNG bit (never redrawn). */
+export const drawFirstOrderSchedule = (
+  k: number = FIRST_ORDER_PAIR_FLOOR,
+): readonly StoredPolarity[] =>
+  Array.from({ length: k }, () => randomInt(2) === 0).flatMap((trueFirst): StoredPolarity[] =>
+    trueFirst ? ['true', 'false'] : ['false', 'true'],
+  )
+
+/**
+ * The first-order proof window: K = 16 fresh pairs of the screen's own frame with pairwise-disjoint canary words, then,
+ * after every pre-window exchange committed, the orientation draw and one strict chain of `base_1`, `base_2` and the
+ * pairs' arms: 34 exchanges. `null`: the screen's arms carry no host mint record. Transport failures throw.
+ */
+async function randomizedWindow(
+  ctx: QueryDiffReplayContext,
+  baselineEx: RecordedRoundExchange,
+  { true_1, false_1 }: HostSixArmWindow,
+): Promise<RandomizedSchedule<RecordedRoundExchange> | null> {
+  const pairs = mintDisjointFreshPairs(ctx, true_1, false_1, FIRST_ORDER_PAIR_FLOOR)
+  if (pairs === null) return null
+  ctx.core.onCounter?.('coding_prove.query_diff.first_order_randomized_replay')
+  const polarities = drawFirstOrderSchedule()
+  const base_1 = await ctx.replay(baselineEx, [])
+  const base_2 = await ctx.replay(baselineEx, [])
+  const injected: { polarity: StoredPolarity; arm: RecordedRoundExchange }[] = []
+  for (const [i, polarity] of polarities.entries()) {
+    const pair = pairs[Math.floor(i / 2)]!
+    const arm = await (polarity === 'true'
+      ? ctx.replay(true_1, pair.t)
+      : ctx.replay(false_1, pair.f))
+    injected.push({ polarity, arm })
+  }
+  return { scheduleCustody: 'host_randomized', baselines: [base_1, base_2], injected }
 }
 
 /**

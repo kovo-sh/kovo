@@ -30,7 +30,7 @@ import { decodeRequestArgsMeta } from '../../protocol/operation-args.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import type { HydratableEntry } from '../ir/transcript-entry.ts'
 import type { HostWireAuthCustody } from '../../core/ports/kernel-host-ports.ts'
-import type { FactExchange, FoldedHeaders } from '../fact-graph/types.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import { sameImpactTarget, type BindingStep } from '../invariants/impact-step-binding.ts'
 import {
   isHostVerifiedExchangeWitness,
@@ -127,12 +127,19 @@ import {
 
 /** Production custody modes (`SealCustody`), or `offline_snapshot`: untimed corpus transcripts (tests only). */
 type Custody = SealCustody | 'offline_snapshot'
+/** The one folded request header record (`headerRecord`) of a sealed request; read it only past `headerPlaneUnread`. */
+type FoldedHeaders = Readonly<Record<string, string>>
+type SealedRequest = Omit<SealInputRequest, 'headers'> & {
+  readonly headers: FoldedHeaders
+  /** The request's own header lines (`null` = never recorded); a carrier's lines win over them. */
+  readonly lines: WireHeaderLines | null
+}
 type Placed = {
   readonly kind: 'exchange'
   readonly x: SealInput
   readonly arm: WindowArm
   /** The sealed request (`null` = response-only exchange: every request dimension is unobserved). */
-  readonly req: SealInputRequest | null
+  readonly req: SealedRequest | null
   /** The recorded multi-value header planes (`null` = no carrier: only the request header record is known). */
   readonly wire: SealInputWireCarrier | null
   /** C104a W0-A1: sealed broker wire-auth custody (only the fact-graph adapter carries it; `null` = unattested). */
@@ -162,7 +169,7 @@ const isUnobservedFact = (c: object): c is UnobservedFact =>
   Reflect.get(c, 'kind') === 'unobserved' && typeof Reflect.get(c, 'suffix') === 'string'
 
 /** Same normalized http(s) origin: unparseable is unobserved, a different origin contradicts. */
-function originReason(a: SealInputRequest, b: SealInputRequest): EvidenceUnboundReason | null {
+function originReason(a: SealedRequest, b: SealedRequest): EvidenceUnboundReason | null {
   const [oa, ob] = [normalizeHttpOrigin(a.origin), normalizeHttpOrigin(b.origin)]
   if (oa === null || ob === null) return 'unobserved_fact'
   return oa === ob ? null : 'origin_mismatch'
@@ -173,8 +180,9 @@ const isLossy = (body: SealInputRequest['body']): body is PreParsedLossyBody =>
 const wireText = (body: SealInputRequest['body']): string | undefined =>
   typeof body === 'string' ? body : undefined
 
-/** The carrier recorded no request header plane: no header-reading dimension or decode may treat it as empty. */
-const headersUnrecorded = (p: Placed): boolean => p.wire !== null && p.wire.requestHeaders === null
+/** Custody recorded no request header plane: no header-reading dimension or decode may treat it as empty. */
+const headersUnrecorded = (p: Placed): boolean =>
+  p.req !== null && headerLinesOf(p, 'request') === null
 /**
  * The recorded request plane repeats a (case-insensitive) header name. Joined lines are indistinguishable from one
  * line holding the joined text, and servers pick one copy (first-wins `Authorization`, `; `-joined `cookie`), so no
@@ -190,7 +198,7 @@ function repeatsHeaderName(p: Placed): boolean {
  */
 const headerPlaneUnread = (p: Placed): boolean => headersUnrecorded(p) || repeatsHeaderName(p)
 
-const codecOperation = (x: SealInput, r: SealInputRequest) =>
+const codecOperation = (x: SealInput, r: SealedRequest) =>
   requestOperation({
     origin: r.origin,
     method: r.method,
@@ -217,11 +225,11 @@ function eventBodyDecode(body: WireBody): EventBodyDecode {
     : { kind: 'undecodable' }
 }
 
-const headerPlane = (r: SealInputRequest): HeaderPlane => ({
+const headerPlane = (r: SealedRequest): HeaderPlane => ({
   requestHeaders: r.headers,
   attestedAuthHeaders: r.attestedAuthHeaders,
 })
-const bindingStep = (x: SealInput, r: SealInputRequest): BindingStep => ({
+const bindingStep = (x: SealInput, r: SealedRequest): BindingStep => ({
   method: r.method,
   pathAndQuery: x.target,
   status: x.status,
@@ -233,8 +241,8 @@ const bindingStep = (x: SealInput, r: SealInputRequest): BindingStep => ({
 /** First unbound reason of one request-side dimension between two sealed, requested exchanges (`null` = bound). */
 function requestDimensionReason(
   dimension: Exclude<EvidenceBindingDimension, 'delta'>,
-  claim: Placed & { readonly req: SealInputRequest },
-  cite: Placed & { readonly req: SealInputRequest },
+  claim: Placed & { readonly req: SealedRequest },
+  cite: Placed & { readonly req: SealedRequest },
 ): EvidenceUnboundReason | null {
   // R3-05: every dimension but `origin` reads the request headers; an unrecorded plane is not an empty one.
   if (dimension !== 'origin' && (headerPlaneUnread(claim) || headerPlaneUnread(cite)))
@@ -350,7 +358,7 @@ function assertNeverDimension(d: never): never {
   throw new TypeError(`unknown evidence binding dimension ${JSON.stringify(d)}`)
 }
 
-type Requested = Placed & { readonly req: SealInputRequest }
+type Requested = Placed & { readonly req: SealedRequest }
 const requested = (p: Placed): p is Requested => p.req !== null
 /** The delta baseline is the readback's own read: same origin, principal and request header plane. */
 const SAME_READ = ['origin', 'principal', 'requestPlane'] as const
@@ -428,7 +436,7 @@ function planeJson(p: Placed, plane: WirePlane): DecodedRequestValue<unknown> {
 /** The recorded header lines of one plane (`null` = never recorded). */
 function headerLinesOf(p: Placed, plane: WirePlane): WireHeaderLines | null {
   if (p.wire !== null) return plane === 'request' ? p.wire.requestHeaders : p.wire.responseHeaders
-  return plane === 'request' && p.req !== null ? headerLines(p.req.headers) : null
+  return plane === 'request' && p.req !== null ? p.req.lines : null
 }
 
 function sealView(
@@ -436,7 +444,6 @@ function sealView(
   custody: Custody,
   excluded: ReadonlyMap<string, UnobservedRejectSuffix>,
   auth: ReadonlyMap<string, SealedWireAuthCustody>,
-  instants: ReadonlyMap<string, number>,
 ): EvidenceView {
   const exchanges = inheritRevalidatedContent(sealed)
   const slots = new WeakMap<object, Slot>()
@@ -493,21 +500,6 @@ function sealView(
         return assertNeverCustody(custody)
     }
   }
-  /**
-   * `a` surely completed before `b` was sent, over the compared arms (`null` = no order). Wholly zero-width arms of one
-   * epoch are host instants and order strictly by stamp, in `seq` order; one beside a span or an unstamped arm is
-   * malformed and orders nothing.
-   */
-  const orderOver = (arms: readonly Placed[]): ((a: Placed, b: Placed) => boolean) | null => {
-    if (orderable(arms)) return (a, b) => precedes(a.arm, b.arm)
-    const at = new Map<Placed, WindowArm>()
-    for (const p of arms) {
-      const instant = instants.get(p.x.exchangeId)
-      if (instant === undefined || p.x.epoch.id !== arms[0]?.x.epoch.id) return null
-      at.set(p, { seq: p.x.seq, hostOrder: { sent: instant, done: instant } })
-    }
-    return (a, b) => precedes(at.get(a)!, at.get(b)!)
-  }
   const read = <T>(att: Attested<T>): T => {
     const slot = slots.get(att)
     if (slot?.kind !== 'value') throw new EvidenceViewForeignRefError('read')
@@ -516,21 +508,19 @@ function sealView(
   const order = (a: AttestedExchangeRef, b: AttestedExchangeRef): HostOrderRelation => {
     const pa = placed(a, 'order')
     const pb = placed(b, 'order')
-    const lies = orderOver([pa, pb])
-    if (lies === null) return 'unordered'
-    if (lies(pa, pb)) return 'before'
-    return lies(pb, pa) ? 'after' : 'concurrent'
+    if (!orderable([pa, pb])) return 'unordered'
+    if (precedes(pa.arm, pb.arm)) return 'before'
+    return precedes(pb.arm, pa.arm) ? 'after' : 'concurrent'
   }
   const placeIn = (handle: AttestedExchangeRef, window: HostWindow): WindowPlacement => {
     const x = placed(handle, 'placeIn')
     const open = window.open === null ? null : placed(window.open, 'placeIn')
     const close = window.close === null ? null : placed(window.close, 'placeIn')
-    const lies = orderOver([x, ...(open ? [open] : []), ...(close ? [close] : [])])
-    if (lies === null) return 'unplaced'
-    if (open && lies(x, open)) return 'before'
-    if (close && lies(close, x)) return 'after'
-    const afterOpen = open === null || lies(open, x)
-    const beforeClose = close === null || lies(x, close)
+    if (!orderable([x, ...(open ? [open] : []), ...(close ? [close] : [])])) return 'unplaced'
+    if (open && precedes(x.arm, open.arm)) return 'before'
+    if (close && precedes(close.arm, x.arm)) return 'after'
+    const afterOpen = open === null || precedes(open.arm, x.arm)
+    const beforeClose = close === null || precedes(x.arm, close.arm)
     return afterOpen && beforeClose ? 'inside' : 'overlapping'
   }
   // C95 K2-W0-A: the delta dimension judges sealed events (`delta.ts`) the seal decodes from its own raw custody.
@@ -791,19 +781,17 @@ interface Admitted {
   readonly excluded: ReadonlyMap<string, UnobservedRejectSuffix>
   /** C104a W0-A1: sealed wire-auth custody per admitted exchange id (absent = unattested). */
   readonly auth: ReadonlyMap<string, SealedWireAuthCustody>
-  /** Host event number of each admitted exchange with a zero-width stamp (`FactExchange.hostInstant`). */
-  readonly instants: ReadonlyMap<string, number>
 }
 const NO_AUTH: ReadonlyMap<string, SealedWireAuthCustody> = new Map()
-const NO_INSTANTS: ReadonlyMap<string, number> = new Map()
 
+const isHeaderLines = (h: SealInputRequest['headers'] | undefined): h is WireHeaderLines =>
+  Array.isArray(h)
 /**
  * Header lines of a recorded header record: one line per string value, a multi-value entry expanded in recorded order.
  * A non-string value makes the whole plane unrecorded (`null`), never a silently dropped line.
  */
-function headerLines(
-  headers: WireHeadersLike | Readonly<Record<string, string>> | null | undefined,
-): WireHeaderLines | null {
+function headerLines(headers: SealInputRequest['headers'] | undefined): WireHeaderLines | null {
+  if (isHeaderLines(headers)) return headers
   if (headers === null || headers === undefined || typeof headers !== 'object') return null
   const lines: (readonly [string, string])[] = []
   for (const [name, value] of Object.entries(headers)) {
@@ -821,7 +809,7 @@ function headerLines(
  * The request header record `bind()` reads: every value of one case-insensitive name joined in recorded order (RFC 9110
  * 5.3), so `X-Mode` and `x-mode` never fold last-wins into one value.
  */
-export function headerRecord(lines: WireHeaderLines | null): FoldedHeaders {
+function headerRecord(lines: WireHeaderLines | null): FoldedHeaders {
   const joined = new Map<string, string[]>()
   for (const [raw, value] of lines ?? []) {
     const name = raw.trim().toLowerCase()
@@ -871,10 +859,11 @@ function custodyResponseBody(custody: WireBodyCustody | null, frame: ResponseFra
  * (raw text, decode, walk, operation / object binding, event custody) ever reads its stand-in spelling as wire text.
  * Host-recorded bytes (raw archive bytes with NUL bytes, a transfer-encoded part) are the recorded wire: observed.
  */
-const observedRequest = (r: SealInputRequest): SealInputRequest =>
-  typeof r.body === 'string' && observedCustodyText(r.body) === null
-    ? { ...r, body: LOSSY_BODY }
-    : r
+function observedRequest(r: SealInputRequest): SealedRequest {
+  const lines = headerLines(r.headers)
+  const standIn = typeof r.body === 'string' && observedCustodyText(r.body) === null
+  return { ...r, lines, headers: headerRecord(lines), body: standIn ? LOSSY_BODY : r.body }
+}
 
 /** A recorded request body: raw text, a pre-parsed-only record (lossy, never re-serialized), or none sent. */
 const recordedRequestBody = (
@@ -1006,7 +995,7 @@ function admitWitnessedExchanges(
       request: {
         origin: ex.origin,
         method: ex.method,
-        headers: headerRecord(requestHeaders),
+        headers: requestHeaders,
         attestedAuthHeaders: [],
         body: recordedRequestBody(ex.requestBody, null),
       },
@@ -1017,11 +1006,16 @@ function admitWitnessedExchanges(
       },
     })
   }
-  return { inputs, excluded, auth: NO_AUTH, instants: NO_INSTANTS }
+  return { inputs, excluded, auth: NO_AUTH }
 }
 
-/** A stamp `hostOrderOf` always refuses: the arm stays unordered / unplaced and never takes the `seq` fallback. */
+/** Not a stamp value, and not `null` either: `hostOrderOf` refuses it and `orderable` never counts it unstamped. */
 const MALFORMED_STAMP = Number.NaN
+/** L9-02: a fact's stamps, its `malformed` custody kept distinct from `unstamped` (never the completion-seq fallback). */
+const factStampsOf = (f: FactExchange): readonly [number | null, number | null] => {
+  if (f.hostOrderStamp === 'malformed') return [MALFORMED_STAMP, MALFORMED_STAMP]
+  return f.hostOrder === null ? [null, null] : [f.hostOrder.sent, f.hostOrder.done]
+}
 
 /** `FactExchange` adapter: validated host order, raw bodies first, pre-parsed lossy, `responseBinary` via custody. */
 function admitFactExchanges(
@@ -1031,19 +1025,13 @@ function admitFactExchanges(
   const inputs: SealInput[] = []
   const excluded = new Map<string, UnobservedRejectSuffix>()
   const auth = new Map(exchanges.map(f => [f.exchangeId, f.wireAuthCustody] as const))
-  const instants = new Map(
-    exchanges.flatMap(f =>
-      f.hostInstant === null ? [] : [[f.exchangeId, f.hostInstant] as const],
-    ),
-  )
   for (const f of exchanges) {
     if (f.status === null) {
       excluded.set(f.exchangeId, 'envelope_absent')
       continue
     }
-    // An unrecorded request plane seals unrecorded: every header, operation and binding read of it is unobserved.
-    const requestHeaders =
-      f.requestHeaderCustody === 'unrecorded' ? null : headerLines(f.requestHeaders)
+    const requestHeaders = f.hasRecordedRequestPlane ? headerLines(f.requestHeaders) : null
+    const [sent, done] = factStampsOf(f)
     const responseHeaders = headerLines(f.responseHeaders)
     const frame = frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders)
     const bin = f.responseBinary
@@ -1051,8 +1039,8 @@ function admitFactExchanges(
       exchangeId: f.exchangeId,
       epoch: epochOf(f),
       seq: f.seq,
-      sent: f.hostOrderStamp === 'malformed' ? MALFORMED_STAMP : (f.hostOrder?.sent ?? null),
-      done: f.hostOrderStamp === 'malformed' ? MALFORMED_STAMP : (f.hostOrder?.done ?? null),
+      sent,
+      done,
       target: f.pathAndQuery,
       status: f.status,
       responseBody: bin
@@ -1064,7 +1052,7 @@ function admitFactExchanges(
       request: {
         origin: f.origin,
         method: f.method,
-        headers: f.requestHeaders,
+        headers: requestHeaders,
         attestedAuthHeaders: f.attestedAuthHeaders,
         body: recordedRequestBody(f.requestBody, f.requestJson),
       },
@@ -1075,7 +1063,7 @@ function admitFactExchanges(
       },
     })
   }
-  return { inputs, excluded, auth, instants }
+  return { inputs, excluded, auth }
 }
 
 /**
@@ -1133,7 +1121,7 @@ function admitHydratableEntries(
       request: {
         origin: e.origin ?? '',
         method: step.method,
-        headers: headerRecord(requestHeaders),
+        headers: requestHeaders,
         attestedAuthHeaders: [],
         body: hydratableRequestBody(e),
       },
@@ -1144,7 +1132,7 @@ function admitHydratableEntries(
       },
     })
   }
-  return { inputs, excluded, auth: NO_AUTH, instants: NO_INSTANTS }
+  return { inputs, excluded, auth: NO_AUTH }
 }
 
 /**
@@ -1213,7 +1201,7 @@ function admitOutcomeOracleExchanges(
       request: {
         origin: ex.origin ?? '',
         method: ex.method,
-        headers: headerRecord(requestHeaders),
+        headers: requestHeaders,
         attestedAuthHeaders: [],
         body: request ?? null,
       },
@@ -1224,7 +1212,7 @@ function admitOutcomeOracleExchanges(
       },
     })
   }
-  return { inputs, excluded, auth: NO_AUTH, instants: NO_INSTANTS }
+  return { inputs, excluded, auth: NO_AUTH }
 }
 
 function admitSource(source: LiveSealSource): Admitted {
@@ -1238,7 +1226,7 @@ function admitSource(source: LiveSealSource): Admitted {
       const { epoch, priorRunExchangeIds: prior } = source
       return admitFactExchanges(
         f =>
-          f.hostOrder === null && prior.has(f.exchangeId)
+          f.hostOrderStamp !== 'stamped' && prior.has(f.exchangeId)
             ? { id: `prior-run:${f.exchangeId}` }
             : epoch,
         source.exchanges,
@@ -1265,9 +1253,9 @@ function assertNeverSource(s: never): never {
  * custody (see `SealCustody`).
  */
 export function sealLiveEvidenceView(source: readonly SealInput[] | LiveSealSource): EvidenceView {
-  if (!('kind' in source)) return sealView(source, 'live_custody', new Map(), NO_AUTH, NO_INSTANTS)
-  const { inputs, excluded, auth, instants } = admitSource(source)
-  return sealView(inputs, source.custody, excluded, auth, instants)
+  if (!('kind' in source)) return sealView(source, 'live_custody', new Map(), NO_AUTH)
+  const { inputs, excluded, auth } = admitSource(source)
+  return sealView(inputs, source.custody, excluded, auth)
 }
 
 /**
@@ -1275,7 +1263,7 @@ export function sealLiveEvidenceView(source: readonly SealInput[] | LiveSealSour
  * brand registry restricts it: no `src/**` or `scripts/**` file outside this one may reference it.
  */
 export function sealOfflineSnapshotForTests(exchanges: readonly SealInput[]): EvidenceView {
-  return sealView(exchanges, 'offline_snapshot', new Map(), NO_AUTH, NO_INSTANTS)
+  return sealView(exchanges, 'offline_snapshot', new Map(), NO_AUTH)
 }
 
 /** Non-throwing ownership fold over every cited handle (the first foreign index, if any). */

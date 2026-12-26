@@ -7,7 +7,12 @@
  */
 import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 import { dispatchStreamOf } from './merge-train-stream-key.mts'
-import { entryPriority, type TicketPriority } from './merge-train-priority.mts'
+import {
+  entryPriority,
+  keptOperatorReason,
+  type CriticalReason,
+  type TicketPriority,
+} from './merge-train-priority.mts'
 import type { QueueEntry, TicketLease } from './merge-train-orphan-sweep.mts'
 import type { DerivedLeaseSource, LeaseSource } from './merge-train-lease-source.mts'
 
@@ -46,6 +51,8 @@ export type OrphanTicket =
       /** The owner's recorded lease, or the sweep's derived repair scope (typed: never stored as `lease`). */
       readonly lease: LeaseSource | null
       readonly mergePriority: TicketPriority
+      /** The operator reason that admitted a `critical` ticket: the repaired head re-enters that lane with it. */
+      readonly criticalReason: CriticalReason | null
     }
   | { readonly kind: 'unpreparable'; readonly reason: string }
 
@@ -70,5 +77,6 @@ export function orphanTicket(entry: QueueEntry, derived: DerivedLeaseSource | nu
   } catch (err) {
     return { kind: 'unpreparable', reason: err instanceof Error ? err.message : String(err) }
   }
-  return { kind: 'dispatchable', stream: target.stream, lease, mergePriority }
+  const criticalReason = keptOperatorReason(entry)
+  return { kind: 'dispatchable', stream: target.stream, lease, mergePriority, criticalReason }
 }

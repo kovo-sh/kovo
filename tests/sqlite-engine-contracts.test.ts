@@ -5,7 +5,7 @@
  * in for the container's mount.
  *
  *   - Capture: `VACUUM INTO` a live WAL database holds every committed WAL-only row (a raw copy of the main file holds
- *     none) and is one whole rollback-journal database that `stageAttachSqliteFork` admits; a truncated stream fails
+ *     none) and is one whole rollback-journal database that `stageAttachSqliteS0` admits; a truncated stream fails
  *     closed.
  *   - Isolation: two forks staged from one `S_0` write through their own WAL / SHM files; neither sees the other's
  *     writes nor live's post-snapshot writes, and live never sees a fork's.
@@ -41,7 +41,10 @@ import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import {
   attachSqliteForkDir,
   removeAttachSqliteFork,
-  stageAttachSqliteFork,
+  attachSqliteS0HostFile,
+  cloneAttachSqliteFork,
+  removeAttachSqliteS0,
+  stageAttachSqliteS0,
 } from '../src/server/runtime/lab/lab-attach-sqlite-stage.ts'
 import { copyIntoLabVolumeClone } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
@@ -175,34 +178,30 @@ test('capture: VACUUM INTO holds every committed WAL-only row as one whole datab
   assert.equal(integrity(s0), 'ok')
 
   const hostDir = attachSqliteForkDir(join(dir, 'state'), 'fork-1')
-  const staged = await stageAttachSqliteFork({
-    exec: primaryExec,
-    primaryId: PRIMARY,
-    snapshotFile: join(dir, 's0.db'),
-    hostDir,
-    signal: AbortSignal.timeout(5_000),
-  })
+  const stage = (snapshotFile: string) => {
+    const hostFile = attachSqliteS0HostFile(join(dir, 'state'), snapshotFile)
+    const signal = AbortSignal.timeout(5_000)
+    const input = { exec: primaryExec, primaryId: PRIMARY, snapshotFile, hostFile, signal }
+    return { hostFile, staged: stageAttachSqliteS0(input) }
+  }
+  const s0Host = stage(join(dir, 's0.db'))
+  await s0Host.staged
+  assert.equal(statSync(s0Host.hostFile).mode & 0o777, 0o600, 'S_0 is the host owner alone’s')
+  const staged = await cloneAttachSqliteFork(s0Host.hostFile, hostDir)
   assert.deepEqual(readFileSync(staged), bytes, 'the staged fork is byte-identical to S_0')
+  assert.notEqual(statSync(staged).ino, statSync(s0Host.hostFile).ino, 'and an inode of its own')
   assert.equal(statSync(join(dir, 'state', 'attach-sqlite-forks')).mode & 0o777, 0o700)
   assert.equal(statSync(staged).mode & 0o777, 0o666)
 
   const truncated = join(dir, 'truncated.db')
   copyFileSync(join(dir, 's0.db'), truncated)
   truncateSync(truncated, bytes.length - bytes.readUInt16BE(16))
-  await assert.rejects(
-    stageAttachSqliteFork({
-      exec: primaryExec,
-      primaryId: PRIMARY,
-      snapshotFile: truncated,
-      hostDir: attachSqliteForkDir(join(dir, 'state'), 'fork-2'),
-      signal: AbortSignal.timeout(5_000),
-    }),
-    /truncated stream/,
-  )
-  assert.ok(
-    !existsSync(attachSqliteForkDir(join(dir, 'state'), 'fork-2')),
-    'a refused stream stages nothing',
-  )
+  const refused = stage(truncated)
+  await assert.rejects(refused.staged, /truncated stream/)
+  assert.ok(!existsSync(refused.hostFile), 'a refused stream stages nothing')
+  removeAttachSqliteS0(s0Host.hostFile)
+  removeAttachSqliteS0(s0Host.hostFile)
+  assert.ok(!existsSync(s0Host.hostFile))
   removeAttachSqliteFork(hostDir)
   removeAttachSqliteFork(hostDir)
   assert.ok(!existsSync(hostDir))
@@ -215,14 +214,14 @@ test('isolation: sibling forks of one S_0 write only their own WAL; live and for
   const s0Rows = rows(live)
   live.prepare('INSERT INTO note (owner, body) VALUES (?, ?)').run('tenant-a', 'live-after-s0')
   const liveDigest = digest(live)
+  const snapshotFile = join(dir, 's0.db')
+  const hostFile = attachSqliteS0HostFile(join(dir, 'state'), snapshotFile)
+  const signal = AbortSignal.timeout(5_000)
+  await stageAttachSqliteS0({
+    ...{ exec: primaryExec, primaryId: PRIMARY, snapshotFile, hostFile, signal },
+  })
   const stage = (forkId: string) =>
-    stageAttachSqliteFork({
-      exec: primaryExec,
-      primaryId: PRIMARY,
-      snapshotFile: join(dir, 's0.db'),
-      hostDir: attachSqliteForkDir(join(dir, 'state'), forkId),
-      signal: AbortSignal.timeout(5_000),
-    })
+    cloneAttachSqliteFork(hostFile, attachSqliteForkDir(join(dir, 'state'), forkId))
   const [fileA, fileB] = [await stage('fork-a'), await stage('fork-b')]
   const forkA = open(t, fileA)
   const forkB = open(t, fileB)
@@ -244,7 +243,7 @@ test('isolation: sibling forks of one S_0 write only their own WAL; live and for
   assert.ok(rows(forkA).every(r => (r as { owner: string }).owner === 'tenant-b'))
   const fresh = open(t, await stage('fork-c'))
   assert.deepEqual(rows(fresh), s0Rows, 'a later fork from the same S_0 is pristine')
-  assert.deepEqual(rows(open(t, join(dir, 's0.db'))), s0Rows, 'S_0 itself never moves')
+  assert.deepEqual(rows(open(t, hostFile)), s0Rows, 'S_0 itself never moves')
 })
 
 test('journal swap: copyIntoLabVolumeClone opens exactly S_0; a kept stale live WAL leaks live state', async t => {

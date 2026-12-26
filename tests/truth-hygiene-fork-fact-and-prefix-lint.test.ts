@@ -26,7 +26,7 @@ import type {
   ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -65,7 +65,7 @@ function boundUniverse(
                 origin: ORIGIN,
                 fsSentinel: { kind: 'not_mounted' },
                 ...FRESH_FORK_POD,
-                isAlive: FORK_ALIVE,
+                ...FORK_IDLE,
                 dbSnapshots: NO_FORK_DB,
                 dispose: async () => {},
               },

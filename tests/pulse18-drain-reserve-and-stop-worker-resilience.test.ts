@@ -304,6 +304,7 @@ function settlementPool(deadlineMs: () => number | null) {
     toolOutputMaxBytes: 64_000,
     scratchRoot,
     counter: (n, d = 1) => count(`coding_swarm.${n}`, d),
+    wakeDispatch: () => undefined,
     failRun: err => assert.fail(String(err)),
   })
   board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'items' })

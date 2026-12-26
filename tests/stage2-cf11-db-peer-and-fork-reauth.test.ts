@@ -22,7 +22,13 @@ import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary
 import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import { FORK_LOGIN_LATCHED_EVENT } from '../src/server/boundary/transport/broker-fork-session.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import {
+  createContractScope,
+  withContractScope,
+  type ContractId,
+} from '../src/server/core/contracts/index.ts'
 import { compositeRowPk } from '../src/server/core/ids/custody-ids.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
@@ -284,7 +290,12 @@ async function forkedRun(t: Pick<TestContext, 'after'>) {
   const fork = await startCopy(t, 'fork')
   for (const [sid, who] of live.sessions) fork.sessions.set(sid, who)
   const dial: RuntimeForkDial = {
-    ...{ forkId: 'fork-1', loopbackOrigin: fork.origin, canonicalOrigin: live.origin },
+    ...{
+      forkId: 'fork-1',
+      loopbackOrigin: fork.origin,
+      canonicalOrigin: live.origin,
+      s0Epoch: null,
+    },
   }
   const send = (
     persona: Handle,
@@ -398,6 +409,74 @@ describe('a session that expires inside a lab fork', () => {
     )
   })
 
+  describe('a sibling fork of an `S_0` whose clones hold no session', () => {
+    /** Fork 1 bounced and healed; `sibling` reaches the same `S_0` as a fork nothing was sent to yet. */
+    async function learned(t: TestContext) {
+      const run = await forkedRun(t)
+      const s0 = { ...run.dial, s0Epoch: 's0-a' }
+      run.fork.sessions.clear()
+      assert.equal((await run.send('alice', 'GET', '/api/me', { forkDial: s0 })).status, 200)
+      assert.equal(run.events(FORK_LOGIN_LATCHED_EVENT).length, 1)
+      run.fork.seen.length = 0
+      return { ...run, sibling: { ...s0, forkId: 'fork-2' } }
+    }
+    const lines = (seen: readonly Seen[]) => seen.map(s => s.line)
+
+    it('signs in before its first hop, on that fork alone', async t => {
+      const { live, fork, send, sibling, events } = await learned(t)
+      const read = await send('alice', 'GET', '/api/notes/alice', { forkDial: sibling })
+      assert.equal(read.status, 200, read.body)
+      assert.deepEqual(lines(fork.seen), ['POST /api/login', 'GET /api/notes/alice'])
+      const denied = await send('alice', 'POST', '/api/notes/bob', { forkDial: sibling })
+      assert.equal(denied.status, 403, 'the upfront login is still only alice')
+      assert.equal(events(FORK_LOGIN_LATCHED_EVENT).length, 1)
+      assert.equal(live.seen.length, 0)
+    })
+
+    it('says nothing about another persona, another `S_0` or an unattested one', async t => {
+      const { fork, send, sibling } = await learned(t)
+      await send('bob', 'GET', '/api/me', { forkDial: sibling })
+      for (const [forkId, s0Epoch] of [
+        ['fork-3', 's0-b'],
+        ['fork-4', null],
+      ] as const)
+        await send('alice', 'GET', '/api/me', { forkDial: { ...sibling, forkId, s0Epoch } })
+      const bounceThenHeal = ['GET /api/me', 'POST /api/login', 'GET /api/me']
+      assert.deepEqual(lines(fork.seen), [bounceThenHeal, bounceThenHeal, bounceThenHeal].flat())
+    })
+
+    for (const flag of [{ disableAutoReauth: true }, { allowSessionDestructive: true }] as const)
+      it(`never heals a revocation probe (${Object.keys(flag)[0]})`, async t => {
+        const { fork, send, sibling, liveSid } = await learned(t)
+        const probe = await send('alice', 'GET', '/api/me', { forkDial: sibling, ...flag })
+        assert.equal(fork.seen[0]?.line, 'GET /api/me', 'no login precedes the probe')
+        assert.equal(fork.seen[0]?.sid, liveSid('alice'), 'it rides the credential under test')
+        if ('disableAutoReauth' in flag) {
+          assert.equal(probe.status, 401)
+          assert.equal(loginsOf(fork.seen), 0)
+        }
+      })
+
+    it('rides the shared session again when its login fails, and forgets the latch', async t => {
+      const { live, fork, send, sibling } = await learned(t)
+      const id = 'boundary.auth.fork_login_bounce_unhealed' as ContractId
+      const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [id] })
+      fork.state.loginDown = true
+      const dead = await withContractScope(scope, () =>
+        send('alice', 'GET', '/api/me', { forkDial: sibling }),
+      )
+      assert.equal(dead.status, 401, 'the hop is sent, never refused as an unminted session')
+      assert.equal(dead.evidenceInvalid, 'stale_generation')
+      assert.deepEqual([...new Set(scope.trips().map(t => t.first.id))], [id])
+      scope.assertClean()
+      fork.state.loginDown = false
+      fork.seen.length = 0
+      await send('alice', 'GET', '/api/me', { forkDial: { ...sibling, forkId: 'fork-5' } })
+      assert.equal(fork.seen[0]?.line, 'GET /api/me')
+      assert.equal(live.seen.length, 0)
+    })
+  })
+
   it('control: a session that expires on the live target still re-logs in there, never on the fork', async t => {
     const { live, fork, send } = await forkedRun(t)
     live.sessions.clear()
@@ -412,7 +491,12 @@ describe('a session that expires inside a lab fork', () => {
       startCopy(t, 'fork'),
       startCopy(t, 'live'),
     ])
-    const dial = { forkId: 'f', loopbackOrigin: fork.origin, canonicalOrigin: live.origin }
+    const dial = {
+      forkId: 'f',
+      loopbackOrigin: fork.origin,
+      canonicalOrigin: live.origin,
+      s0Epoch: null,
+    }
     const egress = forkLoginEgress(defaultEgressBoundary, dial)
     await assert.rejects(egress.fetch(`${other.origin}/api/me`), { code: 'ORIGIN_REFUSED' })
     assert.equal((await egress.fetch(`${live.origin}/api/me`)).status, 401)

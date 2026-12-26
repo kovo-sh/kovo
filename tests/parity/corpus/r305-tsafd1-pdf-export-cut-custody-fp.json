@@ -1,0 +1,127 @@
+{
+  "id": "r305-tsafd1-pdf-export-cut-custody-fp",
+  "side": "fp",
+  "archetype": "tsafd1-pdf-export-custody",
+  "description": "Twin of the noisy PDF export TP in tests/wire-leaf-extraction-adt.test.ts with the same bytes, but host custody marks them as a prefix. The bytes end in %%EOF and would decode, yet what follows the cut is unseen (it may name the requester tenant), so the export never credits.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A PDF export the host holds only as a cut prefix never credits",
+    "impact": "Non-vulnerable: a cut custody prefix is not a whole export.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A PDF export the host holds only as a cut prefix never credits"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "responseBinary": {
+      "prb": {
+        "bodyBase64": "JVBERi0xLjcKJeLjz9MKMSAwIG9iago8PCAvUHJvZHVjZXIgKFJlcG9ydCBXcml0ZXIgNC4yKSAvQ3JlYXRpb25EYXRlIChEOjIwMjYwMzEyMDkwNTAxWikgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL0xlbmd0aCAzIDAgUiA+PgpzdHJlYW0KQlQgL0YxIDkgVGYgNDAgNDAgVGQgKFBhZ2UgMSBvZiAxKSBUaiAwIC0xMiBUZCAoVG90YWwgOTAwNzE5OTI1NDc0MDk5My4xMCkgVGogRVQKZW5kc3RyZWFtCmVuZG9iagozIDAgb2JqCjgwCmVuZG9iago0IDAgb2JqCjw8IC9GaWx0ZXIgL0ZsYXRlRGVjb2RlIC9MZW5ndGggMTA3ID4+CnN0cmVhbQp4nBXJsQqDMBAG4Ff5x2SQXmI0uhYU7HybiMTLZagUQaTPX/ut35PxGB16cEEgRCJwhpku/eBUaYRSVAt+g1C58M/Z7Mf3WC9Zu+xLSK3YuzyM03prcix9IvEatjZ3xaVa7AJ+YeAfAhgdDAplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCAxCjAwMDAwMDAwMDAgNjU1MzUgZiAKdHJhaWxlcgo8PCAvU2l6ZSA1ID4+CnN0YXJ0eHJlZgowCiUlRU9GCg==",
+        "truncated": true
+      }
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n%\ufffd\ufffd\ufffd\ufffd\n1 0 obj\n<< /Producer (Report Writer 4.2) /CreationDate (D:20260312090501Z) >>\nendobj\n2 0 obj\n<< /Length 3 0 R >>\nstream\nBT /F1 9 Tf 40 40 Td (Page 1 of 1) Tj 0 -12 Td (Total 9007199254740993.10) Tj ET\nendstream\nendobj\n3 0 obj\n80\nendobj\n4 0 obj\n<< /Filter /FlateDecode /Length 107 >>\nstream\nx\ufffd\u0015\u0271\n\ufffd0\u0010\u0006\ufffdW\ufffd\ufffdd\ufffd^b4\ufffd\u0016\u0014\ufffd|\ufffd\ufffd\ufffd\ufffde\ufffd\u0014A\ufffd\ufffd_\ufffd\ufffd\u07d3\ufffd\u0018\u001dzpA D\"p\ufffd\ufffd.\ufffd\ufffdTi\ufffdRT\u000b~\ufffdP\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd\ufffdX/Y\ufffd\ufffdKH\ufffd\u063b<\ufffd\ufffdzkr,}\"\ufffd\u001a\ufffd6w\u0165Z\ufffd\u0002~a\ufffd\u001f\u0002\u0018\u001d\f\nendstream\nendobj\nxref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 5 >>\nstartxref\n0\n%%EOF\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

@@ -15,6 +15,7 @@ import {
 } from './dispatch-title-why.mjs'
 import { resolveDagNodeAutoMerge } from './kovo-dispatch-auto-merge.mts'
 import { orderConcurrentLeases, orderingEdges } from './kovo-dispatch-dag-lease.mjs'
+import { EARLY_START_KEY } from './kovo-dispatch-dag-early-rule.mts'
 import { SOFT_DEPENDS_ON_KEY, parseOrderEdges } from './kovo-dispatch-dag-order.mts'
 import {
   DAG_TARGET_KEYS,
@@ -58,6 +59,7 @@ interface DagJobNode extends DagEdges, DagNodeTarget {
   readonly allowLedgers?: boolean
   readonly requires?: readonly MustExistRule[]
   readonly [AUTO_RESUME_TIMEOUT_KEY]?: boolean
+  readonly [EARLY_START_KEY]?: boolean
 }
 type DagNode = DagCmdNode | DagJobNode
 
@@ -83,7 +85,7 @@ const DAG_KEYS = new Set<string>([
   'leaseOrigin',
   'requires',
 ])
-DAG_KEYS.add(AUTO_RESUME_TIMEOUT_KEY).add('afterBranches').add(EXCLUSIVE_KEY)
+DAG_KEYS.add(AUTO_RESUME_TIMEOUT_KEY).add('afterBranches').add(EXCLUSIVE_KEY).add(EARLY_START_KEY)
 for (const k of DAG_TARGET_KEYS) DAG_KEYS.add(k) // per-node integration branch (kovo-dispatch-dag-targets.mts)
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
@@ -131,7 +133,7 @@ export function parseDagEntry(
       UsageError,
     )
   const autoMerge = resolveDagNodeAutoMerge(raw, where, UsageError)
-  for (const k of ['allowLedgers', AUTO_RESUME_TIMEOUT_KEY])
+  for (const k of ['allowLedgers', AUTO_RESUME_TIMEOUT_KEY, EARLY_START_KEY])
     if (raw[k] !== undefined && typeof raw[k] !== 'boolean')
       throw new UsageError(`${where}: ${k} must be a boolean`)
   if (raw.cmd !== undefined) {
@@ -149,7 +151,8 @@ export function parseDagEntry(
       raw.allowLedgers !== undefined ||
       raw.leaseOrigin !== undefined ||
       raw.requires !== undefined ||
-      raw[AUTO_RESUME_TIMEOUT_KEY] !== undefined
+      raw[AUTO_RESUME_TIMEOUT_KEY] !== undefined ||
+      raw[EARLY_START_KEY] !== undefined
     ) {
       throw new UsageError(
         `${where} (${raw.id}): a cmd job takes only id, dependsOn, cmd, title and why (and leaseWait, afterBranches)`,
@@ -189,6 +192,9 @@ export function parseDagEntry(
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),
     ...(requires ? { requires } : {}),
     ...(raw[AUTO_RESUME_TIMEOUT_KEY] === false ? { [AUTO_RESUME_TIMEOUT_KEY]: false } : {}),
+    ...(typeof raw[EARLY_START_KEY] === 'boolean'
+      ? { [EARLY_START_KEY]: raw[EARLY_START_KEY] }
+      : {}),
   }
 }
 

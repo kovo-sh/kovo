@@ -157,6 +157,8 @@ const assertNever = (x: never): never => {
 export interface LeaseWidenJob {
   stream: string
   promptFile: string
+  /** A single job's `--lease` (a DAG job's lease sits on its node). */
+  lease?: readonly string[]
 }
 export interface LeaseWidenDagNode<J extends LeaseWidenJob> {
   job?: J
@@ -207,7 +209,7 @@ export async function retryLeaseWiden<
     const job = opts.jobs.find(j => j.stream === row.stream)
     if (!job) continue
     const node = opts.dag?.find(n => n.job?.stream === row.stream)
-    const decision = decideLeaseWiden(row, node?.lease ?? [], deps)
+    const decision = decideLeaseWiden(row, node?.lease ?? job.lease ?? [], deps)
     const line = leaseWidenLine(row.stream, decision)
     if (line) deps.say(line)
     if (decision.kind === 'hard-fence') {
@@ -224,14 +226,15 @@ export async function retryLeaseWiden<
     const brief = `${deps.readPrompt(job.promptFile).trimEnd()}\n\n${leaseWidenRetrySection(row.stream, decision.added)}\n`
     // The widened lease may enter a raw-facts scope dir the original brief never had to justify.
     writeGeneratedBrief(promptFile, withGeneratedRawFactsLine(brief, 'repair'))
-    const retryJob: J = { ...job, promptFile }
+    const leased = job.lease ? { lease: decision.lease } : {}
+    const retryJob: J = { ...job, promptFile, ...leased }
     if (!deps.lintBrief(retryJob)) {
       deps.say(
         `[kovo-dispatch] LEASE_WIDEN_REFUSED job=${row.stream} reason="widened brief fails the brief lint"`,
       )
       continue
     }
-    // Only a DAG node carries a lease; a lease-less single job just gets the widened brief. A lease-less node (e.g. an
+    // A DAG node carries its own lease, a `--lease` single job carries it on the job; a lease-less single job just gets the widened brief. A lease-less node (e.g. an
     // `--append` entry without "lease") gains its first lease here: the worker's own widen request, so the owner's
     // origin (the DAG default `parseLeaseOrigin` gives an absent key); a leased node keeps its origin.
     const dag = opts.dag?.map(n =>

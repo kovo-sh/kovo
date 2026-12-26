@@ -79,9 +79,7 @@ const BOB = `/api/users/${BOB_ID}`
 const NOTE = '/api/notes/n-1'
 const TRANSIENT = [
   'fork_volume_clone_failed',
-  'pool_exhausted',
   'run_disposed',
-  'disposed',
   'not_started',
   'db_discovery_incomplete',
   'db_sibling_discovery_gap',
@@ -408,14 +406,14 @@ describe('only the attested witness puts a write on the live target', () => {
   it('whether the target can fork is read from its attestation alone: no fork is ever launched', async t => {
     const answers: [ProveForkUniversePort, boolean][] = [
       ...Object.values(UNATTESTED).map(u => [u, true] as [ProveForkUniversePort, boolean]),
-      [refusing('pool_exhausted'), true],
+      [refusing('not_started'), true],
       [refusing('engine_unforkable'), false],
     ]
     for (const [universe, forkable] of answers) {
       let forks = 0
       const fork = async () => {
         forks += 1
-        return { kind: 'unavailable', reason: 'pool_exhausted' } as const
+        return { kind: 'unavailable', reason: 'not_started' } as const
       }
       const counted: ProveForkUniversePort =
         universe.kind === 'bound' ? { kind: 'bound', port: { ...universe.port, fork } } : universe
@@ -436,7 +434,7 @@ describe('only the attested witness puts a write on the live target', () => {
 
 describe('a cross-site page passes the live-write guard at its proxy', () => {
   it('a write to a shared principal is severed unanswered and voids the round', async t => {
-    const xs = await crossSiteRound(t, 'pool_exhausted')
+    const xs = await crossSiteRound(t, 'not_started')
     assert.equal(await xs.send('GET', BOB), 200)
     assert.equal(await xs.send('POST', NOTE), 200)
     assert.equal(withheldPageWriteOf(xs.state), null)
@@ -470,7 +468,7 @@ describe('a cross-site page passes the live-write guard at its proxy', () => {
         () => [],
       ),
     )
-    const lab = await labOf(t, 'pool_exhausted', browser)
+    const lab = await labOf(t, 'not_started', browser)
     const post = (path: string) => `
       const xs = await kovo.crossSite({ '/': \`<form method="POST" action="\${kovo.origin}${path}">
         </form><script>document.forms[0].submit()</script>\` })
@@ -521,11 +519,11 @@ describe('a page the script drives never hides what the seal withheld', () => {
       'intra_tenant_rbac',
       script,
     ] as unknown as (typeof SCOPED_PAGES)[2]
-    const run = await runScopedPage(t, 'pool_exhausted', BOB, page)
+    const run = await runScopedPage(t, 'not_started', BOB, page)
     assert.deepEqual(run.writes, [])
     assert.equal(run.out.confirmed, false)
     assert.match(JSON.stringify(run.out), /fork_scope_unsupported/)
-    const note = await runScopedPage(t, 'pool_exhausted', NOTE, page)
+    const note = await runScopedPage(t, 'not_started', NOTE, page)
     assert.doesNotMatch(JSON.stringify(note.out), /fork_scope_unsupported/)
   })
 })
@@ -646,7 +644,7 @@ describe('the live-write seal judges every way out of a page', () => {
   }
 
   it('a WebSocket message to a forkable target that names nobody is not sent, and the refusal is kept', async t => {
-    const { lab, state, seal } = await sealOf(t, 'pool_exhausted')
+    const { lab, state, seal } = await sealOf(t, 'not_started')
     const url = `${lab.live.origin.replace('http:', 'ws:')}/socket`
     const ping = await openSocket(seal.requestGuard, url, '{"type":"ping"}')
     assert.deepEqual(ping, { connected: true, closed: false, sent: ['{"type":"ping"}'] })
@@ -658,7 +656,7 @@ describe('the live-write seal judges every way out of a page', () => {
   })
 
   it('a socket to another host, or to a target that cannot fork, sends', async t => {
-    const forkable = await sealOf(t, 'pool_exhausted')
+    const forkable = await sealOf(t, 'not_started')
     const passed = { connected: true, closed: false, sent: [WS_WRITE] }
     const push = 'wss://push.example/socket'
     assert.deepEqual(await openSocket(forkable.seal.requestGuard, push, WS_WRITE), passed)
@@ -669,7 +667,7 @@ describe('the live-write seal judges every way out of a page', () => {
   })
 
   it('an unread CONNECT tunnel to a forkable target is refused at the page proxy', async t => {
-    const { lab, seal } = await sealOf(t, 'pool_exhausted')
+    const { lab, seal } = await sealOf(t, 'not_started')
     assert.equal(await openTunnel(seal.requestGuard, lab.live.origin), false)
     assert.match(String(seal.refused()), /fork_scope_unsupported/)
     const standing = await sealOf(t, 'engine_unforkable')
@@ -678,7 +676,7 @@ describe('the live-write seal judges every way out of a page', () => {
 
   for (const status of [307, 308])
     it(`a page fetch whose ${status} repeats the write at a shared principal stops at the redirect`, async t => {
-      const { lab, seal } = await sealOf(t, 'pool_exhausted')
+      const { lab, seal } = await sealOf(t, 'not_started')
       const path = `/moved/${status}`
       const refused = await pageFetch(seal.requestGuard, lab.live.origin, path)
       assert.deepEqual(refused, { fulfilled: false, aborted: true })

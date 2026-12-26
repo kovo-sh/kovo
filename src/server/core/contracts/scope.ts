@@ -114,6 +114,11 @@ export function bindContractSnapshot<A extends unknown[], R>(
   return (...args) => inContext(callback, ...args)
 }
 
+function report(violation: ContractViolation, scope: ContractScope | null): void {
+  if (scope) scope.record(violation)
+  else console.warn(JSON.stringify({ event: 'contract.unscoped', ...violation }))
+}
+
 function check(
   contract: Contract,
   kind: ContractKind,
@@ -123,8 +128,7 @@ function check(
 ): boolean {
   if (cond) return true
   const violation = violationOf(contract, kind, facts)
-  if (scope) scope.record(violation)
-  else console.warn(JSON.stringify({ event: 'contract.unscoped', ...violation }))
+  report(violation, scope)
   if (contract.severity !== 'diagnostic') throw new ContractViolationError(violation)
   return false
 }
@@ -177,17 +181,17 @@ export function unreachable(
 const RELAY_WELL_FORMED = defineContract('core.contracts.relay_well_formed', 'hard_abort')
 
 /**
- * Record a worker's relayed violation into `scope`; `null` when `message` is not one. It never throws (it runs inside a
+ * Record a worker's relayed violation into `scope` (`null`: logged as unscoped); `null` when `message` is not one. It never throws (it runs inside a
  * `message` listener), so the caller must fail the worker's task on a returned `soundness` or `hard_abort` violation.
  * A malformed relay is itself recorded as a violation.
  */
 export function recordRelayedViolation(
   message: unknown,
-  scope: ContractScope,
+  scope: ContractScope | null,
 ): ContractViolation | null {
   if (typeof message !== 'object' || message === null || !(RELAY_KEY in message)) return null
   const violation =
     parseViolation(message[RELAY_KEY]) ?? violationOf(RELAY_WELL_FORMED, 'invariant', {})
-  scope.record(violation)
+  report(violation, scope)
   return violation
 }

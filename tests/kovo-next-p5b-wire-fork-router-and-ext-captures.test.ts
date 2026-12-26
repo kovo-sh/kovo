@@ -53,7 +53,6 @@ import {
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabExtHostPlaneCaptures } from '../src/server/runtime/lab/lab-run-ext-services.ts'
 import { LabRunWireSensors } from '../src/server/runtime/lab/lab-run-wire-sensors.ts'
-import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
 import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
@@ -395,12 +394,6 @@ async function routerHarness(
     proxyDir,
     opts.tls ? loopbackApp(opts.tls.port) : CANNED_OK,
   )
-  // ONE `S_0` per Postgres universe (its frozen server): the warm DB pool is never started nor checked out.
-  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
-    disposeRun: async () => {},
-    start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
-    checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
-  }
   const template: LabForkTemplate = {
     runArgs: { ...runArgsInput(env), mountArgs: [...mountArgs], resolver },
     primaryContainer: PRIMARY,
@@ -426,7 +419,6 @@ async function routerHarness(
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,
-    universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
     dbFronts: runId => names =>
       runId === 'run-fork-a' && names.includes(LIVE_PG.container) ? [TAP.container] : [],

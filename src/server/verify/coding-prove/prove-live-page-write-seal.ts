@@ -9,11 +9,11 @@
  * refusal is never silent: it fails the `kovo.diff` phase that opened the page closed, `refused` hands it to a caller
  * that reads the page itself as evidence, and `withheldPageWriteOf` voids the proof round whatever its script caught.
  */
-import { AsyncLocalStorage } from 'node:async_hooks'
 import type {
   BrowserRequestGuard,
   PageClientMessage,
 } from '../../boundary/browser/wire-tap-request-guard.ts'
+import { bindContractSnapshot } from '../../core/contracts/index.ts'
 import { noteDiffArmUnrecordedPageHop } from './prove-diff.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {
@@ -58,12 +58,12 @@ export async function admitPageHop(
 
 /** Open the seal of one page about to load; call it in the async context (`kovo.diff` phase) that opens the page. */
 export function openLivePageWriteSeal(core: ProveHostCore, state: RoundState): LivePageWriteSeal {
-  const inOpener = AsyncLocalStorage.snapshot()
+  const noteUnrecordedHop = bindContractSnapshot(noteDiffArmUnrecordedPageHop)
   let first: Error | null = null
   const judged = (admission: () => Promise<void>): Promise<void> =>
     admitPageHop(state, admission).catch((err: Error) => {
       first ??= err
-      inOpener(noteDiffArmUnrecordedPageHop)
+      noteUnrecordedHop()
       throw err
     })
   // Judges the live target alone: a page inside the round's fork answers to `forkPageGuard` (`prove-round-browser.ts`).

@@ -10,11 +10,10 @@
  *   its own bridge (never `host`), no published port, no `docker.sock`, admitted by
  *   `assertSandboxRuleArgv`. A live compose sibling (pooler, worker, cache) is NEVER dual-homed onto a Postgres fork's
  *   bridge: it refuses `fork_peers_unattested`, as another Kovo run's container does; a discovery gap refuses too.
- * - MySQL / MariaDB attached servers fork like Postgres (`cloned_server`, never the pool's `engine_unforkable`, which
- *   stays the pool's own typed refusal of a server engine); teardown reaps the container
+ * - MySQL / MariaDB attached servers fork like Postgres (`cloned_server`, never `engine_unforkable`); teardown reaps the container
  *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
- * - The DB universe is the REAL pool (`createLabUniversePort`) over the same scripted engine edge: its `S_0`, standby
- *   forks and drops are the engine's own `psql` / `sqlite3` / `rm` execs, read back by `labUniverseLedger`.
+ * - A SQLite `S_0` and its snapshot's removal are the scripted engine's own `sqlite3` / `rm` execs, read back by
+ *   `labUniverseLedger`.
  * - `LabRunner.forkPortFor(runId, attach scope)` rides the attach router (never `template_retargeting` for a resolvable
  *   origin); `bindExternalServices` binds the eBPF sensors to the attached origin's container id.
  */
@@ -46,7 +45,6 @@ import {
   forkDbPairs,
   type LabForkLiveDbDiscovery,
 } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
-import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { labUniverseLedger } from './helpers/lab-universe-ledger.ts'
@@ -183,8 +181,8 @@ function fakeEngine(
 }
 
 /**
- * The attach router over the REAL universe pool (`createLabUniversePort`) on the same scripted engine edge: its `S_0`,
- * standby forks and drops are the engine's own `psql` / `sqlite3` / `rm` execs (`labUniverseLedger`).
+ * The attach router on the scripted engine edge: its SQLite `S_0` and that snapshot's removal are the engine's own
+ * `sqlite3` / `rm` execs (`labUniverseLedger`).
  */
 function harness(
   t: TestContext,
@@ -193,8 +191,6 @@ function harness(
 ) {
   const stateDir = mkdtempSync(join(tmpdir(), 'ks2-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  const universe = createLabUniversePort({ standby: 1 })
-  t.after(() => universe.disposeAll())
   const supervisor = new ContainerSupervisor({
     docker: engine.docker,
     stateDir,
@@ -212,14 +208,13 @@ function harness(
           ? live
           : { kind: 'discovered', conns: [live as DbConnection] },
     supervisor,
-    universe,
     healthTimeoutMs: 3_000,
     fsSentinelFor: () => undefined,
     relayImage: { kind: 'lab_proxy_default' },
     env: {},
   })
   const ledger = () => labUniverseLedger(engine.calls)
-  return { router, stateDir, universe, ledger }
+  return { router, stateDir, ledger }
 }
 
 const proxyNameOf = (engine: ReturnType<typeof fakeEngine>): string => {
@@ -228,54 +223,41 @@ const proxyNameOf = (engine: ReturnType<typeof fakeEngine>): string => {
   return proxy[proxy.indexOf('--name') + 1] ?? ''
 }
 
-/** No fork outlives its dispose or failed launch: all the run still holds is the proxy its next fork reuses. */
+/** No fork outlives its dispose or failed launch: all the run still holds is its next fork's proxy and `S_0` volume. */
 function assertRecordHoldsIngressOnly(
   h: ReturnType<typeof harness>,
   engine: ReturnType<typeof fakeEngine>,
   runId: string,
+  s0Volumes: readonly string[] = [],
 ): void {
   const record = readLabRunRecord(h.stateDir, runId)
   assert.deepEqual(record?.containerNames, [proxyNameOf(engine)])
   assert.deepEqual(record?.forkNetworks, [...engine.ingress.holders])
-  assert.deepEqual(record?.volumes, [])
+  assert.deepEqual(record?.volumes, s0Volumes)
 }
 
-/** Exactly the checked-out tuple (the pool's first standby mint, `width` members) was dropped by its handle. */
-function assertCheckoutDropped(h: ReturnType<typeof harness>, width = 1): void {
-  const { forks, dropped } = h.ledger()
-  assert.ok(forks.length >= width, 'the pool minted the checked-out tuple')
-  assert.deepEqual(dropped, forks.slice(0, width), 'the DB fork is dropped')
-}
-
-/** A Postgres universe's ONE `S_0` is its frozen servers: the warm DB pool is never started, minted nor dropped. */
+/** A Postgres run's ONE `S_0` is its frozen servers: no SQLite snapshot is ever written. */
 function assertPoolUntouched(h: ReturnType<typeof harness>): void {
-  assert.deepEqual(h.ledger(), { frozenFrom: [], forks: [], frozen: [], dropped: [] })
+  assert.deepEqual(h.ledger(), { frozenFrom: [], frozen: [], dropped: [] })
 }
 
-/** The run's universe teardown dropped every fork the pool minted (checked out or standby) and its `S_0`. */
+/** The run's one `S_0` snapshot left the live dir again. */
 function assertUniverseReleased(h: ReturnType<typeof harness>): void {
-  const { forks, frozen, dropped } = h.ledger()
-  assert.ok(frozen.length > 0, 'the run froze an S_0')
-  assert.deepEqual(
-    [...dropped].sort(),
-    [...forks, ...frozen].sort(),
-    'nothing minted outlives the run',
-  )
+  const { frozen, dropped } = h.ledger()
+  assert.equal(frozen.length, 1, 'the run froze one S_0')
+  assert.deepEqual(dropped, frozen, 'the snapshot never stays beside the live file')
 }
 
-/**
- * The checked-out SQLite fork: the pool's first standby `VACUUM INTO` snapshot, a host-minted file beside the live one
- * in `dir`; its tuple id (the router's fork id) is the file's own basename.
- */
-function sqliteForkOf(
+/** The run's `S_0` snapshot: a host-minted file beside the live one in `dir`, whose name every fork's own copy keeps. */
+function sqliteS0Of(
   h: ReturnType<typeof harness>,
   dir: string,
-): { readonly file: string; readonly id: string; readonly name: string } {
-  const [file = ''] = h.ledger().forks
-  assert.equal(posix.dirname(file), dir, 'the fork is minted beside the live file')
+): { readonly file: string; readonly name: string } {
+  const [file = ''] = h.ledger().frozen
+  assert.equal(posix.dirname(file), dir, 'S_0 is snapshotted beside the live file')
   const name = posix.basename(file)
-  assert.match(name, /^kovo-fork-[0-9a-f]{16}\.sqlite$/)
-  return { file, id: posix.basename(file, '.sqlite'), name }
+  assert.match(name, /^kovo-s0-[0-9a-f]{16}\.sqlite$/)
+  return { file, name }
 }
 
 /** Every fork, any engine, runs only on its own `kovo-lab-forknet-*` bridge and publishes nothing. */
@@ -610,9 +592,11 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
   const outcome = await h.router.portFor('run-nested', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  // The checked-out fork: the pool's own `VACUUM INTO` snapshot beside the live file, in the live volume.
-  const fork: DbConnection = { ...live, file: sqliteForkOf(h, '/var/lib/app/sub').file }
-  const create = engine.calls.find(a => a[0] === 'volume' && a[1] === 'create')
+  const s0 = sqliteS0Of(h, '/var/lib/app/sub')
+  const creates = engine.calls.filter(a => a[0] === 'volume' && a[1] === 'create')
+  const volumeOf = (service: string) => creates.find(a => a.at(-1)?.includes(`-${service}-`))
+  const s0Volume = volumeOf('sqlites0')?.at(-1) ?? ''
+  const create = volumeOf('fork')
   assert.ok(create)
   const cloneName = create.at(-1)!
   assert.ok(create.includes('dev.kovo.role=fork') && create.includes('dev.kovo.run=run-nested'))
@@ -620,17 +604,26 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     readLabRunRecord(h.stateDir, 'run-nested')?.volumes.includes(cloneName),
     'the clone is named write-ahead',
   )
-  // The clone copies the live volume read-only, rooted at the volume target (not the file's own dir).
+  // `S_0` copies the live volume read-only once, rooted at the volume target (not the file's own dir), and the fork
+  // copies `S_0` whole.
+  const [freeze, forkCopy] = helpersOf(engine.calls, s0Volume)
   const [cp, ...launch] = helpersOf(engine.calls, cloneName)
-  assert.ok(cp)
-  assert.deepEqual(launch, [forkRunOf(engine.calls)], 'one helper copies and installs S_0')
-  assertSandboxRuleArgv(cp, 'lab')
-  assert.deepEqual(mountsOf(cp), [
-    'type=volume,source=app-a_state,target=/kovo-baseline,readonly',
-    `type=volume,source=${cloneName},target=/var/lib/app`,
-  ])
-  assert.equal(cp[cp.indexOf('--network') + 1], 'none')
-  assert.deepEqual(cp.slice(-4), ['/kovo-baseline/.', '/var/lib/app/', live.file, fork.file])
+  assert.ok(freeze && cp)
+  assert.equal(forkCopy, cp)
+  assert.deepEqual(launch, [forkRunOf(engine.calls)], 'one helper fills the clone')
+  for (const [helper, from, into] of [
+    [freeze, 'app-a_state', s0Volume],
+    [cp, s0Volume, cloneName],
+  ] as const) {
+    assertSandboxRuleArgv(helper, 'lab')
+    assert.deepEqual(mountsOf(helper), [
+      `type=volume,source=${from},target=/kovo-baseline,readonly`,
+      `type=volume,source=${into},target=/var/lib/app`,
+    ])
+    assert.equal(helper[helper.indexOf('--network') + 1], 'none')
+  }
+  assert.deepEqual(freeze.slice(-4), ['/kovo-baseline/.', '/var/lib/app/', live.file, s0.file])
+  assert.deepEqual(cp.slice(-2), ['/kovo-baseline/.', '/var/lib/app/'])
 
   // The read-only checkout is copied too: the fork never mounts the live bind.
   const bindCopy = engine.calls.find(a =>
@@ -653,7 +646,7 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     ['NODE_ENV=production'],
     'zero env keys rewritten: the env rides verbatim',
   )
-  // The host reads the file the forked app writes in its own clone, never the pool's copy in the live container.
+  // The host reads the file the forked app writes in its own clone, never a copy in the live container.
   assert.deepEqual(outcome.fork.connections, [{ ...live, container: outcome.fork.containerName }])
 
   await outcome.fork.dispose()
@@ -662,8 +655,7 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     a => a[0] === 'volume' && a[1] === 'rm' && a.includes(cloneName),
   )
   assert.ok(reap >= 0 && drop > reap, 'the container is reaped before its cloned volume is removed')
-  assertRecordHoldsIngressOnly(h, engine, 'run-nested')
-  assertCheckoutDropped(h)
+  assertRecordHoldsIngressOnly(h, engine, 'run-nested', [s0Volume])
   await h.router.disposeRun('run-nested')
   assert.equal(readLabRunRecord(h.stateDir, 'run-nested'), null, 'the record is cleared')
   assertUniverseReleased(h)
@@ -875,17 +867,17 @@ test('attach fork (SQLite, tmpfs/rootfs primary): exec base64 stream into a priv
   const outcome = await h.router.portFor('run-stage', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
   if (outcome.kind !== 'forked') return
-  const fork = sqliteForkOf(h, '/data')
-  const stagedFile = `/kovo-sqlite-fork/${fork.name}`
+  const s0 = sqliteS0Of(h, '/data')
+  const stagedFile = `/kovo-sqlite-fork/${s0.name}`
   const stream = engine.calls.find(a => a[0] === 'exec' && a[2] === 'base64')
-  assert.deepEqual(stream, ['exec', PRIMARY_ID, 'base64', '--', fork.file])
+  assert.deepEqual(stream, ['exec', PRIMARY_ID, 'base64', '--', s0.file])
   assertSandboxRuleArgv(stream, 'lab')
   assert.ok(!engine.calls.some(a => a[0] === 'cp'), 'never docker cp')
 
-  const dir = stagedDirOf(h.stateDir, fork.id)
+  const dir = stagedDirOf(h.stateDir, outcome.fork.forkId)
   assert.equal(statSync(join(dir, '..')).mode & 0o777, 0o700, 'private staging parent')
   assert.ok(dir.startsWith(h.stateDir), 'staged under the supervisor state dir')
-  assert.deepEqual(readFileSync(join(dir, fork.name)), sqliteImage())
+  assert.deepEqual(readFileSync(join(dir, s0.name)), sqliteImage())
 
   const run = engine.calls.find(a => a[0] === 'run')
   assert.ok(run)
@@ -899,7 +891,7 @@ test('attach fork (SQLite, tmpfs/rootfs primary): exec base64 stream into a priv
 
   await outcome.fork.dispose()
   assert.ok(!existsSync(dir), 'dispose() removes the staged snapshot')
-  assertCheckoutDropped(h)
+  assert.deepEqual(stagedDirs(h.stateDir), [s0.name], 'S_0 stays for the next fork')
   await h.router.disposeRun('run-stage')
   assertUniverseReleased(h)
 })
@@ -910,8 +902,10 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   const h1 = harness(t, ok, LIVE_SQLITE)
   const forked = await h1.router.portFor('run-d', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(forked.kind, 'forked')
-  const { id } = sqliteForkOf(h1, '/data')
-  assert.deepEqual(stagedDirs(h1.stateDir), [id, `${id}.s0.sqlite`], 'the mounted dir and its S_0')
+  if (forked.kind !== 'forked') return
+  const { name } = sqliteS0Of(h1, '/data')
+  const dirs = [forked.fork.forkId, name].sort()
+  assert.deepEqual(stagedDirs(h1.stateDir).sort(), dirs, 'the mounted dir and the S_0 file')
   await h1.router.disposeRun('run-d')
   assert.deepEqual(stagedDirs(h1.stateDir), [], 'disposeRun removes the staged snapshot')
 
@@ -925,8 +919,8 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
     failing.calls.some(a => a[0] === 'exec' && a[2] === 'base64'),
     'staged before run',
   )
-  assert.deepEqual(stagedDirs(h2.stateDir), [], 'a failed launch removes the staged snapshot')
-  assertCheckoutDropped(h2)
+  const kept = [sqliteS0Of(h2, '/data').name]
+  assert.deepEqual(stagedDirs(h2.stateDir), kept, 'a failed launch removes its staged copy')
   assertRecordHoldsIngressOnly(h2, failing, 'run-f')
   await h2.router.disposeRun('run-f')
   assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)
@@ -988,8 +982,8 @@ test('attach fork (SQLite, code-configured path): the staged file is bind-mounte
   const run = engine.calls.find(a => a[0] === 'run')
   assert.ok(run)
   assertHardened(run)
-  const fork = sqliteForkOf(h, '/data')
-  const hostFile = join(stagedDirOf(h.stateDir, fork.id), fork.name)
+  const s0 = sqliteS0Of(h, '/data')
+  const hostFile = join(stagedDirOf(h.stateDir, outcome.fork.forkId), s0.name)
   assert.equal(statSync(hostFile).mode & 0o777, 0o666)
   assert.deepEqual(readFileSync(hostFile), sqliteImage())
   const mounts = run.flatMap((a, i) => (run[i - 1] === '--mount' ? [a] : []))
@@ -999,7 +993,7 @@ test('attach fork (SQLite, code-configured path): the staged file is bind-mounte
     { engine: 'sqlite', container: outcome.fork.containerName, file: LIVE_SQLITE.file },
   ])
   await outcome.fork.dispose()
-  assert.deepEqual(stagedDirs(h.stateDir), [], 'dispose() removes the staged file')
+  assert.deepEqual(stagedDirs(h.stateDir), [s0.name], 'dispose() removes the staged file')
   await h.router.disposeRun('run-exact')
 })
 
@@ -1022,10 +1016,8 @@ test('attach fork (SQLite, code-configured path) fails closed when any primary m
     )
     assert.ok(!engine.calls.some(a => a[0] === 'run'), 'never launched beside the live file')
     assert.deepEqual(stagedDirs(h.stateDir), [])
-    // `S_0` refuses before any checkout: the pool's own standby goes with the run.
+    assert.deepEqual(h.ledger().frozen, [], 'a target no fork can be planned for is never frozen')
     await h.router.disposeRun('run-shared')
-    const { forks, dropped } = h.ledger()
-    assert.ok(forks.length > 0 && forks.every(file => dropped.includes(file)), 'nothing leaks')
   }
 })
 

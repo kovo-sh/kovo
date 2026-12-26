@@ -496,9 +496,11 @@ export async function runJobDone(argv, deps = {}) {
   // R3-05 kernel lane with auto-merge: oxfmt runs FIRST (reviewed bytes === merged bytes), then the review chain
   // and the pre-enqueue check run concurrently on that head and BOTH must pass (kovo-dispatch-kernel-overlap).
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
+    // A critical job's review session and pre-enqueue picks take the P0 placement path (pool-scheduler-priority).
+    const laneEnv = withPlacementLane(env, job.placementLane)
     const gateDeps = {
       repoRoot: ctx.repoRoot,
-      env,
+      env: laneEnv,
       say,
       spawnSync: deps.spawnSync,
       exists: deps.exists,
@@ -516,12 +518,11 @@ export async function runJobDone(argv, deps = {}) {
     }
     const runReview = () =>
       (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
-    // A critical job's pre-enqueue picks take the P0 placement path (pool-scheduler-priority `withPlacementLane`).
     const preDeps = {
       repoRoot: ctx.repoRoot,
       git,
       say,
-      env: withPlacementLane(env, job.mergePriority),
+      env: laneEnv,
     }
     // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR. One
     // verdict per failed result: the R3-05 overlap's pre-review recheck and failPre never re-run the same files.

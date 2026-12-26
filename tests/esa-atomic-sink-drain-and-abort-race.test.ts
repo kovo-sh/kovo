@@ -445,6 +445,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
     toolOutputMaxBytes: 64_000,
     scratchRoot: dir,
     counter: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    wakeDispatch: () => undefined,
     failRun: err => void failed.push(err),
   })
   const launch = async () => {

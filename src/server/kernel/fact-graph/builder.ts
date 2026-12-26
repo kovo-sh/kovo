@@ -43,7 +43,6 @@ import {
   type EvidenceFactGraph,
   type FactExchange,
   type FactGraphIntegrity,
-  type FoldedHeaders,
   type FrozenReadonlyMap,
   type HostOrderStamp,
   type InterveningMutationFact,
@@ -109,10 +108,6 @@ function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
     : 'malformed'
 }
 
-/** The event number of a zero-width stamp; every other refused stamp names no single instant. */
-const hostInstantOf = (sent: unknown, done: unknown): number | null =>
-  typeof sent === 'number' && sent === done && Number.isSafeInteger(sent) && sent >= 0 ? sent : null
-
 const HTTP_ACCEPTED = 202,
   HTTP_SWITCHING_PROTOCOLS = 101 // C91 SG-6/M1: an accepted WS upgrade is success; its reply frames are the data
 const UUID_SEG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -135,17 +130,31 @@ const normLower = (v: string | null | undefined): string | null =>
 const normalizeOrigin = (raw: string | null | undefined): string =>
   (raw ?? '').trim().toLowerCase().replace(/\/+$/, '')
 interface LoweredHeaders {
-  readonly headers: FoldedHeaders
+  readonly headers: Readonly<Record<string, string>>
   /** Some trimmed, lowercased name repeats: the record cannot say which copy the server acted on. */
   readonly repeats: boolean
+  /** The input recorded this plane: a header map whose every value is one string (an empty map is recorded). */
+  readonly recorded: boolean
 }
+const UNRECORDED_HEADERS: LoweredHeaders = Object.freeze({
+  headers: Object.freeze({}),
+  repeats: false,
+  recorded: false,
+})
 /** QA-6BADE8AAD: lowercase headers without last-wins fold; duplicate names comma-join and fail graph integrity closed. */
-function lowerHeaders(headers: Readonly<Record<string, string>>): LoweredHeaders {
+function lowerHeaders(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): LoweredHeaders {
+  if (!isObj(headers)) return UNRECORDED_HEADERS
   // Map accumulator: an `Object.prototype`-named header (`__proto__`, `constructor`) is never a prior value or a re-parent.
   const acc = new Map<string, string>()
-  let repeats = false
+  let repeats = false,
+    recorded = true
   for (const [k, v] of Object.entries(headers)) {
-    if (typeof v !== 'string') continue
+    if (typeof v !== 'string') {
+      recorded = false
+      continue
+    }
     const name = k.trim().toLowerCase()
     const prior = acc.get(name)
     if (prior !== undefined) repeats = true
@@ -153,15 +162,8 @@ function lowerHeaders(headers: Readonly<Record<string, string>>): LoweredHeaders
   }
   // `Object.fromEntries` defines (never assigns) each key, so an own `__proto__` header stays an own data key.
   const out: Record<string, string> = Object.fromEntries(acc)
-  return { headers: Object.freeze(out), repeats }
+  return { headers: Object.freeze(out), repeats, recorded }
 }
-/** An unrecorded plane holds no line; `FactExchange.requestHeaderCustody` keeps it apart from a recorded empty one. */
-const UNRECORDED_HEADERS: LoweredHeaders = Object.freeze(lowerHeaders({}))
-/** A raw exchange whose request header plane the host recorded (an empty record is a recorded plane). */
-const hasRecordedRequestPlane = (
-  raw: RawFactExchangeInput,
-): raw is RawFactExchangeInput & { readonly requestHeaders: Readonly<Record<string, string>> } =>
-  raw.requestHeaders !== null && raw.requestHeaders !== undefined
 const msStamp = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
 /** Validated host ms window (non-negative safe integers, `startedAtMs <= endedAtMs`), else `null` (unstamped). */
 const hostMsOf = (startedAtMs: unknown, endedAtMs: unknown): FactExchange['hostMs'] =>
@@ -519,9 +521,8 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
   const origin = normalizeOrigin(raw.origin),
     method = (raw.method || 'GET').trim().toUpperCase() || 'GET',
     pathAndQuery = (raw.pathAndQuery ?? raw.route ?? '/').trim() || '/'
-  const recorded = hasRecordedRequestPlane(raw),
-    lReq = recorded ? lowerHeaders(raw.requestHeaders) : UNRECORDED_HEADERS,
-    lRes = raw.responseHeaders ? lowerHeaders(raw.responseHeaders) : UNRECORDED_HEADERS
+  const lReq = lowerHeaders(raw.requestHeaders),
+    lRes = lowerHeaders(raw.responseHeaders)
   const requestHeaders = lReq.headers,
     responseHeaders = lRes.headers,
     requestBody = typeof raw.requestBody === 'string' ? raw.requestBody : null,
@@ -619,7 +620,6 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
         : null,
     hostOrder: hostOrderOf(raw.sentOrder, raw.doneOrder),
     hostOrderStamp: hostOrderStampOf(raw.sentOrder, raw.doneOrder),
-    hostInstant: hostInstantOf(raw.sentOrder, raw.doneOrder),
     hostMs: hostMsOf(raw.startedAtMs, raw.endedAtMs),
     origin,
     method,
@@ -650,7 +650,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     entityId: normLower(raw.entityId),
     objectIds: extractObjectIds(raw, pathAndQuery, requestJson, responseJson, decodedJson),
     requestHeaders,
-    requestHeaderCustody: recorded ? 'recorded' : 'unrecorded',
+    hasRecordedRequestPlane: lReq.recorded,
     attestedAuthHeaders,
     requestBody,
     requestJson,

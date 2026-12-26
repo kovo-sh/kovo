@@ -28,7 +28,6 @@ import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner
 import { bootedLabForks } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import type { LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { CANNED_OK, serveForkSocket, withForkIngress } from './helpers/fork-ingress-engine.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
@@ -155,12 +154,6 @@ async function routerHarness(
   })
   await serveForkSocket(fromTest(t), proxyDir, CANNED_OK)
   const startSignals: AbortSignal[] = []
-  // A Postgres universe has ONE `S_0` (its frozen servers): the warm DB pool is never started nor checked out.
-  const universe: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'> = {
-    disposeRun: async () => {},
-    start: () => assert.fail('a Postgres universe never starts the warm DB pool'),
-    checkout: () => assert.fail('a Postgres fork never checks out a pool fork'),
-  }
   const template: LabForkTemplate = {
     runArgs: {
       containerName: PRIMARY.name,
@@ -210,7 +203,6 @@ async function routerHarness(
     },
     discover: async () => ({ kind: 'discovered', conns: [LIVE_PG] }),
     supervisor,
-    universe,
     templateFor: runId => (runId === 'run-fork-a' ? template : undefined),
     dbFronts: () => () => [],
     relayImage: { kind: 'lab_proxy_default' },

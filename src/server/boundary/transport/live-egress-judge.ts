@@ -49,6 +49,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import { isCrossSiteVirtualHost } from '../egress/gateway-virtual-upstream.ts'
+import { assertSharedWriteJudged, type LiveAdmission } from './broker-contracts.ts'
 import { normalizeRunKey, type PublicAddress } from './broker-types.ts'
 import type { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 
@@ -205,6 +206,12 @@ function mintJudge(
       ? null
       : refuse(hop, 'forkability_unsettled', `${problem} It was not sent.`)
   }
+  const admitLive = (hop: EgressHop, basis: LiveAdmission): EgressVerdict => {
+    const mutating = hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
+    const sealed = stateOf().kind === 'bound'
+    assertSharedWriteJudged({ mutating, sealed, judgeOpen: !closed, basis })
+    return ADMITTED(hop)
+  }
   const judge = async (hop: EgressHop, signal: AbortSignal): Promise<EgressVerdict> => {
     const state = stateOf()
     const refused = shut(hop, state)
@@ -223,11 +230,11 @@ function mintJudge(
       hop.kind === 'http_request' && !isReplaySafeReadMethod(hop.method)
         ? `${hop.method.toUpperCase()} ${reached}${hop.url.pathname}${hop.url.search}`
         : null
-    if (written !== null && liveWrites.has(written)) return ADMITTED(hop)
+    if (written !== null && liveWrites.has(written)) return admitLive(hop, 'repeated')
     const concern = liveHopConcern(hop, path => addressesShared(seal, path))
     if (concern === null) {
       if (written !== null && scope.kind === 'round') liveWrites.add(written)
-      return ADMITTED(hop)
+      return admitLive(hop, 'no_concern')
     }
     let reading: ForkabilityReading
     try {
@@ -253,7 +260,7 @@ function mintJudge(
       )
     switch (reading.value.kind) {
       case 'permanently_unforkable':
-        return ADMITTED(hop)
+        return admitLive(hop, 'unforkable')
       case 'forkable':
         return refuse(hop, concern, liveHopRefusalMessage(concern, hop.plane))
       default:

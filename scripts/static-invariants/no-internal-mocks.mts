@@ -247,7 +247,6 @@ const INTERNAL_SEAM_TYPES: ReadonlySet<string> = new Set([
   'LabRunner',
   'CustodyHost',
   'CodingProveHost',
-  'LabUniversePort',
   'WorkerBackend',
   'BoundKernel',
   'V9Option7ExecutionSeam',

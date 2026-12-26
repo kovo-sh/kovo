@@ -43,6 +43,7 @@ import {
   FORK_COUNTER,
   hasServedFork,
   heldForForkWait,
+  s0EpochOf,
   type ForkCheckout,
 } from './prove-fork-checkout.ts'
 import { enterForkSentinels, leaveForkSentinels } from './prove-fork-sentinel.ts'
@@ -350,7 +351,7 @@ async function exploreHopDialOf(
     enterForkSentinels(ledger.sentinels, out.fork)
     ledger.universe = {
       kind: 'explore_fork',
-      dial: forkHopDialOf('explore', out.fork, core.targetOrigin),
+      dial: forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch),
     }
   }
   return roundHopDialOf(state, origin)
@@ -366,9 +367,11 @@ async function checkoutExploreFork(
     core.warmExploreForks.take(state.caller, signal),
   )
   const out =
-    idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
+    idle === null
+      ? await checkoutFork(core, state)
+      : ({ kind: 'forked', fork: idle, s0Epoch: await s0EpochOf(core, signal) } as const)
   if (out.kind !== 'forked') return out
-  return { kind: 'forked', fork: await core.warmExploreForks.leaseTo(state, out.fork, signal) }
+  return { ...out, fork: await core.warmExploreForks.leaseTo(state, out.fork, signal) }
 }
 
 /**
@@ -388,7 +391,8 @@ function forkReasonToken(reason: string): string {
  * Release a round's one fork once the round fully drained (settlement and cleanups included): the plan turns
  * `fork_released` first (a straggling hop then fails closed), then the fork is disposed, also one whose checkout the
  * round's end overtook. An explore round's lease settles instead: a read-only round hands its fork back to its worker's
- * slot (`prove-explore-fork-warm.ts`). A round that never checked one out releases nothing, and a teardown failure is
+ * slot (`prove-explore-fork-warm.ts`). A proof round never waits for its fork's removal: the teardown it starts here
+ * ended the fork's ingress and host reads already, and the run's own teardown awaits the rest. A round that never checked one out releases nothing, and a teardown failure is
  * counted and warned, never voiding the settled verdict (`disposeExploreFork`).
  */
 export async function releaseRoundFork(
@@ -405,7 +409,10 @@ export async function releaseRoundFork(
   if (state.fork.sentinels.universe.kind === 'fork') leaveForkSentinels(state.fork.sentinels)
   if (explore.checkout === null) return
   const out = await explore.checkout
-  if (out.kind === 'forked') await disposeExploreFork(out.fork, core.onCounter)
+  if (out.kind !== 'forked') return
+  const disposed = disposeExploreFork(out.fork, core.onCounter)
+  if (!onProveFork) return disposed
+  core.onCounter?.(`${FORK_COUNTER}.retired_async`)
 }
 
 /** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */
@@ -482,9 +489,9 @@ async function onFork<T>(
     core.onCounter?.(`${FORK_COUNTER}.unavailable`)
     throw forkMisuse(entry, `fork_unavailable — ${checkout.reason}`, usage, 'fork_unavailable')
   }
-  const { fork } = checkout
+  const { fork, s0Epoch } = checkout
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
-  const dial = forkHopDialOf(role, fork, core.targetOrigin)
+  const dial = forkHopDialOf(role, fork, core.targetOrigin, s0Epoch)
   try {
     enterForkSentinels(state.fork.sentinels, fork)
     setScopeDial(state.fork, dial)

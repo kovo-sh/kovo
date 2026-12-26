@@ -129,7 +129,7 @@ function forkUniverseOf(forkId: string, dispose: () => Promise<void>): LabForkUn
   return pooledFork(
     {
       forkId,
-      backend: 'sqlite_tmpfs',
+      backend: 'sqlite_s0',
       origin: `http://127.0.0.1:${41000 + Number(forkId.slice(-2))}`,
       containerName: connection.container,
       fsSentinel: { kind: 'not_mounted' },

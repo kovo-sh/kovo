@@ -1,0 +1,155 @@
+{
+  "schema": "kovo.authz-scope-census/v1",
+  "total": {
+    "tp": 148,
+    "fp": 2888
+  },
+  "byMode": {
+    "same_operation_refusal": {
+      "tp": 0,
+      "fp": 0
+    },
+    "symmetric_collection_partition": {
+      "tp": 4,
+      "fp": 93
+    },
+    "effect_policy_open": {
+      "tp": 140,
+      "fp": 2530
+    },
+    "outside_scope_proof": {
+      "tp": 4,
+      "fp": 265
+    }
+  },
+  "byPopulation": {
+    "composite": {
+      "effect_policy_open/incomplete_refusal_bracket": {
+        "tp": 1,
+        "fp": 26
+      },
+      "effect_policy_open/never_refused": {
+        "tp": 3,
+        "fp": 52
+      },
+      "effect_policy_open/prober_listing_only": {
+        "tp": 0,
+        "fp": 1
+      },
+      "effect_policy_open/semantic_delta_requires_policy": {
+        "tp": 0,
+        "fp": 43
+      },
+      "outside_scope_proof/anonymous_probe": {
+        "tp": 2,
+        "fp": 22
+      },
+      "outside_scope_proof/probe_not_served": {
+        "tp": 0,
+        "fp": 1
+      }
+    },
+    "field_scope": {
+      "effect_policy_open/never_refused": {
+        "tp": 3,
+        "fp": 3
+      },
+      "effect_policy_open/semantic_delta_requires_policy": {
+        "tp": 0,
+        "fp": 4
+      }
+    },
+    "intra_rbac_pin": {
+      "effect_policy_open/missing_canonical_wire_403": {
+        "tp": 7,
+        "fp": 194
+      },
+      "effect_policy_open/prober_listing_only": {
+        "tp": 2,
+        "fp": 37
+      },
+      "effect_policy_open/semantic_delta_requires_policy": {
+        "tp": 0,
+        "fp": 11
+      },
+      "symmetric_collection_partition/both_listings_recorded": {
+        "tp": 0,
+        "fp": 16
+      }
+    },
+    "receipt": {
+      "effect_policy_open/incomplete_refusal_bracket": {
+        "tp": 0,
+        "fp": 65
+      },
+      "effect_policy_open/never_refused": {
+        "tp": 12,
+        "fp": 665
+      },
+      "effect_policy_open/prober_listing_only": {
+        "tp": 2,
+        "fp": 58
+      },
+      "effect_policy_open/semantic_delta_requires_policy": {
+        "tp": 0,
+        "fp": 36
+      },
+      "outside_scope_proof/anonymous_probe": {
+        "tp": 0,
+        "fp": 137
+      },
+      "outside_scope_proof/no_probe": {
+        "tp": 0,
+        "fp": 13
+      },
+      "outside_scope_proof/probe_not_served": {
+        "tp": 0,
+        "fp": 54
+      },
+      "symmetric_collection_partition/both_listings_recorded": {
+        "tp": 0,
+        "fp": 26
+      }
+    },
+    "tenancy_pin": {
+      "effect_policy_open/incomplete_refusal_bracket": {
+        "tp": 0,
+        "fp": 29
+      },
+      "effect_policy_open/never_refused": {
+        "tp": 100,
+        "fp": 1120
+      },
+      "effect_policy_open/prober_listing_only": {
+        "tp": 8,
+        "fp": 160
+      },
+      "effect_policy_open/semantic_delta_requires_policy": {
+        "tp": 2,
+        "fp": 26
+      },
+      "outside_scope_proof/anonymous_probe": {
+        "tp": 2,
+        "fp": 32
+      },
+      "outside_scope_proof/probe_not_served": {
+        "tp": 0,
+        "fp": 6
+      },
+      "symmetric_collection_partition/both_listings_recorded": {
+        "tp": 4,
+        "fp": 51
+      }
+    }
+  },
+  "nonEchoingCreate": {
+    "canary_absent_from_create_answer": {
+      "tp": 6,
+      "fp": 133
+    },
+    "canary_echoed": {
+      "tp": 40,
+      "fp": 575
+    }
+  }
+}

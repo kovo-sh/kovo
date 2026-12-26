@@ -12,13 +12,13 @@
  */
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
+import { pipedChildExit } from './exit-settled-spawn.mts'
 import { judgeStreamedSuites, streamRunnerArgs } from './gate-batch-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import {
   assertNever,
   type ChildExit,
   childVerdict,
-  closeExit,
   gateVerdict,
   INFRA_FAULT_EXIT,
 } from './merge-infra-verdict.mts'
@@ -124,9 +124,6 @@ async function runStreamedRunner(
     io.out(line)
     if (!PROTOCOL_LINE_RE.test(line)) diagnostics.push(line)
   })
-  const exit = await new Promise<ChildExit>(res => {
-    child.once('error', err => res({ kind: 'spawn_error', message: err.message }))
-    child.once('close', (code, signal) => res(closeExit(code, signal, '')))
-  })
+  const exit = await pipedChildExit(child)
   return { exit, stdout, diagnostics: diagnostics.join('\n') }
 }

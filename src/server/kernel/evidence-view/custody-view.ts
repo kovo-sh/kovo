@@ -45,9 +45,8 @@ export interface FactCustodyView {
   readonly before: (a: FactExchange, b: FactExchange) => boolean
   /**
    * BH83: `x` may have taken effect inside the window `open`..`close` whose other cited arms are `cited`. A wholly
-   * unstamped window holds only a sealed unstamped `x` strictly inside it; a partially stamped window, a stamped one
-   * with an unstamped or unsealed `x`, or any malformed stamp holds it; a wholly stamped window holds every `x` not
-   * before or after all arms.
+   * unstamped window holds only a sealed unstamped `x` strictly inside it; a malformed stamp is a stamp (L9-02); a partially stamped window, or a stamped one
+   * with an unstamped or unsealed `x`, holds it; a wholly stamped window holds every `x` not before or after all arms.
    */
   readonly mayLieIn: (
     x: FactExchange,
@@ -62,7 +61,7 @@ export interface FactCustodyView {
    * 77b38ef76: a lossy record never reads as an empty body; a reader of its record switches on `responsePayload`).
    */
   readonly responseText: (f: FactExchange) => string | null
-  /** The sealed request as `bindEvidence` records it (`null` = body lossy or unobservable, or headers unrecorded). */
+  /** The sealed request as `bindEvidence` records it (`null` = unrecorded header plane, or lossy / unobservable body). */
   readonly recordedRequest: (f: FactExchange) => RecordedRequest | null
 }
 
@@ -130,14 +129,9 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
   }
   const mayLieIn: FactCustodyView['mayLieIn'] = (x, open, close, cited) => {
     const arms = [open, close, ...cited]
-    // A malformed stamp orders nothing: `x` is never proven outside the window.
-    // Only wholly zero-width arms (host instants) still order, strictly by stamp.
-    const instants = [x, ...arms].every(c => c.hostInstant !== null)
-    if (!instants && [x, ...arms].some(c => c.hostOrderStamp === 'malformed')) return true
-    if (instants) return !arms.every(c => before(x, c)) && !arms.every(c => before(c, x))
-    if (arms.every(c => c.hostOrder === null)) {
+    if (arms.every(c => c.hostOrderStamp === 'unstamped')) {
       const [rx, ro, rc] = [refOf(x), refOf(open), refOf(close)]
-      if (x.hostOrder !== null || rx === null || ro === null || rc === null) return true
+      if (x.hostOrderStamp !== 'unstamped' || rx === null || ro === null || rc === null) return true
       return view.placeIn(rx, { open: ro, close: rc }) === 'inside'
     }
     if (x.hostOrder === null || arms.some(c => c.hostOrder === null)) return true
@@ -157,9 +151,9 @@ export function sealFactCustodyView(exchanges: readonly FactExchange[]): FactCus
     return body.kind === 'wire' ? body.text : body.kind === 'none' ? '' : null
   }
   const recordedRequest = (f: FactExchange): RecordedRequest | null => {
+    if (!f.hasRecordedRequestPlane) return null
     const body = requestPayload(f)
     if (body.kind === 'lossy' || body.kind === 'unobserved') return null
-    if (f.requestHeaderCustody === 'unrecorded') return null
     const { origin, method, pathAndQuery, requestHeaders } = f
     return body.kind === 'wire'
       ? { origin, method, pathAndQuery, requestHeaders, requestBody: body.text }

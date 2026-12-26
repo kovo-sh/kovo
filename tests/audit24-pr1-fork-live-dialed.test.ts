@@ -27,7 +27,7 @@ import {
   roundUniverseUseOf,
   type HopDial,
 } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 
 const PERSONAS = attestedPersonas([
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -81,7 +81,7 @@ async function harness(t: TestContext, gate: Gate) {
             ...{ forkId, origin: fork.origin, dispose: async () => {} },
             fsSentinel: { kind: 'not_mounted' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,
           },
         }

@@ -18,6 +18,7 @@ import {
   spawnGroup,
 } from '../scripts/lib/merge-queue-consumer.mts'
 import { enqueueBranch, queuePath } from '../scripts/lib/merge-train-queue.mjs'
+import { overlapSpawn } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
 
 /** A consume-cycle child that leaves a detached stdout holder behind (pid appended to argv[2]), prints, exits. */
 const CYCLE_CHILD = `
@@ -160,4 +161,22 @@ test('spawnExitSettled settles a never-started child as spawn_error', async t =>
   const r = await settled
   assert.equal(r.exit.kind, 'spawn_error')
   assert.equal(r.output, '')
+})
+
+test('a relayed check child ends on its own exit with every line read, though a detached descendant holds its stdout', async t => {
+  const f = fixture(t)
+  const count = 20_000 // far past one pipe buffer: the drain must not cut the tail
+  const body = CYCLE_CHILD.replace(
+    `'{"cycle":"done"}\\n'`,
+    `'x\\n'.repeat(${count}) + 'verdict\\n'`,
+  )
+  writeFileSync(f.cycleChild, `${body}process.exitCode = 3\n`)
+  const lines: string[] = []
+  const child = overlapSpawn(f.dir, process.env)([f.cycleChild, f.pids], l => void lines.push(l))
+  t.after(() => child.kill())
+  assert.deepEqual(await child.done, { kind: 'exited', code: 3 })
+  assert.equal(lines.length, count + 1)
+  assert.equal(lines.at(-1), 'verdict')
+  const [holder = 0] = pidsIn(f.pids)
+  assert.ok(alive(holder), 'the descendant still holds the pipe')
 })

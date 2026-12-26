@@ -63,7 +63,7 @@ function manifest(name: string, dependsOn: string, extra: Record<string, unknown
 }
 const DEEP = manifest('deep.json', 'c', null) // a -> b -> c -> deep: 4 hops
 const DEEP_OVERRIDE = manifest('deepok.json', 'c', {
-  allowDeepDagReason: 'justified serial cutover',
+  allowDeepDagReason: 'a, b, c, deepok: justified serial cutover',
 })
 const SHALLOW_BAD_REASON = manifest('shallow.json', 'a', { allowDeepDagReason: 'x' })
 const SHALLOW = manifest('wide.json', 'a', null)
@@ -94,17 +94,17 @@ describe('--append runs the dag-parallelism gate over live + appended nodes', ()
     assert.equal(r.code, 0, r.stderr)
     assert.match(
       r.stderr,
-      /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="justified serial cutover"/,
+      /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="a, b, c, deepok: justified serial cutover"/,
     )
     assert.match(r.stdout, /APPEND_DRY_RUN run_id=run-append-gate jobs=deepok/)
   })
 
   it('--allow-deep-dag on the append CLI is the same audited override', async () => {
-    const r = await append(DEEP, '--allow-deep-dag', 'cli serial cutover')
+    const r = await append(DEEP, '--allow-deep-dag', 'a, b, c, deep: cli serial cutover')
     assert.equal(r.code, 0, r.stderr)
     assert.match(
       r.stderr,
-      /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="cli serial cutover"/,
+      /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="a, b, c, deep: cli serial cutover"/,
     )
   })
 

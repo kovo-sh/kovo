@@ -1,7 +1,7 @@
 /**
  * 7-family real-CLI matrix ($0, no Docker, no Chromium, no network): every family scans a vulnerable loopback app and its
  * clean twin (one source line apart) with the same script, through the real `scripts/cli.ts scan` process: finder ->
- * routed `kovo-board lead` -> Root -> prover on that lead -> Phase 2 review -> `summary.json` / `leads.json` / SQLite
+ * routed `kovo-board lead` -> the host's prover on that lead -> Phase 2 review -> `summary.json` / `leads.json` / SQLite
  * (`helpers/e2e-7family-helpers.ts`; only the model, the container engine and the app are loopback stand-ins).
  *
  * The vulnerable twin reports its flaw on exactly one tier; the clean twin reports `0/0/0`. No scan may drop a claim for
@@ -48,7 +48,7 @@ function assertScan(s: Scan, tiers: Tiers): void {
   assert.equal(s.exitCode, tiers.tier1 > 0 ? 2 : 0, s.report)
 
   assert.match(s.outputs.finder.join('\n'), /posted lead #\d+ for area server\.js/, s.report)
-  assert.match(s.outputs.root.join('\n'), /spawned w2 area='server\.js' lead=#\d+; mode=prover/)
+  assert.match(s.outputs.root.join('\n'), /"area": "server\.js",\s*"mode": "prover"/)
   assert.equal(s.outputs.prover.length, 1, s.report)
 
   assert.deepEqual(

@@ -55,7 +55,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -195,7 +195,7 @@ async function proveInFork(
           origin,
           fsSentinel: { kind: 'not_mounted' },
           ...FRESH_FORK_POD,
-          isAlive: FORK_ALIVE,
+          ...FORK_IDLE,
           dbSnapshots,
           dispose: async () => undefined,
         }
@@ -391,7 +391,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     origin: 'http://127.0.0.1:4202',
     fsSentinel: { kind: 'not_mounted' },
     ...FRESH_FORK_POD,
-    isAlive: FORK_ALIVE,
+    ...FORK_IDLE,
     dbSnapshots: NO_FORK_DB,
     dispose: async () => undefined,
   }
@@ -402,6 +402,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
       forkId: fork.forkId,
       loopbackOrigin: fork.origin,
       canonicalOrigin: 'http://127.0.0.1:4201',
+      s0Epoch: null,
     },
   } as const
 
@@ -415,7 +416,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
 
   it('a proof fork settles on its own dial and DB, then is spent: no hop reaches live again', async () => {
     const state = { fork: newSharedRoundForkLedger() }
-    const checkout = Promise.resolve({ kind: 'forked', fork } as const)
+    const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as const)
     state.fork.explore = { kind: 'fork_on_first_hop', checkout }
     state.fork.universe = {
       ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial },
@@ -455,14 +456,14 @@ describe('warm pods serve explore rounds only', () => {
       fsSentinel: { kind: 'not_mounted' },
       ...FRESH_FORK_POD,
       heap,
-      isAlive: FORK_ALIVE,
+      ...FORK_IDLE,
       dbSnapshots: NO_FORK_DB,
       dispose: async () => undefined,
     }
     const state = { fork: newSharedRoundForkLedger(), exchanges: [] }
     state.fork.explore = {
       kind: 'fork_on_first_hop',
-      checkout: Promise.resolve({ kind: 'forked', fork: warm } as const),
+      checkout: Promise.resolve({ kind: 'forked', fork: warm, s0Epoch: null } as const),
     }
     const core = {
       ...{ forkUniverse: { kind: 'unavailable', reason: 'test' }, onCounter: undefined },

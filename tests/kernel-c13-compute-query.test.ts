@@ -51,6 +51,7 @@ const COVER: Record<Pin['oracle'], string> = {
 const COMPUTE_EXPR_WIRE = 'src/server/kernel/support/compute-expr-wire.ts'
 /** P2-2D-4a2: the one authoritative `query_differential` settlement (`settleQueryDifferentialRound`). */
 const QD_ADAPTER = 'src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
+const QD_BODY_LEAVES = 'src/server/kernel/support/wire-body-identity.ts'
 const run = (p: Pin) =>
   settleQueryDiffFixture(
     // QA-C60-D6BF58B14D: a positive twin models host-minted operands, so it carries the host's round canaries.
@@ -301,25 +302,31 @@ describe('c13 oracle purity (@kernel)', () => {
         '../effects/observational-quotient-effect.ts',
         // C2 M2: the 1-request SQL Token-Containment Law settles the `sql_containment` round
         '../effects/sql-containment.ts',
-        // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
-        '../../../core/http/decoded-param-plane.ts',
         // c60-a69af2433d: a header nonce never carries a token splitting the true arms from the false arms
         '../../../core/text/unicode-tokens.ts',
-        // a multipart body binds per part through the shared RFC 2046 envelope codec (byte-exact re-encode or fail closed)
-        '../../../protocol/multipart-envelope.ts',
         '../../../protocol/operation-ir.ts',
         // C60: raw request / response bodies are read through one sealed EvidenceView
         '../../evidence-view/seal.ts',
         '../../evidence-view/types.ts',
-        // the request body plane parses through the canonical JSON codec (C-BIND-2 whole-request binding)
-        '../../support/json-leaves.ts',
         '../../support/typed-outcome.ts',
-        // JSON body leaves bind their wire text (repeated key / folded number lexeme fail closed)
-        '../../support/wire-text-identity.ts',
+        // the request body plane: every body byte binds to a leaf or fails closed
+        '../../support/wire-body-identity.ts',
         '../../wire-leaves.ts',
       ],
+      [QD_BODY_LEAVES]: [
+        // a form body binds its lossless decoded pairs (repeated key / malformed escape fail closed)
+        '../../core/http/decoded-param-plane.ts',
+        // a multipart body binds per part through the shared RFC 2046 envelope codec (byte-exact re-encode or fail closed)
+        '../../protocol/multipart-envelope.ts',
+        '../evidence-view/custody-view.ts',
+        // the request body plane parses through the canonical JSON codec (C-BIND-2 whole-request binding)
+        './json-leaves.ts',
+        // JSON body leaves bind their wire text (repeated key / folded number lexeme fail closed)
+        './wire-text-identity.ts',
+        '../wire-leaves.ts',
+      ],
     }
-    for (const f of [QD_ADAPTER, COMPUTE_EXPR_WIRE]) {
+    for (const f of [QD_ADAPTER, QD_BODY_LEAVES, COMPUTE_EXPR_WIRE]) {
       const src = readFileSync(join(ROOT, f), 'utf8')
       const imports = [...src.matchAll(/^import [^;]*? from '([^']+)'/gms)].map(m => m[1])
       assert.deepEqual(imports, allowed[f], f)

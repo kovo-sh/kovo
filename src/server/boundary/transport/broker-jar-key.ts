@@ -4,6 +4,7 @@
  *
  * Split out of `broker-jar.ts` (behavior-preserving).
  */
+import { FORK_JAR_SCOPE } from './broker-contracts.ts'
 import { normalizeRunKey } from './broker-types.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 
@@ -93,7 +94,7 @@ export function resolveJarKey(
     ? `${runId}\0${RUN_SCOPED_PERSONA_JAR}`
     : req.forkDial === undefined
       ? `${runId}\0${assignmentId}`
-      : `${runId}\0${assignmentId}\0fork:${req.forkDial.forkId}`
+      : `${runId}\0${assignmentId}${FORK_JAR_SCOPE}${req.forkDial.forkId}`
   const jarKey = sessionJarKey(assignmentKey, role, persona, session)
   return { runId, assignmentId, role, persona, session, assignmentKey, jarKey, runScoped }
 }

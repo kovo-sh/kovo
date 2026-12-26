@@ -10,7 +10,9 @@ export type RootFooterKey =
   | 'active_children'
   | 'active_finders'
   | 'active_provers'
-  | 'unassigned_leads'
+  | 'queued_finders'
+  | 'queued_provers'
+  | 'open_leads'
   | 'unproved_source_routes'
   | 'unproved_cross_persona_2xx'
   | 'unproved_delete_beside_collection_403'
@@ -24,6 +26,7 @@ export type RootFooterKey =
   | 'status_403'
   | 'persona_exchanges'
   | 'persona_401'
+  | 'persona_login_redirect'
   | 'target_surface_collapsed'
   | 'board_leads'
   | 'refused_writes'
@@ -44,13 +47,15 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   active_children: 'running sub-workers',
   active_finders: 'running finders',
   active_provers: 'running provers',
-  unassigned_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
+  queued_finders: 'finders you spawned that take the next free slots',
+  queued_provers: 'open leads whose prover the host has not started yet',
+  open_leads: 'unclaimed, unsettled leads (untagged: names no oracle)',
   unproved_source_routes: 'kovo-board route operations with no kernel prove yet',
   unproved_cross_persona_2xx:
     'operations with no kernel prove yet that answered two or more personas 2xx',
   unproved_delete_beside_collection_403:
     'item DELETE operations with no kernel prove yet whose parent collection answered a persona 403',
-  idle_worker_slots: 'free sub-worker slots',
+  idle_worker_slots: 'finders you can still spawn (provers never take these)',
   max_children: 'live sub-worker ceiling',
   uncollected_reports: 'reports wait_for_workers has not delivered',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
@@ -60,6 +65,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   status_403: 'sends answered 403 / all sends',
   persona_exchanges: 'sends per persona as <id>:<n>,...',
   persona_401: 'per authenticated persona <id>:<401 answers>/<sends>',
+  persona_login_redirect: 'the same, by redirects to a sign-in page',
   target_surface_collapsed: 'paths silent after one mutation (its METHOD path, persona, board seq)',
   board_leads: 'kovo-board lead notes posted',
   refused_writes: 'refused shared-explore writes no isolated round has sent',
@@ -92,7 +98,7 @@ export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
     'Each [host progress] line appends your footer: the first carries every fact, later ones only left, non-zero ' +
-    'unassigned_leads, unproved_* and idle_worker_slots, and changed facts ' +
+    'open_leads, unproved_* and idle_worker_slots, and changed facts ' +
     '(one that drops out reads <key>=none: now zero / cleared); other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )

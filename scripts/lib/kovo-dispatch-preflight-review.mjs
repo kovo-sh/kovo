@@ -109,8 +109,8 @@ export const PREFLIGHT_REVIEW_USAGE = `  --preflight-review     implement jobs t
                          P0 / P1 R1-R6 finding gets ${MAX_SELF_REPAIR} focused self-repair turn, else the job fails closed.
                          A clean PASS writes a tree+base-bound ${PREMERGE_NOTES_REF} note (merge-batch.mjs).
   (--target-branch + --auto-merge always runs worker-gate.sh --preflight against the target tip on each green
-   implement branch BEFORE it fast-merges onto the integration branch; a 1-3 test-file failure gets ONE bounded
-   repair round unless --no-preflight-repair, else the row fails fast.)
+   implement branch BEFORE it fast-merges onto the integration branch; a 1-3 test-file or static-check failure
+   of a leased job gets ONE bounded repair round unless --no-preflight-repair, else the row fails fast.)
 `
 export const PREMERGE_FLAGS = Object.freeze({
   '--preflight-review': 'preflightReview',
@@ -634,14 +634,20 @@ function finishClean(job, { head, base, review, repaired }, deps) {
 /**
  * `--target-branch --auto-merge` fail-fast: `worker-gate.sh --preflight` (KOVO_GATE_BASE_REF = `gateRangeBase`: the
  * newest merge-base with the integration branch / origin/main / main) on the job worktree BEFORE landRowsOnTarget -> fastMergeOntoTarget. A narrow
- * 1–3 test-file FAIL gets ONE bounded repair round (`preflightAutoRepair`; off with `--no-preflight-repair`); a still
+ * 1–3 test-file or static-check FAIL gets ONE bounded repair round (`preflightAutoRepair`; off with `--no-preflight-repair`); a still
  * failing row is reported, never fast-merged. -> `{ ok, detail?, reason?, head?, base? }`.
  */
 export function runTargetPreflightGate(job, deps) {
   const { repoRoot, env = process.env, say = () => {} } = deps
   const spawnSync = deps.spawnSync ?? nodeSpawnSync
   const reviewBase = preflightReviewBase(job)
+  let lastGate = null
   const fail = reason => {
+    // The failed phase / test / check by name (a target-sync resolver's parent dispatch reads this line back).
+    if (lastGate && !lastGate.ok && !lastGate.infra) {
+      const output = lastGate.output ?? lastGate.tail ?? ''
+      for (const line of preflightGateCauseLines({ stream: job.stream, output, env })) say(line)
+    }
     say(`[kovo-dispatch] PREFLIGHT_GATE_FAILED job=${job.stream} base=${reviewBase} ${reason}`)
     return { ok: false, detail: PREFLIGHT_GATE_FAILED, reason }
   }
@@ -650,8 +656,11 @@ export function runTargetPreflightGate(job, deps) {
   const range = resolveRange(repoRoot, job.branch, reviewBase)
   if (!range) return fail(`cannot resolve ${reviewBase}...${job.branch}`)
   const run = { ...defaultRunners(job, { ...deps, env, say }), ...pickRunners(deps) }
-  const gateAt = r =>
-    r && { range: r, gate: run.runGate(gateRange({ worktree: job.localWorktree, ...r })) }
+  const gateAt = r => {
+    if (!r) return r
+    lastGate = run.runGate(gateRange({ worktree: job.localWorktree, ...r }))
+    return { range: r, gate: lastGate }
+  }
   const regate = () => gateAt(resolveRange(repoRoot, job.branch, reviewBase))
   const at = preflightAutoRepair(job, gateAt(range), {
     repoRoot,

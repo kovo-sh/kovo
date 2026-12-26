@@ -8,6 +8,7 @@
  * node the moment its upstreams succeed (no wave barriers); a failure skips only its transitive
  * dependents (`skipped-upstream-failed`) while independent branches finish, unless the failed node's branch already
  * landed on the mainline (DAG_UPSTREAM_LANDED, kovo-dispatch-dag-landed.mts): its code is there, dependents run.
+ * A plain job also starts once its unlanded upstreams passed their pre-enqueue check (kovo-dispatch-dag-early-start.mts).
  * `leaseWait` is a pure file-lease mutex: the node starts once every listed upstream TERMINATED (ok, failed or
  * skipped) and is never skipped for their failure.
  *
@@ -37,6 +38,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
+import { repairLanes } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { join } from 'node:path'
 import {
@@ -82,6 +84,7 @@ import { repairNamedStaleDeletions } from './kovo-dispatch-gate-repair.mts'
 import { deriveBranchLease } from './merge-train-orphan-derived-lease.mts'
 import { landWithLeaseGate, landingOverrun, widenedNodeTicket } from './kovo-dispatch-dag-lease.mjs'
 import { branchKernelScope } from './kovo-dispatch-kernel-guard.mjs'
+import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { branchFilesFrom } from './kovo-dispatch-unrelated-flake.mts'
 import { isLocalCliModel } from './dispatch-agy.mts'
 import * as escalate from './kovo-dispatch-repair-brief.mts'
@@ -104,6 +107,8 @@ import {
 import { labelLogFields } from './dispatch-title-why.mjs'
 import { repairPoolFor, rebaseStreamOntoMain, runAutoRepair } from './kovo-dispatch-auto-repair.mts'
 import { formatDagPlan } from './kovo-dispatch-dag-manifest.mts'
+import { earlyStartRule, formatEarlyStartPlan } from './kovo-dispatch-dag-early-rule.mts'
+import { createEarlyStarts } from './kovo-dispatch-dag-early-start.mts'
 import {
   ABORTED,
   DEFAULT_RED_LOCK_WAIT_SEC,
@@ -261,6 +266,10 @@ export async function repairMergeFailedRow(row, deps) {
         promptFile,
         model,
         mode: 'implement',
+        ...repairLanes({
+          mergePriority: job?.mergePriority ?? null,
+          criticalReason: job?.criticalReason ?? null,
+        }),
         allowKernel,
         ...(job?.kernelReview ? { kernelReview: true } : {}),
         ...(effort && !isLocalCliModel(model) ? { effort } : {}),
@@ -492,6 +501,7 @@ export async function runDagDispatch(opts, host) {
   const signalTarget = host.signalTarget ?? process
   if (opts.dryRun) {
     stdout.write(formatDagPlan(opts.dag, { autoMerge: opts.autoMerge, waveTitle: opts.waveTitle }))
+    stdout.write(formatEarlyStartPlan(opts.dag, opts))
     return 0
   }
   let plan
@@ -537,7 +547,16 @@ export async function runDagDispatch(opts, host) {
     signal: abortCtl.signal,
     say,
   }
-  const runNode = async node => {
+  const kernelScope = branchKernelScope
+  const earlyStarts = createEarlyStarts({
+    repoRoot,
+    git: defaultGit,
+    say,
+    kernelScope,
+    env,
+    now: Date.now,
+  })
+  const runNode = async (node, start) => {
     nodeSignals.setMaxListeners(Math.max(nodeSignals.getMaxListeners(), opts.dag.length))
     if (node.afterBranches?.length) {
       if (!host.queueWait) return { exit: 1, detail: 'queue-wait-unwired' } // fail closed: never skip the edge
@@ -547,7 +566,7 @@ export async function runDagDispatch(opts, host) {
     }
     // OPTIMISTIC-GIT-CONCURRENCY: an exclusive node holds its per-node claim exactly until it terminates.
     const gate = { wait: host.exclusiveWait, signal: abortCtl.signal, abortExit: ABORT_EXIT_CODE }
-    const { early, ...r } = await withNodeExclusiveGate(node, gate, () => runNodeBody(node))
+    const { early, ...r } = await withNodeExclusiveGate(node, gate, () => runNodeBody(node, start))
     if (r.exit === 0 || r.exit === ABORT_EXIT_CODE || abort.aborted) return r
     // RECALL-GT-TURBO C: alert + one bounded salvage the moment a node with waiters fails (dag-runner.mts).
     const f = {
@@ -575,7 +594,7 @@ export async function runDagDispatch(opts, host) {
     const out = await onDagNodeFailed(node.id, failure, deps)
     return settleNodeResult(r, out)
   }
-  const runNodeBody = async node => {
+  const runNodeBody = async (node, start) => {
     if (node.kind === 'cmd') {
       const timeoutSec = opts.timeoutSec
       return runDagCmd(node, { repoRoot, env, stderr, spawnImpl: cmdSpawn, timeoutSec, abort })
@@ -590,8 +609,12 @@ export async function runDagDispatch(opts, host) {
       )
       return { exit: 1, detail: 'node-target-invalid' }
     }
+    const opened = await earlyStarts.open(node.id, node.job.stream, start)
+    if (opened.kind === 'stop') return opened.result
+    const { nodeStart } = opened
     const nodeOpts = {
       ...opts,
+      nodeStart, // kovo-dispatch-dag-early-start.mts: the node's base, deferred job-done and enqueue seam
       jobs: [node.job],
       autoMerge,
       ...(own ? effectiveNodeTarget(opts, node) : {}),
@@ -600,7 +623,12 @@ export async function runDagDispatch(opts, host) {
     if (ownTarget) {
       // fail closed: a node-owned target is never planned against an unsynced / missing integration branch
       if (!host.nodeTarget) return { exit: 1, detail: 'node-target-unwired' }
-      if (!(await host.nodeTarget.ensure(nodeOpts)).ok) return { exit: 1, detail: 'target-branch' }
+      const target = await host.nodeTarget.ensure(nodeOpts)
+      if (!target.ok) {
+        const { stream, mode, model } = node.job
+        stdout.write(formatSummary([{ stream, mode, model, exit: 1, detail: target.detail }], 1))
+        return { exit: 1, detail: target.detail }
+      }
     }
     const logOf = r =>
       `${r.log && existsSync(r.log) ? readFileSync(r.log, 'utf8') : ''}\n${r.tail ?? ''}`
@@ -622,7 +650,7 @@ export async function runDagDispatch(opts, host) {
       return { refused }
     })
     if (run.refused) return run.refused
-    const { plan } = run
+    const plan = nodeStart.settledPlan(run.plan)
     let { exitCode, rows } = run
     if (RED_MAIN_WAIT_DETAILS.has(rows[0]?.detail) && remerge) {
       const gate = { say, env, touchedFiles: host.leaseTouchedFiles, overrun }
@@ -725,9 +753,18 @@ export async function runDagDispatch(opts, host) {
     node.job?.stream
       ? retryStreamLandedOnMainline({ repoRoot, stream: node.job.stream, since: dagStartedAt })
       : null
+  const earlyStart = earlyStartRule(opts)
   let results
   try {
-    const dagOpts = { runNode, say, isAborted: () => abort.aborted, live, env, retryLanded }
+    const dagOpts = {
+      runNode,
+      say,
+      isAborted: () => abort.aborted,
+      live,
+      env,
+      retryLanded,
+      earlyStart,
+    }
     results = await runDag(opts.dag, dagOpts)
   } finally {
     live?.close()

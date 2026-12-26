@@ -1,6 +1,6 @@
 /**
- * `query_differential` Kernel-Input Snapshot codec: the exact host-sealed round (`QueryDiffRound`, six-arm or
- * `store_then_trigger`) `settleQueryDifferentialRound` judged, carried verbatim as the `scenario` capsule of its own
+ * `query_differential` Kernel-Input Snapshot codec: the exact host-sealed round (`QueryDiffRound`: six-arm
+ * screen, `randomized_pairs`, `store_then_trigger` or SQL containment) `settleQueryDifferentialRound` judged, carried verbatim as the `scenario` capsule of its own
  * family, so an offline replay re-derives the live verdict and reject code.
  *
  * The kernel's round names no actor, so every arm of its fact view is marked `actorless_capsule`
@@ -113,6 +113,11 @@ function claimIdsOf(round: QueryDiffRound): { probe: string; controls: string[] 
   }
   // A 1-request containment round has no baseline arm: its control is the statement journal itself.
   if ('kind' in round) return { probe: round.probe.exchangeId, controls: [] }
+  if (round.order === 'randomized_pairs') {
+    const controls = round.baselines.map(e => e.exchangeId)
+    const probe = round.injected.findLast(s => s.polarity === 'false') ?? round.injected.at(-1)
+    return { probe: probe?.arm.exchangeId ?? controls[0]!, controls }
+  }
   const controls = round.baselines.map(s => s.store.exchangeId)
   const probe = round.injected.findLast(s => s.polarity === 'false') ?? round.injected.at(-1)
   return { probe: probe?.store.exchangeId ?? controls[0]!, controls }
@@ -170,7 +175,7 @@ const isCanary = (c: unknown): boolean =>
   (c.kind === 'model_supplied' ||
     (c.kind === 'host_minted' && typeof c.value === 'string' && typeof c.entropyBits === 'number'))
 
-/** Whether a persisted `scenario.input` is one whole round of either order; a malformed one is refused, never coerced. */
+/** Whether a persisted `scenario.input` is one whole round of any shape; a malformed one is refused, never coerced. */
 export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): boolean {
   if (!isVulnClass(v.vulnClass)) return false
   if (v.kind !== undefined) return sqlContainmentRoundParses(v)
@@ -185,15 +190,22 @@ export function queryDiffRoundParses(v: Readonly<Record<string, unknown>>): bool
       isCanary(rc.round_2)
     )
   }
+  const randomized = v.order === 'randomized_pairs'
+  const isUnit = randomized ? isExchange : isStep
   return (
-    v.order === 'store_then_trigger' &&
+    (randomized || v.order === 'store_then_trigger') &&
     v.arms === undefined &&
     (v.scheduleCustody === 'host_randomized' || v.scheduleCustody === 'unattested') &&
     Array.isArray(v.baselines) &&
     v.baselines.length === 2 &&
-    v.baselines.every(isStep) &&
+    v.baselines.every(isUnit) &&
     Array.isArray(v.injected) &&
-    v.injected.every(s => isStep(s) && (s.polarity === 'true' || s.polarity === 'false')) &&
+    v.injected.every(
+      s =>
+        isRec(s) &&
+        isUnit(randomized ? s.arm : s) &&
+        (s.polarity === 'true' || s.polarity === 'false'),
+    ) &&
     Array.isArray(v.pairCanaries) &&
     v.pairCanaries.every(isCanary)
   )

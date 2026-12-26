@@ -33,6 +33,7 @@ import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { runForkSessionSentinel } from './broker-fork-session.ts'
+import { assertForkHopIsolated } from './broker-contracts.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { ExchangeCtx, WireRequest } from './spi.ts'
@@ -104,6 +105,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     s.telemetryRunId = scopeRunKey === 'default' ? null : scopeRunKey
     const personaHandle = s.includePersona ? (s.personaHandle ?? null) : null
     const isolatedKey = s.effectivePersona.isolatedKey
+    assertForkHopIsolated(req.forkDial ?? null, s.jar?.assignmentKey ?? null)
     // A persona hop on a live run-isolated round login holds its lease (released with its jar); a fork login holds none.
     if (personaHandle !== null && isolatedKey !== null && req.forkDial === undefined)
       s.personaLease ??= this.authCustody.leases.acquire({
@@ -441,6 +443,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
             return settled
           },
       initialOrigin: s.initialOrigin,
+      forkLogin:
+        req.forkDial === undefined
+          ? null
+          : {
+              latches: this.forkLogins,
+              s0Epoch: req.forkDial.s0Epoch,
+              rodeShared: s.effectivePersona.isolatedKey === null,
+            },
       clearJar: rebuilt => this.clearRefreshedJarCookies(s.jar, rebuilt),
     })
     // A dead fork login nobody could replace: its signed-out answer is no access-control evidence.

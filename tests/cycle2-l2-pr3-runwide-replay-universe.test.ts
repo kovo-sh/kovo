@@ -38,7 +38,7 @@ import {
   type SeamScanSharedHost,
 } from './helpers/seam-scan-runtime.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
+import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
@@ -246,7 +246,7 @@ describe('raw universe footer', () => {
             ...fork,
             fsSentinel: { kind: 'not_mounted' },
             ...FRESH_FORK_POD,
-            isAlive: FORK_ALIVE,
+            ...FORK_IDLE,
             dbSnapshots: NO_FORK_DB,
           },
         }),
