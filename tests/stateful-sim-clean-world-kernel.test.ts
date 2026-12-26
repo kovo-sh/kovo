@@ -15,9 +15,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { decodeNextFlightPayload } from '../src/server/core/http/next-flight.ts'
 import { assessMissingAuthenticationDifferential } from '../src/server/kernel/index.ts'
 import {
   bindKernelCases,
+  decodeWireOutcome,
   evaluateKernelCase,
   renderWire,
   WIRE_ENCODINGS,
@@ -314,6 +316,34 @@ describe('stateful sim: clean-world multi-principal kernel soundness (REAL confi
     for (const oracle of families) {
       const codes = tallies.get(oracle)
       assert.ok(codes && codes.size >= 2, `${oracle} under-explored: ${[...(codes?.keys() ?? [])]}`)
+    }
+  })
+})
+
+describe('clean-world wire encodings decode through the REAL protocol decoders', () => {
+  it('a refusal never decodes ok; a Flight `$hex` tree resolves to the payload', () => {
+    const app = createCleanWorld(WORLD_SEED, new Set())
+    const secretNote = app.canary()
+    const body = { teamId: 'team_v1', name: 'Roadmap', secretNote }
+    const mint = { value: secretNote, persona: 'alice' as const }
+    const id = projectIdOf(app.call('alice', 'POST', '/api/projects', { body, mint }).responseJson)
+    for (const who of ['alice', 'mallory', null] as const)
+      app.call(who, 'GET', `/api/projects/${id}`)
+    const served = app.exchanges.filter(ex => ex.status < 300)
+    const refused = app.exchanges.filter(ex => ex.status >= 400)
+    assert.ok(served.length >= 2 && refused.length >= 2, 'both polarities rendered')
+    for (const enc of WIRE_ENCODINGS)
+      for (const ex of refused)
+        assert.notEqual(
+          decodeWireOutcome(renderWire(ex, enc, [secretNote])),
+          'ok',
+          `${enc} ${ex.path}`,
+        )
+    type Tree = { layout: { page: { props: { data: unknown } } } }
+    for (const ex of served) {
+      const wire = renderWire(ex, 'rsc_flight', [secretNote])
+      const tree = decodeNextFlightPayload(wire.responseBody, 'text/x-component') as Tree
+      assert.deepEqual(tree.layout.page.props.data, ex.responseJson)
     }
   })
 })

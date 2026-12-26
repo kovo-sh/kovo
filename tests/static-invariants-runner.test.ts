@@ -101,6 +101,22 @@ describe('static-invariants negative controls', () => {
     }
   })
 
+  test('the verification-surface lock reports each of its four rules and nothing on the clean surface', () => {
+    const rule = rules.find(r => r.id === 'verification-surface-hygiene')!
+    const violations = (files: FixtureFiles) =>
+      runInvariants([rule], createRepoContext(tree(files))).rules[0]!.violations
+    const kinds = violations(rule.fixtures.violating).map(v => v.split(':')[0]!)
+    assert.deepEqual(kinds.sort(), [
+      ...['cohort-leak', 'cohort-leak', 'eval-spec'],
+      ...['metamorphic-suite', 'metamorphic-suite', 'shrinker'],
+    ])
+    const spec = 'scripts/flash-dx-evals/decision-points.mts'
+    const { [spec]: _gone, ...rest } = rule.fixtures.clean
+    const renamed = violations({ ...rest, 'scripts/flash-dx-evals/renamed.mts': 'export {}\n' })
+    assert.equal(renamed.length, 2, renamed.join('\n'))
+    assert.match(renamed.join('\n'), /decision-points\.mts is absent/)
+  })
+
   test('the prop-mirror detector flags a saved-value mirror and ignores reset or derived effects', () => {
     const parse = (src: string) =>
       ts.createSourceFile('f.tsx', src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
