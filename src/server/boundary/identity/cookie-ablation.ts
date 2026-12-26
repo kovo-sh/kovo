@@ -60,7 +60,7 @@ export interface PersonaSessionShare {
 }
 
 /** Whether a persona rides another persona's server session. */
-export type SessionShareVerdict =
+export type SessionShareReading =
   | { readonly kind: 'distinct' }
   | { readonly kind: 'shared'; readonly shares: readonly PersonaSessionShare[] }
   /** No share among the compared cookies, but `omitted` were not compared: never read as distinct. */
@@ -204,7 +204,7 @@ function findPersonaSessionShares(
   jars: ReadonlyMap<string, JarReading>,
   persona: string,
   candidate: JarReading,
-): SessionShareVerdict {
+): SessionShareReading {
   const others = [...jars].filter(([other]) => other !== persona)
   if (others.length === 0) return { kind: 'distinct' }
   const view = new Map(others.map(([other, jar]) => [other, jar.cookies]))
@@ -224,9 +224,9 @@ function findPersonaSessionShares(
   return omitted > 0 ? { kind: 'unproven_clipped', omitted } : { kind: 'distinct' }
 }
 
-/** Why `persona`'s request must not be sent under this verdict; `null` when its session is its own. */
-export function sessionShareRefusal(verdict: SessionShareVerdict, persona: string): string | null {
-  switch (verdict.kind) {
+/** Why `persona`'s request must not be sent under this reading; `null` when its session is its own. */
+export function sessionShareRefusal(reading: SessionShareReading, persona: string): string | null {
+  switch (reading.kind) {
     case 'distinct':
       return null
     case 'shared':
@@ -236,11 +236,11 @@ export function sessionShareRefusal(verdict: SessionShareVerdict, persona: strin
       )
     case 'unproven_clipped':
       return (
-        `Persona session unproven: ${verdict.omitted} cookies past the ${MAX_COOKIES_PER_JAR} Kovo compares per persona were not ` +
+        `Persona session unproven: ${reading.omitted} cookies past the ${MAX_COOKIES_PER_JAR} Kovo compares per persona were not ` +
         `compared, so "${persona}" may ride another persona's session; no request was sent. Sign this persona in again with fewer cookies.`
       )
     default:
-      return assertNever(verdict, 'SessionShareVerdict')
+      return assertNever(reading, 'SessionShareReading')
   }
 }
 
@@ -252,16 +252,16 @@ export function sessionShareRefusal(verdict: SessionShareVerdict, persona: strin
 export function notePersonaCookieJar(
   ledger: PersonaCookieLedger,
   input: { origin: CanonicalOrigin; persona: string; cookies: ReadonlyMap<string, string> },
-): SessionShareVerdict {
+): SessionShareReading {
   const registered = ledger.get(input.origin)
   const candidate = fingerprintCookieJar(input.cookies)
-  const verdict = findPersonaSessionShares(registered ?? new Map(), input.persona, candidate)
-  if (verdict.kind !== 'distinct') return verdict
+  const reading = findPersonaSessionShares(registered ?? new Map(), input.persona, candidate)
+  if (reading.kind !== 'distinct') return reading
   const jars = registered ?? registerOrigin(ledger, input.origin)
   jars.delete(input.persona)
   if (jars.size >= MAX_PERSONAS_PER_ORIGIN) jars.delete(jars.keys().next().value!)
   jars.set(input.persona, candidate)
-  return verdict
+  return reading
 }
 
 function registerOrigin(ledger: PersonaCookieLedger, origin: string): Map<string, JarReading> {
