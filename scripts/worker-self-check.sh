@@ -7,12 +7,12 @@
 # Steps over the worker's diff (merge-base(<base>, HEAD)...HEAD + working tree + untracked):
 #   1. oxfmt on changed canonical-tier files (`--fix` writes first, then the check always runs);
 #   2. warm incremental `tsc --noEmit` (`.kovo/tsc.tsbuildinfo`);
-#   3. the directly changed / nearest impacted fast tests (scripts/lib/preflight-test-select.ts within
-#      KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000) PLUS every suite the pre-enqueue check will select on the branch
-#      (`--pre-enqueue`: scripts/lib/test-impact.ts via selectPreEnqueueTests, never budgeted; a FULL enqueue
-#      selection stays sharded on the pool and its deferred suites are printed, never silently dropped), run
-#      concurrently (`node --test`, --test-concurrency=$KOVO_FAST_TEST_JOBS when set); every failing test file is
-#      listed in the summary (`FAILED_TEST_FILES=`) so one local turn fixes all of them before the enqueue check;
+#   3. the directly changed / nearest impacted fast tests (scripts/lib/worker-self-check-select.mts: the pre-enqueue
+#      check's own selector within KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000) plus, outside that budget, the
+#      affected suites that recently failed other branches' merge gates (the dispatcher sends the train's failure
+#      history). The rest of the impacted suites are counted in the selection line and left to the sharded
+#      pre-enqueue check and the merge gate. Run concurrently (`node --test`, --test-concurrency=$KOVO_FAST_TEST_JOBS
+#      when set); every failing test file is listed in the summary (`FAILED_TEST_FILES=`);
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
 #      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
@@ -159,13 +159,13 @@ if ((${#CHANGED[@]} == 0)); then
   echo "no changed files"
 else
   CSV="$(IFS=,; echo "${CHANGED[*]}")"
-  if SEL="$(node scripts/lib/preflight-test-select.ts --changed "$CSV" \
-    --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}" --pre-enqueue)"; then
+  if SEL="$(node scripts/lib/worker-self-check-select.mts --changed "$CSV" \
+    --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}")"; then
     TESTS=()
     if LISTED="$(node -e '
       const s = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
       if (s.mode === "error") { console.error("selection error: " + s.reason); process.exit(1); }
-      for (const d of s.deferredTests) console.error("deferred to pre-enqueue-check: " + d);
+      console.error("selection: " + s.reason);
       for (const t of s.selectedTests) console.log(t);
     ' <<<"$SEL")"; then
       [[ -z "$LISTED" ]] || mapfile -t TESTS <<<"$LISTED"
@@ -188,7 +188,7 @@ else
       echo "worker-self-check: FAILED: test selection"; failed_step
     fi
   else
-    echo "worker-self-check: FAILED: preflight-test-select"; failed_step
+    echo "worker-self-check: FAILED: worker-self-check-select"; failed_step
   fi
 fi
 

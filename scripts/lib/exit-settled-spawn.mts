@@ -9,10 +9,14 @@
  * awaiting process and nothing logged (kovo-pool-sync.mjs settles on exit + EOF for the same reason). So the output
  * goes to a private 0600 capture file instead of a pipe and the result settles on the child's OWN `'exit'` (or its
  * spawn failure): a descendant holding the file descriptor can no longer hold the await.
+ *
+ * A caller that relays its child's lines live keeps its pipes and settles with `pipedChildExit` instead (the
+ * pre-enqueue check's shard children: a timed-out test left a detached server behind that held the runner's stderr).
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { setImmediate as loopTurn } from 'node:timers/promises'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { type ChildExit, closeExit } from './merge-infra-verdict.mts'
 
@@ -84,4 +88,36 @@ export function spawnExitSettled(
     )
   })
   return { child, settled }
+}
+
+const bytesRead = (child: ChildProcess): number =>
+  [child.stdout, child.stderr].reduce(
+    (n, s) => n + ((s as { readonly bytesRead?: number } | null)?.bytesRead ?? 0),
+    0,
+  )
+
+/**
+ * The end of a child whose pipes the caller already reads: its own exit or spawn failure, after its output arrived.
+ * Everything the child wrote is in its pipes by the time it exits, so they are drained once two event-loop turns read
+ * no new byte; then they are dropped, whichever descendant still holds the other end.
+ */
+export function pipedChildExit(child: ChildProcess): Promise<ChildExit> {
+  return new Promise(resolve => {
+    child.once('error', err => resolve({ kind: 'spawn_error', message: err.message }))
+    child.once('exit', (code, signal) => {
+      const drain = async () => {
+        let seen = bytesRead(child)
+        for (let idle = 0; idle < 2;) {
+          await loopTurn()
+          const now = bytesRead(child)
+          idle = now === seen ? idle + 1 : 0
+          seen = now
+        }
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        resolve(closeExit(code, signal, ''))
+      }
+      void drain()
+    })
+  })
 }

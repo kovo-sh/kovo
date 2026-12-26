@@ -139,8 +139,8 @@ const unavailable = (entry: string, problem: string, usage: string) =>
 /** A ledger's checkout as a proof may use it: a fork whose app heap served a round before is none. */
 function cleanHeapOnly(out: ForkCheckout<ProveForkUniverse>): ForkCheckout {
   if (out.kind !== 'forked') return out
-  const { fork } = out
-  if (hasCleanHeap(fork)) return { kind: 'forked', fork }
+  const { fork, s0Epoch } = out
+  if (hasCleanHeap(fork)) return { kind: 'forked', fork, s0Epoch }
   return { kind: 'failed', failure: { kind: 'heap_not_clean', heapEpoch: fork.heap.heapEpoch } }
 }
 
@@ -176,10 +176,10 @@ function openForkRoles(
 function installProveFork(
   core: AutoForkCore,
   ledger: RoundForkLedger,
-  fork: FreshForkUniverse,
+  { fork, s0Epoch }: Extract<ForkCheckout, { kind: 'forked' }>,
   entry: 'auto' | 'explicit',
 ): ForkHopDial {
-  const dial = forkHopDialOf('probe', fork, core.targetOrigin)
+  const dial = forkHopDialOf('probe', fork, core.targetOrigin, s0Epoch)
   enterForkSentinels(ledger.sentinels, fork)
   ledger.universe = {
     kind: 'prove_auto_fork',
@@ -255,7 +255,7 @@ export async function proveAutoForkDialOf(
   if (now.explore.kind === 'fork_released')
     throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
   if (now.universe.kind !== 'uncommitted') return committedDialOf(now, onTarget)
-  if (out.kind === 'forked') return installProveFork(core, now, out.fork, 'auto')
+  if (out.kind === 'forked') return installProveFork(core, now, out, 'auto')
   core.onCounter?.(`${FORK_COUNTER}.unavailable`)
   const why = checkoutFailureText(out.failure)
   if (failsClosed) throw unavailable('user.fetch', `fork_unavailable — ${why}`, PROVE_FORK_USAGE)
@@ -293,7 +293,7 @@ export async function runInProveFork(
       const why = checkoutFailureText(out.failure)
       throw unavailable('kovo.fork', `fork_unavailable — ${why}`, KOVO_FORK_USAGE)
     }
-    if (now.universe.kind === 'uncommitted') installProveFork(core, now, out.fork, 'explicit')
+    if (now.universe.kind === 'uncommitted') installProveFork(core, now, out, 'explicit')
   }
   const { universe } = state.fork
   switch (universe.kind) {

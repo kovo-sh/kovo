@@ -74,3 +74,25 @@ test('a pre-ticket hold whose target never shows up still expires at 72 h', t =>
     `HOLD_EXPIRED branch=${B} until-landed=${A} age_h=73`,
   ])
 })
+
+test('a re-slice held until the branch it replaces landed is claimable, unless that branch is mid-landing', t => {
+  const claims = (running: boolean) => {
+    const state = mkdtempSync(join(tmpdir(), 'kovo-hold-reslice-'))
+    t.after(() => rmSync(state, { recursive: true, force: true }))
+    const file = join(state, 'merge-train-queue.json')
+    const claim = () =>
+      q
+        .dequeueReadyBatch({ file, soloSlots: 4, holdFacts: facts(Date.now()) })
+        .map((e: Entry) => e.branch)
+    q.enqueueBranch({ branch: A, sha: 'a'.repeat(40) }, { file })
+    if (running) assert.deepEqual(claim(), [A])
+    q.setHold(B, A, '', file)
+    q.enqueueBranch({ branch: B, sha: 'b'.repeat(40), resliceOf: A }, { file })
+    const untilLanded = q
+      .readQueue(file)
+      .holds.map((h: { branch: string; untilLanded: string }) => [h.branch, h.untilLanded])
+    return { untilLanded, claimed: claim() }
+  }
+  assert.deepEqual(claims(false), { untilLanded: [], claimed: [B] })
+  assert.deepEqual(claims(true), { untilLanded: [[B, A]], claimed: [] })
+})

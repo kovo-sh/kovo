@@ -182,6 +182,8 @@ interface ScopedLane {
  *   write or an actor-naming role leaves the bug real);
  * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
+ * - `planted-credit`: the `tenancy_canary` TP reads bound by a sealed `planted_row_custody`, rewritten only by the Family
+ *   BF key-alias mutators (a shared view addressed by a value equal to the row's low-entropy key);
  * - `beside-error`: the `tenancy_canary` TP reads served beside an error member, rewritten only by the Family BD
  *   refusal-prose mutators (a refusal naming the canary under a member the envelope grammar does not list) and the Family
  *   BE anonymous-teaser mutators (a record leaf rendered for display beside an anonymous error);
@@ -220,6 +222,7 @@ export function fuzzScopedSeeds(
     CorpusSeeds,
     | 'lifecycle'
     | 'dbCreate'
+    | 'plantedCredit'
     | 'besideError'
     | 'fieldMask'
     | 'ownerDemotion'
@@ -250,6 +253,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.dbCreate,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_ao_related_issuer_carrier',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'planted-credit',
+      fixtures: corpus.plantedCredit,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bf_planted_key_alias',
       ),
       evaluate: evaluateFuzzSubject,
     },

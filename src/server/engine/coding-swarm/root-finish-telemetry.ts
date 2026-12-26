@@ -18,7 +18,11 @@ import {
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import type { RootFooterKey } from './host-facts.ts'
-import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
+import {
+  renderPersonaAuth401Counts,
+  renderPersonaLoginRedirects,
+  type PersonaSendTally,
+} from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import { renderAnchoredDirs, type AnchoredDirShare } from './live-source-dirs.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -313,6 +317,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
       : []),
     ...spaced('persona_exchanges', renderPersonaExchanges(f.personaExchanges)),
     ...spaced('persona_401', renderPersonaAuth401Counts(f.authenticatedSends)),
+    ...spaced('persona_login_redirect', renderPersonaLoginRedirects(f.authenticatedSends)),
     ...spaced('target_surface_collapsed', f.surfaceCollapse),
     ...counted('board_leads', f.boardLeads),
     ...counted('refused_writes', f.refusedWrites),

@@ -615,7 +615,12 @@ async function runCodingSwarmCoordinator(
       }
       agentic = await runAgentic({ ...shared, ...live, provesRun, settlement })
     }
-    failures.push(...reconcileBoardLedger(board, ledger))
+    counter('contracts.checked')
+    try {
+      reconcileBoardLedger(board, ledger)
+    } catch (err) {
+      failures.push(err) // reported with every other failure of the run
+    }
     // `INFRA-GUARD: a`: zero / near-zero worker shell success fails the run closed (`infra_dead_shell`).
     const deadShell = deadShellAtRunEnd(ledger.shell)
     if (deadShell !== null) failures.push(deadShell)

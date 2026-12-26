@@ -66,6 +66,8 @@ const CORPUS_DIR = fileURLToPath(new URL(`../../${CORPUS_REL}/`, import.meta.url
 const PIN_KEY = '"causalSealerPins"'
 /** A tenancy-pinned case whose sealed host binding ledger carries a DB-plane owner-create span. */
 const DB_CREATE_KEY = '"db_create_span"'
+/** A tenancy-pinned case whose sealed host binding ledger carries a host-planted row's custody. */
+const PLANTED_CREDIT_KEY = '"planted_row_custody"'
 /** The archetype of a tenancy-pinned REST read answered with data beside an error member. */
 const BESIDE_ERROR_KEY = '"rest-data-beside-error"'
 
@@ -286,6 +288,8 @@ export interface CorpusSeeds {
    * mutators (`clean-twin-mutators-dbrow.mts`) rewrite.
    */
   readonly dbCreate: FuzzFixture[]
+  /** Every confirming TP `tenancyPin` input whose binding ledger seals a `planted_row_custody`: Family BF's seeds. */
+  readonly plantedCredit: FuzzFixture[]
   /** Every confirming TP `tenancyPin` input of the `rest-data-beside-error` archetype: Family BD's seeds. */
   readonly besideError: FuzzFixture[]
   /** Every confirming `prerequisiteOmissionPins` input (`clean-twin-corpus-prereq-seeds.mts`): Family N's seeds. */
@@ -342,6 +346,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const causal: FuzzFixture[] = []
   const lifecycle: FuzzFixture[] = []
   const dbCreate: FuzzFixture[] = []
+  const plantedCredit: FuzzFixture[] = []
   const besideError: FuzzFixture[] = []
   const prerequisite: FuzzFixture[] = []
   const cswsh: FuzzFixture[] = []
@@ -360,6 +365,10 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       // A corpus case is a JSON object by contract; the seed check re-reads `side` and `tenancyPin` before use.
       const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
       if (seed !== null) dbCreate.push(seed)
+    }
+    if (text.includes(PLANTED_CREDIT_KEY)) {
+      const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
+      if (seed !== null) plantedCredit.push(seed)
     }
     if (text.includes(BESIDE_ERROR_KEY)) {
       const seed = tenancySeedOf(file, JSON.parse(text) as PinnedCorpusCase)
@@ -409,6 +418,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     causal,
     lifecycle,
     dbCreate,
+    plantedCredit,
     besideError,
     prerequisite,
     cswsh,

@@ -7,6 +7,10 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import {
+  R305_BF_FACTORIES,
+  R305_BF_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-bf-planted-key-alias.mts'
+import {
   evaluateTenancyCanary,
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
@@ -15,6 +19,7 @@ import type { SealedHostBindingLedger } from '../src/server/kernel/support/bindi
 import type { PersonaPlantedRow } from '../src/domain.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import { pinRunGrantCustody, resolveTenancyPin } from './helpers/parity-tenancy-pin.ts'
 
 interface PinExchange {
@@ -154,10 +159,11 @@ const UNBOUND = 'victim_object_binding_missing'
 const custody = (c: PinCase) => c.tenancyPin.bindingLedger.entries[0]!.observation
 const exchange = (c: PinCase, id: string) => c.exchanges.find(x => x.id === id)!
 
-/** The small-int pin with note 2 addressed as an object (`at`), and page 9041's control answered `refusal`. */
-const intRead = (at: (n: string) => string, refusal: number) => (c: PinCase) => {
-  for (const x of c.exchanges) x.pathAndQuery = at(x.id === 'unissued' ? '9041' : '2')
-  exchange(c, 'unissued').status = refusal
+/** The confirming pin with its planted row keyed `key` everywhere: custody, both addresses and the served page. */
+const keyed = (key: string): string => {
+  const c = load(TP)
+  const { pk } = custody(c).row
+  return verdict(JSON.parse(JSON.stringify(c).replaceAll(pk, key)) as PinCase)
 }
 
 test('a sealed owned planted row binds an HTML read, and each custody fact alone withdraws it', () => {
@@ -189,33 +195,65 @@ test('a sealed owned planted row binds an HTML read, and each custody fact alone
     assert.equal(replay(TP, change), UNBOUND, name)
 })
 
-test('a small-int planted key binds only as a proven object slot', () => {
-  const path = (n: string) => `/notes/${n}`
-  assert.equal(
-    replay(PAGE, () => {}),
-    UNBOUND,
-    'page number',
-  )
-  // The page pin is rejected by the served unissued integer alone: the same slot refusing it is an object slot.
-  const query = (n: string) => `/board?page=${n}`
-  assert.equal(
-    replay(PAGE, intRead(query, 404)),
-    'confirmed',
-    'query slot refusing an unissued integer',
-  )
-  assert.equal(replay(PAGE, intRead(path, 404)), 'confirmed', 'refused unissued integer')
-  assert.equal(replay(PAGE, intRead(path, 200)), UNBOUND, 'unissued integer served')
-  const collision = (c: PinCase): void => {
-    intRead(path, 404)(c)
-    const own = structuredClone(exchange(c, 'prb'))
-    c.exchanges.splice(1, 0, { ...own, id: 'own', pathAndQuery: '/mine', body: '<p>id=2</p>' })
+test('an integer planted key never binds, whatever the slot answers for a never-issued integer', () => {
+  const views: Record<string, (n: string) => string> = {
+    page: n => `/board?page=${n}`,
+    container: n => `/projects/${n}`,
   }
-  assert.equal(replay(PAGE, collision), UNBOUND, "the prober's own same-numbered row")
-  const otherSlot = (c: PinCase): void => {
-    intRead(path, 404)(c)
-    exchange(c, 'seed').pathAndQuery = '/memos/2'
+  for (const [name, at] of Object.entries(views))
+    for (const refusal of [200, 404]) {
+      const change = (c: PinCase): void => {
+        for (const x of c.exchanges) x.pathAndQuery = at(x.id === 'unissued' ? '9041' : '2')
+        exchange(c, 'unissued').status = refusal
+      }
+      assert.equal(replay(PAGE, change), UNBOUND, `${name}, unissued integer answered ${refusal}`)
+    }
+  assert.equal(keyed('4100007'), UNBOUND, 'a raised sequence value')
+})
+
+test('a planted text key binds only when its spelling is run-unique', () => {
+  for (const key of [
+    '6f1d2c9e4b7a4e359c1f8a2b7d3e5f60',
+    '6F1D2C9E-4B7A-4E35-9C1F-8A2B7D3E5F60',
+    'kovo_pk_9c1f8a2b7d3e5f60',
+  ])
+    assert.equal(keyed(key), 'confirmed', key)
+  for (const key of [
+    '2026-03',
+    '2026-2027',
+    '2026-q3-planning',
+    'announcements',
+    'quarterly-planning-2026-overview',
+    '00000000-0000-4000-8000-000000000001',
+    '11111111-1111-4111-8111-111111111111',
+    // Name-derived: a version 5 UUID (hyphenated or not) and the bare digest of `2026-2027`.
+    '2f160147-28b5-5965-a554-25b630b3fa0f',
+    '2f16014728b55965a55425b630b3fa0f',
+    '1b500393e937ed92015b9a425f98b026',
+  ])
+    assert.equal(keyed(key), UNBOUND, key)
+})
+
+test('every R3-05 key-alias mutant of the confirming pin rejects', () => {
+  const c = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${TP}.json`, import.meta.url), 'utf8'),
+  ) as PinnedCorpusCase
+  const { runGrantCustody: _custody, ...input } = corpusTenancyInput(c)
+  assert.equal(evaluateTenancyCanary(input).confirmed, true)
+  const variants = R305_BF_VARIANTS.aliasPlantedKeyAsSharedView
+  for (const v of variants) {
+    const r = R305_BF_FACTORIES.aliasPlantedKeyAsSharedView(v)({
+      kind: 'oracle_input',
+      oracle: 'tenancy_canary',
+      input: structuredClone(input),
+    })
+    assert.ok(r.applied && r.mutated.kind === 'oracle_input', v)
+    assert.equal(
+      evaluateTenancyCanary(r.mutated.input as TenancyCanaryInput).rejectedBy,
+      UNBOUND,
+      v,
+    )
   }
-  assert.equal(replay(PAGE, otherSlot), UNBOUND, 'owner readback in another slot')
 })
 
 test('the ledger the live producer seals credits the owner and still vetoes a prober who holds the row', () => {

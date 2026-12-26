@@ -44,6 +44,7 @@ import { loadJailedSourceLines } from '../source-tools.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
+import { leadMissingFromBoard } from './swarm-contracts.ts'
 import type { WireAnomalyKind } from './seam-surface-anomaly.ts'
 import { confirmationSettlesLead } from './worker-prefix-fork.ts'
 
@@ -313,7 +314,7 @@ export class BoardLeadLifecycle {
   /** Lead `seq` is the host's own report of a wire anomaly: source reading alone never retires it. */
   bindWireFact(seq: number, anomaly: WireAnomalyKind): void {
     const row = this.leads.get(seq)
-    if (row === undefined) throw new Error(`BoardLeadLifecycle.bindWireFact: #${seq} is not a lead`)
+    if (row === undefined) return leadMissingFromBoard(seq)
     this.leads.set(seq, { ...row, origin: { kind: 'wire_fact', anomaly } })
   }
 
@@ -438,8 +439,7 @@ export class BoardLeadLifecycle {
       this.attaching = null
     }
     const routed = this.leads.get(routedSeq)
-    if (routed === undefined)
-      throw new Error(`BoardLeadLifecycle.attachRoute: #${routedSeq} is not a lead`)
+    if (routed === undefined) return leadMissingFromBoard(routedSeq)
     this.count('board.lead_route_attached')
     // A new post took this lead's place when it was appended; an earlier identical one takes it here.
     if (this.leads.get(seq)?.state.kind !== 'routed') this.foldInto(row, state, routed, workerId)

@@ -4,7 +4,8 @@
  *
  *   - `dependsOn`: strict prerequisite. The node starts once every listed upstream is `ok` or landed its branch on the
  *     mainline before failing (`landedOnMainline`, kovo-dispatch-dag-landed.mts); any other terminal upstream status
- *     skips it (`skipped-upstream-failed`).
+ *     skips it (`skipped-upstream-failed`). A node allowed to start early (kovo-dispatch-dag-early-rule.mts) also
+ *     starts on an upstream that passed its pre-enqueue check and waits to land (`ready-early`).
  *   - `leaseWait` / `softDependsOn`: a file-lease order only. `softDependsOn` is the manifest spelling of the same
  *     edge and folds into `leaseWait` at parse time, so the scheduler, append inbox, lease audit and `meta.json` see
  *     one edge kind. The node waits until every listed upstream reaches ANY terminal state (`ok`, `failed`, skipped)
@@ -59,6 +60,8 @@ export function parseOrderEdges(
 /** Scheduler decision for one unstarted node against the terminal results recorded so far. */
 export type NodeReadiness =
   | { readonly kind: 'ready' }
+  /** Every upstream not yet landed (`unlanded`) passed its pre-enqueue check. */
+  | { readonly kind: 'ready-early'; readonly unlanded: readonly string[] }
   | { readonly kind: 'waiting' }
   | { readonly kind: 'skip'; readonly upstream: string }
 
@@ -83,17 +86,29 @@ export interface TerminalResult {
 const prerequisiteMet = (r: TerminalResult) =>
   r.status === 'ok' || r.landedOnMainline === true || r.satisfiedByRetry !== undefined
 
-/** `results` holds only terminal upstreams (`ok` | `failed` | skipped). Pure. */
+/** An upstream branch head that passed its pre-enqueue check and waits to land. */
+export interface CheckedTip {
+  readonly branch: string
+  readonly sha: string
+}
+const LANDED_ONLY: ReadonlyMap<string, CheckedTip> = new Map()
+
+/**
+ * `results` holds only terminal upstreams (`ok` | `failed` | skipped); `checked` the unlanded upstream heads this node
+ * may start on (default none: every upstream must land first). Pure.
+ */
 export function nodeReadiness(
   node: OrderedNode,
   results: ReadonlyMap<string, TerminalResult>,
+  checked: ReadonlyMap<string, CheckedTip> = LANDED_ONLY,
 ): NodeReadiness {
   const failed = node.dependsOn.find(d => {
     const r = results.get(d)
     return r !== undefined && !prerequisiteMet(r)
   })
   if (failed !== undefined) return { kind: 'skip', upstream: failed }
-  if (!node.dependsOn.every(d => results.has(d))) return { kind: 'waiting' }
+  const unlanded = node.dependsOn.filter(d => !results.has(d))
+  if (!unlanded.every(d => checked.has(d))) return { kind: 'waiting' }
   if (!(node.leaseWait ?? []).every(d => results.has(d))) return { kind: 'waiting' }
-  return { kind: 'ready' }
+  return unlanded.length ? { kind: 'ready-early', unlanded } : { kind: 'ready' }
 }

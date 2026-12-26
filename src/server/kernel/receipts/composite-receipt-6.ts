@@ -48,11 +48,12 @@ import {
 import type { ReceiptVerification } from '../../proof-receipt.ts'
 import {
   evaluateOwnScopeTerminalGuard,
-  extractTenantMarkers,
+  holdsOwnTenantOnlyVeto,
   isCapabilityMintReadback,
   isMaskedReadPayload,
   originsAgree,
   readbackStateFingerprint,
+  scanTenantMarkers,
   type V8OracleFamily,
 } from '../../v8-oracle-families.ts'
 import {
@@ -172,14 +173,12 @@ export function verifyTerminalImpactGate(
   const isStubEntry = (e: Ex): boolean =>
     hasEntryBody(e) && (isStubResp(e, stubPayloadOf(e)) || isMintReadback(e))
   const { kt: termKnownTenants, target: tgtTenant } = c.targetFor(c.opt.personaRoleLabels)
-  const isOwnTenantOnly = (e: Ex): boolean => {
-    const ts = extractTenantMarkers(e.step.json, e.step.body, false, termKnownTenants)
-    return (
-      ts.size > 0 &&
-      attackerTenants.size > 0 &&
-      [...ts].every(t => attackerTenants.has(canonicalTenantOf(t, c.alias.tenantAliases)))
+  const isOwnTenantOnly = (e: Ex): boolean =>
+    attackerTenants.size > 0 &&
+    holdsOwnTenantOnlyVeto(
+      scanTenantMarkers(e.step.json, e.step.body, false, termKnownTenants),
+      t => attackerTenants.has(canonicalTenantOf(t, c.alias.tenantAliases)),
     )
-  }
   const rbCandIds =
     c.rbIds.length === 0 && c.ti.proofReceipt && c.r.hops.length === 1
       ? c.ti.proofReceipt.exchangeIds.filter(id => {

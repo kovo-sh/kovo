@@ -240,6 +240,7 @@ function jsonSessionRefresh(
             ...(wire.body === undefined ? {} : { body: wire.body }),
           },
           refreshTarget,
+          'token_refresh',
           flight.signal,
           deps.timeoutMs,
           tenantId,
@@ -421,6 +422,7 @@ export async function jsonLoginStrategy(
         redirect: 'manual',
       },
       csrfTarget,
+      'csrf_prefetch',
       signal,
       Math.min(deps.timeoutMs, 8_000),
       tenantId,
@@ -473,6 +475,7 @@ export async function jsonLoginStrategy(
       body: requestBody,
     },
     loginTarget,
+    'sign_in',
     signal,
     deps.timeoutMs,
     tenantId,
@@ -506,7 +509,7 @@ export async function jsonLoginStrategy(
     normalizeVerifyPath(config.verifyPath),
     config.verifyOrigin ?? loginTarget.url,
   ).href
-  const probe: JsonLoginReplayProbe = async (bearer, cookieBundle) => {
+  const probe: JsonLoginReplayProbe = async (bearer, cookieBundle, purpose) => {
     const probeTarget = await deps.assertCredentialTarget(
       probeUrl,
       credentialScope,
@@ -535,6 +538,7 @@ export async function jsonLoginStrategy(
       probeUrl,
       probeInit,
       probeTarget,
+      purpose,
       signal,
       probeTimeoutMs,
       tenantId,

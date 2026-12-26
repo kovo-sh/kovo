@@ -11,6 +11,7 @@ import {
   PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
 } from './gate-batch-dispatch.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
+import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import {
   assertNever,
@@ -177,7 +178,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       default:
         return assertNever(role)
     }
-    const command = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd('advisory', tree)}`
+    const command = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd(preEnqueueCpuLane(process.env), tree)}`
     const handle = spawnShardProcess(
       [
         process.execPath,

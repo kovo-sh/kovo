@@ -162,6 +162,31 @@ const NON_ID_CHARS = /[^A-Za-z0-9_.:-]+/
 const carriesIdGradeRun = (v: string): boolean =>
   v.split(NON_ID_CHARS).some(isValidBaselineObjectId)
 
+// @syntactic-regex: rfc RFC 8259 — number: signed integer part, fraction, exponent
+const JSON_NUMERAL = /^(-?(?:0|[1-9][0-9]*)(?:\.([0-9]+))?)(?:[eE]([+-]?[0-9]+))?$/
+// @syntactic-regex: rfc RFC 8259 — zeros an integer part never leads with
+const LEADING_ZEROS = /^(-?)0+(?=[0-9])/
+// @syntactic-regex: rfc RFC 8259 — runs of characters no number holds
+const NON_NUMERAL_CHARS = /[^0-9eE.+-]+/
+/**
+ * P0 f1a8a81aa5: the readings of one request leaf: as spelled, plus the exact plain digits of an integer numeral spelled
+ * with a fraction or an exponent (`1.5e1` is `15`), so a respelled id still matches. The digits come from the text, never
+ * a double, so two distinct large ids never fold. Three trailing zeros are no id (`isValidBaselineObjectId`), so a larger
+ * exponent adds no reading and is never expanded.
+ */
+function leafReadings(spelled: string): readonly string[] {
+  const m = JSON_NUMERAL.exec(spelled)
+  if (m === null) return [spelled]
+  const digits = m[1]!.replace('.', '')
+  const shift = Number(m[3] ?? 0) - (m[2]?.length ?? 0)
+  let end = digits.length
+  while (end > 1 && digits[end - 1] === '0') end -= 1
+  const trailingZeros = shift + digits.length - end
+  if (trailingZeros < 0 || trailingZeros > 2) return [spelled]
+  const plain = shift < 0 ? digits.slice(0, shift) : digits.padEnd(digits.length + shift, '0')
+  return [spelled, plain.replace(LEADING_ZEROS, '$1')]
+}
+
 /**
  * R3-05 P0 bf50bdf0c2: the exchange whose request already carried a value the probe's query / body adds over the
  * control (a sign-up, login or profile write on the same origin): neither denied (a 401 / 403, an envelope denial or
@@ -175,7 +200,10 @@ function proberSentProbeAddition(
   allEntries: readonly ReceiptTranscriptEntry[],
 ): string | null {
   const ctl = requestLeafValues(control)
-  const added = [...requestLeafValues(probe)].filter(v => !ctl.has(v) && carriesIdGradeRun(v))
+  const added = [...requestLeafValues(probe)]
+    .filter(v => !ctl.has(v))
+    .flatMap(leafReadings)
+    .filter(carriesIdGradeRun)
   if (added.length === 0) return null
   const prbBody = requestBodyOfEntry(probe)
   // A replay skip only drops a veto source, so it binds the probe's decoded operation as well as the raw request line.
@@ -193,9 +221,12 @@ function proberSentProbeAddition(
     if (replaysProbe(e)) continue
     if (strictlyBeforeByHostOrder(clockArmOf(probe), clockArmOf(e), legacyClockStrictlyBefore))
       continue
-    const leaves = requestLeafValues(e)
     const raw = [e.step.pathAndQuery ?? '', requestBodyOfEntry(e) ?? '', e.carrierText ?? ''].join(
       '\n',
+    )
+    // Numerals of the raw text too: a repeated-key body has no leaves, an embedded document is one opaque leaf.
+    const leaves = new Set(
+      [...requestLeafValues(e), ...raw.split(NON_NUMERAL_CHARS)].flatMap(leafReadings),
     )
     if (added.some(v => leaves.has(v) || raw.includes(v))) return e.exchangeId
   }

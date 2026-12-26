@@ -211,16 +211,16 @@ function frame(path: string, status: number): WireTapCapturedFrame {
     origin: 'https://app.example',
     resourceType: 'fetch',
     persona: null,
-    requestHeaders: { accept: 'application/json' },
+    requestHeaders: new Map([['accept', 'application/json']]),
     requestBody: null,
     requestBodyTruncated: false,
     status,
     mediaType: 'application/json',
-    responseHeaders: { 'content-type': 'application/json' },
+    responseHeaders: new Map([['content-type', 'application/json']]),
     responseBody: '{"x":1}',
     responseBodyTruncated: false,
     frameworkRpc: false,
-  } as WireTapCapturedFrame
+  }
 }
 
 function openVisit(root: string) {

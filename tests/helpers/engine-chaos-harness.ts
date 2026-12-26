@@ -344,7 +344,7 @@ export async function exploreOnFork<T>(
     .fork(new AbortController().signal)
     .then((out): ForkCheckout =>
       out.kind === 'forked'
-        ? out
+        ? { ...out, s0Epoch: null }
         : { kind: 'failed', failure: { kind: 'refused', refusal: out.reason } },
     )
   const state = { fork: newRoundForkLedger({ kind: 'fork_on_first_hop', checkout }) }

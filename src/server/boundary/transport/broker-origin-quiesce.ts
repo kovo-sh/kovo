@@ -162,7 +162,15 @@ export interface PersonaAuthCounters {
   stale_gen_retried: number
   single_session_detected: number
   cookie_escrow_adopted: number
+  fork_epoch_login_latched: number
 }
+
+const noPersonaAuthEvents = (): PersonaAuthCounters => ({
+  stale_gen_retried: 0,
+  single_session_detected: 0,
+  cookie_escrow_adopted: 0,
+  fork_epoch_login_latched: 0,
+})
 
 /** The counter a custody event advances (`null` = none). */
 function counterOfCustodyEvent(
@@ -176,6 +184,8 @@ function counterOfCustodyEvent(
       return detail.mode === 'single_session' ? 'single_session_detected' : null
     case 'broker.persona_auth.cookie_escrow_adopted':
       return 'cookie_escrow_adopted'
+    case 'broker.persona_auth.fork_epoch_login_latched':
+      return 'fork_epoch_login_latched'
     default:
       return null
   }
@@ -190,17 +200,14 @@ export class PersonaAuthTally {
     if (counter === null) return
     let counters = this.#byRun.get(runKey)
     if (!counters) {
-      counters = { stale_gen_retried: 0, single_session_detected: 0, cookie_escrow_adopted: 0 }
+      counters = noPersonaAuthEvents()
       this.#byRun.set(runKey, counters)
     }
     counters[counter] += 1
   }
 
   counters(runKey: string): Readonly<PersonaAuthCounters> {
-    const counters = this.#byRun.get(runKey)
-    return counters
-      ? { ...counters }
-      : { stale_gen_retried: 0, single_session_detected: 0, cookie_escrow_adopted: 0 }
+    return { ...(this.#byRun.get(runKey) ?? noPersonaAuthEvents()) }
   }
 
   disposeRun(runKey: string): void {

@@ -1,10 +1,11 @@
 /**
- * The requests one sign-in sends, for the run timeline: method, path, status and duration. It only listens. It keeps no
- * header, body or query value, and path segments shaped like an ID or a token (a mailed sign-in link) are folded.
+ * The requests one sign-in sends, for the run timeline: method, path, purpose, status and duration. It only listens. It
+ * keeps no header, body or query value, and path segments shaped like an ID or a token (a mailed sign-in link) are
+ * folded. The purpose comes from the code that sends the request.
  */
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
-import type { SentRequest } from '../../observability/run-timeline-tracer.ts'
+import type { LoginRequest, LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
 import { launchPlaywrightChromium } from '../browser/launch.ts'
 import type { AuthBrowserContext, AuthBrowserDriver } from './auth-browser-driver.ts'
 import type { PersonaAuthStrategyDeps } from './persona-auth-types.ts'
@@ -12,6 +13,7 @@ import type { PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 interface RequestEntry {
   readonly method: string
   readonly path: string
+  readonly purpose: LoginRequestPurpose
   readonly sentAt: number
   status: number | null
   endedAt: number | null
@@ -32,9 +34,9 @@ export class LoginRequestLog {
       deps.launchBrowserSession ?? (opts => launchPlaywrightChromium<AuthBrowserDriver>(opts))
     return {
       ...deps,
-      credentialFetch: (url, init, ...rest) => {
-        const entry = this.#sent(init.method ?? 'GET', url)
-        const response = deps.credentialFetch(url, init, ...rest)
+      credentialFetch: (url, init, target, purpose, ...rest) => {
+        const entry = this.#sent(init.method ?? 'GET', url, purpose)
+        const response = deps.credentialFetch(url, init, target, purpose, ...rest)
         void response.then(
           ({ status }) => this.#ended(entry, status),
           () => this.#ended(entry, null),
@@ -47,21 +49,22 @@ export class LoginRequestLog {
   }
 
   /** The sign-in is over: what it sent, in order. A session renewal through the same dependencies is not recorded. */
-  close(): SentRequest[] {
+  close(): LoginRequest[] {
     this.#open = false
     const now = this.#clock.monotonicNow()
-    return this.#entries.map(({ method, path, status, sentAt, endedAt }) => ({
-      ...{ method, path, status },
+    return this.#entries.map(({ method, path, purpose, status, sentAt, endedAt }) => ({
+      ...{ method, path, purpose, status },
       durationMs: Math.max(0, (endedAt ?? now) - sentAt),
     }))
   }
 
-  #sent(method: string, rawUrl: string): RequestEntry | null {
+  #sent(method: string, rawUrl: string, purpose: LoginRequestPurpose): RequestEntry | null {
     const url = URL.parse(rawUrl)
     if (!this.#open || url === null || !/^https?:$/.test(url.protocol)) return null
     const entry: RequestEntry = {
       method: method.toUpperCase(),
       path: normalizeRouteTemplate(url.pathname),
+      purpose,
       sentAt: this.#clock.monotonicNow(),
       status: null,
       endedAt: null,
@@ -90,7 +93,8 @@ export class LoginRequestLog {
   #watch(context: AuthBrowserContext): void {
     const entries = new Map<object, RequestEntry | null>()
     context.on?.('request', request => {
-      entries.set(request, this.#sent(request.method?.() ?? 'GET', request.url()))
+      const method = request.method?.() ?? 'GET'
+      entries.set(request, this.#sent(method, request.url(), 'browser_sign_in'))
     })
     context.on?.('response', response =>
       this.#ended(entries.get(response.request()), response.status()),

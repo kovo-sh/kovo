@@ -5,12 +5,13 @@
  *
  *   - classifyPreflightRepairability(): the shared merge-gate classifier (kovo-dispatch-gate-repair.mts
  *     `classifyGateFailure`, the ONE gate-log grammar) bounded to PREFLIGHT_REPAIR_TEST_FILES files; a failed
- *     static check (kernel purity / evidence firewall / lossless binding / ...), an unlocated typecheck, a typecheck
- *     file outside the lease, no failing test file, an unleased job, a kernel-fenced file without `allowKernel`, or a
+ *     static check (a ratchet, a repo invariant) joins the round. An unlocated typecheck, a typecheck
+ *     file outside the lease, a typecheck-only failure, an unleased job, a kernel-fenced file without `allowKernel`, or a
  *     spent round is `not_repairable`.
  *   - preflightAutoRepair(): the round loop. `priorRounds` feeds the classifier, which escalates every round >= 1
  *     (`round_budget_exhausted`), so at most one repair session ever runs. The repair diff must stay inside the job
- *     lease + the admitted failing test files and (without `allowKernel`) off the kernel lane, else fail closed.
+ *     lease + the admitted failing test files, (without `allowKernel`) off the kernel lane, and never grow or delete a
+ *     ratchet baseline, else fail closed.
  *     A moved head is re-attested by runPreMergeChain (R3-05 re-review on the new SHA when the kernel lane applies).
  *   - buildSelfRepairPrompt() / preflightGateCommand(): the `--preflight-review` chain's self-repair brief (gate
  *     tail + seam findings) and the ONE preflight gate command string, re-exported by kovo-dispatch-preflight-review.
@@ -20,15 +21,18 @@ import { readFileSync } from 'node:fs'
 import { join, matchesGlob } from 'node:path'
 import {
   type AutoRepairDecision,
+  type GatePhaseFailure,
   classifyGateFailure,
   isRepairableTestPath,
   parseFailedGatePhases,
   parseFailingTestFilesFromGateLog,
   renderBoundedRepairBrief,
 } from './kovo-dispatch-gate-repair.mts'
+import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { DEFER_UNWIRED_FLAG } from './dispatch-preflight.mts'
 import { changedPathsArgv, changedPathsOf } from './git-branch-cas.mts'
 import { citedSeamRuleIds, renderSeamReviewerRules } from './seam-rules-contract.mts'
+import { ratchetRegenVerdictOverBaseTree } from './ratchet-regen-fence.mts'
 import { KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched } from './kernel-lane.mts'
 
 /** Operator-set bound on failing test files one preflight repair round may own (brief: THROUGHPUT-WAVE3 A). */
@@ -116,12 +120,19 @@ export function buildSelfRepairPrompt({
   return lines.join('\n')
 }
 
+/** What one round must clear: failing tests / typecheck errors (the shared decision), or failed static checks only. */
+type RepairScope =
+  | { readonly kind: 'tests'; readonly decision: AutoRepairDecision }
+  | { readonly kind: 'static_only' }
+type StaticCheckFailure = Extract<GatePhaseFailure, { kind: 'static' }>
+
 export type PreflightRepairability =
   | {
       readonly kind: 'repairable'
       readonly failingTests: readonly string[]
+      readonly staticChecks: readonly string[]
       readonly summary: string
-      readonly decision: AutoRepairDecision
+      readonly scope: RepairScope
     }
   | { readonly kind: 'not_repairable'; readonly reason: string }
 
@@ -146,10 +157,28 @@ export function classifyPreflightRepairability(
 ): PreflightRepairability {
   const paths = lease.paths ?? []
   if (paths.length === 0) return notRepairable('unleased job: a repair round has no fence')
+  const failingTestFiles = parseFailingTestFilesFromGateLog(gateOutput)
+  const phases = parseFailedGatePhases(gateOutput)
+  const statics = phases.filter((p): p is StaticCheckFailure => p.kind === 'static')
+  // Static checks join this round (its diff is fenced: `repairDiffProblem`); the shared classifier judges the rest.
+  const failedPhases = phases.filter(p => p.kind !== 'static')
+  const staticChecks = statics.map(s => s.check)
+  const namesKernel = statics.flatMap(s => s.files).some(isTrainSpecialPath)
+  const kernelRefusal = 'the failure names a kernel-fenced file and the job has no allowKernel'
+  if (statics.length > 0 && failedPhases.length === 0 && failingTestFiles.length === 0) {
+    if (lease.priorRounds >= 1)
+      return notRepairable(
+        `round_budget_exhausted: ${lease.priorRounds} repair round(s) already spent, still failing: ${staticChecks.join('; ')}`,
+      )
+    if (namesKernel && !lease.allowKernel) return notRepairable(kernelRefusal)
+    const summary = `static check(s): ${staticChecks.join('; ')}`
+    const scope = { kind: 'static_only' } as const
+    return { kind: 'repairable', failingTests: [], staticChecks, summary, scope }
+  }
   const decision = classifyGateFailure({
     conflictFiles: [],
-    failingTestFiles: parseFailingTestFilesFromGateLog(gateOutput),
-    failedPhases: parseFailedGatePhases(gateOutput),
+    failingTestFiles,
+    failedPhases,
     isRedLock: false,
     isR305ReviewRejection: false,
     touchesKernel: false,
@@ -174,12 +203,16 @@ export function classifyPreflightRepairability(
   const unleased = tscFiles.filter(f => !tests.includes(f) && !inLease(paths, f))
   if (unleased.length)
     return notRepairable(`typecheck error outside the lease: ${unleased.join(', ')}`)
-  const kernel = decision.requiresKernelReview || tscFiles.some(isTrainSpecialPath)
-  if (kernel && !lease.allowKernel)
-    return notRepairable('the failure names a kernel-fenced file and the job has no allowKernel')
+  const kernel = decision.requiresKernelReview || namesKernel || tscFiles.some(isTrainSpecialPath)
+  if (kernel && !lease.allowKernel) return notRepairable(kernelRefusal)
   const tsc = decision.typecheckErrors.length
-  const summary = `${tests.length} failing test file(s)${tsc ? ` + ${tsc} typecheck error(s)` : ''}`
-  return { kind: 'repairable', failingTests: tests, summary, decision }
+  const summary = [
+    `${tests.length} failing test file(s)`,
+    ...(tsc ? [`${tsc} typecheck error(s)`] : []),
+    ...(staticChecks.length ? [`static check(s): ${staticChecks.join('; ')}`] : []),
+  ].join(' + ')
+  const scope = { kind: 'tests', decision } as const
+  return { kind: 'repairable', failingTests: tests, staticChecks, summary, scope }
 }
 
 /** The job-done ctx fields one repair round reads (kernelGuardJobCtx / premergeJobCtx). */
@@ -217,16 +250,52 @@ export type PreflightRepairOutcome =
   | ({ readonly kind: 'gated' } & PreflightGateRound)
   | { readonly kind: 'rejected'; readonly reason: string }
 
-function repairPrompt(job: PreflightRepairJob, round: PreflightGateRound, v: AutoRepairDecision) {
-  const brief = renderBoundedRepairBrief({
-    stream: job.stream,
-    branch: job.branch,
-    lease: job.lease ?? [],
-    decision: v,
-  })
+type Repairable = Extract<PreflightRepairability, { kind: 'repairable' }>
+
+/** The round's brief: the shared bounded-repair brief when tests failed, its own header for static checks alone. */
+function roundBrief(job: PreflightRepairJob, scope: RepairScope): string {
+  const lease = job.lease ?? []
+  switch (scope.kind) {
+    case 'tests':
+      return renderBoundedRepairBrief({
+        stream: job.stream,
+        branch: job.branch,
+        lease,
+        decision: scope.decision,
+      })
+    case 'static_only':
+      return [
+        `# Bounded preflight repair: ${job.stream} (round 1 of 1)`,
+        '',
+        generatedRawFactsLine('repair'),
+        '',
+        `Fix the static check(s) below on \`${job.branch}\` without changing the branch's intended behavior.`,
+        '',
+        '## Strictly Scoped File Lease',
+        ...lease.map(p => `- \`${p}\``),
+        '',
+      ].join('\n')
+    default: {
+      const never: never = scope
+      throw new TypeError(`roundBrief: unhandled ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+function repairPrompt(job: PreflightRepairJob, round: PreflightGateRound, v: Repairable): string {
   const tail = round.gate.tail || '(no output)'
+  const statics = v.staticChecks.length
+    ? [
+        '## Failing static checks',
+        ...v.staticChecks.map(c => `- ${c}`),
+        '',
+        'Change the code each check flags. Raising a ratchet baseline to pass one is refused.',
+        '',
+      ]
+    : []
   return [
-    brief,
+    roundBrief(job, v.scope),
+    ...statics,
     `## Preflight gate output (diff \`git diff ${round.range.base.slice(0, 12)}..HEAD\`)`,
     '```',
     tail,
@@ -237,7 +306,30 @@ function repairPrompt(job: PreflightRepairJob, round: PreflightGateRound, v: Aut
   ].join('\n')
 }
 
-/** Paths the repair commits changed, or a fail-closed reason (outside lease + admitted tests, kernel lane). */
+/** Committed ratchet ledgers (`scripts/*-baseline.json`, `*-ratchet.json`, `*-pending.json`). */
+const RATCHET_LEDGER_RE = /^scripts\/(?:[^/]+\/)*[\w.-]*-(?:baseline|ratchet|pending)\.json$/
+
+/** Why the repair's copy of one ratchet ledger may not land (it grew, vanished or cannot be judged), or null. */
+function raisedLedger(repoRoot: string, file: string, from: string, to: string): string | null {
+  const at = (sha: string): string | null => {
+    const r = spawnSync('git', ['-C', repoRoot, 'show', `${sha}:${file}`], {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+    })
+    return r.status === 0 ? String(r.stdout) : null
+  }
+  const [pre, out] = [at(from), at(to)]
+  if (pre === null || out === null) return `${file} (added, deleted or unreadable)`
+  try {
+    const unmeasured = () => ({ kind: 'unmeasured' as const, reason: 'repair round' })
+    const v = ratchetRegenVerdictOverBaseTree(out, pre, pre, unmeasured)
+    return v.kind === 'growth' ? `${file} (${v.growth[0]})` : null
+  } catch (err) {
+    return `${file} (${(err as Error).message})`
+  }
+}
+
+/** Why the repair commits may not land (outside lease + admitted tests, a raised ratchet, kernel lane), or null. */
 function repairDiffProblem(
   job: PreflightRepairJob,
   admitted: readonly string[],
@@ -253,6 +345,10 @@ function repairDiffProblem(
   const lease = job.lease ?? []
   const outside = touched.filter(f => !admitted.includes(f) && !inLease(lease, f))
   if (outside.length) return `auto-repair touched files outside the lease: ${outside.join(', ')}`
+  const raised = touched
+    .filter(f => RATCHET_LEDGER_RE.test(f))
+    .flatMap(f => raisedLedger(repoRoot, f, from, to) ?? [])
+  if (raised.length) return `auto-repair raised a ratchet baseline: ${raised.join(', ')}`
   if (job.allowKernel === true) return null
   let manifest: Set<string>
   try {
@@ -303,7 +399,7 @@ export function preflightAutoRepair(
     ports.say(`${PREFIX} PREFLIGHT_AUTO_REPAIR_START job=${job.stream} ${v.summary}`)
     const rep = ports.runRepair({
       worktree: job.localWorktree,
-      prompt: repairPrompt(job, cur, v.decision),
+      prompt: repairPrompt(job, cur, v),
       job,
     })
     // An inconclusive session is an infra fault on this head (never blamed on the branch).

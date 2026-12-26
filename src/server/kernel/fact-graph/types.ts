@@ -68,6 +68,7 @@ export interface RawFactExchangeInput {
   readonly cleanSession?: boolean | null
   readonly status?: number | null
   readonly entityId?: string | null
+  /** Absent / `null` = custody recorded no request header plane (`FactExchange.hasRecordedRequestPlane`). */
   readonly requestHeaders?: Readonly<Record<string, string>> | null
   /** Broker / vault-attested custody auth header names for this exchange (names only; shaping names drop fail-closed). */
   readonly attestedAuthHeaders?: readonly string[] | null
@@ -169,6 +170,11 @@ export interface FactExchange {
   readonly entityId: string | null
   readonly objectIds: readonly FactObjectId[]
   readonly requestHeaders: Readonly<Record<string, string>>
+  /**
+   * L9-01: whether custody recorded the request header plane at all. `false`: `requestHeaders` is an empty stand-in, not
+   * an observed empty plane, so the seal reads the plane as unrecorded and no credit may rest on a header's absence.
+   */
+  readonly hasRecordedRequestPlane: boolean
   /** Canonical attested auth header names (lowercase, sorted, shaping/volatile headers filtered out). */
   readonly attestedAuthHeaders: readonly string[]
   readonly requestBody: string | null

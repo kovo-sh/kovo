@@ -19,7 +19,7 @@
  *    followed hop passes that challenge on a URL the proxy answers itself, before the broker's answer replaces it.
  * Every request and socket still passes the WireTap, the scope guard and the visit's proxy.
  */
-import { AsyncLocalStorage } from 'node:async_hooks'
+import { bindContractSnapshot, withoutContractScope } from '../../core/contracts/index.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { LOOPBACK_PROXY_HANDSHAKE_URL } from '../egress/gateway-loopback-handlers.ts'
 import { hostCdpSessionOf } from './browser-witness-cdp.ts'
@@ -219,7 +219,10 @@ async function nativeHopGateOf(
   if (browser === null || typeof browser.newBrowserCDPSession !== 'function') return null
   const held = gates.get(browser)
   if (held !== undefined) return await held
-  const opening = browser.newBrowserCDPSession().then(session => new NativeHopGate(session).open())
+  // Every run on the process shares the gate, so its own events report into no run's scope.
+  const opening = withoutContractScope(async () =>
+    new NativeHopGate(await browser.newBrowserCDPSession!()).open(),
+  )
   gates.set(browser, opening)
   opening.catch(() => gates.delete(browser))
   return await opening
@@ -244,13 +247,13 @@ export async function routeEveryHop(
   const gate = await nativeHopGateOf(context)
   if (gate === null) return void (await context.route(url, handler))
   // The gate's session is shared: its events must not run in the async context of whichever visit opened it.
-  const inOwner = AsyncLocalStorage.snapshot()
+  const inOwner = bindContractSnapshot(handler)
   const expect = (request: PlaywrightRequest): void =>
     gate.expect({
       key: hopKey(request.method(), request.url()),
       request,
       context,
-      answer: async route => await inOwner(() => handler(route)),
+      answer: async route => await inOwner(route),
     })
   // Playwright reports a followed request as it continues it, before the gate can see it paused.
   context.on('request', request => {

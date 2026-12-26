@@ -43,8 +43,9 @@ test('importing the prove host never loads the TypeScript compiler', () => {
 })
 
 test('the lazy leaf hands out the compiler every static importer shares, never a second copy', () => {
-  assert.equal(compiler(), ts)
-  assert.equal(compiler(), compiler())
+  // Compare outside `assert.equal`: its failure diff inspects the whole compiler and exhausts the runner's memory.
+  assert.ok(compiler() === ts, 'require() and import must yield one compiler')
+  assert.ok(compiler() === compiler(), 'the leaf loads the compiler once')
 })
 
 test('the live scan entry loads the TypeScript compiler at startup, before any proof round', () => {

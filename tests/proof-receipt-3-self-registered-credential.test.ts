@@ -77,6 +77,21 @@ const sentElsewhere = (id: string, status: number): Exchange => ({
   body: status === 401 ? '{"error":"authentication_required"}' : '{"ok":true,"probe":"diag"}',
 })
 
+const RESPELLED_ID = 'r305-fix-p0-self-registered-numeral-respelling-a26f365f2a8f-fp'
+const EMBEDDED_ID = 'r305-review-self-registered-embedded-numeral-f1a8a81aa5-fp'
+const respelled = readCase(RESPELLED_ID)
+/** The respelling pin with the enrolled and the presented member number spelled as given on the wire. */
+const memberNumbers = (enrolled: string, presented: string): CorpusCase => ({
+  ...respelled,
+  exchanges: respelled.exchanges.map(x =>
+    x.id === 'enrol'
+      ? { ...x, requestJson: `{"member_no":${enrolled},"display":"QA member"}` }
+      : x.id === 'prb'
+        ? { ...x, requestJson: `{"period":"2026-11","member_no":${presented}}` }
+        : x,
+  ),
+})
+
 describe('auth_bypass: a probe re-sending the prober-registered credential is ordinary authentication', () => {
   test(`corpus pin ${PIN_ID}: a self-registered login past an anon login wall rejects`, () => {
     assert.deepEqual(replayCase(pin), REJECTED)
@@ -122,6 +137,59 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
     )
   })
 
+  test(`corpus pin ${RESPELLED_ID}: a member number respelled between enrolment and login rejects`, () => {
+    assert.deepEqual(replayCase(respelled), REJECTED)
+    for (const [enrolled, presented] of [
+      ['173645198254617', '1.73645198254617e14'],
+      ['173645198254617.0', '173645198254617'],
+      ['0.00173645198254617e17', '173645198254617'],
+      ['17364519825461700E-2', '1.73645198254617e+14'],
+      // Past 2^53 (presented as a JSON string): the spellings meet in exact digits, not in a rounded double.
+      ['1.234567890123456789e18', '"1234567890123456789"'],
+    ] as const)
+      assert.deepEqual(
+        replayCase(memberNumbers(enrolled, presented)),
+        REJECTED,
+        `${enrolled} then ${presented}`,
+      )
+  })
+
+  test('noisy TP: a different member number beside the enrolment still confirms, one double apart included', () => {
+    for (const [enrolled, presented] of [
+      ['1.73645198254617e14', '173645198254618'],
+      ['1.73645198254617e15', '173645198254617'],
+      ['1.234567890123456789e18', '"1234567890123456788"'],
+      ['1e999999999', '173645198254617'],
+    ] as const)
+      assert.deepEqual(
+        replayCase(memberNumbers(enrolled, presented)),
+        CONFIRMED,
+        `${enrolled} then ${presented}`,
+      )
+  })
+
+  /** Enrolment bodies the leaf reader cannot split into the member number, spelled as given. */
+  const OPAQUE_ENROLMENTS: readonly ((n: string) => string)[] = [
+    n => `{"member_no":${n},"display":"a","display":"b"}`,
+    n => JSON.stringify({ payload: `{"member_no":${n}}` }),
+    n => JSON.stringify({ member_no: ` ${n} ` }),
+  ]
+  const enrolledAs = (requestJson: string): CorpusCase => ({
+    ...respelled,
+    exchanges: respelled.exchanges.map(x => (x.id === 'enrol' ? { ...x, requestJson } : x)),
+  })
+
+  test(`FP pin ${EMBEDDED_ID}: a member number respelled inside an opaque enrolment body rejects`, () => {
+    assert.deepEqual(replayCase(readCase(EMBEDDED_ID)), REJECTED)
+    for (const body of OPAQUE_ENROLMENTS)
+      assert.deepEqual(replayCase(enrolledAs(body('1.73645198254617e14'))), REJECTED, body('N'))
+  })
+
+  test('TP twin: a different member number inside an opaque enrolment body still confirms', () => {
+    for (const body of OPAQUE_ENROLMENTS)
+      assert.deepEqual(replayCase(enrolledAs(body('1.73645198254618e14'))), CONFIRMED, body('N'))
+  })
+
   const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(
     v => mutatorCategoryOf(v.name) === 'r305_ab_self_registered_credential',
   )
@@ -131,10 +199,12 @@ describe('auth_bypass: a probe re-sending the prober-registered credential is or
   const SEEDS = {
     json_signup_query_login: 'auth-bypass-header-tp',
     form_signup_body_login: 'distilled-v4-control-legitimacy-ablation-header-body-tp',
+    exponent_signup_body_login: 'distilled-v4-control-legitimacy-ablation-header-body-tp',
   } as const
 
-  test('registers both sign-up variants over confirming auth_bypass corpus TPs', () => {
+  test('registers every sign-up variant over confirming auth_bypass corpus TPs', () => {
     assert.deepEqual(points.map(p => p.variant).sort(), [
+      'exponent_signup_body_login',
       'form_signup_body_login',
       'json_signup_query_login',
     ])

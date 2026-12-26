@@ -105,7 +105,7 @@ function admitRaw(raw: RawInput): EventSealInput {
           origin: req.origin,
           method: req.method,
           pathAndQuery: raw.target,
-          requestHeaders: req.headers,
+          requestHeaders: req.headers as Readonly<Record<string, string>>,
           requestBody: typeof req.body === 'string' ? req.body : undefined,
         })
       : null
