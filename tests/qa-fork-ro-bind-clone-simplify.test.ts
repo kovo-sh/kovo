@@ -17,6 +17,7 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import * as hostPaths from '../src/server/runtime/lab/lab-fork-host-paths.ts'
@@ -78,6 +79,7 @@ function harness(t: TestContext, mountArgs: readonly string[]) {
     primaryMounts: readableMountsOfArgs(mountArgs),
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
+    mountCache: new LabForkMountCache(),
   }
   return { state, engine, calls, io, input }
 }
@@ -102,7 +104,7 @@ test('a read-only bind is cloned into a per-fork volume; a writer-free read-only
   const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   const own = await cloneForkAppMounts(
     h.io,
-    { ...app, mounts: h.input.primaryMounts },
+    { ...app, mounts: h.input.primaryMounts, mountCache: h.input.mountCache },
     clones,
     signal(),
   )
@@ -129,7 +131,7 @@ test('an engine-socket bind is the typed clone refusal: no helper ever mounts it
   const mounts = [{ kind: 'bind', source: sock, target: sock, readOnly: true }] as const
   const app = { runId: RUN, primary: PRIMARY, forkUser: '1000:1000', bindImage: 'kovo-relay:local' }
   await assert.rejects(
-    cloneForkAppMounts(h.io, { ...app, mounts }, [], signal()),
+    cloneForkAppMounts(h.io, { ...app, mounts, mountCache: h.input.mountCache }, [], signal()),
     (err: unknown) =>
       err instanceof LabVolumeCloneError && /container-engine socket/.test(err.message),
   )

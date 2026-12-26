@@ -22,6 +22,7 @@ import {
   BROKER_REAUTH_DEADLINE_MS, type IsolatedFreshMint, type IsolatedPersonaSession, type MintIsolatedSessionHandler,
   type MintIsolatedSessionInput,
 } from '../../broker-session-isolation.ts'
+import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import type {
   OriginQuiesceBarrier,
@@ -753,11 +754,13 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     const storage = this.options.storage ?? grant.storage
     return createCustodyHost({
       ...{ personaHandle, persona: grant.personas?.get(personaHandle), request: req, callerSignal, now: () => this.now() },
-      send: (probe, headers) =>
-        this.executePreparedHttp(null, probe, grant, callerSignal ?? fallbackSignal, {
+      send: async (probe, headers) => {
+        const res = await this.executePreparedHttp(null, probe, grant, callerSignal ?? fallbackSignal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(headers ? { refreshedPersonaHeaders: headers } : {}),
-        }),
+        })
+        return { status: res.status, respHeaders: res.respHeaders, captured: readCompleteBrokerBody(res) }
+      },
       registerSecret: (label, value) => this.registerSecret(runKey, label, value, storage),
       event: (kind, message, detail) => {
         this.personaAuthTally.noteCustodyEvent(runKey, kind, detail)

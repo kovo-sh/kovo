@@ -29,7 +29,8 @@ import {
 } from '../../boundary/transport/broker-ws.ts'
 import type { WsCredentialAttestation } from '../../boundary/transport/broker-ws-plane1-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { normalizeHeaders } from '../../boundary/transport/broker-types.ts'
+import { HEADER_VALUE_CEILING_CHARS } from '../../boundary/egress/gateway-types.ts'
+import { clipWireHeaders } from '../../boundary/egress/wire-header-value.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import { foldHeaderLines } from '../../boundary/transport/transport-websocket.ts'
@@ -265,17 +266,21 @@ function recordedWsPlanes(res: BrokerWebsocketResult, plane1: BrokerWsRawCapture
       sent: wsFrameTexts(res, 'sent'),
       received: wsFrameTexts(res, 'received'),
       upgradeHeaders: res.upgradeHeaders,
+      // The broker's projection is already clipped: a value at the ceiling may be a cut one (fail closed).
+      setCookieClipped:
+        (res.upgradeHeaders['set-cookie'] ?? '').length >= HEADER_VALUE_CEILING_CHARS,
     }
   }
   const secrets = plane1.redactionSecrets
   const ordered = [...plane1.frames].sort((a, b) => a.seq - b.seq)
   const texts = (dir: 'sent' | 'received') =>
     ordered.filter(f => f.direction === dir).map(f => redact(wsFrameText(f), secrets))
-  const folded = normalizeHeaders(foldHeaderLines(plane1.upgradeHeaderLines))
+  const folded = clipWireHeaders(foldHeaderLines(plane1.upgradeHeaderLines))
   return {
     sent: texts('sent'),
     received: texts('received'),
-    upgradeHeaders: redactHeaders(folded, secrets),
+    upgradeHeaders: redactHeaders(folded.headers, secrets),
+    setCookieClipped: folded.clippedNames.has('set-cookie'),
   }
 }
 
@@ -305,6 +310,8 @@ function wsFactInput(
     requestHeaders: cleanAll(res.requestHeaders),
     rawRequestBody: c.clean(joinWsFrameTexts(planes.sent)),
     responseHeaders: cleanAll(responseHeaders),
+    // A cut upgrade `Set-Cookie` lost its attribute tail: the fact log reads no SameSite off it (as an HTTP hop).
+    ...(planes.setCookieClipped ? { responseSetCookieHeaderTruncated: true } : {}),
     rawResponseBody: c.clean(joinWsFrameTexts(planes.received)),
     actor: c.actor,
     actorTenant: c.actorTenant,

@@ -69,6 +69,7 @@ import { commitRoundExchange, onRoundJarRotated } from './prove-round-exchange-l
 import { nextHostTick } from './prove-host-order.ts'
 import { runPreProbeSpine } from './choreography/pre-probe-spine.ts'
 import { bracketDbRowPreWindow } from './prove-db-row-bracket.ts'
+import { snapshotPortOn } from './prove-db-universe-port.ts'
 import {
   drainPageCreateLanding,
   openPageCreateSpan,
@@ -155,7 +156,9 @@ async function beforeProbePageHop(
   const inherit: HopDialSource = { kind: 'inherit', dial }
   // Every page hop, a safe read included, waits for the page create it follows to land its DB reads.
   await drainPageCreateLanding(state)
-  if (isReplaySafeReadMethod(hop.method)) return
+  const safeRead = isReplaySafeReadMethod(hop.method)
+  // A safe read brokers no arm: it only matters here as a candidate probe of a create span a bound lab DB holds.
+  if (safeRead && snapshotPortOn(core, state, dial) === null) return
   const persona = hop.persona ?? ANONYMOUS_PERSONA
   // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
   // (pre-probe here, post-probe at settlement) rides it: an unwarmed jar strips none of the prober's foreign carriers.
@@ -166,7 +169,7 @@ async function beforeProbePageHop(
     resolvedHeaders: hop.headers,
     dial,
   }
-  await acquireSurfaceCsrfPreWindow(core, state, surface)
+  if (!safeRead) await acquireSurfaceCsrfPreWindow(core, state, surface)
   const query = losslessQueryOf(hop.url)
   // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
   if (query === null || hop.body.kind === 'bytes') return
@@ -184,9 +187,9 @@ async function beforeProbePageHop(
     resolvedWireBody: undefined,
     usedHandles,
   }
-  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm, and an owner's fresh
-  // plant write opens the round's create span last before its send tick.
-  if (!claimDiffProbeHop()) {
+  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers no arm. Last before its send
+  // tick, an owner's fresh plant write opens its create span and a candidate probe of a landed one reads `sPreProbe`.
+  if (safeRead || !claimDiffProbeHop()) {
     const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
     return openPageCreateSpan(core, state, { ...request, role: undefined }, signal, plant, dial)
   }
@@ -200,6 +203,7 @@ async function beforeProbePageHop(
   // `control_first_anon_missing` for want of them.
   const arms = (): Promise<void> => runPreProbeSpine(core, state, pre, lanes)
   await bracketDbRowPreWindow(core, state, pre, signal, arms, lanes.hop, UNPLANTED_HOP, dial)
+  await openPageCreateSpan(core, state, pre, signal, UNPLANTED_HOP, dial)
 }
 
 /** The round tap a live page of `state` living on `page` binds (`jar: 'round'`). */

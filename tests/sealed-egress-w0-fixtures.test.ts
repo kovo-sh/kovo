@@ -13,6 +13,7 @@ import {
   type PlaywrightBrowser,
 } from '../src/server/boundary/browser/launch.ts'
 import { WebSocketSession } from '../src/server/boundary/transport/transport.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestEngineLocality } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import { otherContainerMounts } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
@@ -252,6 +253,8 @@ test('the docker shim answers a standing topology and a one-off `compose run` co
     runId: 'run-w0',
     primary: web,
     ownForkRoles: new Set(),
+    mountCache: new LabForkMountCache(),
+    read: 'cached',
     protectedIds: new Set([web.id]),
     signal,
   })

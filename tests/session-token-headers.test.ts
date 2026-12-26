@@ -547,6 +547,54 @@ test('a static header value from a second request is refused as repeated, and co
   assert.deepEqual(held.headerCustody?.minted, {})
 })
 
+/** A cookie app whose `POST /rpc` answers with a workspace id the page then sends back; `GET /api/session` is `probe`'s. */
+async function laterSelector(
+  t: TestContext,
+  by: 'sign_in' | 'data_call',
+  probe: (headers: IncomingMessage['headers']) => number = () => 200,
+) {
+  const { origin } = await listenDisposable(t, (req, res) => {
+    req.resume()
+    const issues = req.url === (by === 'sign_in' ? '/auth/sign_in' : '/rpc')
+    const status = req.url === '/api/session' ? probe(req.headers) : 200
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(issues ? { workspace: PROJECT } : {}))
+  })
+  const sid = { name: 'sid', value: 'loopback_session_0123456789abcdef' }
+  const jar = { cookie: `${sid.name}=${sid.value}` }
+  return await signInAt(origin, {
+    launchBrowser: scriptedSignInBrowser(origin, {
+      cookies: [sid],
+      signedIn: async send => {
+        await send('POST', '/rpc', jar, '{}')
+        const selected = { ...jar, 'x-workspace-id': PROJECT }
+        await send('POST', '/rpc', selected, '{}')
+        await send('GET', '/api/session', selected)
+      },
+    }),
+  })
+}
+
+test('a selector a later data call issued never costs a cookie session no page can prove', async t => {
+  const held = await laterSelector(t, 'data_call')
+  if (held instanceof Error) throw held
+  assert.equal(held.headerType, 'cookie')
+  assert.equal(held.value, 'sid=loopback_session_0123456789abcdef')
+  assert.deepEqual(held.headerCustody?.minted, {}, 'the selector is no credential')
+})
+
+test('cookies stay unproven beside a header the sign-in issued, or one a private page answered to', async t => {
+  const signInIssued = await laterSelector(t, 'sign_in')
+  assert.ok(signInIssued instanceof Error)
+  assert.match(signInIssued.message, /no_private_witness/)
+  // The page reads the header and never the cookie, so the cookie is no session, whoever issued the header.
+  const headerOnly = await laterSelector(t, 'data_call', headers =>
+    headers['x-workspace-id'] === PROJECT ? 200 : 401,
+  )
+  assert.ok(headerOnly instanceof Error)
+  assert.match(headerOnly.message, /repeated_value/)
+})
+
 test('a page that retries a refused write for as long as it is open leaves room for the next session header', async () => {
   const recorder = createCustodyExchangeRecorder()
   const refuse = (url: string, headers: Record<string, string>) =>

@@ -72,7 +72,8 @@ import { activeDialOf } from './prove-fork-round-ledger.ts'
 import { roundHoldOn } from './prove-round-origin-lease.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type { DbBracketScope, RoundState } from './prove-round-state.ts'
+import type { DbBracketScope } from './prove-db-bracket-ledger.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { recordProveNote } from './prove-sandbox-api.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()

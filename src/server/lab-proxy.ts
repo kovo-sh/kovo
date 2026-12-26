@@ -456,20 +456,29 @@ export function createLabProxyDir(
   return dir
 }
 
+/**
+ * Whose boot a health wait times. A `target`'s first answer is recorded as its origin's boot facts, for the run's restart
+ * grace and recovery probe. An `ephemeral_fork`'s never is: its origin dies with it, and one row per fork would evict the
+ * target's own from the bounded table.
+ */
+export type HealthCheckBoot =
+  /** When the caller's first health probe of this boot started: sliced discovery probes share one clock origin. */
+  | { readonly kind: 'target'; readonly startedAtMs: number }
+  | { readonly kind: 'ephemeral_fork' }
+
 export async function waitForHealthCheck(
   origin: string,
   healthPath: string,
   timeoutMs: number,
-  /** When the caller's first health probe of this boot started: sliced discovery probes share one clock origin. */
-  bootStartedAtMs: number,
+  boot: HealthCheckBoot,
   signal?: AbortSignal,
 ): Promise<void> {
   const path = healthPath.startsWith('/') ? healthPath : '/' + healthPath
   const url = `${origin}${path}`
   const outcome = await awaitOriginRecovery(url, timeoutMs, signal)
   if (outcome.kind === 'recovered') {
-    // The run's restart grace and recovery probe reuse this measured boot and the path the target answered on.
-    recordOriginBootFacts(origin, { healthPath: path, observedColdBootMs: Date.now() - bootStartedAtMs })
+    if (boot.kind === 'target')
+      recordOriginBootFacts(origin, { healthPath: path, observedColdBootMs: Date.now() - boot.startedAtMs })
     return
   }
   signal?.throwIfAborted()

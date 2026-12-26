@@ -21,6 +21,7 @@ import type {
   AttachForkVolumeClone,
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import { LabVolumeCloneError } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -83,6 +84,7 @@ function harness(t: TestContext, opts: EngineOptions) {
       {
         ...{ runId: 'run-p31', primary: PRIMARY, mounts },
         ...{ forkUser: '1000:1000', bindImage: 'kovo-relay:local' },
+        mountCache: new LabForkMountCache(),
       },
       clones,
       AbortSignal.timeout(4_000),

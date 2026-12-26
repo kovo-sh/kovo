@@ -31,6 +31,7 @@ import type { TestContext } from 'node:test'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor, writeLabRunRecord } from '../src/server/lab-runner.ts'
 import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { AttachLabForks } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import {
@@ -758,6 +759,7 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
   // The live launch's mounts verbatim would share the writable sentinel bind with the worker: refused.
   const verbatim = await admitIsolatedFork(h.io, {
     ...{ runId: RUN, networkName: NETWORK, primary: PRIMARY, servers: [], signal: signal() },
+    mountCache: new LabForkMountCache(),
     primaryMounts: readableMountsOfArgs(sentinelArgs),
     otherNetworks: [],
     replacedMounts: [],
