@@ -463,6 +463,23 @@ type AttestedRead =
     }
   | { readonly kind: 'unattested'; readonly reason: string }
 
+/** Wait for the page's witness to settle: `null` once it has, else why its record is incomplete. An abort rejects. */
+async function witnessGapOf(
+  session: CrossSiteBrowserSession,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const drained = await session.witness.drain(signal)
+  signal.throwIfAborted()
+  switch (drained.kind) {
+    case 'settled':
+      return null
+    case 'deadline':
+      return `cors_probe_drain_deadline: ${drained.pending.join(', ')}`
+    default:
+      return assertNever(drained, 'WitnessDrain')
+  }
+}
+
 async function readFrom(
   session: CrossSiteBrowserSession,
   from: CrossSiteInitiator['kind'],
@@ -479,13 +496,14 @@ async function readFrom(
       const opened = { handle: OPAQUE_READER, html: OPAQUE_READER_DOCUMENT }
       await session.page.evaluate(pageOpenOpaqueReader, opened)
       // Chromium starts a sandboxed `srcdoc` on its own: only once it is instrumented are its message and request seen.
-      await session.witness.drain(signal)
-      signal.throwIfAborted()
+      const unready = await witnessGapOf(session, signal)
+      if (unready !== null) return { kind: 'unattested', reason: unready }
       const job = randomUUID()
       const result = await session.page.evaluate(pageRunOpaqueReader, {
         ...{ handle: OPAQUE_READER, job, read },
       })
-      await session.witness.drain(signal)
+      const unsettled = await witnessGapOf(session, signal)
+      if (unsettled !== null) return { kind: 'unattested', reason: unsettled }
       // The frame the isolated-world listener saw receive this very job, from the canary page.
       const receivers = session.witness
         .postMessages()
@@ -599,13 +617,8 @@ export async function runCrossSiteRead(
         reason: `cors_probe_canary_origin_mismatch: page ran on ${r.origin}, not ${expected}`,
       }
     // The read's CDP events may trail its settled promise: the cookies are read once its request settled.
-    const drained = await session.witness.drain(req.signal)
-    req.signal.throwIfAborted()
-    if (drained.kind === 'deadline')
-      return {
-        kind: 'unavailable',
-        reason: `cors_probe_drain_deadline: ${drained.pending.join(', ')}`,
-      }
+    const gap = await witnessGapOf(session, req.signal)
+    if (gap !== null) return { kind: 'unavailable', reason: gap }
     const attachedCookies = attachedCookiesFor(session.witness, target.href)
     if (!r.ok)
       return { kind: 'blocked', detail: r.detail, seededCookies: seeds.length, attachedCookies }
