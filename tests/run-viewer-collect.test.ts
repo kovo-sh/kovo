@@ -466,7 +466,7 @@ test('known credential shapes are cleaned in every written form', () => {
   assert.equal(clean(`out\\n${PROVIDER_KEY}`), 'out\\n[redacted]')
 
   assert.equal(clean(`a\n${CUT_KEY}`), 'a\n[redacted]')
-  assert.equal(clean(`a ${JSON.stringify(CUT_KEY)}`), 'a "[redacted]')
+  assert.equal(clean(`a ${JSON.stringify(CUT_KEY)}`), 'a "[redacted]"')
   assert.deepEqual(JSON.parse(clean(JSON.stringify({ a: CUT_KEY, b: 'stays' }))), {
     a: '[redacted]',
     b: 'stays',
