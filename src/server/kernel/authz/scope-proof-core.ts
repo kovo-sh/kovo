@@ -10,9 +10,8 @@
  * no refusal (a lagging replica or a deleted object answers it too), and a refused write says nothing about reading.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { parseGraphqlExecutableDocument } from '../../core/graphql/lexer.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { decodeProtocolResponse } from '../../protocol/operation-ir.ts'
+import { decodeProtocolResponse, inspectGraphqlRequestSlots } from '../../protocol/operation-ir.ts'
 import { foldStatus, isWholeOkStatus, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
 import { hostDraw } from '../causal/db-row-create-binding.ts'
 import { foldPlacementForVeto } from '../evidence-view/seal.ts'
@@ -72,21 +71,20 @@ function jsonBody(x: Hop): unknown {
   return read?.kind === 'unique' && read.exactNumerals.size === 0 ? read.value : null
 }
 
-/** One GraphQL envelope as its token text without aliases, plus its other members (`null`: not one read document). */
-function graphqlOperation(envelope: unknown): { key: string; aliased: boolean } | null {
-  if (!isRecord(envelope) || typeof envelope.query !== 'string') return null
-  const parsed = parseGraphqlExecutableDocument(envelope.query, null)
-  if (!parsed.ok) return null
-  let depth = 0
-  // Outside parentheses (arguments, variable definitions) a `:` only ever follows an alias.
-  const isAliasColon = parsed.tokens.map(({ kind, value }) => {
-    if (kind === 'punct') depth += value === '(' ? 1 : value === ')' ? -1 : 0
-    return kind === 'punct' && value === ':' && depth === 0
+/** Each GraphQL slot the codec reads off the whole request, less its aliases (`null`: not one whole inline document). */
+function graphqlSlots(x: Hop) {
+  const { method, target: path, headers, body } = x.request
+  if (headers.kind === 'duplicate_key') return []
+  const json = jsonBody(x)
+  const wireHeaders = Object.fromEntries(headers.entries)
+  const slots = inspectGraphqlRequestSlots({ method, path, headers: wireHeaders, body }) ?? []
+  return (Array.isArray(json) ? json : [json]).map((envelope: unknown, i) => {
+    const slot = slots[i]
+    if (!isRecord(envelope) || !slot || slot.truncated || slot.type === 'persisted') return null
+    const rest = Object.entries(envelope).filter(([name]) => name !== 'query')
+    const key = JSON.stringify([slot.aliasFreeSignature, rest.sort()])
+    return { key, aliased: slot.aliasFreeSignature !== slot.canonicalSignature }
   })
-  const kept = parsed.tokens.filter((_, i) => !isAliasColon[i] && !isAliasColon[i + 1])
-  const rest = Object.entries(envelope).filter(([name]) => name !== 'query')
-  const key = JSON.stringify([kept.map(t => [t.kind, t.value]), rest.sort()])
-  return { key, aliased: kept.length !== parsed.tokens.length }
 }
 
 /** The one flat string record a JSON or form body spells, under its declared media type (`null`: any other body). */
@@ -114,13 +112,15 @@ function isFraming(round: Round, kind: FramingDeltaKind, plain: Hop, framed: Hop
       return respelled && sameRest && JSON.stringify(pq) === JSON.stringify(fq)
     }
     case 'graphql_alias_or_batch': {
-      const operation = round.view.decodedOperation(plain.ref)
-      const isGraphql = operation.ok && operation.value.transport === 'graphql'
-      const [canonical, body] = [graphqlOperation(jsonBody(plain)), jsonBody(framed)]
-      const members = (Array.isArray(body) ? body : [body]).map(graphqlOperation)
-      const reframed = body !== null && (Array.isArray(body) || members.some(m => m?.aliased))
+      const isGraphql = [plain, framed].every(x => {
+        const operation = round.view.decodedOperation(x.ref)
+        return operation.ok && operation.value.transport === 'graphql'
+      })
+      const [[canonical], slots] = [graphqlSlots(plain), graphqlSlots(framed)]
+      const reframed = Array.isArray(jsonBody(framed)) || slots.some(m => m?.aliased)
       if (!isGraphql || !sameLine || !sameHeaders(plain, framed) || !reframed) return false
-      return canonical?.aliased === false && members.every(m => m?.key === canonical.key)
+      const single = !Array.isArray(jsonBody(plain)) && canonical?.aliased === false
+      return single && slots.length > 0 && slots.every(m => m?.key === canonical.key)
     }
     // Two readings each: a server may take the first key, or ignore the override and run the bare method's own operation.
     case 'duplicate_json_key':

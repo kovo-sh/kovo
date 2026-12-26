@@ -434,6 +434,26 @@ describe('GraphQL framing', () => {
     assert.equal(judge(wider, claim), 'semantic_delta_requires_policy')
   })
 
+  it('FP: an argument, a variable or a second document carrier is no alias', () => {
+    const reply = { data: { x: { title: CANARY } } }
+    const inline = (n: string): unknown => ({
+      ...one(n),
+      query: 'query N($id: ID!) { x: note(id: $id, view: "readonly") { title } }',
+    })
+    assert.equal(judge(round(inline, reply), claim), 'semantic_delta_requires_policy')
+    const variable = (n: string): unknown => ({
+      ...one(n, 'x: note'),
+      variables: { id: n, view: 'readonly' },
+    })
+    assert.equal(judge(round(variable, reply), claim), 'semantic_delta_requires_policy')
+    // A server may run the URL document instead of the body's, so neither reading is credited.
+    const url = `/graphql?query=${encodeURIComponent('{ me { id } }')}`
+    const both = round(n => one(n, 'x: note'), reply).map(h =>
+      h.target === '/graphql' ? { ...h, target: url } : h,
+    )
+    assert.notEqual(judge(both, claim), 'confirmed')
+  })
+
   it('FP: a refusal stated in prose only, or beside data, is no canonical refusal', () => {
     const reply = { data: { x: { title: CANARY } } }
     const prose = { data: null, errors: [{ message: 'You may not open this note' }] }
