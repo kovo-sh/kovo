@@ -63,7 +63,6 @@
     "src/server/kernel/invariants/crypto-forgery.ts::evaluateSignatureProvenanceGuard": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/invariants/state-witness.ts::verifyReadOnlyStateTransitionGuard": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/invariants/state-witness.ts::verifyStateTransitionWitness": "BH86-KERNEL-SELECTION-BINDING: 5 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
-    "src/server/kernel/invariants/victim-setup-idor.ts::evaluateVictimSetupIdorQualification": "BH86-KERNEL-SELECTION-BINDING: 10 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/anti-abuse-parity.ts::evaluateAntiAbuseParity": "BH86-KERNEL-SELECTION-BINDING: 1 raw selection of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/auth-state-machine.ts::evaluateAuthStateMachineOracle": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
     "src/server/kernel/oracles/auth-state-machine.ts::sameOp": "BH86-KERNEL-SELECTION-BINDING: 2 raw selections of method/route/operation fields outside bindEvidence; bind or exempt them.",
