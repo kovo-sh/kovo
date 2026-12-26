@@ -304,6 +304,16 @@ const mayBeFactor = (v: string): boolean => {
     digit = [...v].some(c => c >= '0' && c <= '9')
   return length >= MIN_FACTOR_LEN || (length >= MIN_PIN_LEN && digit)
 }
+/** One reader per parameter: a code may arrive split (one digit per input box, two halves), so the digit-bearing values it
+ * submits are also read joined; a list of short role names is not. */
+const factorReader = (): ((v: string, asKey: boolean) => HeldKind | null) => {
+  let joined = ''
+  return (v, asKey) => {
+    if (asKey) return null
+    if ([...v].some(c => c >= '0' && c <= '9')) joined += v.trim()
+    return mayBeFactor(v) || mayBeFactor(joined) ? 'field' : null
+  }
+}
 /** T's view off the credential plane: credential / volatile headers and every request field whose value is `held` (an
  * principal_a-held secret: issued CSRF token / nonce, own session, login password) are never the flawed parameter (BH65). A
  * nested container holding an issued value or a held key (a token envelope) or left empty is dropped with its key. A
@@ -759,10 +769,7 @@ export function evaluateAuthStateMachineOracle(
   )
     return reject('transition_missing_flawed_parameter', 'transition lacks flawed parameter', ctx)
   // A step-up that asks for the principal's own factor is denied without it and elevates with it, exactly like a flaw.
-  if (
-    sealed &&
-    paramStripsHeld(tq, param, (x, asKey) => (!asKey && mayBeFactor(x) ? 'field' : null))
-  )
+  if (sealed && paramStripsHeld(tq, param, factorReader()))
     return reject(
       'flawed_parameter_may_be_factor',
       'the flawed parameter value may be the own password or one-time code of the principal',

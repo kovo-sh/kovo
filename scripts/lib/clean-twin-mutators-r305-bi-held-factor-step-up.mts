@@ -9,7 +9,8 @@
  *   - `password`: an own password;
  *   - `one_time_code`, `numeric_one_time_code`: a 6-digit code as a JSON string and as a JSON number;
  *   - `pin`: a 4-digit PIN;
- *   - `nested_one_time_code`: the code inside an object under the parameter.
+ *   - `nested_one_time_code`: the code inside an object under the parameter;
+ *   - `split_one_time_code`: the code as one digit per input box.
  * Every mutant must reject: the kernel cannot tell the value from the own factor of the principal.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'auth_state_machine', input: { claim, exchanges } }`, replayed by
@@ -33,6 +34,7 @@ export const R305_BI_VARIANTS = {
     'numeric_one_time_code',
     'pin',
     'nested_one_time_code',
+    'split_one_time_code',
   ],
 } as const
 export type R305BiMutatorName = keyof typeof R305_BI_VARIANTS
@@ -45,6 +47,7 @@ const FACTORS: { readonly [K in V]: unknown } = {
   numeric_one_time_code: 493021,
   pin: '4930',
   nested_one_time_code: { method: 'totp', value: '493021' },
+  split_one_time_code: [4, 9, 3, 0, 2, 1],
 }
 
 const submitOwnFactorAsFlaw =

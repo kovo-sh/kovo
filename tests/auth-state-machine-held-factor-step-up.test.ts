@@ -30,17 +30,14 @@ interface Case extends Round {
   readonly id: string
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy?: string }
 }
-const CASES = (
-  JSON.parse(
-    readFileSync(
-      new URL(
-        './parity/corpus/r305-auth-sm-held-factor-step-up-befed0e9a163-fp.json',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-  ) as { authStateMachine: { cases: readonly Case[] } }
-).authStateMachine.cases
+const casesOf = (id: string): readonly Case[] =>
+  (
+    JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as {
+      authStateMachine: { cases: readonly Case[] }
+    }
+  ).authStateMachine.cases
+const CASES = casesOf('r305-auth-sm-held-factor-step-up-befed0e9a163-fp')
+const SPLIT_CASES = casesOf('r305-auth-sm-split-factor-step-up-review-fp')
 const judge = ({ claim, exchanges }: Round): string => {
   const graph = buildEvidenceFactGraph({ exchanges, mintedCanaries: [] })
   const v = evaluateAuthStateMachineOracle({ graph, claim })
@@ -49,7 +46,7 @@ const judge = ({ claim, exchanges }: Round): string => {
 const TP = CASES.find(c => c.expected.confirmed)
 assert.ok(TP, 'the case pins a confirming twin beside the boundary')
 
-for (const c of CASES)
+for (const c of [...CASES, ...SPLIT_CASES])
   test(`corpus pin: ${c.id}`, () => {
     assert.equal(judge(c), c.expected.rejectedBy ?? 'confirmed')
   })
