@@ -58,7 +58,10 @@ function result(req: BrokerWebsocketRequest): BrokerWebsocketResult {
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: recordedWsHeaders({ ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) }),
+    requestHeaders: recordedWsHeaders({
+      ...req.headers,
+      ...(req.originHeader ? { origin: req.originHeader } : {}),
+    }),
     connected: true,
     upgradeStatus: 101,
     upgradeHeaders: recordedWsHeaders(),
@@ -246,7 +249,10 @@ describe('live-egress kovo.ws hops bound by dispatch order', () => {
         req.onQuiesceAdmitted?.()
         const res = result(req)
         return req.persona
-          ? { ...res, requestHeaders: recordedWsHeaders({ ...res.requestHeaders, cookie: '[REDACTED]' }) }
+          ? {
+              ...res,
+              requestHeaders: recordedWsHeaders({ ...res.requestHeaders, cookie: '[REDACTED]' }),
+            }
           : res
       },
       { persona: 'alice', headers: { cookie: 'sid=planned-by-script', 'x-ref': 'r-wire' } },

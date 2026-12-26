@@ -27,7 +27,11 @@ import type {
 } from './broker-ws-plane1-custody.ts'
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
 import { type WsReaderStop, wsScriptStop } from './broker-ws-frame-horizon.ts'
-import { type RedactedWsHeaders, redactWsHeaders, wsRedactionSecrets } from './broker-ws-redaction.ts'
+import {
+  type RedactedWsHeaders,
+  redactWsHeaders,
+  wsRedactionSecrets,
+} from './broker-ws-redaction.ts'
 import {
   admitBrokerWsHop,
   admitWsFrame,

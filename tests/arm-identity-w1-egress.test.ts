@@ -1148,7 +1148,8 @@ test('c60-37d01e6e7f: the negotiation plane reads the transport-built header sec
         rawResponseHeaders: {},
         nowMs: 1_700_000_000_000,
         tenant: null,
-        headerProfile: profile === undefined ? undefined : { headers: new Map(Object.entries(profile)) },
+        headerProfile:
+          profile === undefined ? undefined : { headers: new Map(Object.entries(profile)) },
       },
       [],
     ).armIdentity

@@ -12,7 +12,10 @@ import {
   TransportConfigError,
 } from '../src/server/boundary/transport/transport-config.ts'
 import { foldHeaderLines } from '../src/server/boundary/transport/transport-websocket.ts'
-import { certObjectToRecord, resolveTransportConfig } from '../src/server/boundary/transport/transport.ts'
+import {
+  certObjectToRecord,
+  resolveTransportConfig,
+} from '../src/server/boundary/transport/transport.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
 
 const PAIRS: [string, string][] = [
@@ -40,7 +43,17 @@ test('caller-header admission keeps prototype-named headers and still refuses re
 test('the upgrade fold joins repeats in wire order and never reads an inherited member', () => {
   assert.deepEqual(Object.entries(foldHeaderLines(PAIRS.map(([k, v]) => `${k}: ${v}`))), PAIRS)
   assert.deepEqual(
-    Object.entries(foldHeaderLines(['X-A: 1', 'x-a: 2', 'X-Empty:', 'x-empty: z', 'malformed', '__proto__: a', '__proto__: b'])),
+    Object.entries(
+      foldHeaderLines([
+        'X-A: 1',
+        'x-a: 2',
+        'X-Empty:',
+        'x-empty: z',
+        'malformed',
+        '__proto__: a',
+        '__proto__: b',
+      ]),
+    ),
     [
       ['x-a', '1, 2'],
       ['x-empty', 'z'],
@@ -50,7 +63,12 @@ test('the upgrade fold joins repeats in wire order and never reads an inherited 
 })
 
 test('the certificate projection keeps every own attribute, joined and clipped', () => {
-  const subject = Object.fromEntries<unknown>([...PAIRS, ['OU', ['a', 'b']], ['CN', 'x'.repeat(300)], ['n', 1]])
+  const subject = Object.fromEntries<unknown>([
+    ...PAIRS,
+    ['OU', ['a', 'b']],
+    ['CN', 'x'.repeat(300)],
+    ['n', 1],
+  ])
   assert.deepEqual(Object.entries(certObjectToRecord(subject)), [
     ...PAIRS,
     ['OU', 'a, b'],
@@ -74,9 +92,15 @@ test('a header profile carries prototype-named headers to the request section an
     TransportConfigError,
   )
   // A flat entry repeating a nested name exactly overrides it, as before.
-  assert.deepEqual([...normalizeHeaderProfile({ headers: { Accept: 'a' }, Accept: 'b' }, 'profile').headers], [['Accept', 'b']])
+  assert.deepEqual(
+    [...normalizeHeaderProfile({ headers: { Accept: 'a' }, Accept: 'b' }, 'profile').headers],
+    [['Accept', 'b']],
+  )
 })
 
 test('a recorded WebSocket header section is lower-cased and redacted', () => {
-  assert.deepEqual({ ...recordedWsHeaders({ Cookie: 'sid=secret-value', 'X-A': '1' }) }, { cookie: '[redacted]', 'x-a': '1' })
+  assert.deepEqual(
+    { ...recordedWsHeaders({ Cookie: 'sid=secret-value', 'X-A': '1' }) },
+    { cookie: '[redacted]', 'x-a': '1' },
+  )
 })

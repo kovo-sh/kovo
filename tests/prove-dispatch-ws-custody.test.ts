@@ -50,7 +50,10 @@ function wsResult(
     pathAndQuery: req.pathAndQuery,
     personaHandle: null,
     originHeader: req.originHeader ?? null,
-    requestHeaders: recordedWsHeaders({ ...req.headers, ...(req.originHeader ? { origin: req.originHeader } : {}) }),
+    requestHeaders: recordedWsHeaders({
+      ...req.headers,
+      ...(req.originHeader ? { origin: req.originHeader } : {}),
+    }),
     connected,
     upgradeStatus: connected ? 101 : 401,
     upgradeHeaders: recordedWsHeaders({ 'x-kovo-exchange-id': 'target-authored' }),
