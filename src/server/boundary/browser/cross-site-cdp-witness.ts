@@ -88,13 +88,6 @@ export interface CdpExtraInfoRequest {
   readonly responseStatus: number | null
 }
 
-export interface CdpOopifTarget {
-  readonly targetId: string
-  readonly url: string
-  /** The witness instrumented the OOPIF before resuming it (`false` = resumed uninstrumented, counted gap). */
-  readonly instrumented: boolean
-}
-
 export interface CrossSitePostMessage {
   readonly isTrusted: boolean
   readonly origin: string
@@ -109,17 +102,49 @@ export interface CrossSitePostMessage {
 /**
  * The receiving frame of one witnessed message, bound host-side: the reporting isolated-world context's CDP frame id
  * and security origin (`Runtime.executionContextCreated`), the listener's own `self.origin` and `window.name` at the
- * event. `unbound`: the context was never reported (or past the retention ceiling), so the receiver is unattested.
+ * event. A message whose context was never reported (or is past the retention ceiling) has no attested receiver: it is
+ * dropped as a `context_unbound` gap, never logged.
  */
-export type CrossSiteMessageReceiver =
+export interface CrossSiteMessageReceiver {
+  readonly frameId: string
+  readonly securityOrigin: string
+  readonly selfOrigin: string
+  readonly windowName: string
+}
+
+/** Something the frame witness could not see, or saw and could not attest. */
+export type WitnessFrameGap =
+  /** The OOPIF ran without the witness (or its armed attestor): its messages, clicks and executions are unknown. */
   | {
-      readonly kind: 'bound'
-      readonly frameId: string
-      readonly securityOrigin: string
-      readonly selfOrigin: string
-      readonly windowName: string
+      readonly kind: 'frame_uninstrumented'
+      readonly targetId: string
+      readonly url: string
+      readonly detail: string
     }
-  | { readonly kind: 'unbound' }
+  /** The witness's own listener reported an event the host could not bind to a frame or read. */
+  | {
+      readonly kind: 'binding_event_dropped'
+      readonly binding: 'post_message' | 'click'
+      readonly reason: 'context_unbound' | 'malformed_payload'
+    }
+
+/**
+ * Every message the witness kept. Only `complete` proves a message absent: `partial` lost `omitted` records (dropped
+ * binding events, records past the retention ceiling) or has a frame it never watched.
+ */
+export type CrossSiteMessageLog =
+  | { readonly kind: 'complete'; readonly messages: readonly CrossSitePostMessage[] }
+  | {
+      readonly kind: 'partial'
+      readonly messages: readonly CrossSitePostMessage[]
+      readonly gaps: readonly WitnessFrameGap[]
+      readonly omitted: number
+    }
+
+/** One event of the witness's own binding, or why it is not a witnessed fact. */
+export type ParsedBindingEvent<T> =
+  | { readonly kind: 'ok'; readonly value: T }
+  | { readonly kind: 'dropped'; readonly reason: 'context_unbound' | 'malformed_payload' }
 
 /**
  * Whether the witness also arms a host execution attestor on every auto-attached OOPIF (instrumented BEFORE it
@@ -204,9 +229,9 @@ export interface CrossSiteFrameSurvival {
 
 export interface CrossSiteCdpWitness {
   requests(): readonly CdpExtraInfoRequest[]
-  oopifTargets(): readonly CdpOopifTarget[]
-  postMessages(): readonly CrossSitePostMessage[]
-  /** Records past the retention ceiling (counted, never kept). */
+  /** The witnessed `message` events, and whether that list is complete. */
+  messageLog(): CrossSiteMessageLog
+  /** Requests and witness records lost: past the retention ceiling, or a dropped binding event (counted, never kept). */
   omitted(): number
   /** Two-stage hit-test of the viewport point through the iframe owning a witnessed OOPIF. */
   hitTest(point: ViewportPoint): Promise<CrossSiteHitTest>
@@ -238,20 +263,25 @@ interface ObservedIsolatedClick {
   readonly receivedAt: number
 }
 
+const CONTEXT_UNBOUND = { kind: 'dropped', reason: 'context_unbound' } as const
+const MALFORMED_PAYLOAD = { kind: 'dropped', reason: 'malformed_payload' } as const
+
 function parseObservedClick(
   payload: string,
-  frameId: string,
+  frameId: string | undefined,
   receivedAt: number,
-): ObservedIsolatedClick | null {
+): ParsedBindingEvent<ObservedIsolatedClick> {
+  if (frameId === undefined) return CONTEXT_UNBOUND
   let raw: unknown
   try {
     raw = JSON.parse(payload)
   } catch {
-    return null
+    return MALFORMED_PAYLOAD
   }
-  const r = obj(raw)
-  if (typeof r.isTrusted !== 'boolean') return null
-  return { frameId, isTrusted: r.isTrusted, userActivation: r.userActivation === true, receivedAt }
+  const { isTrusted, userActivation } = obj(raw)
+  if (typeof isTrusted !== 'boolean' || typeof userActivation !== 'boolean')
+    return MALFORMED_PAYLOAD
+  return { kind: 'ok', value: { frameId, isTrusted, userActivation, receivedAt } }
 }
 
 /** Element ancestor chain (root -> node) of `backendNodeId` in a `DOM.getDocument({ depth: -1 })` tree. */
@@ -297,38 +327,45 @@ function parsePostMessage(
   target: CdpWitnessTarget,
   receivedAt: number,
   context: { readonly frameId: string; readonly securityOrigin: string } | undefined,
-): CrossSitePostMessage | null {
+): ParsedBindingEvent<CrossSitePostMessage> {
+  if (context === undefined) return CONTEXT_UNBOUND
   let raw: unknown
   try {
     raw = JSON.parse(payload)
   } catch {
-    return null
+    return MALFORMED_PAYLOAD
   }
   const r = obj(raw)
   const origin = str(r.origin)
   const frameUrl = str(r.frameUrl)
-  if (typeof r.isTrusted !== 'boolean' || origin === null || frameUrl === null) return null
+  const selfOrigin = str(r.selfOrigin)
+  const windowName = str(r.windowName)
+  if (
+    typeof r.isTrusted !== 'boolean' ||
+    origin === null ||
+    frameUrl === null ||
+    selfOrigin === null ||
+    windowName === null
+  )
+    return MALFORMED_PAYLOAD
   if (r.dataTruncated === true) {
     process.emitWarning(
       `cross-site witness postMessage payload exceeded ${CROSS_SITE_POST_MESSAGE_MAX_BYTES} bytes; omitted fail-closed`,
       { code: 'KOVO_CROSS_SITE_POST_MESSAGE_TRUNCATED' },
     )
   }
-  const selfOrigin = str(r.selfOrigin)
-  const windowName = str(r.windowName)
-  const receiver: CrossSiteMessageReceiver =
-    context === undefined || selfOrigin === null || windowName === null
-      ? { kind: 'unbound' }
-      : { kind: 'bound', ...context, selfOrigin, windowName }
   return {
-    isTrusted: r.isTrusted,
-    origin,
-    frameUrl,
-    dataType: str(r.dataType) ?? 'unknown',
-    data: str(r.data),
-    receivedAt,
-    target,
-    receiver,
+    kind: 'ok',
+    value: {
+      isTrusted: r.isTrusted,
+      origin,
+      frameUrl,
+      dataType: str(r.dataType) ?? 'unknown',
+      data: str(r.data),
+      receivedAt,
+      target,
+      receiver: { ...context, selfOrigin, windowName },
+    },
   }
 }
 
@@ -350,7 +387,7 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
   readonly consumer: CdpWitnessConsumer
   readonly over: (bus: CdpWitnessBus) => CrossSiteCdpWitness
 } {
-  const oopifs: CdpOopifTarget[] = []
+  const gaps: WitnessFrameGap[] = []
   const messages: CrossSitePostMessage[] = []
   const isolatedClicks: ObservedIsolatedClick[] = []
   const dispatched: CrossSiteDispatchedClick[] = []
@@ -371,6 +408,26 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
     if (retention.admit(JSON.stringify(item))) items.push(item)
     else omitted += 1
   }
+  /** Keep what one binding event reported; a dropped one is counted and leaves a gap, never silence. */
+  const keepBindingEvent = <T>(
+    binding: 'post_message' | 'click',
+    items: T[],
+    event: ParsedBindingEvent<T>,
+  ): void => {
+    switch (event.kind) {
+      case 'ok':
+        return keep(items, event.value)
+      case 'dropped': {
+        omitted += 1
+        const gap = { kind: 'binding_event_dropped', binding, reason: event.reason } as const
+        // Past the retention ceiling the count alone still makes the log partial.
+        if (retention.admit(JSON.stringify(gap))) gaps.push(gap)
+        return
+      }
+      default:
+        return assertNever(event)
+    }
+  }
   /** One witnessed CDP event from the page or an OOPIF. */
   const onEvent = (source: CdpWitnessSession, method: string, params: Json) => {
     const { target, key: session } = source
@@ -383,16 +440,13 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
           ? undefined
           : { frameId, securityOrigin }
       const observed = parsePostMessage(str(params.payload) ?? '', target, hostNow(), bound)
-      if (observed) keep(messages, observed)
+      keepBindingEvent('post_message', messages, observed)
     } else if (method === 'Runtime.bindingCalled' && params.name === CLICK_BINDING) {
       // The frame is the one owning the reporting isolated-world context (`Runtime.executionContextCreated`).
       const key = cdpIdKey(session, num(params.executionContextId))
       const frameId = key === null ? undefined : contextFrames.get(key)
-      const observed =
-        frameId === undefined
-          ? null
-          : parseObservedClick(str(params.payload) ?? '', frameId, hostNow())
-      if (observed) keep(isolatedClicks, observed)
+      const observed = parseObservedClick(str(params.payload) ?? '', frameId, hostNow())
+      keepBindingEvent('click', isolatedClicks, observed)
     } else if (method === 'Runtime.executionContextCreated') {
       const context = obj(params.context)
       const frameId = str(obj(context.auxData).frameId)
@@ -443,7 +497,7 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
       on: session.on,
     }
     // A frame whose binding never installed must never report a receipt either (a silent twin there is vacuous):
-    // the failure rejects, so the witness listener is never instrumented on it (`instrumented: false`).
+    // the failure rejects, so the witness listener is never instrumented on it (a `frame_uninstrumented` gap).
     const armed = await execution.attestor.attachToCdp(host, 'oopif')
     if (armed.kind === 'failed')
       throw new Error(`execution_attestor_install_failed: ${session.targetId}: ${armed.detail}`)
@@ -455,10 +509,10 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
       await armOopif(session)
       await installListeners(session.send)
       if (session.frameId !== null) attachedFrames.add(session.frameId)
-      keep(oopifs, { targetId, url, instrumented: true })
     } catch (err) {
       // The frame still runs with its requests on the ledger; it just never reports a message or a click.
-      keep(oopifs, { targetId, url, instrumented: false })
+      const detail = err instanceof Error ? err.message : String(err)
+      keep(gaps, { kind: 'frame_uninstrumented', targetId, url, detail })
       reportOopifFailure(targetId)(err)
     }
   }
@@ -615,8 +669,10 @@ export function crossSiteFrameWitness(execution: CrossSiteWitnessExecution): {
           extraInfoSeen: ex.attachedCookies.kind === 'lossless',
           responseStatus: ex.status === 0 ? null : ex.status,
         })),
-      oopifTargets: () => [...oopifs],
-      postMessages: () => [...messages],
+      messageLog: () =>
+        gaps.length === 0 && omitted === 0
+          ? { kind: 'complete', messages: [...messages] }
+          : { kind: 'partial', messages: [...messages], gaps: [...gaps], omitted },
       omitted: () => omitted + bus.omitted(),
       hitTest,
       dispatchClick,
@@ -644,4 +700,8 @@ function reportOopifFailure(targetId: string): (err: unknown) => void {
         code: 'KOVO_CROSS_SITE_OOPIF_WITNESS_GAP',
       },
     )
+}
+
+function assertNever(x: never): never {
+  throw new TypeError(`unknown binding event ${JSON.stringify(x)}`)
 }

@@ -274,7 +274,8 @@ function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCa
     }
   }
   for (const page of pages) {
-    for (const msg of page.session.witness.postMessages()) {
+    // A `partial` log is read too: each receipt is a positive fact, so a lost message can only lose a finding.
+    for (const msg of page.session.witness.messageLog().messages) {
       // Both witness targets carry Chromium's own `isTrusted`: the root page and every instrumented cross-site OOPIF
       // (an app posting a token into an embedded cross-site frame). The receiver is the reporting frame's own URL.
       if ((msg.target !== 'page' && msg.target !== 'oopif') || msg.data === null) continue

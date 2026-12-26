@@ -516,11 +516,8 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       frame,
       'the cross-site iframe loaded (the paused OOPIF was instrumented, then resumed)',
     )
-    assert.deepEqual(
-      witness.oopifTargets().map(o => o.instrumented),
-      [true],
-      JSON.stringify(witness.oopifTargets()),
-    )
+    const log = witness.messageLog()
+    assert.equal(log.kind, 'complete', JSON.stringify(log))
 
     const inFrame = `${target.origin}/api/in-frame`
     assert.equal(await frame.evaluate(u => fetch(u).then(r => r.status), inFrame), 200)
@@ -551,7 +548,7 @@ describe('Mode 2 cross-site Chromium session (real Chromium)', () => {
       ),
     )
     await page.evaluate(() => new Promise(r => setTimeout(r, 100)))
-    const messages = witness.postMessages().filter(m => m.target === 'page')
+    const messages = witness.messageLog().messages.filter(m => m.target === 'page')
     assert.ok(
       messages.some(m => m.isTrusted && m.origin === target.origin),
       JSON.stringify(messages),

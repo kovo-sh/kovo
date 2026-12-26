@@ -77,7 +77,7 @@ function deliveryAfter(events: readonly Event[]) {
     attestation: { kind: 'armed', attestor },
     drain: async () => ({ kind: 'settled' }),
     exchanges: () => ledger.hops(),
-    witness: { omitted: () => 0, postMessages: () => [] },
+    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [] }) },
     popupWitnesses: () => [],
   } as unknown as CrossSiteOriginPageSession
   const state = {

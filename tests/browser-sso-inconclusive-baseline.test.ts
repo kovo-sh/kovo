@@ -32,14 +32,14 @@ const rpMessage: CrossSitePostMessage = {
   data: JSON.stringify({ access_token: TOKEN }),
   receivedAt: 1500,
   target: 'page',
-  receiver: { kind: 'unbound' },
+  receiver: { frameId: 'F-0', securityOrigin: RECEIVER, selfOrigin: RECEIVER, windowName: '' },
 }
 
 const page: SsoPageRef = {
   origin: RECEIVER,
   targetOrigin: RP,
   session: {
-    witness: { postMessages: () => [rpMessage] },
+    witness: { messageLog: () => ({ kind: 'complete', messages: [rpMessage] }) },
     exchanges: () => [],
   } as unknown as CrossSiteOriginPageSession,
 }

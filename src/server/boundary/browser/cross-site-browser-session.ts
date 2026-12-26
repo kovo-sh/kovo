@@ -505,12 +505,18 @@ async function readFrom(
       const unsettled = await witnessGapOf(session, signal)
       if (unsettled !== null) return { kind: 'unattested', reason: unsettled }
       // The frame the isolated-world listener saw receive this very job, from the canary page.
-      const receivers = session.witness
-        .postMessages()
+      const log = session.witness.messageLog()
+      const receivers = log.messages
         .filter(m => m.isTrusted && m.origin === canary && m.data?.includes(job) === true)
         .map(m => m.receiver)
       const [receiver, ...others] = receivers
-      if (receiver?.kind !== 'bound' || others.length > 0 || receiver.selfOrigin !== 'null')
+      // Only a complete log proves this frame the sole receiver.
+      if (
+        log.kind !== 'complete' ||
+        receiver === undefined ||
+        others.length > 0 ||
+        receiver.selfOrigin !== 'null'
+      )
         return { kind: 'unattested', reason: 'cors_probe_opaque_frame_unattested' }
       const { frameId } = receiver
       const initiator = { kind: 'opaque_child' as const, embedderOrigin: canary, frameId }
