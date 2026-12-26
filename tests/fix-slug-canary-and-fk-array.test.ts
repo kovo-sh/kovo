@@ -157,7 +157,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
       tenant: 'tenant-a',
       exchangeId: 'create',
       seq: 1,
-      status: 200,
+      settled: { kind: 'http', status: 200 },
     })
     const stray = ex({
       ...asB,

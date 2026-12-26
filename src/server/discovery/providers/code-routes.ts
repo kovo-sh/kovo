@@ -92,7 +92,8 @@ function routeIRDelta(
   }))
   const endpoints: EndpointObservation[] = []
   const params: DiscoveredParamCandidate[] = []
-  const seen = new Set<string>()
+  /** The parameters (`location name`) held per route: colliding records share one endpoint row. */
+  const held = new Map<string, Set<string>>()
   let unattributed = 0
   for (const r of http) {
     const { routes } = placeDeclaredRoute(r, origins, inScope)
@@ -102,10 +103,15 @@ function routeIRDelta(
       // Multiplexed siblings share one endpoint row (persistence folds it) and each contributes its own parameters.
       const { method, routeTemplate } = projected.endpoint
       const key = `${origin} ${method} ${routeTemplate}${multiplexSuffixOf(r.multiplex)}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      endpoints.push(projected.endpoint)
-      params.push(...projected.params)
+      const slots = held.get(key) ?? new Set<string>()
+      if (!held.has(key)) endpoints.push(projected.endpoint)
+      held.set(key, slots)
+      // A second declaration of the route (another document or server) adds the parameters the first did not name.
+      for (const param of projected.params) {
+        const slot = `${param.location} ${param.name}`
+        if (!slots.has(slot)) params.push(param)
+        slots.add(slot)
+      }
     }
   }
   if (unattributed > 0) {

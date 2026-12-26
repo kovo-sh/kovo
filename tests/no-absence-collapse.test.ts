@@ -27,6 +27,21 @@ const RULE_OF_FILE: readonly (readonly [prefix: string, rule: string])[] = [
   ['stamp-', 'host-order-stamp-dropped'],
   ['evidence-pins', 'shape-mismatch-to-empty'],
   ['malformed-', 'malformed-path-to-empty'],
+  ['prove-outcome-classifier', 'premise-absent-unattached'],
+  ['nullable-', 'nullable-decode-to-empty'],
+  ['leaf-', 'request-leaf-to-empty'],
+  ['status-', 'unrecorded-status-accepted'],
+  ['dangling-', 'dangling-claim-dropped'],
+  ['faulted-', 'faulted-leads-to-empty'],
+  ['orphan-', 'orphan-row-dropped'],
+  ['document-', 'engine-document-to-empty'],
+  ['container-', 'unreadable-container-dropped'],
+  ['stream-', 'stream-end-unjudged'],
+  ['engine-', 'engine-from-unanswered'],
+  ['mount-', 'missing-mount-as-unset'],
+  ['origin-', 'unresolved-origin-to-primary'],
+  ['security-', 'declared-security-to-empty'],
+  ['server-', 'server-mount-to-null'],
 ]
 
 for (const [rel, text] of Object.entries(invariant.fixtures.violating))

@@ -6,6 +6,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { defineContract, post } from '../../core/contracts/index.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isRecordIdKey } from '../../kernel/support/tenancy-record-id-keys.ts'
@@ -124,12 +125,17 @@ export function walkJsonBfs(
   return depthClipped ? { kind: 'clipped', by: 'depth', visited } : { kind: 'complete', visited }
 }
 
+/** A baseline id walk read every nested node: a trip says ids may lie below the ceiling, not that there were none. */
+const BASELINE_WALK_WHOLE = defineContract('verify.baseline_ids.walk_not_depth_clipped', 'diagnostic')
+const BASELINE_WALK_MAX_DEPTH = 8
+
 /**
  * Extract unique valid baseline object IDs (document order) from a JSON object or collection array. Self-identifier keys
  * (`id`/`uid`/`*Identifier`, legacy `objectId`…) always count; a prefixed `<noun>Id` only as the row's own primary key —
  * never beside a self-identifier (FK ref), on an envelope wrapping ID-bearing children (`requestId` / `traceId`), or
  * with a value repeated across sibling rows (a scope container such as `workspaceId`). Structurally, a collection of
  * >= 2 rows with no self-identifier key yields its sole row-id column (`siblingRowIdColumn`) under any key name.
+ * Nodes below {@link BASELINE_WALK_MAX_DEPTH} are not read; hitting it trips {@link BASELINE_WALK_WHOLE}.
  */
 export function extractBaselineObjectIds(node: unknown, limit = MAX_BASELINE_ID_SCAN): string[] {
   const out: string[] = [], seen = new Set<string>(), visitedNodes = new WeakSet<object>(), none: ReadonlySet<string> = new Set()
@@ -138,8 +144,10 @@ export function extractBaselineObjectIds(node: unknown, limit = MAX_BASELINE_ID_
     Object.keys(o).some(k => (self ? baselineIdKeyKind(k) === 'self' : baselineIdKeyKind(k) !== null))
   const refs = (o: Record<string, unknown>): string[] =>
     Object.entries(o).flatMap(([k, v]) => (typeof v === 'string' && baselineIdKeyKind(k) === 'ref' ? [`${k}\0${v.trim()}`] : []))
+  let unreadBelowCeiling = 0
   const walk = (cur: unknown, depth: number, shared: ReadonlySet<string>): void => {
-    if (depth > 8 || out.length >= limit || !cur || typeof cur !== 'object' || visitedNodes.has(cur)) return
+    if (out.length >= limit || !cur || typeof cur !== 'object' || visitedNodes.has(cur)) return
+    if (depth > BASELINE_WALK_MAX_DEPTH) { unreadBelowCeiling += 1; return }
     visitedNodes.add(cur)
     if (Array.isArray(cur)) {
       const all = cur.filter(isObj).flatMap(refs), dup = new Set(all.filter((kv, i) => all.indexOf(kv) !== i))
@@ -162,6 +170,7 @@ export function extractBaselineObjectIds(node: unknown, limit = MAX_BASELINE_ID_
     }
   }
   walk(node, 0, none)
+  post(BASELINE_WALK_WHOLE, unreadBelowCeiling === 0, { unread_nodes: unreadBelowCeiling, ids: out.length })
   return out
 }
 /**
