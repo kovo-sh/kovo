@@ -26,12 +26,18 @@ export type DeclaredSpecOperation =
       readonly field: string
     }
 
-const OP_TYPES: Readonly<Record<GraphqlSdlOperation['type'], GraphqlOpType>> = {
-  Query: 'query',
-  Mutation: 'mutation',
-  Subscription: 'subscription',
+export function graphqlOpTypeOf(type: GraphqlSdlOperation['type']): GraphqlOpType {
+  switch (type) {
+    case 'Query':
+      return 'query'
+    case 'Mutation':
+      return 'mutation'
+    case 'Subscription':
+      return 'subscription'
+    default:
+      return assertNever(type, 'GraphqlSdlOperation type')
+  }
 }
-export const graphqlOpTypeOf = (type: GraphqlSdlOperation['type']): GraphqlOpType => OP_TYPES[type]
 
 /** The `#gql:<kind>:<field>` suffix a wire request for exactly this root field is keyed with. */
 export const graphqlOperationSuffix = (opType: GraphqlOpType, field: string): string =>

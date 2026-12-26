@@ -73,6 +73,10 @@ const SOURCE_CODE_EXTENSIONS: Readonly<Record<string, true>> = {
   '.mli': true,
 }
 
+/** Exact-key lookup over a literal table (`Object.hasOwn`, so prototype names like `constructor` never match). */
+export const tableHas = (table: Readonly<Record<string, true>>, key: string): boolean =>
+  Object.hasOwn(table, key)
+
 /** Whether `ext` (with its dot, any case) names program source. */
 export const isSourceCodeExtension = (ext: string): boolean =>
-  Object.hasOwn(SOURCE_CODE_EXTENSIONS, ext.toLowerCase())
+  tableHas(SOURCE_CODE_EXTENSIONS, ext.toLowerCase())

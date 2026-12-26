@@ -9,11 +9,7 @@
  * (`..` segments, NUL bytes) fail closed as secret.
  */
 import { extname } from 'node:path'
-import { isSourceCodeExtension } from './source-code-extensions.ts'
-
-/** Exact-key lookup over a literal table (`Object.hasOwn`, so prototype names like `constructor` never match). */
-const tableHas = (table: Readonly<Record<string, true>>, key: string): boolean =>
-  Object.hasOwn(table, key)
+import { isSourceCodeExtension, tableHas } from './source-code-extensions.ts'
 
 const SECRET_EXTENSIONS: Readonly<Record<string, true>> = {
   '.key': true,
@@ -97,7 +93,8 @@ export function bumpWithheld(
   prefix: string,
   tally: WithheldTally,
 ): void {
-  for (const [cause, files] of Object.entries(tally)) if (files > 0) bump(`${prefix}.${cause}`, files)
+  for (const [cause, files] of Object.entries(tally))
+    if (files > 0) bump(`${prefix}.${cause}`, files)
 }
 
 /** Config-file extensions a `credentials` stem may carry (`credentials.json`, `aws-credentials.ini`, ...). */
@@ -209,9 +206,7 @@ export function isSecretWorkspaceDir(dirPath: string): boolean {
   const segments = segmentsOf(dirPath)
   if (segments === null || segments.some(isSecretWorkspaceDirSegment)) return true
   const base = segments.at(-1)
-  return (
-    base !== undefined && base !== DATA_ONLY_SECRET_DIR && secretLeafCause(base) !== null
-  )
+  return base !== undefined && base !== DATA_ONLY_SECRET_DIR && secretLeafCause(base) !== null
 }
 
 /** True when {@link workspacePathCustodyOf} withholds a file path (`''` = root is never secret). */
