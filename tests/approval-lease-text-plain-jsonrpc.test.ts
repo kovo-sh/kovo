@@ -74,9 +74,13 @@ describe('framed text/plain bodies that do not decode fail closed', () => {
     ['escaped key', '{"j\\u0073onrpc":"2.0","method":"items.list"}'],
     ['cut envelope', '{"jsonrpc":"2.0","method":'],
     ['cut escaped envelope', '{"j\\u0073onrpc":"2.0","method":'],
+    ['bad escape before the marker', '{"a":"\\u","jsonrpc":"2.0","method":"items.list"}'],
     ['trailing text', `${CALL} trailing`],
     ['mixed batch', `[${CALL},{"id":2,"method":"items.list"}]`],
-    ['over-cap body', JSON.stringify({ jsonrpc: '2.0', method: 'a', params: ['x'.repeat(1 << 20)] })],
+    [
+      'over-cap body',
+      JSON.stringify({ jsonrpc: '2.0', method: 'a', params: ['x'.repeat(1 << 20)] }),
+    ],
   ]
   for (const [label, body] of cases) {
     test(label, () => {
@@ -106,7 +110,10 @@ describe('clean twins without a marker are unaffected', () => {
 
   test('a benign JSON body stays lease-eligible under either type', () => {
     for (const contentType of ['application/json', 'text/plain']) {
-      const input = { ...request('{"title":"a"}', contentType), scope: 'host_nondestructive' as const }
+      const input = {
+        ...request('{"title":"a"}', contentType),
+        scope: 'host_nondestructive' as const,
+      }
       assert.deepEqual(read(input.body, contentType), { kind: 'none' })
       assert.deepEqual(evaluateLeaseCarrierEligibility(input), { eligible: true })
       assert.equal(evaluateLeaseEligibility(input).eligible, true)

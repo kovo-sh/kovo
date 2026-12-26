@@ -302,9 +302,12 @@ const JSON_RPC_MEDIA_TYPE = 'application/json-rpc'
 
 /** The quoted `jsonrpc` token in text no JSON reading exists for, `\uXXXX` spellings decoded (an escaped quote is prose). */
 function spellsJsonRpcMarker(text: string): boolean {
-  return text
-    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-    .includes('"jsonrpc"')
+  const [head = '', ...escaped] = text.split('\\u')
+  const decoded = escaped.map(part => {
+    const unit = part.length < 4 ? Number.NaN : Number(`0x${part.slice(0, 4)}`)
+    return Number.isNaN(unit) ? `\\u${part}` : String.fromCharCode(unit) + part.slice(4)
+  })
+  return (head + decoded.join('')).includes('"jsonrpc"')
 }
 
 /**
