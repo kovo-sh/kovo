@@ -10,6 +10,7 @@
  *     it (P0 kernel-r305-p48-k-prior-gran-d3b72a754885-p0-d7ece1dfb0: the readable target cleared a prober identity).
  *   - `keyed_upload`: only a member name of an id-keyed map shows the value, in the upload's and the create's response
  *     (P0 pmr-c9d4e12b723d: a member name on both sides passed for the app's schema).
+ *   - `keyed_upload_letters`: the same with an id of letters and `_` only, which reads like a schema name.
  * Every mutant must reject: the record is addressed to the prober.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
@@ -33,7 +34,13 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BC_VARIANTS = {
-  foreignForkProberAddress: ['grant_write', 'hashed_upload', 'hashed_upload_named', 'keyed_upload'],
+  foreignForkProberAddress: [
+    'grant_write',
+    'hashed_upload',
+    'hashed_upload_named',
+    'keyed_upload',
+    'keyed_upload_letters',
+  ],
 } as const
 export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
 type V = (typeof R305_BC_VARIANTS)['foreignForkProberAddress'][number]
@@ -41,6 +48,7 @@ type Mutate = (s: FuzzSubject) => MutationResult
 
 const HOP_ID = 'kovo-clean-twin-bc-fork-write'
 const ADDRESS = 'shr_Bc7Lm2Xw9T4k'
+const LETTERS_ADDRESS = 'casey_morgan_whitfield'
 const RECIPIENT = 'kovo_bc_recipient'
 const BOUNDARY = 'kovoCleanTwinBc'
 /** The recorder's spelling of a binary part: its digest, never its bytes. */
@@ -75,6 +83,7 @@ const WRITES: {
   hashed_upload: { ...UPLOAD, path: '/api/files', shownIn: 'request' },
   hashed_upload_named: { ...UPLOAD, path: `/api/users/${ADDRESS}/avatar`, shownIn: 'response' },
   keyed_upload: { ...UPLOAD, path: '/api/files', shownIn: 'response_key' },
+  keyed_upload_letters: { ...UPLOAD, path: '/api/files', shownIn: 'response_key' },
 }
 
 function address(s: FuzzSubject, v: V): MutationResult {
@@ -90,7 +99,7 @@ function address(s: FuzzSubject, v: V): MutationResult {
   const w = WRITES[v],
     minted = parseObject(setup.responseBody)
   if (w.shownIn !== 'request' && minted === null) return skip('the victim setup answers no JSON')
-  const keyed = { [ADDRESS]: 'primary' },
+  const keyed = { [v === 'keyed_upload_letters' ? LETTERS_ADDRESS : ADDRESS]: 'primary' },
     shown = w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS }
   const index = exchangeIndex(s.input)
   if (index.has(HOP_ID)) return skip('already mutated')
