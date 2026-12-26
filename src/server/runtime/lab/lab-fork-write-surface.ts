@@ -6,12 +6,15 @@
  *
  *   - The mounts only the host fills ({@link ForkMountOwner}): the DB file it staged (its reset puts the DB back and the
  *     digest reads it whole) and its sentinel write dir (a random path the app is never told; a round that drew a sentinel
- *     is never kept). A clone of a primary's mount is the fork's own too, yet it is reported: the app writes uploads,
- *     sessions and caches there, beside a SQLite file or without one, and a DB reset restores none of them.
+ *     is never kept).
  *   - A tmpfs, and an image `VOLUME` the engine backed with a fresh volume for this container alone: a volume whose name
  *     the launch argv never spelled, since the engine shares a volume only when asked for it by name.
  *
- * What a round leaves in the last two stands like the rootfs: the dirty heap's explore-only standing, never a proof's.
+ * The fork's own clone of a primary's mount is reported apart (`clonedMounts`): the app writes uploads, sessions and
+ * caches there, beside a SQLite file or without one, and only a reset of the mount itself restores them. It counts as a
+ * clone only while the engine names the very volume the launcher made; anything else at its target is shared.
+ *
+ * What a round leaves in a tmpfs or an image `VOLUME` stands like the rootfs: the dirty heap's explore-only standing, never a proof's.
  */
 import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -26,7 +29,12 @@ export type ForkMountOwner =
   | { readonly kind: 'host_sentinel'; readonly target: string }
   | { readonly kind: 'host_staged_db'; readonly target: string }
   /** The fork's clone of a primary's volume or bind, its SQLite data volume included. */
-  | { readonly kind: 'app_volume_clone'; readonly target: string }
+  | {
+      readonly kind: 'app_volume_clone'
+      readonly target: string
+      /** The volume made for this fork alone. */
+      readonly volumeName: string
+    }
 
 /** A launched fork container, and what its launcher knows of its mounts. */
 export interface LaunchedForkMounts {
@@ -54,14 +62,17 @@ export async function readForkWriteSurface(
 /** A mount target as one spelling: normalized, without a trailing slash. */
 const targetOf = (path: string): string => posix.resolve('/', path)
 
-/** Whether nothing the app writes at `owner`'s mount can outlast a round unseen. */
-function hostAnswersFor(owner: ForkMountOwner): boolean {
+/** What a writable mount is to a warm reset: nothing it must judge, the fork's own clone, or dirt it cannot undo. */
+type MountStanding = 'left_out' | 'fork_clone' | 'shared'
+
+/** The standing of the mount the engine reports as `type` / `name` where the launcher put `owner`'s. */
+function standingOf(owner: ForkMountOwner, type: unknown, name: unknown): MountStanding {
   switch (owner.kind) {
     case 'host_sentinel':
     case 'host_staged_db':
-      return true
+      return 'left_out'
     case 'app_volume_clone':
-      return false
+      return type === 'volume' && name === owner.volumeName ? 'fork_clone' : 'shared'
     default:
       return assertNever(owner, 'ForkMountOwner')
   }
@@ -83,15 +94,23 @@ export function parseWriteSurface(
     typeof name === 'string' &&
     name !== '' &&
     !launchArgv.some(arg => arg.includes(name))
-  const writableMounts = ((mounts ?? []) as unknown[]).flatMap(entry => {
+  const writableMounts: string[] = []
+  const clonedMounts: string[] = []
+  for (const entry of (mounts ?? []) as unknown[]) {
     const { Type, Name, Destination, RW } = (entry ?? {}) as Record<string, unknown>
     if (typeof Destination !== 'string' || typeof RW !== 'boolean')
       throw new Error('lab fork: a .Mounts entry has no Destination / RW')
     const target = targetOf(Destination)
     const owner = ownerAt.get(target)
-    const leftOut =
-      owner === undefined ? Type === 'tmpfs' || engineMinted(Type, Name) : hostAnswersFor(owner)
-    return !RW || leftOut ? [] : [target]
-  })
-  return { rootfs: readOnly ? 'read_only' : 'writable', writableMounts: writableMounts.sort() }
+    const unowned = Type === 'tmpfs' || engineMinted(Type, Name) ? 'left_out' : 'shared'
+    const standing = owner === undefined ? unowned : standingOf(owner, Type, Name)
+    if (!RW || standing === 'left_out') continue
+    if (standing === 'fork_clone') clonedMounts.push(target)
+    else writableMounts.push(target)
+  }
+  return {
+    rootfs: readOnly ? 'read_only' : 'writable',
+    writableMounts: writableMounts.sort(),
+    clonedMounts: clonedMounts.sort(),
+  }
 }

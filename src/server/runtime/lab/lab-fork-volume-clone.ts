@@ -50,7 +50,7 @@ const volumeMount = (volumeName: string, dataDir: string): string =>
   `type=volume,source=${volumeName},target=${dataDir}`
 
 /** Wall-clock bound on the `cp -a` helper that copies a source data volume into a fresh clone. */
-const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
+export const LAB_VOLUME_CLONE_TIMEOUT_MS = 120_000
 /** Read-only mount point of the source volume inside the clone helper. */
 const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
 
@@ -137,9 +137,9 @@ export async function copyIntoLabVolumeClone(
 }
 
 /** Where a mount clone's helper mounts the fresh volume: every image's `/tmp` seeds it world-writable (`1777`). */
-const LAB_MOUNT_CLONE_ROOT = '/tmp'
+export const LAB_MOUNT_CLONE_ROOT = '/tmp'
 /** The volume subpath holding a mount's copy, so whatever else the image's `/tmp` seeded never reaches the fork. */
-const LAB_MOUNT_CLONE_SUBPATH = 'kovo-clone'
+export const LAB_MOUNT_CLONE_SUBPATH = 'kovo-clone'
 
 /** The `--mount` value of a mount's clone `volumeName` at `target`. */
 export const mountCloneValue = (volumeName: string, target: string): string =>
@@ -276,7 +276,7 @@ async function runCloneHelper(
 }
 
 /** Force-removes the clone helper `name` after `copyErr` cut it off (one already gone is fine). */
-async function removeCloneHelper(
+export async function removeCloneHelper(
   docker: DockerRunner,
   name: string,
   copyErr: unknown,
