@@ -7,7 +7,8 @@
  *   3. `kovo-board attach` moves a prover's claim in place: no second prover;
  *   4. a lead that closes cancels its queued and its running prover;
  *   5. `messages[0..1]` stay byte-identical across every turn and every child;
- *   6. `finish_scan` drains cleanly, and a spent budget or a passed deadline starts nothing more.
+ *   6. `finish_scan` drains cleanly, and a spent budget or a passed deadline starts nothing more;
+ *   7. host wire-fact leads start no prover, however many one explore round shows.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,6 +22,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 
 const TARGET = 'http://app-a.test'
@@ -406,6 +408,39 @@ describe('gate 6: finish, budget and deadline', () => {
     assert.deepEqual(leads(s), [1])
     assert.equal(s.c('stop.deadline'), 1)
   })
+})
+
+describe('gate 7: a host wire fact starts no prover', () => {
+  /** One explore round in which both personas write to each of 10 routes: 10 `multi_persona_write` facts. */
+  const runExploreScript: KovoScanRuntime['kernel']['runExploreScript'] = async () => ({
+    ...{ ok: true, exitCode: 0, consoleLines: [], notes: [] },
+    ...{ browserExchanges: 0, autoSettle: NO_AUTO_SETTLE },
+    exchanges: Array.from({ length: 20 }, (_, i) => ({
+      ...{ exchangeId: `e${i}`, persona: i % 2 === 0 ? 'alice' : 'bob', method: 'PUT' },
+      ...{ path: `/api/w${i >> 1}`, status: 200, bytes: 2, preview: '{}' },
+      ...{ bodyDigest: `sha256:${i}`, foreignCanaryHits: [] },
+    })),
+  })
+  const explore: Call = ['bash', { command: 'kovo-run', stdin: "await alice.fetch('/')" }]
+
+  for (const own of [0, 1])
+    it(`10 wire facts and ${own} session-authored lead(s) start ${own} prover(s)`, async () => {
+      const s = await scan({
+        agents: 4,
+        kernel: { runExploreScript },
+        root: turn => {
+          if (turn === 0) return reply(explore)
+          if (turn === 1)
+            return reply(...(own === 1 ? [lead('no owner check')] : []), bash('kovo-board leads'))
+          return reply(turn === 2 ? WAIT : FINISH)
+        },
+        child: () => reply(),
+      })
+      const listed = s.text(ROOT).match(/^.*\[open\].*\[wire_fact multi_persona_write\].*$/gm)
+      assert.equal(new Set(listed).size, 10, s.text(ROOT))
+      assert.equal(s.opened.length, own)
+      assert.equal(s.c('root.spawn.prover'), own)
+    })
 })
 
 describe('coalescedWake', () => {

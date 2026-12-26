@@ -1,11 +1,12 @@
 /**
  * The run's one sub-worker admission queue (`BITTER-LESSON-AUTO-PROVER`): the host starts one prover on every open board
- * lead by itself, and every free slot goes to the Root's finders first.
+ * lead a session authored by itself, and every free slot goes to the Root's finders first.
  *
  *   - Finders: a finder the Root spawned while provers hold the slots waits here instead of being refused, and starts in
  *     the next free slot. Only finders count against the finder ceiling, so no backlog of leads ever refuses one.
  *   - Provers: the queue is the board's own (`BoardLeadLifecycle.proverQueue`: one slot per lead seq, board order). Two
- *     leads on one `(origin, route, oracle)` are two provers: what counts as a duplicate is the model's call.
+ *     leads on one `(origin, route, oracle)` are two provers: what counts as a duplicate is the model's call. A host
+ *     wire-fact lead is a raw observation and never starts one: `launchProver` takes only a `ProvableLeadRow`.
  *   - A lead that closes cancels its prover (`cancelProver`): a queued one has already left the board's queue, a running
  *     one is stopped through the pool, unless it closed the lead itself (it still owes its report).
  *
@@ -18,8 +19,8 @@ import type { LeadPacketReader } from './anchor-packet-attach.ts'
 import {
   heldLeadLine,
   type BoardLeadHost,
-  type BoardLeadRow,
   type LeadProverCancellation,
+  type ProvableLeadRow,
 } from './board-lead-lifecycle.ts'
 import type { RootOrchestrationHost, RootWorkerSpec } from './root-orchestration.ts'
 import { focusedWorkerBrief } from './root-spawn-focus.ts'
@@ -56,7 +57,7 @@ export class WorkerDispatchQueue {
     return this.finders.length
   }
 
-  /** Open leads still waiting for their one prover. */
+  /** Open session-authored leads still waiting for their one prover. */
   get queuedProvers(): number {
     return this.o.board.leads.proverQueue().length
   }
@@ -115,7 +116,7 @@ export class WorkerDispatchQueue {
     }
   }
 
-  private launchProver({ lead }: BoardLeadRow): void {
+  private launchProver({ lead }: ProvableLeadRow): void {
     const { board, leadPacket, nextWorkerId, readWire } = this.o
     const workerId = nextWorkerId()
     const { origin, route, oracle, targetArea } = lead

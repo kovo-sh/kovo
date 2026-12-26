@@ -188,7 +188,8 @@ export const ROOT_RUNWAY_FRAMING =
 
 /** Both static heads: who starts provers, and that telling two leads apart is the model's judgment, never the host's. */
 const LEAD_PROVER_LINE =
-  'Board leads: the host starts one prover on every open kovo-board lead by itself and compares no two of them. Read ' +
+  'Board leads: the host starts one prover on every open kovo-board lead by itself and compares no two of them. A ' +
+  '[wire_fact] lead is a raw host observation and gets none: post the flaw you read in it as your own lead. Read ' +
   '`kovo-board leads --open` before you post, and post only a distinct flaw: another parameter or sink on the same ' +
   'route is its own lead, a reworded copy is not.'
 
@@ -196,8 +197,8 @@ const LEAD_PROVER_LINE =
 const ROOT_OPEN_LEADS_LINE =
   'You spawn finders and keep the board clean, never provers. Take a duplicate or superseded lead off the prover queue ' +
   'with kovo-board claim <lead#>; if its prover already runs (kovo-board leads names it), stop_worker it. When ' +
-  'open_leads > queued_provers, a prover stopped without settling its lead: claim it yourself, then prove or acquit ' +
-  'it. With max_children=0 no prover ever starts, so take every open lead that way.'
+  'open_leads > queued_provers, the rest are [wire_fact] leads and leads whose prover stopped without settling them: ' +
+  'claim such a stopped one yourself, then prove or acquit it. With max_children=0 no prover ever starts, so take every open lead that way.'
 
 /**
  * C54 M5 board visibility (children's static head): a `fact` is appended to every sibling worker's scoped board view
