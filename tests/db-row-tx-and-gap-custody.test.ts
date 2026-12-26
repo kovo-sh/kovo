@@ -21,7 +21,7 @@ import {
   captureCreatePreSnapshot,
   type CreatePlant,
 } from '../src/server/runtime/lab/db-row-create-scan.ts'
-import type { LabDbGap } from '../src/server/runtime/lab/lab-db-anchor.ts'
+import { dbUnreachable, type LabDbGap } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { snapshotLab, type SnapshotLab } from './helpers/db-snapshot-client.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
@@ -186,7 +186,7 @@ describe('one snapshot transaction per database', () => {
 })
 
 describe('discovery gaps', () => {
-  const GAP: LabDbGap = { reason: 'db_unreachable', detail: 'mysql@ctr-b: no user database' }
+  const GAP = dbUnreachable('mysql@ctr-b: no user database')
   const NAMED = 'database_unverified; db_unreachable: mysql@ctr-b: no user database'
   const canary = marker()
 
