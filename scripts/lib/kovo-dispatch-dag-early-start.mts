@@ -11,9 +11,9 @@
  *      conflict settles as the ordinary pre-enqueue conflict row (auto-repair owns it). When an upstream failed for
  *      good, the own change is replayed onto main too, but the job ends skipped.
  *   3. `land`: the one enqueue seam. It publishes a plain job's checked head to the scheduler while the head waits to
- *      land, and refuses to enqueue an early job whose own change was not replayed yet.
- * The start is recorded as git refs before the worker runs and until the replay (kovo-dispatch-dag-early-record.mts):
- * the queue refuses the branch while the record exists, whoever dispatches or enqueues it.
+ *      land.
+ * The start is recorded as git refs before the worker runs and until the replay (kovo-dispatch-dag-early-record.mts);
+ * no landing route takes the upstreams' code before they landed (unlanded-upstream-guard.mts).
  * A job whose start base cannot be built or recorded, or whose branch already exists, waits for the landings as before.
  */
 import { writeFileSync } from 'node:fs'
@@ -26,7 +26,6 @@ import {
   clearEarlyStart,
   commitOf,
   markUpstreamsLanded,
-  resolveCommand,
   writeEarlyStart,
 } from './kovo-dispatch-dag-early-record.mts'
 import { composeStartBase, replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
@@ -36,6 +35,7 @@ import { MERGE_FAILED, preEnqueueMerge } from './kovo-dispatch-merge-failure.mts
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
 import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
+import { resolveCommand } from './unlanded-upstream-guard.mts'
 
 const PRE = '[kovo-dispatch]'
 const REPLAY_FAULT_DETAIL = 'early-start-replay-failed'
@@ -382,8 +382,6 @@ export class NodeStart {
   ): Promise<M> {
     const { say, kernelScope, repoRoot, env } = this.#deps
     const rec = this.#rec
-    if (rec && !rec.replayedOnto)
-      throw new Error(`${this.#id}: refusing to enqueue ${row.branch} before its upstreams landed`)
     if (rec && !rec.enqueueLogged) {
       rec.enqueueLogged = true
       // The start moved forward by the landing wait; the finish by no more than the worker's own run.

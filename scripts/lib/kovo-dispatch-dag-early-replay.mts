@@ -8,8 +8,9 @@
  *     A conflict, or a replay that would lose the own change, changes nothing.
  */
 import { existsSync } from 'node:fs'
-import { commitOf, resolveCommand, withoutStartMessage } from './kovo-dispatch-dag-early-record.mts'
+import { commitOf, withoutStartMessage } from './kovo-dispatch-dag-early-record.mts'
 import { mergedCommit } from './pre-enqueue-merged-commit.mts'
+import { resolveCommand } from './unlanded-upstream-guard.mts'
 
 export type Git = (
   cwd: string,

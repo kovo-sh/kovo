@@ -7,10 +7,8 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  earlyStartRefusal,
-  writeEarlyStart,
-} from '../scripts/lib/kovo-dispatch-dag-early-record.mts'
+import { writeEarlyStart } from '../scripts/lib/kovo-dispatch-dag-early-record.mts'
+import { findUnlandedUpstreams } from '../scripts/lib/unlanded-upstream-guard.mts'
 import { fixture, gitPort } from './helpers/dag-early-start-fixture.ts'
 
 const B = 'agents/down'
@@ -71,7 +69,8 @@ function started() {
       const tip = head()
       assert.equal(resolve().code, 0)
       assert.equal(head(), tip, 'a second replay keeps the work')
-      assert.equal(earlyStartRefusal(f.repo, B, tip), null)
+      const at = { repo: f.repo, base: 'main', target: git('rev-parse', 'main'), branch: B, tip }
+      assert.deepEqual(findUnlandedUpstreams(at), { kind: 'conclusive', value: [] })
     },
   }
 }

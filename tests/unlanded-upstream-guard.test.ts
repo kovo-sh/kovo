@@ -1,0 +1,302 @@
+/**
+ * Code of an upstream that has not landed never reaches main inside another branch (unlanded-upstream-guard.mts),
+ * through each landing route by its real entry point: merge-batch.mjs, merge-stream.sh (single and --train) and the
+ * force-land verb. Real git repos and real child processes; only the gate command is `true`.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { rebaseStreamOntoMain } from '../scripts/lib/kovo-dispatch-auto-repair.mts'
+import { plainGit, writeEarlyStart } from '../scripts/lib/kovo-dispatch-dag-early-record.mts'
+import { enqueueBranch } from '../scripts/lib/merge-train-queue.mjs'
+import ts from 'typescript-v6'
+import { createRepoContext } from '../scripts/check-repo-invariants.mts'
+import { invariant } from '../scripts/static-invariants/landing-routes-check-unlanded-upstreams.mts'
+import { fixture, gitPort, type Fixture } from './helpers/dag-early-start-fixture.ts'
+import { forceLandFixture, X } from './helpers/force-land-fixture.ts'
+
+const UP = 'agents/up'
+const B = 'agents/down'
+const script = (rel: string) => fileURLToPath(new URL(`../scripts/${rel}`, import.meta.url))
+const REFUSED = /UNLANDED_UPSTREAM branch=\S+ upstream=agents\/up@[0-9a-f]{12} .*fix: /
+
+type Files = Record<string, string>
+/** The early-start fixture with a kernel manifest the real review lane can read. */
+function repoFixture() {
+  const f = fixture()
+  const manifest = '{"version":1,"files":["src/server/kernel/k.ts"]}\n'
+  const files = {
+    'scripts/kernel-manifest.json': manifest,
+    'src/server/kernel/k.ts': 'export {}\n',
+  }
+  return { ...f, base: f.put(f.repo, files, 'kernel manifest') }
+}
+/** `down` started on the unlanded `up` (one commit per entry of `ups`) and committed its own change. */
+function started(ups: readonly Files[] = [{ 'docs/up.md': 'up\n' }, { 'docs/up2.md': 'up2\n' }]) {
+  const f = repoFixture()
+  const git = (...args: string[]) => f.git(f.repo, ...args)
+  const wtUp = join(f.root, 'wt/up')
+  git('worktree', 'add', '-q', '-b', UP, wtUp, f.base)
+  let sha = ''
+  ups.forEach((files, i) => (sha = f.put(wtUp, files, `up ${i}`)))
+  const upstreams = [{ id: 'up', branch: UP, sha }]
+  const made = writeEarlyStart(gitPort(f), f.repo, { branch: B, composed: sha, upstreams })
+  assert.ok(made.kind === 'recorded')
+  const wt = join(f.root, 'wt/down')
+  git('worktree', 'add', '-q', '-b', B, wt, made.startBase)
+  f.put(wt, { 'docs/down.md': 'down\n' }, 'down')
+  /** A branch in its own worktree, at `at`. */
+  const branch = (name: string, at: string) => {
+    const dir = join(f.root, 'wt', name.replace('/', '-'))
+    git('worktree', 'add', '-q', '-b', name, dir, at)
+    return dir
+  }
+  const moveMain = () => f.put(f.repo, { 'docs/moved.md': 'moved\n' }, 'main moved')
+  const land = (name: string) => git('merge', '-q', '--no-ff', '-m', `Merge ${name}`, name)
+  return { f, git, wt, wtUp, upSha: sha, startBase: made.startBase, branch, moveMain, land }
+}
+
+function routes(f: Fixture) {
+  const env = {
+    ...f.env,
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: ['local'] }),
+    KOVO_GATE_STATE_DIR: join(f.root, 'gate'),
+    KOVO_MERGE_BATCH_GATE_CMD: 'true',
+    KOVO_MERGE_NO_PUSH: '1',
+    KOVO_MERGE_WARM_SLOTS: '0',
+    KOVO_NO_OPUS_REVIEW: '1',
+    KOVO_NO_REMOTE_SYNC: '1',
+    KOVO_TSC_CACHE_FILE: join(f.root, 'seed.tsbuildinfo'),
+  }
+  const run = (cmd: string, ...args: string[]) => {
+    const r = spawnSync(cmd, args, { cwd: f.repo, env, encoding: 'utf8', timeout: 110_000 })
+    return { code: r.status, out: `${r.stdout}\n${r.stderr}` }
+  }
+  const stream = (...args: string[]) =>
+    run(
+      'bash',
+      script('merge-stream.sh'),
+      ...args,
+      '--skip-ci-check',
+      '--skip-kernel-review',
+      '--verbose',
+      '--gate-cmd',
+      'true',
+    )
+  return {
+    batch: (...branches: string[]) =>
+      run(process.execPath, script('merge-batch.mjs'), ...branches, '--remote-gate', 'off'),
+    full: (branch: string) => stream(branch, '--full'),
+    clearRedLock: (branch: string) => stream(branch, '--clear-red-lock'),
+    train: (...branches: string[]) => stream('--train', ...branches),
+  }
+}
+const onMain = (f: Fixture, path: string) =>
+  plainGit(f.repo, ['cat-file', '-e', `main:${path}`]).code === 0
+
+/** Refused by `land` with the upstream and the fix named; main is untouched. */
+function refuses(f: Fixture, land: () => { code: number | null; out: string }) {
+  const main = f.git(f.repo, 'rev-parse', 'main')
+  const r = land()
+  assert.equal(f.git(f.repo, 'rev-parse', 'main'), main, `main moved\n${r.out}`)
+  assert.notEqual(r.code, 0, r.out)
+  assert.match(r.out, REFUSED)
+}
+function lands(f: Fixture, path: string, land: () => { code: number | null; out: string }) {
+  const r = land()
+  assert.equal(r.code, 0, r.out)
+  assert.doesNotMatch(r.out, /UNLANDED_UPSTREAM/)
+  assert.ok(onMain(f, path), `${path} is not on main\n${r.out}`)
+}
+
+describe('the three ways past', { concurrency: true }, () => {
+  it('a copied and rebased retry is admitted by the queue and refused before its gate', () => {
+    const s = started()
+    const wt = s.branch(`${B}-r2`, B)
+    s.moveMain()
+    s.f.git(wt, 'rebase', '-q', 'main')
+    const ticket = { branch: `${B}-r2`, sha: s.git('rev-parse', `${B}-r2`), nonKernel: true }
+    const file = join(s.f.root, 'queue', 'merge-train-queue.json')
+    assert.equal(enqueueBranch(ticket, { file, env: s.f.env }).enqueued, true)
+    refuses(s.f, () => routes(s.f).batch(`${B}-r2`))
+  })
+
+  for (const route of ['batch', 'full', 'clearRedLock', 'train'] as const)
+    it(`a direct landing by ${route}`, () => {
+      const s = started()
+      refuses(s.f, () => routes(s.f)[route](B))
+    })
+
+  it('auto-repair rebases a branch that merged the early-started one', () => {
+    const s = started()
+    const x = 'agents/x'
+    const wt = s.branch(x, s.f.base)
+    s.f.put(wt, { 'docs/x.md': 'x\n' }, 'x')
+    s.f.git(wt, 'merge', '-q', '--no-ff', '-m', 'take down', B)
+    s.moveMain()
+    const at = { repoRoot: s.f.repo, branch: x, worktree: wt, baseSha: s.f.base, env: s.f.env }
+    const v = rebaseStreamOntoMain({
+      ...at,
+      git: (cwd, args) => gitPort(s.f)(cwd, [...args]),
+      say: () => {},
+    })
+    assert.equal(v.ok, true, v.note ?? '')
+    refuses(s.f, () => routes(s.f).batch(x))
+  })
+
+  it('the upstream squashed into one commit; the printed command drops only that', () => {
+    const s = started()
+    const x = 'agents/x'
+    const wt = s.branch(x, s.f.base)
+    s.f.put(wt, { 'docs/x.md': 'x\n' }, 'x')
+    s.f.git(wt, 'merge', '-q', '--squash', UP)
+    s.f.git(wt, 'commit', '-q', '-m', 'all of up')
+    s.f.put(wt, { 'docs/x2.md': 'x2\n' }, 'x2')
+    const r = routes(s.f).batch(x)
+    assert.match(r.out, REFUSED)
+    const fix = /drop its commits: (GIT_SEQUENCE_EDITOR=.* agents\/x)/.exec(r.out)![1]!
+    const env = { ...s.f.env, GIT_EDITOR: 'true' }
+    const done = spawnSync('bash', ['-c', fix], { cwd: wt, env, encoding: 'utf8' })
+    assert.equal(done.status, 0, `${fix}\n${done.stderr}`)
+    lands(s.f, 'docs/x.md', () => routes(s.f).batch(x))
+    assert.ok(onMain(s.f, 'docs/x2.md') && !onMain(s.f, 'docs/up.md'))
+  })
+
+  it('the early-started branch itself, squashed with its own change', () => {
+    const s = started()
+    s.f.git(s.wt, 'reset', '-q', '--soft', s.f.base)
+    s.f.git(s.wt, 'commit', '-q', '-m', 'up and down')
+    const r = routes(s.f).batch(B)
+    assert.match(r.out, REFUSED)
+    assert.match(r.out, /not replayed onto main .*early-resolve\.mts --branch agents\/down/)
+  })
+
+  it('an unreadable record is no verdict: nothing lands and no branch is blamed', () => {
+    const s = started()
+    s.git('update-ref', `refs/kovo/early-start-patches/${s.startBase}`, s.f.base)
+    const main = s.git('rev-parse', 'main')
+    const batch = routes(s.f).batch(B)
+    assert.match(batch.out, /GATE_UNAVAILABLE .*unreadable early-start record/)
+    for (const route of ['clearRedLock', 'train'] as const) {
+      const r = routes(s.f)[route](B)
+      assert.equal(r.code, 75, r.out)
+    }
+    assert.equal(s.git('rev-parse', 'main'), main)
+  })
+
+  it('force-land of a failed ticket that carries the upstream', t => {
+    const f = forceLandFixture(t)
+    const sha = f.head(UP, { 'scripts/up.mts': 'export const up = 1\n' })
+    const upstreams = [{ id: 'up', branch: UP, sha }]
+    const made = writeEarlyStart(plainGit, f.repo, { branch: B, composed: sha, upstreams })
+    assert.ok(made.kind === 'recorded')
+    f.git(f.repo, 'branch', 'agents/copy', sha)
+    f.git(f.repo, 'checkout', '-q', 'agents/copy')
+    f.git(f.repo, 'commit', '-q', '--amend', '-m', 'copied')
+    f.git(f.repo, 'checkout', '-q', 'main')
+    const ticket = (branch: string, at: string) => ({
+      ...{ branch, sha: at, stream: branch, state: 'failed', status: 'GATE_FAILED', reason: 'x' },
+      logPath: f.redLog,
+      updatedAt: new Date().toISOString(),
+    })
+    const copy = f.git(f.repo, 'rev-parse', 'agents/copy')
+    f.receipt('agents/copy', copy)
+    const entries = [ticket('agents/copy', copy), ticket(UP, sha)]
+    writeFileSync(
+      f.queueFile,
+      JSON.stringify({ schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries }),
+    )
+    const main = f.git(f.repo, 'rev-parse', 'main')
+    const refused = f.cli('agents/copy')
+    assert.equal(f.git(f.repo, 'rev-parse', 'main'), main, refused.stderr)
+    assert.equal(refused.status, 1, refused.stderr)
+    assert.match(refused.stderr, /FORCE_LAND_REFUSED .*reason=unlanded_upstream: /)
+    assert.match(refused.stderr, REFUSED)
+    const own = f.cli(UP)
+    assert.equal(own.status, 0, `the upstream itself force-lands (${X} is flaky)\n${own.stderr}`)
+  })
+})
+
+describe('every landing route', () => {
+  const rule = 'landing-routes-check-unlanded-upstreams'
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  /** The real scripts/ tree, with `path` rewritten by `edit`. */
+  const check = (path = '', edit = (s: string) => s) => {
+    const ctx = createRepoContext(root)
+    const read = (rel: string) => (rel === path ? edit(ctx.read(rel)) : ctx.read(rel))
+    const sourceFile = (rel: string) =>
+      rel === path
+        ? ts.createSourceFile(rel, read(rel), ts.ScriptTarget.Latest, true)
+        : ctx.sourceFile(rel)
+    return invariant.check({ ...ctx, read, sourceFile })
+  }
+  it('calls the guard, and a route that stops calling it is named', () => {
+    assert.equal(invariant.id, rule)
+    assert.deepEqual(check(), [])
+    for (const path of ['scripts/merge-batch.mjs', 'scripts/lib/merge-train-force-land.mts'])
+      assert.match(
+        check(path, s => s.replaceAll('findUnlandedUpstreams', 'other'))[0] ?? '',
+        new RegExp(path),
+      )
+    const sh = 'scripts/merge-stream.sh'
+    assert.match(
+      check(sh, s => s.replaceAll('unlanded-upstream-guard.mts', 'x'))[0] ?? '',
+      new RegExp(sh),
+    )
+  })
+})
+
+describe('what must still land', { concurrency: true }, () => {
+  it('the upstream itself, also rebased and as a retry; its dependent once it landed', () => {
+    const s = started()
+    const r = routes(s.f)
+    s.moveMain()
+    const wt = s.branch(`${UP}-r2`, UP)
+    s.f.git(wt, 'rebase', '-q', 'main')
+    refuses(s.f, () => r.batch(B))
+    lands(s.f, 'docs/up2.md', () => r.batch(`${UP}-r2`))
+    // The copies landed under other shas: the dependent still holds the original upstream commits.
+    lands(s.f, 'docs/down.md', () => r.batch(B))
+    // The next early start drops the record main caught up with.
+    const refs = () =>
+      s.git('for-each-ref', '--format=%(refname:lstrip=3)', 'refs/kovo/early-start-patches')
+    assert.equal(refs(), s.startBase)
+    const sha = s.f.put(s.wtUp, { 'docs/up3.md': 'up3\n' }, 'up 3')
+    const upstreams = [{ id: 'up', branch: UP, sha }]
+    const next = writeEarlyStart(gitPort(s.f), s.f.repo, {
+      branch: 'agents/next',
+      composed: sha,
+      upstreams,
+    })
+    assert.equal(refs(), next.kind === 'recorded' ? next.startBase : next.why)
+  })
+
+  it('a refused branch leaves the rest of its batch and train alone', () => {
+    const s = started()
+    for (const n of ['a', 'b']) {
+      const wt = s.branch(`agents/${n}`, s.f.base)
+      s.f.put(wt, { [`docs/${n}.md`]: `${n}\n` }, n)
+    }
+    const batch = routes(s.f).batch('agents/a', B)
+    assert.match(batch.out, REFUSED)
+    const train = routes(s.f).train('agents/b', B)
+    assert.match(train.out, REFUSED)
+    assert.deepEqual(
+      ['a', 'b', 'up', 'down'].map(n => onMain(s.f, `docs/${n}.md`)),
+      [true, true, false, false],
+    )
+  })
+
+  it('an unrelated branch whose one-line change is the upstream’s, once main has that line', () => {
+    const flag = { 'docs/shared.md': 'one\nTWO\nthree\n' }
+    const s = started([flag])
+    const wt = s.branch('agents/other', s.f.base)
+    s.f.put(wt, flag, 'same line')
+    s.f.put(wt, { 'docs/other.md': 'other\n' }, 'other')
+    s.f.put(s.f.repo, flag, 'same line, landed by someone else')
+    lands(s.f, 'docs/other.md', () => routes(s.f).batch('agents/other'))
+  })
+})
