@@ -274,10 +274,11 @@ describe('kovo.browser.session C-8 options', () => {
       attest: true,
       attestationNonce: nonce,
       timeoutMs: 900,
+      signal: undefined,
       requestGuard,
     })
     assert.deepEqual(seen[1], seen[0])
-    assert.deepEqual(seen[2], { requestGuard })
+    assert.deepEqual(seen[2], { signal: undefined, requestGuard })
   })
 
   test('invalid session options fail closed before any lease opens', async () => {

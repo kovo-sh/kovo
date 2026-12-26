@@ -199,7 +199,7 @@ describe('one stall-credited RunTimeHorizon across config, stop gate and Root ru
       signal: new AbortController().signal,
     })
     const cfg: KovoEngineConfig = Object.defineProperties(
-      { target: ORIGIN, budgetUsd: 1 },
+      { target: ORIGIN, budgetUsd: 1, deadlineMs: undefined, signal: undefined },
       {
         deadlineMs: { get: () => horizon.deadlineMs, enumerable: true },
         signal: { value: horizon.signal, enumerable: true },
@@ -421,6 +421,7 @@ describe('0-byte Turn-0 repo topology pointer + settlement wire-index frames', (
       budgetUsd: 50,
       concurrencyTopology: { explicitOverride: 1 },
       signal: AbortSignal.timeout(20_000),
+      deadlineMs: undefined,
     })
     assert.match(opening, /Shared plane pointers: \/kovo-shared\/repo-tree\.md, /)
     assert.ok(

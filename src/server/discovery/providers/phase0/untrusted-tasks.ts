@@ -24,7 +24,7 @@ const SURFACE_PARSE_ROUTE: ComputeTaskRoute = Object.freeze({
 /** Parse untrusted JSON or YAML-like text (OpenAPI / route-map) inside the bounded worker pool. */
 export function parseJsonOrYamlInWorker(
   rawBody: string,
-  opts: UntrustedTaskOptions & { maxBytes?: number } = {},
+  opts: UntrustedTaskOptions & { maxBytes?: number },
 ): Promise<unknown> {
   const { maxBytes, ...taskOpts } = opts
   return runComputeTask<unknown>(

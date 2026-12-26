@@ -121,8 +121,11 @@ function emptyVisit(url: string): RuntimeBrowserVisitResult {
 describe('scoped browser request guard is a required seam member', () => {
   test('the grant forwards the caller guard verbatim for both variants', async () => {
     const { runtime, seen } = recordingGrant()
-    await runtime.visitPage('alice', `${APP}/`, { requestGuard: GUARDED })
-    await runtime.runSession('alice', `${APP}/`, [], { requestGuard: UNGUARDED_REQUESTS })
+    await runtime.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
+    await runtime.runSession('alice', `${APP}/`, [], {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.equal(seen.length, 2)
     assert.equal(seen[0]!.requestGuard, GUARDED)
     assert.equal(seen[1]!.requestGuard, UNGUARDED_REQUESTS)
@@ -131,8 +134,8 @@ describe('scoped browser request guard is a required seam member', () => {
   test('the round quiesce wrapper preserves the caller guard', async () => {
     const { runtime, seen } = recordingGrant()
     const round = withBrowserQuiesce(runtime, HOP_LEASE_ONLY, CANONICAL_LOGIN)
-    await round.visitPage('alice', `${APP}/`, { requestGuard: GUARDED })
-    await round.runSession('alice', `${APP}/`, [], { requestGuard: GUARDED })
+    await round.visitPage('alice', `${APP}/`, { requestGuard: GUARDED, signal: undefined })
+    await round.runSession('alice', `${APP}/`, [], { requestGuard: GUARDED, signal: undefined })
     assert.deepEqual(
       seen.map(r => r.requestGuard),
       [GUARDED, GUARDED],

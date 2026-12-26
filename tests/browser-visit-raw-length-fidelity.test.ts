@@ -384,6 +384,7 @@ async function isolatedVisit(subrequests: readonly CdpRequest[], cdp = true) {
   const result = await runtime.visitPage('anonymous', `${APP}/page`, {
     requestGuard: UNGUARDED_REQUESTS,
     attestationNonce: 'raw_custody_gate_nonce_0123456789abcdef',
+    signal: undefined,
   })
   return { result, sent, served, taken }
 }

@@ -53,6 +53,7 @@ describe('boundary -> runtime/orchestration port inversion', () => {
       const call = createSafetyJudgeLlmCall([PROFILE], {
         runId: 'run-1',
         secrets: [{ value: 'hunter2-secret', placeholder: '[s]' }],
+        signal: undefined,
       })
       assert.equal(
         await call({ systemPrompt: 'sys hunter2-secret', userPrompt: 'user hunter2-secret' }),
@@ -84,7 +85,7 @@ describe('boundary -> runtime/orchestration port inversion', () => {
       }),
     })
     try {
-      const call = createSafetyJudgeLlmCall([PROFILE])
+      const call = createSafetyJudgeLlmCall([PROFILE], { runId: undefined, signal: undefined })
       await assert.rejects(
         () => call({ systemPrompt: 's', userPrompt: 'u' }),
         (err: unknown) => err instanceof QuotaExhaustedError,
@@ -100,7 +101,7 @@ describe('boundary -> runtime/orchestration port inversion', () => {
     registerLlmJudgePort(real)() // unregister -> inert placeholder
     try {
       assert.equal(llmJudgePort().classifyFailure(new Error('429 rate limited')), null)
-      const call = createSafetyJudgeLlmCall([PROFILE])
+      const call = createSafetyJudgeLlmCall([PROFILE], { runId: undefined, signal: undefined })
       await assert.rejects(() => call({ systemPrompt: 's', userPrompt: 'u' }), /not registered/)
     } finally {
       registerLlmJudgePort(real)

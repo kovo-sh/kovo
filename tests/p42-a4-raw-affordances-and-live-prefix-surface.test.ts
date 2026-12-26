@@ -67,6 +67,8 @@ test('one engine run delivers the live route count and the file holding the path
     target: `${target}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 1 },
+    deadlineMs: undefined,
+    signal: undefined,
   })
   const texts = transcript.map(m => String(m.content ?? ''))
   const waited = texts.find(c => c.includes('"hostSummary"'))

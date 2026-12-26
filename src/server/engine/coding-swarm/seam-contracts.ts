@@ -252,8 +252,8 @@ export function horizonEngineBounds(
     case 'unbounded_test': {
       const { deadlineMs, signal } = seam
       return {
-        ...(validDeadline(deadlineMs) ? { deadlineMs } : {}),
-        ...(signal ? { signal } : {}),
+        deadlineMs: validDeadline(deadlineMs) ? deadlineMs : undefined,
+        signal,
       }
     }
     default:

@@ -277,6 +277,7 @@ describe('the deadline settle ends inside the CLI hard stop', () => {
       get deadlineMs() {
         return horizon.deadlineMs
       },
+      signal: undefined,
     })
     let abortedAtMs: number | null = null
     gate.signal.addEventListener('abort', () => (abortedAtMs = clock.wallNow()))

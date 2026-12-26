@@ -47,7 +47,7 @@ function rootHarness() {
     counter: () => {},
   }
   const root = new RootOrchestrator({
-    cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 } },
+    cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 }, deadlineMs: undefined },
     ...{ board, host, rootId: 'root', leadPacket: () => null, now: () => 0 },
     hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
   })

@@ -298,7 +298,8 @@ async function runEngine(
     target: `${ORIGIN}/`,
     budgetUsd: 50,
     concurrencyTopology: { explicitOverride: 1 },
-    ...(o.deadlineMs === undefined ? {} : { deadlineMs: o.deadlineMs }),
+    deadlineMs: o.deadlineMs,
+    signal: undefined,
   }
   const result = await codingSwarmEngine.run(rt, cfg)
   return { seen, counters, result }

@@ -69,9 +69,15 @@ describe('horizonEngineBounds (engine config projection)', () => {
     const bounded = { kind: 'bounded', deadlineMs: 7, signal } as const
     assert.deepEqual(horizonEngineBounds(bounded, {}), { deadlineMs: 7, signal })
     const partial = { kind: 'unbounded_test', reason: 'unit_test' } as const
-    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: 9 }), { deadlineMs: 9 })
-    assert.deepEqual(horizonEngineBounds(partial, { signal }), { signal })
-    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: -1 }), {})
+    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: 9 }), {
+      deadlineMs: 9,
+      signal: undefined,
+    })
+    assert.deepEqual(horizonEngineBounds(partial, { signal }), { deadlineMs: undefined, signal })
+    assert.deepEqual(horizonEngineBounds(partial, { deadlineMs: -1 }), {
+      deadlineMs: undefined,
+      signal: undefined,
+    })
   })
 })
 

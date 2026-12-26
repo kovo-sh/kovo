@@ -97,7 +97,7 @@ async function runToTurn0(order: string[]): Promise<unknown> {
     },
   } as unknown as MinimalSwarmRuntime
   await codingSwarmEngine
-    .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal })
+    .run(rt, { target: `${TARGET}/`, budgetUsd: 5, signal: ctl.signal, deadlineMs: undefined })
     .catch(() => null) // the stop's settlement is not under test; Turn 0's view is
   return spilled
 }

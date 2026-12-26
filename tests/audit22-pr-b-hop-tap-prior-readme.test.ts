@@ -246,6 +246,8 @@ describe('(b) + (c) engine E2E over the live seam', () => {
         target: `${target}/`,
         budgetUsd: 50,
         concurrencyTopology: { explicitOverride: 1 },
+        deadlineMs: undefined,
+        signal: undefined,
       })
     } finally {
       await rt.dispose()

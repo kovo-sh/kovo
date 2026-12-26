@@ -43,7 +43,7 @@ function parseSafetyJudgeResponse(raw: string): SafetyJudgeResponse {
 
 export function createSafetyJudgeLlmCall(
   profiles: readonly LlmJudgeProfile[],
-  options: LlmJudgeStreamOptions = {},
+  options: LlmJudgeStreamOptions,
 ): SafetyJudgeLlmCall {
   return async ({ systemPrompt, userPrompt }) => {
     const port = llmJudgePort()
@@ -58,8 +58,8 @@ export function createSafetyJudgeLlmCall(
         tools: [],
       },
       {
-        ...(options.runId !== undefined ? { runId: options.runId } : {}),
-        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+        runId: options.runId,
+        signal: options.signal,
         ...(options.secrets !== undefined ? { secrets: options.secrets } : {}),
         ...(options.onUsage !== undefined ? { onUsage: options.onUsage } : {}),
         ...(options.fetch ? { fetch: options.fetch } : {}),

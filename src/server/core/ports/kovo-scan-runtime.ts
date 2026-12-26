@@ -181,9 +181,9 @@ export interface KovoEngineConfig {
   readonly budgetUsd: number
   readonly maxTurns?: number
   /** Absolute run deadline (epoch ms) the host enforces; engines render it into worker progress status. */
-  readonly deadlineMs?: number
+  readonly deadlineMs: number | undefined
   /** Upstream run cancellation (the seam's run signal): aborting it stops every engine lane immediately. */
-  readonly signal?: AbortSignal
+  readonly signal: AbortSignal | undefined
   /** Root Agent sub-worker topology; absent => budget/window-scaled (`resolveMaxSubWorkers`). */
   readonly concurrencyTopology?: KovoConcurrencyTopology
   /**
