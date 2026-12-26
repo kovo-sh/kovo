@@ -44,6 +44,7 @@ import {
   diffBaseline,
   GATE_SEED,
   nextBaseline,
+  parseBaseline,
   SAMPLER,
 } from '../scripts/lib/tp-invariance-baseline.mts'
 import { kisSeedsOf, type NoiseSeed, runNoiseLane } from '../scripts/lib/clean-twin-noise-lane.mts'
@@ -226,6 +227,25 @@ test('noise lane: every mutator is realized on the corpus and no rejecting twin 
     )
   assert.deepEqual(
     lane.cells.filter(c => c.side === 'fp' && c.confirmed),
+    [],
+  )
+})
+
+test('baseline: every noise cell of a recorded capsule is recorded, not only the ones the gate draws', () => {
+  const baseline = parseBaseline(
+    JSON.parse(readFileSync(join(ROOT, 'scripts/tp-invariance-baseline.json'), 'utf8')) as unknown,
+  )
+  const recorded = new Set([...baseline.fn, ...baseline.ok])
+  const known = new Set(
+    [...recorded].filter(c => c.startsWith('noise.')).map(c => c.slice(c.indexOf('::') + 2)),
+  )
+  const mutators = NOISE_PRESERVE_MUTATORS.filter(m => m.name === 'localizedCaptionEscaped')
+  // A pin added since the last `--update-baseline` has no recorded cell at all: the soak names its drops.
+  const seeds = corpusSeeds.filter(s => s.side === 'tp' && known.has(s.id))
+  const lane = runNoiseLane(seeds, mutators, observeCapsule, { ...gate, exhaustive: true })
+  assert.ok(lane.cells.some(c => !c.confirmed))
+  assert.deepEqual(
+    lane.cells.filter(c => !recorded.has(c.cell)).map(c => c.cell),
     [],
   )
 })

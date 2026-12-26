@@ -21,7 +21,7 @@ import {
   type FileBoundaryReadInput,
   type FileBoundaryWriteInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
@@ -206,8 +206,11 @@ describe('file_boundary oracle: read-mode adversarial variants', () => {
     arm(same, 'variant').path = arm(same, 'benignControl').path
     expectReject(same, 'variant_identical_to_control')
     const status = tp()
-    arm(status, 'variant').status = 500
+    Object.assign(arm(status, 'variant'), { status: 500, responseBody: 'internal error' })
     expectReject(status, 'variant_not_2xx')
+    const quoted = tp()
+    arm(quoted, 'variant').status = 500
+    assert.equal(run(quoted).confirmed, true, 'an error page quoting the sentinel read the file')
     const base = tp()
     arm(base, 'baseline').status = 404
     expectReject(base, 'baseline_not_2xx')
@@ -334,7 +337,7 @@ describe('file_boundary oracle: write / archive-slip adversarial variants', () =
         runId: 'r',
         dir: '/d',
         seq: 1,
-        entries: [{ name: '', contentSha256: sha }],
+        entries: [{ name: '', contentSha256: sha, nonceCarriage: { kind: 'absent' } }],
       }),
     )
   })

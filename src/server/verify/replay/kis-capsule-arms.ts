@@ -106,34 +106,29 @@ function mapHeaderContractArms(h: KisHeaderContractInput, m: KisArmMap): KisHead
 }
 
 function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsule {
-  switch (c.family) {
-    case 'same_tenant_refused_then_done': {
-      const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
-      return { ...c, input: { ...c.input, transcript } }
-    }
-    case 'economic_conservation': {
-      const twin = <T extends KisConservationTwin>(t: T): T => ({
-        ...t,
-        before: m.wire(t.before),
-        mutations: t.mutations.map(m.wire),
-        after: m.wire(t.after),
-        ...(t.afterConfirm === undefined ? {} : { afterConfirm: m.wire(t.afterConfirm) }),
-      })
-      const { serialTwin, concurrentBurst, transcript } = c.input
-      return {
-        ...c,
-        input: {
-          ...c.input,
-          serialTwin: twin(serialTwin),
-          concurrentBurst: twin(concurrentBurst),
-          ...(transcript === undefined ? {} : { transcript: transcript.map(m.wire) }),
-        },
-      }
-    }
-    case 'query_differential':
-      return { ...c, input: mapQueryDiffExchanges(c.input, m.queryDiff) }
-    default:
-      return assertNever(c, 'KisScenarioCapsule')
+  if (c.family === 'same_tenant_refused_then_done') {
+    const transcript = c.input.transcript.map(e => m.raw(e, 'round'))
+    return { ...c, input: { ...c.input, transcript } }
+  }
+  if (c.family === 'query_differential')
+    return { ...c, input: mapQueryDiffExchanges(c.input, m.queryDiff) }
+  if (c.family !== 'economic_conservation') return assertNever(c, 'KisScenarioCapsule')
+  const twin = <T extends KisConservationTwin>(t: T): T => ({
+    ...t,
+    before: m.wire(t.before),
+    mutations: t.mutations.map(m.wire),
+    after: m.wire(t.after),
+    ...(t.afterConfirm === undefined ? {} : { afterConfirm: m.wire(t.afterConfirm) }),
+  })
+  const { serialTwin, concurrentBurst, transcript } = c.input
+  return {
+    ...c,
+    input: {
+      ...c.input,
+      serialTwin: twin(serialTwin),
+      concurrentBurst: twin(concurrentBurst),
+      ...(transcript === undefined ? {} : { transcript: transcript.map(m.wire) }),
+    },
   }
 }
 

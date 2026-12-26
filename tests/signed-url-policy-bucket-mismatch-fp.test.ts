@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
-  createHostVerifiedExchangeWitness,
   evaluateSignedUrlUploadPolicy,
   type SignedUrlUploadPolicyInput,
 } from '../src/server/kernel/oracles/signed-url-upload-policy.ts'
@@ -52,7 +52,7 @@ function evalForm(formUrl: string, policy: string, scriptPolicy: string = policy
       mintedMethod: 'POST',
       mintedUrl: formUrl,
       fields: { ...wireFields, policy: scriptPolicy },
-      responseJson: { url: formUrl, fields: wireFields },
+      rawResponseBody: JSON.stringify({ url: formUrl, fields: wireFields }),
     },
   }
   return evaluateSignedUrlUploadPolicy(input)

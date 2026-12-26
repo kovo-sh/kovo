@@ -202,7 +202,7 @@ describe('what a write probe did', () => {
   const OPEN = { id: 7, state: 'open' }
   const CLOSED = { id: 7, state: 'closed' }
   const trpcGet = (id: number, state: object): Step => [
-    'actor',
+    'owner',
     'GET /api/trpc/order.get',
     200,
     { result: { data: { ...state, id } } },
@@ -212,30 +212,30 @@ describe('what a write probe did', () => {
     const closing = (readPath: string, after: Step): string =>
       settledOf(
         round(2, [
-          ['actor', `GET ${readPath}`, 200, OPEN],
-          ['actor', `GET ${readPath}`, 200, OPEN],
+          ['owner', `GET ${readPath}`, 200, OPEN],
+          ['owner', `GET ${readPath}`, 200, OPEN],
           ['actor', 'POST /api/orders/7/close', 200, { ok: true }, {}],
           after,
         ]),
       )
     assert.equal(
-      closing('/api/orders/7', ['actor', 'GET /api/orders/7', 200, CLOSED]),
+      closing('/api/orders/7', ['owner', 'GET /api/orders/7', 200, CLOSED]),
       'state_delta',
     )
-    assert.equal(closing('/api/orders/7', ['actor', 'GET /api/orders/7', 404]), 'state_delta')
+    assert.equal(closing('/api/orders/7', ['owner', 'GET /api/orders/7', 404]), 'state_delta')
     // A list, and another record sharing the id value: neither is the object the action named.
     for (const path of ['/api/orders', '/api/teams/7'])
       for (const status of [200, 404])
-        assert.equal(closing(path, ['actor', `GET ${path}`, status, CLOSED]), 'source_only', path)
+        assert.equal(closing(path, ['owner', `GET ${path}`, status, CLOSED]), 'source_only', path)
   })
 
   test('a write between the two reads before the probe leaves no stationary baseline', () => {
     const steps: readonly Step[] = [
-      ['actor', 'GET /api/orders/7', 200, OPEN],
+      ['owner', 'GET /api/orders/7', 200, OPEN],
       ['peer', 'POST /api/notes', 201, { id: 1 }, { text: 'n' }],
-      ['actor', 'GET /api/orders/7', 200, OPEN],
+      ['owner', 'GET /api/orders/7', 200, OPEN],
       ['actor', 'POST /api/orders/7/close', 200, { ok: true }, {}],
-      ['actor', 'GET /api/orders/7', 200, CLOSED],
+      ['owner', 'GET /api/orders/7', 200, CLOSED],
     ]
     assert.equal(settledOf(round(3, steps)), 'source_only')
     assert.equal(
@@ -251,11 +251,11 @@ describe('what a write probe did', () => {
 
   test('a leaf that moves again with no write in between drifts on its own', () => {
     const steps: readonly Step[] = [
-      ['actor', 'GET /api/orders/7', 200, { online: 4 }],
-      ['actor', 'GET /api/orders/7', 200, { online: 4 }],
+      ['owner', 'GET /api/orders/7', 200, { online: 4 }],
+      ['owner', 'GET /api/orders/7', 200, { online: 4 }],
       ['actor', 'POST /api/orders/7/close', 200, { ok: true }, {}],
-      ['actor', 'GET /api/orders/7', 200, { online: 5 }],
-      ['actor', 'GET /api/orders/7', 200, { online: 6 }],
+      ['owner', 'GET /api/orders/7', 200, { online: 5 }],
+      ['owner', 'GET /api/orders/7', 200, { online: 6 }],
     ]
     assert.equal(settledOf(round(2, steps)), 'source_only')
   })

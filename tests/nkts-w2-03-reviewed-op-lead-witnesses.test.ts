@@ -82,7 +82,7 @@ function boardPremiseOf(route: string): ReviewPremise {
       approvedOrigins: [ORIGIN],
       boardLeads: [
         {
-          ...{ id: 'post-1', area: 'src/items', route, routePath: null },
+          ...{ id: 'post-1', area: 'src/items', route, origin: null, routePath: null },
           ...{ oracle: 'intra_tenant_rbac', text: 'The handler checks no role.' },
         },
       ],
@@ -194,7 +194,13 @@ describe('LeadWitnesses', () => {
           approvedOrigins: [LEAD.origin],
           boardLeads: [
             {
-              ...{ id: 'post-1', area: 'src', route: LEAD.operationKey, routePath: probe.path },
+              ...{
+                id: 'post-1',
+                area: 'src',
+                route: LEAD.operationKey,
+                origin: null,
+                routePath: probe.path,
+              },
               ...{ oracle: LEAD.vulnClass, text: 'The read checks no tenant.' },
             },
           ],

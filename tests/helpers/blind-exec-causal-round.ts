@@ -69,6 +69,7 @@ export const whole = (name: string, text: string) => ({
   name,
   contentSha256: sha(text),
   content: { kind: 'whole', text } as const,
+  nonceCarriage: { kind: 'absent' } as const,
 })
 
 export function causalRound(o: Partial<BlindExecCausalHostRound> = {}): BlindExecCausalHostRound {

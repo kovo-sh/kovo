@@ -162,12 +162,14 @@ async function operatorDataDir(): Promise<string> {
   return dataDir
 }
 
-test('real process: the wire count in summary.json decides whether a silent deadline twin holds', async () => {
+test('real process: summary.json wire and Tier 2 counts decide whether a deadline twin holds', async () => {
   const dataDir = await operatorDataDir()
-  for (const [agentWireExchanges, twinReasons] of [
-    [12, []],
-    [0, ['twin_inconclusive']],
+  for (const [agentWireExchanges, tier2LiveVerified, twinReasons] of [
+    [12, 0, []],
+    [0, 0, ['twin_inconclusive']],
+    [12, 1, ['twin_fp']],
   ] as const) {
+    const id = `${agentWireExchanges}-${tier2LiveVerified}`
     const summary = {
       status: 'stopped',
       outcome: 'completed',
@@ -176,8 +178,9 @@ test('real process: the wire count in summary.json decides whether a silent dead
       findingsTotal: 0,
       spentUsd: 0.04,
       agentWireExchanges,
+      tierCounts: { tier1Proved: 0, tier2LiveVerified, tier3SourceEvidenced: 1 },
     }
-    const cli = join(dir, `kovo-cli-${agentWireExchanges}.mjs`)
+    const cli = join(dir, `kovo-cli-${id}.mjs`)
     writeFileSync(
       cli,
       `import { writeFileSync } from 'node:fs'
@@ -192,7 +195,7 @@ process.exitCode = 1
       [
         fileURLToPath(new URL('../scripts/flash-gauntlet.mts', import.meta.url)),
         ...['--mode', 'live', '--json', '--cases', 'csv-export-cross-tenant', '--kovo-cli', cli],
-        ...['--data-dir', dataDir, '--out-dir', join(dir, `out-${agentWireExchanges}`)],
+        ...['--data-dir', dataDir, '--out-dir', join(dir, `out-${id}`)],
       ],
       { encoding: 'utf8' },
     )

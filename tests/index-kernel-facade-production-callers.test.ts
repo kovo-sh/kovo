@@ -20,7 +20,6 @@ const TEST_SOURCE = /\.test\.(?:m?ts|tsx)$/
 
 const UNCALLED_BASELINE: ReadonlySet<string> = new Set([
   'classifyTerminalEffect',
-  'evaluateScaCorroboratedCve',
   // Its only facade caller was the deleted xff_ratelimit_bypass projector; `terminal-oracle-registry.ts` calls the
   // oracle module directly. Leaves with the facade binding itself (a kernel edit).
   'evaluateXffRateLimitBypass',

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/sca-corroborated-cve.ts",
+      "to": "src/server/kernel/support/host-exchange-witness.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["createHostVerifiedExchangeWitness"],
+      "liveShimUntil": "lkd-w1a"
+    }
+  ]
+}

@@ -545,7 +545,13 @@ export async function openTwoRoleRun(
     ): void =>
       persistLead({
         ...lead,
-        ...{ routePath: null, mode: 'child', targetArea: lead.area, source: 'board_lead' },
+        ...{
+          origin: null,
+          routePath: null,
+          mode: 'child',
+          targetArea: lead.area,
+          source: 'board_lead',
+        },
         ...{ boardSeq: 1, attachedFrom: null },
       }),
     /** The run's sealed capsules, in attempt order. */

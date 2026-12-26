@@ -20,6 +20,7 @@ import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
+import { attestedOobRound } from './helpers/attested-oob-round.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -356,11 +357,7 @@ const rejected = (reasonCode: string): ProveOobRoundAttestation => ({
   hint: 'k.',
   witness: { kind: 'host_gate' },
 })
-const attested: ProveOobRoundAttestation = {
-  kind: 'attested',
-  oobEventIds: ['e'],
-  carrierExchangeId: 'h2',
-}
+const attested = attestedOobRound('h2')
 
 describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds -> internal ladder', () => {
   it('closes the address-class attestation over the raw broker facts', () => {

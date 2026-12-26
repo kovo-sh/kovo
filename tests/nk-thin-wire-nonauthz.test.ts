@@ -71,8 +71,13 @@ const readOf = (exchangeId: string, seq: number, title: string): KisFact => ({
   actorTenant: 'tenant-a',
 })
 
-/** A CRUD write of the title between those two reads. */
-const crudWrite = (oracle: string, effects: SealedEffectSource, answer: Partial<KisFact> = {}) =>
+/** A CRUD write of the title between two reads by `reader`. */
+const crudWrite = (
+  oracle: string,
+  effects: SealedEffectSource,
+  answer: Partial<KisFact> = {},
+  reader = 'member-a',
+) =>
   thinWireEffectOf(
     captureHostGapSnapshot(
       {
@@ -81,7 +86,7 @@ const crudWrite = (oracle: string, effects: SealedEffectSource, answer: Partial<
         reason: 'host rejected the round',
         missingFact: null,
         facts: [
-          readOf('before', 1, 'draft one'),
+          { ...readOf('before', 1, 'draft one'), actorPersona: reader },
           {
             ...readOf('probe', 2, 'draft two'),
             method: 'PUT',
@@ -89,7 +94,7 @@ const crudWrite = (oracle: string, effects: SealedEffectSource, answer: Partial<
             requestBody: { title: 'draft two' },
             ...answer,
           },
-          readOf('after', 3, 'draft two'),
+          { ...readOf('after', 3, 'draft two'), actorPersona: reader },
         ],
         claims: {
           probe: 'probe',
@@ -213,8 +218,11 @@ describe('sink-boundary non-authz claims', () => {
 
 describe('clean twins keep their vetoes', () => {
   test('TP twin: the same CRUD write stays a live effect under a state-plane claim', () => {
-    for (const oracle of ['tenancy_canary', 'protocol_state']) {
-      const s = crudWrite(oracle, WIRE_ONLY)
+    for (const [oracle, reader] of [
+      ['tenancy_canary', 'owner-a'],
+      ['protocol_state', 'member-a'],
+    ] as const) {
+      const s = crudWrite(oracle, WIRE_ONLY, {}, reader)
       assert.ok(s.kind === 'live_effect' && s.effect.kind === 'state_delta', oracle)
     }
   })

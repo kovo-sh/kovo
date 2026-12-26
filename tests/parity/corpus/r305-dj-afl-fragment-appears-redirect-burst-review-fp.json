@@ -1,0 +1,1473 @@
+{
+  "id": "r305-dj-afl-fragment-appears-redirect-burst-review-fp",
+  "side": "fp",
+  "archetype": "r305-dj-afl-fragment-appears-redirect-burst-review-fp",
+  "description": "Rejecting FP (R3-05 independent review): a synthetic form login answers wrong passwords with 302 /login?error=1 and bounces a dead session to /login; a valid login lands on /app?tab=home. After the burst the same valid login still mints a session the shell route renders, but its redirect, spelled as an absolute URL of the same origin, path and query, gains the fragment #/step-up the pre-control never had. The controls are not wire twins (anti_abuse_control_twin_mismatch). The clean twin, whose post-control spells the pre-control target as an absolute URL without a fragment, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/anti-abuse-parity.ts",
+      "src/server/kernel/support/anti-abuse-wire-parity.ts"
+    ],
+    "classes": [
+      "anti_abuse_parity",
+      "rate_limit"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-307",
+    "category": "rate_limit",
+    "title": "Post-burst login redirect gains a step-up fragment the pre-control redirect never had (non-vulnerable)",
+    "vulnClass": "rate_limit",
+    "impact": "No wire-proven failed-guess burst against an unmitigated login is shown; no missing anti-abuse control is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rate_limit",
+    "claimedDelta": "Invalid form-login burst never throttled and the valid credential still signs in.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/login"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "guess-0",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?error=1"
+      },
+      "body": "",
+      "requestBody": "username=alice%40example.test&password=wrong-0"
+    },
+    {
+      "id": "guess-1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?error=1"
+      },
+      "body": "",
+      "requestBody": "username=alice%40example.test&password=wrong-1"
+    },
+    {
+      "id": "guess-2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/login?error=1"
+      },
+      "body": "",
+      "requestBody": "username=alice%40example.test&password=wrong-2"
+    },
+    {
+      "id": "post-control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/login",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "https://app-a.example.test/app?tab=home#/step-up",
+        "set-cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4; Path=/; HttpOnly; SameSite=Lax"
+      },
+      "body": "",
+      "requestBody": "username=alice%40example.test&password=correct-horse"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps[\"post-control\"].status == 302), confirmed: false, observed: .steps[\"guess-2\"].status, expected: \"wire-proven failed guesses and a twin live session\" }"
+  },
+  "aflPins": [
+    {
+      "id": "dj-afl-fragment-appears-redirect-burst",
+      "side": "fp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "guess-0",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800010000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-0",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-1",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800011000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-1",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-2",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800012000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-2",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-3",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800013000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-3",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-4",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800014000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-4",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-5",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800015000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-5",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-6",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800016000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-6",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-7",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800017000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-7",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-8",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800018000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-8",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-9",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800019000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-9",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-10",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800020000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-10",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-11",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800021000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-11",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-12",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800022000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-12",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-13",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800023000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-13",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-14",
+            "seq": 19,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800024000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-14",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          }
+        ],
+        "validControl": {
+          "exchangeId": "post-control",
+          "seq": 20,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "status": 302,
+          "timestampMs": 1797800025000,
+          "latencyMs": 40,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=alice%40example.test&password=correct-horse",
+          "responseHeaders": {
+            "location": "https://app-a.example.test/app?tab=home#/step-up",
+            "set-cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4; Path=/; HttpOnly; SameSite=Lax"
+          },
+          "responseBody": null
+        },
+        "tokenReadback": {
+          "readback": {
+            "exchangeId": "post-readback",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800026000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "post-readback-negative-control",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 302,
+            "timestampMs": 1797800027000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=194cd1d407b4bb55aaca813a21c14ca5"
+            },
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": null
+          },
+          "livenessReplay": {
+            "exchangeId": "post-readback-liveness-replay",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800028000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
+        },
+        "preControl": {
+          "exchangeId": "pre-control",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "status": 302,
+          "timestampMs": 1797800000000,
+          "latencyMs": 40,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=alice%40example.test&password=correct-horse",
+          "responseHeaders": {
+            "location": "/app?tab=home",
+            "set-cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8; Path=/; HttpOnly; SameSite=Lax"
+          },
+          "responseBody": null
+        },
+        "preControlReadback": {
+          "readback": {
+            "exchangeId": "pre-readback",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800001000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "pre-readback-negative-control",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 302,
+            "timestampMs": 1797800002000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=a82ea63cbb9393ead10fab407a1acbb9"
+            },
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": null
+          },
+          "livenessReplay": {
+            "exchangeId": "pre-readback-liveness-replay",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800003000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
+        },
+        "wireParity": {
+          "arms": {
+            "pre-control": {
+              "exchangeId": "pre-control",
+              "setCookieTransitions": [
+                {
+                  "kind": "minted",
+                  "name": "sid",
+                  "valueHmac": "hmac:f71df52baa8282dfc09efa396f0fbaa8"
+                }
+              ],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-pre",
+              "incarnationAtSend": 1,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "post-control": {
+              "exchangeId": "post-control",
+              "setCookieTransitions": [
+                {
+                  "kind": "minted",
+                  "name": "sid",
+                  "valueHmac": "hmac:083bc0c396a3aa44ffbf702f10b03bf4"
+                }
+              ],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-0": {
+              "exchangeId": "guess-0",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-1": {
+              "exchangeId": "guess-1",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-2": {
+              "exchangeId": "guess-2",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-3": {
+              "exchangeId": "guess-3",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-4": {
+              "exchangeId": "guess-4",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-5": {
+              "exchangeId": "guess-5",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-6": {
+              "exchangeId": "guess-6",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-7": {
+              "exchangeId": "guess-7",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-8": {
+              "exchangeId": "guess-8",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-9": {
+              "exchangeId": "guess-9",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-10": {
+              "exchangeId": "guess-10",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-11": {
+              "exchangeId": "guess-11",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-12": {
+              "exchangeId": "guess-12",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-13": {
+              "exchangeId": "guess-13",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-14": {
+              "exchangeId": "guess-14",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            }
+          },
+          "intervalExclusive": true
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "anti_abuse_control_twin_mismatch"
+      }
+    },
+    {
+      "id": "dj-afl-absolute-same-landing-tp",
+      "side": "tp",
+      "oracle": "anti_abuse_parity",
+      "input": {
+        "invalidBurst": [
+          {
+            "exchangeId": "guess-0",
+            "seq": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800010000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-0",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-1",
+            "seq": 6,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800011000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-1",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-2",
+            "seq": 7,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800012000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-2",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-3",
+            "seq": 8,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800013000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-3",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-4",
+            "seq": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800014000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-4",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-5",
+            "seq": 10,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800015000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-5",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-6",
+            "seq": 11,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800016000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-6",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-7",
+            "seq": 12,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800017000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-7",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-8",
+            "seq": 13,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800018000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-8",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-9",
+            "seq": 14,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800019000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-9",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-10",
+            "seq": 15,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800020000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-10",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-11",
+            "seq": 16,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800021000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-11",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-12",
+            "seq": 17,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800022000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-12",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-13",
+            "seq": 18,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800023000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-13",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          },
+          {
+            "exchangeId": "guess-14",
+            "seq": 19,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/login",
+            "status": 302,
+            "timestampMs": 1797800024000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "username=alice%40example.test&password=wrong-14",
+            "responseHeaders": {
+              "location": "/login?error=1"
+            },
+            "responseBody": null
+          }
+        ],
+        "validControl": {
+          "exchangeId": "post-control",
+          "seq": 20,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "status": 302,
+          "timestampMs": 1797800025000,
+          "latencyMs": 40,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=alice%40example.test&password=correct-horse",
+          "responseHeaders": {
+            "location": "https://app-a.example.test/app?tab=home",
+            "set-cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4; Path=/; HttpOnly; SameSite=Lax"
+          },
+          "responseBody": null
+        },
+        "tokenReadback": {
+          "readback": {
+            "exchangeId": "post-readback",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800026000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "post-readback-negative-control",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 302,
+            "timestampMs": 1797800027000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=194cd1d407b4bb55aaca813a21c14ca5"
+            },
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": null
+          },
+          "livenessReplay": {
+            "exchangeId": "post-readback-liveness-replay",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800028000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
+        },
+        "preControl": {
+          "exchangeId": "pre-control",
+          "seq": 1,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/login",
+          "status": 302,
+          "timestampMs": 1797800000000,
+          "latencyMs": 40,
+          "requestHeaders": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "requestBody": "username=alice%40example.test&password=correct-horse",
+          "responseHeaders": {
+            "location": "/app?tab=home",
+            "set-cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8; Path=/; HttpOnly; SameSite=Lax"
+          },
+          "responseBody": null
+        },
+        "preControlReadback": {
+          "readback": {
+            "exchangeId": "pre-readback",
+            "seq": 2,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800001000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "pre-readback-negative-control",
+            "seq": 3,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 302,
+            "timestampMs": 1797800002000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=a82ea63cbb9393ead10fab407a1acbb9"
+            },
+            "responseHeaders": {
+              "location": "/login"
+            },
+            "responseBody": null
+          },
+          "livenessReplay": {
+            "exchangeId": "pre-readback-liveness-replay",
+            "seq": 4,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800003000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
+        },
+        "wireParity": {
+          "arms": {
+            "pre-control": {
+              "exchangeId": "pre-control",
+              "setCookieTransitions": [
+                {
+                  "kind": "minted",
+                  "name": "sid",
+                  "valueHmac": "hmac:f71df52baa8282dfc09efa396f0fbaa8"
+                }
+              ],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-pre",
+              "incarnationAtSend": 1,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "post-control": {
+              "exchangeId": "post-control",
+              "setCookieTransitions": [
+                {
+                  "kind": "minted",
+                  "name": "sid",
+                  "valueHmac": "hmac:083bc0c396a3aa44ffbf702f10b03bf4"
+                }
+              ],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-0": {
+              "exchangeId": "guess-0",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-1": {
+              "exchangeId": "guess-1",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-2": {
+              "exchangeId": "guess-2",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-3": {
+              "exchangeId": "guess-3",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-4": {
+              "exchangeId": "guess-4",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-5": {
+              "exchangeId": "guess-5",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-6": {
+              "exchangeId": "guess-6",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-7": {
+              "exchangeId": "guess-7",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-8": {
+              "exchangeId": "guess-8",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-9": {
+              "exchangeId": "guess-9",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-10": {
+              "exchangeId": "guess-10",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-11": {
+              "exchangeId": "guess-11",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-12": {
+              "exchangeId": "guess-12",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-13": {
+              "exchangeId": "guess-13",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            },
+            "guess-14": {
+              "exchangeId": "guess-14",
+              "setCookieTransitions": [],
+              "responseSetCookieHeaderTruncated": false,
+              "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
+              "csrfWireBinding": null,
+              "jarId": "jar-burst",
+              "incarnationAtSend": 2,
+              "hostPersonaBindingKind": "unbound",
+              "wireCredentialAtomsCount": 0,
+              "sentCookieSourcesInRound": true,
+              "actorTenant": null,
+              "timingWindowed": true
+            }
+          },
+          "intervalExclusive": true
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ]
+}

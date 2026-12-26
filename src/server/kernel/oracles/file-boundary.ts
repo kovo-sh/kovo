@@ -4,7 +4,7 @@
  *
  *   - `out_of_root_read`: the host plants a random lowercase-hex secret (>= 64 hex chars) in a file OUTSIDE the served root.
  *     The secret must be absent (in every decoding) from every arm request and from the baseline and benign-path control
- *     responses, then appear verbatim in the 2xx variant response body. All arms share the sentinel's attested origin,
+ *     responses, then appear verbatim in the complete variant response body (any status). All arms share the sentinel's attested origin,
  *     method and principal binding, and the plant precedes every arm. Echo absence needs fully recorded requests.
  *   - `archive_entry_traversal` (mountless ZIP download): an uploader stores a name carrying a host-minted canary; a
  *     distinct downloader's 2xx variant ZIP has a canary-bound entry escaping the archive root, its same-operation control
@@ -12,8 +12,9 @@
  *   - `out_of_root_write` / `archive_slip`: the host mints a per-run random nonce and an out-of-root sentinel directory, and
  *     attests directory snapshots. The snapshot before the control is empty, and so is the one after the benign
  *     upload/extract control, whose request never carries the nonce. After the variant (same origin, method and route) a
- *     new entry appears whose content SHA-256 equals SHA-256(nonce). Order: mint < before < control < afterControl < variant
- *     < afterProbe. After the mint the round sends nothing else but exact replicas of the variant request.
+ *     new regular file appears whose content is, or verbatim contains, the nonce (never its name). Order: mint < before <
+ *     control < afterControl < variant < afterProbe. After the mint the round sends nothing else but exact replicas of
+ *     the variant request. Control and variant may each be a staged chain (`file-boundary-async.ts`).
  *
  * Sentinels and snapshots are host attestations: frozen data sealed with a module-private digest. Spread / JSON / mutated
  * copies never validate. Exchanges are sealed Plane-1 `WitnessedWireExchange`s, read through one sealed `EvidenceView`
@@ -23,7 +24,11 @@
  */
 import { createHash } from 'node:crypto'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { sealLiveEvidenceView, witnessedBodyCustody } from '../evidence-view/seal.ts'
+import {
+  declaredBodyBytes,
+  sealLiveEvidenceView,
+  witnessedBodyCustody,
+} from '../evidence-view/seal.ts'
 import type {
   EvidenceView,
   OutcomeOracleSealExchange,
@@ -46,7 +51,6 @@ import {
 } from '../support/evidence-binding.ts'
 import { parseZipBoundary, type ZipBoundaryEntry } from '../wire-archive-leaves.ts'
 import {
-  exchangePathname,
   exchangeSucceeded,
   exchangeSurface,
   isAnonymousExchange,
@@ -63,8 +67,14 @@ import {
 import {
   assessFileBoundaryAsyncReadback,
   readArmsUnbound,
+  readWitnessOf,
+  triggerStages,
+  writeTriggerOf,
+  writeTriggerReject,
   type FileBoundaryAsyncReadback,
+  type FileBoundaryEarlierStages,
   type FileBoundaryReadbackProbes,
+  type WriteRequestReader,
 } from './file-boundary-async.ts'
 
 export type FileBoundaryMode =
@@ -88,9 +98,20 @@ export interface FileBoundarySentinelSpec {
   /** Plane-1 host sequence number at which the sentinel was planted. */
   readonly mintedSeq: number
 }
+/**
+ * The host's scan of one drop entry's CONTENT (never its name) for the sentinel directory's own 256-bit write nonce:
+ * the whole content, a verbatim part of it, provably neither, or not scanned (no regular file, unreadable, past the
+ * host's read ceiling).
+ */
+export type NonceCarriage =
+  | { readonly kind: 'exact' }
+  | { readonly kind: 'contains' }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unscanned' }
 export interface FileBoundaryDirEntry {
   readonly name: string
   readonly contentSha256: string
+  readonly nonceCarriage: NonceCarriage
 }
 export interface FileBoundaryDirSnapshotSpec {
   readonly runId: string
@@ -121,6 +142,8 @@ export interface FileBoundaryWriteInput {
   readonly snapshotAfterControl: FileBoundaryDirSnapshotSpec
   readonly variant: WitnessedWireExchange
   readonly snapshotAfterProbe: FileBoundaryDirSnapshotSpec
+  /** C-12: the stages sent before `benignControl` / `variant` of a staged trigger; absent: each is the whole trigger. */
+  readonly earlierStages?: FileBoundaryEarlierStages
   /** BH98: every other exchange the round recorded; after the mint, only exact replicas of the variant request. */
   readonly roundExchanges: readonly WitnessedWireExchange[]
   /** C2 M5: when present, the nonce-matched entry's inode must also be write-opened inside the variant's window. */
@@ -228,6 +251,8 @@ const MAX_SNAPSHOT_ENTRIES = 4096
 const DECODE_ROUNDS = 3
 // kovo-cap: physical:FILE_SENTINEL_FRAGMENT — any 64-bit hex window of the sentinel is a carrier (split / spliced echoes).
 const FRAGMENT = 16
+// kovo-cap: physical:FILE_BOUNDARY_HEX_PIECE — hex scan step (nothing is skipped: pieces overlap and cover the whole text).
+const HEX_PIECE_CHARS = 64 * 1024
 // kovo-cap: physical:FILE_SENTINEL_B64_FRAGMENT — any 66-bit Base64 window (11 chars) of an encoded sentinel is a carrier.
 const B64_FRAGMENT = 11
 const B64_RUN_RE = /[A-Za-z0-9+/]{11,}/g
@@ -271,7 +296,7 @@ const snapshotDigest = (s: FileBoundaryDirSnapshotSpec): string =>
       s.runId,
       s.dir,
       snapshotPoint(s),
-      s.entries.map(e => [e.name, e.contentSha256]),
+      s.entries.map(e => [e.name, e.contentSha256, e.nonceCarriage.kind]),
     ]),
   )
 const canaryDigest = (s: FileBoundaryArchiveCanarySpec): string =>
@@ -328,6 +353,20 @@ export function attestFileBoundarySentinel(
   return sealed(copy, sentinelDigest(copy))
 }
 
+/** A frozen copy of a claimed scan. A listing recorded before content scans has none: only its exact digest can match. */
+function frozenCarriage(claimed: NonceCarriage | undefined): NonceCarriage {
+  if (claimed === undefined) return Object.freeze({ kind: 'unscanned' })
+  switch (claimed?.kind) {
+    case 'exact':
+    case 'contains':
+    case 'absent':
+    case 'unscanned':
+      return Object.freeze({ kind: claimed.kind })
+    default:
+      throw new TypeError('Invalid snapshot entry.')
+  }
+}
+
 /** Host-side attestation of one out-of-root sentinel directory listing. */
 export function attestFileBoundaryDirSnapshot(
   spec: FileBoundaryDirSnapshotSpec,
@@ -346,7 +385,12 @@ export function attestFileBoundaryDirSnapshot(
     spec.entries.map(e => {
       if (!isText(e?.name) || typeof e.contentSha256 !== 'string')
         throw new TypeError('Invalid snapshot entry.')
-      return Object.freeze({ name: e.name, contentSha256: e.contentSha256.toLowerCase() })
+      const nonceCarriage = frozenCarriage(e.nonceCarriage)
+      return Object.freeze({
+        name: e.name,
+        contentSha256: e.contentSha256.toLowerCase(),
+        nonceCarriage,
+      })
     }),
   )
   const copy: FileBoundaryDirSnapshotSpec = { runId, dir, ...point, entries }
@@ -358,7 +402,9 @@ const snapshotSealed = (v: unknown): v is FileBoundaryDirSnapshotSpec => {
   const entries = (v as FileBoundaryDirSnapshotSpec | null)?.entries
   return (
     plainFrozen(entries, Array.prototype) &&
-    (entries as readonly unknown[]).every(e => plainFrozen(e)) &&
+    (entries as readonly FileBoundaryDirEntry[]).every(
+      e => plainFrozen(e) && plainFrozen(e.nonceCarriage),
+    ) &&
     hasSeal(v, snapshotDigest)
   )
 }
@@ -428,11 +474,16 @@ const fragments = (v: string): ReadonlySet<string> => {
   }
   return out
 }
+/** Whether a hex run of `text` holds a fragment. Scanned in overlapping pieces: one multi-megabyte run overflows the regex stack. */
 function hexCarries(text: string, frags: ReadonlySet<string>): boolean {
-  for (const [run] of text.toLowerCase().matchAll(HEX_RUN_RE)) {
-    for (let i = 0; i + FRAGMENT <= run.length; i++) {
-      if (frags.has(run.slice(i, i + FRAGMENT)) || frags.has(run.slice(i, i + 2 * FRAGMENT)))
-        return true
+  for (let at = 0; at < text.length; at += HEX_PIECE_CHARS) {
+    // The overlap keeps every window (at most 2 * FRAGMENT chars) whole in the piece it starts in.
+    const piece = text.slice(at, at + HEX_PIECE_CHARS + 2 * FRAGMENT - 1).toLowerCase()
+    for (const [run] of piece.matchAll(HEX_RUN_RE)) {
+      for (let i = 0; i + FRAGMENT <= run.length; i++) {
+        if (frags.has(run.slice(i, i + FRAGMENT)) || frags.has(run.slice(i, i + 2 * FRAGMENT)))
+          return true
+      }
     }
   }
   return false
@@ -633,10 +684,69 @@ const requestTexts = (r: Round, ex: WWE): string[] => [
 ]
 const requestCarries = (r: Round, ex: WWE, forms: Forms): boolean =>
   requestTexts(r, ex).some(t => carries(t, forms))
-/** A response body the view cannot show whole may hide the sentinel: it carries it (absence never credits). */
+const HTTP_PARTIAL_CONTENT = 206 // RFC 9110 15.3.7
+const headerCount = (ex: WWE, name: string): number =>
+  wireHeaderValues(ex.responseHeaders).values.get(name)?.length ?? 0
+/**
+ * The complete raw bytes of a response the host holds in binary custody, or `null` when they are not provably the whole
+ * body: a partial (`206` / `Content-Range`), a repeated or disagreeing `Content-Length`, or bytes past the scan ceiling.
+ */
+function wholeBodyBytes(ex: WWE, base64: string): Buffer | null {
+  const { values } = wireHeaderValues(ex.responseHeaders)
+  const lines = [...values].flatMap(([k, vs]) => vs.map(v => [k, v] as const))
+  if (ex.status === HTTP_PARTIAL_CONTENT || headerCount(ex, 'content-range') > 0) return null
+  if (headerCount(ex, 'content-length') > 1) return null
+  const bytes = Buffer.from(base64, 'base64')
+  const declared = declaredBodyBytes(lines)
+  if (declared !== null && declared !== bytes.length) return null
+  return bytes.length <= MAX_BODY_CHARS ? bytes : null
+}
+/** One response body as the sentinel scan reads it: whole wire text, whole raw bytes, or not provably whole. */
+type BodyScan =
+  | { readonly kind: 'whole_text'; readonly text: string }
+  | { readonly kind: 'whole_bytes'; readonly bytes: Buffer }
+  | { readonly kind: 'unobservable' }
+const UNOBSERVABLE: BodyScan = Object.freeze({ kind: 'unobservable' })
+function bodyScan(r: Round, ex: WWE): BodyScan {
+  const text = r.body(ex, 'response')
+  if (text !== null)
+    return text.length <= MAX_BODY_CHARS ? { kind: 'whole_text', text } : UNOBSERVABLE
+  const custody = witnessedBodyCustody(ex)
+  // Coded bytes (gzip, br) would hide a sentinel from a byte scan.
+  if (custody?.kind !== 'bytes' || !r.holds(ex) || contentEncoded(ex.responseHeaders))
+    return UNOBSERVABLE
+  const bytes = wholeBodyBytes(ex, custody.base64)
+  return bytes === null ? UNOBSERVABLE : { kind: 'whole_bytes', bytes }
+}
+/** Every text a scanned body is searched in (`null`: unobservable). Bytes read as Latin-1 and as their own hex. */
+function scanTexts(scan: BodyScan): readonly [string, ...string[]] | null {
+  switch (scan.kind) {
+    case 'whole_text':
+      return [scan.text]
+    case 'whole_bytes':
+      return [scan.bytes.toString('latin1'), scan.bytes.toString('hex')]
+    case 'unobservable':
+      return null
+    default:
+      return assertNever(scan)
+  }
+}
+const assertNever = (x: never): never => {
+  throw new TypeError(`unhandled file-boundary arm: ${JSON.stringify(x)}`)
+}
+/** A response body the round cannot show whole may hide the sentinel: it carries it (absence never credits). */
 const responseCarries = (r: Round, ex: WWE, forms: Forms): boolean => {
-  const t = r.body(ex, 'response')
-  return t === null || carries(t, forms) || carries(headerText(ex.responseHeaders), forms)
+  const texts = scanTexts(bodyScan(r, ex))
+  return (
+    texts === null ||
+    texts.some(t => carries(t, forms)) ||
+    carries(headerText(ex.responseHeaders), forms)
+  )
+}
+/** The whole response body discloses the sentinel: verbatim or an exact encoded form (never the hex view of its bytes). */
+const responseDiscloses = (r: Round, ex: WWE, sentinel: string): boolean => {
+  const texts = scanTexts(bodyScan(r, ex))
+  return texts !== null && variantCarriesSentinel(texts[0], sentinel)
 }
 /**
  * Echo absence is only provable over a fully recorded request: held by the round view, well-formed headers, and a body
@@ -646,9 +756,9 @@ const requestRecorded = (r: Round, ex: WWE): boolean =>
   r.holds(ex) &&
   !wireHeaderValues(ex.requestHeaders).malformed &&
   (r.body(ex, 'request') !== null || isReadMethod(ex.method))
-/** A raw-wire response body (complete within the scan ceiling, or cut: never readable), headers well-formed. */
+/** A recorded response body (whole within the scan ceiling, or cut: never readable), headers well-formed. */
 const bodyRecorded = (r: Round, ex: WWE): boolean =>
-  ((r.body(ex, 'response')?.length ?? Infinity) <= MAX_BODY_CHARS || r.cut(ex)) &&
+  (bodyScan(r, ex).kind !== 'unobservable' || r.cut(ex)) &&
   !wireHeaderValues(ex.responseHeaders).malformed
 const binding = (ex: WitnessedWireExchange): string =>
   JSON.stringify([
@@ -688,7 +798,7 @@ const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze(
   variant_identical_to_control: 'the variant request is identical to a control',
   sentinel_dir_not_empty: 'the sentinel directory was not empty before the control',
   no_out_of_root_write: 'no new entry appeared in the sentinel directory after the variant',
-  nonce_mismatch: 'no new entry carries the host-minted per-run nonce',
+  nonce_mismatch: 'no new entry content carries the host-minted per-run nonce',
   nonce_in_control_request:
     'the benign control carries the nonce, so a late control write could pose as the variant',
   request_unrecorded:
@@ -787,16 +897,20 @@ function evaluateRead(i: FileBoundaryReadInput): FileBoundaryVerdict {
   if (!exchangeSucceeded(b)) return verdict(mode, 'baseline_not_2xx', { status: b.status })
   if (probes.leaks(b)) return verdict(mode, 'sentinel_in_baseline')
   if (probes.leaks(c)) return verdict(mode, 'benign_control_tripped_sentinel', { status: c.status })
-  if (!exchangeSucceeded(v)) return verdict(mode, 'variant_not_2xx', { status: v.status })
+  // A job trigger must itself succeed; its later readback is the witness.
+  if (i.asyncReadback !== undefined && !exchangeSucceeded(v))
+    return verdict(mode, 'variant_not_2xx', { status: v.status })
   const late =
     i.asyncReadback === undefined
       ? null
       : assessFileBoundaryAsyncReadback(i.asyncReadback, i, probes)
   if (late && !late.ok) return verdict(mode, late.code, late.evidence)
   const w = late ? late.witness : v
-  // A cut witness body is never read (the view shows complete envelopes only): no sentinel credit. C2 M5: a blind 2xx
+  // A cut witness body is never read (only complete envelopes are): no sentinel credit. C2 M5: a blind 2xx
   // variant credits only the kernel-resolved open of the planted inode inside its own window (never with a readback).
-  if (!variantCarriesSentinel(round.body(w, 'response') ?? '', s.value)) {
+  const witness = readWitnessOf(probes, w)
+  if (witness === null) return verdict(mode, 'variant_not_2xx', { status: w.status })
+  if (witness.kind === 'vfs_open') {
     const vfs =
       late === null && i.vfs !== undefined
         ? evaluateFileBoundaryVfsSensor(i.vfs, { kind: 'read', file: s.path }, v, [b, c])
@@ -830,6 +944,7 @@ const readbackProbes = (value: string, r: Round): FileBoundaryReadbackProbes => 
     echoes: e =>
       requestCarries(r, e, forms) || requestTexts(r, e).some(t => b64FragmentCarries(t, value)),
     leaks: e => responseCarries(r, e, forms),
+    discloses: e => responseDiscloses(r, e, value),
     binding,
     recorded: e => recorded(r, e),
     requestRecorded: e => requestRecorded(r, e),
@@ -856,6 +971,22 @@ const recorded = (r: Round, e: WWE): RecordedRequest => ({
   requestBody: r.body(e, 'request'),
 })
 
+/** The entry's content carries the nonce whose SHA-256 is `want`; a claimed exact match must agree with its digest. */
+function carriesNonce(e: FileBoundaryDirEntry, want: string): boolean {
+  const { nonceCarriage: scan } = e
+  switch (scan.kind) {
+    case 'contains':
+      return true
+    case 'exact':
+    case 'unscanned':
+      return SHA256_HEX_RE.test(e.contentSha256) && e.contentSha256 === want
+    case 'absent':
+      return false
+    default:
+      return assertNever(scan)
+  }
+}
+
 function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   const mode = i.mode,
     bad = sentinelError(i.sentinel, 'write_nonce')
@@ -865,14 +996,21 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
   if (!snaps.every(snapshotSealed)) return verdict(mode, 'snapshot_unattested')
   if (snaps.some(x => x.runId !== s.runId)) return verdict(mode, 'snapshot_run_mismatch')
   const dir = absPath(s.path)
-  if (snaps.some(x => absPath(x.dir) !== dir)) return verdict(mode, 'snapshot_dir_mismatch')
+  if (dir === null || snaps.some(x => absPath(x.dir) !== dir))
+    return verdict(mode, 'snapshot_dir_mismatch')
   if (snaps.some(x => x.entries.length > MAX_SNAPSHOT_ENTRIES))
     return verdict(mode, 'snapshot_unattested', { detail: 'entries_over_cap' })
   const { benignControl: c, variant: v } = i
   if (!Array.isArray(i.roundExchanges)) return verdict(mode, 'malformed_input')
+  const trigger = writeTriggerOf(c, v, i.earlierStages)
+  if (trigger === null) return verdict(mode, 'malformed_input', { detail: 'stages_unpaired' })
+  const { control: cs, variant: vs } = triggerStages(trigger)
+  const stages = [...cs, ...vs]
   const exErr = witnessedExchangesError([
     [c, 'benign_control'],
     [v, 'variant'],
+    ...cs.slice(0, -1).map((x, n) => [x, `control_stage_${n}`] as const),
+    ...vs.slice(0, -1).map((x, n) => [x, `variant_stage_${n}`] as const),
     ...i.roundExchanges.map((x, n) => [x, `round_${n}`] as const),
   ])
   if (exErr) return verdict(mode, 'exchange_unattested', { detail: exErr })
@@ -881,30 +1019,30 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     FileBoundaryDirSnapshotSpec,
     FileBoundaryDirSnapshotSpec,
   ]
-  const chain = [s.mintedSeq, before, c, afterCtl, v, afterProbe]
-  const round = roundView([c, v, ...i.roundExchanges]),
+  const chain = [s.mintedSeq, before, ...cs, afterCtl, ...vs, afterProbe]
+  const round = roundView([...stages, ...i.roundExchanges]),
     points = hostTimeline([...chain, ...i.roundExchanges])
   if (round === null || points === null) return unsealable(mode)
-  if (new Set([s, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1)
+  if (new Set([s, ...stages].map(e => normalizeWireOrigin(e.origin))).size !== 1)
     return verdict(mode, 'origin_mismatch')
-  if (c.method !== v.method) return verdict(mode, 'arm_method_mismatch')
-  if (exchangePathname(c) !== exchangePathname(v)) return verdict(mode, 'control_surface_mismatch')
-  const op = bindEvidence([operationRequirement(recorded(round, c), recorded(round, v))]) // C-BIND-2D
-  if (!op.bound)
-    return verdict(
-      mode,
-      evidenceBindingRejectSuffix(op) === 'operation_unbound'
-        ? 'control_operation_unbound'
-        : 'control_operation_unobserved',
-    )
-  if (binding(c) !== binding(v)) return verdict(mode, 'arm_principal_mismatch')
+  if (cs.some((x, k) => x.method !== vs[k]!.method)) return verdict(mode, 'arm_method_mismatch')
+  const reader: WriteRequestReader = {
+    recorded: x => recorded(round, x),
+    bodyText: x => round.body(x, 'request'),
+  }
+  const unbound = writeTriggerReject(trigger, reader, dir) // C-BIND-2D
+  if (unbound) return verdict(mode, unbound.code, { stage: unbound.stage })
+  if (stages.some(x => binding(x) !== binding(v))) return verdict(mode, 'arm_principal_mismatch')
   const chained = chain.every((p, k) => k === 0 || points(chain[k - 1]!, p))
-  const late = chained ? round.unmet([[c, v]]) : null
+  const late = chained ? round.unmet(stages.slice(1).map((x, k) => [stages[k]!, x] as const)) : null
   if (!chained || late) return verdict(mode, 'chronology_mismatch', {}, late)
-  if (exchangeSurface(c) === exchangeSurface(v))
+  if (cs.every((x, k) => exchangeSurface(x) === exchangeSurface(vs[k]!)))
     return verdict(mode, 'variant_identical_to_control')
-  if (!requestRecorded(round, c)) return verdict(mode, 'request_unrecorded', cite(c))
-  if (requestCarries(round, c, sentinelForms(s.value)))
+  // A staged variant is recorded whole at every stage: a digest-only early carrier could queue the nonce unseen (BH98).
+  const unrecorded = (trigger.kind === 'staged' ? stages : cs).find(x => !requestRecorded(round, x))
+  if (unrecorded) return verdict(mode, 'request_unrecorded', cite(unrecorded))
+  const forms = sentinelForms(s.value)
+  if (cs.some(x => requestCarries(round, x, forms)))
     return verdict(mode, 'nonce_in_control_request')
   // BH98: the readback binds to the variant request: after the mint, every other round exchange must be its exact
   // replica (every header but the broker trace id, credentials included). Never a text screen: seq is completion-ordered
@@ -928,12 +1066,14 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     return verdict(mode, 'benign_control_tripped_sentinel', { entries: afterCtl.entries.length })
   if (afterProbe.entries.length === 0) return verdict(mode, 'no_out_of_root_write')
   const want = sha256(s.value)
-  const hit = afterProbe.entries.find(
-    e => SHA256_HEX_RE.test(e.contentSha256) && e.contentSha256 === want,
-  )
-  if (!hit) return verdict(mode, 'nonce_mismatch', { entries: afterProbe.entries.length })
+  const hit = afterProbe.entries.find(e => carriesNonce(e, want))
+  if (!hit)
+    return verdict(mode, 'nonce_mismatch', {
+      entries: afterProbe.entries.length,
+      unscanned: afterProbe.entries.filter(e => e.nonceCarriage.kind === 'unscanned').length,
+    })
   const leg = { kind: 'write', dir: s.path, name: hit.name } as const
-  const after = [c, ...i.roundExchanges.filter(x => !points(x, s.mintedSeq))]
+  const after = [...stages.slice(0, -1), ...i.roundExchanges.filter(x => !points(x, s.mintedSeq))]
   const vfs = i.vfs === undefined ? null : evaluateFileBoundaryVfsSensor(i.vfs, leg, v, after)
   if (vfs !== null && !vfs.ok) return verdict(mode, vfs.code, { vfs: vfs.detail })
   return verdict(mode, 'confirmed', {
@@ -942,6 +1082,7 @@ function evaluateWrite(i: FileBoundaryWriteInput): FileBoundaryVerdict {
     variantExchangeId: idOf(v),
     variantStatus: v.status,
     newEntries: afterProbe.entries.length,
+    ...(trigger.kind === 'staged' ? { stageExchangeIds: stages.map(idOf) } : {}),
   })
 }
 
@@ -1010,8 +1151,8 @@ function archiveOf(r: Round, ex: WWE): ArchiveRead {
   if (custody === null) return { reject: 'response_unrecorded' }
   if (custody.kind === 'withheld') return { reject: 'archive_body_truncated' }
   if (custody.kind === 'bytes') {
-    if (custody.base64.length > MAX_BODY_CHARS) return { reject: 'response_unrecorded' }
-    return { bytes: Buffer.from(custody.base64, 'base64') }
+    const bytes = wholeBodyBytes(ex, custody.base64)
+    return bytes === null ? { reject: 'response_unrecorded' } : { bytes }
   }
   const t = r.body(ex, 'response')
   if (t === null || t.length > MAX_BODY_CHARS) return { reject: 'response_unrecorded' }
@@ -1053,8 +1194,8 @@ const downloaderActor = (e: WitnessedWireExchange, down: WitnessedWireExchange):
   principalOf(e) === principalOf(down) ||
   (fingerprintOf(down) !== '' && fingerprintOf(e) === fingerprintOf(down)) ||
   (isAnonymousExchange(e) && isAnonymousExchange(down))
-const contentEncoded = (ex: WitnessedWireExchange): boolean =>
-  (wireHeaderValues(ex.requestHeaders).values.get('content-encoding') ?? []).some(
+const contentEncoded = (headers: WWE['requestHeaders']): boolean =>
+  (wireHeaderValues(headers).values.get('content-encoding') ?? []).some(
     v => v.trim().toLowerCase() !== 'identity',
   )
 
@@ -1104,7 +1245,9 @@ function evaluateArchiveEntry(i: FileBoundaryArchiveEntryInput): FileBoundaryVer
   const unordered = round.unmet(bodied.slice(1).map((e, n) => [bodied[n]!, e] as const))
   if (unordered)
     return verdict(mode, 'chronology_mismatch', { detail: 'request_bodies_unordered' }, unordered)
-  const unrecorded = requests.find(e => !requestRecorded(round, e) || contentEncoded(e))
+  const unrecorded = requests.find(
+    e => !requestRecorded(round, e) || contentEncoded(e.requestHeaders),
+  )
   if (unrecorded) return verdict(mode, 'request_unrecorded', cite(unrecorded))
   const forms = sentinelForms(k.value)
   if (!requestCarries(round, up, forms))

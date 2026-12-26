@@ -3,7 +3,6 @@
  * Dispatches single-hop ProofReceipts, 6 v8 multi-hop families, CompositeProofReceipt DAGs, and modern-SaaS oracles.
  */
 import { createHash } from 'node:crypto'
-import { parseWireJsonText } from './core/json/wire-json.ts'
 import {
   compositeProofReceiptSchema,
   registerDefaultCompositeOracleEvaluator,
@@ -80,18 +79,11 @@ import {
 } from './kernel/support/evidence-binding.ts'
 import { isHttp2xx } from './kernel/fact-graph/predicates.ts'
 import { receiptSchemaUnbuildable } from './kernel/receipts/receipt-unbuildable.ts'
+import { isHostVerifiedExchangeWitness } from './kernel/support/host-exchange-witness.ts'
 import {
   computeHostExchangeContentDigest,
-  evaluateScaCorroboratedCve,
-  extractContentTypeMime,
-  isHostVerifiedExchangeWitness,
   type ModernSaasOracleVerdict,
-  type ScaCorroboratedCveInput,
-} from './kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateSignedUrlUploadPolicy,
-  type SignedUrlUploadPolicyInput,
-} from './kernel/oracles/signed-url-upload-policy.ts'
+} from './kernel/support/modern-saas-custody-bind.ts'
 import {
   evaluateXffRateLimitBypass,
   type XffRateLimitBypassInput,
@@ -117,8 +109,6 @@ export type TerminalOraclePointerRef =
       verifySignature?: SignatureVerifier
     }
   | { kind: 'composite'; receipt: CompositeProofReceipt | unknown }
-  | { kind: 'modern_saas'; oracle: 'sca_corroborated_cve'; input: ScaCorroboratedCveInput }
-  | { kind: 'modern_saas'; oracle: 'signed_url_upload_policy'; input: SignedUrlUploadPolicyInput }
   | { kind: 'modern_saas'; oracle: 'xff_ratelimit_bypass'; input: XffRateLimitBypassInput }
 
 export interface TerminalOraclePolicyContext {
@@ -1275,38 +1265,6 @@ const sha256Of = (s: string | null): string =>
   createHash('sha256')
     .update(s ?? '', 'utf8')
     .digest('hex')
-/** A custody projection the recorded wire cannot answer with one reading: binding the field fails closed. */
-class CustodyRefusal {
-  readonly rejectedBy: 'host_fact_log_json_duplicate_key'
-  readonly detail: Readonly<Record<string, unknown>>
-  constructor(rejectedBy: CustodyRefusal['rejectedBy'], detail: Readonly<Record<string, unknown>>) {
-    this.rejectedBy = rejectedBy
-    this.detail = detail
-  }
-}
-/**
- * The recorded body read by the strict wire decoder, never `JSON.parse`: a repeated key (even escape-spelled) has no
- * single reading (`JSON.parse` keeps the last copy), so it refuses custody; an unparseable or truncated body projects
- * `null` (no custody JSON, so any pointer responseJson fails closed).
- */
-function responseJsonOf(f: CustodyFact): Record<string, unknown> | null | CustodyRefusal {
-  const wire = parseWireJsonText(f.rawResponseBody ?? '')
-  switch (wire.kind) {
-    case 'unique':
-      return isRecord(wire.value) ? wire.value : null
-    case 'duplicate_key':
-      return new CustodyRefusal('host_fact_log_json_duplicate_key', {
-        duplicatePaths: wire.duplicatePaths,
-      })
-    case 'invalid_or_truncated':
-      return null
-    default: {
-      const unreachable: never = wire
-      return unreachable
-    }
-  }
-}
-
 const HEADERS: CustodyFields = {
   requestHeaders: [f => f.requestHeaders, (p, c) => canonHeaders(p) === canonHeaders(c)],
   responseHeaders: [f => f.responseHeaders, (p, c) => canonHeaders(p) === canonHeaders(c)],
@@ -1315,12 +1273,6 @@ const TARGET: CustodyFields = {
   origin: [f => f.origin, sameCase()],
   method: [f => f.method, sameCase(true)],
   status: [f => f.status],
-}
-const CONTENT_TYPE: CustodyFields = {
-  contentType: [
-    f => extractContentTypeMime(null, f.responseHeaders),
-    (p, c) => extractContentTypeMime(p, null) === c,
-  ],
 }
 const ACTOR = [(f: CustodyFact) => f.actor ?? 'anon', sameCase()] as const
 const MODERN_SAAS_CUSTODY = {
@@ -1334,27 +1286,6 @@ const MODERN_SAAS_CUSTODY = {
     endedAt: [f => f.endedAt],
     actor: ACTOR,
     requestBodyHash: [f => sha256Of(f.rawRequestBody), sameCase()],
-  },
-  sca_corroborated_cve: {
-    ...TARGET,
-    ...CONTENT_TYPE,
-    responseHeaders: HEADERS.responseHeaders!,
-    livePath: [f => f.pathAndQuery],
-    bodyHash: [f => sha256Of(f.rawResponseBody), sameCase()],
-    responseBody: [f => f.rawResponseBody ?? ''],
-  },
-  signed_url_upload_policy: {
-    ...HEADERS,
-    ...CONTENT_TYPE,
-    status: TARGET.status!,
-    persona: ACTOR,
-    pathAndQuery: [f => f.pathAndQuery],
-    requestBody: [f => f.rawRequestBody ?? ''],
-    responseJson: [responseJsonOf],
-    wireCredentialProvenance: [
-      f => f.wireCredentialProvenance ?? null,
-      (p, c) => isRecord(p) && isRecord(c) && p.authenticated === c.authenticated,
-    ],
   },
 } as const satisfies Record<string, CustodyFields>
 
@@ -1419,14 +1350,6 @@ function evaluateModernSaasPointerRef(
     >(MODERN_SAAS_CUSTODY[pointerRef.oracle])) {
       const value = read(fact),
         claimed = ex[field]
-      if (value instanceof CustodyRefusal)
-        return (
-          rejectCustody(
-            value.rejectedBy,
-            `HostFactLog custody for exchange "${id}" (${role}.${field}) has no single reading: repeated JSON key.`,
-            { role, exchangeId: id, field, ...value.detail },
-          ) ?? ex
-        )
       if (
         claimed != null &&
         !(agree ? agree(claimed, value) : canonJson(claimed) === canonJson(value))
@@ -1444,18 +1367,6 @@ function evaluateModernSaasPointerRef(
   }
 
   switch (pointerRef.oracle) {
-    case 'sca_corroborated_cve': {
-      const input = {
-        ...pointerRef.input,
-        exchange: bind('exchange', pointerRef.input?.exchange),
-        negativeControl: bind('negativeControl', pointerRef.input?.negativeControl),
-      }
-      return custody.failure ?? toResult(evaluateScaCorroboratedCve(input))
-    }
-    case 'signed_url_upload_policy': {
-      const input = { ...pointerRef.input, exchange: bind('exchange', pointerRef.input?.exchange) }
-      return custody.failure ?? toResult(evaluateSignedUrlUploadPolicy(input))
-    }
     case 'xff_ratelimit_bypass': {
       const xff = pointerRef.input
       const input = {

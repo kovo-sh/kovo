@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
+import { attestedOobRound } from './helpers/attested-oob-round.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { classifyInternalBindAddress } from '../src/server/boundary/transport/canary-broker-internal-bind.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -244,11 +245,7 @@ function fakeEscalation(sentinel: InternalSentinelPort, verdicts: ProveOobRoundA
 
 describe('escalateOobArms', () => {
   it('Tier A: a live probe escalates to json first and the kernel verdict wins', async () => {
-    const attested: ProveOobRoundAttestation = {
-      kind: 'attested',
-      oobEventIds: ['e'],
-      carrierExchangeId: 'x',
-    }
+    const attested = attestedOobRound('x')
     const f = fakeEscalation(UNAVAILABLE, [attested])
     assert.deepEqual(await escalateOobArms(f.port, 'live', blind), attested)
     assert.deepEqual(f.minted, ['json'])

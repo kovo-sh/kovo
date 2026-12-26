@@ -13,7 +13,8 @@
  *      its own exclusive token, completed before the probe was sent and watched until after the probe's echo arrived,
  *      that fired its own attested callback strictly within `(control.sent, probe.sent)` yet echoes no principal_b
  *      secret. No other token echoes it either (an ambient leak is not caused by the probe), and no other exchange
- *      carried either arm's token;
+ *      carried either arm's token (but for `actor`'s own replies to requests sent after the token's last callback: a
+ *      settings page that lists the configured callback URL cannot have caused a callback that already arrived);
  *   d) principal_a and principal_b sit in distinct host persona tenants, and the secret was never public to
  *      principal_a: every non-principal_b exchange (request and response planes, every decode depth) witnesses its
  *      absence, so principal_a could neither supply nor have read it.
@@ -46,7 +47,7 @@ import {
   repeatsHeaderName,
   type HeaderPlane,
 } from '../support/request-credentials.ts'
-import { evaluateValueCustody } from '../support/value-custody.ts'
+import { evaluateValueCustody, type ReplyOrder } from '../support/value-custody.ts'
 
 /** The host-bound owner of a minted secret (principal_b = principal_b; principal_a = the prober). */
 export type EgressSecretOwner = 'principal_a' | 'principal_b'
@@ -253,6 +254,30 @@ function armsWellFormed(
 }
 
 /**
+ * Where another exchange's reply sits against the callbacks recorded on `token`: `after_effect` only when `actor` sent
+ * that exchange, some attested callback arrived, and the request went out strictly after every recorded callback on the
+ * token, attested or not.
+ */
+function replyOrderOf(
+  input: EgressArmsInput,
+  token: string,
+  actor: string,
+): (exchangeId: string) => ReplyOrder {
+  const arrived = input.hits.filter(h => norm(h.token) === norm(token))
+  const fired = arrived.some(
+    h => h.token === token && h.tokenRunId === input.runId && h.hmacVerified === true,
+  )
+  return exchangeId => {
+    const e = input.transcript.find(x => x.exchangeId === exchangeId)
+    return fired &&
+      e?.actorId === actor &&
+      arrived.every(h => before(instant(h.receivedAtMs), sentArm(e)))
+      ? 'after_effect'
+      : 'may_precede_effect'
+  }
+}
+
+/**
  * Each arm's callback token is held by its own arm alone (C84-W2 value custody, `sole_exchange` scope), both arms are
  * `actor`'s requests, and the control is the same operation, origin and credential plane as the probe (`null`: bound).
  */
@@ -268,6 +293,7 @@ function armsUnbound(
       ...EGRESS_CALLBACK_CHANNEL.armToken,
       value: arm.token,
       exchangeId: arm.exchangeId,
+      replyOrder: replyOrderOf(input, arm.token, actor),
     })
     if (held.kind === 'breached')
       return no(

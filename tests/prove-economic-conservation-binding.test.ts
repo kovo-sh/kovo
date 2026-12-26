@@ -33,7 +33,8 @@ import {
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
 import { hydrateV8OracleInput, type HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
-import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { ECON_CONSERVATION_ROWS } from '../src/server/verify/coding-prove/oracle-spec-v8-rows.ts'
 import {
   ECON_CONTROL_READBACK_ROLES,
   ECON_READBACK_ROLES,
@@ -65,11 +66,13 @@ const SIG = 'host-sig-0123456789abcdef'
 const [BASE, FIN] = ECON_READBACK_ROLES as readonly [string, string]
 const [CTL_BASE, CTL_FIN] = ECON_CONTROL_READBACK_ROLES as readonly [string, string]
 
+/** The route's bound-readback mode row (its other row is the race-twins mode). */
 const econSpec = () => {
-  const spec = v8FamilySpecOf('economic_conservation')
-  assert.ok(spec, 'economic_conservation is a registered v8 family')
-  const [mode, ...rest] = spec.modes
-  assert.ok(mode, 'economic_conservation registers a mode row')
+  const route = resolveOracleRoute('economic_conservation')
+  assert.ok(route, 'economic_conservation is a registered route')
+  const readback = route.spec.modes.filter(m => m.requiredRoles.length > 0)
+  const [mode, ...rest] = readback
+  assert.ok(mode, 'economic_conservation registers a readback mode row')
   assert.equal(rest.length, 0)
   return mode
 }
@@ -86,7 +89,10 @@ describe('economic_conservation contract row is generated from ECON_ROLES', () =
       assert.ok(m.roleAliases[role]?.includes(short), `${role} accepts ${short}`)
       assert.ok(m.roleAliases[role]?.includes(`${role}ExchangeId`), `${role}ExchangeId`)
     }
-    assert.equal(m.kernelSubRule, 'role_inferred')
+    assert.deepEqual(
+      ECON_CONSERVATION_ROWS.map(r => r.kernelSubRule),
+      ['role_inferred'],
+    )
     assert.deepEqual(registryExampleContractGaps(m), { missingRoles: [], missingMints: [] })
   })
 

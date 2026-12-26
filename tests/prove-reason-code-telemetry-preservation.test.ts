@@ -144,7 +144,7 @@ describe('rejected proof: structured reasonCode survives seam -> sqlite -> funne
   for (const [oracle, expected] of [
     // The kernel names only a `failureCode` beside its prose reason.
     ['auth_state_machine', 'oracle_disagreement'],
-    ['sqli', 'oracle_disagreement'],
+    ['sqli', 'missing_host_boolean_pair'],
     // The kernel's reason is itself code-shaped.
     ['economic_conservation', 'missing_baseline_readback_record'],
     // The settlement names a structured code beside a prose hint.

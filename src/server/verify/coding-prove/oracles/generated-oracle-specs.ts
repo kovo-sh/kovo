@@ -125,13 +125,14 @@ import {
 } from './browser_cswsh.route.ts'
 import { canSettle as xss_stored_can_settle, spec as xss_stored_route } from './xss_stored.route.ts'
 import {
+  canSettle as economic_conservation_can_settle,
+  roleSlots as economic_conservation_role_slots,
+  spec as economic_conservation_route,
+} from './economic_conservation.route.ts'
+import {
   canSettle as cryptographic_scope_replay_can_settle,
   roleSlots as cryptographic_scope_replay_role_slots,
 } from './cryptographic_scope_replay.candidate.ts'
-import {
-  canSettle as economic_conservation_can_settle,
-  roleSlots as economic_conservation_role_slots,
-} from './economic_conservation.candidate.ts'
 
 const ROUTE_SPECS = {
   cross_tenant_read: cross_tenant_read_route,
@@ -164,6 +165,7 @@ const ROUTE_SPECS = {
   browser_sso: browser_sso_route,
   browser_cswsh: browser_cswsh_route,
   xss_stored: xss_stored_route,
+  economic_conservation: economic_conservation_route,
 }
 
 /** Every built-in route row `oracles/<canonical>.route.ts`, keyed by canonical name in `menuRank` order. */
@@ -200,8 +202,8 @@ const ROUTE_CAN_SETTLE = {
   browser_sso: browser_sso_can_settle,
   browser_cswsh: browser_cswsh_can_settle,
   xss_stored: xss_stored_can_settle,
-  cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
   economic_conservation: economic_conservation_can_settle,
+  cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
 }
 
 /**
@@ -211,10 +213,10 @@ const ROUTE_CAN_SETTLE = {
 export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)
 
 const CANDIDATE_ROLE_SLOTS = {
-  cryptographic_scope_replay: cryptographic_scope_replay_role_slots,
   economic_conservation: economic_conservation_role_slots,
+  cryptographic_scope_replay: cryptographic_scope_replay_role_slots,
 }
 
-/** Every kernel v8 family candidate's marked-arm -> kernel role-field map, keyed by family name. */
+/** Every kernel v8 family's marked-arm -> kernel role-field map (route rows, then candidates), by family name. */
 export const GENERATED_CANDIDATE_ROLE_SLOTS: CandidateRoleSlotsIndex =
   Object.freeze(CANDIDATE_ROLE_SLOTS)

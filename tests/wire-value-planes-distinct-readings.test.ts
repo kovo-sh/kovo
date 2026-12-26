@@ -1,7 +1,8 @@
 /**
  * The distinct value plane (`distinctValuePlanes`) lists each value once, but never loses one: on every page it carries
  * exactly the values `exchangeValuePlanes` carries. A JSON leaf is listed without its character-reference readings, so
- * an equal raw text node or attribute after it must still be decoded (pmr-46a14b751e95). Synthetic names only.
+ * an equal raw text node or attribute after it must still be decoded (pmr-46a14b751e95); so is a decoded reading of an
+ * earlier HTML leaf (kernel-r305-fix-causal-authz-f2f5c18cfee9-p0-b8a6a7531c). Synthetic names only.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -36,6 +37,7 @@ const sharedPageOf = (pin: PriorPagePin): string =>
   pin.exchanges.find(e => e.id === pin.dbRowReadPriorPagePin.page)!.body
 const leafPin = readPin('r305-wire-planes-json-leaf-escaped-key-46a14b751e95-fp')
 const fieldNamePin = readPin('r305-wire-planes-json-key-escaped-field-name-review-fp')
+const decodedReadingPin = readPin('r305-wire-planes-decoded-reading-escaped-key-1a32e7926662-fp')
 const sharedPage = sharedPageOf(leafPin)
 
 const page = (body: string): Raw => ({
@@ -66,11 +68,21 @@ describe('a prior actor page that names the judged row vetoes the DB row read', 
     assert.equal(reasonOf(r), expected.reason)
   })
 
+  test('rejecting pin: the escaped key after an equal decoded reading of an earlier leaf', () => {
+    const { expected } = decodedReadingPin.dbRowReadPriorPagePin
+    const r = settle({ prior: [page(sharedPageOf(decodedReadingPin))] })
+    assert.equal(r.confirmed, expected.confirmed)
+    assert.equal(reasonOf(r), expected.reason)
+  })
+
   test('noisy TP: the same page shapes naming an unrelated key still confirm', () => {
     const other = escaped('6e0b9d2c-5f3a-4d1e-8c7b-4a9f2e6d1c5b')
     assert.ok(sharedPage.includes(escaped(PK)))
     assertConfirmed({ prior: [page(`${island(other)}<p>${other}</p><a href="/r/${other}">x</a>`)] })
     assertConfirmed({ prior: [page(`${keyIsland(other)}<input name="${other}">`)] })
+    const twice = other.replaceAll('&', '&amp;')
+    const thrice = twice.replaceAll('&', '&amp;')
+    assertConfirmed({ prior: [page(`<p>${thrice}</p><a title="${twice}">open</a>`)] })
   })
 })
 

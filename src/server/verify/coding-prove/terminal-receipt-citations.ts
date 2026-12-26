@@ -1,14 +1,14 @@
 /**
  * Bounded terminal receipt citations (`layer: verify`). The kernel's `ProofReceipt` schema (and every composite hop
- * built from a v8 family call) bounds every pointer receipt (cited `exchangeIds`, cited `oobEventIds`, `claimedDelta`
- * prose); a round over a bound used to fail that schema inside the kernel as an opaque `receipt_unbuildable`. The
+ * built from a v8 family call) bounds every pointer receipt (cited `exchangeIds`, `claimedDelta` prose); a round
+ * over a bound used to fail that schema inside the kernel as an opaque `receipt_unbuildable`. The
  * bounds are read from the kernel's own schema (never a host copy), and:
  *   - an over-cap exchange list cites only the round's custody-bearing exchanges, selected by rank: every `anchor`
- *     (the receipt target, the OOB carrier, every role:'control' exchange and every kernel role-field binding) is
+ *     (the receipt target, every role:'control' exchange and every kernel role-field binding) is
  *     always cited; the remaining slots go to the other role-tagged exchanges, then to untagged reads on the target's
  *     method + path, each rank newest first (a 120-poll round keeps its final polls). Cited ids keep round order, and
  *     untagged exchanges on OTHER routes (exploration) are never cited over the cap;
- *   - anchors alone over the cap, or an over-cap OOB event list, fail closed BEFORE the kernel with the typed
+ *   - anchors alone over the cap fail closed BEFORE the kernel with the typed
  *     `receipt_citations_over_cap` and an actionable hint (a control is never dropped: it may carry the veto);
  *   - `claimedDelta` (hypothesis prose the kernel only echoes as `observed`, never a verdict input) is clamped to the
  *     schema's length with an in-band `[clamped from N chars]` marker (visible truncation, never silent).
@@ -16,20 +16,18 @@
 import { z } from 'zod'
 import { proofReceiptSchema } from '../../core/receipts/receipt-schemas.ts'
 
-/** The kernel schema's `maxItems` on one citation list (fails closed at load if the schema stops bounding it). */
-function schemaMaxItems(field: 'exchangeIds' | 'oobEventIds'): number {
-  const max = (
-    z.toJSONSchema(proofReceiptSchema.shape[field], { io: 'input' }) as { maxItems?: unknown }
-  ).maxItems
+/** The kernel schema's `maxItems` on the cited exchanges (fails closed at load if the schema stops bounding them). */
+function schemaMaxItems(): number {
+  const cited = z.toJSONSchema(proofReceiptSchema.shape.exchangeIds, { io: 'input' })
+  const max = (cited as { maxItems?: unknown }).maxItems
   if (typeof max !== 'number' || !Number.isSafeInteger(max) || max <= 0)
-    throw new Error(`terminal-receipt-citations: ProofReceipt.${field} carries no maxItems bound`)
+    throw new Error(
+      `terminal-receipt-citations: ProofReceipt.exchangeIds carries no maxItems bound`,
+    )
   return max
 }
 
-const MAX_CITED = {
-  exchangeIds: schemaMaxItems('exchangeIds'),
-  oobEventIds: schemaMaxItems('oobEventIds'),
-} as const
+const MAX_CITED_EXCHANGES = schemaMaxItems()
 const MAX_CLAIMED_DELTA_CHARS = (() => {
   const max = proofReceiptSchema.shape.claimedDelta.maxLength
   if (max === null || !Number.isSafeInteger(max) || max <= 0)
@@ -41,12 +39,11 @@ const MAX_CLAIMED_DELTA_CHARS = (() => {
 
 const RECEIPT_CITATIONS_OVER_CAP = 'receipt_citations_over_cap'
 
-/** The receipt citation planes, within the kernel schema's bounds, or the first plane over its cap. */
+/** The receipt's cited exchanges within the kernel schema's bound, or the anchors over it. */
 type TerminalReceiptCitations =
   | {
       readonly kind: 'bounded'
       readonly exchangeIds: readonly string[]
-      readonly oobEventIds: readonly string[]
       /** Recorded exchanges left uncited to fit the bound (0: every exchange is cited). */
       readonly uncited: number
     }
@@ -70,16 +67,14 @@ interface ReceiptCitationCandidate {
 }
 
 /**
- * Bound a receipt's citation planes. An exchange list over the cap cites every anchor plus the newest custody-bearing
- * exchanges of each fill rank that still fit (round order kept); anchors over the cap, or an OOB event list over its
- * cap, are rejected (never truncated).
+ * Bound a receipt's cited exchanges. An exchange list over the cap cites every anchor plus the newest custody-bearing
+ * exchanges of each fill rank that still fit (round order kept); anchors over the cap are rejected (never truncated).
  */
 export function boundTerminalReceiptCitations(
   oracle: string,
   exchanges: readonly ReceiptCitationCandidate[],
-  oobEventIds: readonly string[],
 ): TerminalReceiptCitations {
-  const max = MAX_CITED.exchangeIds
+  const max = MAX_CITED_EXCHANGES
   const anchors = exchanges.filter(e => e.rank === 'anchor')
   if (anchors.length > max) {
     return {
@@ -92,18 +87,8 @@ export function boundTerminalReceiptCitations(
         'control twin per arm, and drop repeated controls.',
     }
   }
-  if (oobEventIds.length > MAX_CITED.oobEventIds) {
-    return {
-      kind: 'over_cap',
-      reasonCode: RECEIPT_CITATIONS_OVER_CAP,
-      hint:
-        `Oracle "${oracle}": the host attested ${oobEventIds.length} OOB callback events for this round, but a ` +
-        `single-hop receipt cites at most ${MAX_CITED.oobEventIds}. Re-run with one live kovo.mint('oobCanary') ` +
-        'carrier sent once in the probe (plus its inert control twin).',
-    }
-  }
   const all = exchanges.map(e => e.exchangeId)
-  if (all.length <= max) return { kind: 'bounded', exchangeIds: all, oobEventIds, uncited: 0 }
+  if (all.length <= max) return { kind: 'bounded', exchangeIds: all, uncited: 0 }
   const cited = new Set(anchors.map(e => e.exchangeId))
   for (const rank of FILL_ORDER) {
     const ofRank = exchanges.filter(e => e.rank === rank)
@@ -111,7 +96,7 @@ export function boundTerminalReceiptCitations(
       cited.add(ofRank[i]!.exchangeId)
   }
   const exchangeIds = all.filter(id => cited.has(id))
-  return { kind: 'bounded', exchangeIds, oobEventIds, uncited: all.length - exchangeIds.length }
+  return { kind: 'bounded', exchangeIds, uncited: all.length - exchangeIds.length }
 }
 
 /**

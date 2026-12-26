@@ -10,6 +10,7 @@ import {
   type BigIntStats,
 } from 'node:fs'
 import { RUN_FS_BUDGETS } from '../../core/budgets/run-safety-budgets-run-fs.ts'
+import type { NonceCarriage } from '../../kernel/oracles/file-boundary.ts'
 import type { LabFsSentinelDirEntry } from './lab-runner-types.ts'
 
 /** The lab sentinel read secret and write nonce encode 256 bits as lowercase hex. */
@@ -76,9 +77,10 @@ export type FsSentinelEntryContent =
       readonly reason: 'oversized' | 'non_regular' | 'non_utf8' | 'unreadable'
     }
 
-/** One drop-tree entry: name + digest (the lab view) plus its retained bytes. */
+/** One drop-tree entry: name + digest (the lab view), its retained bytes, and the scan of its content for the nonce. */
 export interface FsSentinelTreeEntry extends LabFsSentinelDirEntry {
   readonly content: FsSentinelEntryContent
+  readonly nonceCarriage: NonceCarriage
 }
 
 export type FsSentinelSnapshot =
@@ -123,10 +125,14 @@ const FS_SENTINEL_TREE_MAX_DEPTH = 32
 /** `flat` lists a subdirectory without descending (lab write dir); `tree` descends up to `maxDepth` levels. */
 type WalkShape = { readonly kind: 'flat' } | { readonly kind: 'tree'; readonly maxDepth: number }
 
+/** Whether the walk looks for a write nonce in each regular file's content (a flat lab listing has none to look for). */
+type NonceScan = { readonly kind: 'none' } | { readonly kind: 'verbatim'; readonly nonce: string }
+
 interface WalkState {
   readonly shape: WalkShape
   readonly maxBytes: number
   readonly maxEntries: number
+  readonly scan: NonceScan
   readonly entries: FsSentinelTreeEntry[]
   oversized: number
   refusedNonRegular: number
@@ -164,7 +170,12 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
       const name = `${relPrefix}${rawName.toString('utf8')}`
       const childPath = Buffer.concat([prefix, rawName])
       // Keep rejected names visible so an unsafe entry cannot make a nonempty control look empty.
-      st.entries.push({ name, contentSha256: '', content: UNREADABLE })
+      st.entries.push({
+        name,
+        contentSha256: '',
+        content: UNREADABLE,
+        nonceCarriage: UNSCANNED,
+      })
       if (
         entry.isSymbolicLink() ||
         entry.isFIFO() ||
@@ -177,7 +188,12 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
         continue
       }
       if (entry.isDirectory()) {
-        st.entries[st.entries.length - 1] = { name, contentSha256: '', content: DIRECTORY }
+        st.entries[st.entries.length - 1] = {
+          name,
+          contentSha256: '',
+          content: DIRECTORY,
+          nonceCarriage: UNSCANNED,
+        }
         if (st.shape.kind === 'flat') continue
         if (depth + 1 > st.shape.maxDepth) return { reason: 'depth_ceiling_exceeded' }
         let childFd: number
@@ -225,6 +241,7 @@ const UNREADABLE: FsSentinelEntryContent = Object.freeze({
   kind: 'withheld',
   reason: 'unreadable',
 })
+const UNSCANNED: NonceCarriage = Object.freeze({ kind: 'unscanned' })
 const DIRECTORY: FsSentinelEntryContent = Object.freeze({ kind: 'directory' })
 
 /** Re-tag the entry just listed as withheld (its bytes never escape). */
@@ -234,6 +251,28 @@ function withhold(
 ): void {
   const last = st.entries[st.entries.length - 1]!
   st.entries[st.entries.length - 1] = { ...last, content: { kind: 'withheld', reason } }
+}
+
+/** How whole file `bytes` carry the scanned nonce. */
+function carriageOf(bytes: Buffer, scan: NonceScan): NonceCarriage {
+  if (scan.kind === 'none' || scan.nonce === '') return UNSCANNED
+  if (!bytes.includes(scan.nonce, 0, 'latin1')) return { kind: 'absent' }
+  return { kind: bytes.length === scan.nonce.length ? 'exact' : 'contains' }
+}
+
+/**
+ * Scan the entry just listed as past the retained-bytes bound for the nonce: read whole up to the registered whole-file
+ * scan ceiling, never retained. A larger, swapped or changing file stays `unscanned`.
+ */
+function scanOversized(childPath: Buffer, st: WalkState): void {
+  if (st.scan.kind === 'none') return
+  try {
+    const bytes = readFsSentinelFile(childPath, RUN_FS_BUDGETS.maxScrubFileBytes)
+    const last = st.entries[st.entries.length - 1]!
+    st.entries[st.entries.length - 1] = { ...last, nonceCarriage: carriageOf(bytes, st.scan) }
+  } catch (err) {
+    if (!(err instanceof SentinelFileRefusal) && !isRefusedEntryCode(err)) throw err
+  }
 }
 
 /**
@@ -247,11 +286,15 @@ function digestEntry(childPath: Buffer, name: string, st: WalkState): void {
     const content: FsSentinelEntryContent = isUtf8(bytes)
       ? { kind: 'whole', text: bytes.toString('utf8') }
       : { kind: 'withheld', reason: 'non_utf8' }
-    st.entries[st.entries.length - 1] = { name, contentSha256, content }
+    const nonceCarriage = carriageOf(bytes, st.scan)
+    st.entries[st.entries.length - 1] = { name, contentSha256, content, nonceCarriage }
   } catch (err) {
     if (err instanceof SentinelFileRefusal) {
-      if (err.reason === 'oversized') st.oversized++
-      else if (err.reason === 'non_regular') st.refusedNonRegular++
+      if (err.reason === 'oversized') {
+        st.oversized++
+        scanOversized(childPath, st)
+      }
+      if (err.reason === 'non_regular') st.refusedNonRegular++
       if (err.reason !== 'changed') withhold(st, err.reason)
     } else if (!isRefusedEntryCode(err)) {
       throw err
@@ -259,10 +302,11 @@ function digestEntry(childPath: Buffer, name: string, st: WalkState): void {
   }
 }
 
-function walkFsSentinelRoot(path: string, maxBytes: number, shape: WalkShape) {
+function walkFsSentinelRoot(path: string, maxBytes: number, shape: WalkShape, scan: NonceScan) {
   const st: WalkState = {
     shape,
     maxBytes,
+    scan,
     maxEntries: RUN_FS_BUDGETS.maxListPageEntries,
     entries: [],
     oversized: 0,
@@ -284,7 +328,12 @@ export function snapshotFsSentinelDir(
   path: string,
   maxCanonicalExpectedBytes: number,
 ): FsSentinelSnapshot {
-  const { halt, st } = walkFsSentinelRoot(path, maxCanonicalExpectedBytes, { kind: 'flat' })
+  const { halt, st } = walkFsSentinelRoot(
+    path,
+    maxCanonicalExpectedBytes,
+    { kind: 'flat' },
+    { kind: 'none' },
+  )
   if (halt)
     return { kind: 'inconclusive', reason: 'entry_ceiling_exceeded', maxEntries: st.maxEntries }
   // The lab view is names + digests only: retained bytes never leave a flat (lab write-dir) snapshot.
@@ -295,15 +344,19 @@ export function snapshotFsSentinelDir(
 /**
  * Snapshot a whole drop tree under a host-owned parent with `O_NOFOLLOW` descriptor-pinned opens at every level. A
  * tree past the registered entry ceiling or the descriptor depth bound is `inconclusive` (no partial listing escapes).
+ * Every regular file's content (never its name) is also scanned for the verbatim `nonce`.
  */
 export function snapshotFsSentinelTree(
   dir: string,
-  opts: { readonly maxCanonicalExpectedBytes: number },
+  opts: { readonly maxCanonicalExpectedBytes: number; readonly nonce: string },
 ): FsSentinelTreeSnapshot {
   const maxDepth = FS_SENTINEL_TREE_MAX_DEPTH
   const shape: WalkShape = { kind: 'tree', maxDepth }
   const atMs = Date.now()
-  const { halt, st } = walkFsSentinelRoot(dir, opts.maxCanonicalExpectedBytes, shape)
+  const { halt, st } = walkFsSentinelRoot(dir, opts.maxCanonicalExpectedBytes, shape, {
+    kind: 'verbatim',
+    nonce: opts.nonce,
+  })
   if (halt?.reason === 'entry_ceiling_exceeded')
     return { kind: 'inconclusive', reason: halt.reason, maxEntries: st.maxEntries }
   if (halt?.reason === 'depth_ceiling_exceeded')

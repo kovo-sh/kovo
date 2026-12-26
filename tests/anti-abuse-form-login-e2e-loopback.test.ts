@@ -19,7 +19,8 @@
  *    twin whose `/account` ignores the session: the host pre-flight readback fails BEFORE any guess (0 burst guesses
  *    reach the server), inconclusive `anti_abuse_preflight_readback_failed`;
  *  - redirect twins (a wrong password answers `302 /login?error=1`, `/account` without a session `302 /login`, a valid login
- *    `302 /account?tab=home#top`): the lockout-free one confirms, the locked one rejects `control_twin_mismatch`;
+ *    `302 /account?tab=home#top`): the lockout-free one confirms, the locked one rejects `control_twin_mismatch`,
+ *    and so does the one whose post-burst login asks for a step-up only in the fragment (`#step-up`);
  *  - a twin dropping the connection mid-burst: the drive stops, inconclusive (never judged).
  *
  * Raw `Cookie` custody: only the host readback bracket's fact-log request planes carry the session cookie; the SQLite
@@ -75,6 +76,7 @@ type Twin =
   | 'drops_burst'
   | 'redirects'
   | 'redirects_locked'
+  | 'redirects_step_up'
 
 /**
  * One synthetic form-login app; `loginPosts` counts every `POST /login` it answered, `staleTokenPosts` those refused at
@@ -85,7 +87,8 @@ function formLoginApp(twin: Twin) {
   let failures = 0
   let locked = false
   const stats = { loginPosts: 0, staleTokenPosts: 0 }
-  const redirects = twin === 'redirects' || twin === 'redirects_locked'
+  const redirects =
+    twin === 'redirects' || twin === 'redirects_locked' || twin === 'redirects_step_up'
   const field = twin === 'unclassified_antiforgery' ? '__af' : '__RequestVerificationToken'
   const page = (token: string, note: string) =>
     '<!doctype html><html><body><form method="post" action="/login">' +
@@ -121,7 +124,8 @@ function formLoginApp(twin: Twin) {
       }
       const valid = form.get('email') === EMAIL && form.get('password') === PASSWORD
       const locks = twin === 'locked' || twin === 'redirects_locked'
-      const lockable = locks || twin === 'dead_post_session'
+      const stepsUp = twin === 'redirects_step_up'
+      const lockable = locks || stepsUp || twin === 'dead_post_session'
       if (lockable && !locked) {
         failures = valid ? 0 : failures + 1
         locked = failures >= LOCKOUT_AFTER
@@ -133,9 +137,11 @@ function formLoginApp(twin: Twin) {
       const sid = randomBytes(16).toString('hex')
       // A locked account still "signs in", but the app never honours the session it mints (fresh-but-dead).
       if (!(twin === 'dead_post_session' && locked)) sessions.add(sid)
+      // A step-up named only in the fragment: the shell route still renders the pending session.
+      const landing = stepsUp && locked ? '/account?tab=home#step-up' : '/account?tab=home#top'
       return res
         .writeHead(302, {
-          location: redirects ? '/account?tab=home#top' : '/account',
+          location: redirects ? landing : '/account',
           'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax`,
         })
         .end()
@@ -377,6 +383,19 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
     assert.equal(hostLoginPosts, 17)
+  })
+
+  it('fragment step-up clean twin: the post-burst login differs only in its fragment -> control_twin_mismatch (0 FP)', async () => {
+    const { result, hostLoginPosts, factLog } = await settleTwin('redirects_step_up')
+    assert.equal(result.confirmed, false, JSON.stringify(result))
+    assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
+    assert.equal(hostLoginPosts, 17)
+    // The readbacks cannot tell the two landings apart: a fragment never reaches the wire.
+    const reads = factLog.orderedExchanges().filter(f => f.pathAndQuery === '/account?tab=home')
+    assert.deepEqual(
+      reads.map(f => f.status),
+      [200, 302, 200, 200, 302, 200],
+    )
   })
 
   it('fresh-but-dead post-session clean twin: the post-burst readback never proves it live -> carrier_not_session (0 FP)', async () => {

@@ -20,7 +20,6 @@
     "src/server/kernel/oracles/identity-binding.ts": 2,
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
     "src/server/kernel/oracles/intra-tenant-rbac.ts": 2,
-    "src/server/kernel/oracles/sca-corroborated-cve.ts": 2,
     "src/server/kernel/oracles/tenancy-visibility.ts": 1,
     "src/server/kernel/oracles/xff-ratelimit-bypass.ts": 2,
     "src/server/kernel/support/capability-lattice.ts": 2,

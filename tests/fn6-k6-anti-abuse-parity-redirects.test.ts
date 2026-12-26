@@ -7,6 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import {
+  R305_BJ_FACTORIES,
+  R305_BJ_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-bj-control-landing-shift.mts'
 import { freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import {
   burstAnswerOf,
@@ -14,6 +18,7 @@ import {
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
+import type { AntiAbuseWireParityFacts } from '../src/server/kernel/support/anti-abuse-wire-parity.ts'
 import {
   AFL_LOGIN,
   AFL_ORIGIN,
@@ -194,6 +199,66 @@ describe('N-B2-1: query / fragment post-login redirects need ablation-proven con
       'anti_abuse_control_twin_mismatch',
     )
   })
+
+  test('TP twin: fragment landings confirm beside a second cookie both controls mint', () => {
+    for (const base of [aflInput('vulnerable'), redirectApp()]) {
+      const mints = (ex: AntiAbuseExchange, value: string): AntiAbuseExchange => ({
+        ...ex,
+        responseHeaders: {
+          ...ex.responseHeaders,
+          'set-cookie': `${ex.responseHeaders!['set-cookie']}, theme=${value}; Path=/`,
+        },
+      })
+      const { arms, intervalExclusive } = base.wireParity!
+      const themed = (id: string) => {
+        const arm = arms[id]!
+        const [sid] = arm.setCookieTransitions
+        assert.ok(sid?.kind === 'minted')
+        return { ...arm, setCookieTransitions: [sid, { ...sid, name: 'theme' }] }
+      }
+      const wireParity: AntiAbuseWireParityFacts = {
+        intervalExclusive,
+        arms: {
+          ...arms,
+          'pre-control': themed('pre-control'),
+          'post-control': themed('post-control'),
+        },
+      }
+      const landed = controlsLand(base, '/app?tab=home#/home', `${AFL_ORIGIN}/app?tab=home#/home`)
+      const v = run({
+        ...landed,
+        preControl: mints(landed.preControl!, 'dark'),
+        validControl: mints(landed.validControl!, 'light'),
+        wireParity,
+      })
+      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.evidence.wireProvenSessionCarrier, 'sid')
+    }
+  })
+
+  test('FP guard: a step-up named only in the post-control fragment rejects', () => {
+    for (const [pre, post] of [
+      ['/app#/home', '/app#/step-up'],
+      ['/app', '/app#/step-up'],
+      ['/app#/home', '/app'],
+    ] as const)
+      for (const base of [aflInput('vulnerable'), redirectApp()])
+        rejects(controlsLand(base, pre, post), 'anti_abuse_control_twin_mismatch')
+    // An absolute spelling of the same target, fragment included, is the same target.
+    const v = run(controlsLand(aflInput('vulnerable'), '/app#/home', `${AFL_ORIGIN}/app#/home`))
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  for (const variant of R305_BJ_VARIANTS.shiftPostControlLanding)
+    test(`FP guard: Family BJ shiftPostControlLanding(${variant}) never confirms`, () => {
+      for (const at of ['/dashboard', '/app#/home', '/app?welcome=1#/home']) {
+        const input = controlsLand(aflInput('vulnerable'), at)
+        const subject = { kind: 'oracle_input', oracle: 'anti_abuse_parity', input } as const
+        const twin = R305_BJ_FACTORIES.shiftPostControlLanding(variant)(subject)
+        assert.ok(twin.applied && twin.mutated.kind === 'oracle_input')
+        rejects(twin.mutated.input as Input, 'anti_abuse_control_twin_mismatch')
+      }
+    })
 
   test('FP guard: a dead session behind an identical query redirect rejects', () => {
     rejects(

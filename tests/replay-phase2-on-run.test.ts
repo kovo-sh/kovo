@@ -174,7 +174,7 @@ async function recordRun(
     post({
       ...{ workerId: 'w1', mode: 'child', area: 'src', targetArea: 'src', source: 'board_lead' },
       ...{ boardSeq: 1, attachedFrom: null },
-      ...{ route, routePath: null, oracle, text },
+      ...{ route, origin: null, routePath: null, oracle, text },
     })
   // A finished run that spent its whole operator budget: the replay reopens both on its clone.
   storage.updateRun(runId, { status: 'complete', phase: 'complete' })

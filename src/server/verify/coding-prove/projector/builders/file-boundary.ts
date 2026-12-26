@@ -367,6 +367,14 @@ function settledListing(
   }
 }
 
+/** The chain a bound arm ends: every exchange recorded after the listing that opens its window, up to the arm itself. */
+const chainEndingAt = (
+  state: RoundState,
+  opening: { readonly seq: number },
+  arm: RecordedRoundExchange,
+): RecordedRoundExchange[] =>
+  state.exchanges.filter(x => x.seq > opening.seq && x.seq <= arm.seq).sort((a, b) => a.seq - b.seq)
+
 function writeModeCustody(
   core: ProveHostCore,
   state: RoundState,
@@ -393,6 +401,13 @@ function writeModeCustody(
       result: rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary'),
     }
   }
+  // Upload-then-process rounds: each bound arm is the last stage of its chain, opened by the listing before it. A request
+  // after a bound arm is no stage (the kernel admits only exact variant replicas there); unequal chains stay single.
+  const controlChain = chainEndingAt(state, snapBefore, benignControl)
+  const variantChain = chainEndingAt(state, snapAfterCtl, variant)
+  const staged = controlChain.length > 1 && controlChain.length === variantChain.length
+  const stages = staged ? [...controlChain, ...variantChain] : [benignControl, variant]
+  const seal = (x: RecordedRoundExchange) => sealRoundExchange(core, state, x)
   const { runId } = core
   const attestSnap = ({ seq, entries }: (typeof rec.snapshots)[number]) =>
     attestFileBoundaryDirSnapshot({ runId, dir: rec.dir, seq, entries })
@@ -400,15 +415,19 @@ function writeModeCustody(
     mode,
     sentinel: attestSentinel(core, rec, false, variant.origin),
     snapshotBefore: attestSnap(snapBefore),
-    benignControl: sealRoundExchange(core, state, benignControl),
+    benignControl: seal(benignControl),
     snapshotAfterControl: attestSnap(snapAfterCtl),
-    variant: sealRoundExchange(core, state, variant),
+    variant: seal(variant),
     snapshotAfterProbe: attestSnap(snapAfterProbe),
-    roundExchanges: state.exchanges
-      .filter(x => x !== benignControl && x !== variant)
-      .map(x => sealRoundExchange(core, state, x)),
+    ...(staged && {
+      earlierStages: {
+        control: controlChain.slice(0, -1).map(seal),
+        variant: variantChain.slice(0, -1).map(seal),
+      },
+    }),
+    roundExchanges: state.exchanges.filter(x => !stages.includes(x)).map(seal),
   }
-  return sealed(custody, variant, [benignControl, variant], null)
+  return sealed(custody, variant, stages, null)
 }
 
 /**

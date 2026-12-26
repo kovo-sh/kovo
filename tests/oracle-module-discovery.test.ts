@@ -19,6 +19,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -75,6 +76,11 @@ const ROUTE_ROW_DEPS = [
   '../../core',
   '../../kernel/support',
 ].map(f => `src/server/verify/coding-prove/${f}`)
+/**
+ * The kernel-generated readback row of the `economic_conservation` route. It reads the kernel's `ECON_ROLES`, so its
+ * closure is the whole kernel: a temp root links it, and its imports resolve in the committed tree.
+ */
+const LINKED_ROUTE_ROW_DEP = 'src/server/verify/coding-prove/oracle-spec-v8-rows.ts'
 
 type Run = { status: number | null; stdout: string; stderr: string }
 
@@ -139,6 +145,7 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     cpSync(join(REPO, rel), join(root, rel), { recursive: true })
   }
+  symlinkSync(join(REPO, LINKED_ROUTE_ROW_DEP), join(root, LINKED_ROUTE_ROW_DEP))
   return root
 }
 
@@ -231,7 +238,9 @@ describe('oracle route index', () => {
     }
     const candidates = Object.keys(specs.GENERATED_ROUTE_CAN_SETTLE)
     // Every route row in menuRank order, then the committed kernel v8 family candidates.
-    const v8 = Object.keys(committed.GENERATED_CANDIDATE_ROLE_SLOTS)
+    const v8 = Object.keys(committed.GENERATED_CANDIDATE_ROLE_SLOTS).filter(
+      id => !before.includes(id),
+    )
     assert.deepEqual(candidates, [before[0], 'fixture_route', ...before.slice(1), ...v8])
     assert.equal(specs.GENERATED_ROUTE_CAN_SETTLE.fixture_route!({}), true)
     assert.deepEqual(Object.keys(specs.GENERATED_ROUTE_SPECS), [

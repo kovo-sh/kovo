@@ -25,7 +25,8 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { RequestBroker, BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { Store } from '../src/server/store.ts'
 import { captureV9ExchangeCustody } from '../src/server/engine/exchange-custody-helpers.ts'
-import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest, type ParityScaCorrelationResult } from './helpers/modern-saas-kernel-inputs.ts'
+import { assertScaCaseUnconfirmable } from './helpers/unregistered-sca-pointer.ts'
+import { evaluateModernSaasKernelCase, type CustodyExchange, type ModernSaasParityRequest } from './helpers/modern-saas-kernel-inputs.ts'
 import { retryAfterWireOf, roundRetryAfterPolicyOf } from '../src/server/verify/coding-prove/prove-rate-limit-probe.ts'
 import {
   deriveSignedTerminalOrigin,
@@ -187,10 +188,10 @@ interface ParityCase {
   fileBoundaryPins?: FileBoundaryPin[]
   expected: { confirmed: boolean; rejectedByOneOf?: string[] }
   modernSaas?: {
-    request: ModernSaasParityRequest
+    /** `sca_corroborated_cve` cases outlive their deleted evaluator as unregistered-pointer pins. */
+    request: ModernSaasParityRequest | { readonly kind: 'sca_corroborated_cve'; readonly [field: string]: string }
     brokerEgressIp?: string | null
     nowMs?: number
-    precomputedScaResults?: ParityScaCorrelationResult[]
     repoFiles?: Record<string, string>
     /** Pointer-only field overrides keyed by corpus exchange id (fields the recorded exchange does not carry). */
     pointerOverrides?: Record<string, Record<string, unknown>>
@@ -1600,6 +1601,7 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
   const assignment = store.makeWorker(run, 'investigation', run.candidates[0], 'parity-modern-saas', 'test')
   const runModernSaasCase = async (c: ParityCase, egressIpOverride?: string | null) => {
     const ms = c.modernSaas!
+    assert.ok(ms.request.kind !== 'sca_corroborated_cve')
     // Production proof rounds of a rate-limit route send every hop as a raw 429 probe (no Retry-After admission wait,
     // no AIMD pacing); the honor path really slept ~1s per recorded `retry-after`/`reset` 429 in the corpus.
     const retryAfterWire = retryAfterWireOf(roundRetryAfterPolicyOf(1, { oracle: ms.request.kind }))
@@ -1693,17 +1695,10 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
           spoofedFollowUpExchangeId: mapId(ms.request.spoofedFollowUpExchangeId),
           postSpoofControlExchangeId: mapId(ms.request.postSpoofControlExchangeId),
         }
-      : ms.request.kind === 'sca_corroborated_cve'
-        ? {
-            ...ms.request,
-            liveExchangeId: mapId(ms.request.liveExchangeId),
-            negativeControlExchangeId: mapId(ms.request.negativeControlExchangeId),
-          }
-        : { ...ms.request, liveExchangeId: mapId(ms.request.liveExchangeId) }
+      : { ...ms.request, liveExchangeId: mapId(ms.request.liveExchangeId) }
 
     const v = evaluateModernSaasKernelCase({
-      request: req, exchanges: custody, inScopeOrigins: [origin], nowMs: ms.nowMs ?? Date.now(),
-      ...(ms.precomputedScaResults ? { precomputedScaResults: ms.precomputedScaResults } : {}),
+      request: req, exchanges: custody, nowMs: ms.nowMs ?? Date.now(),
       ...(ms.repoFiles ? { repoFiles: ms.repoFiles } : {}),
       ...(ms.pointerOverrides
         ? { pointerOverrides: Object.fromEntries(Object.entries(ms.pointerOverrides).map(([id, o]) => [mapId(id), o])) }
@@ -1713,6 +1708,11 @@ test('path parity [modernSaas]: real RequestBroker + captureV9ExchangeCustody + 
   }
 
   for (const c of cases) {
+    if (c.modernSaas!.request.kind === 'sca_corroborated_cve') {
+      assert.equal(c.expected.confirmed, false, `${c.id}: only a rejecting case may outlive the deleted evaluator`)
+      assertScaCaseUnconfirmable(c.modernSaas!.request)
+      continue
+    }
     const verdict = await runModernSaasCase(c)
     assert.equal(verdict.verified, c.expected.confirmed, `modernSaas parity mismatch on ${c.id}: ${verdict.reason}`)
     if (c.expected.rejectedByOneOf && !c.expected.confirmed) {

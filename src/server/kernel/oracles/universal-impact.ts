@@ -63,12 +63,10 @@ export function evaluateUniversalImpact(request: UniversalImpactInput): Universa
     )
   }
   try {
-    switch (oracle) {
-      case 'header_contract':
-        return evaluateHeaderContract(request.input as HeaderContractInput)
-      case 'economic_conservation':
-        return evaluateEconomicConservation(request.input as EconomicConservationInput)
-    }
+    if (oracle === 'header_contract')
+      return evaluateHeaderContract(request.input as HeaderContractInput)
+    if (oracle === 'economic_conservation')
+      return evaluateEconomicConservation(request.input as EconomicConservationInput)
   } catch {
     // Hostile getters / malformed nested input: never let a throw escape the verdict boundary as a non-verdict.
     return rejectUniversal(

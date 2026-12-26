@@ -19,7 +19,7 @@ import {
   evaluateHeaderContract,
   type HeaderContractInput,
 } from '../src/server/kernel/oracles/header-contract.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   UNIVERSAL_IMPACT_V8_FAMILY,
   evaluateUniversalImpact,

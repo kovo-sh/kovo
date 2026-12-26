@@ -152,7 +152,8 @@ export const settle = ({
   const fact = evidenceFactLog(core.evidence)?.getExchange(probe.exchangeId)
   const requestHeaders = fact ? { ...fact.requestHeaders } : probe.requestHeaders
   const responseHeaders = fact ? { ...fact.responseHeaders } : probe.responseHeaders
-  const responseJson = isPlainRecord(probe.responseJson) ? probe.responseJson : {}
+  // The kernel decodes the recorded mint bytes itself; an unrecorded body fails closed there.
+  const rawResponseBody = fact?.rawResponseBody ?? null
   // Host-declared persona privilege: an undeclared / opaque role is never an unprivileged minter (fail closed).
   const personaPrivilege = signedUrlMintPrivilege(personaInfoOf(core, probe.actorPersona))
   // Anonymity is the broker-observed wire provenance only (absent provenance fails closed in the kernel).
@@ -181,7 +182,7 @@ export const settle = ({
       pathAndQuery: probe.pathAndQuery,
       contentType: responseHeaders['content-type'] ?? null,
       responseHeaders,
-      responseJson,
+      rawResponseBody,
       mintedUrl,
       ...(typeof args.mintedMethod === 'string' ? { mintedMethod: args.mintedMethod } : {}),
       ...(mintedHeaders ? { mintedHeaders } : {}),
@@ -198,6 +199,7 @@ export const settle = ({
     veto: () => null,
     capture: () => ({ kind: 'direct', probeIds: [probe.exchangeId] }),
   })
+  if (rawResponseBody !== null) core.onCounter?.('coding_prove.modern_saas.direct_custody_settled')
   if (!verdict.confirmed) {
     return rejectedSettlement(
       resolvedPath,

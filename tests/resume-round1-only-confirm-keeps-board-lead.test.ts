@@ -35,7 +35,13 @@ const postLead = (s: Scan, path: string): void =>
   )({
     ...{ source: 'board_lead', workerId: 'w1', mode: 'root', area: 'src', targetArea: null },
     ...{ boardSeq: 1, attachedFrom: null },
-    ...{ route: `POST ${path}`, routePath: path, oracle: ORACLE, text: 'No role check.' },
+    ...{
+      route: `POST ${path}`,
+      origin: null,
+      routePath: path,
+      oracle: ORACLE,
+      text: 'No role check.',
+    },
   })
 
 /** Session 1 runs `first`, pauses; the resumed session closes complete. Returns the paths it argued. */
