@@ -107,6 +107,8 @@ interface CaptureFullSnapshot extends SnapshotCore {
   readonly observedHeaders: CustodyHeaderMap
   readonly observedHeadersByOrigin: Readonly<Record<string, Readonly<Record<string, string>>>>
   readonly livenessCalibration: BrowserLivenessCalibration | null
+  /** Absent (never `null`) without one, so a server that predates it still reads the file. */
+  readonly headerCustody?: SignInHeaderCustody
 }
 
 interface AllowlistScopedSnapshot extends SnapshotCore {

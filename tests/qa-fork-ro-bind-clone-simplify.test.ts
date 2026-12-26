@@ -33,6 +33,7 @@ import { fromTest } from './helpers/disposable.ts'
 import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import type { PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const RUN = 'run-ro-clone'
 const NETWORK = 'app-a_default'
@@ -172,7 +173,7 @@ test('re-admission re-inspects the primary: a recreate swapping :ro to rw, or a 
     h.state.primary = primary
     const warned: string[] = []
     const warn = t.mock.method(console, 'warn', (line: string) => void warned.push(line))
-    assert.deepEqual(await readmit(), DRIFTED, what)
+    assert.deepEqual(bareRefusal(await readmit()), DRIFTED, what)
     warn.mock.restore()
     assert.match(warned.join('\n'), detail, what)
   }

@@ -793,10 +793,10 @@ export function egressTranscriptOf(
 }
 
 /**
- * Every drained broker callback as a kernel hit. A callback is `hmacVerified` only when its lab egress preamble HMAC
- * attests THIS run AND the shared `peerAttestationAdmits` admits it under the run's target scope (a lab: only its live
- * target containers, never the runner, browser or lab proxy). The echo is an attested-preamble claim, so a
- * preamble-less callback never admits, even on a `direct` target.
+ * Every drained broker callback as a kernel hit. A callback is `hmacVerified` only when its lab peer attestation (the
+ * egress preamble HMAC, or the DNS sinkhole's container lookup) names THIS run AND the shared `peerAttestationAdmits`
+ * admits it under the run's target scope (a lab: only its live target containers, never the runner, browser or lab
+ * proxy). An unattested callback never admits, even on a `direct` target.
  */
 export function egressHitsOf(
   a: Pick<OutboundCanaryAssembly, 'runId' | 'targetScope' | 'callbacks'>,

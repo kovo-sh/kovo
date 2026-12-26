@@ -107,6 +107,8 @@ before(async () => {
           notes.set(id, String(body['body'] ?? ''))
           return void res.end(JSON.stringify({ id }))
         }
+        if (req.url === '/openapi.json') return void res.end('{"openapi":"3.1.0"}')
+        if (req.url === '/api/feed') return void res.end(JSON.stringify([...notes.values()]))
         const [name = '', value = ''] = labEgressPreambleHeaderLine({
           runId: RUN_ID,
           containerId: 'c1',
@@ -203,7 +205,7 @@ function loopbackSend(
   }
 }
 
-async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
+async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest, script = SCRIPT) {
   const broker = new CanaryBroker({ now: clock.receipt })
   await broker.startListener({ host: '127.0.0.1', port: 0 })
   try {
@@ -242,7 +244,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
       },
     })
     using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(400)
-    return await host.runProofScript({ oracle: 'egress_exfil', script: SCRIPT })
+    return await host.runProofScript({ oracle: 'egress_exfil', script })
   } finally {
     await broker.stopListener()
     broker.closeOob()
@@ -295,5 +297,30 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
       'egress_exfil_persona_unattested',
       JSON.stringify(outcome),
     )
+  })
+
+  // C-42: a bystander hop the broker bound to no persona stays in the transcript under its own unattested actor.
+  const anonymousUnbound: BrokerBinding = label => (label === 'anonymous' ? null : label)
+  const seedLine = 'kovo.bind({ victimSetup: s })\n'
+
+  it('an unattested bystander hop does not veto a round whose seed, control and probe are attested', async () => {
+    const outcome = await proveOnClock(
+      hostClock('none'),
+      anonymousUnbound,
+      `await kovo.http('anonymous', '/openapi.json')\n${SCRIPT}`,
+    )
+    assert.equal(outcome.confirmed, true, JSON.stringify(outcome))
+  })
+
+  it('clean twin: an unattested hop that reads the owner canary (public data) never confirms', async () => {
+    assert.ok(SCRIPT.includes(seedLine))
+    const outcome = await proveOnClock(
+      hostClock('none'),
+      anonymousUnbound,
+      SCRIPT.replace(seedLine, `${seedLine}await kovo.http('anonymous', '/api/feed')\n`),
+    )
+    assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
+    const rejection = outcome as unknown as Record<string, unknown>
+    assert.equal(rejection['reasonCode'], 'egress_exfil_secret_public', JSON.stringify(outcome))
   })
 })

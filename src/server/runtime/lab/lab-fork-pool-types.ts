@@ -89,11 +89,18 @@ export type PooledFork<F extends PooledUniverse> = F & {
 }
 
 /** One checkout's refusal: always a fault of the moment, never a standing reason. */
-export type ForkCheckoutRefusal = { readonly kind: 'unavailable'; readonly reason: LabForkFault }
+export type ForkCheckoutRefusal = {
+  readonly kind: 'unavailable'
+  readonly reason: LabForkFault
+  /** What the host saw, verbatim ({@link forkRefusal}); absent when the refusal read nothing more than its reason. */
+  readonly detail?: string
+}
 
 export type ForkUnavailable = {
   readonly kind: 'unavailable'
   readonly reason: StandingUnforkableReason | LabForkFault
+  /** As {@link ForkCheckoutRefusal.detail}. */
+  readonly detail?: string
 }
 
 export type PoolForkOutcome<F extends PooledUniverse> =
@@ -171,9 +178,7 @@ export type BootGate =
   | { readonly kind: 'open' }
   | { readonly kind: 'paused'; readonly cause: BootFault }
 
-export type BootFault =
-  | { readonly kind: 'unavailable'; readonly reason: LabForkFault }
-  | { readonly kind: 'failed'; readonly error: unknown }
+export type BootFault = ForkCheckoutRefusal | { readonly kind: 'failed'; readonly error: unknown }
 
 /** How long the run's fastest fork boot took: the window its checkout arrivals are counted over. */
 export type BootEvidence =

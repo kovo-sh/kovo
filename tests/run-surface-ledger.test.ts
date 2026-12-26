@@ -15,6 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { CanonicalOperationKey } from '../src/server/protocol/operation-key-serializer.ts'
 import type { CanonicalRouteTemplate } from '../src/server/core/url/route-template.ts'
+import { judgedSettlementOf } from './helpers/proof-settlement.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -256,6 +257,7 @@ const prove = (outcome: 'confirmed' | 'open', receiptId: string | null) => ({
   oracle: 'cross_tenant_read',
   persona: 'bob',
   outcome,
+  settlement: judgedSettlementOf(outcome),
   reasonCode: null,
   receiptId,
 })

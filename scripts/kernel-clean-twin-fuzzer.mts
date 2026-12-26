@@ -28,7 +28,8 @@
  * counterexample, and each confirming BMC cell / axiom edit as its `{ bmc | tierB: witness }` JSON (all on `CLEAN_TWIN_FP`
  * lines).
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall, on the
- * twin-cell scenario seeds or on a scoped seed lane, a Tier-B axiom no seed realized, or a BMC family that checked or
+ * twin-cell scenario seeds or on a scoped seed lane, a Tier-B axiom no seed realized, an unexpected Tier-B recall flip
+ * (`unexpectedRecallFlips`), or a BMC family that checked or
  * declared nothing, left a cell unrealized, lost a true positive or a declared reject guard, was rejected by another
  * guard than its facts name or by a harness-misuse code, or holds a stale known-live pin (tolerated
  * under `--allow-sealed-known-live`); see `settleFuzzerRun`.
@@ -60,6 +61,7 @@ import {
 } from './lib/clean-twin-bmc.mts'
 import { bmcOuterSignatureOf, formatBmcCorpusPin } from './lib/clean-twin-bmc-pin.mts'
 import { loadBmcFamilies } from './lib/clean-twin-bmc-registry.mts'
+import { unexpectedRecallFlips } from './lib/clean-twin-obligation.mts'
 import { fuzzScopedSeeds, mergeFuzzReports, runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
 import { runTierBShards, type TierBReport } from './lib/clean-twin-tierb-axioms.mts'
 import {
@@ -411,6 +413,15 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS tier-b check: ${tierB.seeds} seed(s), ${tierB.checked} checked, ` +
         `unrealized axiom(s) [${tierB.unrealizedAxioms.join(',')}]\n`,
+    )
+    return 2
+  }
+  const flips = unexpectedRecallFlips(tierB?.recallFlips ?? [])
+  if (flips.length > 0) {
+    for (const f of flips) io.stderr(`TIERB_RECALL_FLIP ${JSON.stringify(f)}\n`)
+    io.stderr(
+      `kernel-clean-twin-fuzzer: FAIL ${flips.length} true positive(s) refused under a principal renaming, or under a ` +
+        `reordered / duplicated ledger by a guard other than causal_spec_malformed\n`,
     )
     return 2
   }

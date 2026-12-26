@@ -72,6 +72,7 @@ import {
   scalarLeaves,
 } from '../coding-prove/support/json-leaves.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
+import { replyServingOf, type ReplyServing } from './reply-serving.ts'
 import type { ReviewedOperation } from './verdict-facts-shared.ts'
 import type { KisScenarioFamily } from '../replay/kis-extended-capsules.ts'
 
@@ -189,12 +190,12 @@ export function emptyJsonRootOf(f: KisFact): 'container' | 'null_value' | null {
 }
 
 /**
- * A 2xx whose decoded protocol envelope is a refusal or an error with no data beside it (GraphQL `200` + `errors[]`):
- * nothing was served. An untyped REST error body, and a REST record beside a refusal member (`{ id, error }`), stay
+ * What the fact's reply served (`replyServingOf`). `data_free` is a 2xx whose decoded protocol envelope is a refusal or
+ * an error with no data beside it (GraphQL `200` + `errors[]`): nothing was served. An untyped REST error body, and a REST record beside a refusal member (`{ id, error }`), stay
  * "served" (the veto direction fails closed). The typed fold keeps no data presence for a multiplexed error, so those
  * read it off the protocol decode.
  */
-function isDataFreeRefusal(f: KisFact): boolean {
+function servingOf(f: KisFact): ReplyServing {
   const decodedRequest = decodedRequestOf(f)
   const decoded = decodeProtocolResponse(decodedRequest, {
     status: f.status,
@@ -202,10 +203,13 @@ function isDataFreeRefusal(f: KisFact): boolean {
     ...(f.responseBody !== undefined ? { body: f.responseBody } : {}),
     ...(f.responseJson !== undefined ? { json: f.responseJson } : {}),
   })
-  if (decoded.outcome === 'ok' || decoded.hasSubstantiveData) return false
-  if (decoded.transport !== 'rest') return true
-  return outcomeIsAuthDenial(foldOutcome(outcomeExchangeOf(f), { decodedRequest }))
+  const serving = replyServingOf(decoded)
+  if (serving.kind !== 'data_free' || decoded.transport !== 'rest') return serving
+  const refused = outcomeIsAuthDenial(foldOutcome(outcomeExchangeOf(f), { decodedRequest }))
+  return refused ? serving : { kind: 'served' }
 }
+
+const isDataFreeRefusal = (f: KisFact): boolean => servingOf(f).kind === 'data_free'
 
 /**
  * A whole-request `2xx` whose complete raw body is a clean typed GraphQL / tRPC / JSON-RPC `forbidden` envelope (the
@@ -219,15 +223,16 @@ export const isTypedForbiddenFact = (f: KisFact): boolean =>
   isTypedEnvelopeForbidden(f.status, f.responseBody, decodedRequestOf(f))
 
 /**
- * A `2xx` whose recorded answer states neither data nor a refusal: a broker-cut, binary or unrecorded body, or a write
- * answered with no content (it may have landed). A read answered with no content was served nothing.
+ * A `2xx` whose recorded answer states neither data nor a refusal: a broker-cut, binary or unrecorded body, one past the
+ * host's read ceiling, or a write answered with no content (it may have landed). A read answered with no content was served nothing.
  */
 function isUnreadAnswer(f: KisFact): boolean {
   if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return true
   const isWrite = !decodedRequestOf(f).isReadOperation
   if (statusFramesNoContent(f.status)) return isWrite
   if (f.responseJson !== undefined) return false
-  return f.responseBody === undefined || (isWrite && f.responseBody.trim() === '')
+  if (f.responseBody === undefined || (isWrite && f.responseBody.trim() === '')) return true
+  return servingOf(f).kind === 'unread'
 }
 
 /**
@@ -244,8 +249,8 @@ export const isRefusedProbe = (probe: KisFact): boolean =>
 /**
  * A sealed 2xx makes its object public. A state change was performed whatever it returned (`204`, `{"ok":true}`), unless
  * the protocol envelope refused it. A read must have served data: never a `204`, a data-free protocol refusal,
- * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut or truncated
- * body, or any projected leaf does (fail closed toward the veto).
+ * nor a recorded body projecting no leaf (empty, `{}`); a fact with no body custody at all, a broker-cut, truncated
+ * or oversized (`unread`) body, or any projected leaf does (fail closed toward the veto).
  */
 export function servesAnonymously(f: KisFact): boolean {
   if (!outcomeIsOk(foldStatus(f.status))) return false
@@ -258,7 +263,17 @@ export function servesAnonymously(f: KisFact): boolean {
   )
     return true
   if (carriesBrokerCutMark(f.responseHeaders)) return true
-  return !isDataFreeRefusal(f) && responseLeavesOf(f).kind !== 'undecodable'
+  const serving = servingOf(f)
+  switch (serving.kind) {
+    case 'unread':
+      return true
+    case 'data_free':
+      return false
+    case 'served':
+      return responseLeavesOf(f).kind !== 'undecodable'
+    default:
+      return assertNever(serving, 'ReplyServing')
+  }
 }
 
 /** Whether an anonymous 2xx refutes the claim of each capsule family: see {@link publicServeRefutes}. */

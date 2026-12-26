@@ -339,9 +339,11 @@ function exchangeH2(
         fail(err)
       }
     })
-    // Stays attached: a late stream error after settlement must never escape as an uncaught 'error'.
-    stream.on('error', fail)
-    // A clean RST_STREAM(NO_ERROR) or GOAWAY closes the stream without any error; past the headers the reader owns it.
+    // Stays attached: a late stream error after settlement must never escape as an uncaught 'error'. Past the headers the
+    // body reader owns every wire failure, a reset and a clean RST_STREAM(NO_ERROR) or GOAWAY close alike.
+    stream.on('error', err => {
+      if (phase === 'headers') fail(err)
+    })
     stream.once('close', () => {
       if (phase === 'headers') {
         const message = 'HTTP/2 stream closed before its response headers.'

@@ -56,6 +56,16 @@ import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import type { BrowserDocumentResponse } from './browser-session-auth-document.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+import { defaultResolveHost } from '../egress/gateway.ts'
+import { defaultEgressBoundary } from '../egress/spi.ts'
+import { globalKillSwitch } from '../../kill-switch.ts'
+import { CredentialTransport } from './credential-transport.ts'
+import {
+  settleInteractiveSessionHeaders,
+  type InteractiveSessionHeaders,
+} from './interactive-session-headers.ts'
+import type { SignInGeneration } from './issued-session-header-proof.ts'
+import { personaCookieRecords } from './persona-auth-cookies.ts'
 
 /** Normalized capture geometry/TTL resolved by `startInteractiveLoginCapture` from its options + defaults. */
 interface InteractiveCaptureGeometry {
@@ -140,7 +150,8 @@ function admitInteractiveNavigationUrl(
 function buildCapturedBrowserBundle(
   storageState: PlaywrightStorageState,
   meta: InteractiveCaptureMetadata,
-  headersByOrigin: AuthWireObservation['headersByOrigin'],
+  observedByOrigin: AuthWireObservation['headersByOrigin'],
+  issued: InteractiveSessionHeaders,
   custodyManifest: ObservedCustodyManifest,
   livenessCalibration?: BrowserLivenessCalibration,
 ): CaptureSnapshot {
@@ -150,6 +161,9 @@ function buildCapturedBrowserBundle(
     ...meta.capturedAppOrigins.filter(o => o !== meta.verifyOrigin),
     meta.verifyOrigin,
   ]
+  const headersByOrigin = new Map(observedByOrigin)
+  for (const [origin, proven] of issued.headersByOrigin)
+    headersByOrigin.set(origin, { ...headersByOrigin.get(origin), ...proven })
   const { observedHeaders: headers, observedHeadersByOrigin } = buildObservedHeaderMaps(
     headersByOrigin,
     appHeaderOrder,
@@ -167,9 +181,32 @@ function buildCapturedBrowserBundle(
       ...(Object.keys(headers).length ? { observedHeaders: headers } : {}),
       ...(observedHeadersByOrigin ? { observedHeadersByOrigin } : {}),
       custodyManifest,
+      ...(issued.custody ? { headerCustody: issued.custody } : {}),
     },
     meta.verifyOrigin,
   )
+}
+
+const HEADER_PROOF_TIMEOUT_MS = 15_000
+
+/** The host's own pinned credential transport: a header replay never goes through the operator's page. */
+function captureProofDeps(
+  injectedResolveHost: StartInteractiveCaptureOptions['resolveHost'],
+): Parameters<typeof settleInteractiveSessionHeaders>[0]['deps'] {
+  const transport = new CredentialTransport({
+    fetchImpl: undefined,
+    resolveHost: injectedResolveHost ?? defaultResolveHost,
+    resolveHostInjected: injectedResolveHost !== undefined,
+    egress: defaultEgressBoundary,
+    killSwitch: globalKillSwitch,
+    timeoutMs: HEADER_PROOF_TIMEOUT_MS,
+  })
+  return {
+    timeoutMs: HEADER_PROOF_TIMEOUT_MS,
+    assertCredentialTarget: (...args) => transport.assertCredentialTarget(...args),
+    credentialFetch: (url, init, target, _purpose, ...rest) =>
+      transport.credentialFetch(url, init, target, ...rest),
+  }
 }
 
 const CAPTURE_NAVIGATION_OPTIONS = { waitUntil: 'domcontentloaded', timeout: 15_000 } as const
@@ -321,6 +358,7 @@ async function runInteractiveLoginCapture(
       assetOrigins: undefined,
       scopePolicy: options.scopePolicy,
       custodyManifest: undefined,
+      declaredRefreshUrl: undefined,
     }),
   }
   const visitedDocOrigins = new Set<string>()
@@ -333,6 +371,7 @@ async function runInteractiveLoginCapture(
     recordCustody: true,
     onNavigationOrigin: origin => visitedDocOrigins.add(origin),
     publicHeaders: [],
+    provenHeaderNames: new Set(),
   })
 
   const browserSession = await openAuthBrowserSession({
@@ -355,6 +394,7 @@ async function runInteractiveLoginCapture(
   let lastTitle = ''
   let lastNavigationError: string | null = null
   let completedMeta: InteractiveCaptureMetadata | null = null
+  let secondSignIn: SignInGeneration | null = null
   let anonymous: { status: number; fingerprint: string | null } | undefined
   const { listeners, emit } = createCaptureEmitter()
   let disposing: Promise<void> | null = null
@@ -581,6 +621,18 @@ async function runInteractiveLoginCapture(
           meta.verifyPath.length <= SESSION_LIVENESS_BUDGET.maxVerifyPathChars
             ? await pairedCaptureCalibration(page, targetUrl.href, anonymous, capturedDocument)
             : undefined
+        const issued = await settleInteractiveSessionHeaders({
+          deps: captureProofDeps(options.resolveHost),
+          exchanges: capture.exchanges,
+          origins: meta,
+          cookies: personaCookieRecords(storageState.cookies),
+          plaintext: allowLocalLab ? 'local_lab' : 'https_only',
+          pass: options.firstSignIn
+            ? { kind: 'second', first: options.firstSignIn }
+            : { kind: 'first' },
+        })
+        secondSignIn = issued.needsSecondSignIn
+        if (issued.notice !== null) emit({ type: 'error', message: issued.notice })
         const bundle = buildCapturedBrowserBundle(
           keepRefreshableOriginStorage(storageState, meta, [
             ...initialAllowedOrigins,
@@ -588,6 +640,7 @@ async function runInteractiveLoginCapture(
           ]),
           meta,
           observer.snapshot().headersByOrigin,
+          issued,
           custodyManifest,
           capturedDocument === observer.snapshot().latestDocument ? calibration : undefined,
         )
@@ -597,6 +650,7 @@ async function runInteractiveLoginCapture(
         await cleanupResources('completed')
       }
     },
+    needsSecondSignIn: () => secondSignIn,
     async cancelCapture(): Promise<void> {
       await cleanupResources('canceled', 'Capture session canceled by operator.')
     },

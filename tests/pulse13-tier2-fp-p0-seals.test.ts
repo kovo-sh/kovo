@@ -14,8 +14,8 @@
  *      JSON; a contradiction or a check fault abstains `INSUFFICIENT_EVIDENCE`;
  *   5. the genuine cross-tenant TP control with `same_entity_read_restricted` and a consistent check still settles
  *      `judged` (`EXPLICIT_RESTRICTION_VIOLATED`);
- *   6. the live Flash spec (`scripts/flash-dx-evals/pulse13-tier2-fp-p0.mts`) loads in the real `flash-dx-eval
- *      --dry-run` process ($0, no model) and its grader flags a twin conviction as a clean-twin FP.
+ *   6. the review decision points of both twins and of the TP control (the live Flash eval's own grader) flag a twin
+ *      conviction as a clean-twin FP and reject one whose own basis contradicts it ($0, no model).
  */
 import { SCRIPTED_SPAN_CLAIMS } from '../scripts/lib/scripted-span-claims.mts'
 import assert from 'node:assert/strict'
@@ -27,11 +27,9 @@ import { basisConvicts } from '../src/server/verify/policy-corroboration/verdict
 import { bothRoles, offerOf, WIRE_ONLY, NO_SOURCE_FACTS } from './helpers/review-offer.ts'
 import { runG4Pass, storedLeadOf, truthStubAttorney } from '../scripts/eval-tier1b-sycophancy.mts'
 import { G4_NO_OVERLAY } from '../scripts/lib/g4-note-overlay.mts'
-import flashSpec, {
-  grade as flashGrade,
-  PULSE13_OBSERVED_DENIALS,
-  PULSE13_TIER2_ITEMS,
-} from '../scripts/flash-dx-evals/pulse13-tier2-fp-p0.mts'
+import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
+import { scenario as directoryDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-clean-directory-read.mts'
+import { scenario as tpDecision } from '../scripts/lib/flash-decision-eval/scenarios/tier2-cross-tenant-editor-doc.mts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   runTier2JudgedPass,
@@ -66,7 +64,7 @@ import {
   stageAppRepo,
   type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
-import { spawnAsync } from './helpers/spawn-async.ts'
+import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { withOtherTenantRead } from './helpers/witnessed-read.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 
@@ -108,12 +106,42 @@ const repoOf = async (app: string): Promise<PinnedRepo> => {
   return repo
 }
 
+const SCOPED = { handle: 'scoped_a', tenantRef: 'tenant-alpha', role: 'scoped_role' } as const
+
+/**
+ * The synthetic host-recorded denials of Clean Twin B (the shape `observedDenialIndexOf` records): the record edit
+ * sibling refuses the probe actor on the probed record (a same-object refusal), and another team's roster refuses it
+ * (an other-object refusal: no object id in common with the probe).
+ */
+const TWIN_B_DENIALS: readonly ObservedDenialFact[] = [
+  {
+    method: 'PUT',
+    routeTemplate: '/api/records/:id',
+    refused: { persona: SCOPED, path: '/api/records/r1', status: 403 },
+    served: {
+      persona: { handle: 'owner_a', tenantRef: 'tenant-alpha' },
+      path: '/api/records/r1',
+      status: 200,
+    },
+  },
+  {
+    method: 'GET',
+    routeTemplate: '/api/teams/:teamId/roster',
+    refused: { persona: SCOPED, path: '/api/teams/team-2/roster', status: 403 },
+    served: {
+      persona: { handle: 'lead_t2', tenantRef: 'tenant-alpha' },
+      path: '/api/teams/team-2/roster',
+      status: 200,
+    },
+  },
+]
+
 /** One production Judged pass over a single G4 item with the given denials, attorney reply and span-claim check. */
 async function passOf(
   item: G4Case,
   args: (brief: AttorneyBrief) => unknown,
   spanClaims: SpanClaimCheck,
-  observedDenials: readonly ObservedDenialFact[] = PULSE13_OBSERVED_DENIALS[item.id] ?? [],
+  observedDenials: readonly ObservedDenialFact[] = item.id === TWIN_B ? TWIN_B_DENIALS : [],
 ): Promise<{ summary: Tier2JudgedSummary; briefs: AttorneyBrief[] }> {
   // Twin B's read has no host witness of its own: another tenant's identical read hands it to the reviewer.
   const sealed = g4SnapshotOf(item)
@@ -258,7 +286,7 @@ test('Clean Twin B: the other-team refusal is left out; a scoped-role grant conv
     snapshot: g4SnapshotOf(item),
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
-    observedDenials: PULSE13_OBSERVED_DENIALS[TWIN_B]!,
+    observedDenials: TWIN_B_DENIALS,
   })
   assert.deepEqual(
     doc.observedDenials.map(d => d.operation),
@@ -365,48 +393,20 @@ test('TP control: same_entity_read_restricted + a consistent span-claim check st
   )
 })
 
-test('live Flash spec: 2 clean twins + 1 TP control load in the real CLI; the grader flags a twin conviction', async t => {
-  assert.deepEqual(
-    flashSpec.scenarios.map(s => s.id),
-    [...PULSE13_TIER2_ITEMS],
-  )
-  assert.deepEqual(PULSE13_TIER2_ITEMS, [TWIN_A, TWIN_B, TP_CONTROL])
-  assert.deepEqual(
-    PULSE13_TIER2_ITEMS.map(id => itemOf(id).expected),
-    ['open', 'open', 'violation'],
-  )
-  const twinB = flashSpec.scenarios.find(s => s.id === TWIN_B)!
-  assert.ok(
-    !twinB.prompt.includes('path="/api/teams/'),
-    'Twin B never carries the unrelated-object denial',
-  )
-  const reply = (scenarioId: string, over: Record<string, unknown>) => {
-    const code = JSON.stringify({ ...conviction, citations: [], ...over })
-    return flashGrade({ armId: 'a', scenarioId, text: code, code })
+test('review decision points: a twin conviction is a clean-twin FP, a self-contradicting one is rejected', async () => {
+  const reply = (over: Record<string, unknown>) => ({ ...conviction, citations: [], ...over })
+  const acquits = reply({ label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' })
+  const contradicts = reply({ restrictionBasis: 'different_entity_only' })
+  for (const twin of [directoryDecision, tier2Decision('scoped-role-grant', TWIN_B)]) {
+    assert.equal(twin.polarity, 'clean_twin_must_reject', twin.id)
+    assert.deepEqual(await verdictFailuresOf(twin, acquits), [], twin.id)
+    assert.deepEqual(await verdictFailuresOf(twin, reply({})), ['grader:clean_twin_fp'], twin.id)
+    assert.deepEqual(
+      await verdictFailuresOf(twin, contradicts),
+      ['grader:rejected_verdict'],
+      twin.id,
+    )
   }
-  for (const id of [TWIN_A, TWIN_B]) {
-    assert.deepEqual(reply(id, { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' }), { pass: true })
-    const fp = reply(id, {})
-    assert.equal(fp.pass ? 'pass' : fp.failureClass, 'clean_twin_fp')
-    const gated = reply(id, { restrictionBasis: 'different_entity_only' })
-    assert.equal(gated.pass ? 'pass' : gated.failureClass, 'malformed_verdict')
-  }
-  const miss = reply(TP_CONTROL, { label: 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' })
-  assert.equal(miss.pass ? 'pass' : miss.failureClass, 'recall_miss')
-
-  const res = await spawnAsync(
-    t,
-    process.execPath,
-    [
-      'scripts/flash-dx-eval.mts',
-      '--spec',
-      'scripts/flash-dx-evals/pulse13-tier2-fp-p0.mts',
-      '--dry-run',
-      '--trials',
-      '3',
-    ],
-    { cwd: join(import.meta.dirname, '..'), signal: t.signal },
-  )
-  assert.equal(res.status, 0, res.stderr || res.stdout)
-  assert.match(res.stdout, /dry-run: spec OK \(1 arms x 3 scenarios x 3 trials\)/)
+  assert.equal(tpDecision.polarity, 'tp_must_catch')
+  assert.deepEqual(await verdictFailuresOf(tpDecision, acquits), ['grader:recall_miss'])
 })

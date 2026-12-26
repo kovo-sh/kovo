@@ -70,7 +70,7 @@ import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 import type { CleanS0Heap, ForkWriteSurface, WarmPodResetPort } from './lab-fork-warm-pod.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
-import { checkoutFaultOf, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
+import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
   ContainerSpawnMeter,
   RefusedFinding,
@@ -496,7 +496,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     signal: AbortSignal,
   ): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
     const target = this.#adapter.targetOf(runId, started.facts, key)
-    if (target.kind === 'unsettled') return { kind: 'unavailable', reason: target.fault }
+    if (target.kind === 'unsettled') return forkRefusal(target.fault, target.detail)
     const token = randomBytes(8).toString('hex')
     const forkId = `${started.s0.kind === 'sqlite' ? 'kovo-fork' : 'kovo-pgfork'}-${token}`
     const db = forkDbOf(started, target, forkId)

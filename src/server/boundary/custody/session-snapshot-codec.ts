@@ -357,6 +357,10 @@ export function decodeCapture(
   const manifest =
     doc?.custodyManifest === undefined ? null : CUSTODY_MANIFEST.safeParse(doc.custodyManifest)
   if (manifest && !manifest.success) throw new Error('Invalid browser session custody manifest.')
+  const headerCustody =
+    doc?.headerCustody === undefined ? null : SIGN_IN_HEADER_CUSTODY.safeParse(doc.headerCustody)
+  if (headerCustody && !headerCustody.success)
+    throw new Error('Invalid browser session header custody.')
   const observed = isRecord(doc?.observedHeaders) ? doc.observedHeaders : {}
   return admitSessionSnapshot('browser_storage', {
     v: 3,
@@ -384,6 +388,7 @@ export function decodeCapture(
     observedHeadersByOrigin: sanitizeHeadersByOrigin(doc?.observedHeadersByOrigin),
     livenessCalibration: calibrationFor(doc?.livenessCalibration, targetOrigin),
     custodyManifest: manifest?.data ?? null,
+    ...(headerCustody ? { headerCustody: headerCustody.data } : {}),
   })
 }
 
@@ -391,6 +396,7 @@ export function decodeCapture(
 export function captureDocumentOf(snapshot: CaptureSnapshot): CaptureDocument {
   const { livenessCalibration, custodyManifest, observedHeaders, observedHeadersByOrigin } =
     snapshot
+  const { headerCustody } = snapshot
   return {
     v: 1,
     kind: 'browser_session',
@@ -401,6 +407,7 @@ export function captureDocumentOf(snapshot: CaptureSnapshot): CaptureDocument {
     ...(Object.keys(observedHeaders).length ? { observedHeaders } : {}),
     ...(Object.keys(observedHeadersByOrigin).length ? { observedHeadersByOrigin } : {}),
     ...(custodyManifest ? { custodyManifest } : {}),
+    ...(headerCustody ? { headerCustody } : {}),
   }
 }
 
@@ -621,6 +628,7 @@ const STORED_FILE = z.strictObject({
       observedHeaders: TEXT_MAP,
       observedHeadersByOrigin: z.record(ORIGIN, TEXT_MAP),
       livenessCalibration: LIVENESS_CALIBRATION.nullable(),
+      headerCustody: SIGN_IN_HEADER_CUSTODY.optional(),
     })
     .nullable(),
   scrubTokens: z.array(z.string()),

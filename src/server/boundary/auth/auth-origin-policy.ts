@@ -23,7 +23,7 @@ import { isCredentialScopeHost, isIpLiteralHost, normalizeHostname } from '../..
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import { classifyDetailedAddress, isLoopbackLiteral } from '../egress/gateway.ts'
 import { SignInCustodyGate } from './form-login-write-guard.ts'
-import { isRefreshRequestAllowed } from './observed-custody-manifest.ts'
+import { admittedRefreshTuples, isRefreshRequestAllowed } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
 import {
   allowlistOrigins,
@@ -123,6 +123,8 @@ export interface ResolveAuthOriginPolicyParams {
   readonly assetOrigins: readonly string[] | undefined
   readonly scopePolicy: ScopePolicy | undefined
   readonly custodyManifest: ObservedCustodyManifest | undefined
+  /** `headless_refresh` only: the renewal endpoint the operator declared (`loginConfig.refreshUrl`). */
+  readonly declaredRefreshUrl: string | undefined
 }
 
 /** The refusal tail for a plaintext credential destination: the HTTPS rule plus its one remediation. */
@@ -408,6 +410,7 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     if (host && isValidPort(port)) connectTargets.add(`${host}:${port}`)
   }
   const scope = effectiveScope
+  const refreshTuples = admittedRefreshTuples(custodyManifest, p.declaredRefreshUrl)
   /**
    * R3-H-3 / R4-H-3: ONLY `allowed` origins, enforcing scheme, `allowLocalLab`, ScopePolicy (`routeDenylist`), and
    * blocking non-GET/HEAD mutations unless they match an exact custody-manifest `(origin, method, path)` minter tuple.
@@ -448,13 +451,13 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     ) {
       return ALLOWED
     }
-    return isRefreshRequestAllowed(custodyManifest, { method: upperMethod, url })
+    return isRefreshRequestAllowed(refreshTuples, { method: upperMethod, url })
       ? ALLOWED
       : {
           allowed: false,
           reason:
             `Browser session refresher blocked non-GET/HEAD method "${upperMethod}" to "${normalized}${url.pathname}" ` +
-            '(only custody-manifest minters may accept mutations).',
+            '(only custody-manifest minters and a declared refreshUrl may accept mutations).',
         }
   }
   const isAllowed = (origin: string) => {

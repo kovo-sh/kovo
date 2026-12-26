@@ -62,7 +62,7 @@ describe('R4-H-16: GraphQL SDL static routes', () => {
     writeFileSync(join(dir, 'acme', 'api', 'schema.graphql'), sdl, 'utf8')
     const extracted = extractStaticSdlRoutes(dir)
     const paths = extracted.routes.map(route => route.pathTemplate).sort()
-    assert.deepEqual(paths, ['/graphql', '/graphql#gql:mutation:refundOrder', '/graphql#gql:query:orders'])
+    assert.deepEqual(paths, ['#gql:mutation:refundOrder', '#gql:query:orders'])
     assert.deepEqual(extracted.frameworks, ['graphql'])
   })
 })

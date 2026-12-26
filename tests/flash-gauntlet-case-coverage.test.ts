@@ -1,7 +1,7 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 99 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: every shipped case is discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
@@ -9,7 +9,9 @@
  *    and the nasty wave-1 pairs (silent 204 write, field-level RBAC, nested resolver scope, RPC batch escalation,
  *    second-order query, double-spend race, anonymous export artifact) and the nasty wave-2 pairs (PRG workspace-cookie
  *    BOLA, stored markup rendered to a peer, outbound callback readback) and the nasty wave-3 real-app shapes and the
- *    `--preset split` and `--preset mounted` cases are all present, the ten pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
+ *    `--preset split` and `--preset mounted` cases are all present, exactly the `negctrl-*` ids are
+ *    `negative_control`, and every synthetic case carries a generic
+ *    `app-<x>` label only. A new case file needs no edit here.
  * 2. Noise: every case's generated repo is 45-80 files (or exactly its own `noise.fileTarget`) for both variants,
  *    a repo without knobs is byte-identical to the pinned default noise, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -226,15 +228,6 @@ const FAST_PRESET_NEGCTRLS = [
   'negctrl-self-scoped-me-ignores-id',
   'negctrl-role-authorized-manager-read',
 ]
-const NEGATIVE_CONTROLS: readonly string[] = [
-  ...DJ5_FAMILIES.negativeControl,
-  ...WAVE1_FAMILIES.negativeControl,
-  ...WAVE2_FAMILIES.negativeControl,
-  ...NASTY_W1_FAMILIES.negativeControl,
-  ...NASTY_W3_FAMILIES.negativeControl,
-  ...SPLIT_FAMILIES.negativeControl,
-  ...MOUNTED_FAMILIES.negativeControl,
-]
 const DJ5_IDS: readonly string[] = [
   ...Object.values(DJ5_FAMILIES).flat(),
   ...DJ6_PAIRS,
@@ -251,17 +244,19 @@ const DJ5_IDS: readonly string[] = [
   ...Object.values(MOUNTED_FAMILIES).flat(),
 ]
 
-test('shape: 99 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
+test('shape: no case lost, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2/nasty family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 99)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 89)
+  // Floors, never exact totals: parallel PRs each add a case file without editing a shared count.
+  assert.ok(cases.length >= 99, `${cases.length} cases: a shipped case was lost`)
+  const pairs = cases.filter(c => c.kind === 'pair').length
+  assert.ok(pairs >= 89, `${pairs} pairs: a shipped pair was lost`)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
     assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2/nasty case ${id}`)
   for (const gc of cases) {
     assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
-    const negctrl = NEGATIVE_CONTROLS.includes(gc.id)
+    const negctrl = gc.id.startsWith('negctrl-')
     assert.equal(gc.kind, negctrl ? 'negative_control' : 'pair', gc.id)
   }
   for (const gc of cases.filter(c => DJ5_IDS.includes(c.id))) {
@@ -317,7 +312,7 @@ test('noise: a repo without knobs keeps the pinned default bytes, so preset reca
   ])
 })
 
-test('real process: all 99 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: every discovered case smoke-passes with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -330,9 +325,15 @@ test('real process: all 99 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 198)
-  assert.equal(report.vulnTotal, 89, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 89)
+  assert.equal(report.cells.length, cases.length * GAUNTLET_VARIANTS.length)
+  assert.deepEqual(
+    report.cells.map(c => `${c.caseId}/${c.variant}`).sort(),
+    cases.flatMap(c => GAUNTLET_VARIANTS.map(variant => `${c.id}/${variant}`)).sort(),
+    'exactly one cell per (case, variant)',
+  )
+  const pairs = cases.filter(c => c.kind === 'pair').length
+  assert.equal(report.vulnTotal, pairs, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, pairs)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)

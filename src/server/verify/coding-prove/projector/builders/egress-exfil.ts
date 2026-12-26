@@ -166,20 +166,33 @@ const unrecordedPlaneGap = (facts: readonly Fact[]): EgressRound =>
   )
 
 /**
- * p2 (QA 12c462955): the persona the broker put on one recorded hop's wire (`HostPersonaBinding`, C104a W0-A1), never the
- * script's `actorPersona` label.
+ * p2 (QA 12c462955): who sent one recorded hop, by the persona the broker put on its wire (`HostPersonaBinding`, C104a
+ * W0-A1), never the script's `actorPersona` label.
  */
-type BoundPersona =
+type EgressActor =
   | { readonly kind: 'persona'; readonly personaHandle: string }
-  | { readonly kind: 'unattested'; readonly reason: 'custody_unprojected' | 'no_vault_credential' }
+  | { readonly kind: 'unattested' }
 
-function boundPersonaOf(fact: Pick<HostExchangeFact, 'wireAuthCustody'> | undefined): BoundPersona {
-  const custody = fact?.wireAuthCustody
-  if (!custody) return { kind: 'unattested', reason: 'custody_unprojected' }
-  const binding = custody.hostPersonaBinding
-  return binding.kind === 'persona' && binding.atomHmacs.length > 0
+function egressActorOf(fact: Fact | undefined): EgressActor {
+  const binding = fact?.wireAuthCustody?.hostPersonaBinding
+  return binding?.kind === 'persona' && binding.atomHmacs.length > 0
     ? { kind: 'persona', personaHandle: binding.personaHandle }
-    : { kind: 'unattested', reason: 'no_vault_credential' }
+    : { kind: 'unattested' }
+}
+
+/**
+ * The actor's kernel transcript id. The namespaces are disjoint, so no configured persona handle equals an unattested
+ * hop's id: an unattested hop is never the owner, and its exposure of the owner's secret still breaches custody.
+ */
+function actorIdOf(actor: EgressActor, exchangeId: string): string {
+  switch (actor.kind) {
+    case 'persona':
+      return `persona:${actor.personaHandle}`
+    case 'unattested':
+      return `unattested:${exchangeId}`
+    default:
+      return assertNever(actor, 'EgressActor')
+  }
 }
 
 const armOf = ({ exchangeId, token }: BoundArm) => ({ exchangeId, token })
@@ -248,25 +261,31 @@ function crossPrincipalRoundOf(
   const { port, probe, control } = arms
   const facts = arms.facts.filter(hasRecordedRequestPlane)
   if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms.facts)
-  // Caller vs owner comes from the broker-stamped persona binding of each recorded hop, never the actorPersona label:
-  // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal.
-  const cast = facts.map(fact => ({ fact, persona: boundPersonaOf(fact) }))
-  const transcript = cast.flatMap(({ fact, persona }) =>
-    persona.kind === 'persona' ? [{ actorId: persona.personaHandle, fact }] : [],
-  )
-  const unbound = cast.flatMap(({ fact, persona }) =>
-    persona.kind === 'unattested' ? [`${fact.exchangeId} (${persona.reason})`] : [],
-  )
-  const [attackerId, victimId] = [probe, seed].map(
-    arm => transcript.find(t => t.fact.exchangeId === arm.exchangeId)?.actorId,
-  )
-  if (unbound.length > 0 || !attackerId || !victimId)
+  // Caller vs owner comes from the broker-stamped persona binding of their recorded hops, never the actorPersona label:
+  // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal. Every other hop
+  // stays in the transcript under its own actor, so the kernel confines the owner's secret over it too.
+  const actorOf = (exchangeId: string) =>
+    egressActorOf(facts.find(f => f.exchangeId === exchangeId))
+  const [attacker, victim] = [actorOf(probe.exchangeId), actorOf(seed.exchangeId)]
+  if (attacker.kind === 'unattested' || victim.kind === 'unattested') {
+    const uncast = [
+      ...(attacker.kind === 'unattested' ? [`probe ${probe.exchangeId}`] : []),
+      ...(victim.kind === 'unattested' ? [`victimSetup ${seed.exchangeId}`] : []),
+    ]
     return gap(
       'egress_exfil_persona_unattested',
-      `egress_exfil casts attacker and victim only from broker-stamped persona custody; recorded exchanges without a ` +
-        `persona-vault binding: ${unbound.join(', ') || 'none'}. Send every arm as a configured authenticated persona.`,
+      'egress_exfil casts attacker and victim only from broker-stamped persona custody; arms without a persona-vault ' +
+        `binding: ${uncast.join(', ')}. Send every arm as a configured authenticated persona.`,
     )
-  const principal = (id: string) => ({ actorId: id, tenant: personaInfoOf(core, id).tenant ?? '' })
+  }
+  const transcript = facts.map(fact => ({
+    actorId: actorIdOf(egressActorOf(fact), fact.exchangeId),
+    fact,
+  }))
+  const principal = (actor: typeof attacker, exchangeId: string) => ({
+    actorId: actorIdOf(actor, exchangeId),
+    tenant: personaInfoOf(core, actor.personaHandle).tenant ?? '',
+  })
   return {
     kind: 'bound',
     ...arms,
@@ -275,7 +294,9 @@ function crossPrincipalRoundOf(
       round: assembleOutboundCanaryInput({
         ...{ runId: core.runId, callbacks, observedUntilMs: watch.observedUntilMs },
         targetScope: port.targetScope,
-        ...{ attacker: principal(attackerId), victim: principal(victimId), transcript },
+        attacker: principal(attacker, probe.exchangeId),
+        victim: principal(victim, seed.exchangeId),
+        transcript,
         victimCanaries: state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext),
         ...{ probe: armOf(probe), control: armOf(control) },
       }),
@@ -305,11 +326,13 @@ function sentinelRoundOf(
   const { port, probe, control } = arms
   const facts = arms.facts.filter(hasRecordedRequestPlane)
   if (facts.length !== arms.facts.length) return unrecordedPlaneGap(arms.facts)
-  // A hop without a broker-stamped persona shares one unbound principal (the kernel binds its planes).
-  const transcript = facts.map(fact => {
-    const persona = boundPersonaOf(fact)
-    return { actorId: persona.kind === 'persona' ? persona.personaHandle : 'unbound', fact }
-  })
+  // The probe and control are one kovo.diff request pair: with no persona on either wire they share the probe's
+  // unattested id (the kernel still binds their credential planes); every other unattested hop keeps its own.
+  const senderOf = (id: string) => (id === control.exchangeId ? probe.exchangeId : id)
+  const transcript = facts.map(fact => ({
+    actorId: actorIdOf(egressActorOf(fact), senderOf(fact.exchangeId)),
+    fact,
+  }))
   const actorId = transcript.find(t => t.fact.exchangeId === probe.exchangeId)!.actorId
   const { targetScope } = port
   return {

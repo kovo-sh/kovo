@@ -56,9 +56,12 @@ const personasAnswered = (
   ...new Set(answers.filter(a => a.phase === 'live' && is(a.status)).map(a => a.persona)),
 ]
 
-/** Whether a kernel round of this run settled on the operation, whatever its verdict (another run's never counts). */
-const wasProved = (o: SurfaceOperationRecord): boolean =>
-  o.proofs.some(p => p.phase !== 'prior_run')
+/**
+ * Whether a kernel judged a claim of this run on the operation, whatever its verdict. Another run's verdict never counts,
+ * nor does a round no kernel judged (unarmed host, transient failure, missing prerequisite).
+ */
+const kernelJudged = (o: SurfaceOperationRecord): boolean =>
+  o.proofs.some(p => p.phase !== 'prior_run' && p.settlement.kind === 'kernel_judged')
 
 const placeOf = (origin: CanonicalOrigin, template: string): string => `${origin} ${template}`
 
@@ -82,7 +85,7 @@ export function unprovedOperationsOf(
   const crossPersona2xx: CrossPersonaRow[] = []
   const deleteBesideCollection403: RefusedCollectionRow[] = []
   for (const o of operations) {
-    if (wasProved(o)) continue
+    if (kernelJudged(o)) continue
     const { origin, operation } = o.identity
     const { method, template } = operation
     const row = { op: operation.key, origin }

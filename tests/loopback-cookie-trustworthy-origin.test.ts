@@ -180,6 +180,7 @@ async function loginPersona(origin: string): Promise<MintedPersonaSession> {
     loginUrl,
     csrfCookies: [],
     tokenJsonPath: undefined,
+    tokenCarrier: undefined,
     refreshToken: null,
     submittedSecrets: [],
     probe: null,

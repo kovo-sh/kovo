@@ -2,14 +2,16 @@
  * Framework-agnostic login-token discovery: walk any JSON login response for credential-shaped values
  * (JWT-shaped or high-entropy opaque strings) instead of probing a fixed list of field names, then confirm a
  * candidate (lone or not) only by replaying it as a bearer against an allowlisted probe, sandwiched in host
- * order between two fresh decoy bearers of that candidate's own shape that must match the baseline request in the respect
- * the candidate differs (its status, else its body without per-response nonces).
+ * order between two fresh decoy bearers of that candidate's own shape that the target must refuse, or answer like the
+ * baseline request ({@link ReplayControlMatch}).
  */
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { LoginRequestPurpose } from '../../observability/run-timeline-tracer.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isJwtShaped } from './auth-credential-codec.ts'
-import { classifyStorageToken, KIND_RANK, OPAQUE_TOKEN_RE } from './session-wire-truth.ts'
+import { bearerCredentialValue, cookieCredentialValue, isTokenLike } from './credential-values.ts'
+import { classifyStorageToken, KIND_RANK } from './session-wire-truth.ts'
 import type { StorageTokenKind } from './session-wire-truth.ts'
 import { stableAuthDocument } from './stable-auth-document.ts'
 
@@ -47,18 +49,18 @@ export type LoginTokenSelection =
   | { verdict: 'confirmed'; token: LoginTokenCandidate }
   | { verdict: 'none' | 'ambiguous'; token: null; reason: string }
 
-/** Shannon entropy (bits/char) plus mixed letter/digit classes: random tokens, not words, paths, or numbers. */
-function isHighEntropyOpaque(value: string): boolean {
-  if (!OPAQUE_TOKEN_RE.test(value) || value.startsWith('/') || value.includes('//')) return false
-  if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) return false
-  const counts = new Map<string, number>()
-  for (const ch of value) counts.set(ch, (counts.get(ch) ?? 0) + 1)
-  let bits = 0
-  for (const count of counts.values()) {
-    const p = count / value.length
-    bits -= p * Math.log2(p)
-  }
-  return bits >= 3
+/** The credential shape of one scalar a bearer may carry; `null` for plain data. */
+export function bearerCredentialShape(value: string): LoginTokenCandidate['shape'] | null {
+  if (isJwtShaped(value)) return 'jwt'
+  const bearer = bearerCredentialValue(value)
+  return bearer !== null && isTokenLike(bearer) ? 'opaque' : null
+}
+
+/** The credential shape of one cookie value (RFC 6265 octets); `null` for plain data. */
+export function cookieCredentialShape(value: string): LoginTokenCandidate['shape'] | null {
+  if (isJwtShaped(value)) return 'jwt'
+  const cookie = cookieCredentialValue(value)
+  return cookie !== null && isTokenLike(cookie) ? 'opaque' : null
 }
 
 /** JWTs before opaque values, then best kind first; the sort is stable, so ties keep the body's own order. */
@@ -98,7 +100,7 @@ export function discoverLoginTokenCandidates(
     if (typeof value !== 'string' || !path.length) return
     const trimmed = value.trim()
     if (excluded.has(trimmed) || byValue.has(trimmed)) return
-    const shape = isJwtShaped(trimmed) ? 'jwt' : isHighEntropyOpaque(trimmed) ? 'opaque' : null
+    const shape = bearerCredentialShape(trimmed)
     if (!shape) return
     const dotted = path.join('.')
     byValue.set(trimmed, {
@@ -137,8 +139,7 @@ function withinReplayBudget(candidates: readonly LoginTokenCandidate[]): LoginTo
  * Every candidate, a lone one included, must pass replay: shape alone never decides, so a lone trace id or UUID-like
  * string a login body echoes fails closed. Each candidate is replayed as a bearer between two fresh decoy bearers of
  * its own shape (`decoyLike`); it is confirmed only when it answers non-error and differently from the baseline, and both
- * decoys answer like the baseline in that respect (stable across the candidate's replay window): the same status when the
- * status differs (a request id in a `401` body may vary), else the same body too. The first pass is cookie-less
+ * decoys were answered alike: refused, or (never over a refused baseline) like the baseline. The first pass is cookie-less
  * (baseline: the anonymous request). When it confirms nothing and the login also minted a cookie session, a second
  * pass sends that session on the baseline, both decoys, and the candidate, so a target that needs the cookie and the
  * bearer together can still confirm its bearer. A decoy that diverges from its baseline fails the whole selection
@@ -181,6 +182,50 @@ type SandwichOutcome =
   | { kind: 'unstable'; reason: string }
   | { kind: 'unconfirmed' }
 
+interface ReplayAnswer {
+  readonly status: number
+  readonly body: string
+}
+
+/** How the target answered a decoy: only the first two are a control a candidate can differ from. */
+type ReplayControlMatch =
+  | { readonly kind: 'refused_4xx'; readonly status: number }
+  | { readonly kind: 'same_as_baseline' }
+  | { readonly kind: 'unstable'; readonly reason: string }
+
+/** A `4xx` that refuses the credential: `429` and `431` (RFC 6585) say nothing about it. */
+const isRefusal = (status: number): boolean =>
+  status >= 400 && status < 500 && status !== 429 && status !== 431
+
+/**
+ * Read a decoy's answer. A missing and an invalid bearer may be refused with different `4xx`, so a refused decoy need not
+ * repeat the baseline's status; one that is not refused must be the baseline's own answer. A refused baseline never
+ * matches an accepted decoy, so a target that takes any well-formed token confirms nothing.
+ */
+function replayControl(decoy: ReplayAnswer | null, baseline: ReplayAnswer): ReplayControlMatch {
+  if (decoy === null) return { kind: 'unstable', reason: 'decoy unanswered' }
+  if (isRefusal(decoy.status)) return { kind: 'refused_4xx', status: decoy.status }
+  if (decoy.status !== baseline.status)
+    return { kind: 'unstable', reason: `decoy answered ${decoy.status}` }
+  return sameDocument(decoy, baseline)
+    ? { kind: 'same_as_baseline' }
+    : { kind: 'unstable', reason: 'decoy body differs' }
+}
+
+/** Both decoys met the same stable control. */
+function sameControl(before: ReplayControlMatch, after: ReplayControlMatch): boolean {
+  switch (before.kind) {
+    case 'refused_4xx':
+      return after.kind === 'refused_4xx' && after.status === before.status
+    case 'same_as_baseline':
+      return after.kind === 'same_as_baseline'
+    case 'unstable':
+      return false
+    default:
+      return assertNever(before)
+  }
+}
+
 /** One decoy-sandwiched replay pass over `replayable`, all with or all without the login cookie session. */
 async function replaySandwich(
   replayable: readonly LoginTokenCandidate[],
@@ -194,25 +239,29 @@ async function replaySandwich(
     const before = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
     // RFC 6585 §5: the target refuses any bearer of this length, so this value cannot be its bearer.
     if (before?.status === 431) continue
-    const unstable: SandwichOutcome = {
+    const control = replayControl(before, baseline)
+    const unstable = (reason: string): SandwichOutcome => ({
       kind: 'unstable',
-      reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path})`,
-    }
-    if (before?.status !== baseline.status) return unstable
+      reason: `replay baseline unstable (${label} vs ${candidate.shape} decoy before ${candidate.path}: ${reason})`,
+    })
+    // An accepted decoy ends the pass before the candidate is ever sent.
+    if (control.kind === 'unstable' && before?.status !== baseline.status)
+      return unstable(control.reason)
     const res = await probe(candidate.value, withCookieSession, 'token_replay')
     if (!res || res.status >= 400) continue
-    const byStatus = res.status !== baseline.status
-    if (!byStatus) {
-      if (!sameDocument(before, baseline)) return unstable
-      if (sameDocument(res, baseline)) continue
-    }
+    if (control.kind === 'unstable') return unstable(control.reason)
+    // Optional auth: a public answer the baseline also got proves nothing, whatever the target does with a forged bearer.
+    if (res.status === baseline.status && sameDocument(res, baseline)) continue
     const after = await probe(decoyLike(candidate), withCookieSession, 'forged_token')
-    if (after?.status !== baseline.status || !(byStatus || sameDocument(after, baseline))) {
+    if (!sameControl(control, replayControl(after, baseline))) {
       return {
         kind: 'unstable',
         reason: `replay baseline drifted across ${candidate.path} (${label} vs ${candidate.shape} decoy after)`,
       }
     }
+    // A throttled or failing baseline is no refusal: another status than it says nothing about the bearer.
+    if (baseline.status >= 400 && !isRefusal(baseline.status))
+      return { kind: 'unstable', reason: `${label} replay baseline answered ${baseline.status}` }
     return { kind: 'confirmed', token: candidate }
   }
   return { kind: 'unconfirmed' }
@@ -221,6 +270,9 @@ async function replaySandwich(
 /** The same body once per-response nonces, anti-forgery tokens and opaque ids are left out. */
 const sameDocument = (a: { readonly body: string }, b: { readonly body: string }): boolean =>
   stableAuthDocument(a.body, 'diff') === stableAuthDocument(b.body, 'diff')
+
+const randomDigits = (length: number): string =>
+  Array.from({ length }, () => String(randomInt(10))).join('')
 
 function randomBase64Url(length: number): string {
   return randomBytes(Math.ceil(length * 0.75) + 3)
@@ -231,10 +283,15 @@ function randomBase64Url(length: number): string {
 /**
  * Fresh negative-control bearer of the candidate's own shape: a JWT decoy keeps the (public) header and is
  * itself `isJwtShaped` with random claims and signature, so a server that answers any well-formed JWT cannot
- * confirm a candidate; an opaque decoy is random base64url of the same length.
+ * confirm a candidate; an opaque decoy is random base64url of the same length, each `|` segment on its own (an all-digit
+ * one stays digits: a server that looks the `id` of `id|secret` up must reach its credential check, not a format error).
  */
 function decoyLike(candidate: LoginTokenCandidate): string {
-  if (candidate.shape === 'opaque') return randomBase64Url(candidate.value.length)
+  if (candidate.shape === 'opaque')
+    return candidate.value
+      .split('|')
+      .map(part => (/^[0-9]+$/.test(part) ? randomDigits : randomBase64Url)(part.length))
+      .join('|')
   const [header = '', payload = '', signature = ''] = candidate.value.split('.')
   const fillerChars = Math.max(16, Math.floor((payload.length * 3) / 4) - 10)
   const claims = Buffer.from(

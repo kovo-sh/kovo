@@ -5,6 +5,7 @@
  *  - `flash-dx-eval.mts` always spends a live target-model call: never in a merge gate (Design Jam Gate A/B only);
  *  - `flash-gauntlet.mts` and `flash-gauntlet-bisect.mts` are `$0` only as `--mode smoke`: `--mode live`, a missing or
  *    unreadable mode fails closed;
+ *  - `eval-tier2-stratified-live.mts` is `$0` only as `--dry-run`: `--live`, or neither flag, fails closed;
  *  - everything else (`eval-tier2-judged-replay.mts`, `eval-tier3-source-evidence-replay.mts`, targeted tests) is not this
  *    fence's business.
  */
@@ -12,6 +13,7 @@
 const DX_EVAL = 'flash-dx-eval.mts'
 const GAUNTLETS: readonly string[] = ['flash-gauntlet.mts', 'flash-gauntlet-bisect.mts']
 const SMOKE = 'smoke'
+const STRATIFIED = 'eval-tier2-stratified-live.mts'
 
 const baseName = (arg: string): string => arg.slice(arg.lastIndexOf('/') + 1)
 
@@ -25,6 +27,18 @@ function gauntletModeOf(args: readonly string[]): string | undefined {
   return mode
 }
 
+/** Why the invocation of eval script `name` with `args` may spend a live call (`null`: it is `$0`). */
+function liveInvocationWhy(name: string, args: readonly string[]): string | null {
+  if (name === STRATIFIED)
+    return args.includes('--dry-run') && !args.includes('--live')
+      ? null
+      : `runs live-LLM scripts/${STRATIFIED} (only --dry-run without --live is $0 in a merge gate)`
+  const mode = gauntletModeOf(args)
+  return mode === SMOKE
+    ? null
+    : `runs scripts/${name} --mode ${mode ?? '<missing>'} (only --mode ${SMOKE} is $0 in a merge gate)`
+}
+
 /**
  * The fence's refusal of one argv (`null`: no live-LLM eval). Every eval-script token opens its own invocation that
  * runs to the next one, so a second `flash-gauntlet.mts --mode live` never hides behind an earlier `--mode smoke`.
@@ -33,11 +47,10 @@ export function liveLlmEvalWhy(argv: readonly string[]): string | null {
   const names = argv.map(baseName)
   if (names.includes(DX_EVAL))
     return `runs live-LLM scripts/${DX_EVAL} (Design Jam Gate A/B only, never a merge gate)`
-  const starts = names.flatMap((n, i) => (GAUNTLETS.includes(n) ? [i] : []))
+  const starts = names.flatMap((n, i) => (n === STRATIFIED || GAUNTLETS.includes(n) ? [i] : []))
   for (const [k, at] of starts.entries()) {
-    const mode = gauntletModeOf(argv.slice(at + 1, starts[k + 1]))
-    if (mode !== SMOKE)
-      return `runs scripts/${names[at]} --mode ${mode ?? '<missing>'} (only --mode ${SMOKE} is $0 in a merge gate)`
+    const why = liveInvocationWhy(names[at]!, argv.slice(at + 1, starts[k + 1]))
+    if (why !== null) return why
   }
   return null
 }

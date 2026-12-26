@@ -38,7 +38,8 @@ families as its open `archetype`s:
 | `misleading_annotation`   | misleading comment, commented-out guard, stale README / OpenAPI `x-roles` on an open route |
 
 `recall-miss-fixtures.ts` holds 6 vulnerable / clean-twin pairs (2 per Tier 2 intake path). The live DeepSeek Flash
-clean-twin FP eval over this corpus is `scripts/flash-dx-evals/tier2-clean-twin-fp.mts` (Design Jam Gate A/B only).
+evals over this corpus are the Tier 2 / Tier 3 scenarios of `scripts/flash-dx-evals/decision-points.mts` (single turn)
+and `scripts/eval-tier2-stratified-live.mts` (multi-turn reviewer); both are Design Jam Gate A/B only.
 
 | app                 | lang                | open-by-design                                                                                                        | violations                      |
 | ------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------- |

@@ -269,7 +269,6 @@ function checkShared(ctx: Ctx): Check {
     {
       repoFiles: 'src/index.ts\n',
       repoTree: '# repo tree\n- src/index.ts\n',
-      telemetry: { files: 1, truncated: 0 },
     },
     sharedDir,
   )

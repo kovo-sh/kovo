@@ -1,6 +1,6 @@
 /**
- * The inputs both live-Flash clean-twin specs (`scripts/flash-dx-evals/tier{2,3}-clean-twin-fp.mts`) build their
- * single-turn prompts from: an app's committed source inlined as numbered lines, and each G4 item's wire exchanges.
+ * The inputs the live Flash review decision points (`scripts/lib/flash-decision-eval/review.mts`) build their single-turn
+ * prompts from: an app's committed source inlined as numbered lines, and each G4 item's wire exchanges.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
