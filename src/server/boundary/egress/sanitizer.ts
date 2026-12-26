@@ -238,50 +238,48 @@ export class EgressSanitizer {
     channel: EgressChannel,
     matcher: SecretMatcher,
   ): Record<string, string> {
-    if (channel === 'llm_tool_args') {
-      const out: Record<string, string> = {}
-      for (const [k, rawValue] of Object.entries(headers)) {
-        if (rawValue === undefined) continue
-        const v = Array.isArray(rawValue) ? rawValue.join(', ') : String(rawValue)
-        out[this.redactExactWithMatcher(k, matcher)] = RAW_COOKIE_FIELD_RE.test(k)
-          ? '[redacted]'
-          : this.redactExactWithMatcher(v, matcher)
-      }
-      return out
-    }
-    const out: Record<string, string> = {}
+    const out = new Map<string, string>()
     for (const [key, rawValue] of Object.entries(headers)) {
       if (rawValue === undefined) continue
       const value = Array.isArray(rawValue) ? rawValue.join(', ') : String(rawValue)
-      if (SENSITIVE_HTTP_HEADER_RE.test(key)) {
-        out[key] = '[redacted]'
-        continue
+      if (channel === 'llm_tool_args') {
+        out.set(
+          this.redactExactWithMatcher(key, matcher),
+          RAW_COOKIE_FIELD_RE.test(key) ? '[redacted]' : this.redactExactWithMatcher(value, matcher),
+        )
+      } else {
+        out.set(
+          key,
+          SENSITIVE_HTTP_HEADER_RE.test(key) ? '[redacted]' : this.redactWireWithMatcher(value, matcher),
+        )
       }
-      out[key] = this.redactWireWithMatcher(value, matcher)
     }
-    return out
+    return Object.fromEntries(out)
   }
 
   private sanitizeNode<T>(value: T, channel: EgressChannel, matcher: SecretMatcher): T {
     if (typeof value === 'string') return this.redactTextWithMatcher(value, channel, matcher) as unknown as T
     if (Array.isArray(value)) return value.map(item => this.sanitizeNode(item, channel, matcher)) as unknown as T
     if (!value || typeof value !== 'object') return value
-    const out: Record<string, unknown> = {}
+    const out = new Map<string, unknown>()
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const safeKey = channel === 'llm_tool_args'
         ? this.redactExactWithMatcher(key, matcher)
         : this.redactTextWithMatcher(key, channel, matcher)
       if (channel === 'llm_tool_args') {
-        out[safeKey] = RAW_COOKIE_FIELD_RE.test(key) && typeof item === 'string'
-          ? '[redacted]'
-          : this.sanitizeNode(item, channel, matcher)
+        out.set(
+          safeKey,
+          RAW_COOKIE_FIELD_RE.test(key) && typeof item === 'string'
+            ? '[redacted]'
+            : this.sanitizeNode(item, channel, matcher),
+        )
       } else if (Object.hasOwn(HEADER_OBJECT_KEYS, key) && isPlainStringHeaderMap(item)) {
-        out[safeKey] = this.sanitizeHttpHeadersWithMatcher(item, channel, matcher)
+        out.set(safeKey, this.sanitizeHttpHeadersWithMatcher(item, channel, matcher))
       } else {
-        out[safeKey] = this.sanitizeNode(item, channel, matcher)
+        out.set(safeKey, this.sanitizeNode(item, channel, matcher))
       }
     }
-    return out as T
+    return Object.fromEntries(out) as T
   }
 
   /** Operation 1: Exact-value secret redaction ONLY (zero heuristic keyword regexes). */

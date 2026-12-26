@@ -100,32 +100,42 @@ export interface ResponseHeaderCustody {
   setCookieLineTruncated: boolean
 }
 
-/** Lossless wire custody every Layer-1 reader settles beside the decoded body (read by `RequestBroker`). */
-export interface ResponseWireCustody extends ResponseHeaderCustody {
-  /** Exact capped post-decompression body bytes (never round-tripped through UTF-8). */
+/** Flat body projection shared by Layer-1 readers, discriminated by the existing wire-facing truncation field. */
+export type CompleteOrTruncatedBody = {
+  /** UTF-8 decoding of the captured bytes, which may be a prefix. */
+  body: string
+  bodyBytes: number
+  /** Exact capped post-decompression bytes. */
   rawBytes: Buffer
-  /** The whole decoded body of a capture cut at its cap, when the caller asked for it (`wholeBodyMaxBytes`). */
-  wholeBytes?: Buffer
-}
+} & (
+  | { readonly bodyTruncated: false; readonly wholeBytes?: never }
+  | {
+      readonly bodyTruncated: true
+      /** The whole decoded body for browser fulfillment only, when retained under `wholeBodyMaxBytes`. */
+      readonly wholeBytes?: Buffer
+    }
+)
+
+/** Lossless wire custody every Layer-1 reader settles beside the decoded body (read by `RequestBroker`). */
+export type ResponseWireCustody = ResponseHeaderCustody &
+  Pick<CompleteOrTruncatedBody, 'rawBytes' | 'wholeBytes'>
 
 /** Broker-attested egress IP: the real local address of the target-facing socket (IPv4-mapped prefix stripped); never a fallback. */
 export const socketEgressIp = (sock: unknown): string | undefined => {
   const a = (sock as { localAddress?: unknown } | null | undefined)?.localAddress
   return typeof a === 'string' && a ? a.replace(/^::ffff:/i, '') : undefined
 }
-export interface EgressRawHttp1Response<TTls = unknown> extends ResponseWireCustody {
-  status: number
-  headers: IncomingHttpHeaders
-  body: string
-  bodyBytes: number
-  bodyTruncated: boolean
-  /** Trailer fields of a read body (`CappedResponseBody.trailers`); absent on a bodyless (HEAD / no-read) settle. */
-  trailers?: IncomingHttpHeaders
-  /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
-  sseCapture?: SseCaptureSummary
-  tls?: TTls
-  egressIp?: string | null
-}
+export type EgressRawHttp1Response<TTls = unknown> = ResponseHeaderCustody &
+  CompleteOrTruncatedBody & {
+    status: number
+    headers: IncomingHttpHeaders
+    /** Trailer fields of a read body (`CappedResponseBody.trailers`); absent on a bodyless (HEAD / no-read) settle. */
+    trailers?: IncomingHttpHeaders
+    /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
+    sseCapture?: SseCaptureSummary
+    tls?: TTls
+    egressIp?: string | null
+  }
 
 // ---------------------------------------------------------------------------
 // Loopback Proxy Types
