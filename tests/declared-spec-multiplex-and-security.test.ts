@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
-  declaredSpecDocumentOperations,
+  readDeclaredSpecDocument,
   type DeclaredSecurity,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { extractRuntimeSpecRoutesDelta } from '../src/server/discovery/providers/code-routes.ts'
@@ -106,7 +106,7 @@ describe('declared multiplex keys', () => {
 describe('declared security', () => {
   const securityOf = (operation: object, root: object = {}): DeclaredSecurity => {
     const doc = { openapi: '3.0.3', ...root, paths: { '/a': { get: operation } } }
-    const [op] = declaredSpecDocumentOperations(doc)
+    const [op] = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
     assert.ok(op)
     return op.security
   }

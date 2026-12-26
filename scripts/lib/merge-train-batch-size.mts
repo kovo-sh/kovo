@@ -173,6 +173,45 @@ export function firstTryPassRate(
   return { lane, p: samples ? pass / samples : null, samples }
 }
 
+/** The measured share of recent batches whose own gates blamed no member. */
+export interface BatchPassRate {
+  /** null when the window holds no batch with a gate verdict. */
+  readonly p: number | null
+  readonly samples: number
+}
+
+/**
+ * How often a whole batch passes: the batches claimed in (nowMs - windowMs, nowMs], one per claim stamp, red when any
+ * member failed its gate. Measured, never `p ** n` of the tickets' rate: failures cluster in a batch, so over three days
+ * batches of 4 to 8 passed 78% of the time where the product said 70%, and it kept the next batch waiting.
+ */
+export function batchPassRate(
+  entries: readonly (SettledTicket & {
+    readonly claimedAt?: unknown
+    readonly requeues?: unknown
+  })[],
+  nowMs: number,
+  windowMs: number = PASS_RATE_WINDOW_MS,
+): BatchPassRate {
+  const red = new Map<string, boolean>()
+  const note = (claimedAt: unknown, status: unknown) => {
+    const at = Date.parse(String(claimedAt))
+    if (!Number.isFinite(at) || at > nowMs || nowMs - at > windowMs) return
+    const batch = String(claimedAt)
+    if (FAIL.includes(String(status))) red.set(batch, true)
+    else if (PASS.includes(String(status)) && !red.has(batch)) red.set(batch, false)
+  }
+  for (const e of entries) {
+    if (e.state === 'landed' || e.state === 'failed') note(e.claimedAt, e.status)
+    // An earlier claim of a re-queued ticket: its row keeps that claim's stamp and verdict.
+    for (const r of Array.isArray(e.requeues) ? (e.requeues as Partial<RequeueRow>[]) : [])
+      note(r.prevClaimedAt, r.prevStatus)
+  }
+  const samples = red.size
+  const passed = [...red.values()].filter(isRed => !isRed).length
+  return { p: samples ? passed / samples : null, samples }
+}
+
 /** Expected gate runs G(n) of a batch of n at first-try pass rate p (eject the red owner, re-gate the rest once). */
 function ejectionGateRuns(n: number, p: number): number {
   if (n === 1) return 1

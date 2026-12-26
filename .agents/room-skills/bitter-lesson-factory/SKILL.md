@@ -20,7 +20,7 @@ Reusable loop that ranks the largest guess-based heuristic cluster and replaces 
    - What `0.0%`-FP invariants and rejecting pins hold?
    - What legacy code is deleted and how does the ratchet shrink?
 3. **Approve & build:** emit one 1-tap `<pino-action>` card (except the overnight auto-start below) per [human-only-decisions.md](../room-manager/rules/human-only-decisions.md), then dispatch a disjoint-lease DAG; route any kernel files through [R3-05](../../rules/r3-05-kernel-review.md).
-4. **Verify (`$0`):** run `node scripts/replay-gate2-transcripts.mts --run-dir <dir> --json --fail-on-regression` and require `0` regressions and `0` FP; record the wave with `node scripts/bitter-lesson-factory.mts --record-wave --id <id> --cluster <c> --sha <sha> --replay-json <path>`; then shrink the ratchet via `node scripts/check-bl-heuristic-ratchet.mts --write-baseline`.
+4. **Verify (`$0`):** run `node scripts/replay-gate2-transcripts.mts --run-dir <dir> --json --fail-on-regression` and require `0` regressions and `0` FP; record the wave with `node scripts/bitter-lesson-factory.mts --record-wave --id <id> --cluster <c> --sha <sha> --replay-json <path>`.
 5. **Loop:** automatically pull the next top-ranked cluster from Step 1.
 
 ## Locked Speedups

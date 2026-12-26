@@ -13,6 +13,7 @@ import { attestWireCustody } from '../../../../boundary/transport/broker-wire-cu
 import {
   type JwtCausalCustody,
   type JwtForgeTechnique,
+  probeJwsSha256Of,
   settleJwtOauthBypassCausal,
 } from '../../prove-causal-jwt-producer.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
@@ -37,8 +38,8 @@ import type { RoundState } from '../../prove-round-state.ts'
 
 /**
  * c55 M2 wire-token custody of a `jwt_oauth_bypass` round: the broker wire-custody primitive (`attestWireCustody`)
- * over each recorded exchange. The probe's JWS is the single one its credential plane carried (broker-attested header
- * names plus every header the canonical predicate classified as script-presented); the served digests union every
+ * over each recorded exchange. The probe's JWS is the single distinct one its credential headers (broker-attested names
+ * plus every header the canonical predicate classified as script-presented), query and body carried (C-44); the served digests union every
  * response of the round (the seam's exact-scrubbed view keeps target-returned tokens readable).
  */
 function jwtTokenCustodyOf(
@@ -60,7 +61,7 @@ function jwtTokenCustodyOf(
     })
   }
   return {
-    probeJwsSha256: attest(probe).wireJwt?.jwsSha256 ?? null,
+    probeJwsSha256: probeJwsSha256Of(probe, attest(probe).wireJwt?.jwsSha256 ?? null),
     servedJwsDigests: [...new Set(round.flatMap(ex => attest(ex).servedJwsDigests))].sort(),
   }
 }

@@ -44,7 +44,8 @@ export const KOVO_BOARD_USAGE =
   '(--route, --at or both) | kovo-board leads [--open] | kovo-board claim <lead#> | ' +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
-  'kovo-board route - (stdin rows: METHOD /path file:line [guard])'
+  'kovo-board route METHOD[,METHOD] /path --at <file:line> [guard] ' +
+  '(or - with stdin rows: METHOD[,METHOD] /path file:line [guard])'
 
 /** The `usageError` exit-2 shape of `tool-surface.ts` (not imported: `tool-surface.ts` imports this module). */
 const boardUsageError = (text: string): CodingSwarmToolOutput => ({ exitCode: 2, text })
@@ -66,8 +67,8 @@ const LEAD_ROUTE_HINT =
  * `fact --prelude` also offers the fact to the write-once app prelude every sub-worker opens with. `lead --at file:line`
  * is refused unless the line exists in `/repos`; its area defaults to that file. With an
  * anchor, `--route` may wait: the unrouted lead stays open until `attach` names its request or `acquit` closes it, and
- * the source review never reads it. A lead with neither is refused. `route` registers a stdin batch of
- * source-declared routes with `sources`.
+ * the source review never reads it. A lead with neither is refused. `route` registers one line of source-declared routes,
+ * or a stdin batch of them, with `sources` (`GET,POST /path` is one operation per method).
  *
  * `leads [--open]` lists the whole run's leads with their state, `claim` takes one for this worker, and `acquit` rules a
  * held lead out on a basis the host checks, for the live board only (the post-run blind review still reads its post). A refused verb exits 2 and changes nothing.

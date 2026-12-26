@@ -1,6 +1,6 @@
 /**
  * v4 M7 discovery suite: request path normalization and the ONE canonical declared-spec reader
- * (`declaredSpecDocumentOperations`: YAML, `$ref`, composition, servers base path, Swagger 2 bodies) that Phase-0
+ * (`readDeclaredSpecDocument`: YAML, `$ref`, composition, servers base path, Swagger 2 bodies) that Phase-0
  * declared-surface ingestion and the repo route IR share.
  *
  * Consolidates the former tests/v4-m7-discovery, tests/v4-m7-heldout2 and tests/v4-m7-spa files.
@@ -12,7 +12,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { normalizeEndpointTemplate } from '../src/server/core/dedup/finding-fingerprint.ts'
-import { declaredSpecDocumentOperations } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { readDeclaredSpecDocument } from '../src/server/discovery/graph/world-graph-openapi.ts'
+import { declaredBodySlots } from '../src/server/discovery/graph/world-graph-openapi-body.ts'
 import { parseJsonOrYaml } from '../src/server/discovery/providers/phase0/surface-parsers.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
 import {
@@ -82,13 +83,13 @@ components:
         city:
           type: string
 `
-      const ops = declaredSpecDocumentOperations(asDoc(yaml))
+      const ops = readDeclaredSpecDocument(asDoc(yaml), { kind: 'single_document' }).operations
       assert.equal(ops.length, 1)
       const op = ops[0]!
       assert.equal(op.method, 'PATCH')
       assert.equal(op.routePath, '/v2/profiles/{profileId}', 'servers base path is prefixed; {param} preserved')
       assert.deepEqual(op.params, [{ name: 'profileId', location: 'path' }])
-      assert.deepEqual([...op.bodyKeys].sort(), ['address', 'displayName'], 'allOf + $ref body keys resolve')
+      assert.deepEqual([...declaredBodySlots(op.bodies).map(b => b.name)].sort(), ['address', 'displayName'], 'allOf + $ref body keys resolve')
     })
 
     test('extracts Swagger 2 body and formData parameters through definitions', () => {
@@ -106,9 +107,9 @@ components:
         },
         definitions: { Item: { properties: { title: { type: 'string' }, price: { type: 'number' } } } },
       }
-      const [op] = declaredSpecDocumentOperations(doc)
+      const [op] = readDeclaredSpecDocument(doc, { kind: 'single_document' }).operations
       assert.ok(op)
-      assert.deepEqual([...op.bodyKeys].sort(), ['price', 'title'])
+      assert.deepEqual([...declaredBodySlots(op.bodies).map(b => b.name)].sort(), ['price', 'title'])
       assert.deepEqual(op.params, [{ name: 'attachment', location: 'form' }], 'Swagger 2 formData maps to form')
     })
 

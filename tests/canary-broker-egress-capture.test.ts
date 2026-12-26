@@ -45,7 +45,9 @@ async function post(url: string, body: Buffer | string, headers: Record<string, 
 function soleHit(broker: CanaryBroker, token: string, runId: string) {
   const check = broker.checkCanary(token, { runId })
   assert.equal(check.hits.length, 1)
-  return check.hits[0]!
+  const hit = check.hits[0]!
+  assert.ok(hit.capture !== 'legacy_lossy', 'an in-memory hit keeps its capture bounds')
+  return hit
 }
 
 test('a >4 KiB callback body is echo-scanned past the old window; stored fields never carry the secret', async t => {

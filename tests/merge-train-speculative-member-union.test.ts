@@ -114,7 +114,7 @@ async function runPipeline(t: TestContext, select: SelectMember) {
       dequeueReadyBatch: () => batches.shift() ?? [],
       claimableTickets: () => batches.flat(),
       criticalClaimable: () => false,
-      passRate: lane => ({ lane, p: 1, samples: 10 }),
+      batchPassRate: () => ({ p: 1, samples: 10 }),
       releaseClaims: claims => void batches.unshift([...claims]),
       applyBatchResults: claims => ({
         landed: claims.map(c => c.branch),

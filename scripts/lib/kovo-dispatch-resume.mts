@@ -52,7 +52,9 @@ import {
 } from './landed-on-main.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { type StreamLiveWork, streamLiveWork } from './kovo-dispatch-lease-queue.mts'
+import { createLandingMemo, type LandingMemo } from './landing-judge-memo.mts'
 import { queuePath, readQueue } from './merge-train-queue.mjs'
+import { statCached } from './stat-cached-read.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import {
   type BootIdentity,
@@ -563,13 +565,17 @@ interface ProducerDeps {
 interface ProducerWaiter {
   readonly nodeId: string | null
   readonly say: Say
+  readonly memo: LandingMemo
 }
+
+interface TrainTickets {
+  readonly entries: readonly { readonly branch?: string; readonly state?: string }[]
+}
+const readTrainTickets = statCached(file => readQueue(file) as TrainTickets)
 
 function trainTicketLive(branch: string, env: Env): boolean {
   try {
-    const q = readQueue(queuePath({ ...env })) as {
-      entries: readonly { branch?: string; state?: string }[]
-    }
+    const q = readTrainTickets(queuePath({ ...env }))
     return q.entries.some(e => e.branch === branch && e.state !== 'failed' && e.state !== 'landed')
   } catch {
     return true // an unreadable train queue proves nothing: keep waiting (fail closed)
@@ -577,10 +583,20 @@ function trainTicketLive(branch: string, env: Env): boolean {
 }
 
 /** Why the producer's landing keeps the wait: it landed since `since`, or it cannot be judged (fail closed); else null. */
-function landingHold(branch: string, since: string, deps: ProducerDeps): string | null {
+function landingHold(
+  branch: string,
+  since: string,
+  deps: ProducerDeps,
+  memo: LandingMemo,
+): string | null {
   let v: LandedOnMain
   try {
-    v = branchLanding(branch, since, deps.env, spawnGitRun(deps.repoDir))
+    const records = readTrainLandingRecords(queuePath({ ...deps.env }))
+    const refs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`, ...TRUSTED_MAINLINE_REFS]
+    const inputs = JSON.stringify([since, records.filter(r => r.branch === branch)])
+    v = memo.judge(branch, refs, inputs, () =>
+      branchLanding(branch, since, deps.env, spawnGitRun(deps.repoDir)),
+    )
   } catch (err) {
     return `landing check failed: ${errText(err)}`
   }
@@ -651,7 +667,7 @@ async function producerVerdict(
   if (r.state.kind === 'landed') return { kind: 'waiting', why: 'ledgered landed' }
   const ref = `${STREAM_BRANCH_PREFIX}${stream}`
   if (trainTicketLive(ref, deps.env)) return { kind: 'waiting', why: 'merge-train ticket queued' }
-  const hold = landingHold(ref, r.startedAt, deps)
+  const hold = landingHold(ref, r.startedAt, deps, w.memo)
   if (hold !== null) return { kind: 'waiting', why: hold }
   const reason =
     r.state.kind === 'running' ? 'dispatcher exited before settling the job' : r.state.reason
@@ -702,7 +718,8 @@ async function watchProducers<R>(
   at: { readonly nodeId: string | null; readonly signal: AbortSignal | null },
   wait: (signal: AbortSignal) => Promise<R>,
 ): Promise<WatchedWait<R>> {
-  const w: ProducerWaiter = { nodeId: at.nodeId, say: deps.say }
+  const memo = createLandingMemo(deps.repoDir)
+  const w: ProducerWaiter = { nodeId: at.nodeId, say: deps.say, memo }
   const label = at.nodeId === null ? '' : ` id=${at.nodeId}`
   // Bound before the awaited initial probe: an abort while it runs (or already raised) still reaches the wait.
   const ctl = new AbortController()

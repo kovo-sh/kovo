@@ -20,6 +20,13 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 
+/** Disposal never throws, but a custody file it could not remove is reported: it still holds secrets. */
+function removePersistedCustody(path: string): void {
+  try { rmSync(path, { force: true }) } catch (err) {
+    console.warn(JSON.stringify({ type: 'custody.persisted_file.left_on_disk', error: (err as Error).message }))
+  }
+}
+
 export type PrincipalKind = 'configured_persona' | 'isolated_clone'
 
 export interface Principal {
@@ -302,7 +309,7 @@ export class PrincipalCustodyStore {
     const state = getState(this)
     for (const meta of this.vault.list()) this.vault.revoke(meta.handle)
     state.principals.clear(); state.principalByHandle.clear(); state.scrubHistory.clear()
-    if (state.persistPath) { try { rmSync(state.persistPath, { force: true }) } catch { /* ignore */ } }
+    if (state.persistPath) removePersistedCustody(state.persistPath)
   }
   toJSON(): { runId: string; principalCount: number; principals: Principal[] } {
     const s = getState(this)
@@ -326,7 +333,7 @@ export function disposePrincipalCustodyStore(runId: string, persistDir?: string)
   custodyStoresByRun.delete(key)
   if (store) store.dispose()
   const diskPath = resolvePersistPath(persistDir, safeCustodyRunId(key))
-  if (diskPath) { try { rmSync(diskPath, { force: true }) } catch { /* ignore */ } }
+  if (diskPath) removePersistedCustody(diskPath)
   return Boolean(store)
 }
 export function mergeRunSecretsWithCustody(target: NamedSecret[], latestPersonaSecrets: readonly NamedSecret[], custody?: PrincipalCustodyStore | null): NamedSecret[] {

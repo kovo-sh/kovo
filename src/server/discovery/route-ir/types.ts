@@ -10,7 +10,7 @@
  *   - `inferred` — the record is a lead bound by structure (an SDL field resolved to a resolver member).
  */
 
-import type { DeclaredSecurity, OpenApiServerMount } from '../graph/world-graph-openapi.ts'
+import type { DeclaredSecurity, DeclaredSpecReadGaps, OpenApiServerMount } from '../graph/world-graph-openapi.ts'
 
 declare const declaredTemplateBrand: unique symbol
 
@@ -110,15 +110,13 @@ export interface RouteIRTruncation {
   readonly reason?: string
 }
 
-/** Bounded, value-free diagnostics (counts only; never file contents). */
-export interface RouteIRDiagnostics {
+/**
+ * Bounded, value-free diagnostics (counts and codes only; never file contents). An unresolved `$ref` is a missing
+ * pointer, a URL, a file outside the walk (out of root, symlink, over a ceiling), or any file of an in-memory document.
+ */
+export interface RouteIRDiagnostics extends DeclaredSpecReadGaps {
   /** Documents carrying an OpenAPI / Swagger version marker that did not parse into a `paths` document. */
   readonly parseFailures: number
-  /**
-   * Distinct `$ref`s, per document, that the declared operations reach but nothing resolves: a missing pointer, a URL,
-   * a file outside the walk (out of root, symlink, over a ceiling), or any file reference of an in-memory document.
-   */
-  readonly unresolvedPathRefs: number
 }
 
 /**

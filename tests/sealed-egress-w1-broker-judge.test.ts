@@ -309,11 +309,31 @@ describe('live egress judge', () => {
     const close = run.broker.openSessionEndingRound(RUN, new Set(['bob']))
     await assert.rejects(
       run.ws('r1', BOB_PATH, { sendMessages: [PROMOTE] }),
-      refusedAs('persona_custody_shield'),
+      refusedAs('session_ending_shared_principal'),
     )
     assert.deepEqual(run.live.seen, [])
     close()
     assert.equal((await run.ws('r1', BOB_PATH, { sendMessages: [PROMOTE] })).upgradeStatus, 404)
+  })
+
+  test('G1: the live custody vetoes never judge a hop inside a fork, and still judge one that left it', async t => {
+    const run = await openRun(t, forkableAtS0)
+    await run.attest()
+    const close = run.broker.openSessionEndingRound(RUN, new Set(['bob']))
+    t.after(close)
+    const shielded = refusedAs('session_ending_shared_principal')
+    const fork = { forkDial: run.dial }
+    assert.equal((await run.http('r1', 'PATCH', BOB_PATH, fork)).status, 200)
+    assert.deepEqual(run.fork.writes, [`PATCH ${BOB_PATH}`])
+    // The upgrade reaches the fork, whose app serves no socket on that path.
+    const ws = await run.ws('r1', BOB_PATH, { sendMessages: [PROMOTE] }, run.dial)
+    assert.equal(ws.upgradeStatus, 404)
+    assert.deepEqual(run.fork.seen, [`PATCH ${BOB_PATH}`, `GET ${BOB_PATH}`])
+    // Negative twins: the same write on the live target, and a fork redirect that lands on it, stay shielded.
+    await assert.rejects(run.http('r1', 'PATCH', BOB_PATH), shielded)
+    const escape = `/bounce?to=${encodeURIComponent(`${run.alias}${BOB_PATH}`)}`
+    await assert.rejects(run.http('r1', 'PATCH', escape, fork), shielded)
+    assert.deepEqual(run.live.seen, [])
   })
 
   test('G2: a refusal and a revert exemption stay in their own (run, round)', async t => {

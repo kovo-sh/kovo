@@ -11,14 +11,15 @@ import { existsSync, realpathSync } from 'node:fs'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { spawnEngineArgv } from '../lab/container-engine-runner.ts'
 import { readMountedIpcRef } from './worker-ipc.ts'
-import { cleanupSessionSubdir } from './worker-backend-docker.ts'
-import { removeContainerConfirmed } from './worker-backend-portability.ts'
+import { disposePtcHostDir } from './worker-backend-docker.ts'
+import { removeContainerConfirmed, type WorkerRemoval } from './worker-backend-portability.ts'
 import { typedErrorLinkOf } from './worker-sandbox-startup-error.ts'
 import {
   jobSchema,
   normalizeReposDirKey,
   resultSchema,
   type DockerRunner,
+  type ReposAcquisition,
   type RunRepoSnapshotLease,
   type WorkerHost,
   type WorkerJob,
@@ -96,6 +97,14 @@ function spawnAdmittedWorkerSession(name: string, env: NodeJS.ProcessEnv): Child
   return child
 }
 
+/** The options one container is created with: a staged snapshot replaces the requested source root. */
+export function withStagedRepos(
+  options: WorkerSessionOptions | undefined,
+  repos: ReposAcquisition,
+): WorkerSessionOptions | undefined {
+  return repos.kind === 'staged' ? { ...options, reposDir: repos.mountDir } : options
+}
+
 /** Container lifecycle core owned by one `LinuxWorkerBackend`; sessions open over it (`openWorkerSession`). */
 export class WorkerContainerCore {
   readonly host: WorkerHost
@@ -129,7 +138,7 @@ export class WorkerContainerCore {
   readonly spawnSession: (name: string) => ChildProcess
   private readonly runRepoSnapshots = new Map<string, RunRepoSnapshotLease>()
   readonly activeContainers = new Set<string>()
-  private readonly removals = new Map<string, Promise<void>>()
+  private readonly removals = new Map<string, Promise<WorkerRemoval>>()
 
   constructor(
     input: LinuxWorkerBackendInput,
@@ -180,9 +189,8 @@ export class WorkerContainerCore {
     }
   }
 
-  private acquireRunRepoSnapshot(runKey: string, reposDir: string): RunRepoSnapshotLease | null {
+  private acquireRunRepoSnapshot(runKey: string, reposDir: string): RunRepoSnapshotLease {
     const sourceDir = normalizeReposDirKey(reposDir)
-    if (!sourceDir) return null
     const key = this.runSnapshotKey(runKey, sourceDir)
     const existing = this.runRepoSnapshots.get(key)
     if (existing && !existing.retired && existsSync(existing.prepared.mountDir)) {
@@ -198,7 +206,6 @@ export class WorkerContainerCore {
     const prepared = this.host.prepareReposMount(reposDir, {
       sessionId: `runsnap-${this.instanceId.slice(0, 8)}-${randomUUID().slice(0, 8)}`,
     })
-    if (!prepared) return null
     const lease: RunRepoSnapshotLease = {
       key,
       runKey,
@@ -233,14 +240,14 @@ export class WorkerContainerCore {
   acquireReposForCall(
     options: WorkerSessionOptions | undefined,
     fallbackSessionId: string,
-  ): { mountDir: string; release: () => void } | null {
-    if (!options?.reposDir) return null
+  ): ReposAcquisition {
+    if (options?.reposDir === undefined) return { kind: 'not_requested' }
     const runKey = this.resolveRunKeyForOptions(options)
     if (runKey) {
       const lease = this.acquireRunRepoSnapshot(runKey, options.reposDir)
-      if (!lease) return null
       let released = false
       return {
+        kind: 'staged',
         mountDir: lease.prepared.mountDir,
         release: () => {
           if (released) return
@@ -252,9 +259,9 @@ export class WorkerContainerCore {
     const prepared = this.host.prepareReposMount(options.reposDir, {
       sessionId: fallbackSessionId,
     })
-    if (!prepared) return null
     let released = false
     return {
+      kind: 'staged',
       mountDir: prepared.mountDir,
       release: () => {
         if (released) return
@@ -288,7 +295,32 @@ export class WorkerContainerCore {
     })
   }
 
-  removeContainer(name: string) {
+  /**
+   * Remove a container, then release the host dirs mounted into it and drop it from both ledgers, only once it is
+   * confirmed gone. A `retained` container may still write to its mounts, so all of them stay for the exit reaper.
+   */
+  async teardownContainer(name: string, releaseHostDirs: () => void): Promise<void> {
+    const removal = await this.removeContainer(name)
+    switch (removal.kind) {
+      case 'gone':
+        this.activeContainers.delete(name)
+        this.host.liveContainers.delete(name)
+        releaseHostDirs()
+        return
+      case 'retained':
+        console.warn(
+          `[worker-docker] container ${removal.name} not confirmed removed; left to the exit reaper:`,
+          removal.error,
+        )
+        return
+      default: {
+        const unreachable: never = removal
+        throw new Error(`unhandled worker removal ${JSON.stringify(unreachable)}`)
+      }
+    }
+  }
+
+  private removeContainer(name: string): Promise<WorkerRemoval> {
     const existing = this.removals.get(name)
     if (existing) return existing
     // A failed/aborted create may still materialize daemon-side: the confirmed removal retries once after a delay.
@@ -347,19 +379,17 @@ export class WorkerContainerCore {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     // Spilled bodies are read from the host dir mounted at /kovo-ipc (never `docker exec`).
     const scratchSessionId = `run-${randomUUID()}`
-    let cleanupDir: string | undefined
-    let repoAcquisition: { mountDir: string; release: () => void } | null = null
+    let ipcDir: string | undefined
+    let repos: ReposAcquisition = { kind: 'not_requested' }
     this.activeContainers.add(name)
     this.host.trackLiveContainer(name)
     try {
-      const ipc = this.host.makeOneShotIpcDir(scratchSessionId)
-      cleanupDir = ipc.cleanupDir
-      repoAcquisition = this.acquireReposForCall(options, scratchSessionId)
-      const effectiveOptions = repoAcquisition
-        ? { ...options, reposDir: repoAcquisition.mountDir }
-        : options
+      ipcDir = this.host.makeOneShotIpcDir(scratchSessionId)
+      this.host.trackLiveStagedRepoDir(ipcDir)
+      repos = this.acquireReposForCall(options, scratchSessionId)
+      const effectiveOptions = withStagedRepos(options, repos)
       await this.docker(
-        this.containerCreateArgs(name, job.assignmentId, [], effectiveOptions, ipc.ipcDir),
+        this.containerCreateArgs(name, job.assignmentId, [], effectiveOptions, ipcDir),
         deadline,
       )
       const result = await this.docker(
@@ -369,16 +399,15 @@ export class WorkerContainerCore {
       )
       const parsed = JSON.parse(result) as Record<string, unknown>
       if (parsed.resultRef) {
-        return resultSchema.parse(readMountedIpcRef(ipc.ipcDir, parsed.resultRef))
+        return resultSchema.parse(readMountedIpcRef(ipcDir, parsed.resultRef))
       }
       return resultSchema.parse(parsed)
     } finally {
       // The container goes first: it may still write to its mounts, and it stays in the live ledger until it is gone.
-      await this.removeContainer(name)
-      this.activeContainers.delete(name)
-      this.host.liveContainers.delete(name)
-      if (cleanupDir) cleanupSessionSubdir(cleanupDir, this.host.env)
-      repoAcquisition?.release()
+      await this.teardownContainer(name, () => {
+        disposePtcHostDir(this.host, ipcDir)
+        if (repos.kind === 'staged') repos.release()
+      })
     }
   }
 }

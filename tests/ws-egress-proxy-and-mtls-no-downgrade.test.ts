@@ -287,7 +287,7 @@ test('graphql-ws conversation dials through a SOCKS5 proxy', async () => {
     { dialect: 'graphql-ws', query: 'subscription { n }' },
     AbortSignal.timeout(4_000),
   )
-  assert.equal(out.graphqlWs?.outcome, 'completed')
+  assert.deepEqual(out.graphqlWs?.end, { kind: 'server_complete' })
   assert.equal(out.graphqlWs?.nextCount, 1)
   assert.deepEqual(targets, [`127.0.0.1:${port}`])
   assert.deepEqual(

@@ -2,7 +2,7 @@
  * kovo-dispatch queue mode (THROUGHPUT-WAVE3 C): `--after-branch <branch>` / `--wait-leases` / per-job
  * `"afterBranches"` let a downstream dispatch be issued ONCE and park on disk/git state (zero LLM tokens) until
  *   1. every after-branch landed on a trusted mainline ref (`refs/heads/main` / `refs/remotes/origin/main`, refreshed by
- *      one `git fetch origin main --quiet` per poll) per the ONE landed-on-main primitive (landed-on-main.mts: own
+ *      one `git fetch origin main --quiet` shared by every waiting dispatcher: shared-main-fetch.mts) per the ONE landed-on-main primitive (landed-on-main.mts: own
  *      commits past the fork point AND reachable from main, or a merge-train MERGED record for this branch + tip). An
  *      unstarted branch (ref absent, or freshly cut with no own commits) keeps waiting (fail closed); stream names are
  *      reused (QA 05f8bdf44), so a landing counts only if its tip was committed at/after the dispatcher registered the
@@ -28,6 +28,8 @@
  * (`DEADLOCK_MISSING_AFTER_BRANCH`: a renamed or never-dispatched producer) instead of parking for the whole budget.
  * One `QUEUE_WAIT` line when it starts blocking, one `QUEUE_READY waited_s=<n>` on release; `maxWaitSec` elapsing fails
  * closed (`QUEUE_WAIT_TIMEOUT`, exit QUEUE_WAIT_TIMEOUT_EXIT_CODE).
+ * A park sleeps until a landing, a main ref move or a finished DAG node (path-wake.mts), with the jittered poll behind it;
+ * an after-branch is judged again only when a ref it reads moved (landing-judge-memo.mts): an idle poll spawns nothing.
  *
  * The run descriptors are read through kovo-dispatch-dag-inbox.mts, loaded lazily: that module top-level-awaits
  * kovo-dispatch-dag.mjs, which imports this one (a static edge would deadlock module evaluation).
@@ -57,12 +59,24 @@ import {
   staleTipReapVerdict,
 } from './queue-stale-tip-reap.mts'
 import { parkedRedispatchPid, registerParkedRedispatch } from './queue-parked-redispatch.mts'
+import { join } from 'node:path'
+import { DRAINER_WAKE_STAMP } from './drainer-wake.mts'
+import { resolveKovoStateDir, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
+import {
+  createLandingMemo,
+  gitCommonDir,
+  type LandingMemo,
+  NO_LANDING_MEMO,
+} from './landing-judge-memo.mts'
+import { mainLandingPathsIn } from './main-landing-bus.mts'
+import { JITTER_FLOOR, jittered, openPathWake, type PathWake } from './path-wake.mts'
+import { fetchMainAlone, refreshMain } from './shared-main-fetch.mts'
 
 const { leaseGlobsOverlap } = (await import(
   new URL('./kovo-dispatch-greening.mjs', import.meta.url).href
 )) as { leaseGlobsOverlap(a: string, b: string): boolean }
 
-/** Default poll period: one readdir + a few git plumbing calls, $0. */
+/** Default poll period (the re-check behind the wake): one readdir + a few stats, $0. */
 export const QUEUE_POLL_MS = 15_000
 /** Operator wall-clock budget before the queue fails closed (2h default, `--queue-max-wait-sec`). */
 export const QUEUE_WAIT_BUDGET_SEC = 7200
@@ -121,20 +135,27 @@ export function isBranchLandedOnMain(
     witnessed: WitnessedTips
     /** ISO-8601 instant the wait was registered: the freshness anchor (see header). */
     registeredAt: string
+    memo: LandingMemo
   },
 ): BranchQueueLanding {
   let first: BranchQueueLanding | null = null
   for (const branch of branchCandidates(branchName)) {
-    const v = landedOnMain(
-      {
-        branch,
-        tipRefs: [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`],
-        mainRefs: TRUSTED_MAINLINE_REFS,
-        landingRecords: ctx.landingRecords,
-        witnessedTip: ctx.witnessed.get(branch) ?? null,
-        freshness: { kind: 'committed-since', since: ctx.registeredAt },
-      },
-      ctx.git,
+    const tipRefs = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]
+    const landingRecords = ctx.landingRecords.filter(r => r.branch === branch)
+    const witnessedTip = ctx.witnessed.get(branch) ?? null
+    const inputs = JSON.stringify([landingRecords, witnessedTip, ctx.registeredAt])
+    const v = ctx.memo.judge(branch, [...tipRefs, ...TRUSTED_MAINLINE_REFS], inputs, () =>
+      landedOnMain(
+        {
+          branch,
+          tipRefs,
+          mainRefs: TRUSTED_MAINLINE_REFS,
+          landingRecords,
+          witnessedTip,
+          freshness: { kind: 'committed-since', since: ctx.registeredAt },
+        },
+        ctx.git,
+      ),
     )
     if (v.kind === 'pending' && v.reason === 'not_on_main') ctx.witnessed.set(branch, v.tip)
     if (v.kind === 'landed') return { ...v, branch }
@@ -381,22 +402,35 @@ export type QueueWaitResult =
       pending: string
     }
 
-function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  return new Promise(resolveSleep => {
-    if (signal?.aborted) return resolveSleep()
-    const done = () => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', done)
-      resolveSleep()
-    }
-    const timer = setTimeout(done, ms)
-    signal?.addEventListener('abort', done, { once: true })
-  })
+/** The files whose change can end a park: our train's landings, the main refs, and a DAG node finishing somewhere. */
+function wakeFiles(o: QueueWaitOptions): string[] {
+  const env = { ...o.env }
+  const common = gitCommonDir(o.repoDir)
+  return [
+    mainLandingPathsIn(resolveMergeTrainQueueDir(env)).logPath,
+    join(resolveKovoStateDir(env), DRAINER_WAKE_STAMP),
+    ...(common === null ? [] : TRUSTED_MAINLINE_REFS.map(ref => join(common, ref))),
+  ]
 }
 
 /** Block until every after-branch landed and (under waitLeases) no live run holds an overlapping lease. */
 export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<QueueWaitResult> {
+  // Open before the first check, so a landing during a check still wakes.
+  const wake = openPathWake(wakeFiles(o), (dir, why) =>
+    o.log(`${PRE} QUEUE_WATCH_FAILED dir=${dir} error=${JSON.stringify(why)} (polling only)`),
+  )
+  try {
+    return await parkUntilClear(o, wake)
+  } finally {
+    wake.close()
+  }
+}
+
+async function parkUntilClear(o: QueueWaitOptions, wake: PathWake): Promise<QueueWaitResult> {
   const git = o.git ?? spawnGitRun(o.repoDir)
+  // An injected git answers for a repo of its own: nothing it says is shared with, or read from, the real one.
+  const real = o.git === undefined
+  const memo = real ? createLandingMemo(o.repoDir) : NO_LANDING_MEMO
   const isPidAlive = o.isPidAlive ?? ownerAlive
   const now = o.now ?? Date.now
   const label = o.nodeId === undefined ? '' : ` id=${o.nodeId}`
@@ -434,9 +468,13 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
     const deadlocked: string[] = []
     let landingRecords: readonly LandingRecord[] = []
     if (o.afterBranches.length) {
-      const fetch = git(['fetch', 'origin', 'main', '--quiet'])
-      if (fetch.status !== 0)
-        notice('fetch', `${PRE} QUEUE_FETCH_FAILED${label} ${JSON.stringify(fetch.stderr.trim())}`)
+      // As old as the shortest re-check: a lone waiter fetches on every poll, many share one.
+      const maxAgeMs = o.pollMs * JITTER_FLOOR
+      const fetch = real
+        ? await refreshMain({ git, repoDir: o.repoDir, env: o.env, maxAgeMs })
+        : fetchMainAlone(git)
+      if (fetch.kind === 'failed')
+        notice('fetch', `${PRE} QUEUE_FETCH_FAILED${label} ${JSON.stringify(fetch.detail)}`)
       // An unreadable record source is reported; it can only withhold a landing, never grant one.
       landingRecords = await loadRecords().catch((err: unknown) => {
         notice(
@@ -458,6 +496,7 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
         landingRecords,
         witnessed,
         registeredAt: o.registeredAt,
+        memo,
       })
       if (busy || owner !== null) quietSince.delete(b)
       else if (!quietSince.has(b)) quietSince.set(b, now())
@@ -555,7 +594,7 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
       o.log(`${PRE} QUEUE_WAIT_TIMEOUT${label} waited_s=${waited()} pending=${JSON.stringify(why)}`)
       return { ok: false, reason: 'timeout', waitedSec: waited(), pending: why }
     }
-    await abortableSleep(Math.min(o.pollMs, remainingMs), o.signal)
+    await wake.wait(Math.min(jittered(o.pollMs), remainingMs), o.signal)
   }
 }
 

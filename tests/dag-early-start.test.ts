@@ -390,6 +390,7 @@ describe('replayOwnChange', () => {
       worktree: wt,
       startBase: f.base,
       landedMain: main,
+      ownBase: null,
     }
     assert.deepEqual(replayOwnChange(git, at), {
       kind: 'conflict',

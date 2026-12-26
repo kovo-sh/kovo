@@ -127,6 +127,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       wireRoute: '/api/notes/:id',
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectLocationTemplate: null,
+      allowedMethods: [],
     })
   })
 

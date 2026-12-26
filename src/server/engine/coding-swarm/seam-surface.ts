@@ -179,10 +179,13 @@ export function bumpSurfaceTopology(
   bump('surface.openapi_routes.records', t.openapiRoutes.records.length)
   const dropped = t.openapiRoutes.truncated.reduce((n, x) => n + x.dropped, 0)
   if (dropped > 0) bump('surface.openapi_routes.truncated', dropped)
-  const { parseFailures, unresolvedPathRefs } = t.openapiRoutes.diagnostics
+  const { parseFailures, unresolvedPathRefs, incompleteBodies, serverMountGaps } =
+    t.openapiRoutes.diagnostics
   if (parseFailures > 0) bump('surface.openapi_routes.parse_failures', parseFailures)
   if (unresolvedPathRefs > 0)
     bump('surface.openapi_routes.unresolved_path_refs', unresolvedPathRefs)
+  if (incompleteBodies > 0) bump('surface.openapi_routes.incomplete_bodies', incompleteBodies)
+  for (const gap of serverMountGaps) bump(`surface.openapi_routes.server_mount_gap.${gap}`)
   // Why an empty declared-spec walk is empty (counts-only): no spec-kind file vs non-spec JSON/YAML vs ceiling drops.
   const { eligibleFiles, ineligibleFiles, emptyReason } = t.openapiRoutes.coverage
   bump('surface.openapi_routes.eligible_files', eligibleFiles)
