@@ -218,7 +218,7 @@ describe('C3-M5: finder and prover sub-workers through the real engine', () => {
 
 describe('C3-M5: mode resolution and framing', () => {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
-  const { seq: lead } = board.postLead('w9', 'src/items', 'owner check skipped').event
+  const { seq: lead } = board.postLead('w9', 'src/items', 'owner check skipped', { kind: 'model_authored' }).event
   const modeOf = (args: Readonly<Record<string, unknown>>): string => {
     const focus = parseSpawnFocus(args, board, () => null)
     return typeof focus === 'string' ? focus : focus.mode

@@ -322,7 +322,7 @@ describe('(f) a child re-reads the board before it exits', () => {
 
   test('a lead that landed during the last reply gets one more turn', async () => {
     const { transcripts, report } = await runChild(board =>
-      board.postLead('w9', 'src/api', 'owner check skipped on PATCH'),
+      board.postLead('w9', 'src/api', 'owner check skipped on PATCH', { kind: 'model_authored' }),
     )
     assert.equal(transcripts.length, 2)
     assert.match(transcripts[1]!, /Board update .*\n.*owner check skipped on PATCH/)

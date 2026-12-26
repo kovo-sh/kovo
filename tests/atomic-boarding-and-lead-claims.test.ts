@@ -80,7 +80,7 @@ describe('recordBoardConfirmation: board and ledger move together', () => {
 describe('boardLeadRows: raw lead notes, no host claim fold', () => {
   it('lists every lead note in board order without its kind / audience tags; other notes never appear', () => {
     const board = newBoard()
-    board.postLead('w9', 'src/billing', 'lead', {
+    board.postLead('w9', 'src/billing', 'lead', { kind: 'model_authored' }, {
       origin: null,
       route: operationKey('GET /billing'),
       oracle: null,
@@ -88,7 +88,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
     board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))
-    board.postLead('w1', 'src', 'second', { origin: null, route: null, oracle: 'bola' })
+    board.postLead('w1', 'src', 'second', { kind: 'model_authored' }, { origin: null, route: null, oracle: 'bola' })
     const rows = boardLeadRows(board.readDeltaSince(0).events)
     assert.deepEqual(
       rows.map(({ seq: _seq, ...row }) => row),
@@ -150,7 +150,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       leadPacket: () => null,
       now: () => 0,
     })
-    board.postLead('w9', 'src', 'lead', {
+    board.postLead('w9', 'src', 'lead', { kind: 'model_authored' }, {
       origin: null,
       route: operationKey('GET /api'),
       oracle: 'bola',

@@ -78,7 +78,7 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
 
 test('regex-free board renders a lead without parsing it and refuses use after dispose', () => {
   const board = new SwarmBoard(() => assert.fail('unexpected truncation'))
-  assert.equal(board.postLead('w1', 'area-2', 'inspect concrete boundary').kind, 'posted')
+  assert.equal(board.postLead('w1', 'area-2', 'inspect concrete boundary', { kind: 'model_authored' }).kind, 'posted')
   assert.equal(board.readDeltaSince(0).events[0]?.kind, 'note')
   board.dispose()
   assert.throws(() => board.releaseAttempt('w1'))

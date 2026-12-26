@@ -40,7 +40,7 @@ describe('deleted spawn cages', () => {
     for (const token of ['lens', 'audit', 'lease', 'overlapping a running'])
       assert.equal(schema.includes(token), false, token)
     const board = newBoard()
-    const lead = board.postLead('w9', 'src/items', 'free-text hunch').event
+    const lead = board.postLead('w9', 'src/items', 'free-text hunch', { kind: 'model_authored' }).event
     const parse = (args: Readonly<Record<string, unknown>>) =>
       parseSpawnFocus(args, board, () => null)
     const focus = parse({ lens: 'nope', lead: lead.seq })

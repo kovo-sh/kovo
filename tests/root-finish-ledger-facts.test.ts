@@ -163,7 +163,7 @@ describe('(c) finish_scan spills every raw finish fact, unclipped, and is never 
       count: 9 - i,
     }))
     const h = harness(12, repeated)
-    for (let i = 0; i < 12; i += 1) h.board.postLead('w1', `src/area${i}`, `lead ${i}`)
+    for (let i = 0; i < 12; i += 1) h.board.postLead('w1', `src/area${i}`, `lead ${i}`, { kind: 'model_authored' })
     const dir = mkdtempSync(join(tmpdir(), 'kovo-finish-facts-'))
     try {
       h.root.bindSharedPlane({ hostDir: dir, mountedAt: '/kovo-shared' })

@@ -316,7 +316,7 @@ describe('SwarmBoard scoped deltas and canonical areas', () => {
 describe('raw board lead counts', () => {
   it('board_leads counts every lead note: a covering spawn never clears one host-side', async () => {
     const { board, root } = harness({ explicitOverride: 5 })
-    board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
+    board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     assert.match(root.hostFacts(), / board_leads=1 /)
     await root.dispatch(call('spawn_worker', { area: 'src/billing', brief: 'b' }))
     assert.match(root.hostFacts(), / board_leads=1 /, 'the Root judges coverage, not the host')
@@ -377,7 +377,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     const lead = board.postLead(
       'host',
       WHOLE_TARGET_LEASE_AREA,
-      'cross-principal 2xx on GET /api/x',
+      'cross-principal 2xx on GET /api/x', { kind: 'model_authored' },
     )
     assert.equal(lead.kind, 'posted')
     const delivered = board.readScopedDeltaFor('w1', 0).events
@@ -435,7 +435,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
       return [r.openLeadCount, r.openLeads.map(l => l.seq)]
     }
     try {
-      board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
+      board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
       assert.deepEqual(await leadsOf(), [1, [1]], 'a new lead is delivered once')
       assert.deepEqual(await leadsOf(), [1, []], 'no re-delivery')
       assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 0)

@@ -276,6 +276,17 @@ interface SourceLeadFacts {
 }
 
 /**
+ * Who wrote a board lead's text. Every `SwarmBoard.postLead` names it: a host note posted under a worker's id is never
+ * read as that worker's finding.
+ */
+export type LeadAuthorship =
+  | { readonly kind: 'model_authored' }
+  /** A shared-explore write the host refused before the wire (`[refused_write]`). */
+  | { readonly kind: 'host_refused_write' }
+  /** A bound wire anomaly of the run's route ledger (`[wire_fact]`). */
+  | { readonly kind: 'host_wire_anomaly' }
+
+/**
  * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
  * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
  */
@@ -288,6 +299,9 @@ export type RuntimeSourceLead =
       readonly attachedFrom: number | null
     })
   | (SourceLeadFacts & {
-      /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
-      readonly source: 'final_reply' | 'wire_fact'
+      /**
+       * `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. `refused_write`: the
+       * host's note of a refused shared-explore write. Neither is a model's claim, so no source review reads one.
+       */
+      readonly source: 'final_reply' | 'wire_fact' | 'refused_write'
     })
