@@ -551,7 +551,7 @@ describe('field_scope_rls owner canary selection over several planted fields', (
 /** The claim decoder: a numeric id the response served is as good as its text; a key holding a "." has no spelling. */
 describe('field_scope_rls claim decoding', () => {
   const NUMERIC = 42
-  const numericArms = (probe: Arm = suggest()): readonly Arm[] =>
+  const numericArms = (probe: Arm = suggest()): Arm[] =>
     tpArms().map(a => {
       const x = a.id === suggest().id ? { ...a, res: probe.res } : a
       const res = JSON.parse(JSON.stringify(x.res).replaceAll(`"${OBJ}"`, String(NUMERIC)))
