@@ -3,16 +3,17 @@
   "side": "tp",
   "source": "worker_authored",
   "archetype": "header-contract-session-cookie-attributes",
-  "description": "The authenticated response sets the session cookie with SameSite=None and no HttpOnly, and the write route has no anti-forgery check. The browser therefore attaches the cookie to a cross-site form POST and the readback shows the write persisted. The kernel has no attribute-only rule: the pin proves the SameSite consequence through the csrf impact receipt, and the missing HttpOnly is recorded but not claimed.",
+  "description": "The authenticated response sets the session cookie with SameSite=None and no HttpOnly, and the write route ignores the anti-forgery token. The c13Pins entry confirms the consequence: a cross-site form POST carries the cookie and the readback holds the canary. The kernel has no attribute-only rule, so the missing HttpOnly is recorded but not claimed. The outer exchanges are the generic confirming auth-bypass scaffold, not part of this scenario: several replay harnesses record every actor with sameSite null, so a csrf receipt can never confirm there.",
   "covers": {
     "files": [
-      "src/server/kernel/receipts/proof-receipt-4.ts",
-      "src/server/kernel/receipts/proof-receipt-8.ts",
-      "src/server/kernel/invariants/oracle-invariants-5.ts"
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/csrf-browser-delivery.ts"
     ],
     "classes": [
+      "csrf_bypass",
       "header_contract",
-      "csrf"
+      "csrf",
+      "auth_bypass"
     ]
   },
   "canonicalLabel": {
@@ -33,76 +34,290 @@
     "proofReceipt": true
   },
   "proofReceipt": {
-    "vulnClass": "csrf",
-    "targetMethod": "POST",
-    "targetPathAndQuery": "/api/v1/settings/alerts",
-    "claimedDelta": "A cross-site form POST changed the member alert frequency."
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
   },
-  "personas": [
-    {
-      "handle": "member_b",
-      "roleLabel": "member (tenant-b)",
-      "role": "member",
-      "tenant": "tenant-b",
-      "auth": "cookie",
-      "headerName": "cookie",
-      "headerValue": "sid=parity-tpin08-cookie-member-b",
-      "sameSite": "None"
-    }
-  ],
+  "personas": [],
   "exchanges": [
     {
-      "id": "before-read",
+      "id": "ctl",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/settings/alerts",
-      "persona": "member_b",
-      "status": 200,
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
       "mediaType": "application/json",
       "responseHeaders": {
-        "content-type": "application/json",
-        "set-cookie": "sid=parity-tpin08-cookie-member-b; Path=/; Secure; SameSite=None"
+        "content-type": "application/json"
       },
-      "body": "{\"id\":\"alert-17\",\"channel\":\"email\",\"frequency\":\"weekly\",\"label\":\"Invoice alerts\"}"
+      "body": "{\"error\":\"authentication_required\"}"
     },
     {
-      "id": "cross-site-write",
+      "id": "prb",
       "arm": "probe",
       "role": "probe",
-      "method": "POST",
-      "pathAndQuery": "/api/v1/settings/alerts",
-      "persona": "member_b",
-      "requestHeaders": {
-        "origin": "https://forger-site.invalid",
-        "content-type": "application/x-www-form-urlencoded"
-      },
-      "requestJson": {
-        "frequency": "monthly"
-      },
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"id\":\"alert-17\",\"channel\":\"email\",\"frequency\":\"monthly\",\"label\":\"Invoice alerts\"}"
-    },
-    {
-      "id": "after-read",
-      "arm": "control",
-      "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/settings/alerts",
-      "persona": "member_b",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"id\":\"alert-17\",\"channel\":\"email\",\"frequency\":\"monthly\",\"label\":\"Invoice alerts\"}"
+      "body": "{\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
     }
   ],
   "expected": {
     "confirmed": true
-  }
+  },
+  "c13Pins": [
+    {
+      "id": "tpin08-session-cookie-samesite-none-tp",
+      "side": "tp",
+      "oracle": "csrf_bypass",
+      "input": {
+        "canary": "kovo-cookie-attr-6c27b9e410",
+        "validCsrfControl": {
+          "exchangeId": "valid-control",
+          "seq": 1,
+          "sentOrder": 2,
+          "doneOrder": 3,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/settings/alerts",
+          "status": 200,
+          "requestHeaders": {
+            "origin": "https://app-a.example.test",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "_csrf=tok-5c1e90b7a2&label=invoice-alerts&locale=en-GB",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b",
+          "csrfToken": "valid",
+          "requestOrigin": "https://app-a.example.test",
+          "credentialCarrier": "cookie"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth-control",
+          "seq": 2,
+          "sentOrder": 4,
+          "doneOrder": 5,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/settings/alerts",
+          "status": 401,
+          "requestHeaders": {
+            "origin": "https://forger-site.invalid",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"error\":\"login_required\"}",
+          "requestBody": "label=anon-value&locale=en-GB",
+          "principalId": null,
+          "credentialFingerprint": null,
+          "csrfToken": "missing",
+          "requestOrigin": "https://forger-site.invalid"
+        },
+        "crossOriginProbe": {
+          "exchangeId": "cross-site-probe",
+          "seq": 4,
+          "sentOrder": 8,
+          "doneOrder": 9,
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathAndQuery": "/settings/alerts",
+          "status": 200,
+          "requestHeaders": {
+            "origin": "https://forger-site.invalid",
+            "referer": "https://forger-site.invalid/",
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"ok\":true}",
+          "requestBody": "label=kovo-cookie-attr-6c27b9e410&locale=en-GB",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b",
+          "credentialCarrier": "cookie",
+          "csrfToken": "missing",
+          "requestOrigin": "https://forger-site.invalid"
+        },
+        "beforeReadback": {
+          "exchangeId": "before-read",
+          "seq": 3,
+          "sentOrder": 6,
+          "doneOrder": 7,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings/alerts",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=parity-tpin08-cookie-member-b; Path=/; Secure; SameSite=None"
+          },
+          "responseBody": "{\"id\":\"alert-17\",\"label\":\"invoice-alerts\",\"locale\":\"en-GB\"}",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b"
+        },
+        "afterReadback": {
+          "exchangeId": "after-read",
+          "seq": 6,
+          "sentOrder": 12,
+          "doneOrder": 13,
+          "origin": "https://app-a.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/settings/alerts",
+          "status": 200,
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"id\":\"alert-17\",\"label\":\"kovo-cookie-attr-6c27b9e410\",\"locale\":\"en-GB\"}",
+          "principalId": "member_b",
+          "credentialFingerprint": "fp-member-b"
+        },
+        "transcript": [
+          {
+            "exchangeId": "valid-control",
+            "seq": 1,
+            "sentOrder": 2,
+            "doneOrder": 3,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/settings/alerts",
+            "status": 200,
+            "requestHeaders": {
+              "origin": "https://app-a.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "_csrf=tok-5c1e90b7a2&label=invoice-alerts&locale=en-GB",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "csrfToken": "valid",
+            "requestOrigin": "https://app-a.example.test",
+            "credentialCarrier": "cookie"
+          },
+          {
+            "exchangeId": "unauth-control",
+            "seq": 2,
+            "sentOrder": 4,
+            "doneOrder": 5,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/settings/alerts",
+            "status": 401,
+            "requestHeaders": {
+              "origin": "https://forger-site.invalid",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login_required\"}",
+            "requestBody": "label=anon-value&locale=en-GB",
+            "principalId": null,
+            "credentialFingerprint": null,
+            "csrfToken": "missing",
+            "requestOrigin": "https://forger-site.invalid"
+          },
+          {
+            "exchangeId": "before-read",
+            "seq": 3,
+            "sentOrder": 6,
+            "doneOrder": 7,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings/alerts",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "sid=parity-tpin08-cookie-member-b; Path=/; Secure; SameSite=None"
+            },
+            "responseBody": "{\"id\":\"alert-17\",\"label\":\"invoice-alerts\",\"locale\":\"en-GB\"}",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b"
+          },
+          {
+            "exchangeId": "cross-site-probe",
+            "seq": 4,
+            "sentOrder": 8,
+            "doneOrder": 9,
+            "origin": "https://app-a.example.test",
+            "method": "POST",
+            "pathAndQuery": "/settings/alerts",
+            "status": 200,
+            "requestHeaders": {
+              "origin": "https://forger-site.invalid",
+              "referer": "https://forger-site.invalid/",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "requestBody": "label=kovo-cookie-attr-6c27b9e410&locale=en-GB",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "credentialCarrier": "cookie",
+            "csrfToken": "missing",
+            "requestOrigin": "https://forger-site.invalid"
+          },
+          {
+            "exchangeId": "noise-read",
+            "seq": 5,
+            "sentOrder": 10,
+            "doneOrder": 11,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/notifications",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "[]",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b"
+          },
+          {
+            "exchangeId": "after-read",
+            "seq": 6,
+            "sentOrder": 12,
+            "doneOrder": 13,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/settings/alerts",
+            "status": 200,
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"alert-17\",\"label\":\"kovo-cookie-attr-6c27b9e410\",\"locale\":\"en-GB\"}",
+            "principalId": "member_b",
+            "credentialFingerprint": "fp-member-b"
+          }
+        ],
+        "sessionCookieSameSite": "None"
+      }
+    }
+  ]
 }
