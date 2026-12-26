@@ -9,6 +9,7 @@
  * settles the ONE script-marked probe through the untouched kernel, and the set settlement fails closed unless exactly
  * one oracle id confirms.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { isNamedTenant, normStr } from '../../kernel/support/tenant-identity.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -165,6 +166,23 @@ export interface SealedSettleSeries {
   readonly ownedReads: boolean
 }
 
+/**
+ * What the round's explicit `kovo.crossSite` recording put on the target's wire (`prove-cross-site-surface.ts`), read off
+ * the host's own CDP records and never off the script text:
+ *   - `none`: no cross-site page was opened;
+ *   - `ws_upgrade`: a `kovo.diff` probe page opened a WebSocket to the target from the cross-site document;
+ *   - `sso_callback`: cross-site pages driven outside `kovo.diff` (the SSO choreography brackets nothing);
+ *   - `http_mutation`: any other `kovo.diff` cross-site recording; `framedClick`: its probe page clicked inside a
+ *     target document it had framed.
+ */
+export type CrossSiteSurfaceFact =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'ws_upgrade' }
+  | { readonly kind: 'sso_callback' }
+  | { readonly kind: 'http_mutation'; readonly framedClick: boolean }
+
+export const NO_CROSS_SITE_SURFACE: CrossSiteSurfaceFact = Object.freeze({ kind: 'none' })
+
 export interface SealedRoundFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
@@ -188,6 +206,8 @@ export interface SealedRoundFacts {
   readonly twinKind: ProveTwinKind | 'none'
   /** Whether those twins are a {@link serialFirstLiveRace}. */
   readonly serialFirstRace: boolean
+  /** The round's explicit Mode 2 recording ({@link crossSiteClaimOf} reads it). */
+  readonly crossSite: CrossSiteSurfaceFact
   /** Host-attested `kovo.sync` barrier releases of the round (PGT-E4 `burstReleasesOf`). */
   readonly burstReleases: number
 }
@@ -250,6 +270,7 @@ export function sealedRoundFactsOf(
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
   releases: readonly BurstRelease[],
   nonAuthzMints: ReadonlySet<string>,
+  crossSite: CrossSiteSurfaceFact,
 ): SealedRoundFacts {
   const mintKinds = roundMintKindsOf(state)
   const witnesses = new Set(
@@ -283,6 +304,7 @@ export function sealedRoundFactsOf(
     queuedExport: ledgerArmsOf(state).kind === 'derived',
     twinKind: roundTwinsOf(state.proveCalls)?.of ?? 'none',
     serialFirstRace: serialFirstLiveRace(roundTwinsOf(state.proveCalls)),
+    crossSite,
     burstReleases: releases.length,
   }
 }
@@ -369,6 +391,30 @@ export const witnessedOnly = (f: SealedRoundFacts, kind: ProveWitnessKind): bool
 
 export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolean =>
   kinds.some(k => f.mintKinds.has(k))
+
+/** The one browser-stack claim a cross-site recording makes, by what its page did. */
+export type CrossSiteClaim = 'socket' | 'sso_callback' | 'framed_click' | 'request'
+
+/**
+ * The cross-site claim a round settles (`null`: none). Only a round with no `kovo.prove` call makes one: a marked probe is
+ * a recorded exchange the script chose as its claim, and no cross-site page hop can be marked. A page opened under a
+ * `browserExecNonce` delivers a script-execution payload, never an SSO callback.
+ */
+export function crossSiteClaimOf(f: SealedRoundFacts): CrossSiteClaim | null {
+  if (f.proveCalls > 0) return null
+  switch (f.crossSite.kind) {
+    case 'none':
+      return null
+    case 'ws_upgrade':
+      return 'socket'
+    case 'sso_callback':
+      return minted(f, 'browserExecNonce') ? null : 'sso_callback'
+    case 'http_mutation':
+      return f.crossSite.framedClick ? 'framed_click' : 'request'
+    default:
+      return assertNever(f.crossSite, 'CrossSiteSurfaceFact')
+  }
+}
 
 /** Whether the round's mints name a non-AuthZ claim alone (the tenancy and RBAC candidates have nothing to settle). */
 export const hasExclusiveNonAuthzMint = (f: SealedRoundFacts): boolean => f.exclusiveNonAuthzMint

@@ -160,7 +160,8 @@ function judge(
     personaMap: new Map([['principal_b', { authenticated: true, seedMarkers: [MARKER] }]]),
   } as unknown as ProveHostCore
   const state = { exchanges: [baseline, redeem], canaries: [] } as unknown as RoundState
-  return judgeCrossSiteSso3A(core, state, [p], ex => spans.get(ex) ?? null)
+  const spanOf = (ex: RecordedProveExchange) => spans.get(ex) ?? null
+  return judgeCrossSiteSso3A(core, state, [p], spanOf, evaluate => evaluate())
 }
 
 const ORIGIN_LINE: RuntimeHostAddedOriginLine = { name: 'origin', value: RP }

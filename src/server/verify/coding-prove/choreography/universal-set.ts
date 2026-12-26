@@ -10,6 +10,7 @@ import type { UniversalRoleSlots } from '../oracle-module-contract.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
+  crossSiteClaimOf,
   hasExclusiveNonAuthzMint,
   type OracleCitation,
   type SealedRoundFacts,
@@ -56,6 +57,17 @@ export function unsettledCandidatesOf(
 const AMBIGUOUS_MULTI_ORACLE = 'ambiguous_multi_oracle'
 const UNIVERSAL_NO_CANDIDATE = 'universal_no_candidate'
 
+/** A round names its claim by a `kovo.prove` call or by an explicit `kovo.crossSite` recording; without either, none. */
+const settlesUniversally = (facts: SealedRoundFacts): boolean =>
+  facts.proveCalls > 0 || crossSiteClaimOf(facts) !== null
+
+/**
+ * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
+ * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone.
+ */
+export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean =>
+  facts.proveCalls > 0 || resolveOracleRoute(oracle)?.spec.effectPlane === 'cross_site_boundary'
+
 /** The exchanges a confirmed candidate's receipt cites (`receipt.exchangeIds`, else its kernel citations). */
 function citedExchangeIdsOf(r: RoundExecutionResult): readonly string[] {
   const ids = r.receipt?.['exchangeIds']
@@ -90,15 +102,15 @@ function ambiguousResult(
  * verbatim; {@link attributedRejectOf}) with every candidate's reason prepended to the hint and every candidate's raw
  * facts on the `unconfirmed` witness (`rejects`: the attributed one first, then the rest in menu order; the verdict
  * renders the non-first ones too); a candidate a send failure or the deadline left unjudged never voids a sibling's confirmation (the
- * `settled` witness names it, `unsettled`); no candidate (or no `kovo.prove` call) rejects
- * `universal_no_candidate` with the sealed facts.
+ * `settled` witness names it, `unsettled`); no candidate (or neither a `kovo.prove`
+ * call nor a cross-site recording) rejects `universal_no_candidate` with the sealed facts.
  */
 export async function settleUniversalSet(
   facts: SealedRoundFacts,
   candidates: readonly UniversalCandidate[],
   onCounter: (name: string) => void,
 ): Promise<RoundExecutionResult> {
-  if (facts.proveCalls === 0 || candidates.length === 0) {
+  if (!settlesUniversally(facts) || candidates.length === 0) {
     onCounter(`coding_prove.universal.${UNIVERSAL_NO_CANDIDATE}`)
     const why =
       facts.proveCalls === 0

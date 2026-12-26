@@ -7,6 +7,7 @@
  */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import { crossSiteClaimOf } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -85,7 +86,7 @@ await kovo.diff({
 }
 
 /**
- * Universal `kovo-run --prove` candidate: Never a universal candidate: a Mode 2 cross-site page round (`--prove
- * browser_cswsh`).
+ * Universal `kovo-run --prove` candidate: a `kovo.diff` cross-site recording whose probe page opened a socket to the
+ * target.
  */
-export const canSettle: RouteCanSettle = () => false
+export const canSettle: RouteCanSettle = f => crossSiteClaimOf(f) === 'socket'

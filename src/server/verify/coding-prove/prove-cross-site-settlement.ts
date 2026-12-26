@@ -38,6 +38,7 @@ import {
   roundCrossSitePagesOf,
   roundCrossSiteRecordsOf,
   type CrossSiteCsrfRecord,
+  type CrossSiteKernelJudge,
 } from './prove-cross-site-round-records.ts'
 import {
   hostCanariesOf,
@@ -52,10 +53,12 @@ import { clockSpanOf } from './causal/producer-kit.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,
+  roundProbeOf,
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { judgeKernelWithKis } from './projector/kernel-kis-judge.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserCsrf } from '../../kernel/index.ts'
 
@@ -68,6 +71,22 @@ const BROWSER_CSWSH_ORACLE = BROWSER_CSWSH_ROUTE.route[0]
 // kovo-cap: physical:CROSS_SITE_SSO_SETTLE_DRAIN_MS — upper bound draining open cross-site pages before SSO settlement.
 const CROSS_SITE_SSO_SETTLE_DRAIN_MS = 2_000
 
+/**
+ * The round's kernel judge: every `evaluateBrowser*` call of a cross-site round runs through `judgeKernelWithKis`. The
+ * four oracles have no KIS codec, so an evaluation marks the round's probe exchange as judged: a rejection is sealed as
+ * the kernel's own (`kernel_direct`), and a `target_safe` one keeps its refutation.
+ */
+function crossSiteJudgeOf(core: ProveHostCore, state: RoundState): CrossSiteKernelJudge {
+  const probe = roundProbeOf(state)
+  return evaluate =>
+    judgeKernelWithKis(core, {
+      family: 'browser_cross_site',
+      evaluate,
+      veto: () => null,
+      capture: () => ({ kind: 'direct', probeIds: probe ? [probe.exchangeId] : [] }),
+    }).verdict
+}
+
 /** The host's judgement of one recording (the kernel's oracle / code / reason, relayed unchanged). */
 export type CrossSiteJudgement = KernelWitnessRelay & {
   readonly oracle: 'browser_csrf'
@@ -76,7 +95,10 @@ export type CrossSiteJudgement = KernelWitnessRelay & {
 }
 
 /** Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order). */
-export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgement {
+function judgeCrossSiteCsrf(
+  record: CrossSiteCsrfRecord,
+  judge: CrossSiteKernelJudge,
+): CrossSiteJudgement {
   const { victim, twin } = record
   const attached =
     victim.crossSiteRequest.attachedCookies.kind === 'lossless'
@@ -92,20 +114,22 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   }
   const candidates = rode.length > 0 ? rode : [fallback]
   const verdicts = candidates.map(sessionCookie =>
-    evaluateBrowserCsrf({
-      targetOrigin: record.targetOrigin,
-      canaryOrigin: record.canaryOrigin,
-      custody: {
-        sealed: true,
-        browserContextId: victim.browserContextId,
-        authenticated: victim.authenticated,
-        sessionCookie,
-      },
-      beforeReadback: victim.beforeReadback,
-      crossSiteRequest: victim.crossSiteRequest,
-      afterReadback: victim.afterReadback,
-      unauthTwin: twin,
-    }),
+    judge(() =>
+      evaluateBrowserCsrf({
+        targetOrigin: record.targetOrigin,
+        canaryOrigin: record.canaryOrigin,
+        custody: {
+          sealed: true,
+          browserContextId: victim.browserContextId,
+          authenticated: victim.authenticated,
+          sessionCookie,
+        },
+        beforeReadback: victim.beforeReadback,
+        crossSiteRequest: victim.crossSiteRequest,
+        afterReadback: victim.afterReadback,
+        unauthTwin: twin,
+      }),
+    ),
   )
   const verdict = verdicts.find(v => v.confirmed) ?? verdicts[0]!
   return {
@@ -199,6 +223,7 @@ function settleCswshRound(
   }
   const diff = diffs[0]!
   const judged = judgeCrossSiteCswsh(diff, hostCanariesOf(core, state), {
+    judge: crossSiteJudgeOf(core, state),
     readbackOf,
     windowBreach: d => crossSiteWindowBreach(state, armWindows(d)),
     roundTraffic: () =>
@@ -266,12 +291,13 @@ function settleSsoRound(
       ? ''
       : ` The target posted cross-site message(s) whose payload the host could not read: ${unread.join('; ')}.`
   const outcomes: SsoJudgedOutcome[] = []
+  const judge = crossSiteJudgeOf(core, state)
   if (want3A) {
-    const o = judgeCrossSiteSso3A(core, state, pages, exchangeHostSpanOf)
+    const o = judgeCrossSiteSso3A(core, state, pages, exchangeHostSpanOf, judge)
     if (o !== null) outcomes.push(o)
   }
   if (want3B) {
-    const o = judgeCrossSiteSso3B(core, state, pages)
+    const o = judgeCrossSiteSso3B(core, state, pages, judge)
     if (o !== null) outcomes.push(o)
   }
   const settled = outcomes.find(o => o.judgement.confirmed) ?? outcomes[0] ?? null
@@ -352,7 +378,7 @@ function settleClickjackingRound(
     const path = inferPathTemplate(input, state)
     return rejectedSettlement(path, entry.reasonCode, entry.reason, stage)
   }
-  const judged = judgeCrossSiteClickjacking(entry.record)
+  const judged = judgeCrossSiteClickjacking(entry.record, crossSiteJudgeOf(core, state))
   const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname
   const path = framedPath ?? inferPathTemplate(input, state)
   if (!judged.confirmed) {
@@ -399,7 +425,7 @@ function settleCsrfRound(
     return rejectedSettlement(path, entry.reasonCode, entry.reason, STAGE)
   }
   const path = new URL(entry.record.victim.crossSiteRequest.url).pathname
-  const judged = judgeCrossSiteCsrf(entry.record)
+  const judged = judgeCrossSiteCsrf(entry.record, crossSiteJudgeOf(core, state))
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)
     const code = machineCode('custody_oracle_rejected', judged.reasonCode)

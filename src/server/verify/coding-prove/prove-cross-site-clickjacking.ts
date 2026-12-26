@@ -26,6 +26,7 @@ import type {
 } from '../../boundary/browser/cross-site-cdp-witness.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
+import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import { assertNever } from '../../run-status.ts'
 import { completeExchangesOf, unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 
@@ -232,6 +233,7 @@ function opacityOf(rendering: ControlRendering): number {
 /** Assemble the host-sealed `BrowserClickjackingInput` and judge it through `evaluateBrowserClickjacking`. */
 export function judgeCrossSiteClickjacking(
   record: CrossSiteClickjackingRecord,
+  judge: CrossSiteKernelJudge,
 ): CrossSiteClickjackingJudgement {
   const { session } = record.victim
   const { click, frameId, framedDoc, inputsInContext } = armFacts(session, record.targetOrigin)
@@ -276,7 +278,7 @@ export function judgeCrossSiteClickjacking(
         ? null
         : unauthFramedTwinOf(record.twin, record.targetOrigin, framedDoc?.url ?? null),
   }
-  const v = evaluateBrowserClickjacking(input)
+  const v = judge(() => evaluateBrowserClickjacking(input))
   // The kernel words every unrendered control as opacity 0: say when the host never read one.
   const unread =
     hit?.kind === 'hit' && hit.controlRendering.kind === 'unreadable'

@@ -38,6 +38,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
+  NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveCallRecord,
   type ProveWitnessKind,
@@ -114,6 +115,7 @@ function facts(opts: {
     PERSONAS,
     [],
     NON_AUTHZ_PREMISE_MINTS,
+    NO_CROSS_SITE_SURFACE,
   )
 }
 

@@ -36,6 +36,7 @@ import {
   settlementBrokersOf,
 } from './choreography/dischargers.ts'
 import {
+  mayJudgeRound,
   RECORDED_ROLES,
   type RoleOverlay,
   roleSlotOverlayOf,
@@ -62,6 +63,7 @@ import {
 } from './prove-round-state.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
+import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
 import { sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
@@ -122,6 +124,7 @@ export async function settleRound(
       core.personaMap,
       burstReleasesOf(state),
       NON_AUTHZ_PREMISE_MINTS,
+      crossSiteSurfaceOf(state),
     )
     // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
     const plaintexts = new Map<string, Set<string>>()
@@ -129,7 +132,7 @@ export async function settleRound(
     // The results that settled while the phase ran: one an aborted send produced is never kept.
     const judged = new Map<string, RoundExecutionResult>()
     const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
-      .filter(([, canSettle]) => canSettle(facts))
+      .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
       .map(([oracle]) => {
         const mode = candidateModeOf(state, oracle, called.mode)
         const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }

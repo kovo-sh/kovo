@@ -86,7 +86,8 @@ function judge(baselines: ReadonlyArray<Baseline>) {
     personas: [{ ...testProvePersona('principal_b', null), seedMarkers: [MARKER] }],
   })
   const state = { exchanges: [...exchanges, redeem], canaries: [] } as unknown as RoundState
-  return judgeCrossSiteSso3A(core, state, [page], ex => spans.get(ex) ?? null)?.judgement
+  const spanOf = (ex: RecordedProveExchange) => spans.get(ex) ?? null
+  return judgeCrossSiteSso3A(core, state, [page], spanOf, evaluate => evaluate())?.judgement
 }
 
 const PUBLIC = `{"note":"${MARKER}"}`

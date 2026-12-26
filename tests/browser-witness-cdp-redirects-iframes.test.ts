@@ -512,6 +512,7 @@ describe('readers of a wire log with a hole', () => {
           pageOf('victim', false, log),
           pageOf('control', false, control),
         ],
+        evaluate => evaluate(),
       )?.judgement
     assert.equal(judge(victim)?.reasonCode, 'confirmed')
     const callbackSentAt = victim.exchanges[1]!.exchange.hostSpan.sent

@@ -10,7 +10,11 @@
 import { ROUTE_ORACLE_SPECS, SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { GENERATED_ROUTE_CAN_SETTLE } from './oracles/generated-oracle-specs.ts'
 import { routeSettlesNonAuthz } from './prove-oracle-routing.ts'
-import { AUTHZ_CANARIES, sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
+import {
+  AUTHZ_CANARIES,
+  NO_CROSS_SITE_SURFACE,
+  sealedRoundFactsOf,
+} from './prove-sealed-round-facts.ts'
 
 /** The sealed facts of a round holding one mint of `kind` and nothing else. */
 const mintOnlyFacts = (kind: string) =>
@@ -26,6 +30,7 @@ const mintOnlyFacts = (kind: string) =>
     new Map(),
     [],
     new Set(),
+    NO_CROSS_SITE_SURFACE,
   )
 
 /** Every mint kind that names a non-AuthZ claim (module doc). */

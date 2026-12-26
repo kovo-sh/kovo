@@ -75,6 +75,9 @@ const ROUTE_ROW_DEPS = [
   '../../protocol',
   '../../core',
   '../../kernel/support',
+  // `assertNever` of the sealed facts' closed unions, and its one runtime import.
+  '../../../shared/run-status.ts',
+  '../../../step-status.ts',
 ].map(f => `src/server/verify/coding-prove/${f}`)
 /**
  * The kernel-generated readback row of the `economic_conservation` route. It reads the kernel's `ECON_ROLES`, so its
