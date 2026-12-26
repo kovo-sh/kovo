@@ -28,12 +28,23 @@ export interface RunRow {
   readonly state: RunState
 }
 
+/** Whether collecting stopped because the disk holding the copies was down to its floor. */
+export interface DiskReserve {
+  readonly diskReserveReached: boolean
+  readonly freeBytes: number
+  readonly minFreeBytes: number
+  /** ISO time. */
+  readonly checkedAt: string
+}
+
 export interface RunsList {
   /** Newest first; runs without a start time last. */
   readonly runs: readonly RunRow[]
   readonly machines: readonly { readonly name: string; readonly lastDeliveryAt: string }[]
   /** Folders that could not be read, so runs may be missing. */
   readonly problems: readonly string[]
+  /** Null: no collection has stopped for lack of disk space. */
+  readonly diskReserve: DiskReserve | null
 }
 
 /** Whether the run's chat and file text may be shown. */

@@ -51,6 +51,8 @@ function machine(dir: string): Machine {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ...{ HOME: dir, KOVO_TMPDIR: join(dir, 'work'), KOVO_DATA_DIR: join(dir, 'kovo-data') },
+    // How full this machine's disk is must not decide these tests.
+    KOVO_RUN_VIEWER_MIN_FREE_GB: '0',
   }
   for (const name of ['BENCH_HOST', 'KOVO_RUN_VIEWER_SWEEP_ROOTS', 'KOVO_RUN_VIEWER_REMOTE_DEST'])
     delete env[name]

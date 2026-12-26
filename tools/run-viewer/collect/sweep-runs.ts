@@ -2,18 +2,65 @@
  * Collect every finished run under the benchmark folders someone named, one after the other. A run that cannot be copied
  * is reported and never stops the ones after it.
  */
-import { existsSync, lstatSync, readdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, lstatSync, readdirSync, statfsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
+import type { DiskReserve } from '../shared.ts'
 import { openUntouched } from '../server/open-untouched.ts'
 import { columnsOf, dataDirOf, runDbOf } from '../server/run-index.ts'
 import { collectRun, hasEnded, isInside, isOlderFormat, realTarget } from './collect-run.ts'
 import { findRunFolders, labelsFromPath } from './find-run-folders.ts'
-import { type Manifest, OLDER_FORMAT, readManifest } from './manifest.ts'
+import {
+  type Manifest,
+  OLDER_FORMAT,
+  ownerOnlyDir,
+  readManifest,
+  recordDiskReserve,
+} from './manifest.ts'
 
 const DAY_MS = 86_400_000
+const GIB_BYTES = 1024 ** 3
+
+export const DEFAULT_DEST = '~/.local/share/kovo-run-viewer/runs'
+export const DEFAULT_MIN_FREE_GB = '50'
+
+/** The shell expands `~` only at the start of a word, so not after a comma. */
+export const folder = (path: string): string =>
+  resolve(path.trim().replace(/^~(?=\/|$)/, homedir()))
+/** An empty variable, as a service file may set, counts as unset. */
+export const setting = (flag: string | undefined, variable: string): string | undefined =>
+  flag ?? (process.env[variable]?.trim() || undefined)
+/** Null when `text` is not a number of GiB, zero or more. */
+export const parseMinFreeGb = (text: string): number | null =>
+  /^\d+(\.\d+)?$/.test(text) ? Number(text) : null
+
+export type StatfsFn = (path: string) => { readonly bavail: number; readonly bsize: number }
+
+/** How the free space on the disk holding `dest`, which must exist, compares with the floor. */
+export function checkDiskReserve(
+  dest: string,
+  minFreeGb: number,
+  nowMs: number,
+  statfsFn: StatfsFn = path => statfsSync(path),
+): DiskReserve {
+  const { bavail, bsize } = statfsFn(dest)
+  const freeBytes = bavail * bsize
+  const minFreeBytes = minFreeGb * GIB_BYTES
+  return {
+    ...{ diskReserveReached: freeBytes <= minFreeBytes, freeBytes, minFreeBytes },
+    checkedAt: new Date(nowMs).toISOString(),
+  }
+}
+
+/** Check the floor and keep the answer in the list. Returns it when nothing more may be copied, else null. */
+export function reserveReached(dest: string, check: () => DiskReserve): DiskReserve | null {
+  const reserve = check()
+  recordDiskReserve(dest, reserve)
+  return reserve.diskReserveReached ? reserve : null
+}
 
 export interface SweepRequest {
   readonly roots: readonly string[]
@@ -22,6 +69,8 @@ export interface SweepRequest {
   readonly from: string
   /** Folder for private work copies; outside every root. */
   readonly workRoot: string
+  /** Asked before each copy, see {@link checkDiskReserve}. */
+  readonly checkReserve: () => DiskReserve
 }
 
 /** What became of one folder or run. `runId` is null when the folder does not say which run it holds. */
@@ -29,6 +78,8 @@ export type SweepOutcome =
   | { readonly status: 'collected' | 'already_collected' | 'unfinished'; readonly runId: string }
   /** Passed over without a line in the runs list. */
   | { readonly status: 'older_format'; readonly runId: string | null }
+  /** The sweep ends here: the disk is down to its floor. */
+  | { readonly status: 'disk_reserve_reached'; readonly reserve: DiskReserve }
   /** A folder below a root, often a sandbox's own, that this user may not list. */
   | { readonly status: 'unreadable_folder'; readonly detail: string }
   | {
@@ -98,7 +149,9 @@ function sweepRun(
     ...labelsFromPath(root, source),
     ...{ kovoVersion: null, result: null, costUsd: null },
   }
-  const { dest, from, workRoot } = request
+  const { dest, from, workRoot, checkReserve } = request
+  const reserve = reserveReached(dest, checkReserve)
+  if (reserve) return { status: 'disk_reserve_reached', reserve }
   const result = collectRun({ source, dest, from, runId, labels, workRoot })
   switch (result.status) {
     case 'collected':
@@ -116,6 +169,13 @@ function sweepRun(
 
 /** Every run in the roots, however deep: see {@link findRunFolders}. */
 export function* sweepRoots(request: SweepRequest): Generator<SweepOutcome> {
+  ownerOnlyDir(request.dest)
+  // Also with nothing new to copy, so that an earlier note is taken back once there is space.
+  const reserve = reserveReached(request.dest, request.checkReserve)
+  if (reserve) {
+    yield { status: 'disk_reserve_reached', reserve }
+    return
+  }
   const visited = new Set<string>()
   for (const named of request.roots) {
     if (!existsSync(named)) {
@@ -126,7 +186,10 @@ export function* sweepRoots(request: SweepRequest): Generator<SweepOutcome> {
     for (const found of findRunFolders(root, visited)) {
       switch (found.kind) {
         case 'run':
-          yield* sweepFolder(root, found, request)
+          for (const outcome of sweepFolder(root, found, request)) {
+            yield outcome
+            if (outcome.status === 'disk_reserve_reached') return
+          }
           break
         case 'unreadable': {
           const why = messageOf(found.error)

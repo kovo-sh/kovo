@@ -4,26 +4,38 @@
  * copies to the shared machine when asked to. Running it again changes nothing. Exits 0 when all went through (runs listed
  * as not copied included), 1 when something was refused or a delivery failed, 2 on wrong usage or an unsafe destination.
  */
-import { homedir, hostname } from 'node:os'
-import { join, resolve } from 'node:path'
+import { hostname } from 'node:os'
 import { parseArgs } from 'node:util'
 import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { resolveKovoPaths } from '../../../src/server/core/config/kovo-paths.ts'
 import { realTarget } from './collect-run.ts'
 import { deliver, isMachineName, parseRemoteDest, receiveDeliveries } from './deliver.ts'
 import { dropOlderFormat, ownerOnlyDir, readManifest } from './manifest.ts'
-import { destProblem, storageReport, type SweepOutcome, sweepRoots } from './sweep-runs.ts'
+import type { DiskReserve } from '../shared.ts'
+import {
+  checkDiskReserve,
+  DEFAULT_DEST,
+  DEFAULT_MIN_FREE_GB,
+  destProblem,
+  folder,
+  parseMinFreeGb,
+  setting,
+  storageReport,
+  type SweepOutcome,
+  sweepRoots,
+} from './sweep-runs.ts'
 
 const DEFAULT_BENCH_HOST = 'kovo-worker-4'
-const DEFAULT_DEST = '~/.local/share/kovo-run-viewer/runs'
 const USAGE = `Usage: node tools/run-viewer/collect/sweep.mts --roots <dir1,dir2,...>
   [--dest <dir>]                      default: ${DEFAULT_DEST}
   [--from <machine>]                  default: this machine's name
   [--bench-host <host>]               the shared machine; default: ${DEFAULT_BENCH_HOST}
   [--remote-dest <user@host:path>]    also deliver the copies there; the host must be the shared machine
+  [--min-free-gb <n>]                 stop copying at this much free disk space, in GiB; default: ${DEFAULT_MIN_FREE_GB}
   [--check]                           only check the settings
   [--json]
-  Environment: KOVO_RUN_VIEWER_SWEEP_ROOTS, BENCH_HOST, KOVO_RUN_VIEWER_REMOTE_DEST`
+  Environment: KOVO_RUN_VIEWER_SWEEP_ROOTS, BENCH_HOST, KOVO_RUN_VIEWER_REMOTE_DEST,
+  KOVO_RUN_VIEWER_MIN_FREE_GB`
 
 function usageError(message: string): never {
   console.error(`${message}\n${USAGE}`)
@@ -37,7 +49,7 @@ function readArgs() {
     return parseArgs({
       options: {
         ...{ roots: string, dest: string, from: string, 'bench-host': string },
-        ...{ 'remote-dest': string, check: boolean, json: boolean },
+        ...{ 'remote-dest': string, 'min-free-gb': string, check: boolean, json: boolean },
       },
     }).values
   } catch (error) {
@@ -45,12 +57,7 @@ function readArgs() {
   }
 }
 
-/** The shell expands `~` only at the start of a word, so not after a comma. */
-const folder = (path: string): string => resolve(path.trim().replace(/^~(?=\/|$)/, homedir()))
 const shortName = (host: string): string => host.split('.')[0]!.toLowerCase()
-/** An empty variable, as a service file may set, counts as unset. */
-const setting = (flag: string | undefined, variable: string): string | undefined =>
-  flag ?? (process.env[variable]?.trim() || undefined)
 
 const args = readArgs()
 const roots = (setting(args.roots, 'KOVO_RUN_VIEWER_SWEEP_ROOTS') ?? '')
@@ -68,6 +75,10 @@ if (remoteText !== undefined && remote === null)
   usageError('--remote-dest must look like user@host:path.')
 if (remote && shortName(remote.host) !== shortName(benchHost))
   usageError(`--remote-dest must be on the shared machine, ${benchHost}.`)
+const minFreeGb = parseMinFreeGb(
+  setting(args['min-free-gb'], 'KOVO_RUN_VIEWER_MIN_FREE_GB') ?? DEFAULT_MIN_FREE_GB,
+)
+if (minFreeGb === null) usageError('--min-free-gb must be a number of GiB, zero or more.')
 const onBenchHost = shortName(hostname()) === shortName(benchHost)
 
 const dest = realTarget(folder(args.dest ?? DEFAULT_DEST))
@@ -89,11 +100,18 @@ const received = receiveDeliveries(dest)
 const problems = [...received.problems]
 const counts: Record<SweepOutcome['status'], number> = {
   ...{ collected: 0, already_collected: 0, not_copied: 0, refused: 0, unfinished: 0 },
-  ...{ older_format: 0, unreadable_folder: 0 },
+  ...{ older_format: 0, unreadable_folder: 0, disk_reserve_reached: 0 },
 }
 const notCopied: Record<string, number> = {}
-for (const outcome of sweepRoots({ roots, dest, from, workRoot })) {
+let diskReserve: DiskReserve | null = null
+const checkReserve = () => checkDiskReserve(dest, minFreeGb, Date.now())
+for (const outcome of sweepRoots({ roots, dest, from, workRoot, checkReserve })) {
   counts[outcome.status] += 1
+  if (outcome.status === 'disk_reserve_reached') {
+    diskReserve = outcome.reserve
+    const { freeBytes, minFreeBytes } = diskReserve
+    console.error(`stopped: ${freeBytes} bytes free, the floor is ${minFreeBytes}`)
+  }
   if (outcome.status === 'unreadable_folder') console.error(`passed over: ${outcome.detail}`)
   if (outcome.status !== 'not_copied' && outcome.status !== 'refused') continue
   const { status, runId, reason, detail } = outcome
@@ -110,12 +128,18 @@ if (remote && !onBenchHost)
   }
 for (const text of problems) console.error(`failed: ${text}`)
 
-const { older_format: olderFormatSkipped, unreadable_folder: unreadableFolders, ...listed } = counts
+const {
+  older_format: olderFormatSkipped,
+  unreadable_folder: unreadableFolders,
+  disk_reserve_reached: _,
+  ...listed
+} = counts
 const storage = storageReport(dest, readManifest(dest), Date.now())
 if (args.json) {
   const place = { benchHost, dest, onBenchHost, received: received.runs, delivered }
   const passedOver = { olderFormatSkipped, unreadableFolders }
-  console.log(JSON.stringify({ ...listed, ...passedOver, notCopied, ...place, problems, ...storage }))
+  const state = { problems, diskReserve }
+  console.log(JSON.stringify({ ...listed, ...passedOver, notCopied, ...place, ...state, ...storage }))
 } else {
   const reasons = Object.entries(notCopied).map(([reason, n]) => `${reason}: ${n}`)
   const why = reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
