@@ -45,6 +45,13 @@ for (const { id, input, expected } of pins)
     assert.deepEqual({ confirmed, reasonCode }, expected, reason)
   })
 
+test('TP twin: a refused root page, a deeper page and a prefixed page sent to sign-in all confirm (@kernel)', () => {
+  const twins = pins.filter(p => p.expected.confirmed)
+  assert.equal(twins.length, 3)
+  for (const { id, input } of twins)
+    assert.equal(evaluateBrowserClickjacking(input).confirmed, true, id)
+})
+
 test('@kernel every Family BK variant applies to a confirming round and rejects as an invalid control', () => {
   assert.equal(FAMILY.length, R305_BK_VARIANTS.bounceRootDocument.length)
   for (const m of FAMILY) {
