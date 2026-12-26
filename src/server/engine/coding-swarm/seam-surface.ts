@@ -258,11 +258,14 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   const { repoRoot, timeline } = deps
   const topology = repoRoot === null ? null : scanDeclaredSpecs(repoRoot, timeline)
   if (repoRoot === null) recordNoCodeGraph(timeline)
-  // Stage-1 structural index: a pure projection of the same walk (no second walk, no framework extractor). Its
-  // `route` rows are the repo's declared spec operations only (empty for a spec-less repo);
-  // `openapi-routes.jsonl` also holds project-spec and served-spec rows.
+  // Stage-1 structural index: a pure projection of the same walk plus the project-spec / served-spec rows it does not
+  // declare (no second walk, no framework extractor), so a spec-less repo still indexes the routes the host holds.
   const index =
-    topology && buildStage1StructuralIndex({ declaredRoutes: topology.openapiRoutes.records })
+    topology &&
+    buildStage1StructuralIndex({
+      declaredRoutes: topology.openapiRoutes.records,
+      runtimeRoutes: unheldRows(topology.openapiRoutes.records, deps.runtimeSpecRows),
+    })
   const graphql =
     topology === null || repoRoot === null ? null : declaredGraphqlRowsOf(repoRoot, topology)
   if (graphql !== null) bumpDeclaredGraphql(deps.bump, graphql)
@@ -363,6 +366,19 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   }
 }
 
+/** The first of `rows` for each `opKey` that `held` does not carry (the held rows win). */
+function unheldRows(
+  held: readonly Pick<OpenapiRouteRow, 'opKey'>[],
+  rows: readonly OpenapiRouteRow[],
+): OpenapiRouteRow[] {
+  const keys = new Set(held.map(r => r.opKey))
+  return rows.filter(r => {
+    if (keys.has(r.opKey)) return false
+    keys.add(r.opKey)
+    return true
+  })
+}
+
 /**
  * Append the project-spec and Phase-0 served-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
  * walk's rows win), so the Root's turn 1 and `seedDeclaredRoutes` already see the project-declared operations.
@@ -374,13 +390,7 @@ function seedRuntimeSpecRows(
   bump: (name: string, delta?: number) => void,
 ): readonly OpenapiRouteRow[] {
   if (rows.length === 0) return []
-  const held = new Set(planeOpenapiRoutesOf(sharedDir).map(r => r.opKey))
-  const fresh: OpenapiRouteRow[] = []
-  for (const r of rows) {
-    if (held.has(r.opKey)) continue
-    held.add(r.opKey)
-    fresh.push(r)
-  }
+  const fresh = unheldRows(planeOpenapiRoutesOf(sharedDir), rows)
   bump('surface.openapi_routes.runtime_spec_rows', fresh.length)
   if (fresh.length === 0) return fresh
   mkdirShared(sharedDir)
