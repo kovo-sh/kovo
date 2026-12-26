@@ -409,7 +409,11 @@ describe('G5: the goal state of the same-handler premise gap', () => {
     const read = stateOf('POST', reason, true)
     assert.equal(read.kind === 'open_goals' ? read.goals[0].tactic : read.kind, TACTIC)
     assert.equal(stateOf('GET', reason, false).kind, 'refuted')
-    assert.equal(stateOf('GET', reason, true, false).kind, 'refuted', 'an unserved probe sends none')
+    assert.equal(
+      stateOf('GET', reason, true, false).kind,
+      'refuted',
+      'an unserved probe sends none',
+    )
   })
 
   it('opens on a safe read only; a write probe and the later read-premise legs stay the script move', () => {
