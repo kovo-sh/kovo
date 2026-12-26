@@ -30,7 +30,7 @@ function listenWallet(t: TestContext, kind: Wallet) {
     req.on('end', async () => {
       if (req.url === '/') return send(200, { page: 'home' })
       if (req.method === 'POST' && req.url === '/wallets') {
-        const wid = `wallet-${String(wallets.size + 1).padStart(6, "0")}` // the same first id on every fork of S_0
+        const wid = `wallet-${String(wallets.size + 1).padStart(6, '0')}` // the same first id on every fork of S_0
         wallets.set(wid, 100)
         return send(201, { id: wid })
       }
