@@ -45,6 +45,8 @@ export function orphanDispatchManifest(o: {
   /** Typed owner / derived source: a derived scope rides as `leaseOrigin` so it never lands as the owner's lease. */
   lease: LeaseSource | null
   mergePriority: TicketPriority
+  /** The open post-merge P0 the branch fixes: its repair keeps the fix-forward's repeat-patch exemption. */
+  openP0: string | null
 }) {
   // A plain non-kernel repair omits `model`: the dispatcher's own non-kernel implement default applies.
   const route = o.bounded
@@ -62,8 +64,11 @@ export function orphanDispatchManifest(o: {
       }
     : {}
   const { mergePriority } = o
+  const p0 = o.openP0 === null ? {} : { emergency: 'post-merge-p0', emergencyRef: o.openP0 }
   return {
-    jobs: [{ stream: o.stream, promptFile: o.promptFile, ...route, ...lease, mergePriority }],
+    jobs: [
+      { stream: o.stream, promptFile: o.promptFile, ...route, ...lease, ...p0, mergePriority },
+    ],
   }
 }
 

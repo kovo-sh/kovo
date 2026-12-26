@@ -15,6 +15,11 @@ import type { ProcessRow } from '../scripts/lib/merge-train-dispatch-owners.mts'
 import type { DispatchLaunch } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import { orphanDispatchManifest } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import { sweepOrphanRepairs } from '../scripts/lib/merge-train-orphan-sweep.mts'
+import {
+  appendLedger,
+  ledgerPath,
+  type LedgerRecord,
+} from '../scripts/lib/post-merge-review-ledger.mts'
 
 const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
 const LINT = new URL('../scripts/check-worker-brief.mjs', import.meta.url).pathname
@@ -29,7 +34,7 @@ const ORIGINAL_CHECK = [
   '```',
 ].join('\n')
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, claimedP0s: readonly string[] = []) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-orphan-cutover-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -65,7 +70,7 @@ function fixture(t: TestContext) {
   const sha = git('rev-parse', 'HEAD')
   git('checkout', '-q', 'main')
   const lease = { kind: 'owner', globs: ['src/**'], allowLedgers: false }
-  q.enqueueBranch({ branch: BRANCH, sha, stream: STREAM, lease }, { file, env })
+  q.enqueueBranch({ branch: BRANCH, sha, stream: STREAM, lease, claimedP0s }, { file, env })
   q.markFailed(BRANCH, sha, {
     file,
     status: 'STATIC_COLLISION',
@@ -93,7 +98,7 @@ function fixture(t: TestContext) {
     assert.equal(manifest.jobs[0].stream, STREAM)
     return manifest.jobs[0].promptFile as string
   }
-  return { root, sweep, launches, says, brief }
+  return { root, state, sweep, launches, says, brief }
 }
 
 const lint = (promptFile: string) =>
@@ -176,6 +181,7 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
     bounded: false,
     lease: null,
     mergePriority: 'normal' as never,
+    openP0: null,
   }
   const [plain] = orphanDispatchManifest({ ...base, kernel: false }).jobs
   assert.equal('model' in plain, false)
@@ -183,4 +189,35 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
   const [kern] = orphanDispatchManifest({ ...base, kernel: true }).jobs
   assert.equal((kern as { model?: string }).model, 'opus')
   assert.equal((kern as { allowKernel?: boolean }).allowKernel, true)
+})
+
+test('the repair of an open post-merge P0 fix names its repeat-patch exemption; a review id alone never does', t => {
+  const finding = (status: 'open' | 'closed'): LedgerRecord => ({
+    kind: 'finding',
+    id: 'pmr-1',
+    reviewId: 'rv-1',
+    severity: 'P0',
+    ruleId: 'R1',
+    file: 'src/new.ts',
+    line: 1,
+    edge: null,
+    proof: 'synthetic',
+    branch: null,
+    blame: 'synthetic',
+    landed: [],
+    base: 'a',
+    head: 'b',
+    status,
+    ts: '2026-12-26T02:00:00.000Z',
+  })
+  const exemption = (claimed: readonly string[], status: 'open' | 'closed') => {
+    const f = fixture(t, claimed)
+    appendLedger(ledgerPath(f.state), [finding(status)])
+    assert.equal(f.sweep([]).length, 1, f.says.join('\n'))
+    const [job] = JSON.parse(readFileSync(f.launches[0].args[1], 'utf8')).jobs
+    return [job.emergency, job.emergencyRef]
+  }
+  assert.deepEqual(exemption(['rv-1', 'pmr-1'], 'open'), ['post-merge-p0', 'pmr-1'])
+  assert.deepEqual(exemption(['pmr-1'], 'closed'), [undefined, undefined])
+  assert.deepEqual(exemption(['rv-1'], 'open'), [undefined, undefined])
 })

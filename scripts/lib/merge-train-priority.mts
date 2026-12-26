@@ -705,7 +705,7 @@ function assertNever(x: never): never {
  * The first P0 id the ticket's commits claim (`claimedP0s`: `Fixes-post-merge:` / `Closes-post-review:` trailers,
  * computed by the enqueuer from the real commits) that is an OPEN, non-deferred post-merge P0, else null.
  */
-function openP0Of(claimedP0s: readonly string[], env: NodeJS.ProcessEnv): string | null {
+export function openP0Of(claimedP0s: readonly string[], env: NodeJS.ProcessEnv): string | null {
   if (claimedP0s.length === 0) return null
   const { findings, deferrals } = foldLedger(readLedger(ledgerPath(resolveStateDir(env))).records)
   return (
