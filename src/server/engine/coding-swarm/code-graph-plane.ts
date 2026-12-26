@@ -15,6 +15,7 @@
  */
 import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { bumpWithheld } from '../../core/fs/secret-workspace-path.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import {
   buildCodeGraph,
@@ -22,7 +23,7 @@ import {
   codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
-  readIndexedFiles,
+  readGraphSourceFiles,
   renderHeaderHeads,
   runCodeGraphQuery,
 } from '../../discovery/code-graph/index.ts'
@@ -124,6 +125,7 @@ export async function stageCodeGraph(
       bump('surface.code_graph.oversize_skipped', stats.oversizeSkipped)
     for (const [reason, n] of Object.entries(stats.skipped))
       bump(`surface.code_graph.skipped.${reason}`, n)
+    bumpWithheld(bump, 'surface.code_graph.withheld', stats.withheld)
     if (stats.parseErrorFiles > 0)
       bump('surface.code_graph.parse_error_files', stats.parseErrorFiles)
   } catch (err) {
@@ -185,7 +187,7 @@ function readyOpeningLine(plane: RunSharedPlane, summary: string): string {
   return `${pointer}\n${summary.trimEnd()}`
 }
 
-/** The files the plane's graph indexed (`CodeGraphFrontier`); an unreadable graph is counted and reads as `none`. */
+/** The source files the plane's graph holds or has no grammar for (`CodeGraphFrontier`); an unreadable graph is counted and reads as `none`. */
 export function readCodeGraphIndex(
   planeHostDir: string,
   bump: (name: string) => void,
@@ -199,7 +201,7 @@ export function readCodeGraphIndex(
       case 'failed':
         return { kind: 'none' }
       case 'ready':
-        return { kind: 'ready', files: readIndexedFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)) }
+        return { kind: 'ready', files: readGraphSourceFiles(join(planeHostDir, CODE_GRAPH_DB_FILE)) }
       default:
         return assertNever(status, 'code graph status')
     }

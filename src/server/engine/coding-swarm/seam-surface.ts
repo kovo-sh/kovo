@@ -12,7 +12,8 @@
  *     docs ride the ONE host-written plane beside the wire index and page bundles; it also starts the fail-open
  *     `code-graph.sqlite` + `code-graph.md` build (`code-graph-plane.ts`) over the same repo root. Declared-spec
  *     routes are advisory leads: the surface ledger lists them as `declared_spec` operations, unsent until a request
- *     reaches one. Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
+ *     reaches one. The repo's GraphQL root fields go to `graphql-operations.jsonl` (`declared-graphql-surface.ts`): a schema
+ *     names no URL, so they join the ledger once the wire shows the path that serves them. Black-box runs have no repo, so nothing is written; `read().repoTree` serves the same
  *     digest to the Coordinator opening;
  *   - read: the live wire templates (the seam vault port: captured catalog + session routes) and the live role-denial
  *     ledger pairs (query-stripped paths), the same two inputs the app projector writes. Each template
@@ -52,6 +53,11 @@ import {
   writeStage1StructuralIndex,
 } from '../../discovery/stage1-structural-index.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../../discovery/surface-topology.ts'
+import { declaredTemplateOf } from '../../discovery/declared-spec-operation.ts'
+import {
+  placeDeclaredRoute,
+  type PlacedDeclaredRoute,
+} from '../../discovery/graph/world-graph-openapi.ts'
 import type { RouteGuardIRRecord } from '../../discovery/route-ir/types.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import type { LiveRoleDenialPair } from '../live-role-denial-ledger.ts'
@@ -65,6 +71,7 @@ import {
 import { countHostMarkers, publishSeedManifest, type SeedManifest } from './shared-plane-surface.ts'
 import { resolveCodeGraphStageWaitMs } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { stageCodeGraph } from './code-graph-plane.ts'
+import { declaredGraphqlRowsOf, writeDeclaredGraphqlDoc } from './declared-graphql-surface.ts'
 import { KOVO_SDK_DTS_FILE } from './kovo-run-render.ts'
 import { OPENAPI_ROUTES_DOC, SEED_MANIFEST_FILE } from './shared-plane-readme.ts'
 
@@ -86,16 +93,43 @@ export interface OpenapiRouteRow {
 /** `sourceFile` directory of a row read from a spec stored on the project (a served spec names its exchange body). */
 export const PROJECT_SPEC_SOURCE_DIR = 'project-spec/'
 
-/** The ONE `openapi-routes.jsonl` row projection of a declared-spec route-IR record (repo walk + served specs). */
-export const openapiRouteRow = (r: RouteGuardIRRecord): OpenapiRouteRow => ({
-  opKey: r.opKey,
-  method: r.method,
-  pathTemplate: r.pathTemplate,
-  sourceFile: r.sourceFile,
-  line: r.line,
-  guardChain: r.guardChain,
-  paramSlots: r.paramSlots,
-})
+/**
+ * The ONE `openapi-routes.jsonl` row of a declared-spec route-IR record on one server it is placed on (repo walk, served
+ * and project specs): a bare path on `target`, an origin-qualified one elsewhere.
+ */
+export function openapiRouteRow(
+  r: RouteGuardIRRecord,
+  route: PlacedDeclaredRoute,
+  target: string,
+): OpenapiRouteRow {
+  const pathTemplate = declaredTemplateOf({ kind: 'openapi', route }, target)
+  return {
+    opKey: `http:${r.method} ${pathTemplate}`,
+    method: r.method,
+    pathTemplate,
+    sourceFile: r.sourceFile,
+    line: r.line,
+    guardChain: r.guardChain,
+    paramSlots: r.paramSlots,
+  }
+}
+
+/** The run's origins, the target first: where a repo spec's declared servers may attach. */
+export type SurfaceOrigins = readonly [target: string, ...others: string[]]
+
+/** A repo spec's rows, one per in-scope server that deploys the operation (`placeDeclaredRoute`). */
+function repoSpecRows(
+  records: readonly RouteGuardIRRecord[],
+  origins: SurfaceOrigins,
+): OpenapiRouteRow[] {
+  const [target] = origins
+  const inScope = new Set(origins.map(o => o.toLowerCase()))
+  return records.flatMap(r =>
+    placeDeclaredRoute(r, [target], o => inScope.has(o.toLowerCase())).routes.map(route =>
+      openapiRouteRow(r, route, target),
+    ),
+  )
+}
 
 /**
  * The ONE surface topology doc writer (`SURFACE_TOPOLOGY_DOCS` into `outDir`, atomic at `SHARED_FILE_MODE`; any write
@@ -104,11 +138,12 @@ export const openapiRouteRow = (r: RouteGuardIRRecord): OpenapiRouteRow => ({
 export function writeSurfaceTopologyDocs(
   t: SurfaceTopology,
   outDir: string,
+  origins: SurfaceOrigins,
   projectRow: (row: OpenapiRouteRow) => unknown,
 ): void {
   writeRepoTopologyDocs(t.digest, outDir)
-  const rows = t.openapiRoutes.records.map(
-    r => `${JSON.stringify(projectRow(openapiRouteRow(r)))}\n`,
+  const rows = repoSpecRows(t.openapiRoutes.records, origins).map(
+    r => `${JSON.stringify(projectRow(r))}\n`,
   )
   writeFileAtomic(join(outDir, OPENAPI_ROUTES_DOC), rows.join(''), SHARED_FILE_MODE)
 }
@@ -151,11 +186,22 @@ export function bumpSurfaceTopology(
   if (emptyReason !== null) bump(`surface.openapi_routes.empty.${emptyReason}`)
 }
 
+/** Counts-only outcome of reading the repo's GraphQL schema documents. */
+function bumpDeclaredGraphql(
+  bump: (name: string, delta?: number) => void,
+  g: ReturnType<typeof declaredGraphqlRowsOf>,
+): void {
+  bump('surface.graphql_sdl.operations', g.rows.length)
+  if (g.unread > 0) bump('surface.graphql_sdl.unread_documents', g.unread)
+  if (g.withheldDocuments > 0) bump('surface.graphql_sdl.withheld_documents', g.withheldDocuments)
+}
+
 export interface SeamSurfaceDeps {
   /** Timer source of the code-graph stage wait. */
   readonly runtime: HostRuntime
   /** White-box repository root; `null` => black-box (no topology, nothing seeded). */
   readonly repoRoot: string | null
+  readonly origins: SurfaceOrigins
   readonly listTemplates: KovoScanRuntime['vault']['listTemplates']
   readonly rolePairs: () => readonly LiveRoleDenialPair[]
   readonly bump: (name: string, delta?: number) => void
@@ -210,6 +256,9 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   // `openapi-routes.jsonl` also holds project-spec and served-spec rows.
   const index =
     topology && buildStage1StructuralIndex({ declaredRoutes: topology.openapiRoutes.records })
+  const graphql =
+    topology === null || repoRoot === null ? null : declaredGraphqlRowsOf(repoRoot, topology)
+  if (graphql !== null) bumpDeclaredGraphql(deps.bump, graphql)
   if (topology && index) {
     bumpSurfaceTopology(deps.bump, topology)
     bumpStage1StructuralIndex(deps.bump, index)
@@ -260,12 +309,14 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
         timeline.surface.trace({
           ...PLAIN_STEP,
           atom: { kind: 'repo_tree_and_routes_written' },
-          run: () => writeSurfaceTopologyDocs(topology, sharedDir, row => row),
+          run: () => writeSurfaceTopologyDocs(topology, sharedDir, deps.origins, row => row),
           succeeded: () => ({
             kind: 'repo_tree_and_routes_written',
             files: timeline.files(sharedDir, SURFACE_TOPOLOGY_DOCS),
           }),
         })
+      if (graphql !== null && graphql.rows.length > 0)
+        writeDeclaredGraphqlDoc(graphql.rows, sharedDir)
       // black- and white-box, before turn 1
       timeline.surface.trace({
         ...PLAIN_STEP,

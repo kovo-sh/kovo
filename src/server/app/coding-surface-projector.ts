@@ -157,7 +157,7 @@ export async function projectCodingSurface(
   // ONE repo walk (unreadable root throws): topology docs + advisory declared-spec routes from its file list.
   const topology = input.repoDir === null ? null : buildSurfaceTopology(input.repoDir, null)
   if (topology) {
-    writeSurfaceTopologyDocs(topology, input.outDir, row => redactJsonValue(row, secrets))
+    writeSurfaceTopologyDocs(topology, input.outDir, [target.origin, ...allowed], row => redactJsonValue(row, secrets))
     filesWritten.push(...SURFACE_TOPOLOGY_DOCS)
   }
 

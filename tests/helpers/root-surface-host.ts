@@ -31,6 +31,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unproved_cross_persona_2xx: [],
   unproved_delete_beside_collection_403: [],
   declared_spec_ops: 0,
+  unplaced_graphql_operations: [],
   unanchored_sibling_files: [],
   unvisited_graph_dirs: null,
   unvisited_graph_files: null,
