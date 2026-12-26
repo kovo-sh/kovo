@@ -120,7 +120,11 @@ test('kovo.ws accepts (persona, url), (persona, req) and ({ persona, ... }) with
   )
   const one = normalizeProveWsCall({ ...two })
   assert.deepEqual(one, two)
-  const plan = planProveWebsocket(two, scope, wsResolver(t => t.replace('room-1', 'room-9')))
+  const plan = planProveWebsocket(
+    two,
+    scope,
+    wsResolver(t => t.replace('room-1', 'room-9')),
+  )
   assert.equal(plan.persona, 'alice')
   assert.equal(plan.origin, 'http://127.0.0.1:9')
   assert.deepEqual(plan.sendMessages, ['40', '42["join","room-9"]', '{"op":"ping"}'])

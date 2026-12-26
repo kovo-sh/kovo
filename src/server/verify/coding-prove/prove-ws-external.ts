@@ -299,11 +299,12 @@ interface SubscribePayload {
   readonly variables?: Readonly<Record<string, unknown>>
   readonly operationName?: string
 }
-const SUBSCRIBE_PAYLOAD_KEYS = {
+type SubscribePayloadKey = 'query' | 'variables' | 'operationName'
+const SUBSCRIBE_PAYLOAD_KEYS: Readonly<Record<SubscribePayloadKey, true>> = {
   query: true,
   variables: true,
   operationName: true,
-} as const satisfies Readonly<Record<keyof SubscribePayload, true>>
+} satisfies Readonly<Record<keyof SubscribePayload, true>>
 
 /** The script's subscribe payload; a field the broker conversation cannot carry fails closed, never dropped. */
 function subscribePayloadOf(payload: unknown): SubscribePayload {
@@ -387,10 +388,7 @@ function scriptFrameOf(raw: unknown): unknown {
  * The conversation's `connection_init` message body, lifted from the script's own `initMessage`
  * (`{ type: 'connection_init', payload?: {...} }`, mint handles resolved); `null` when absent or body-less.
  */
-function initPayloadOf(
-  raw: unknown,
-  resolver: WsHandleResolver,
-): Record<string, unknown> | null {
+function initPayloadOf(raw: unknown, resolver: WsHandleResolver): Record<string, unknown> | null {
   if (raw === undefined) return null
   const frame = scriptFrameOf(raw)
   if (!isPlainRecord(frame) || frame['type'] !== 'connection_init') {

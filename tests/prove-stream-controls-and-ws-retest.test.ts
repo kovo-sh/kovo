@@ -121,7 +121,10 @@ function harness(opts: {
     send: recordingWsSend(factLog, async (persona, req) => {
       const call = { persona, req }
       wsCalls.push(call)
-      return { ...wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}']), ...opts.result?.(call) }
+      return {
+        ...wsResult(req, opts.received?.(call) ?? ['{"type":"ack"}']),
+        ...opts.result?.(call),
+      }
     }),
   }
   const core = buildProveHostCore({
@@ -397,11 +400,7 @@ describe('a quote-carrying mint stays JSON-escaped in every kovo.ws JSON carrier
   test('the anonymous replay keeps exactly the plan-kept secret', async () => {
     const h = harness({})
     const { handle, plaintext } = quoted(h)
-    await runProveWebsocket(
-      h.core,
-      ['alice', { url: '/ws', messages: [{ q: handle }] }],
-      h.state,
-    )
+    await runProveWebsocket(h.core, ['alice', { url: '/ws', messages: [{ q: handle }] }], h.state)
     const probe = h.state.exchanges[0]!
     await ensureAnonControl(h.core, h.state, probe, { placement: 'any', keepSecrets: [plaintext] })
     assert.deepEqual(JSON.parse(String(h.wsCalls[1]!.req.sendMessages![0])), { q: plaintext })

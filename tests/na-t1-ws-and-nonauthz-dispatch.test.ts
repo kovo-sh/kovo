@@ -48,7 +48,11 @@ describe('kovo.ws untilFirstNext', () => {
       untilFirstNext: true,
     })
     assert.equal(call.untilFirstNext, true)
-    const plan = planProveWebsocket(call, scope, wsResolver(t => t.replace('H1', 'room-9')))
+    const plan = planProveWebsocket(
+      call,
+      scope,
+      wsResolver(t => t.replace('H1', 'room-9')),
+    )
     assert.deepEqual(plan.graphqlSubscription, {
       dialect: 'graphql-ws',
       query: 'subscription { feed }',
