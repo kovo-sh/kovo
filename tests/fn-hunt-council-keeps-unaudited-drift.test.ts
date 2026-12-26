@@ -34,7 +34,9 @@ function world(t: TestContext) {
     return git(['rev-parse', 'HEAD'])
   }
   const cli = (args: string[]) =>
-    JSON.parse(execFileSync(process.execPath, [GATE, ...args], { cwd: repo, env, encoding: 'utf8' }))
+    JSON.parse(
+      execFileSync(process.execPath, [GATE, ...args], { cwd: repo, env, encoding: 'utf8' }),
+    )
   const pool = join(dir, 'pool.json')
   const nodes = [{ name: 'w1', online: true, headroom: { effectiveFreeRatio: 0.9 } }]
   writeFileSync(pool, JSON.stringify({ nodes }))
