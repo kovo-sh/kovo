@@ -24,7 +24,8 @@
  *      on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
  *      protocol state, ...) is never vetoed by an anonymous 2xx;
- *   5. first admissible row per (operation, oracle) only (dedupe); every later same-oracle admissible row that probed a
+ *   5. first admissible row per (operation, oracle) only (dedupe), a served or committed probe before one answered without
+ *      a 2xx (`servedFirst`); every later same-oracle admissible row that probed a
  *      distinct `(operation, persona, object)` rides that lead as an alternate witness (`alternateWitnesses`),
  *      so a distinct target object is never dropped as a duplicate.
  * Every admitted lead persists: no count cap exists here or in the post-loop review. A causal capsule's oracle identity
@@ -630,6 +631,15 @@ export function createWireLeadAccumulator(): WireLeadAccumulator {
   }
 }
 
+/**
+ * Attempt order, but every attempt answered without a 2xx comes last: it stands in for an object only when no served
+ * attempt witnesses it, so a failed exchange never takes the place of the served one on the same object.
+ */
+const servedFirst = (rows: readonly WireLeadRowSummary[]): readonly WireLeadRowSummary[] => {
+  const isUnserved = (r: WireLeadRowSummary) => r.bound?.reached.kind === 'sink_reached_non_2xx'
+  return [...rows.filter(r => !isUnserved(r)), ...rows.filter(isUnserved)]
+}
+
 function selectFromSummaries(
   rows: readonly WireLeadRowSummary[],
   confirmed: readonly LedgerOperation[],
@@ -676,7 +686,7 @@ function selectFromSummaries(
   const byClaim = new Map<string, (typeof picks)[number]>()
   const objects = new Set<string>()
   const vetoed = new Map<string, { readonly claim: string; readonly veto: WireVetoedOperation }>()
-  for (const r of rows) {
+  for (const r of servedFirst(rows)) {
     if (r.outcome !== 'rejected') continue
     const b = r.bound
     if (!b) {

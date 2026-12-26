@@ -257,6 +257,44 @@ describe('reachability of a sink claim', () => {
     }
   })
 
+  const attempts = (...snapshots: readonly KernelInputSnapshotV1[]) => {
+    const rows = snapshots.map((snapshot, i) => ({ id: `kis-${i}`, snapshot }))
+    const { leads, drops, wireVetoes } = selectWireLeads({ rows, confirmed: [] })
+    const witnesses = leads.map(l => [
+      l.kisSnapshotId,
+      ...l.alternateWitnesses.map(w => (w.kind === 'sealed' ? w.kisSnapshotId : w.kind)),
+    ])
+    return { witnesses, drops: Object.fromEntries(drops), wireVetoes }
+  }
+  const attempt = (status: number, over: Partial<KisFact> = {}, code = HIT) =>
+    capsule('oob_custody', code, [imported(status, over)])
+
+  test('TP: a served attempt witnesses its object, whichever side of a failed one it ran on', () => {
+    const drops = { duplicate_operation: 1 }
+    for (const failed of [400, 502]) {
+      const servedLast = attempts(attempt(failed), attempt(200))
+      assert.deepEqual([servedLast.witnesses, servedLast.drops], [[['kis-1']], drops])
+      const servedEarlier = attempts(attempt(200), attempt(failed))
+      assert.deepEqual([servedEarlier.witnesses, servedEarlier.drops], [[['kis-0']], drops])
+    }
+  })
+
+  test('TP: a failed attempt on another object still rides along, and stands alone when none was served', () => {
+    const other = { path: '/api/imports/8' }
+    const both = attempts(
+      attempt(502, { path: '/api/imports/7' }),
+      attempt(200, other),
+      attempt(502, other),
+    )
+    assert.deepEqual(both.witnesses, [['kis-1', 'kis-0']])
+    assert.deepEqual(attempts(attempt(502), attempt(500)).witnesses, [['kis-0']])
+  })
+
+  test('CLEAN: a served attempt that refutes the claim still vetoes a failed one', () => {
+    const refuted = attempts(attempt(502), attempt(200, {}, 'oob_no_connection_hit'))
+    assert.deepEqual(refuted.witnesses, [])
+  })
+
   test('CLEAN: an unreached handler carries no lead', () => {
     for (const [status, reason] of [
       [401, 'auth_denial'],
