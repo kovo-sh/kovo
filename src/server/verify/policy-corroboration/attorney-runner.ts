@@ -74,7 +74,7 @@ import {
   type AbstainAssessment,
   type JudgedAssessment,
 } from './verdict.ts'
-import { projectSourceCase, sourceReviewerSystemPromptOf } from './source-only-case.ts'
+import { projectSourceCase } from './source-only-case.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
 import { asksSameQuestion, type FactScope, type ReviewQuestion } from './verdict-facts-shared.ts'
@@ -404,9 +404,8 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   }
   const sources = sourceCases.map((sourceCase): SourceBrief => {
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-    const { caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw })
+    const { system, caseFile, probe } = projectSourceCase(sourceCase, { secrets, draw })
     const leadId = sourceCase.subject.sourceLeadRef
-    const system = sourceReviewerSystemPromptOf(offer.scope)
     const verdictTool = submitVerdictTool(offer)
     return {
       kind: 'source_only',

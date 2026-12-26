@@ -10,6 +10,7 @@ import {
   type TaxonomyReviewScope,
 } from '../../../vuln-taxonomy.ts'
 import { isAuthBoundaryTerminalLabel, resolveTerminalContractKind } from '../../oracle-spec.ts'
+import { everyReview, wireReview, type PromptSection } from './review-prompt.ts'
 import type { SpanCitation } from './span-attestor.ts'
 import {
   resolveOracleRoute,
@@ -210,18 +211,23 @@ const definitionsOf = (key: SourceFactKey): string =>
     .map(([value, { means }]) => `${value} (${means})`)
     .join('; ')
 
-/** The `restrictionBasis` definitions; a role the basis turns on is never assumed. */
-export const RESTRICTION_BASIS_GUIDE =
-  `${definitionsOf('restrictionBasis')}. An actor class that is an application role, rank or tier is read only from ` +
-  "that actor's own recorded exchanges"
+/** The `restrictionBasis` definitions; a recorded actor's role the basis turns on is never assumed. */
+export const RESTRICTION_BASIS_GUIDE: readonly PromptSection[] = [
+  everyReview(definitionsOf('restrictionBasis')),
+  wireReview(
+    '. An actor class that is an application role, rank or tier is read only from ' +
+      "that actor's own recorded exchanges",
+  ),
+]
 
 /** The definitions of all five facts, one line each, for an access-control class. */
-const ACCESS_CONTROL_FACTS_GUIDE = (Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[])
-  .map(key => {
-    const guide = key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : definitionsOf(key)
-    return `Submit ${specOf(key).asks} as ${key}: ${guide}.`
-  })
-  .join('\n')
+const ACCESS_CONTROL_FACTS_GUIDE: readonly PromptSection[] = (
+  Object.keys(ADJUDICATION_FACT_SPECS) as SourceFactKey[]
+).flatMap(key => [
+  everyReview(`Submit ${specOf(key).asks} as ${key}: `),
+  ...(key === 'restrictionBasis' ? RESTRICTION_BASIS_GUIDE : [everyReview(definitionsOf(key))]),
+  everyReview('.\n'),
+])
 
 /**
  * What `requirementBasis` settles for a class that is no access-control class: the same closed values under the same truth
@@ -241,14 +247,17 @@ const DEFECT_BASIS = {
   } satisfies Readonly<Record<RequirementBasis, string>>,
 } as const
 
-const DEFECT_FACTS_GUIDE =
-  'Submit not_applicable as platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis: ' +
-  'they describe access control only.\n' +
-  `Submit ${DEFECT_BASIS.asks} as requirementBasis: ` +
-  `${REQUIREMENT_BASES.map(value => `${value} (${DEFECT_BASIS.means[value]})`).join('; ')}.`
+const DEFECT_FACTS_GUIDE: readonly PromptSection[] = [
+  everyReview(
+    'Submit not_applicable as platformGlobalAuthority, executedBranchData, executedBranchPolicy and restrictionBasis: ' +
+      'they describe access control only.\n' +
+      `Submit ${DEFECT_BASIS.asks} as requirementBasis: ` +
+      `${REQUIREMENT_BASES.map(value => `${value} (${DEFECT_BASIS.means[value]})`).join('; ')}.\n`,
+  ),
+]
 
 /** The definitions of all five facts for one scope: stated once, in the system prompt every reviewer reads. */
-export function adjudicationFactsGuideOf(scope: FactScope): string {
+export function adjudicationFactsGuideOf(scope: FactScope): readonly PromptSection[] {
   switch (scope) {
     case 'access_control':
       return ACCESS_CONTROL_FACTS_GUIDE
@@ -631,7 +640,7 @@ The exchanges show what was sent and answered. A success status or an ordinary r
 safe implementation answers the same way. Which party sent a request, its tenant, and any observed denial listed in the
 file describe who may call the operation and say nothing about how the code treats the input.`
 
-/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every access-control reviewer. */
+/** How to read the projected wire case file (`projectDefenseCaseFile`): stated verbatim to every access-control reviewer whose case records exchanges. */
 export const WIRE_READING_GUIDE = `\
 ${CASE_FILE_CONTENTS}
 config_tenant is the tenant the test harness configured for a persona. No application role, rank or tier is stated for
