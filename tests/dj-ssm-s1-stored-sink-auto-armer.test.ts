@@ -339,9 +339,27 @@ const judge = (sealed: SealedBrowserExecRound) => settleSealedBrowserExec(sealed
 const ALL_LOW = () => 'low' as const
 const ADMIN_ALICE = (w: string) => (w === 'alice' ? 'privileged' : 'low') as BrowserWriterPrivilege
 const PERSONA_INFOS = [
-  { id: 'alice', role: 'admin', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-alice-0001'] },
-  { id: 'bob', role: 'member', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-bob-0001'] },
-  { id: 'carol', role: 'member', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-carol-0001'] },
+  {
+    id: 'alice',
+    role: 'admin',
+    tenant: 'tenant-a',
+    authenticated: true,
+    seedMarkers: ['seed-alice-0001'],
+  },
+  {
+    id: 'bob',
+    role: 'member',
+    tenant: 'tenant-a',
+    authenticated: true,
+    seedMarkers: ['seed-bob-0001'],
+  },
+  {
+    id: 'carol',
+    role: 'member',
+    tenant: 'tenant-a',
+    authenticated: true,
+    seedMarkers: ['seed-carol-0001'],
+  },
 ]
 /** Every run persona is visible to the round (the run roster and the round's `roundPersonasOf` view agree). */
 const ALL_VISIBLE = { run: PERSONA_INFOS, round: PERSONA_INFOS }
@@ -748,7 +766,13 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
 describe('(c2) state safety: a cross-round run persona seed marker is never replanted', () => {
   // `dave` is a run persona the round cannot send as (another round holds it): never planned as an actor, yet its
   // seed marker still vetoes a replant that would touch its planted state.
-  const DAVE = { id: 'dave', role: 'member', tenant: 'tenant-a', authenticated: true, seedMarkers: ['seed-dave-0001'] }
+  const DAVE = {
+    id: 'dave',
+    role: 'member',
+    tenant: 'tenant-a',
+    authenticated: true,
+    seedMarkers: ['seed-dave-0001'],
+  }
   const CROSS_ROUND = { run: [...PERSONA_INFOS, DAVE], round: PERSONA_INFOS }
 
   it('declines write_carries_foreign_seed_marker on a marker of a persona outside the round', async () => {

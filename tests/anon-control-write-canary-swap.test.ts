@@ -203,7 +203,9 @@ describe('isolated anonymous write control: V !== M single-leaf swap', () => {
     const r = round(probe)
     await runIsolatedAnonControl(r.core, r.state, probe, PLAN, r.send)
     assert.deepEqual(r.wire, [])
-    assert.ok(r.counters.includes('coding_prove.anon_control.write_canary_swap_refused.leaf_absent'))
+    assert.ok(
+      r.counters.includes('coding_prove.anon_control.write_canary_swap_refused.leaf_absent'),
+    )
   })
 
   test('a script M-bearing anonymous call after the probe never stands in for the swapped control', async () => {

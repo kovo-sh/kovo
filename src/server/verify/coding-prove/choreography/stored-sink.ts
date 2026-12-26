@@ -262,7 +262,11 @@ export interface StoredSinkPort {
   /** The kernel's verdict on a sealed sub-round, its effects dropped (the builder judges what it adopts). */
   readonly judge: (sealed: SealedBrowserExecRound) => RoundExecutionResult
   readonly mintNonce: (sub: RoundState) => BrowserExecNonceMintRecord
-  readonly dispatch: (sub: RoundState, persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
+  readonly dispatch: (
+    sub: RoundState,
+    persona: string,
+    req: ProveHttpRequest,
+  ) => Promise<RecordedProveExchange>
   readonly onCounter: (name: string) => void
 }
 
