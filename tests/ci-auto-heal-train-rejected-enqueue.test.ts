@@ -107,12 +107,44 @@ function sandbox(t: TestContext) {
     jobs: JSON.stringify(jobs),
     '--log-failed': 'typecheck\tRun tsc\t2026-12-23T08:01:00.000Z error TS2322: bad type\n',
   }
+  const repliesFile = join(dir, 'gh-replies.json')
+  const reply = (r: typeof replies) => writeFileSync(repliesFile, JSON.stringify(r))
+  reply(replies)
+  /** A newer completed red run `id` on the same head whose shards failed on `shards` (test files), plus the aggregator. */
+  const redTests = (id: number, shards: readonly (readonly string[])[]) => {
+    const step = 'Run tests/ui Playwright tier'
+    const aggregator = 'Require every verification job and matrix shard to succeed'
+    const job = (name: string, s: string) => ({
+      name,
+      conclusion: 'failure',
+      steps: [{ name: s, conclusion: 'failure' }],
+    })
+    reply({
+      list: JSON.stringify([
+        { ...run, databaseId: id, createdAt: `2026-12-23T09:00:0${id % 10}Z` },
+      ]),
+      jobs: JSON.stringify({
+        jobs: [...shards.map((_, i) => job(`e2e-ui (${i + 1})`, step)), job('verify', aggregator)],
+      }),
+      '--log-failed': [
+        ...shards.flatMap((files, i) =>
+          files.map(
+            f =>
+              `e2e-ui (${i + 1})\t${step}\t2026-12-23T09:01:00.000Z   FAIL ${f} (1 unlisted / 2 cases)`,
+          ),
+        ),
+        `verify\t${aggregator}\t2026-12-23T09:02:00.000Z ##[error]Process completed with exit code 1.`,
+      ].join('\n'),
+    })
+    for (const b of [`agents/ci-heal-${id}`]) if (git('branch', '--list', b) === '') fixSha(b)
+  }
   const gh = join(dir, 'fake-gh')
   writeFileSync(
     gh,
     [
       `#!${process.execPath}`,
-      `const replies = ${JSON.stringify(replies)}`,
+      "const { readFileSync } = await import('node:fs')",
+      `const replies = JSON.parse(readFileSync(${JSON.stringify(repliesFile)}, 'utf8'))`,
       "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
       'if (!(key in replies)) process.exit(1)',
       'process.stdout.write(replies[key])',
@@ -160,7 +192,9 @@ function sandbox(t: TestContext) {
         >
       }
     ).runs[String(RUN_ID)]!
-  return { git, head, healSha, ownedSha, heal, queue, settle, dispatches, record }
+  const prompt = (id: number, attempt: number) =>
+    readFileSync(join(dir, 'prompts', `ci-heal-${id}-attempt${attempt}.prompt.md`), 'utf8')
+  return { git, head, healSha, ownedSha, heal, queue, settle, dispatches, record, redTests, prompt }
 }
 
 it('a heal the train rejects is never NOOP_HEAL_LANDED: the next tick re-heals with the next attempt', t => {
@@ -238,4 +272,28 @@ it('a heal ticket the train settled landed/NOOP (already in base) is rejected: t
   assert.equal(again.json.status, 'HEAL_ENQUEUED', JSON.stringify(again.json))
   assert.equal(again.json.attempt, 2)
   assert.equal(sb.dispatches().length, 2)
+})
+
+it('a red whose failing tests have a fix in the train gets no second worker; a new failure beside them does', t => {
+  const sb = sandbox(t)
+  const [queued, other] = ['tests/ui/a-ux.test.ts', 'tests/ui/b-browser.test.ts']
+  sb.redTests(501, [[queued]])
+  assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
+  sb.redTests(502, [[queued]])
+  const same = sb.heal(5)
+  assert.equal(same.json.status, 'NOOP_FIX_QUEUED', JSON.stringify(same.json))
+  assert.deepEqual(same.json.files, [queued])
+  assert.equal(sb.dispatches().length, 1)
+
+  sb.redTests(503, [[queued], [other]])
+  const both = sb.heal(5)
+  assert.equal(both.json.status, 'HEAL_ENQUEUED', JSON.stringify(both.json))
+  const brief = sb.prompt(503, both.json.attempt)
+  assert.ok(brief.includes(other) && !brief.includes(queued), brief)
+
+  // The train rejects the first fix: its test is nobody's again.
+  sb.settle('agents/ci-heal-501', { state: 'failed', status: 'GATE_FAILED' })
+  sb.redTests(504, [[queued]])
+  assert.equal(sb.heal(5).json.status, 'HEAL_ENQUEUED')
+  assert.equal(sb.dispatches().length, 3)
 })

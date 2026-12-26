@@ -67,6 +67,8 @@
  * descends from is NOOP_SUPERSEDED (no heal), matching merge-stream's stale-SHA rule.
  * So is a failure whose head is a strict ancestor of the fetched `origin/<branch>` tip (newer run not yet listed).
  * A failure with a newer descendant run in_progress is NOOP_AWAITING_NEWER_RUN (once per red streak, no heal).
+ * A failure whose every failing test file a heal of another run, still in the merge train, was dispatched for is
+ * NOOP_FIX_QUEUED; a partly covered one heals only its other jobs (lib/ci-heal-train-fate.mts `uncoveredJobs`).
  * A failure a COMPLETED green run on a descendant sha covers is NOOP_SUPERSEDED too (re-listed right before the red is
  * ledgered and before escalating).
  *
@@ -102,7 +104,7 @@ import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
 import { VERDICT_FLIP_RE, logMentionsVerdictFlip, mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
 import { enqueueArgv, enqueueHealBranch, healLandingFor } from './lib/ci-heal-enqueue.mts'
-import { healHandoffFate } from './lib/ci-heal-train-fate.mts'
+import { failingFilesOf, healHandoffFate, uncoveredJobs } from './lib/ci-heal-train-fate.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
 import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -759,6 +761,27 @@ export function runCiAutoHeal(opts, deps = {}) {
     const out = { status: 'COORDINATOR_ESCALATE', runId, headSha: run.headSha, attempts: state.consecutive, reason, repeat, summary: `verify.yml run ${runId} on ${opts.branch} still red after ${state.consecutive} heal attempt(s): ${reason}`, ...summary(dossier) }
     event({ type: 'escalate', ...out })
     return { code: EXIT.ESCALATE, result: out, forceJson: true }
+  }
+
+  // Another run's fix still in the merge train owns the test files it was dispatched for: heal only the rest of this red.
+  if (logReadable && !dossier.transient && !timeoutRerun) {
+    const others = Object.entries(state.runs).filter(([id, r]) => id !== runId && r?.failingFiles?.length)
+    const fates = others.map(([, r]) => ({ fate: handoffOf(r), files: r.failingFiles }))
+    const fault = fates.find((f) => f.fate.kind === 'fault')
+    if (fault) return handoffStop(fault.fate) // an unreadable train may hold this red's fix: no second dispatch
+    const queued = new Set(fates.flatMap((f) => (f.fate.kind === 'in_train' ? f.files : [])))
+    const aggregates = (j) => j.failingTests.length === 0 && j.failedSteps.length > 0
+      && j.failedSteps.every((s) => AGGREGATOR_STEP_RE.test(s))
+    const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, { aggregates, maxTests: MAX_FAILING_TESTS }) : dossier.failedJobs
+    if (!open.length) {
+      persist()
+      const out = { status: 'NOOP_FIX_QUEUED', ...base, files: [...queued].sort() }
+      event({ type: 'fix_queued', ...out })
+      return { code: EXIT.OK, result: out }
+    }
+    dossier.failedJobs = open
+    dossier.failingTests = dossier.failingTests.filter((t) => open.some((j) => j.failingTests.includes(t)))
+    rs.failingFiles = failingFilesOf(open)
   }
 
   // (a) transient infra flake: rerun failed jobs once per runId.
