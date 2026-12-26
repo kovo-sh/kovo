@@ -114,6 +114,7 @@ import {
 } from './post-merge-p0-claim.mts'
 import { p0IdOfBranch, p0Stream } from './post-merge-p0-superseded.mts'
 import { readP0Close } from './post-merge-p0-close-verdict.mts'
+import { backlogPathForLedger, reconcilePmrBacklogAfterSettle } from './pmr-backlog-reconcile.mts'
 import { defaultScopeProbe, spawnScopedReviewChild } from './post-merge-review-spawn.mts'
 import { claimedP0IdsOfMessage } from './merge-train-claimed-p0s.mts'
 import { foldLeadPid, groupP0s } from './post-merge-p0-group.mts'
@@ -793,5 +794,7 @@ export function closeLandedFixes(
   for (const [id, r] of releasedP0s(ledger))
     if (closed.some(c => c.id === r.lead))
       announce(`POST_MERGE_P0_RELEASED id=${id} lead=${r.lead} by=${r.by}`)
+  const backlogPath = backlogPathForLedger(ledger, process.env)
+  if (closed.length) reconcilePmrBacklogAfterSettle({ backlogPath, pmrLedgerPath: ledger }, say)
   return closed
 }
