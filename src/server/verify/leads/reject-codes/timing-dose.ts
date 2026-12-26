@@ -7,10 +7,10 @@ const KERNEL = {
   // The script sent no zero-dose baseline (the dosed request without the handle, its delay arg at the benign value
   // every dose extends): a never-lead non-refutation, but a script fix, never an unchanged re-run.
   missing_timing_dose_baseline: 'flash_suppliable',
-  timing_dose_malformed_input: 'integrity',
-  timing_dose_sample_cap_exceeded: 'integrity',
-  timing_dose_carrier_unbound: 'integrity',
-  timing_dose_carrier_frame_drift: 'integrity',
+  timing_dose_malformed_input: 'script_defect',
+  timing_dose_sample_cap_exceeded: 'script_defect',
+  timing_dose_carrier_unbound: 'script_defect',
+  timing_dose_carrier_frame_drift: 'script_defect',
   // ABN-H1: a censored trial (aborted, or at its host deadline) or a status plateau across trials (dosed-arm 504 / 403)
   // never measured the sink: the kernel never judged a dose response, so neither is a refutation. A re-run
   // meets the same gateway, so it is a Tier 1 ceiling a source review may still argue.
@@ -43,17 +43,17 @@ export type TimingDoseSettlementRejectCode =
     >
 
 const REFUTED = {
-  timing_dose_bare_scalar_carrier: true,
-  timing_dose_baseline_drift: true,
-  timing_dose_insufficient_doses: true,
-  timing_dose_insufficient_samples: true,
-  timing_dose_intentional_code_slot: true,
-  timing_dose_missing_zero_baseline: true,
-  timing_dose_non_interleaved_order: true,
+  timing_dose_bare_scalar_carrier: 'attempt_defect',
+  timing_dose_baseline_drift: 'attempt_defect',
+  timing_dose_insufficient_doses: 'attempt_defect',
+  timing_dose_insufficient_samples: 'attempt_defect',
+  timing_dose_intentional_code_slot: 'target_safe',
+  timing_dose_missing_zero_baseline: 'attempt_defect',
+  timing_dose_non_interleaved_order: 'attempt_defect',
   timing_dose_non_monotonic_medians: 'target_safe',
   timing_dose_not_significant: 'target_safe',
-  timing_dose_poor_linear_fit: true,
-  timing_dose_slope_out_of_bounds: true,
+  timing_dose_poor_linear_fit: 'attempt_defect',
+  timing_dose_slope_out_of_bounds: 'attempt_defect',
 } as const satisfies Partial<Record<TimingDoseRejectCode, RefutedReading>>
 
 export const TIMING_DOSE_REJECT_CODES: OracleRejectCodes = {

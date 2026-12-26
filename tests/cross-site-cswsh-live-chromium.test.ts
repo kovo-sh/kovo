@@ -39,6 +39,8 @@ const PRINCIPAL_A = 'principal_a'
 type SocketMode =
   | 'private_notes'
   | 'origin_check'
+  | 'members_only_mutation'
+  | 'null_origin'
   | 'unauthorized'
   | 'no_answer'
   | 'public_ticker'
@@ -104,7 +106,10 @@ async function startApp(mode: SocketMode): Promise<App> {
     state.handshakeCookies.push(req.headers.cookie ?? '')
     if (mode === 'origin_check' && req.headers.origin !== origin)
       return void socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
-    if (mode === 'unauthorized')
+    // The usual allow-list slip: any foreign site is refused, `Origin: null` is let in.
+    if (mode === 'null_origin' && req.headers.origin !== 'null')
+      return void socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n')
+    if (mode === 'unauthorized' || (mode === 'members_only_mutation' && !authed))
       return void socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
     if (mode === 'no_answer') return void socket.destroy()
     const accept = createHash('sha1')
@@ -122,7 +127,11 @@ async function startApp(mode: SocketMode): Promise<App> {
       const text = clientText(chunk) ?? ''
       if (mode === 'echo') send(text)
       else if (mode === 'public_ticker') send(`tick ${Date.now()} ${Math.random()}`)
-      else if (mode === 'session_mutation' || mode === 'public_mutation') {
+      else if (
+        mode === 'session_mutation' ||
+        mode === 'members_only_mutation' ||
+        mode === 'public_mutation'
+      ) {
         // The public feed changes on every write, so each arm's own readbacks differ (the twin gate decides).
         if (mode === 'public_mutation') state.email = `${text}#${(publicWrites += 1)}`
         else if (authed) state.email = text
@@ -244,6 +253,27 @@ const cswshScript = (firstFrame: string, seed: string, observe: string) => `
   await kovo.diff({ ${observe} control: () => run(anon), probe: () => run(owner) })
 `
 
+/** The same one socket opened by a sandboxed frame the cross-site page serves (its `Origin` is `null`). */
+const SANDBOX_SCRIPT = `
+  const { owner, anon } = kovo.users
+  if (!owner) throw new Error('missing owner')
+  ${SEED_NOTE}
+  const wsUrl = kovo.origin.replace('http://', 'ws://') + '/live'
+  const xs = await kovo.crossSite({
+    '/': '<script>addEventListener("message", () => { location.hash = "done" })</script>' +
+      '<iframe sandbox="allow-scripts" src="/frame"></iframe>',
+    '/frame': '<script>const ws = new WebSocket(' + JSON.stringify(wsUrl) + ');' +
+      'ws.onopen = () => ws.send("subscribe");' +
+      'ws.onclose = () => parent.postMessage("done", "*")</script>',
+  })
+  const run = async who => {
+    const page = await xs.newPage(who)
+    await page.goto(xs.origin)
+    await page.waitForURL(u => u.hash === '#done')
+  }
+  await kovo.diff({ control: () => run(anon), probe: () => run(owner) })
+`
+
 let chromiumGap: string | null = null
 before(async () => {
   try {
@@ -306,6 +336,39 @@ describe('browser_cswsh live settlement over CDP WebSocket custody (real Chromiu
     assert.match(app.state.email, /^x-.+@kovo-cswsh\.invalid$/)
     assert.equal(result.confirmed, true, text)
   })
+
+  test('confirms: a socket only signed-in visitors may open changes the victim email', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const frame = "'x-' + note + '@kovo-cswsh.invalid'"
+    const { result, text } = await run(
+      'members_only_mutation',
+      'None',
+      frame,
+      SEED_NOTE,
+      READ_EMAIL,
+    )
+    assert.equal(result.confirmed, true, text)
+  })
+
+  for (const [mode, sameSite, confirmed] of [
+    ['null_origin', 'None', true],
+    ['origin_check', 'None', false],
+    ['public_notes', 'None', false],
+    ['null_origin', 'Lax', false],
+  ] as const)
+    test(`sandboxed frame, Origin: null: ${mode} / SameSite=${sameSite} -> confirmed=${confirmed}`, async t => {
+      if (chromiumGap) return t.skip(chromiumGap)
+      const app = await startApp(mode)
+      apps.push(app)
+      const script = SANDBOX_SCRIPT
+      const result = await hostFor(app, sameSite).runProofScript({
+        oracle: 'browser_cswsh',
+        script,
+      })
+      assert.equal(result.confirmed, confirmed, JSON.stringify(result))
+      // The frame's socket was really recorded: every rejection is the kernel's, never a missing socket.
+      assert.doesNotMatch(result.reasonCode ?? '', /cswsh_socket_count/)
+    })
 
   // Every clean twin reaches the gate that names its own defence, pinned exactly so a gate reorder or a cookie-source
   // regression is reviewed here (the per-gate C1-C7 rejections are pinned in `tests/kernel-browser-cswsh.test.ts`). The

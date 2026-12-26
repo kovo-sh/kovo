@@ -78,6 +78,8 @@
  * query_differential and timing_dose.
  * The NKTS W4-03 notes (the sole storage URL a mint returns is judged, `mintedUrl` names one of several; the optional
  * mass-assign `vulnClass` and scalar-leaf write paths) re-pinned signed_url_upload_policy and protocol_state.
+ * The `cross_site_boundary` effect plane re-pinned browser_csrf, browser_clickjacking, browser_sso and browser_cswsh, the
+ * rest of each spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -122,10 +124,10 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:auth_bypass', 'bbfb9a93434ae451'],
   ['route:xff_ratelimit_bypass', 'c66fb11c8eb79b8e'],
   ['route:app_stated_limits', '4820675af51eb83e'],
-  ['route:browser_csrf', '165111c6f4b453fe'],
-  ['route:browser_clickjacking', '478dc1ad925d4f10'],
-  ['route:browser_sso', 'c1f464fe6f35383e'],
-  ['route:browser_cswsh', '09fd1d9652a8ef50'],
+  ['route:browser_csrf', '6dfadb6363887c4d'],
+  ['route:browser_clickjacking', '3cd7eea73d5b0c26'],
+  ['route:browser_sso', 'c4e98674870920d4'],
+  ['route:browser_cswsh', 'f3425459aa35a64c'],
   ['route:xss_stored', 'b5114529e26198da'],
   ['route:economic_conservation', '1926eaca2475e8d0'],
   ['v8_family:dual_tenant_abac', '8371ea1f5f58fa25'],
@@ -134,7 +136,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '22126265e19799aa'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'ec89685a95beefc39d9b99e6aa043dde7f75ca4f0617ed1c057d47d00fc084e2'
+const PRE_SPLIT_REGISTRY_SHA256 = '784145a30d60bacda6acc835278b83123609289de611ab18d24fe768720dbda7'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

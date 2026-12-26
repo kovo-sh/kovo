@@ -3,17 +3,17 @@ import type { SharedRejectCode } from './shared.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
 
 const REFUTED = {
-  stated_limit_baseline_not_denied: true,
-  stated_limit_recheck_not_denied: true,
-  stated_limit_credential_swap: true,
-  stated_limit_varied_not_allowed: true,
-  stated_limit_varied_echoes_denial: true,
-  stated_limit_varied_not_entitled_content: true,
-  stated_limit_entitled_control_denied: true,
+  stated_limit_baseline_not_denied: 'attempt_defect',
+  stated_limit_recheck_not_denied: 'attempt_defect',
+  stated_limit_credential_swap: 'attempt_defect',
+  stated_limit_varied_not_allowed: 'attempt_defect',
+  stated_limit_varied_echoes_denial: 'target_safe',
+  stated_limit_varied_not_entitled_content: 'attempt_defect',
+  stated_limit_entitled_control_denied: 'attempt_defect',
 } as const satisfies Partial<Record<AppStatedLimitsRejectCode, RefutedReading>>
 
 const KERNEL = {
-  stated_limit_malformed_input: 'integrity',
+  stated_limit_malformed_input: 'script_defect',
   stated_limit_arm_missing: 'flash_suppliable',
   stated_limit_out_of_host_order: 'flash_suppliable',
   stated_limit_activity_in_window: 'flash_suppliable',

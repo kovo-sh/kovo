@@ -14,12 +14,13 @@
  *      settles, or proved the very probe exchange under another oracle of the same contract. A kernel-confirmed capsule is
  *      one round of a proof, not a finding: alone it covers nothing;
  *   3. no row on the same (operation, persona, object: the path, plus the decoded arguments on a GraphQL / RPC endpoint)
- *      is kernel-refuted in the SAME oracle, nor integrity-failed (an access-control claim's failure) or a
+ *      shows the target safe in the SAME oracle (`target_safe`), nor a provenance taint of an access-control claim or a
  *      write the kernel's Stage E wire-effect witness drops (e.g. the no-op decoy whose canary never persisted) in ANY
- *      oracle: a family premise refutation speaks for its family, a wire / custody failure for every family. A host
+ *      oracle: a family premise refutation speaks for its family, a wire / custody fact for every family. A defect of the
+ *      attempt itself (`attempt_defect`, `script_defect`) drops that attempt alone (`refutationOf`). A host
  *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle also
  *      holds the lead back, but is no refutation either (`wireVetoes`). A refutation with no admissible attempt beside
- *      it is a veto too, when it shows the target safe (`refutesAlone`);
+ *      it is a veto too, when it shows the target safe (`RowRefutation.alone`);
  *   4. on an access-control / tenancy capsule (`publicServeRefutes`), no sealed anonymous 2xx served substantive data
  *      on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
  *      object): a public object never admits. A non-authz capsule (header contract, browser execution, OOB custody,
@@ -63,7 +64,6 @@ import {
   classifyKernelRejectCode,
   isClassifiedRejectCode,
   isHardDropRejectClass,
-  isTargetSafeCode,
   type RejectCodeWitness,
 } from './reject-lattice.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
@@ -86,11 +86,18 @@ import {
 import { landedOnReadback } from '../policy-corroboration/readback-delta.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
-import { factScopeOf, reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
+import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
 import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
-import { stageEReadingOf, type StageEReading } from './stage-e-reading.ts'
+import {
+  isAccessControlCapsule,
+  leadHoldOf,
+  refutationOf,
+  type RefutationReach,
+  type RowRefutation,
+} from './lead-refutation.ts'
+import { stageEReadingOf } from './stage-e-reading.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
@@ -170,11 +177,11 @@ export interface WireVetoedOperation extends LeadOperation {
 export interface WireLeadSelection {
   readonly leads: readonly KernelRejectLead[]
   readonly drops: ReadonlyMap<WireLeadDrop, number>
-  /** Rejected capsules whose refutation, integrity failure or Stage E gap suppresses their operation (any family). */
+  /** Rejected capsules whose refutation, provenance taint or Stage E gap suppresses their operation (any family). */
   readonly refutingCapsules: number
   /**
    * Every object of an (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx`, or refuted by
-   * a lone attempt that shows the target safe (`refutesAlone`), that left no lead of its own:
+   * a lone attempt that shows the target safe (`RowRefutation.alone`), that left no lead of its own:
    * the post-loop review never argues a source-only claim of that question there. A setup gap (a
    * Stage E one included, though it still drops the lead), an unserved probe or an inadmissible reject class is no veto.
    */
@@ -257,14 +264,12 @@ interface BoundRowSummary {
   readonly sameOpExchangeIds: readonly string[]
   /** The lattice class of the row's reject code under its own witness, or `control_gap` (`selectionClassOf`). */
   readonly cls: LeadRejectClass
-  /** What this rejection refutes (`refutationKeysOf`): nothing, its own oracle, or every oracle (wire / custody). */
+  /** What this rejection refutes on its object: whose sibling attempts, and whether it vetoes alone. */
   readonly refutes: RowRefutation
-  /** The rejection alone, with no admissible attempt beside it, vetoes its question on the object (`refutesAlone`). */
-  readonly refutesAlone: boolean
   /** The claim is reviewed as an access-control question (`factScopeOf`). */
   readonly isAccessControl: boolean
   /** Which oracles' leads on the object it holds back (`leadHoldOf`): at least what it refutes. */
-  readonly holdsLeads: RowRefutation
+  readonly holdsLeads: RefutationReach
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
   /** Every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`), by exact target. */
@@ -293,9 +298,6 @@ interface WireLeadRowSummary {
 /** Persisted tags of the tenancy exchange family, whose kernel codes need `tenancySetupGapOf`. */
 const isTenancyCapsule = (s: KernelInputSnapshotV1): boolean =>
   s.causal === undefined && (s.oracle === 'tenancy_canary' || s.oracle === 'matrix_sweep')
-
-const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
-  factScopeOf(kisOracleIdentityOf(s)) === 'access_control'
 
 /**
  * The row's reject code. The capsule seals the raw kernel code, which spells an input the host never supplied like a
@@ -334,55 +336,6 @@ function isBodyless204WriteNoReadback(s: KernelInputSnapshotV1, probe: KisFact):
     !s.claims.before &&
     !s.claims.after
   )
-}
-
-/**
- * A rejection's refutation reach: a lattice `refuted` premise speaks for its own oracle only (a public owner anchor
- * refutes a tenancy claim, never an access-control one); an integrity failure or a Stage E refutation (the write never
- * persisted) is a wire / custody fact that speaks for every oracle. A claim that is no access-control question fails
- * integrity on its own sink custody (a browser binding, a callback window), which says nothing about any claim. A
- * Stage E gap refutes nothing (`leadHoldOf`).
- */
-type RowRefutation = 'none' | 'own_oracle' | 'every_oracle'
-function refutationOf(
-  s: KernelInputSnapshotV1,
-  cls: LeadRejectClass,
-  stageE: StageEReading,
-): RowRefutation {
-  // A host gap carries no kernel verdict: it can never refute (nor poison) what a sealed attempt claims.
-  if (s.outcome !== 'rejected' || s.custody !== undefined) return 'none'
-  if (stageE === 'refuted') return 'every_oracle'
-  if (cls === 'integrity') return isAccessControlCapsule(s) ? 'every_oracle' : 'none'
-  return cls === 'refuted' ? 'own_oracle' : 'none'
-}
-
-/**
- * Whether the rejection alone shows the target safe: the write never persisted (Stage E), or the kernel refuted the
- * claim with a code registered `target_safe`. A code that may name an incomplete attempt (a missing or stale control)
- * never does, nor does unjudged evidence (a round the host rejected before any oracle ran included) or broken evidence.
- */
-function refutesAlone(
-  s: KernelInputSnapshotV1,
-  cls: LeadRejectClass,
-  code: string,
-  stageE: StageEReading,
-): boolean {
-  if (s.outcome !== 'rejected' || s.custody === 'host_gap') return false
-  if (cls === 'integrity' || cls === 'inconclusive') return false
-  return stageE === 'refuted' || (cls === 'refuted' && isTargetSafeCode(code))
-}
-
-/**
- * How far a rejection holds back sealed leads (fail closed): its refutation, or every oracle when Stage E could not
- * settle the write. Only the refutation itself is ever exported as a `wireVetoes` entry.
- */
-function leadHoldOf(
-  s: KernelInputSnapshotV1,
-  refutes: RowRefutation,
-  stageE: StageEReading,
-): RowRefutation {
-  const isGap = s.outcome === 'rejected' && s.custody === undefined && stageE === 'unsettled'
-  return isGap ? 'every_oracle' : refutes
 }
 
 /** Every anonymous sealed fact on the row's operation: its probe, same-operation facts, or the capsule's anon arm. */
@@ -480,7 +433,7 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
   const code = rowCode(s)
   const cls = selectionClassOf(s, probe, classifyKernelRejectCode(code, witness))
   const stageE = stageEReadingOf(s, code)
-  const refutes = refutationOf(s, cls, stageE)
+  const refutes = refutationOf(s, cls, code, stageE)
   const space = op.indexOf(' ')
   const target = exactTargetOf(s, probe)
   const scopedOut = [probe, ...sameOp]
@@ -501,7 +454,6 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     sameOpExchangeIds: sameOp.map(f => f.exchangeId),
     cls,
     refutes,
-    refutesAlone: refutesAlone(s, cls, code, stageE),
     isAccessControl: isAccessControlCapsule(s),
     holdsLeads: leadHoldOf(s, refutes, stageE),
     probeTarget: exactTargetKey(op, probe.path),
@@ -577,7 +529,7 @@ const provedProbeKey = (oracle: string, b: BoundRowSummary): string =>
 function refutationKeysOf(
   r: WireLeadRowSummary,
   b: BoundRowSummary,
-  reach: RowRefutation,
+  reach: RefutationReach,
 ): readonly string[] {
   switch (reach) {
     case 'none':
@@ -587,7 +539,7 @@ function refutationKeysOf(
     case 'every_oracle':
       return poisonedObjectsOf(b).map(object => refutationKey(null, b, object))
     default:
-      return assertNever(reach, 'RowRefutation')
+      return assertNever(reach, 'RefutationReach')
   }
 }
 
@@ -607,9 +559,9 @@ export interface WireLeadAccumulator {
 }
 
 /**
- * A kernel oracle judged the attempt: it was confirmed, refuted (or failed integrity), or its reject class can itself
+ * A kernel oracle judged the attempt: it was confirmed, it refutes its object (or taints it), or its reject class can itself
  * carry a lead. A host gap (a round the host rejected before any oracle ran) settles nothing, like `refutationOf`, nor
- * does a missing control: its operation stays open to the explore intake, whatever effect was sealed beside it.
+ * does a missing control or a defect of the attempt itself: its operation stays open to the explore intake, whatever effect was sealed beside it.
  */
 const judgedAttempt = (r: WireLeadRowSummary, b: BoundRowSummary): boolean =>
   r.kernelJudged &&
@@ -649,7 +601,7 @@ function selectFromSummaries(
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const holding = live.filter(({ b }) => b.holdsLeads !== 'none')
   const held = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.holdsLeads)))
-  const refuted = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.refutes)))
+  const refuted = new Set(holding.flatMap(({ r, b }) => refutationKeysOf(r, b, b.refutes.reach)))
   const anonPublic = new Map<string, AnonServe[]>()
   for (const serve of live.flatMap(({ b }) => b.anonServedTargets))
     anonPublic.set(serve.target, [...(anonPublic.get(serve.target) ?? []), serve])
@@ -714,7 +666,7 @@ function selectFromSummaries(
     else if (b.probeIsAnon && b.isAccessControl) count('probe_anonymous_on_access_control')
     else if (isHardDropRejectClass(cls)) {
       count('reject_class_not_admissible')
-      if (b.refutesAlone && !isProved(r, b)) recordVeto()
+      if (b.refutes.alone && !isProved(r, b)) recordVeto()
     } else if (isProved(r, b)) count('operation_already_confirmed')
     else if (isRefuted(refuted, r.oracle, b)) veto('operation_kernel_refuted')
     else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')

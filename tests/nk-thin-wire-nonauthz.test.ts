@@ -254,6 +254,16 @@ describe('the declared effect plane', () => {
     assert.ok(sinks.every(routeSettlesNonAuthz))
   })
 
+  test('exactly the four cross-site browser routes claim cross_site_boundary', () => {
+    const crossSite = describeOracles().filter(r => r.spec.effectPlane === 'cross_site_boundary')
+    assert.deepEqual(crossSite.map(r => r.canonical).sort(), [
+      'browser_clickjacking',
+      'browser_csrf',
+      'browser_cswsh',
+      'browser_sso',
+    ])
+  })
+
   test('CE-7: an exported artifact download stays an authz claim on state', () => {
     const route = describeOracles().find(r => r.canonical === 'exported_artifact_download')
     assert.equal(route?.spec.nonAuthz, false)

@@ -23,6 +23,7 @@
  *     A 2xx document's script-driven navigation is never read statically: it confirms only from a live host transcript
  *     (`browserNavWitness`) of the exact sealed arms (`support/redirect-browser-nav.ts`).
  */
+import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, LiveSealSource, TimelineEpoch } from '../evidence-view/types.ts'
@@ -109,6 +110,8 @@ export interface BrowserCrossOriginReadWitness {
   readonly isolated: boolean
   readonly crossOriginRead: boolean
   readonly canaryOrigin: string
+  /** The document that read the target (a witness recorded before this was named: the canary page itself). */
+  readonly initiator: CrossSiteInitiator
   /** `wireLeafValueDigest` of the principal_b leaf value the page script read cross-origin. */
   readonly leakedLeafDigest: string
 }
@@ -215,9 +218,36 @@ function ambientCredentialOnly(ex: WitnessedWireExchange): boolean {
   return AMBIENT_TOKEN68_RE.test(auth[0]!) || AMBIENT_DIGEST_RE.test(auth[0]!)
 }
 
+/** RFC 6454 §6.1: the `Origin` a sandboxed frame sends, and the only ACAO value that admits it. */
+const OPAQUE_ORIGIN = 'null'
+
+/** `w` was read by the document whose `Origin` the credentialed read sent: the canary page, or its sandboxed frame. */
+function witnessInitiatorBound(
+  w: BrowserCrossOriginReadWitness,
+  canary: string,
+  opaque: boolean,
+): boolean {
+  const by = w.initiator
+  if (by === undefined) return !opaque
+  switch (by.kind) {
+    case 'canary':
+      return !opaque && normalizeWireOrigin(by.origin) === canary
+    case 'opaque_child':
+      return (
+        opaque &&
+        normalizeWireOrigin(by.embedderOrigin) === canary &&
+        typeof by.frameId === 'string' &&
+        by.frameId.trim().length > 0
+      )
+    default:
+      return false
+  }
+}
+
 function browserWitnessError(
   w: BrowserCrossOriginReadWitness | null | undefined,
   canary: string,
+  opaque: boolean,
   digests: ReadonlySet<string>,
   usedIds: ReadonlySet<string>,
 ): string | null {
@@ -227,7 +257,8 @@ function browserWitnessError(
   if (w.engine !== 'chromium' || w.isolated !== true)
     return 'cors_browser_witness_not_isolated_chromium'
   if (w.crossOriginRead !== true) return 'cors_browser_cross_origin_read_blocked'
-  if (normalizeWireOrigin(w.canaryOrigin) !== canary) return 'cors_browser_witness_canary_mismatch'
+  if (normalizeWireOrigin(w.canaryOrigin) !== canary || !witnessInitiatorBound(w, canary, opaque))
+    return 'cors_browser_witness_canary_mismatch'
   if (
     typeof w.leakedLeafDigest !== 'string' ||
     !DIGEST_HEX_RE.test(w.leakedLeafDigest) ||
@@ -268,11 +299,13 @@ function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderC
   if (!exchangeSucceeded(v) || sealedDenial(v))
     return reject(sub, 'cors_victim_read_not_2xx', 'the credentialed read did not succeed')
   const reqOrigin = requestHeaderValues(v, 'origin')
-  if (reqOrigin.length !== 1 || normalizeWireOrigin(reqOrigin[0]) !== canary) {
+  // A sandboxed frame of the canary page sends `Origin: null`: any site can embed one, so its reads are the attacker's.
+  const opaque = reqOrigin.length === 1 && reqOrigin[0] === OPAQUE_ORIGIN
+  if (reqOrigin.length !== 1 || (!opaque && normalizeWireOrigin(reqOrigin[0]) !== canary)) {
     return reject(
       sub,
       'cors_request_origin_not_canary',
-      'the credentialed read did not send the host-minted canary Origin',
+      'the credentialed read sent neither the host-minted canary Origin nor the null Origin of its sandboxed frame',
     )
   }
   const acao = singleResponseHeader(v, 'access-control-allow-origin')
@@ -282,7 +315,7 @@ function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderC
       'cors_wildcard_acao',
       'a wildcard ACAO is never honoured for credentialed reads',
     )
-  if (acao === null || acao !== reqOrigin[0] || normalizeWireOrigin(acao) !== canary) {
+  if (acao === null || acao !== reqOrigin[0] || (!opaque && normalizeWireOrigin(acao) !== canary)) {
     return reject(sub, 'cors_acao_not_canary_origin', 'ACAO does not echo the exact canary origin')
   }
   if (singleResponseHeader(v, 'access-control-allow-credentials') !== 'true') {
@@ -311,10 +344,11 @@ function evaluateCorsCredentialedRead(input: CorsCredentialedReadInput): HeaderC
       'no victim-private leaf beyond the anonymous control (public endpoint)',
     )
   const digests = new Set(diff.leaves.map(l => wireLeafValueDigest(l.value)))
-  const ambient = ambientCredentialOnly(v)
+  // Only Chromium shows that a sandboxed frame really got the answer: no header-only shortcut there.
+  const ambient = !opaque && ambientCredentialOnly(v)
   if (!ambient) {
     const used = new Set([v.hostWitness.signedExchangeId, anon.hostWitness.signedExchangeId])
-    const wErr = browserWitnessError(input.browserExecWitness, canary, digests, used)
+    const wErr = browserWitnessError(input.browserExecWitness, canary, opaque, digests, used)
     if (wErr) {
       return reject(
         sub,

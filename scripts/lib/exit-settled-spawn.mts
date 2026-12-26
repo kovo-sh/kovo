@@ -97,27 +97,32 @@ const bytesRead = (child: ChildProcess): number =>
   )
 
 /**
- * The end of a child whose pipes the caller already reads: its own exit or spawn failure, after its output arrived.
- * Everything the child wrote is in its pipes by the time it exits, so they are drained once two event-loop turns read
- * no new byte; then they are dropped, whichever descendant still holds the other end.
+ * Read what an exited child left in the pipes its caller already reads, then drop them. Everything the child wrote is
+ * in its pipes by the time it exits, so they are drained once two event-loop turns read no new byte, whichever
+ * descendant still holds the other end. Resolves with the pipes that had not ended: a live descendant holds those.
  */
+export async function drainExitedChild(
+  child: ChildProcess,
+): Promise<readonly ('stdout' | 'stderr')[]> {
+  let seen = bytesRead(child)
+  for (let idle = 0; idle < 2;) {
+    await loopTurn()
+    const now = bytesRead(child)
+    idle = now === seen ? idle + 1 : 0
+    seen = now
+  }
+  const held = (['stdout', 'stderr'] as const).filter(k => child[k]?.readableEnded === false)
+  child.stdout?.destroy()
+  child.stderr?.destroy()
+  return held
+}
+
+/** The end of a child whose pipes the caller already reads: its own exit or spawn failure, after its output arrived. */
 export function pipedChildExit(child: ChildProcess): Promise<ChildExit> {
   return new Promise(resolve => {
     child.once('error', err => resolve({ kind: 'spawn_error', message: err.message }))
     child.once('exit', (code, signal) => {
-      const drain = async () => {
-        let seen = bytesRead(child)
-        for (let idle = 0; idle < 2;) {
-          await loopTurn()
-          const now = bytesRead(child)
-          idle = now === seen ? idle + 1 : 0
-          seen = now
-        }
-        child.stdout?.destroy()
-        child.stderr?.destroy()
-        resolve(closeExit(code, signal, ''))
-      }
-      void drain()
+      void drainExitedChild(child).then(() => resolve(closeExit(code, signal, '')))
     })
   })
 }

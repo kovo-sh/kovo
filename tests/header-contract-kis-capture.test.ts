@@ -4,6 +4,7 @@
  * rejection, ambient-auth and browser-witnessed CORS reads).
  */
 import assert from 'node:assert/strict'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -118,6 +119,7 @@ function corsInput(auth: 'basic' | 'cookie', witnessed = auth === 'cookie'): Hea
           isolated: true,
           crossOriginRead: true,
           canaryOrigin: CANARY,
+          initiator: { kind: 'canary', origin: requireCanonicalOrigin(CANARY) },
           leakedLeafDigest: wireLeafValueDigest(PRIVATE_EMAIL),
         }
       : null,
@@ -296,6 +298,7 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
       body: JSON.stringify({ email: PRIVATE_EMAIL }),
       seededCookies: 1,
       attachedCookies: 1,
+      initiator: { kind: 'canary', origin: requireCanonicalOrigin(CANARY) },
     }),
   }
   const witnessed = await settleCorsRead(host(leaked), round, arms)

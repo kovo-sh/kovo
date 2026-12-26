@@ -64,10 +64,12 @@ export type IsolationClaim =
  * - `sink_boundary`: at the sink the input reaches (an interpreter, a file, a callback, a browser, a header), which only
  *   the route's own custody observes. Neither an ordinary answer nor a changed row shows it. Only a non-AuthZ route may
  *   declare it.
+ * - `cross_site_boundary`: in what a victim's browser did on behalf of another site's page, which only the route's own
+ *   cross-site custody observes. A same-site request that changed a row or served data shows none of it.
  * - `state`: in what the probe left behind or let through (a write, a session, a served object), and for every AuthZ
- *   route.
+ *   route whose claim needs no cross-site page.
  */
-export type RouteEffectPlane = 'state' | 'sink_boundary'
+export type RouteEffectPlane = 'state' | 'sink_boundary' | 'cross_site_boundary'
 
 /**
  * Who sends the anonymous denied control a route's `+anon` mode contracts read:

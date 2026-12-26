@@ -23,7 +23,7 @@ import { Store } from '../../src/server/store.ts'
 import { bashReply, lastResult, textReply, toolReply } from './engine-chaos-harness.ts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 import { startProcessContainerEngine, type ContainerEngine } from './process-container-engine.ts'
-import { spawnAsync } from './spawn-async.ts'
+import { spawnTetheredAsync } from './spawn-async.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const HARDENED_NODE_FLAGS = [
@@ -495,7 +495,7 @@ export async function scanFamily(t: TestContext, family: Family, twin: Twin): Pr
     ...['--persona', `@${personas}`, '--output-dir', out, '--timeout-sec', '120'],
     ...['--worker-concurrency', '2', '--max-rps', '20'],
   ]
-  const cli = await spawnAsync(
+  const cli = await spawnTetheredAsync(
     t,
     process.execPath,
     [...HARDENED_NODE_FLAGS, 'scripts/cli.ts', ...args],

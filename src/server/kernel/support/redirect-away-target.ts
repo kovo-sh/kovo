@@ -1,0 +1,108 @@
+/**
+ * Redirect-away leaf (pure, sync, zero I/O) shared by `browser_sso` and `browser_clickjacking`: whether a host-recorded
+ * `3xx` answer sent an anonymous caller AWAY from the endpoint it asked for, so the redirect is the server's refusal to
+ * serve that endpoint; and, on top of it, whether an anonymous control withheld a private canary (`anonymousControlOf`).
+ */
+import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
+import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../../protocol/wire-outcome.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
+import {
+  headerValues,
+  httpUrlOf,
+  losslessBodyText,
+  type RecordedBody,
+  type RecordedHeaders,
+} from './browser-stack-custody.ts'
+import { carriesCanaryBytes } from './canary-bytes.ts'
+import { compareSchemefulSite } from './schemeful-site.ts'
+
+/** The recorded facts a redirect is read from. */
+export interface RedirectAnswer {
+  readonly url: string
+  readonly status: number
+  readonly responseHeaders: RecordedHeaders
+}
+
+/** One readable redirect hop: its raw `Location` line and the URL it resolves to. */
+export interface RedirectHop {
+  readonly raw: string
+  readonly target: URL
+}
+
+/** An answer's one `Location` (raw line + resolved URL); `null`: not a 3xx, unreadable, or not exactly one hop. */
+export function redirectHop(answer: RedirectAnswer): RedirectHop | null {
+  const request = httpUrlOf(answer.url)
+  const locations = headerValues(answer.responseHeaders, 'location')
+  const refreshes = headerValues(answer.responseHeaders, 'refresh')
+  if (request === null || locations === null || refreshes === null) return null
+  if (locations.length !== 1 || refreshes.length !== 0) return null
+  const raw = locations[0]!
+  const o = foldOutcome(
+    {
+      status: answer.status,
+      pathAndQuery: request.pathname + request.search,
+      responseHeaders: { location: raw },
+    },
+    { envelope: false },
+  )
+  // RFC 3986 §5.2: a relative reference resolves against the request target, never the bare origin.
+  const target = o.kind === 'redirect' ? URL.parse(raw.trim(), request) : null
+  return target === null ? null : { raw, target }
+}
+
+/**
+ * A `3xx` answer is the server's refusal to serve the endpoint when it sends the caller AWAY (a sign-in page, an identity
+ * hand-off): its one `Location` (no `Refresh`) lands on an http(s) target schemefully same-site to `siteOrigin` whose
+ * folded path neither equals the request path nor is a prefixed canonicalization of it (a trailing-slash / case / locale /
+ * mount bounce, or a same-path query re-address, re-serves the same endpoint and stays inconclusive). Structural URL
+ * algebra only: no list of sign-in paths. A cross-site hop stays inconclusive.
+ */
+export function redirectAwayTarget(
+  hop: Pick<RedirectHop, 'target'>,
+  answer: Pick<RedirectAnswer, 'url'>,
+  siteOrigin: string,
+): boolean {
+  const request = httpUrlOf(answer.url)
+  const { target } = hop
+  if (request === null || (target.protocol !== 'http:' && target.protocol !== 'https:'))
+    return false
+  const site = compareSchemefulSite(target.origin, siteOrigin).kind
+  if (site !== 'same-origin' && site !== 'same-site') return false
+  const reqPath = normRedirectPath(request.pathname)
+  const locPath = normRedirectPath(target.pathname)
+  if (locPath === reqPath) return false
+  return reqPath === '/' || !locPath.endsWith(reqPath)
+}
+
+export const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
+/**
+ * An anonymous baseline status that is the server's decision about the artifact-less request: a 2xx read or a 4xx
+ * client rejection (400 invalid grant, 401 / 403 / 404 refusal). A throttled (429), failed (5xx) or non-integer status
+ * is inconclusive: it never proves the endpoint withholds the canary from anonymous callers. A 3xx is judged by
+ * `redirectAwayTarget`.
+ */
+const authoritativeAnonymousControl = (s: unknown): boolean => {
+  if (is2xx(s)) return true
+  const o = foldStatus(typeof s === 'number' ? s : null)
+  return o.kind !== 'throttled' && outcomeIsClientRejection(o)
+}
+
+/**
+ * Whether the anonymous control `answer` withheld the private canary: its body, `Location` and resolved target never
+ * carry it, and the answer is the server's decision (an authoritative status, or a redirect sending the caller away).
+ */
+export function anonymousControlOf(
+  answer: RedirectAnswer & { readonly responseEntity: RecordedBody },
+  canary: string,
+  siteOrigin: string,
+): 'withheld' | 'leaks' | 'unreadable' | 'inconclusive' {
+  const text = losslessBodyText(answer.responseEntity)
+  if (text === null) return 'unreadable'
+  if (carriesCanaryBytes(text, canary)) return 'leaks'
+  const hop = redirectHop(answer)
+  if (hop === null)
+    return authoritativeAnonymousControl(answer.status) ? 'withheld' : 'inconclusive'
+  if (carriesCanaryBytes(hop.raw, canary) || carriesCanaryBytes(hop.target.href, canary))
+    return 'leaks'
+  return redirectAwayTarget(hop, answer, siteOrigin) ? 'withheld' : 'inconclusive'
+}

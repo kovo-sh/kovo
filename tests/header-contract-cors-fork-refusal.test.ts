@@ -5,6 +5,7 @@
  * checkout and the Chromium read are the scripted process edges.
  */
 import assert from 'node:assert/strict'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { describe, it, type TestContext } from 'node:test'
 import type { ProveCorsReadPort } from '../src/server/verify/coding-prove/prove-cors-browser-witness.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -66,7 +67,7 @@ async function proveCors(t: TestContext, twin: Twin) {
   const reads: string[] = []
   const crossOriginRead: ProveCorsReadPort = {
     kind: 'bound',
-    read: async (_persona, { targetUrl, universe }) => {
+    read: async (_persona, { targetUrl, universe, canaryOrigin }) => {
       reads.push(universe.kind)
       const res = await fetch(targetUrl, { headers: { 'x-fixture-session': ALICE.token } })
       return {
@@ -76,6 +77,7 @@ async function proveCors(t: TestContext, twin: Twin) {
         body: await res.text(),
         seededCookies: 1,
         attachedCookies: 1,
+        initiator: { kind: 'canary', origin: requireCanonicalOrigin(canaryOrigin) },
       }
     },
   }

@@ -52,7 +52,7 @@ export interface ProveOracleRoute extends RoutePolicy {
  * Load-time invariant over a route row's own declarations: an OOB-class route (canonical taxonomy, `isOobLabel`) settles
  * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
  * otherwise throws at module load (never a silently mis-leased or mis-tallied route). So does an AuthZ row on the
- * `sink_boundary` effect plane: its claim rests on served data or changed state, never on a sink. So does a non-AuthZ
+ * `sink_boundary` effect plane: its claim rests on served data, changed state or a cross-site page, never on a sink. So does a non-AuthZ
  * row that declares pre-probe arms: only the tenancy / RBAC kernels judge them.
  */
 function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
@@ -69,7 +69,7 @@ function checkedRoutePolicy(spec: RouteOracleSpec): RoutePolicy {
     )
   if (spec.effectPlane === 'sink_boundary' && !spec.nonAuthz)
     throw new TypeError(
-      `oracle routing: AuthZ route "${spec.canonicalName}" must declare effectPlane state`,
+      `oracle routing: AuthZ route "${spec.canonicalName}" must declare effectPlane state or cross_site_boundary`,
     )
   if (policy.preProbeIntent !== 'none' && spec.nonAuthz)
     throw new TypeError(

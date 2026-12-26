@@ -38,7 +38,7 @@ const KERNEL = {
   actor_scope_twin_not_denied: 'flash_suppliable',
   actor_scope_twin_superseded: 'flash_suppliable',
   peer_not_outranking: 'flash_suppliable',
-  projection_custody_elsewhere: 'integrity',
+  projection_custody_elsewhere: 'script_defect',
   row_uncorroborated: 'flash_suppliable',
   same_tenant_unentitled: 'flash_suppliable',
 } as const satisfies Record<CausalVisibilityCode, NonRefutedRejectClass>

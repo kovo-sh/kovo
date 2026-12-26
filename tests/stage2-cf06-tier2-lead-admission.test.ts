@@ -37,7 +37,7 @@ import { rankedAbove } from './helpers/wire-dominance.ts'
 const ORIGIN = 'http://app-a.test'
 /** An admissible (`premise_gap`) and a refuting reject code. */
 const ADMIT = 'missing_role_restriction_premise'
-const REFUTE = 'same_tenant'
+const REFUTE = 'actor_role_not_below_required'
 
 const fact = (
   exchangeId: string,
@@ -153,14 +153,17 @@ describe('S2-R2: a host setup gap is inconclusive, never a refutation', () => {
     }
   })
 
-  test('TRAP (clean twin): a weak supplied canary still refutes the object', () => {
+  test('a weak supplied canary drops its own attempt, never the sound one beside it', () => {
     const weak = attempt('weak', 'mutation_canary_missing_or_weak', { mutationCanary: 'x' })
     const { leads, drops } = select([weak, legit])
-    assert.deepEqual(leads, [])
-    assert.equal(drops.get('operation_kernel_refuted'), 1)
+    assert.deepEqual(
+      leads.map(l => l.kisSnapshotId),
+      ['legit'],
+    )
+    assert.equal(drops.get('reject_class_not_admissible'), 1)
   })
 
-  test('the capture seals the typed kernel subReason, so an unproven small-int reject refutes nothing', () => {
+  test('the capture seals the typed kernel subReason, and a small-int reject refutes nothing, proven or not', () => {
     const probeExchange = {
       ...fact('fk-p', 'member_a', 200, write),
       seq: 1,
@@ -182,7 +185,7 @@ describe('S2-R2: a host setup gap is inconclusive, never a refutation', () => {
     assert.equal(unproven.failedStage, 'small_int_fk_unproven')
     assert.equal(unproven.reasonCode, 'baseline_id_invalid', 'the kernel code itself is unchanged')
     assert.equal(select([{ id: 'u', snapshot: unproven }]).refutingCapsules, 0)
-    assert.equal(select([{ id: 's', snapshot: captured('small_int_fk') }]).refutingCapsules, 1)
+    assert.equal(select([{ id: 's', snapshot: captured('small_int_fk') }]).refutingCapsules, 0)
   })
 })
 
@@ -349,11 +352,18 @@ test('S2-R5: only a judged attempt closes its operation to the explore intake', 
       confirmed: [],
     }).leads.length
   }
-  // Never judged: a registered host gap, a missing control, an unregistered code.
-  for (const code of ['missing_mutation_canary', 'missing_before_readback', 'no_such_code'])
+  // Never judged: a host gap, a missing control, an unregistered code, a defect of the attempt itself.
+  for (const code of [
+    'missing_mutation_canary',
+    'missing_before_readback',
+    'no_such_code',
+    'same_tenant',
+    'sandbox_api_misuse',
+  ])
     assert.equal(leadsAfter(code), 1, code)
-  // Judged (or integrity-failed, or a lead of its own): the operation stays closed.
-  for (const code of [REFUTE, 'sandbox_api_misuse', ADMIT]) assert.equal(leadsAfter(code), 0, code)
+  // Judged (the target safe, its object tainted, or a lead of its own): the operation stays closed.
+  for (const code of [REFUTE, 'canary_provenance_tainted', ADMIT])
+    assert.equal(leadsAfter(code), 0, code)
   assert.equal(leadsAfter('', { outcome: 'confirmed', reasonCode: null }), 0, 'confirmed')
 })
 

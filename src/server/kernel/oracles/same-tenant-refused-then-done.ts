@@ -66,7 +66,23 @@
  *     No segment is ever classified (id vs literal), so a read route that drops or widens any scope never counts;
  *  Q. the reader's identical read of `R` after `r` and before the alternate write still shows the peer's record but NOT
  *     `d`'s canary: a feed that echoes refused writes (an audit or activity log) never witnesses the alternate's effect.
- * Reject codes reuse literals already classified in the reject lattice (`reject-codes/*`).
+ * `removal_readback` (SAME-TENANT-REFUSED-THEN-DELETED): `P`'s refused `DELETE` removed the object anyway. A bodyless
+ * request carries no canary, so the effect is read off the object it addressed. The refusal conditions hold as for every
+ * effect; in place of the canary readback, ALL of:
+ *  a. a tenant peer created the target and, before it, a sibling, with one request sent twice (same principal, headers,
+ *     operation and byte-identical body but for each object's own fresh canary): a lifetime, quota or bulk rule that
+ *     removes the target removes the older sibling too;
+ *  b. one tenant peer read `d`'s own origin + path twice before `d` and saw the target's canary both times (`firstPreRead`,
+ *     `secondPreRead`), and its identical read after the refused replay (`readbackId`) is a `404` / `410` without it;
+ *  c. the same reader then still reads the sibling, at a path differing from the target's in exactly one segment. The
+ *     sibling was served at least as often as the target was asked for, so an object that expires after N views would have
+ *     lost the sibling as well;
+ *  d. nothing else can have removed the target: between `secondPreRead` and `readbackId` no uncited exchange by anyone
+ *     exists (a pending earlier send counts), and since the target's creation nobody sent any other state-changing
+ *     request (one could have scheduled the removal);
+ *  e. strict order `siblingCreate < targetCreate < firstPreRead < secondPreRead < d < r < readback < siblingAfterRead`.
+ * Reject codes reuse literals already classified in the reject lattice (`reject-codes/*`); `removal_readback` adds
+ * `removal_sibling_underread`.
  */
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import {
@@ -97,29 +113,154 @@ import {
   type FactCustodyView,
 } from '../support/scoped-capability-lattice.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
+import { sealedResponseJsonReadings } from '../support/principal-planes.ts'
 import { sameWireBody, wireBodyIdentity } from '../support/wire-body-identity.ts'
 import { extractWireLeafSet } from '../wire-leaves.ts'
 
+type Fx = FactExchange
+type V = FactCustodyView
 /** `202 Accepted` / job stub: a write sent before the window may still commit inside it. */
 const HTTP_ACCEPTED = 202
-/** RFC 9110 §15.5.6: the route exists but refuses the request method (here: the refused route has no read). */
-const HTTP_METHOD_NOT_ALLOWED = 405
 /** RFC 9110 §10.2.3: a refusal naming when to retry is a temporal throttle, never a stable authority denial. */
 const RETRY_AFTER_HEADER = 'retry-after'
 /** Host canary mints are 128-bit; below this floor `hasReflectionInRequest` (4-char needle floor) and coincidental
  * state matches make the "only `d` carried it" exclusions vacuous: fail closed (sibling oracles' floor). */
 const MIN_CANARY_CHARS = 12
 
+const cred = (f: Fx): string => JSON.stringify(credentialHeaderEntries(f))
+const NO_CRED = '[]'
+const pathOf = (f: Fx): string => f.pathAndQuery.split('#')[0]!.split('?')[0]!
+
+/** `x`'s host-attested actor provably differs from `actor` (a blank side is unobserved, never a distinct principal). */
+function distinctPrincipal(actor: string, x: Fx): boolean {
+  const bound = bindEvidence([actorIdRequirement(actor, x.canonicalActor)])
+  return !bound.bound && bound.kind === 'contradicted'
+}
+/** `null` when `b` was sent to `a`'s origin (evidence-binding `origin` dimension). */
+function originGap(a: Fx, b: Fx): string | null {
+  const bound = bindEvidence([{ dimension: 'origin', claim: a.origin, citation: b.origin }])
+  return bound.bound ? null : evidenceBindingRejectSuffix(bound)
+}
+/**
+ * `null` when `b` binds `a`'s decoded operation, origin, non-credential request plane and principal credential
+ * (`bindEvidence` over the sealed requests).
+ */
+function requestGap(v: V, a: Fx, b: Fx): string | null {
+  const [ra, rb] = [v.recordedRequest(a), v.recordedRequest(b)]
+  if (ra === null || rb === null) return 'operation_unobserved'
+  const required: EvidenceBindingRequirement[] = [
+    operationRequirement(ra, rb),
+    { dimension: 'origin', claim: a.origin, citation: b.origin },
+    { dimension: 'requestPlane', claim: a, citation: b },
+    { dimension: 'principal', claim: a, citation: b },
+  ]
+  const bound = bindEvidence(required)
+  return bound.bound ? null : evidenceBindingRejectSuffix(bound)
+}
+/** One wire body value on both arms (`wireBodyIdentity`: a repeated key, folded number or pre-parsed body never binds). */
+const sameBody = (v: V, a: Fx, b: Fx): boolean =>
+  sameWireBody(wireBodyIdentity(v.requestPayload(a)), wireBodyIdentity(v.requestPayload(b)))
+/** Identical replay of `a` by the same principal: actor, credential, operation, origin, path + query, headers, body. */
+function identicalRequest(v: V, a: Fx, b: Fx): boolean {
+  return (
+    a.canonicalActor === b.canonicalActor &&
+    requestGap(v, a, b) === null &&
+    a.pathAndQuery === b.pathAndQuery &&
+    sameBody(v, a, b)
+  )
+}
+/**
+ * A refusal, never a transient: the wire status must fold to a settled outcome (a typed structured denial rides on any
+ * status), so a throttled `429` (with or without `Retry-After`), a `5xx` or a status-less exchange is no refusal.
+ */
+const strictDenied = (f: Fx): boolean => {
+  const k = foldStatus(f.status).kind
+  const settled =
+    k === 'ok' ||
+    k === 'unauthenticated' ||
+    k === 'forbidden' ||
+    k === 'refused' ||
+    k === 'not_found'
+  return settled && !f.isSubstantive && isAuthDenied(f)
+}
+const retriesLater = (f: Fx): boolean =>
+  Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === RETRY_AFTER_HEADER)
+/** Same-tenant witness by another authenticated persona of `d`'s tenant. */
+const tenantPeer = (x: Fx, d: Fx, actor: string): boolean =>
+  !x.isAnonymous &&
+  distinctPrincipal(actor, x) &&
+  x.tenant !== null &&
+  x.tenant === d.tenant &&
+  cred(x) !== NO_CRED
+
+/** Non-empty path segments (raw spelling; the query and fragment cut). */
+const segmentsOf = (path: string): readonly string[] =>
+  path
+    .split('#')[0]!
+    .split('?')[0]!
+    .split('/')
+    .filter(s => s.length > 0)
+const headerOf = (h: Readonly<Record<string, string>>, name: string): string | null => {
+  const k = Object.keys(h).find(x => x.trim().toLowerCase() === name)
+  return k === undefined ? null : h[k]!
+}
+/** Keys of `f`'s exact-canary STRING body leaves via the wire codecs (JSON / form / multipart); `null` = unreadable, cut,
+ * or a repeated JSON key (a last-wins `JSON.parse` fold may hide the value a first-wins server stored). */
+function canaryBodyLeaves(v: V, f: Fx, canary: string): readonly string[] | null {
+  const body = v.requestPayload(f)
+  if (body.kind !== 'wire' || repeatsJsonKey(body.text)) return null
+  const contentType = headerOf(f.requestHeaders, 'content-type')
+  const set = extractWireLeafSet({ body: body.text, contentType })
+  if (set.truncated || set.bodyFormat === 'opaque') return null
+  return set.leaves.filter(l => l.kind === 'string' && l.value === canary).map(l => l.key)
+}
+/** `b` binds `a`'s origin and non-credential request plane (`bindEvidence`). */
+const samePlane = (a: Fx, b: Fx): boolean =>
+  bindEvidence([
+    { dimension: 'origin', claim: a.origin, citation: b.origin },
+    { dimension: 'requestPlane', claim: a, citation: b },
+  ]).bound
+const samePrincipal = (a: Fx, b: Fx): boolean =>
+  a.canonicalActor !== null &&
+  a.canonicalActor === b.canonicalActor &&
+  bindEvidence([{ dimension: 'principal', claim: a, citation: b }]).bound
+/** `b` is a re-read of `a`'s exact resource by `a`'s reader (same credential, origin, path + query). */
+const sameRead = (a: Fx, b: Fx): boolean =>
+  b.isReadOperation &&
+  isSubstantiveSuccess(b) &&
+  samePrincipal(a, b) &&
+  originGap(a, b) === null &&
+  b.pathAndQuery === a.pathAndQuery
+
+/** `b`'s wire body is `a`'s with every `from` replaced by `to` (byte-identical otherwise). */
+function swappedBody(v: V, a: Fx, b: Fx, from: string, to: string): boolean {
+  const [x, y] = [v.requestPayload(a), v.requestPayload(b)]
+  return x.kind === 'wire' && y.kind === 'wire' && y.text === x.text.replaceAll(from, to)
+}
+/** Fresh host canaries never overlap: each witnesses one arm only. */
+const disjointCanaries = (xs: readonly string[]): boolean =>
+  xs.every(
+    (a, n) => a.trim().length >= MIN_CANARY_CHARS && xs.every((b, m) => m === n || !a.includes(b)),
+  )
+
+/** An earlier send whose effect may still land: unanswered, `202 Accepted` or a job stub. */
+const pendingSend = (x: Fx): boolean =>
+  x.status === null || x.isJobStub || x.status === HTTP_ACCEPTED
+
+/** RFC 9110 §15.5.6: the route exists but refuses the request method (here: the refused route has no read). */
+const HTTP_METHOD_NOT_ALLOWED = 405
 /**
  * How the refused write's effect is witnessed: `canary_readback`, the host-minted canary `d` carried read back on `d`'s
  * own route by a tenant peer; `alternate_route_readback`, `d` re-sent verbatim to a proper path suffix of its route, the
- * canary read back on `d`'s own route by a same-tenant persona (conditions A-F).
+ * canary read back on `d`'s own route by a same-tenant persona (conditions A-F); `removal_readback`, the object a refused
+ * `DELETE` addressed gone for a tenant peer while its older sibling lives.
  */
 export type RefusedThenDoneEffect =
   | Readonly<{ kind: 'canary_readback'; canary: string; readbackId: string }>
   | RefusedThenDoneAlternateRoute
   | RefusedThenDoneWriteOnlyAltRoute
   | WriteOnly405ReadRoute
+  | RefusedThenDoneRemoval
 /** `write_only_405_scoped_read_route` arms: the shared-store arms, every reader arm on `R` (K), plus M and Q. */
 type WriteOnly405ReadRoute = Readonly<
   Omit<RefusedThenDoneWriteOnlyAltRoute, 'kind'> & {
@@ -200,8 +341,6 @@ export interface RefusedThenDoneVerdict {
   readonly reason: string
 }
 
-type Fx = FactExchange
-type V = FactCustodyView
 const ORACLE_ID = 'same_tenant_refused_then_done'
 const reject = (rejectedBy: string): RefusedThenDoneVerdict =>
   Object.freeze({
@@ -213,64 +352,6 @@ const reject = (rejectedBy: string): RefusedThenDoneVerdict =>
   })
 const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object'
 const nonEmpty = (s: unknown): s is string => typeof s === 'string' && s.length > 0
-const cred = (f: Fx): string => JSON.stringify(credentialHeaderEntries(f))
-const NO_CRED = '[]'
-const pathOf = (f: Fx): string => f.pathAndQuery.split('#')[0]!.split('?')[0]!
-
-/** `x`'s host-attested actor provably differs from `actor` (a blank side is unobserved, never a distinct principal). */
-function distinctPrincipal(actor: string, x: Fx): boolean {
-  const bound = bindEvidence([actorIdRequirement(actor, x.canonicalActor)])
-  return !bound.bound && bound.kind === 'contradicted'
-}
-/** `null` when `b` was sent to `a`'s origin (evidence-binding `origin` dimension). */
-function originGap(a: Fx, b: Fx): string | null {
-  const bound = bindEvidence([{ dimension: 'origin', claim: a.origin, citation: b.origin }])
-  return bound.bound ? null : evidenceBindingRejectSuffix(bound)
-}
-/**
- * `null` when `b` binds `a`'s decoded operation, origin, non-credential request plane and principal credential
- * (`bindEvidence` over the sealed requests).
- */
-function requestGap(v: V, a: Fx, b: Fx): string | null {
-  const [ra, rb] = [v.recordedRequest(a), v.recordedRequest(b)]
-  if (ra === null || rb === null) return 'operation_unobserved'
-  const required: EvidenceBindingRequirement[] = [
-    operationRequirement(ra, rb),
-    { dimension: 'origin', claim: a.origin, citation: b.origin },
-    { dimension: 'requestPlane', claim: a, citation: b },
-    { dimension: 'principal', claim: a, citation: b },
-  ]
-  const bound = bindEvidence(required)
-  return bound.bound ? null : evidenceBindingRejectSuffix(bound)
-}
-/** One wire body value on both arms (`wireBodyIdentity`: a repeated key, folded number or pre-parsed body never binds). */
-const sameBody = (v: V, a: Fx, b: Fx): boolean =>
-  sameWireBody(wireBodyIdentity(v.requestPayload(a)), wireBodyIdentity(v.requestPayload(b)))
-/** Identical replay of `a` by the same principal: actor, credential, operation, origin, path + query, headers, body. */
-function identicalRequest(v: V, a: Fx, b: Fx): boolean {
-  return (
-    a.canonicalActor === b.canonicalActor &&
-    requestGap(v, a, b) === null &&
-    a.pathAndQuery === b.pathAndQuery &&
-    sameBody(v, a, b)
-  )
-}
-/**
- * A refusal, never a transient: the wire status must fold to a settled outcome (a typed structured denial rides on any
- * status), so a throttled `429` (with or without `Retry-After`), a `5xx` or a status-less exchange is no refusal.
- */
-const strictDenied = (f: Fx): boolean => {
-  const k = foldStatus(f.status).kind
-  const settled =
-    k === 'ok' ||
-    k === 'unauthenticated' ||
-    k === 'forbidden' ||
-    k === 'refused' ||
-    k === 'not_found'
-  return settled && !f.isSubstantive && isAuthDenied(f)
-}
-const retriesLater = (f: Fx): boolean =>
-  Object.keys(f.responseHeaders).some(k => k.trim().toLowerCase() === RETRY_AFTER_HEADER)
 /** Cut, pre-parsed-only or repeated-key response text: no positive witness rests on it. */
 function unreadableResponse(v: V, f: Fx): boolean {
   const text = v.responseText(f)
@@ -287,14 +368,18 @@ function canaryKeys(json: unknown, canary: string): readonly string[] | null {
   )
   return walk.kind === 'complete' ? keys : null
 }
-/** Same-tenant witness by another authenticated persona of `d`'s tenant. */
-const tenantPeer = (x: Fx, d: Fx, actor: string): boolean =>
-  !x.isAnonymous &&
-  distinctPrincipal(actor, x) &&
-  x.tenant !== null &&
-  x.tenant === d.tenant &&
-  cred(x) !== NO_CRED
-
+/** `x` shows `canary` as a readback witness: at the sent `key` in JSON, in page text only for a distinct peer. */
+function readbackShows(v: V, x: Fx, canary: string, key: string, self: boolean): string | null {
+  if (unreadableResponse(v, x)) return 'object_response_unobserved'
+  if (x.responseJson === undefined) {
+    // A page read in `P`'s own session may echo session-scoped input (flash / re-filled form): only a peer counts.
+    if (self) return 'readback_unbound'
+    return v.responseText(x)!.includes(canary) ? null : 'readback_marker_not_observed'
+  }
+  const seen = canaryKeys(x.responseJson, canary)
+  if (seen === null) return 'object_response_unobserved'
+  return seen.includes(key) ? null : 'readback_marker_not_observed'
+}
 /**
  * Condition 2: only `d` (or an identical, still-denied re-send of it) can have produced the effect. No other request by
  * anyone ever carried the canary, and no other exchange by anyone (any method, any status) may lie in `[d, end]`: an
@@ -316,8 +401,7 @@ function windowError(
   const own = (x: Fx): boolean => x.canonicalActor === actor
   if (others.some(x => own(x) && hasReflectionInRequest(x, canary)))
     return 'capability_unlock_effect_unbound'
-  const pending = (x: Fx): boolean => x.status === null || x.isJobStub || x.status === HTTP_ACCEPTED
-  const lands = (x: Fx): boolean => !v.before(end, x) && (!v.before(x, d) || pending(x))
+  const lands = (x: Fx): boolean => !v.before(end, x) && (!v.before(x, d) || pendingSend(x))
   const landing = others.filter(lands)
   if (landing.some(own)) return 'capability_unlock_effect_unbound'
   return landing.length > 0 ? 'foreign_activity_in_window' : null
@@ -355,13 +439,6 @@ function canaryReadbackError(
   return seen.includes(sent[0]!) ? null : 'readback_marker_not_observed'
 }
 
-/** Non-empty path segments (raw spelling; the query and fragment cut). */
-const segmentsOf = (path: string): readonly string[] =>
-  path
-    .split('#')[0]!
-    .split('?')[0]!
-    .split('/')
-    .filter(s => s.length > 0)
 /**
  * Structural alternate-route binding (no resource-name vocabulary): `alternate`'s segments are a non-empty PROPER suffix
  * of `refused`'s (`/x/r` -> `/r`, `/x/v1/r/1` -> `/v1/r/1`). Directional: a longer alternate, an equal path or the root
@@ -380,66 +457,11 @@ const carrierKind = (f: Fx): string =>
       .map(([h]) => h.trim().toLowerCase())
       .sort(),
   )
-const headerOf = (h: Readonly<Record<string, string>>, name: string): string | null => {
-  const k = Object.keys(h).find(x => x.trim().toLowerCase() === name)
-  return k === undefined ? null : h[k]!
-}
-/** Keys of `f`'s exact-canary STRING body leaves via the wire codecs (JSON / form / multipart); `null` = unreadable, cut,
- * or a repeated JSON key (a last-wins `JSON.parse` fold may hide the value a first-wins server stored). */
-function canaryBodyLeaves(v: V, f: Fx, canary: string): readonly string[] | null {
-  const body = v.requestPayload(f)
-  if (body.kind !== 'wire' || repeatsJsonKey(body.text)) return null
-  const contentType = headerOf(f.requestHeaders, 'content-type')
-  const set = extractWireLeafSet({ body: body.text, contentType })
-  if (set.truncated || set.bodyFormat === 'opaque') return null
-  return set.leaves.filter(l => l.kind === 'string' && l.value === canary).map(l => l.key)
-}
 /** `b` is `a` re-sent verbatim apart from its path: same origin, method, query, non-credential headers and body. */
 function verbatimElsewhere(v: V, a: Fx, b: Fx): boolean {
   const query = (f: Fx): string => f.pathAndQuery.split('#')[0]!.slice(pathOf(f).length)
   return samePlane(a, b) && a.method === b.method && query(a) === query(b) && sameBody(v, a, b)
 }
-/** `b` binds `a`'s origin and non-credential request plane (`bindEvidence`). */
-const samePlane = (a: Fx, b: Fx): boolean =>
-  bindEvidence([
-    { dimension: 'origin', claim: a.origin, citation: b.origin },
-    { dimension: 'requestPlane', claim: a, citation: b },
-  ]).bound
-const samePrincipal = (a: Fx, b: Fx): boolean =>
-  a.canonicalActor !== null &&
-  a.canonicalActor === b.canonicalActor &&
-  bindEvidence([{ dimension: 'principal', claim: a, citation: b }]).bound
-/** `x` shows `canary` as a readback witness: at the sent `key` in JSON, in page text only for a distinct peer. */
-function readbackShows(v: V, x: Fx, canary: string, key: string, self: boolean): string | null {
-  if (unreadableResponse(v, x)) return 'object_response_unobserved'
-  if (x.responseJson === undefined) {
-    // A page read in `P`'s own session may echo session-scoped input (flash / re-filled form): only a peer counts.
-    if (self) return 'readback_unbound'
-    return v.responseText(x)!.includes(canary) ? null : 'readback_marker_not_observed'
-  }
-  const seen = canaryKeys(x.responseJson, canary)
-  if (seen === null) return 'object_response_unobserved'
-  return seen.includes(key) ? null : 'readback_marker_not_observed'
-}
-/** `b` is a re-read of `a`'s exact resource by `a`'s reader (same credential, origin, path + query). */
-const sameRead = (a: Fx, b: Fx): boolean =>
-  b.isReadOperation &&
-  isSubstantiveSuccess(b) &&
-  samePrincipal(a, b) &&
-  originGap(a, b) === null &&
-  b.pathAndQuery === a.pathAndQuery
-
-/** `b`'s wire body is `a`'s with every `from` replaced by `to` (byte-identical otherwise). */
-function swappedBody(v: V, a: Fx, b: Fx, from: string, to: string): boolean {
-  const [x, y] = [v.requestPayload(a), v.requestPayload(b)]
-  return x.kind === 'wire' && y.kind === 'wire' && y.text === x.text.replaceAll(from, to)
-}
-/** Fresh host canaries never overlap: each witnesses one arm only. */
-const disjointCanaries = (xs: readonly string[]): boolean =>
-  xs.every(
-    (a, n) => a.trim().length >= MIN_CANARY_CHARS && xs.every((b, m) => m === n || !a.includes(b)),
-  )
-
 /**
  * Condition F: a distinct same-tenant persona of `d`'s credential carrier kind sent `d`'s request verbatim to `d`'s own
  * route (`roleCanary` in place of `canary`), and the baseline read shows that canary at the sent leaf. The refused route
@@ -843,6 +865,171 @@ function writeOnlySharedStoreError(
   return anonymousControlError(g, v, [alt, rb, anon, anonRb], e, { key: store.key, self: false })
 }
 
+/** `removal_readback` arms (`RefusedThenDoneInput` cites the target's after-read as `readbackId`). */
+export type RefusedThenDoneRemoval = Readonly<{
+  kind: 'removal_readback'
+  /** The host canary only the target's creation carried. */
+  canary: string
+  /** The host canary only the sibling's creation carried. */
+  siblingCanary: string
+  siblingCreateId: string
+  targetCreateId: string
+  firstPreReadId: string
+  secondPreReadId: string
+  readbackId: string
+  siblingAfterReadId: string
+}>
+
+/** The one reject code this effect adds to the family's shared ones (`leads/reject-codes/rbac.ts` classifies it). */
+export type RefusedThenDoneRemovalRejectCode = 'removal_sibling_underread'
+const UNDERREAD: RefusedThenDoneRemovalRejectCode = 'removal_sibling_underread'
+
+/** The whole response text and every JSON reading of it, or `null`: cut, pre-parsed only, or a repeated key. */
+function wholeResponse(
+  v: V,
+  f: Fx,
+): { readonly text: string; readonly json: readonly unknown[] } | null {
+  const text = v.responseText(f)
+  const sealed = sealedResponseJsonReadings(f)
+  if (text === null || repeatsJsonKey(text) || sealed.kind === 'cut') return null
+  const json = sealed.readings.filter(x => x !== undefined)
+  return text === '' && json.length > 0 ? null : { text, json }
+}
+
+/** `null` when a peer's read shows `canary`: at the sent `key` in every JSON reading, or in the text of a page. */
+function objectShown(v: V, read: Fx, canary: string, key: string): string | null {
+  const whole = wholeResponse(v, read)
+  if (whole === null) return 'object_response_unobserved'
+  if (whole.json.length === 0)
+    return whole.text.includes(canary) ? null : 'readback_marker_not_observed'
+  for (const reading of whole.json) {
+    const leaves = collectJsonLeavesBounded(reading)
+    if (leaves.kind !== 'ok') return 'object_response_unobserved'
+    if (!leaves.value.some(l => l.key === key && l.value === canary))
+      return 'readback_marker_not_observed'
+  }
+  return null
+}
+
+/** `b`'s path is `a`'s with exactly one segment replaced (two objects of one collection), same query. */
+function siblingAddress(a: Fx, b: Fx): boolean {
+  const [x, y] = [segmentsOf(pathOf(a)), segmentsOf(pathOf(b))]
+  const query = (f: Fx): string => f.pathAndQuery.split('#')[0]!.slice(pathOf(f).length)
+  return (
+    x.length === y.length &&
+    x.filter((s, n) => s !== y[n]).length === 1 &&
+    query(a) === query(b) &&
+    originGap(a, b) === null
+  )
+}
+
+/** Condition a: one creation request sent twice by a tenant peer, each committing its own canary (`null` = binds). */
+function creationError(
+  v: V,
+  [d, sibling, target]: readonly [Fx, Fx, Fx],
+  e: RefusedThenDoneRemoval,
+): string | null {
+  if (!tenantPeer(target, d, d.canonicalActor!) || !samePrincipal(target, sibling))
+    return 'invalid_privileged_control'
+  const committed = (x: Fx): boolean => {
+    const outcome = foldStatus(x.status).kind
+    return !x.isReadOperation && !isAuthDenied(x) && (outcome === 'ok' || outcome === 'redirect')
+  }
+  if (!committed(target) || !committed(sibling)) return 'missing_privileged_control'
+  const sameRequest =
+    samePlane(sibling, target) &&
+    sibling.method === target.method &&
+    sibling.pathAndQuery === target.pathAndQuery &&
+    swappedBody(v, target, sibling, e.canary, e.siblingCanary)
+  if (!sameRequest) return 'invalid_privileged_control'
+  const [own, other] = [
+    canaryBodyLeaves(v, target, e.canary),
+    canaryBodyLeaves(v, sibling, e.siblingCanary),
+  ]
+  if (own === null || other === null || own.length === 0 || other.length === 0)
+    return 'probe_missing_canary'
+  return own.length === 1 && other.length === 1 ? null : 'canary_mint_ambiguous_field'
+}
+
+/** Condition d over `[secondPreRead, readback]`, plus every state change since the target's creation (`null` = none). */
+function removalWindowError(
+  g: EvidenceFactGraph,
+  v: V,
+  [d, create, pre, after]: readonly [Fx, Fx, Fx, Fx],
+  arms: readonly Fx[],
+): string | null {
+  const resend = (x: Fx): boolean =>
+    identicalRequest(v, d, x) && strictDenied(x) && !retriesLater(x)
+  const others = g.exchanges.filter(x => !arms.includes(x) && !resend(x))
+  const since = (from: Fx, x: Fx): boolean =>
+    !v.before(after, x) && (!v.before(x, from) || pendingSend(x))
+  const causes = others.filter(x => since(pre, x) || (!x.isReadOperation && since(create, x)))
+  if (causes.some(x => x.canonicalActor === d.canonicalActor))
+    return 'capability_unlock_effect_unbound'
+  return causes.length > 0 ? 'foreign_activity_in_window' : null
+}
+
+/** Every condition of `removal_readback` (`null` = binds). */
+function removalReadbackError(
+  g: EvidenceFactGraph,
+  v: V,
+  [d, r, after]: readonly [Fx, Fx, Fx],
+  e: RefusedThenDoneRemoval,
+): string | null {
+  if (!disjointCanaries([e.canary, e.siblingCanary])) return 'weak_canary'
+  const ids = [e.siblingCreateId, e.targetCreateId, e.firstPreReadId, e.secondPreReadId]
+  const [sibling, target, first, second] = ids.map(id => g.exchangesById.get(id))
+  const siblingAfter = g.exchangesById.get(e.siblingAfterReadId)
+  if (!sibling || !target || !first || !second || !siblingAfter) return 'missing_exchange'
+  const arms = [sibling, target, first, second, d, r, after, siblingAfter]
+  if (new Set(arms).size !== arms.length) return 'missing_exchange'
+  if (!arms.every((x, n) => n === 0 || v.before(arms[n - 1]!, x))) return 'ordering'
+  // One object per address, one effect per request: a multiplexed (GraphQL / RPC) refusal binds neither.
+  if (arms.some(x => x.transport !== 'rest')) return 'readback_unbound'
+  if (d.method.trim().toUpperCase() !== 'DELETE') return 'probe_not_mutating'
+  const created = creationError(v, [d, sibling, target], e)
+  if (created) return created
+  // b: `d`'s own address, alive twice for one tenant peer, gone for the identical read afterwards.
+  const alive = first.isReadOperation && isSubstantiveSuccess(first)
+  if (!(tenantPeer(first, d, d.canonicalActor!) && alive)) return 'readback_unbound'
+  if (!(originGap(d, second) === null && pathOf(d) === pathOf(second))) return 'readback_unbound'
+  if (!sameRead(first, second) || !samePlane(first, second)) return 'twin_baseline_mismatch'
+  const sent = canaryBodyLeaves(v, target, e.canary)![0]!
+  for (const read of [first, second]) {
+    const shown = objectShown(v, read, e.canary, sent)
+    if (shown) return shown
+  }
+  const reread =
+    after.isReadOperation &&
+    samePrincipal(second, after) &&
+    samePlane(second, after) &&
+    after.pathAndQuery === second.pathAndQuery
+  if (!reread) return 'twin_baseline_mismatch'
+  const afterwards = wholeResponse(v, after)
+  if (afterwards === null) return 'object_response_unobserved'
+  // A typed denial on the after-read is the reader's lost access, never the object's removal.
+  const gone = foldStatus(after.status).kind === 'not_found' && !isAuthDenied(after)
+  if (!gone || afterwards.text.includes(e.canary)) return 'readback_marker_not_observed'
+  // c: the older sibling outlived it for the same reader.
+  const siblingRead =
+    siblingAfter.isReadOperation &&
+    isSubstantiveSuccess(siblingAfter) &&
+    samePrincipal(second, siblingAfter) &&
+    samePlane(second, siblingAfter) &&
+    siblingAddress(second, siblingAfter)
+  if (!siblingRead) return 'twin_baseline_mismatch'
+  const siblingShown = objectShown(v, siblingAfter, e.siblingCanary, sent)
+  if (siblingShown) return siblingShown
+  const asked = (at: Fx) => (x: Fx) =>
+    x.isReadOperation && originGap(at, x) === null && pathOf(x) === pathOf(at)
+  const targetViews = g.exchanges.filter(x => asked(second)(x) && !v.before(after, x)).length
+  const siblingViews = g.exchanges.filter(
+    x => asked(siblingAfter)(x) && isSubstantiveSuccess(x) && !v.before(siblingAfter, x),
+  ).length
+  if (siblingViews < targetViews) return UNDERREAD
+  return removalWindowError(g, v, [d, target, second, after], arms)
+}
+
 /** The host quiescence attestation covers the whole transcript (fact-graph seq integrity bracketing). */
 function quiesced(i: RefusedThenDoneInput): boolean {
   const q = i.quiesce
@@ -860,6 +1047,10 @@ function wellFormed(i: RefusedThenDoneInput): boolean {
   const e = i.effect
   if (!nonEmpty(e.canary) || !nonEmpty(e.readbackId)) return false
   if (e.kind === 'canary_readback') return true
+  if (e.kind === 'removal_readback') {
+    const arms = [e.siblingCreateId, e.targetCreateId, e.firstPreReadId, e.secondPreReadId]
+    return [...arms, e.siblingAfterReadId, e.siblingCanary].every(nonEmpty)
+  }
   if (
     e.kind === 'write_only_shared_store_alt_route' ||
     e.kind === 'write_only_405_scoped_read_route'
@@ -888,6 +1079,7 @@ function effectError(
       windowError(g, v, [d, r, end], end, e.canary) ?? canaryReadbackError(g, v, d, end, e.canary)
     )
   if (e.kind === 'alternate_route_readback') return alternateRouteError(g, v, [d, r, end], e)
+  if (e.kind === 'removal_readback') return removalReadbackError(g, v, [d, r, end], e)
   return writeOnlySharedStoreError(g, v, [d, r, end], e)
 }
 /** How the effect was witnessed (the verdict reason). */
@@ -903,6 +1095,8 @@ function howOf(kind: RefusedThenDoneEffect['kind']): string {
       return `${alt} into the store the refused route writes`
     case 'write_only_405_scoped_read_route':
       return `${alt} into the store the write-only refused route writes, read on a route keeping its whole scope`
+    case 'removal_readback':
+      return 'the object that refused request addressed was gone for a same-tenant peer while its older sibling lived'
   }
 }
 
