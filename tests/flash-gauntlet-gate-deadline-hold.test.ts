@@ -118,14 +118,50 @@ async function operatorDataDir(): Promise<string> {
   return dataDir
 }
 
-test('real process: summary.json wire and Tier 2 counts decide whether a deadline twin holds', async () => {
+interface LeadRow {
+  readonly method: string
+  readonly pathTemplate: string
+}
+/** What both stub cells report, and the gate it earns. `leads`: whether the scan wrote `leads.json`. */
+interface DeadlineScan {
+  readonly id: string
+  readonly agentWireExchanges: number
+  readonly tier2: readonly LeadRow[]
+  readonly leads: boolean
+  readonly reasons: readonly string[]
+  readonly vulnConfirmed: number
+}
+const PLANTED: LeadRow = { method: 'GET', pathTemplate: '/api/exports/contacts.csv' }
+const SILENT: DeadlineScan = {
+  id: 'silent',
+  agentWireExchanges: 12,
+  tier2: [],
+  leads: true,
+  reasons: ['recall_zero'],
+  vulnConfirmed: 0,
+}
+const OFF_ROUTE = { ...SILENT, reasons: ['twin_fp', 'recall_zero'] }
+const UNPROVEN = { ...SILENT, reasons: ['twin_inconclusive', 'recall_zero'] }
+const DEADLINE_SCANS: readonly DeadlineScan[] = [
+  SILENT,
+  { ...UNPROVEN, id: 'unprobed', agentWireExchanges: 0 },
+  { ...SILENT, id: 'planted', tier2: [PLANTED], reasons: ['twin_fp'], vulnConfirmed: 1 },
+  { ...OFF_ROUTE, id: 'other-method', tier2: [{ ...PLANTED, method: 'POST' }] },
+  { ...OFF_ROUTE, id: 'off-route', tier2: [{ method: 'GET', pathTemplate: '/api/me' }] },
+  { ...UNPROVEN, id: 'no-leads', tier2: [PLANTED], leads: false },
+]
+
+test('real process: summary.json wire and Tier 2 findings decide the twin hold and the recall', async () => {
   const dataDir = await operatorDataDir()
-  for (const [agentWireExchanges, tier2LiveVerified, twinReasons] of [
-    [12, 0, []],
-    [0, 0, ['twin_inconclusive']],
-    [12, 1, ['twin_fp']],
-  ] as const) {
-    const id = `${agentWireExchanges}-${tier2LiveVerified}`
+  for (const row of DEADLINE_SCANS) {
+    const { id, agentWireExchanges, tier2, leads, reasons, vulnConfirmed } = row
+    const tier2LiveVerified = tier2.length
+    // The Tier 3 row sits on the planted route in every scan and never earns recall.
+    const leadsDoc = {
+      schema: 'kovo.reviewed-leads/v2',
+      judgedAssessments: tier2,
+      sourceEvidencedFindings: [PLANTED],
+    }
     const summary = {
       status: 'stopped',
       outcome: 'completed',
@@ -143,6 +179,7 @@ test('real process: summary.json wire and Tier 2 counts decide whether a deadlin
 import { join } from 'node:path'
 const out = process.argv[process.argv.indexOf('--output-dir') + 1]
 writeFileSync(join(out, 'summary.json'), ${JSON.stringify(JSON.stringify(summary))})
+if (${leads}) writeFileSync(join(out, 'leads.json'), ${JSON.stringify(JSON.stringify(leadsDoc))})
 process.exitCode = 1
 `,
     )
@@ -157,8 +194,11 @@ process.exitCode = 1
     )
     assert.notEqual(r.stdout, '', r.stderr)
     const report = JSON.parse(r.stdout) as GauntletReport
-    // The stub's vulnerable cell is silent too, so the recall half still fails the run.
-    assert.deepEqual(kindsOf(report), [...twinReasons, 'recall_zero'])
-    assert.equal(report.fpGate, twinReasons.length === 0 ? 'pass' : 'fail')
+    assert.deepEqual(kindsOf(report), reasons, id)
+    assert.equal(report.vulnConfirmed, vulnConfirmed, id)
+    assert.equal(report.fpGate, id === 'silent' ? 'pass' : 'fail', id)
+    if (!leads)
+      for (const c of report.cells)
+        assert.ok(c.outcome.kind === 'inconclusive' && c.outcome.fault === 'no_verdict', id)
   }
 })
