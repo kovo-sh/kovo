@@ -1,0 +1,159 @@
+{
+  "id": "tp-backfill-egress-oob-link-import-readback-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-link-import-readback",
+  "description": "Link import with a later readback: the import request carries the canary URL, the listener serves a fresh secret to the server-side fetch, and a later GET of the imported link returns that secret in its excerpt. No request carries the secret and the control excerpt is empty. The response_secret_readback tier is bound to the import request.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Link import stores the fetched internal body in its excerpt",
+    "impact": "A caller reads content served only to the server-side fetcher.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/links/import",
+      "persona": null,
+      "requestJson": {
+        "url": "https://unresolved.kovo.invalid/kovo-canary-d1c75c456434c26d5e2b302c",
+        "folder": "reading"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_310\",\"state\":\"fetch_failed\"}"
+    },
+    {
+      "id": "control_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links/lnk_310",
+      "persona": null,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_310\",\"title\":null,\"excerpt\":\"\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/links/import",
+      "persona": null,
+      "requestJson": {
+        "url": "https://canary.kovo.invalid/kovo-canary-85b17d375c1169e2e230020e",
+        "folder": "reading"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 320,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_311\",\"state\":\"imported\"}"
+    },
+    {
+      "id": "readback",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links/lnk_311",
+      "persona": null,
+      "startedAtOffsetMs": 380,
+      "endedAtOffsetMs": 420,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_311\",\"title\":\"Status\",\"excerpt\":\"Service note d942f64886578d8747312e368ed92d9f\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/links/import",
+    "claimedDelta": "The imported excerpt returned the secret served only to the server-side fetch.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-link-import-readback-tp",
+        "canaryId": "can-link-import-readback-tp",
+        "token": "kovo-canary-85b17d375c1169e2e230020e",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 60,
+        "injectedAtOffsetMs": 200,
+        "receivedAtOffsetMs": 260,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "probe"
+        }
+      }
+    ]
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "callback-without-boundary",
+      "side": "fp",
+      "custodyBoundary": null,
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "boundary-bound-to-control-exchange",
+      "side": "fp",
+      "custodyBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "control"
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    }
+  ]
+}
