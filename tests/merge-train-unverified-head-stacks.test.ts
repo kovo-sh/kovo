@@ -7,6 +7,7 @@
  *   (a) Its re-check starts as soon as the queue holds it, before it leads and with no landing in between: the
  *       standing consumer's `onQueue` runs the REAL `merge-train-queued-recheck.mts --only unverified` child, once per
  *       head (a head that stays unverified never re-triggers it).
+ * One waiting branch (merge-train-speculative.mts `one_branch_waiting`) gates once the head's gate passed, not beside it.
  * Hermetic: temp queue dir, the real queue lib, a real git repo for the child; no pool, no network.
  */
 import assert from 'node:assert/strict'
@@ -86,13 +87,35 @@ function queueOf(t: TestContext, rows: readonly Row[]) {
 const entriesOf = (file: string): Entry[] => q.readQueue(file).entries
 const entry = (file: string, branch: string) => entriesOf(file).find(e => e.branch === branch)!
 
-/** The real queue + speculative pipeline; the head's gate settles (`headOk`) once a candidate stacked on it. */
-async function pipeline(t: TestContext, headOk: boolean) {
+/** What a head pass waits on: `gating` runs inside its gate, `landing` between its verdict and its settle. */
+interface HeadPhases {
+  readonly gating: (s: PipelineState) => Promise<void>
+  readonly landing: (s: PipelineState) => Promise<void>
+}
+interface PipelineState {
+  readonly file: string
+  readonly specGates: readonly string[][]
+  readonly logs: readonly string[]
+}
+/** The head gate is in flight until a candidate stacked on it (or nothing is left to claim). */
+const UNTIL_STACKED: HeadPhases = {
+  gating: async s => {
+    while (s.specGates.length === 0 && q.claimableCount(s.file) > 0) await delay(1)
+  },
+  landing: async () => {},
+}
+const WAITING = ['agents/v1', 'agents/v2', 'agents/v3']
+
+/** The real queue + speculative pipeline: an unverified head (it gates alone), then the `waiting` verified tickets. */
+async function pipeline(
+  t: TestContext,
+  headOk: boolean,
+  waiting: readonly string[] = WAITING,
+  phases: HeadPhases = UNTIL_STACKED,
+) {
   const { dir, file, env } = queueOf(t, [
     { branch: 'agents/u', preEnqueue: UNVERIFIED },
-    { branch: 'agents/v1', preEnqueue: VERIFIED },
-    { branch: 'agents/v2', preEnqueue: VERIFIED },
-    { branch: 'agents/v3', preEnqueue: VERIFIED },
+    ...waiting.map(branch => ({ branch, preEnqueue: VERIFIED })),
   ])
   const heads: string[][] = []
   const specGates: string[][] = []
@@ -105,8 +128,7 @@ async function pipeline(t: TestContext, headOk: boolean) {
       heads.push(branches)
       const first = heads.length === 1
       const inner: Gate = async () => {
-        // The head gate is in flight until a candidate stacked on it (or nothing is left to claim).
-        while (first && specGates.length === 0 && q.claimableCount(file) > 0) await delay(1)
+        if (first) await phases.gating({ file, specGates, logs })
         return { ok: !first || headOk }
       }
       const gate = (deps.wrapGate as (g: Gate) => Gate)(inner)
@@ -121,7 +143,8 @@ async function pipeline(t: TestContext, headOk: boolean) {
         priorityLane: 'landing',
         shardRequest: DEFAULT_SHARD_REQUEST,
       })
-      if (r.ok) main = tipSha
+      if (first && r.ok) await phases.landing({ file, specGates, logs })
+      if (r.ok) main = r.gatedTip ?? tipSha
       const status = r.ok ? 'MERGED' : 'GATE_FAILED'
       return {
         base: 'main',
@@ -211,6 +234,73 @@ test('(2) a red unverified head discards its stacked candidate, whose tickets re
       `${b}: ${e.state} attempts=${e.attempts}`,
     )
   }
+})
+
+const DEFERRED = 'SPECULATIVE_DEFER reason=one_branch_waiting gate=2 on=tip-agents/u'
+const until = async (ready: () => boolean) => {
+  while (!ready()) await delay(1)
+}
+/** A ticket that arrives while the head gates. */
+const arrive = (file: string, row: Row) => {
+  const at = new Date(NOW).toISOString()
+  const rest = { state: 'queued', attempts: 0, infraFaults: 0, enqueuedAt: at, updatedAt: at }
+  const ticket = { priority: 'normal', nonKernel: true, ...row, sha: sha(9), ...rest }
+  q.withQueue(file, (doc: { entries: object[] }) => void doc.entries.push(ticket))
+}
+
+test('one waiting branch gates only once the head gate passed, never beside it', async t => {
+  let beside = -1
+  const r = await pipeline(t, true, ['agents/v1'], {
+    gating: async s => {
+      await until(() => s.logs.includes(DEFERRED))
+      await delay(20)
+      beside = s.specGates.length
+    },
+    landing: s => until(() => s.specGates.length > 0), // the head still lands while the candidate starts on its tip
+  })
+  assert.equal(beside, 0)
+  assert.deepEqual(r.specGates, [['agents/v1']])
+  assert.equal(r.logs.filter(l => l === DEFERRED).length, 1, 'logged once')
+  for (const b of ['agents/u', 'agents/v1']) assert.equal(entry(r.file, b).state, 'landed', b)
+})
+
+const LATE = { branch: 'agents/late', preEnqueue: VERIFIED }
+
+test('a second waiting branch ends the wait of a lone one: both gate beside the running head', async t => {
+  const r = await pipeline(t, true, ['agents/v1'], {
+    gating: async s => {
+      await until(() => s.logs.includes(DEFERRED))
+      arrive(s.file, LATE)
+      await until(() => s.specGates.length > 0)
+    },
+    landing: async () => {},
+  })
+  assert.deepEqual(r.specGates, [['agents/v1', 'agents/late']])
+})
+
+test('a lone critical branch never waits: it gates beside the running head', async t => {
+  const r = await pipeline(t, true, [], {
+    gating: async s => {
+      arrive(s.file, { ...LATE, priority: 'critical' })
+      await until(() => s.specGates.length > 0)
+    },
+    landing: async () => {},
+  })
+  assert.deepEqual(r.specGates, [['agents/late']])
+  assert.ok(!r.logs.includes(DEFERRED), r.logs.join('\n'))
+})
+
+test('a head gate that fails while one branch waits wastes no candidate gate', async t => {
+  const r = await pipeline(t, false, ['agents/v1'], {
+    gating: s => until(() => s.logs.includes(DEFERRED)),
+    landing: async () => {},
+  })
+  assert.deepEqual(r.specGates, [])
+  assert.deepEqual(
+    r.heads,
+    [['agents/u'], ['agents/v1']],
+    'the waiting branch gates as the next head',
+  )
 })
 
 /** A real repo (main only) + the queue in the consumer's state dir, for the real recheck child. */
