@@ -14,6 +14,8 @@
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - no verdict again (no host) leaves it `unverified`: it gates alone when it leads, as before;
+ *        - a host fault (`host-deps`, `node-runtime`) is no verdict on the branch either: it stays `unverified`, so the
+ *          orphan repair sweep never spends the ticket's repair on a clean head;
  *        - a FAIL first gets the job-done path's ONE flake retry (kovo-dispatch-auto-merge `retryPreEnqueueFlake`:
  *          an isolated merged-tree re-run of failed test files the branch did not touch), which ledgers its final
  *          outcome on the head in this queue dir: a recovered retry is a pass (the ticket is `verified`), a load
@@ -30,6 +32,7 @@ import { dirname } from 'node:path'
 import { bootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
+import { hostFaultPreEnqueueReason } from './kovo-dispatch-red-main.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { awaitsRecheck } from './merge-train-batch-size.mts'
@@ -123,7 +126,11 @@ function settleFact(file: string, head: RecheckHead, fact: PreEnqueueFact): bool
 
 function runCheck(check: RecheckCheck, head: RecheckHead): PreEnqueueResult {
   try {
-    return check(head)
+    const result = check(head)
+    // A host fault says nothing about the head: ledgered as no verdict, never as a FAIL that ejects the ticket.
+    return !result.ok && hostFaultPreEnqueueReason(result.reason)
+      ? deferredResult('setup', `${result.reason}: ${result.firstError}`, result.elapsedMs)
+      : result
   } catch (err) {
     // A check that could not run (refs unresolved, spawn error) reached no verdict on the head: it stays unverified.
     return deferredResult('setup', `re-check threw: ${(err as Error).message}`, 0)

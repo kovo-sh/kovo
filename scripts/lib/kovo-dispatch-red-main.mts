@@ -143,6 +143,11 @@ export function wholeTreePreEnqueueReason(reason: unknown): boolean {
   return scopeOf(reason) === 'whole-tree'
 }
 
+/** Whether `reason` is a fault of the host the check ran on: no verdict on the branch, never an LLM repair. */
+export function hostFaultPreEnqueueReason(reason: PreEnqueueFailReason): boolean {
+  return LOCK_SCOPE[reason] === 'host'
+}
+
 /** The main-alone verdict (kovo-dispatch-dag.mjs `mainRedOnItsOwn`): red / fault trigger, green, or a host-deps gap. */
 type MainAlone = 'probe' | 'fault' | false | typeof HOST_DEPS_REASON
 /** One bounce's red-main hold: a deferral trigger, a host-deps stop, or false (repair now). */
