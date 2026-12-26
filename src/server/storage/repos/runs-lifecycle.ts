@@ -403,11 +403,7 @@ export abstract class RunsLifecycleRepository {
         'SELECT id, label FROM runs WHERE project_id = ? AND workspace_id = ? AND label IS NOT NULL',
       )
       .all(projectId, this.session.workspace.id) as Array<{ id: string; label: string | null }>
-    const out: Record<string, string | null> = {}
-    for (const row of rows) {
-      out[row.id] = row.label
-    }
-    return out
+    return Object.fromEntries(rows.map(row => [row.id, row.label]))
   }
 
   /**

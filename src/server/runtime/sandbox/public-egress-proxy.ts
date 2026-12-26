@@ -178,12 +178,12 @@ function parseAuthority(target: string): { host: string; port: number } | null {
 /** RFC 9110 §7.6.1: drop connection-specific headers and any header the `Connection` field nominates. */
 function endToEndHeaders(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
   const nominated = connectionNominated(headers)
-  const out: OutgoingHttpHeaders = {}
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined || CONNECTION_SPECIFIC.has(name) || nominated.has(name)) continue
-    out[name] = value
-  }
-  return out
+  return Object.fromEntries(
+    Object.entries(headers).filter(
+      ([name, value]) =>
+        value !== undefined && !CONNECTION_SPECIFIC.has(name) && !nominated.has(name),
+    ),
+  )
 }
 
 function refuse(stream: Duplex, status: number): void {
