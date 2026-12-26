@@ -31,6 +31,7 @@ import {
   provePersonasOfGrant,
   retestPersistedProveArtifact,
 } from '../src/server/verify/replay/replay-prove-retest.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'http://127.0.0.1:4318'
 const tick = () => new Promise<void>(resolve => setImmediate(resolve))
@@ -129,7 +130,7 @@ function loginScopeHarness() {
       mints.push(input.personaHandle)
       const token = `sess_tok_minted_${++minted}_${'b'.repeat(16)}`
       live.add(token)
-      return { headers: { Authorization: `Bearer ${token}` } }
+      return mintedLogin({ headers: { Authorization: `Bearer ${token}` } })
     },
     transport: (async (
       url: URL,

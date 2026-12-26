@@ -26,6 +26,7 @@ import type { SecondOrderStore } from '../src/server/boundary/transport/canary-b
 import { PersonaSelfPrincipalLedger } from '../src/server/boundary/transport/persona-self-principal.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const APP_ORIGIN = 'https://app.self-credential.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -73,9 +74,10 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    mintIsolatedSession: async () => ({
-      headers: { Authorization: 'Bearer owner_iso_bbbbbbbbbbbb' },
-    }),
+    mintIsolatedSession: async () =>
+      mintedLogin({
+        headers: { Authorization: 'Bearer owner_iso_bbbbbbbbbbbb' },
+      }),
     ...(reauth ? { reauth } : {}),
     transport: async (url, _address, _signal, options) => {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''

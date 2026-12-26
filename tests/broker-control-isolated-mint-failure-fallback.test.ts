@@ -27,6 +27,7 @@ import {
 } from '../src/server/boundary/transport/persona-auth-custody.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { mintedLogin, STATIC_CREDENTIAL } from './helpers/isolated-mint.ts'
 
 const APP_ORIGIN = 'https://app.control-mint-failure.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -144,7 +145,9 @@ test(
   'clean twin: control arm whose isolated login succeeds goes out on its own credential',
   { timeout: 4_000 },
   async t => {
-    const h = harness(async () => ({ headers: { Authorization: `Bearer ${ISO_TOKEN}` } }))
+    const h = harness(async () =>
+      mintedLogin({ headers: { Authorization: `Bearer ${ISO_TOKEN}` } }),
+    )
     t.after(() => h.broker.disposeRun(h.runId))
 
     const res = await h.broker.executeHttp(h.controlReq, h.grant, AbortSignal.timeout(2_000))
@@ -182,6 +185,35 @@ test(
 )
 
 test(
+  'control arm whose isolated login faults is refused; only a static credential rides the shared session',
+  { timeout: 4_000 },
+  async t => {
+    const faulted = harness(async () => ({
+      ...{ kind: 'fault', why: 'store_error' },
+      detail: 'Error: database is locked',
+    }))
+    const fixed = harness(async () => STATIC_CREDENTIAL)
+    t.after(() => {
+      for (const h of [faulted, fixed]) h.broker.disposeRun(h.runId)
+    })
+    const send = (h: typeof faulted) =>
+      settle(h.broker.executeHttp(h.controlReq, h.grant, AbortSignal.timeout(2_000)))
+
+    const refused = await send(faulted)
+    assert.ok(refused.refused, JSON.stringify(faulted.wire))
+    assert.deepEqual(faulted.wire, [], 'a fault never sends the shared credential')
+    assert.match(String(refused.error), /store_error: Error: database is locked/)
+
+    // Clean twin: there is no login to replay, so the shared session stays authoritative.
+    assert.equal((await send(fixed)).refused, false)
+    assert.deepEqual(
+      fixed.wire.map(w => w.auth),
+      [`Bearer ${SHARED_TOKEN}`],
+    )
+  },
+)
+
+test(
   '401-retry isolated re-mint that throws keeps its error class through recovery into the audited event',
   { timeout: 4_000 },
   async () => {
@@ -207,8 +239,11 @@ test(
       failed.kind === 'failed' && failed.errorClass?.includes(MINT_ERROR),
       JSON.stringify(failed),
     )
-    // Clean twin: an unisolatable persona (handler `null`) fails without a thrown-login error class.
-    assert.deepEqual(await retry(async () => null), { kind: 'failed', errorClass: null })
+    // Clean twin: an unisolatable persona (a static credential) fails without a thrown-login error class.
+    assert.deepEqual(await retry(async () => STATIC_CREDENTIAL), {
+      kind: 'failed',
+      errorClass: null,
+    })
 
     const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
     const host: CustodyHost = {

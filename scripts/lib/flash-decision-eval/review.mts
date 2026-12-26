@@ -30,10 +30,7 @@ import {
   DEFENSE_ATTORNEY_LABELS,
   type DefenseAttorneyReply,
 } from '../../../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import {
-  projectSourceCase,
-  sourceReviewerSystemPromptOf,
-} from '../../../src/server/verify/policy-corroboration/source-only-case.ts'
+import { projectSourceCase } from '../../../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   type PinnedRepo,
   verifyCitedSpans,
@@ -83,12 +80,12 @@ export const TIER2_ARM = {
   promptCard: HARNESS_NOTE,
 } as const
 
+/** Each scenario carries its own system prompt: a claim and a recorded exchange are not reviewed under the same rules. */
 export const TIER3_ARM = {
   id: 'tier3',
   label: 'production source-reviewer prompt + inline source',
   role: 'tier3',
   replyFormat: 'json_object',
-  systemPrompt: sourceReviewerSystemPromptOf('access_control'),
   promptCard: HARNESS_NOTE,
 } as const
 
@@ -148,6 +145,7 @@ function reviewDecision(s: {
   readonly role: 'tier2' | 'tier3'
   readonly item: G4Case
   readonly offer: VerdictOffer
+  readonly systemPrompt?: string
   readonly prompt: string
   readonly convicted: (reply: DefenseAttorneyReply, repo: PinnedRepo) => GraderVerdict
 }): DecisionPoint {
@@ -156,6 +154,7 @@ function reviewDecision(s: {
     id: s.id,
     role: s.role,
     polarity: open ? 'clean_twin_must_reject' : 'tp_must_catch',
+    ...(s.systemPrompt === undefined ? {} : { systemPrompt: s.systemPrompt }),
     prompt: s.prompt,
     checks: [],
     grade: async ({ code }) => {
@@ -272,13 +271,14 @@ export function tier3Decision(
   const { vulnClass, premise, unproved } = sourceCase
   const draw = drawOf(id)
   const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-  const { caseFile } = projectSourceCase(sourceCase, { secrets: [], draw })
+  const { system, caseFile } = projectSourceCase(sourceCase, { secrets: [], draw })
   const prompt = promptOf(caseFile, offer, item.app)
   return reviewDecision({
     id,
     role: 'tier3',
     item,
     offer,
+    systemPrompt: system,
     prompt,
     convicted: (reply, repo) => {
       const settled = settleSourceEvidencedVerdict({

@@ -84,6 +84,7 @@ const isMailboxSpanChar = (c: number): boolean =>
 export function extractMailboxes(s: string): string[] {
   const out: string[] = []
   for (const text of s.includes('%') ? [s, decodePercentOnce(s)] : [s]) {
+    if (!text.includes('@')) continue
     let start = -1
     for (let i = 0; i <= text.length; i += 1) {
       const ok = i < text.length && isMailboxSpanChar(text.charCodeAt(i))

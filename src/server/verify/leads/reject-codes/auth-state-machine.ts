@@ -18,6 +18,8 @@ const KERNEL = {
   // window-tainted choreography is host-resuppliable (the host re-runs B < N < T < R under one caller arm).
   principal_missing: 'integrity',
   flawed_parameter_missing: 'integrity',
+  // The value could be the caller's own password / one-time code: neither a flaw nor a refutation.
+  flawed_parameter_may_be_factor: 'inconclusive',
   custody_step_missing: 'integrity',
   custody_step_aliased: 'integrity',
   readback_not_read: 'integrity',

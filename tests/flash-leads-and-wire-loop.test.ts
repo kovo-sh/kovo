@@ -38,6 +38,7 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { type WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 
 const TARGET = 'http://127.0.0.1:9'
@@ -241,7 +242,13 @@ const ledgerHarness = () => {
   })
   const plane = tmp()
   const fold = (exchanges: ExploreScriptExchange[], roundId = 'r1', workerId = 'w1') =>
-    ledger.foldExplore({ workerId, roundId, exchanges, personaCount: 3, plane })
+    ledger.foldExplore({
+      workerId,
+      roundId,
+      exchanges: tapExchanges(ledger, TARGET, exchanges),
+      personaCount: 3,
+      plane,
+    })
   return { ledger, counters, posted, fold, plane }
 }
 

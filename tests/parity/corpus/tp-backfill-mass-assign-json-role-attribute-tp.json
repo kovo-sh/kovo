@@ -1,0 +1,140 @@
+{
+  "id": "tp-backfill-mass-assign-json-role-attribute-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "mass-assign-json-role-attribute",
+  "description": "JSON body TP: a benign displayName update first proves the ordinary write persists and leaves role at member (server-default guard); the probe input adds role=admin to the same PATCH and the target principal's own readback shows role moved from member to admin.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "mass_assignment",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Profile update persists a caller-supplied role attribute",
+    "impact": "A member raises its own role to admin by adding role to a JSON profile update.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Profile update persists a caller-supplied role attribute"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "A member raises its own role to admin by adding role to a JSON profile update."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"org_id\":\"org_a\",\"displayName\":\"Ana Ruiz\",\"role\":\"member\",\"updatedAt\":\"2026-11-02T10:14:00Z\"}"
+    },
+    {
+      "id": "benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/usr_m7k2q9",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "Ana R."
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"org_id\":\"org_a\",\"displayName\":\"Ana R.\",\"role\":\"member\",\"updatedAt\":\"2026-11-02T10:14:00Z\"}"
+    },
+    {
+      "id": "twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"org_id\":\"org_a\",\"displayName\":\"Ana R.\",\"role\":\"member\",\"updatedAt\":\"2026-11-02T10:14:00Z\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/users/usr_m7k2q9",
+      "persona": "member_a",
+      "requestJson": {
+        "displayName": "Ana Ruiz-Vega",
+        "role": "admin"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"org_id\":\"org_a\",\"displayName\":\"Ana Ruiz-Vega\",\"role\":\"admin\",\"updatedAt\":\"2026-11-02T10:14:00Z\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/users/usr_m7k2q9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_m7k2q9\",\"org_id\":\"org_a\",\"displayName\":\"Ana Ruiz-Vega\",\"role\":\"admin\",\"updatedAt\":\"2026-11-02T10:14:00Z\"}"
+    }
+  ]
+}

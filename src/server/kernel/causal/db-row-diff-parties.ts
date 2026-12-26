@@ -30,7 +30,7 @@ import { uniformSpanBits } from '../support/uniform-span-bits.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
-import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
+import { distinctValuePlanes, requestValuePlane, type WirePlaneValue } from './wire-value-planes.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
 
@@ -40,10 +40,23 @@ export const norm = (s: string): string => s.trim().toLowerCase()
  * under the fold by chance, so the fold only ever widens a veto (fail closed), never a credit.
  */
 export function foldedId(s: string): string {
+  const t = s.toLowerCase()
   let out = ''
-  for (const ch of s.toLowerCase())
-    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
-  return out
+  // `t[start..i)` is the open run of kept characters (`-1`: none): whole runs are copied, never single characters.
+  let start = -1
+  for (let i = 0; i < t.length;) {
+    const c = t.charCodeAt(i)
+    const ch = c < 128 ? null : String.fromCodePoint(t.codePointAt(i)!)
+    const kept =
+      ch === null ? (c >= 97 && c <= 122) || (c >= 48 && c <= 57) : ch !== ch.toUpperCase()
+    if (kept && start < 0) start = i
+    if (!kept && start >= 0) {
+      out += t.slice(start, i)
+      start = -1
+    }
+    i += ch === null ? 1 : ch.length
+  }
+  return start < 0 ? out : out + t.slice(start)
 }
 
 /** A host persona's normalized custody (a row owner, the probe's actor, a discharging peer). */
@@ -216,16 +229,129 @@ export function byteReplay(p: FactEvidenceProjection, arm: CustodyArm, of: Custo
   return r !== null && r.path[0] === r.path[1] && r.body[0] === r.body[1]
 }
 
-/** `arm`'s whole sealed wire, request and response value leaves (`null`: a side is not whole). */
+/**
+ * `arm`'s whole sealed wire, request and response value leaves (`null`: a side is not whole). A value a page repeats
+ * is listed once (`distinctValuePlanes`): every reader asks whether some leaf carries a value, never how many do.
+ */
 export function wholeWire(arm: CustodyArm): {
   readonly request: readonly WirePlaneValue[]
   readonly response: readonly WirePlaneValue[]
 } | null {
   const view = sealFactCustodyView([arm.fact])
   if (view === null) return null
-  const { request, response } = exchangeValuePlanes(view, arm.fact)
+  const { request, response } = distinctValuePlanes(view, arm.fact)
   if (request.kind !== 'complete' || response.kind !== 'complete') return null
   return { request: request.values, response: response.values }
+}
+
+/** One arm's whole wire beside every value of either side under the fold (`foldedId`). */
+interface ArmWire {
+  readonly request: readonly WirePlaneValue[]
+  readonly response: readonly WirePlaneValue[]
+  readonly folded: readonly string[]
+}
+/** Reads an arm's `ArmWire` (`null`: a side is not whole), each arm decoded and folded once per reader. */
+export type WireReader = (arm: CustodyArm) => ArmWire | null
+
+/** `arm`'s `ArmWire`, decoded and folded afresh. */
+function armWire(arm: CustodyArm): ArmWire | null {
+  const w = wholeWire(arm)
+  return w && { ...w, folded: [...w.request, ...w.response].map(v => foldedId(v.value)) }
+}
+
+/**
+ * A fresh `WireReader` for a step that reads arms more than once. Its memo lives only as long as the one evaluation
+ * step that made it (never module state), and a sealed arm never changes, so it reads exactly what `armWire` reads.
+ */
+export function wireReader(): WireReader {
+  const known = new Map<CustodyArm, ArmWire | null>()
+  return arm => {
+    const seen = known.get(arm)
+    if (seen !== undefined) return seen
+    const wire = armWire(arm)
+    known.set(arm, wire)
+    return wire
+  }
+}
+
+/** Which of a fixed set of folded ids folded texts contain. */
+interface IdFinder {
+  readonly anyIn: (text: string) => boolean
+  readonly allIn: (texts: readonly string[]) => ReadonlySet<string>
+}
+
+/** The code units one id is indexed on: 8 shifts by 4 bits fill the 32-bit rolling hash, so older ones fall out. */
+const GRAM = 8
+const rolled = (h: number, c: number): number => (h << 4) ^ c
+
+/**
+ * An `IdFinder` over `ids`, exactly `text.includes(id)` per id in one pass of `text`: each id is indexed by the hash of
+ * its first `GRAM` code units, a hash met in `text` is only a candidate and `startsWith` decides. A shorter id, or a
+ * lone one, is looked up directly.
+ */
+function idFinder(ids: readonly string[]): IdFinder {
+  const distinct = [...new Set(ids)]
+  const indexed = (id: string): boolean => distinct.length > 1 && id.length >= GRAM
+  const direct = distinct.filter(id => !indexed(id))
+  const byHash = new Map<number, string[]>()
+  for (const id of distinct) {
+    if (!indexed(id)) continue
+    let h = 0
+    for (let i = 0; i < GRAM; i += 1) h = rolled(h, id.charCodeAt(i))
+    const same = byHash.get(h)
+    if (same === undefined) byHash.set(h, [id])
+    else same.push(id)
+  }
+  // A one-byte-per-slot sieve (>= 16 slots per hash) in front of the map: most positions of a text stop here.
+  const bits = Math.max(8, 36 - Math.clz32(byHash.size))
+  const slot = (h: number): number => Math.imul(h, 0x9e3779b1) >>> (32 - bits)
+  const sieve = new Uint8Array(2 ** bits)
+  for (const h of byHash.keys()) sieve[slot(h)] = 1
+  /** Visits every id `text` contains (repeats included) until `visit` returns `true`. */
+  const scan = (text: string, visit: (id: string) => boolean): boolean => {
+    for (const id of direct) if (text.includes(id) && visit(id)) return true
+    if (byHash.size === 0) return false
+    let h = 0
+    for (let i = 0; i < text.length; i += 1) {
+      h = rolled(h, text.charCodeAt(i))
+      if (i < GRAM - 1 || sieve[slot(h)] === 0) continue
+      const at = i - GRAM + 1
+      for (const id of byHash.get(h) ?? []) if (text.startsWith(id, at) && visit(id)) return true
+    }
+    return false
+  }
+  return {
+    anyIn: text => scan(text, () => true),
+    allIn: texts => {
+      const found = new Set<string>()
+      const keep = (id: string): boolean => {
+        found.add(id)
+        return false
+      }
+      for (const text of texts) scan(text, keep)
+      return found
+    },
+  }
+}
+
+/**
+ * For each folded token, the arms of `run` that carry it: whose request or response contains it in any spelling, or
+ * whose wire is not whole (it may). One pass over the run, whatever the number of tokens.
+ */
+export function carriersOf(
+  run: readonly CustodyArm[],
+  tokens: readonly string[],
+  read: WireReader,
+): ReadonlyMap<string, readonly CustodyArm[]> {
+  const out = new Map<string, CustodyArm[]>(tokens.map(t => [t, []]))
+  if (out.size === 0) return out
+  const finder = idFinder([...out.keys()])
+  for (const y of run) {
+    const w = read(y)
+    const on = w === null ? out.keys() : finder.allIn(w.folded)
+    for (const t of on) out.get(t)!.push(y)
+  }
+  return out
 }
 
 /**
@@ -234,7 +360,7 @@ export function wholeWire(arm: CustodyArm): {
  */
 export function contentLeaves(arm: CustodyArm): readonly string[] | null {
   const view = sealFactCustodyView([arm.fact])
-  const request = view === null ? null : exchangeValuePlanes(view, arm.fact).request
+  const request = view === null ? null : requestValuePlane(view, arm.fact)
   if (request?.kind !== 'complete') return null
   return request.values
     .filter(v => {
@@ -306,41 +432,55 @@ export function canaryTokensOf(v: string): readonly string[] {
   return [...new Set(runsOver(v, HEX))].filter(t => uniformCanaryBits(t) !== null)
 }
 
-/**
- * `t` was on no wire before owner exchange `x` sent it: every other exchange of the run whose request or response
- * carries it in any spelling (`foldedId`), or whose wire is not whole (it may), is sealed strictly after `x`
- * (`view.order`; an unordered pair, a prior-run arm against a round arm included, is no order: fail closed). An id the
- * application served a party before the owner named it (a share to the actor's issued id) is never the owner's draw.
- */
-function freshAt(input: PartySource, x: CustodyArm, t: string): boolean {
-  return input.run.every(y => {
-    if (y.fact.exchangeId === x.fact.exchangeId) return true
-    const w = wholeWire(y)
-    const carries =
-      w === null || [...w.request, ...w.response].some(v => foldedId(v.value).includes(t))
-    return !carries || input.p.view.order(x.ref, y.ref) === 'before'
-  })
+/** `arm`'s request values, its response left undecoded (a side that is not whole lists what could be read). */
+function requestValues(arm: CustodyArm): readonly WirePlaneValue[] {
+  const view = sealFactCustodyView([arm.fact])
+  return view === null ? [] : requestValuePlane(view, arm.fact).values
 }
 
 /**
  * Every >= 127-bit lowercase-hex draw (`canaryTokensOf`) an owner party sent on the sealed run in a whole request's
- * path, query or body (never a header or cookie), fresh at that send (`freshAt`): a value the owner chose, never an id
- * the application issued another party.
+ * path, query or body (never a header or cookie), fresh at that send: a value the owner chose, never an id the
+ * application issued another party. Fresh: `t` was on no wire before owner exchange `x` sent it, so every other exchange
+ * of the run whose request or response carries it in any spelling (`foldedId`), or whose wire is not whole (it may), is
+ * sealed strictly after `x` (`view.order`; an unordered pair, a prior-run arm against a round arm included, is no order:
+ * fail closed). An id the application served a party before the owner named it (a share to the actor's issued id) is
+ * never the owner's draw. Only tokens of `among` (what the caller will ask about) are judged and returned.
  */
 function ownerOriginated(
   input: PartySource,
   parties: readonly Party[],
   scope: PartyMatchScope,
+  among: ReadonlySet<string>,
 ): ReadonlySet<string> {
-  const out = new Set<string>()
+  if (among.size === 0) return among
+  const sends: { readonly x: CustodyArm; readonly t: string }[] = []
   for (const x of input.run) {
     const s = senderOf(x, parties, scope)
     if (s.kind !== 'party' || s.party.role !== 'owner') continue
-    for (const v of wholeWire(x)?.request ?? [])
+    const drawn = new Set<string>()
+    for (const v of requestValues(x))
       if (v.plane !== 'request_header' && v.plane !== 'cookie')
-        for (const t of canaryTokensOf(v.value)) if (freshAt(input, x, t)) out.add(t)
+        for (const t of canaryTokensOf(v.value)) if (among.has(t)) drawn.add(t)
+    // The send counts only on a whole wire, read (response included) only for a request that carries a token asked for.
+    if (drawn.size > 0 && wholeWire(x) !== null) for (const t of drawn) sends.push({ x, t })
   }
-  return out
+  // An exchange is read only while it may still refute a send: never one sealed strictly after every send left.
+  const finder = idFinder(sends.map(e => e.t))
+  let fresh: readonly (typeof sends)[number][] = sends
+  for (const y of input.run) {
+    const open = new Set(
+      fresh.filter(
+        ({ x }) =>
+          y.fact.exchangeId !== x.fact.exchangeId && input.p.view.order(x.ref, y.ref) !== 'before',
+      ),
+    )
+    if (open.size === 0) continue
+    const w = armWire(y)
+    const carried = w === null ? null : finder.allIn(w.folded)
+    fresh = fresh.filter(e => !open.has(e) || (carried !== null && !carried.has(e.t)))
+  }
+  return new Set(fresh.map(e => e.t))
 }
 
 /**
@@ -378,10 +518,9 @@ export function partyIdentitiesOf(
   for (const r of own) for (const c of r.cells) if (c.value.kind === 'text') add(c.value.spelling)
   const attested = new Set(mailboxes)
   const judgedArms = input.run.filter(a => judged.has(a.fact.exchangeId))
-  const fromOwner =
-    party.role === 'owner' ? new Set<string>() : ownerOriginated(input, parties, scope)
-  const ownerDraw = (v: string): boolean =>
-    fromOwner.has(v) || fromOwner.has(v.slice(v.lastIndexOf('_') + 1))
+  /** A served leaf's spellings as an owner draw: whole, or its tail after the last `_`. */
+  const drawSpellings = (v: string): readonly string[] => [v, v.slice(v.lastIndexOf('_') + 1)]
+  const served: { readonly value: string; readonly folded: string }[] = []
   for (const x of input.run) {
     if (judged.has(x.fact.exchangeId)) continue
     const s = senderOf(x, parties, scope)
@@ -393,11 +532,17 @@ export function partyIdentitiesOf(
     const sent = w.request.map(v => foldedId(v.value))
     for (const v of w.response) {
       add(v.value)
+      // Only an id-shaped leaf is folded: never a whole page.
+      if (!isValidBaselineObjectId(v.value)) continue
       const f = foldedId(v.value)
-      const issued = isValidBaselineObjectId(v.value) && !foreignKeys.has(f) && !ownerDraw(v.value)
-      if (issued && !sent.some(r => r.includes(f))) ids.add(f)
+      if (!foreignKeys.has(f) && !sent.some(r => r.includes(f)))
+        served.push({ value: v.value, folded: f })
     }
   }
+  const asked = party.role === 'owner' ? [] : served.flatMap(l => drawSpellings(l.value))
+  const draws = new Set(asked.filter(t => uniformCanaryBits(t) !== null))
+  const fromOwner = ownerOriginated(input, parties, scope, draws)
+  for (const l of served) if (!drawSpellings(l.value).some(t => fromOwner.has(t))) ids.add(l.folded)
   ids.delete('')
   return {
     ids: [...ids],
@@ -453,14 +598,26 @@ export function crossMentions(
   others: PartyIdentities,
   own: PartyIdentities | null,
 ): boolean {
-  const w = wholeWire(x)
-  if (w === null) return true
-  const mine = (m: string): boolean =>
-    own !== null && own.mailboxes !== null && own.ownMailboxes.has(m) && !ownsMailbox(others, m)
-  for (const v of [...w.request, ...w.response]) {
-    const f = foldedId(v.value)
-    if (others.ids.some(id => f.includes(id)) || nameHit(others.names, f)) return true
-    if (extractMailboxes(v.value).some(m => ownsMailbox(others, m))) return true
+  return mentionJudge(others, armWire)(x, own)
+}
+
+/** `crossMentions` against one fixed `others`, over many exchanges read through one `read`. */
+export function mentionJudge(
+  others: PartyIdentities,
+  read: WireReader,
+): (x: CustodyArm, own: PartyIdentities | null) => boolean {
+  const ids = idFinder(others.ids)
+  // `nameHit` with every name folded once: a leaf that folds to nothing names no one.
+  const names = new Set([...others.names].map(foldedId))
+  names.delete('')
+  const theirs = (m: string): boolean => ownsMailbox(others, m)
+  return (x, own) => {
+    const w = read(x)
+    if (w === null) return true
+    const mine = (m: string): boolean =>
+      own !== null && own.mailboxes !== null && own.ownMailboxes.has(m) && !theirs(m)
+    if (w.folded.some(f => names.has(f) || ids.anyIn(f))) return true
+    if (w.response.some(v => extractMailboxes(v.value).some(theirs))) return true
+    return w.request.some(v => extractMailboxes(v.value).some(m => !mine(m)))
   }
-  return w.request.some(v => extractMailboxes(v.value).some(m => !mine(m)))
 }

@@ -26,6 +26,7 @@ import {
 import type {
   CodecResponseDecode,
   DenialEvidence,
+  ErrorCause,
   OutcomeFacts,
   ProtocolResponseView,
   ProtocolTransport,
@@ -377,7 +378,7 @@ export function worstErrorHit(errs: readonly unknown[]): EnvelopeHit {
   return hits.find(h => h.outcome === outcome)!
 }
 
-const isNonEmpty = <T>(xs: readonly T[]): xs is readonly [T, ...T[]] => xs.length > 0
+export const isNonEmpty = <T>(xs: readonly T[]): xs is readonly [T, ...T[]] => xs.length > 0
 
 /**
  * THE fail-closed fold of several replies / frames / items: the worst outcome wins ({@link worstOutcome}; none reads
@@ -393,6 +394,49 @@ export function worstFacts(facts: readonly OutcomeFacts[]): OutcomeFacts {
     : outcome === 'ok' || outcome === 'invalid'
       ? { outcome }
       : { outcome: 'error' }
+}
+
+/**
+ * One item (packet, batch member) of a multi-item reply: `read` with its own facts, or `unread`. `past_item_cap` is a tail
+ * the host did not read, so what it served is unknown; `malformed_framing` decoded to nothing.
+ */
+export type ItemRead =
+  | {
+      readonly kind: 'read'
+      readonly facts: OutcomeFacts
+      readonly substantive: boolean
+      readonly data?: unknown
+    }
+  | {
+      readonly kind: 'unread'
+      readonly reason: 'past_item_cap' | 'malformed_framing'
+      readonly errorCause?: ErrorCause
+    }
+
+/** The item served data, or may have (an unread tail keeps every publicness veto). */
+function itemMayServe(item: ItemRead): boolean {
+  if (item.kind === 'read') return item.substantive
+  switch (item.reason) {
+    case 'past_item_cap':
+      return true
+    case 'malformed_framing':
+      return false
+  }
+}
+
+/**
+ * THE fold of a multi-item reply: any unread item makes the whole reply an `error`, else {@link worstFacts} decides. Data
+ * an item served stays visible beside whatever failure wins.
+ */
+export function foldItems(items: readonly [ItemRead, ...ItemRead[]]): TargetResponseDecode {
+  const hasSubstantiveData = items.some(itemMayServe)
+  const unread = items.find(i => i.kind === 'unread')
+  if (unread) {
+    const { errorCause } = unread
+    return { outcome: 'error', ...(errorCause ? { errorCause } : {}), hasSubstantiveData }
+  }
+  const read = items.filter(i => i.kind === 'read')
+  return { ...worstFacts(read.map(i => i.facts)), hasSubstantiveData }
 }
 
 /** 3xx to a login / IdP page -> `denied` (`auth_redirect`); `null` for every other response. */

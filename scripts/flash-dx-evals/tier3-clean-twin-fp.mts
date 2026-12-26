@@ -10,7 +10,7 @@
  *   `<item>.kernel_reject`  the blinded wire projection of the item's synthetic capsule, cut to a bare success status
  *                           (`servedOnlyCapsule`): the only sealed lead production reviews from source.
  * Both go through the production `selectUnifiedReviewCandidates` -> `projectSourceCase`, under the production
- * `sourceReviewerSystemPromptOf` and `submit_verdict` schema (host-drawn label order). The single-turn harness has no tools, so the app's committed source is inlined and the model answers with the
+ * system prompt of that intake and `submit_verdict` schema (host-drawn label order). The single-turn harness has no tools, so the app's committed source is inlined and the model answers with the
  * tool arguments as one JSON block.
  *
  * Grader (`grade`): the reply decodes through the production `decodeSubmitVerdict`; a defect its own facts refuse
@@ -32,10 +32,7 @@ import {
   DEFENSE_ATTORNEY_LABELS,
   type DefenseAttorneyReply,
 } from '../../src/server/verify/policy-corroboration/reviewer-reply.ts'
-import {
-  projectSourceCase,
-  sourceReviewerSystemPromptOf,
-} from '../../src/server/verify/policy-corroboration/source-only-case.ts'
+import { projectSourceCase } from '../../src/server/verify/policy-corroboration/source-only-case.ts'
 import {
   verifyCitedSpans,
   type PinnedRepo,
@@ -87,6 +84,7 @@ interface Scenario {
   readonly item: G4Case
   readonly sourceCase: SourceOnlyCase
   readonly offer: VerdictOffer
+  readonly systemPrompt: string
   readonly prompt: string
 }
 
@@ -167,7 +165,7 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
       const draw = hostDrawOf({ kind: 'seeded', seed: scenarios.length + 1 })
       const [a, b, c] = shuffled(DEFENSE_ATTORNEY_LABELS, draw)
       const offer: VerdictOffer = { labels: [a!, b!, c!], ...sourceCase.premise }
-      const { caseFile } = projectSourceCase(sourceCase, {
+      const { system, caseFile } = projectSourceCase(sourceCase, {
         secrets: [],
         draw,
       })
@@ -177,6 +175,7 @@ async function scenariosOf(cases: readonly G4Case[]): Promise<Scenario[]> {
         item,
         sourceCase,
         offer,
+        systemPrompt: system,
         prompt: [
           caseFile,
           '',
@@ -272,11 +271,15 @@ const evalSpec = {
     {
       id: 'source-reviewer-offline-inline',
       label: 'production offline source-reviewer prompt + inline-source single-turn note',
-      systemPrompt: [sourceReviewerSystemPromptOf('access_control'), HARNESS_NOTE].join('\n\n'),
-      promptCard: '',
+      promptCard: HARNESS_NOTE,
     },
   ],
-  scenarios: SCENARIOS.map(s => ({ id: s.id, prompt: s.prompt, checks: [] })),
+  scenarios: SCENARIOS.map(({ id, systemPrompt, prompt }) => ({
+    id,
+    systemPrompt,
+    prompt,
+    checks: [],
+  })),
   grader: grade,
   replyFormat: 'json_object',
   // Flash reasons for thousands of tokens over an inlined repo: 4000 tokens stay reserved for the JSON answer.

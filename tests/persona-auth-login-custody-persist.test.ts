@@ -1,6 +1,6 @@
 /**
  * pmr-304b81a13d4e: the credential-login capture manifest (`browserLoginStrategy` -> `session.custodyManifest`)
- * must survive `finishSession` -> `commitPersonaSessionSnapshot` -> `readVerifiedSessionFile`, the path
+ * must survive `finishSession` -> `commitPersonaSessionSnapshot` -> `readSessionFileState`, the path
  * `resolveRunPersonas` reads to feed run custody facts. A sign-in that leaves only a bearer keeps the web storage its
  * pages open signed in with, each origin's own and never another's.
  */
@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { commitPersonaSessionSnapshot } from '../src/server/boundary/custody/session-snapshot-store.ts'
-import { readVerifiedSessionFile } from '../src/server/boundary/custody/vault-credential-files.ts'
+import { heldSessionOf } from './helpers/session-file-state.ts'
 import { frameForSessionOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import type {
   ObservedCustodyManifest,
@@ -45,7 +45,7 @@ test('credential-login custody manifest round-trips through the persona session 
       custodyManifest: manifest,
     })
     assert.deepEqual(written.custodyManifest, manifest)
-    assert.deepEqual(readVerifiedSessionFile(path)?.session.custodyManifest, manifest)
+    assert.deepEqual(heldSessionOf(path).custodyManifest, manifest)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -56,7 +56,7 @@ test('a session minted without a login capture persists no custody manifest', ()
   try {
     const path = join(dir, 'persona', 'session.json')
     commitPersonaSessionSnapshot(path, { headerType: 'bearer', value: 'tok', adapterUsed: 'json' })
-    assert.equal(readVerifiedSessionFile(path)?.session.custodyManifest, undefined)
+    assert.equal(heldSessionOf(path).custodyManifest, undefined)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -103,7 +103,7 @@ async function signInAndReload(
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const path = join(dir, 'session.json')
   commitPersonaSessionSnapshot(path, session)
-  const reloaded = readVerifiedSessionFile(path)?.session
+  const reloaded = heldSessionOf(path)
   assert.ok(reloaded)
   const frame = (origin: string) =>
     frameForSessionOrigin(reloaded, [apps.a, apps.b], requireCanonicalOrigin(origin))

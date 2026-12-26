@@ -9,16 +9,14 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import {
-  readLegacyIssuedHeaderNeedles,
-  readVerifiedSessionFile,
-} from '../src/server/boundary/custody/vault-credential-files.ts'
+import { readSessionFileState } from '../src/server/boundary/custody/vault-credential-files.ts'
 import { looksLikeCookieHeaderString } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import {
   type MintedPersonaSession,
   commitPersonaSessionSnapshot,
 } from '../src/server/boundary/custody/vault.ts'
 import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
+import { heldSessionOf } from './helpers/session-file-state.ts'
 
 const ORG = 'org-7f3a'
 
@@ -49,7 +47,7 @@ test('short and base64 session tokens beside a junk cookie stay needles across s
   for (const current of [1, 2]) {
     await lab.signIn()
     assert.deepEqual(lab.header(), { Cookie: 'locale=en', 'x-app-sid': tokens[current]! })
-    const { session } = readVerifiedSessionFile(path)!
+    const session = heldSessionOf(path)
     assert.deepEqual(session.headerCustody?.minted, { [lab.origin]: ['x-app-sid'] })
     const retired = [ORG, ...tokens.slice(0, current)]
     assert.deepEqual([...session.headerCustody!.retired].sort(), retired.sort())
@@ -90,16 +88,17 @@ test('G4-C3 every session file with `issuedHeaders` is drained, and its values s
     const kept = [...Object.values(old), retired, 'Q2xhZGFiblY4cQ==']
     if (held.headerType === 'bearer') kept.push(held.value)
     const label = JSON.stringify(held)
-    assert.equal(readVerifiedSessionFile(path), null, label)
+    const state = readSessionFileState(path)
+    assert.ok(state.kind === 'drained_legacy', label)
     assert.equal(lab.persona().session, null, label)
-    assert.deepEqual(readLegacyIssuedHeaderNeedles(path).sort(), [...kept].sort(), label)
+    assert.deepEqual([...state.needles].sort(), [...kept].sort(), label)
     for (const value of kept) assert.ok(lab.needles().includes(value), `${label}: ${value}`)
     assert.ok(!lab.needles().includes('imported-session-state'), 'no secret')
 
     await lab.signIn()
     assert.equal(lab.signIns(), 2, 'the old session is nothing to compare with')
     assert.deepEqual(lab.header(), { Cookie: 'locale=en', 'x-app-sid': second })
-    const { session } = readVerifiedSessionFile(path)!
+    const session = heldSessionOf(path)
     for (const value of [...kept, first])
       assert.ok(session.headerCustody!.retired.includes(value), `${label}: ${value}`)
     assert.ok(!readFileSync(path, 'utf8').includes('issuedHeaders'))
@@ -122,8 +121,7 @@ test('a cookie or bearer session without `issuedHeaders` keeps working', async t
     const lab = await app(t, [])
     const path = lab.persona().sessionPath!
     writeRaw(path, held)
-    assert.equal(readVerifiedSessionFile(path)?.session.value, held.value)
-    assert.deepEqual(readLegacyIssuedHeaderNeedles(path), [])
+    assert.equal(heldSessionOf(path).value, held.value)
     assert.deepEqual(lab.header(), header)
   }
 })
@@ -156,7 +154,7 @@ test('a session file with malformed header custody fails closed', async t => {
   const path = lab.persona().sessionPath!
   const custody = { minted: {}, companions: {}, retired: [], extra: 1 }
   writeRaw(path, { ...cookieSession(), headerCustody: custody })
-  assert.throws(() => readVerifiedSessionFile(path), /Invalid persona session header custody/)
+  assert.throws(() => readSessionFileState(path), /Invalid persona session header custody/)
 })
 
 test('trailing base64 padding is not a cookie pair', () => {

@@ -30,11 +30,13 @@ import type {
 import { headerCI } from '../../core/http/header-read.ts'
 import {
   classifyErrorObject,
+  foldItems,
   hitFacts,
   httpPreamble,
+  isNonEmpty,
   isRecord,
+  type ItemRead,
   TRANSPORT_DENIAL,
-  worstFacts,
 } from '../wire-error.ts'
 import { bodyJsonOf, bodyTextOf, queryValueOf } from '../wire-payload.ts'
 import {
@@ -320,12 +322,14 @@ export function decodeSocketIoRequest(
   }
 }
 
-interface PacketOutcome {
-  readonly facts: OutcomeFacts
-  readonly data?: unknown
-  readonly substantive?: boolean
-}
-const ERROR_PACKET: PacketOutcome = Object.freeze({ facts: Object.freeze({ outcome: 'error' }) })
+type PacketRead = Extract<ItemRead, { readonly kind: 'read' }>
+/** A packet that states its outcome and carries no data. */
+const dataFreePacket = (facts: OutcomeFacts): PacketRead => ({
+  kind: 'read',
+  facts,
+  substantive: false,
+})
+const ERROR_PACKET: PacketRead = Object.freeze(dataFreePacket({ outcome: 'error' }))
 
 /** Error-shaped Socket.IO argument: a REST-style error envelope (`{ ok: false }`, `{ error }`, `{ status: 'error' }`). */
 function argsErrorFacts(args: readonly unknown[]): OutcomeFacts | null {
@@ -336,30 +340,29 @@ function argsErrorFacts(args: readonly unknown[]): OutcomeFacts | null {
   return null
 }
 
-function classifySocketPacket(p: SocketIoPacket): PacketOutcome {
+function classifySocketPacket(p: SocketIoPacket): PacketRead {
   switch (p.kind) {
     case 'CONNECT':
-      return { facts: { outcome: 'ok' } }
+      return dataFreePacket({ outcome: 'ok' })
     case 'DISCONNECT':
       return ERROR_PACKET
     case 'CONNECT_ERROR': {
       const hit = classifyErrorObject(p.payload)
-      return {
-        facts: hit?.outcome === 'denied' ? hitFacts(hit) : TRANSPORT_DENIAL,
-      }
+      return dataFreePacket(hit?.outcome === 'denied' ? hitFacts(hit) : TRANSPORT_DENIAL)
     }
     default:
       break
   }
   if (p.kind === 'EVENT' && RESERVED_ERROR_EVENTS.has(p.event!)) {
     const hit = classifyErrorObject(p.args[0])
-    return hit ? { facts: hitFacts(hit) } : ERROR_PACKET
+    return hit ? dataFreePacket(hitFacts(hit)) : ERROR_PACKET
   }
   const failure = argsErrorFacts(p.args)
-  if (failure) return { facts: failure }
+  if (failure) return dataFreePacket(failure)
   const data = p.args.length === 1 ? p.args[0] : p.args
   const substantive = isSubstantive(data)
   return {
+    kind: 'read',
     facts: { outcome: 'ok' },
     substantive,
     data: p.kind === 'EVENT' ? { event: p.event, namespace: p.namespace, data } : data,
@@ -377,7 +380,8 @@ interface SocketIoRequestFacts {
  * Classify an Engine.IO / Socket.IO response (polling body, or the reply frames of a `101` WebSocket conversation, each
  * frame one packet). Fail-closed: `CONNECT_ERROR` is `denied` even inside an HTTP `200` or after an open / CONNECT
  * frame, error-shaped ACK / event payloads are never `ok`, an Engine.IO `close` or malformed / oversized payload is
- * `error`, and an ACK whose id the request never asked for can only deny, never credit.
+ * `error`, and an ACK whose id the request never asked for can only deny, never credit. Data an event served beside a
+ * failure or before an unread tail stays `hasSubstantiveData`; only an `ok` reply projects a payload.
  */
 export function decodeSocketIoResponse(
   res: ProtocolResponseView,
@@ -400,9 +404,10 @@ export function decodeSocketIoResponse(
     isUpgrade ? wsPayload(frames, text) : { transport: 'polling', text, version: undefined },
   )
   if (!frame.ok && frames === null && res.json !== undefined) return decodeRestResponse(res, req)
-  if (!frame.ok || frame.overflow) return { outcome: 'error', hasSubstantiveData: false }
+  if (!frame.ok) return foldItems([{ kind: 'unread', reason: 'malformed_framing' }])
+  if (frame.overflow) return foldItems([{ kind: 'unread', reason: 'past_item_cap' }])
   const askedAcks = req.ackIds.length > 0 ? new Set(req.ackIds.filter(id => id !== '')) : null
-  const decoded: PacketOutcome[] = []
+  const decoded: PacketRead[] = []
   for (const p of frame.packets) {
     if (p.type === 'close') decoded.push(ERROR_PACKET)
     if (p.type !== 'message') continue
@@ -411,14 +416,10 @@ export function decodeSocketIoResponse(
       p.socket.kind === 'ACK' && askedAcks !== null && !askedAcks.has(p.socket.ackId ?? '')
     if (!unrelatedAck || out.facts.outcome !== 'ok') decoded.push(out)
   }
-  if (decoded.length === 0) return { outcome: 'ok', hasSubstantiveData: false }
-  const facts = worstFacts(decoded.map(d => d.facts))
-  if (facts.outcome !== 'ok') return { ...facts, hasSubstantiveData: false }
+  if (!isNonEmpty(decoded)) return { outcome: 'ok', hasSubstantiveData: false }
+  const reply = foldItems(decoded)
+  if (reply.outcome !== 'ok') return reply
   const data = decoded.filter(d => d.data !== undefined).map(d => d.data)
   const dataPayload = data.length === 1 ? data[0] : data
-  return {
-    ...facts,
-    hasSubstantiveData: decoded.some(d => d.substantive === true),
-    ...(data.length > 0 ? { dataPayload } : {}),
-  }
+  return { ...reply, ...(data.length > 0 ? { dataPayload } : {}) }
 }

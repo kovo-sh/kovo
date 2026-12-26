@@ -106,7 +106,10 @@ describe('six non-authz classes under a reviewer that always convicts', () => {
         const run = await convictAlways(pair, 'unsafe', answer)
         assert.deepEqual(run.judged, [])
         assert.deepEqual(run.sourceEvidenced, [pair.oracle], JSON.stringify(run.summary.outcomes))
-        assert.equal(run.briefs[0]!.system, sourceReviewerSystemPromptOf('not_access_control'))
+        assert.equal(
+          run.briefs[0]!.system,
+          sourceReviewerSystemPromptOf('not_access_control', 'recorded_wire_unproved'),
+        )
         assert.deepEqual(run.systems, [
           spanClaimSystemPromptOf({ kind: 'source_only', operation: '' }, 'not_access_control'),
         ])
@@ -174,7 +177,8 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
   const rejected = { labels: LABELS, scope }
   return {
     system: defenseAttorneySystemPromptOf(scope),
-    source: sourceReviewerSystemPromptOf(scope),
+    source: sourceReviewerSystemPromptOf(scope, 'recorded_wire_unproved'),
+    sourceClaim: sourceReviewerSystemPromptOf(scope, 'source_claim'),
     tool: JSON.stringify(submitVerdictTool(rejected)),
     span: spanClaimSystemPromptOf({ kind: 'sealed_effect' }, scope),
     spanSource: spanClaimSystemPromptOf({ kind: 'source_only', operation: 'x' }, scope),
@@ -200,13 +204,15 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
 }
 
 describe('scope-native reviewer contract', () => {
-  // The source reviewer text (second hash) changed its role rule after that measurement: its live FP is not re-measured yet.
+  // The two source reviewer texts (recorded wire, then source claim) changed after that measurement: their live FP is not
+  // re-measured yet.
   test('the access_control texts are pinned byte for byte; sealed-effect texts are the ones 0% FP was measured on', () => {
-    const { system, source, tool, span, spanSource } = textsOf('access_control')
+    const { system, source, sourceClaim, tool, span, spanSource } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
-    assert.deepEqual([system, source, tool, span, spanSource].map(sha), [
+    assert.deepEqual([system, source, sourceClaim, tool, span, spanSource].map(sha), [
       'e6270496f41061746dbd1d5f5c0f22319adea14f07932e2388a2ebef974aabf6',
-      '97c4e9eb9b9922b9da5b6ae188763f959b4ea657586362170cedd4f57b6ebe8f',
+      '918db00571bb6dfdc4c2c63b22f039c39d5f53ce2c3dc865d51ef5b84b072b10',
+      'f8b28cdd676e7e404d1ef14b2c0794726ae861718c155d65d9ef8ec5fc5c495e',
       'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
       '96bf8db4b76b48a6771911fb7222da913e77bd361b232b48abb3da1276c84e58',
       '054125434295cdd0228c192e182e1d56838fb0251b013ee59b65bb24c5ac138d',

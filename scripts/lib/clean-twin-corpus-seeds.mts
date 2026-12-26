@@ -56,6 +56,7 @@ import {
   multipartCsrfSeedsOf,
 } from './clean-twin-corpus-multipart-csrf-seeds.mts'
 import { ROLE_ORDER_PIN_KEY, roleOrderSeedsOf } from './clean-twin-corpus-role-order-seeds.mts'
+import { WIRE_RBAC_PIN_KEY, wireRbacSeedsOf } from './clean-twin-corpus-wire-rbac-seeds.mts'
 import { PREREQUISITE_PIN_KEY, prerequisiteSeedsOf } from './clean-twin-corpus-prereq-seeds.mts'
 import { isRec, type FuzzSubject } from './clean-twin-subject.mts'
 
@@ -309,6 +310,8 @@ export interface CorpusSeeds {
   readonly multipartCsrf: FuzzFixture[]
   /** Every confirming TP inline `intraRbacPin` case (`clean-twin-corpus-role-order-seeds.mts`): Family AX's seeds. */
   readonly roleOrder: FuzzFixture[]
+  /** Every confirming TP `wireRbacPins` round (`clean-twin-corpus-wire-rbac-seeds.mts`): Family BI's seeds. */
+  readonly wireRbac: FuzzFixture[]
   /** Every confirming TP Mode-2 `browser_exec` (`cross_origin_message`) sealer pin, as a causal capsule. */
   readonly browserExecMessage: FuzzFixture[]
   /**
@@ -359,6 +362,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const sqlContainment: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
   const roleOrder: FuzzFixture[] = []
+  const wireRbac: FuzzFixture[] = []
   const browserExecMessage: FuzzFixture[] = []
   const browserExecPeerDenied: FuzzFixture[] = []
   for (const file of readdirSync(dir)
@@ -391,6 +395,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(ROLE_ORDER_PIN_KEY))
       roleOrder.push(...roleOrderSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(WIRE_RBAC_PIN_KEY))
+      wireRbac.push(...wireRbacSeedsOf(file, JSON.parse(text) as unknown))
     if (!text.includes(PIN_KEY)) continue
     const parsed: unknown = JSON.parse(text)
     if (!isRec(parsed)) continue
@@ -434,6 +440,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     sqlContainment,
     multipartCsrf,
     roleOrder,
+    wireRbac,
     browserExecMessage,
     browserExecPeerDenied,
   }

@@ -26,6 +26,7 @@ import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
+import { surfaceOutcomeOf } from '../../src/server/core/coverage/surface-ledger-types.ts'
 import type {
   RunSurfaceSnapshot,
   SurfaceOperationRecord,
@@ -427,13 +428,13 @@ describe('discovery -> ledger -> route-coverage.json', () => {
     const facts = (origin: string) =>
       rowOn(origin).map(o => ({
         bob: [...new Set(o.authEvidence.filter(a => a.persona === 'bob').map(a => a.status))],
-        proofs: o.proofs.map(p => [p.oracle, p.persona, p.outcome, p.receiptId !== null]),
+        proofs: o.proofs.map(p => [p.oracle, p.persona, surfaceOutcomeOf(p.verdict)]),
       }))
     assert.deepEqual(facts(fx.app), [
-      { bob: [200], proofs: [['cross_tenant_read', 'bob', 'confirmed', true]] },
+      { bob: [200], proofs: [['cross_tenant_read', 'bob', 'confirmed']] },
     ])
     assert.deepEqual(facts(fx.side), [
-      { bob: [403], proofs: [['cross_tenant_read', 'bob', 'enforced_control', false]] },
+      { bob: [403], proofs: [['cross_tenant_read', 'bob', 'enforced_control']] },
     ])
   })
 })
@@ -444,7 +445,7 @@ describe('drainProofs before the last spill and the checkpoint', () => {
     assert.equal(fx.drained.late.confirmed, false)
     const spilled = spillOf(fx.first.runId).operations.filter(o => o.origin === fx.side)
     assert.deepEqual(
-      spilled.flatMap(o => o.proofs.map(p => p.outcome)),
+      spilled.flatMap(o => o.proofs.map(p => surfaceOutcomeOf(p.verdict))),
       ['enforced_control'],
     )
     // Only the late proof writes on `side`, so its hops were joined too, not just its verdict.
@@ -497,8 +498,8 @@ describe('a confirmation settles leads on its own origin only', () => {
   /** The run's one confirmation, as the kernel attested it on the ledger. */
   const confirmation = () => {
     const rows = checkpointOf(fx.first.runId).operations.flatMap(({ identity, proofs }) =>
-      proofs.flatMap(({ outcome, oracle, receiptId }) =>
-        outcome === 'confirmed' && receiptId !== null ? [{ identity, oracle, receiptId }] : [],
+      proofs.flatMap(({ verdict, oracle }) =>
+        verdict.kind === 'confirmed' ? [{ identity, oracle, receiptId: verdict.receiptId }] : [],
       ),
     )
     assert.equal(rows.length, 1)

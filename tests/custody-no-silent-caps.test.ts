@@ -32,7 +32,7 @@ import {
   normalizePersonaBundle,
   type PersonaCredentialBundle,
 } from '../src/server/boundary/custody/vault-bundle.ts'
-import { readVerifiedSessionFile } from '../src/server/boundary/custody/vault-credential-files.ts'
+import { heldSessionOf } from './helpers/session-file-state.ts'
 import { readProjectPersonaLoginConfig } from '../src/server/boundary/custody/vault.ts'
 import { looksLikeCookieHeaderString } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import { PERSONA_SESSION_SNAPSHOT_BUDGET } from '../src/server/run-safety-budgets.ts'
@@ -95,7 +95,7 @@ test('a 9 KB bearer, a 9 KB cookie and 41 headers survive disk and reach the wir
     path,
     sessionOf({ cookies: [cookie('sid', sid, '127.0.0.1')], attachments: [{ origin, headers }] }),
   )
-  const frame = frameForSessionOrigin(readVerifiedSessionFile(path)!.session, [origin], origin)
+  const frame = frameForSessionOrigin(heldSessionOf(path), [origin], origin)
   assert.ok(frame)
   assert.deepEqual(frame.headers, { ...headers, Cookie: `sid=${sid}` })
   await (await fetch(origin, { headers: frame.headers })).arrayBuffer()

@@ -23,6 +23,7 @@ import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { toBrokerRequest, type V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
 
 const ORIGIN = 'https://app.vault-login.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -121,7 +122,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     mintIsolatedSession: async input => {
       mints.push(input.sessionKey)
       if (opts.mintDelayMs !== undefined) await new Promise(r => setTimeout(r, opts.mintDelayMs))
-      return { headers: { Cookie: `sid=${target.login()}` } }
+      return mintedLogin({ headers: { Cookie: `sid=${target.login()}` } })
     },
     transport: target.transport as never,
   })

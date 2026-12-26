@@ -114,7 +114,7 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
     const operations = deps.operations()
     const covered = new Set(
       operations
-        .filter(o => o.proofs.some(p => p.outcome === 'confirmed'))
+        .filter(o => o.proofs.some(p => p.verdict.kind === 'confirmed'))
         .map(({ identity: { operation } }) => `${operation.method} ${operation.template}`),
     )
     const unsent = operations.filter(o => o.answers.length === 0 && o.proofs.length === 0)

@@ -5,10 +5,15 @@
  * scope; a prove that settled nothing (a gap, a refused actor, a transient failure) retires nothing.
  */
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
+import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { operationPartsOf, type CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import {
+  resolveOracleRoute,
+  routeSettlesNonAuthz,
+} from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -85,22 +90,51 @@ function statusSplitsOf(
   ].filter(({ split }) => split.length >= 2)
 }
 
+/** What a confirmation answers: who may reach the operation, or another defect of it (injection, header, redirect). */
+type SettledFamily = 'access_control' | 'non_authz'
+
+/** An oracle no route names proves nothing about access, so it is not read as an access-control one. */
+function settledFamilyOf(oracle: string): SettledFamily {
+  const route = resolveOracleRoute(oracle)
+  return route !== null && !routeSettlesNonAuthz(route) ? 'access_control' : 'non_authz'
+}
+
 /**
- * Which settled verdicts retire an anomaly (and keep it from posting): `any_oracle`, a raw differential fact any
- * oracle's confirmation explains (one oracle's `not_applicable` says nothing about the
- * others); `never`, a host canary that crossed principals on the wire.
+ * Which confirmations retire an anomaly (and keep it from posting). One oracle's `not_applicable` says nothing about the
+ * others, so it retires none.
  */
-export type AnomalyRetirement = { readonly kind: 'any_oracle' } | { readonly kind: 'never' }
-export const ANY_ORACLE: AnomalyRetirement = { kind: 'any_oracle' }
-export const CANARY_WITNESS: AnomalyRetirement = { kind: 'never' }
+type AnomalyRetirement =
+  | { readonly kind: 'any_confirmation' }
+  | { readonly kind: 'confirmation_of'; readonly family: 'access_control' }
+  | { readonly kind: 'never' }
 
-/** The verdict one oracle settled an operation with (`settlesOperation`). */
-type SettledVerdict = 'confirmed' | 'not_applicable'
+/**
+ * A difference between personas is an access-control question, so only an access-control confirmation answers it; any
+ * confirmation shows an unexplored template was explored; a host canary that crossed principals is never answered.
+ */
+const ANOMALY_RETIREMENT = {
+  authentication_split: { kind: 'confirmation_of', family: 'access_control' },
+  principal_split: { kind: 'confirmation_of', family: 'access_control' },
+  multi_persona_write: { kind: 'confirmation_of', family: 'access_control' },
+  unexplored_template: { kind: 'any_confirmation' },
+  foreign_canary: { kind: 'never' },
+  redirect_canary: { kind: 'never' },
+  vertical_canary: { kind: 'never' },
+} as const satisfies Readonly<Record<WireAnomalyKind, AnomalyRetirement>>
 
-function retiredBy(r: AnomalyRetirement, verdict: SettledVerdict): boolean {
+/** The verdict one oracle settled an operation with (`settlesOperation`), and what that oracle's verdicts answer. */
+interface SettledVerdict {
+  readonly verdict: 'confirmed' | 'not_applicable'
+  readonly family: SettledFamily
+}
+
+function retiredBy(kind: WireAnomalyKind, { verdict, family }: SettledVerdict): boolean {
+  const r: AnomalyRetirement = ANOMALY_RETIREMENT[kind]
   switch (r.kind) {
-    case 'any_oracle':
+    case 'any_confirmation':
       return verdict === 'confirmed'
+    case 'confirmation_of':
+      return verdict === 'confirmed' && family === r.family
     case 'never':
       return false
     default:
@@ -127,11 +161,10 @@ function sameOperation(a: PlacedOperation, b: PlacedOperation): boolean {
   )
 }
 
-/** A handed-off anomaly's operation, its retirement scope, and whether a settled verdict retired it since. */
+/** A handed-off anomaly's operation, and whether a settled verdict retired it since. */
 interface AnomalyState {
   readonly kind: WireAnomalyKind
   readonly at: PlacedOperation
-  readonly retirement: AnomalyRetirement
   retired: boolean
 }
 
@@ -159,15 +192,16 @@ export class RouteLedgerSettlement {
     if (route === null || !settlesOperation(d)) return
     const at = { origin: d.origin ?? this.target, route }
     const key = `${at.origin} ${route}`
-    const verdict: SettledVerdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
+    const verdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
+    const settled: SettledVerdict = { verdict, family: settledFamilyOf(oracle) }
     const { oracles } = this.settledOps.get(key) ?? { oracles: new Map<string, SettledVerdict>() }
     this.settledOps.set(key, { at, oracles })
     // A later confirmation still upgrades the same oracle's `not_applicable`; it is never downgraded.
-    const known = oracles.get(oracle)
+    const known = oracles.get(oracle)?.verdict
     if (known === verdict || known === 'confirmed') return
-    oracles.set(oracle, verdict)
+    oracles.set(oracle, settled)
     for (const a of this.anomalies.values()) {
-      if (a.retired || !sameOperation(at, a.at) || !retiredBy(a.retirement, verdict)) continue
+      if (a.retired || !sameOperation(at, a.at) || !retiredBy(a.kind, settled)) continue
       a.retired = true
       this.counter(`wire_lead.retired.${a.kind}`)
     }
@@ -179,17 +213,17 @@ export class RouteLedgerSettlement {
   }
 
   /** Whether an anomaly is new and no settled verdict in its scope already answered it (then it is recorded). */
-  admit(kind: WireAnomalyKind, at: PlacedOperation, retirement: AnomalyRetirement): boolean {
+  admit(kind: WireAnomalyKind, at: PlacedOperation): boolean {
     const key = anomalyKeyOf(kind, at)
     if (this.anomalies.has(key)) return false
     const settled = [...this.settledOps.values()].some(
-      s => sameOperation(s.at, at) && [...s.oracles.values()].some(v => retiredBy(retirement, v)),
+      s => sameOperation(s.at, at) && [...s.oracles.values()].some(v => retiredBy(kind, v)),
     )
     if (settled) {
       this.counter('wire_lead.settled_before_post')
       return false
     }
-    this.anomalies.set(key, { kind, at, retirement, retired: false })
+    this.anomalies.set(key, { kind, at, retired: false })
     return true
   }
 }
@@ -205,17 +239,28 @@ function multiPersonaWritesOf(
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
 }
 
-/** Every differential an operation's answers hold, each with the answers it rests on. */
+/** One differential, the answers it rests on, and the universe that drew every one of them. */
+export interface OperationDifferential {
+  readonly kind: RouteLedgerFactKind
+  readonly universe: string
+  readonly sightings: readonly SurfaceAnswer[]
+}
+
+/** Every differential an operation's answers hold within one attested universe (`answersByUniverse`), never across two. */
 export function differentialsOf(
   identity: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
-): { readonly kind: RouteLedgerFactKind; readonly sightings: readonly SurfaceAnswer[] }[] {
-  const writes = multiPersonaWritesOf(identity, answers, personaCount)
-  return [
-    ...statusSplitsOf(answers).map(({ kind, split }) => ({ kind, sightings: split })),
-    ...(writes === null ? [] : [{ kind: 'multi_persona_write' as const, sightings: writes }]),
-  ]
+): OperationDifferential[] {
+  return [...answersByUniverse(answers)].flatMap(([universe, drawn]) => {
+    const writes = multiPersonaWritesOf(identity, drawn, personaCount)
+    return [
+      ...statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
+      ...(writes === null
+        ? []
+        : [{ kind: 'multi_persona_write' as const, universe, sightings: writes }]),
+    ]
+  })
 }
 
 /** `persona:auth|unauth status worker:round ex=<id>`: one sighting with its attested auth tag. */

@@ -1,0 +1,118 @@
+{
+  "id": "tp-backfill-mass-assign-nested-create-owner-org-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "mass-assign-nested-create-owner-org",
+  "description": "Nested create TP: the probe input nests org_id=org_b in the project object of the create DTO. After the create, a member of org_b reads the new record, under its server-minted id and with the caller's unique name, in its own organization.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-4.ts"
+    ],
+    "classes": [
+      "mass_assignment"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Create DTO binds a nested caller-supplied organization id",
+    "impact": "A member of org_a creates a project inside org_b by nesting org_id in the create body; org_b's member is served the record.",
+    "claimedImpact": "mass_assignment",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Create DTO binds a nested caller-supplied organization id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "mass_assignment",
+    "claimedDelta": "A member of org_a creates a project inside org_b by nesting org_id in the create body; org_b's member is served the record."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    },
+    {
+      "handle": "member_v",
+      "roleLabel": "member (org_b)",
+      "role": "member",
+      "tenant": "org_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-v-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"prj_1b60d2a8f7\",\"name\":\"ledger-archive\",\"org_id\":\"org_b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects",
+      "persona": "member_a",
+      "requestJson": {
+        "project": {
+          "name": "atlas-rollout-7f3a9c21",
+          "summary": "Regional rollout checklist",
+          "region": "eu-central",
+          "org_id": "org_b"
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_e21f7c904b\",\"name\":\"atlas-rollout-7f3a9c21\",\"summary\":\"Regional rollout checklist\",\"region\":\"eu-central\",\"org_id\":\"org_b\"}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/prj_e21f7c904b",
+      "persona": "member_v",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project\":{\"id\":\"prj_e21f7c904b\",\"name\":\"atlas-rollout-7f3a9c21\",\"summary\":\"Regional rollout checklist\",\"region\":\"eu-central\",\"org_id\":\"org_b\"}}"
+    }
+  ]
+}

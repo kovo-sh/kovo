@@ -149,10 +149,13 @@ describe('only a round a kernel judged proves an operation', () => {
     assert.equal(r.proofsOf(0).length, 1, `${reasonCode} is recorded`)
     const checkpoint = JSON.parse(JSON.stringify(surfaceCheckpointOf(r.ledger.snapshot())))
     assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'loaded')
-    const { outcome } = checkpoint.operations[0].proofs[0]
-    const judged = { kind: 'kernel_judged', outcome: 'confirmed' }
-    checkpoint.operations[0].proofs[0].settlement = judged
-    assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'invalid', `${outcome} is not confirmed`)
+    for (const verdict of [
+      { kind: 'kernel_judged', outcome: 'confirmed' },
+      { kind: 'host_unarmed', outcome: 'enforced_control' },
+    ]) {
+      checkpoint.operations[0].proofs[0].verdict = verdict
+      assert.equal(parseSurfaceCheckpoint(checkpoint).kind, 'invalid', verdict.kind)
+    }
     return adapterOver(r.ledger).coverage().unproved_source_routes.length
   }
 
@@ -174,12 +177,12 @@ describe('only a round a kernel judged proves an operation', () => {
 
   test('a confirmation is judged only with its receipt', () => {
     assert.deepEqual(proofSettlementStateOf({ confirmed: true, receiptId: 'rc-1' }), {
-      kind: 'kernel_judged',
-      outcome: 'confirmed',
+      kind: 'confirmed',
+      receiptId: 'rc-1',
     })
     assert.deepEqual(proofSettlementStateOf({ confirmed: true }), {
-      kind: 'unjudged',
-      gap: 'host_unarmed',
+      kind: 'host_unarmed',
+      outcome: 'open',
     })
   })
 })

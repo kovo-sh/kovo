@@ -232,6 +232,7 @@ WORKER_GATE_EXITS_REF="scripts/lib/merge-infra-verdict.mts#WORKER_GATE_EXITS"
 NPM_BUILD_EXITS_REF="scripts/lib/merge-infra-verdict.mts#NPM_BUILD_EXITS"
 NODE_TEST_EXITS_REF="scripts/lib/merge-infra-verdict.mts#NODE_TEST_EXITS"
 KERNEL_REVIEW_EXITS_REF="scripts/lib/merge-train-kernel-review.mts#TRAIN_KERNEL_REVIEW_EXITS"
+UNLANDED_UPSTREAM_EXITS_REF="scripts/lib/unlanded-upstream-guard.mts#UNLANDED_UPSTREAM_EXITS"
 MANIFEST_CONFLICT_EXITS_REF="scripts/lib/merge-train-manifest-conflict.mts#MANIFEST_CONFLICT_EXITS"
 BASE_REF="main"
 STREAM_REF=""
@@ -1239,6 +1240,13 @@ run_gate() {
   return "$rc"
 }
 
+# unlanded_upstream <ref> <sha>: the refusal lines when <ref> would bring main the code of an upstream that has not
+# landed (trusted lib/unlanded-upstream-guard.mts; exits UNLANDED_UPSTREAM_EXITS_REF).
+unlanded_upstream() {
+  node "${SCRIPT_DIR}/lib/unlanded-upstream-guard.mts" --repo "$REPO_ROOT" --base "$BASE_REF" --target "$BASE_SHA" \
+    --branch "${1#refs/heads/}" --tip "$2" 2>&1
+}
+
 # run_kernel_review <dir> <base_sha>: independent kernel review lane (R3-05) over
 # <base_sha>..HEAD of <dir>. Fast no-op on non-kernel ranges; fails closed on unreviewed kernel diffs.
 # One path with merge-batch.mjs defaultKernelReview: lib/merge-train-kernel-review.mts diffs the range, keeps the
@@ -1788,6 +1796,13 @@ if (( TRAIN == 1 )); then
       echo "TRAIN_SKIP_NOOP ${ref} (already in ${BASE_REF})" >&2
       continue
     fi
+    uu_rc=0
+    uu_out="$(unlanded_upstream "$ref" "$sha")" || uu_rc=$?
+    if (( uu_rc != 0 )); then
+      train_check_failed "$uu_rc" "$UNLANDED_UPSTREAM_EXITS_REF" "$ref" "unlanded upstream check (${uu_out})" ": ${uu_out}" || true
+      TRAIN_FAILED+=("$ref")
+      continue
+    fi
     if [[ "$SKIP_KERNEL_REVIEW" == "1" ]]; then
       echo "ok" >"$CLASSIFY_DIR/$idx.verdict"
       CLASSIFY_IDX+=("$idx:$ref")
@@ -2120,6 +2135,11 @@ acquire_worktree "$BASE_SHA"
 # 3. Merge candidate branch/commit onto BASE_SHA inside the merge worktree.
 MERGED_SHA="$BASE_SHA"
 if [[ -n "$STREAM_REF" && "$STREAM_SHA" != "$BASE_SHA" ]]; then
+  uu_rc=0
+  uu_out="$(unlanded_upstream "$STREAM_REF" "$STREAM_SHA")" || uu_rc=$?
+  if (( uu_rc != 0 )); then
+    fail_check "$uu_rc" "$UNLANDED_UPSTREAM_EXITS_REF" "UNLANDED_UPSTREAM" "unlanded upstream check (${uu_out})"
+  fi
   if git -C "$WORKTREE_DIR" merge-base --is-ancestor "$STREAM_SHA" "$BASE_SHA" 2>/dev/null; then
     MERGED_SHA="$BASE_SHA"
   else

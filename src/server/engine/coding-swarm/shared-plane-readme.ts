@@ -171,8 +171,9 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     schema:
       "{operations: [{op, origin, state: 'unsent'|'sent', sources: ['declared_spec'|'served_spec'|'wire_index'|" +
       "'source_attested'], authEvidence: [{phase: 'live'|'resumed'|'prior_run', persona, authenticated, status, " +
-      'locationTemplate, workerId, roundId, exchangeId}], proofs: [{phase, oracle, persona, outcome, settlement: ' +
-      "{kind: 'kernel_judged', outcome} | {kind: 'unjudged', gap}, reasonCode, receiptId, attempts}], liveExemplar}], " +
+      "locationTemplate, workerId, roundId, exchangeId, universe: {kind: 'canonical'|'unattested'} | {kind: 'fork', forkId}}], " +
+      "proofs: [{phase, oracle, persona, verdict: {kind: 'confirmed', receiptId} | {kind: 'kernel_judged', outcome} | " +
+      "{kind: 'host_unarmed', outcome}, reasonCode, attempts}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'unproved_source_routes: [{op, origin}], unproved_cross_persona_2xx: [{op, origin, access, personas}], ' +
       'unproved_delete_beside_collection_403: [{op, origin, collection, refusedPersonas}], anchoredDirs, declared_spec_ops, ' +

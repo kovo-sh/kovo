@@ -152,7 +152,7 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
       params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
       loginIn(mintIsolatedSession, params.universe),
     )
-    // A thrown re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
+    // A thrown or faulted re-login keeps its error class (audited by the sentinel); `unisolatable` has no clean credential either.
     if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
     if (reminted.kind !== 'session') return NOT_RECOVERED
     const { headers, fresh, mintedAt } = reminted.lookup

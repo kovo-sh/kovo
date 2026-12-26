@@ -394,11 +394,16 @@ function readPersisted(storage: Store, runId: string): SimPersisted {
   }
 }
 
-/** An attached origin makes the session look for the lab's containers: put a `docker` that has none first on `PATH`. */
-function labEnv(dir: string): Readonly<Record<string, string>> {
+/**
+ * An attached origin makes the session look for the lab's containers: put a `docker` that has none first on `PATH`.
+ * It takes the first line of its input before it fails (`exec -i` is the only call with a piped one). Dying unread
+ * would race the host's write: an `EPIPE` that beats the exit makes the reaper poll the dying process group on a real
+ * timer, which is `sim:foreign_async`.
+ */
+export function labEnv(dir: string): Readonly<Record<string, string>> {
   const bin = join(dir, 'bin')
   mkdirSync(bin, { recursive: true })
-  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n')
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nread -r _\nexit 1\n')
   chmodSync(join(bin, 'docker'), 0o755)
   return {
     DOCKER_HOST: NO_ENGINE_HOST,

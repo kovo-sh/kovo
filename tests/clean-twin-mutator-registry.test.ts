@@ -90,7 +90,8 @@ test('a new family file registers through the unedited hub, after every existing
   symlinkSync(join(REPO, 'src'), join(scratch, 'repo/src'))
   for (const f of readdirSync(LIB))
     if (/^clean-twin-(?:mutator|subject).*\.mts$/.test(f)) copyFileSync(join(LIB, f), join(lib, f))
-  writeFileSync(join(lib, 'clean-twin-mutators-a-new-family.mts'), parameterized())
+  // Real families may hold the documented new-family order 100 too, and ties sort by file name: `zz` stays last.
+  writeFileSync(join(lib, 'clean-twin-mutators-zz-new-family.mts'), parameterized())
 
   const hub = (await import(
     pathToFileURL(join(lib, 'clean-twin-mutator.mts')).href

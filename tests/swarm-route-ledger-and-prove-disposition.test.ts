@@ -38,7 +38,7 @@ import {
   ROUTE_LEDGER_FILE,
   RunSurfaceAdapter,
 } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { tappedHop } from './helpers/route-hops.ts'
+import { tapExchanges, tappedHop } from './helpers/route-hops.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { answered2xxOps } from './helpers/route-coverage.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
@@ -95,7 +95,7 @@ describe('(a) RunSurfaceAdapter', () => {
     const r1 = ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r1',
-      exchanges: [ex('admin', 'PATCH', '/api/items/12', 200)],
+      exchanges: tapExchanges(ledger, TARGET, [ex('admin', 'PATCH', '/api/items/12', 200)]),
       personaCount: 2,
       plane: dir,
     })
@@ -103,7 +103,7 @@ describe('(a) RunSurfaceAdapter', () => {
     const r2 = ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r2',
-      exchanges: [ex('member', 'patch', '/api/items/34', 200)],
+      exchanges: tapExchanges(ledger, TARGET, [ex('member', 'patch', '/api/items/34', 200)]),
       personaCount: 2,
       plane: dir,
     })
@@ -115,7 +115,7 @@ describe('(a) RunSurfaceAdapter', () => {
     const again = ledger.foldExplore({
       workerId: 'w2',
       roundId: 'r1',
-      exchanges: [ex('member', 'PATCH', '/api/items/56', 200)],
+      exchanges: tapExchanges(ledger, TARGET, [ex('member', 'PATCH', '/api/items/56', 200)]),
       personaCount: 2,
       plane: dir,
     })
@@ -133,8 +133,7 @@ describe('(a) RunSurfaceAdapter', () => {
       bytes: 2,
       bodyDigest: `sha256:${seq - 1}`,
       redirectLocationTemplate: null,
-      // No seam send tapped these hand-built exchanges.
-      ...{ origin: TARGET, fork: null, opId: null },
+      ...{ origin: TARGET, fork: 'canonical', opId: 'PATCH /api/items/:id' },
     })
   })
 
@@ -144,11 +143,11 @@ describe('(a) RunSurfaceAdapter', () => {
     const same = ledger.foldExplore({
       workerId: 'w1',
       roundId: 'r1',
-      exchanges: [
+      exchanges: tapExchanges(ledger, TARGET, [
         ex('admin', 'PUT', '/api/a/1', 200),
         ex('member', 'PUT', '/api/a/2', 200),
         ex('member', 'GET', '/api/b', 403),
-      ],
+      ]),
       personaCount: 2,
       plane: dir,
     })
@@ -160,7 +159,7 @@ describe('(a) RunSurfaceAdapter', () => {
     const split = ledger.foldExplore({
       workerId: 'w2',
       roundId: 'r1',
-      exchanges: [ex('admin', 'GET', '/api/b', 200)],
+      exchanges: tapExchanges(ledger, TARGET, [ex('admin', 'GET', '/api/b', 200)]),
       personaCount: 2,
       plane: dir,
     })
@@ -180,7 +179,7 @@ describe('(a) RunSurfaceAdapter', () => {
       const delta = ledger.foldExplore({
         workerId: 'w1',
         roundId,
-        exchanges: [ex(persona, 'DELETE', '/api/x/1', 204)],
+        exchanges: tapExchanges(ledger, TARGET, [ex(persona, 'DELETE', '/api/x/1', 204)]),
         personaCount: 1,
         plane: dir,
       })
@@ -220,7 +219,7 @@ describe('(b) foldExploreRound host notes', () => {
     foldExploreRound({
       ledger,
       input: { script: '', archive: archive('r1') },
-      outcome: outcome([ex('admin', 'PATCH', '/api/items/1', 200)]),
+      outcome: outcome(tapExchanges(ledger, TARGET, [ex('admin', 'PATCH', '/api/items/1', 200)])),
       personas,
       sessionWorkerId: 'root',
       counter: count,
@@ -238,7 +237,7 @@ describe('(b) foldExploreRound host notes', () => {
           refusedWrites: { refusedWrite: () => {} },
         },
       },
-      outcome: outcome([ex('member', 'PATCH', '/api/items/2', 200)]),
+      outcome: outcome(tapExchanges(ledger, TARGET, [ex('member', 'PATCH', '/api/items/2', 200)])),
       personas,
       sessionWorkerId: 'root',
       counter: count,
@@ -252,7 +251,7 @@ describe('(b) foldExploreRound host notes', () => {
       },
       {
         label: 'host.round_facts',
-        detail: '[r2 facts] personas=member · role_tags=none',
+        detail: '[r2 facts] personas=member · role_tags=none · universe=canonical',
       },
     ])
     const bare = outcome([])
