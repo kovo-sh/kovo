@@ -104,7 +104,7 @@ test('intra_tenant_rbac_bfla: the live KIS tap persists one redacted, hydratable
   // Secret-free: bearer credential fingerprinted, persona secrets never captured.
   assert.ok(!row.snapshotJson.includes(BEARER), 'bearer credential must not be persisted')
   assert.ok(!row.snapshotJson.includes(PERSONA_SECRET), 'persona secret must not be persisted')
-  assert.ok(row.snapshotJson.includes('kis-fp:'), 'credential headers become equality-preserving fingerprints')
+  assert.ok(row.snapshotJson.includes('kis-fp-'), 'credential headers become equality-preserving fingerprints')
 
   const snap = parseKernelInputSnapshot(row.snapshotJson)
   assert.ok(snap)
@@ -153,7 +153,7 @@ test('KIS fingerprinting reads the canonical credential-key predicate (covers ev
     canaries: [], claims: {}, policyPremise: null, verdict: { reason: '' }, facts: [{ path: '/x', requestBody }],
   } as unknown as KernelInputSnapshotV1
   const body = sanitizeKernelInputSnapshot(snap).facts[0]!.requestBody as Record<string, string>
-  for (const k of keys) assert.ok(body[k]!.startsWith('kis-fp:'), `${k} -> ${body[k]}`)
+  for (const k of keys) assert.ok(body[k]!.startsWith('kis-fp-'), `${k} -> ${body[k]}`)
   assert.equal(body.tenant, 'v_tenant_plain')
   assert.equal(body.email, 'v_email_plain')
   for (const k of ['client_secret', 'session_id', 'api_key']) assert.equal(isSensitiveCredentialKey(k), true, k)

@@ -109,12 +109,13 @@ test('the facade binds the kernel masked-credential predicate into the one kis-s
     'no unmasked credential: identical projection',
   )
   const masked = snapshot([
-    fact({ exchangeId: 'm1', requestHeaders: { authorization: '[redacted]' } }),
+    fact({ exchangeId: 'm1', requestHeaders: { authorization: '***' } }),
   ])
+  assert.equal(sanitizeKernelInputSnapshot(masked).facts[0]!.requestHeaders!.authorization, '***')
   const raw = sanitizeKernelInputSnapshotWith(() => false, masked).facts[0]!.requestHeaders!
     .authorization!
   assert.ok(
-    raw.startsWith('kis-fp:'),
+    raw.startsWith('kis-fp-'),
     'without the kernel predicate a placeholder would be fingerprinted',
   )
 })
@@ -132,7 +133,7 @@ test('credential headers and bearer / cookie / JWT secrets leave the capsule; eq
   ])
     assert.ok(!json.includes(secret), `leaked ${secret.slice(0, 6)}...`)
   const [a, b, a2] = out.facts
-  assert.ok(a!.requestHeaders!.authorization!.startsWith('kis-fp:'))
+  assert.ok(a!.requestHeaders!.authorization!.startsWith('Bearer kis-fp-'))
   assert.equal(
     a!.requestHeaders!.authorization,
     a2!.requestHeaders!.authorization,
@@ -155,14 +156,14 @@ test('credential headers and bearer / cookie / JWT secrets leave the capsule; eq
     b!.credentialFingerprint,
     'kernel-normalized fingerprints compare equal',
   )
-  assert.ok(a!.credentialFingerprint!.startsWith('kis-fp:'))
+  assert.ok(a!.credentialFingerprint!.startsWith('kis-fp-'))
 })
 
 test('host-attested custody headers are fingerprinted by the kernel principal predicate; unattested ones are not', () => {
   const out = sanitizeKernelInputSnapshot(snapshot(facts))
   const [a, b, a2] = out.facts
   assert.ok(
-    a!.requestHeaders!['x-persona-pin']!.startsWith('kis-fp:'),
+    a!.requestHeaders!['x-persona-pin']!.startsWith('kis-fp-'),
     'attested custody header fingerprinted',
   )
   assert.equal(
@@ -332,7 +333,7 @@ test('own `__proto__` keys survive sanitization as own properties, with their va
   assert.equal(Object.getPrototypeOf(body), Object.prototype, 'the prototype is never rewritten')
   const nested = Object.getOwnPropertyDescriptor(body, '__proto__')!.value
   assert.equal(nested.id, 'n-1')
-  assert.match(nested.password, /^kis-fp:[0-9a-f]{16}$/)
+  assert.match(nested.password, /^kis-fp-[0-9a-f]{16}$/)
   assert.equal(JSON.stringify(body.list), '[{"__proto__":"x"}]')
 })
 
@@ -356,7 +357,7 @@ test('secrets at depth 40 are redacted, shared references stay sanitized and a c
   for (const secret of ['hunter2-deep', 'hunter2-shared', JWT])
     assert.equal(json.includes(secret), false, secret)
   assert.ok(json.includes(CANARY), 'the canary leaf survives at depth 40')
-  assert.equal(json.match(/"password":"kis-fp:/g)?.length, 3)
+  assert.equal(json.match(/"password":"kis-fp-/g)?.length, 3)
 
   const cyclic: Record<string, unknown> = { password: 'hunter2-cycle' }
   cyclic.self = cyclic
@@ -378,7 +379,7 @@ test('a canary embedded in a credential slot value survives; every other byte of
   const out = sanitizeKernelInputSnapshot(input)
   const body = JSON.parse(out.facts[0]!.requestBody as string) as { pass: string; otp: string }
   const json = out.facts[0]!.responseJson as { password: string; pwd: string }
-  const FP = 'kis-fp:[0-9a-f]{16}'
+  const FP = 'kis-fp-(?:[0-9a-f]{16}|[g-v]{16})'
   assert.match(body.pass, new RegExp(`^${FP} ${CANARY} ${FP}$`))
   assert.match(body.otp, new RegExp(`^${FP}${CANARY}$`), 'a glued canary stays glued')
   assert.equal(json.password, body.pass, 'one value, one seal on either plane')
@@ -386,4 +387,105 @@ test('a canary embedded in a credential slot value survives; every other byte of
   for (const secret of ['s3cr3t-a', 'tail-b', '991823'])
     assert.equal(JSON.stringify(out.facts).includes(secret), false, secret)
   assert.deepEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
+})
+
+const BOUNDARY = 'kovoKisBoundary'
+const MULTIPART = { 'content-type': `multipart/form-data; boundary=${BOUNDARY}` }
+const part = (name: string, content: string, extra = ''): string =>
+  `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"${extra}\r\n\r\n${content}\r\n`
+const sanitizedRequest = (requestBody: string, requestHeaders: Record<string, string>): string => {
+  const input = snapshot([fact({ exchangeId: 'x1', requestHeaders, requestBody })])
+  const out = sanitizeKernelInputSnapshot(input)
+  assert.deepEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
+  return out.facts[0]!.requestBody as string
+}
+
+test('multipart credential fields are sealed in place; every other byte is verbatim', () => {
+  const file = `${part('file', '%PDF-1.4 bytes', '; filename="scan.pdf"')}--${BOUNDARY}--\r\n`
+  const body = [
+    part('title', CANARY),
+    part('password', 'Secret9876'),
+    part('otp', '991823'),
+    part('meta', '{"api_key":"k-5521-abc","n":1}'),
+  ].join('')
+  const out = sanitizedRequest(body + file, MULTIPART)
+  for (const secret of ['Secret9876', '991823', 'k-5521-abc'])
+    assert.ok(!out.includes(secret), `leaked ${secret.slice(0, 3)}...`)
+  const FP = /kis-fp-[0-9a-f]{16}/g
+  assert.equal(out.match(FP)?.length, 3)
+  const secrets = ['Secret9876', '991823', 'k-5521-abc'][Symbol.iterator]()
+  assert.equal(
+    out.replace(FP, () => secrets.next().value!),
+    body + file,
+  )
+  // The form and JSON spellings of the same password seal alike.
+  const form = sanitizedRequest('password=Secret9876', {})
+  assert.ok(out.includes(form.slice('password='.length)))
+})
+
+test('a cut or unreadable multipart body never keeps a credential', () => {
+  const cutInValue = `${part('title', CANARY)}${part('password', 'Secret9876')}`.slice(0, -4)
+  const cutInHead = `${part('password', 'Secret9876')}--${BOUNDARY}\r\nContent-Dispo`
+  const ambiguous = `${part('password', 'Secret9876', '; name="other"')}--${BOUNDARY}--\r\n`
+  for (const body of [cutInValue, cutInHead, ambiguous])
+    assert.ok(!sanitizedRequest(body, MULTIPART).includes('Secret98'), body.slice(-20))
+  assert.ok(sanitizedRequest(cutInValue, MULTIPART).includes(CANARY))
+})
+
+test('short and malformed credential pairs of a URL are sealed under their names', () => {
+  const input = snapshot([
+    fact({
+      exchangeId: 'x1',
+      path: '/reset?otp=991823&pwd=hunter2-plain&page=2&pass=%zz-raw1',
+      responseHeaders: { location: '/done?pwd=hunter2-plain#top' },
+    }),
+  ])
+  const out = sanitizeKernelInputSnapshot(input)
+  const FP = 'kis-fp-[0-9a-f]{16}'
+  assert.match(
+    out.facts[0]!.path,
+    new RegExp(`^/reset\\?otp=${FP}&pwd=${FP}&page=2&pass=%${FP}$`),
+    'a pair that did not decode live does not decode on replay',
+  )
+  assert.match(out.facts[0]!.responseHeaders!.location!, new RegExp(`^/done\\?pwd=${FP}#top$`))
+  assert.deepEqual(sanitizeKernelInputSnapshot(out), out, 'idempotent')
+})
+
+test('a numeric credential seals alike in the raw and the parsed body; a counter stays a number', () => {
+  const input = snapshot([
+    fact({
+      exchangeId: 'x1',
+      responseBody: '{"password":90417733,"pass":5}',
+      responseJson: { password: 90417733, pass: 5 },
+    }),
+  ])
+  const out = sanitizeKernelInputSnapshot(input).facts[0]!
+  assert.deepEqual(JSON.parse(out.responseBody!), out.responseJson)
+  assert.ok(!JSON.stringify(out).includes('90417733'))
+  assert.equal((out.responseJson as { pass: number }).pass, 5)
+})
+
+test('an older capsule sealed as `kis-fp:` is read as sealed, never sealed again', () => {
+  const old = 'kis-fp:0011223344556677'
+  const input = snapshot([
+    fact({
+      exchangeId: 'x1',
+      requestHeaders: { authorization: old },
+      responseBody: JSON.stringify({ token: old }),
+      responseJson: { token: old },
+    }),
+  ])
+  assert.deepEqual(sanitizeKernelInputSnapshot(input).facts, input.facts)
+})
+
+test('an opaque cookie and a schemeless key header hold no readable byte', () => {
+  const input = snapshot([
+    fact({
+      exchangeId: 'x1',
+      requestHeaders: { cookie: 'opaque-jar-77aa', 'x-api-key': 'left-half right-half' },
+    }),
+  ])
+  const json = JSON.stringify(sanitizeKernelInputSnapshot(input))
+  for (const secret of ['opaque-jar', 'left-half', 'right-half'])
+    assert.ok(!json.includes(secret), secret)
 })

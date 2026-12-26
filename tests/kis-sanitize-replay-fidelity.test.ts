@@ -103,7 +103,7 @@ test('a canary stored as a secret-named JSON value survives; sibling secrets sti
   assert.deepEqual(parsed.nested, { client_secret: CANARY })
   assert.equal(parsed.name, 'n')
   assert.ok(!out.responseBody!.includes(SECRET), 'non-canary secret leaked')
-  assert.equal(parsed.clientSecret, '[redacted]')
+  assert.match(String(parsed.clientSecret), /^kis-fp-[0-9a-f]{16}$/)
   // Idempotent.
   assert.equal(sanitizedFact(out).responseBody, out.responseBody)
 })
@@ -219,4 +219,124 @@ test('a frozen canary planted row still parses and replays; the hydrated mint le
     canaries: [{ ...live.canaries[0]!, plantedRow: { table: 'items' } as never }],
   }
   assert.equal(parseKernelInputSnapshot(JSON.stringify(malformed)), null)
+})
+
+/** Every credential plane of one capsule, all carrying the same token. */
+const TOKEN = 'tkA-9f3c2d1e7b'
+const OTHER = 'tkB-1c8e4a6f0d'
+const wire = (token: string): KisFact[] => {
+  const id = (n: string) => ({ exchangeId: n, seq: 1, actorPersona: 'alice', actorTenant: 't-a' })
+  const at = { origin: 'http://127.0.0.1:4000', method: 'POST', path: '/login', status: 302 }
+  return [
+    { ...id('x1'), ...at, requestHeaders: { authorization: `Bearer ${token}` } },
+    { ...id('cookie'), ...at, requestHeaders: { cookie: `theme=dark; sid=${token}` } },
+    {
+      ...{ ...id('json'), ...at },
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: `{"token":"${token}","link":"\\/s\\/${token}"}`,
+      responseJson: { token, link: `/s/${token}` },
+    },
+    {
+      ...{ ...id('form'), ...at },
+      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestBody: `keep=%7e&token=${token.replace('-', '%2D')}`,
+    },
+    {
+      ...{ ...id('prg'), ...at },
+      responseHeaders: {
+        location: `/inbox?token=${token}&next=%2Fs%253Fv%253D${token}`,
+        'set-cookie': `a=1; Path=/, sid=${token}; HttpOnly`,
+      },
+      responseBody: `<a href="/s/${token}">open</a>`,
+    },
+    { ...id('query'), ...at, path: `/s/${token}`, query: { token } },
+  ]
+}
+
+test('one credential keeps one fingerprint on every plane; two credentials keep two', () => {
+  const planesOf = (token: string) => {
+    const s = sanitizeKernelInputSnapshot(snapshotWith(wire(token)))
+    assert.ok(!JSON.stringify(s).includes(token), 'token leaked')
+    assert.ok(!JSON.stringify(s).includes(token.replace('-', '%2D')), 'encoded token leaked')
+    assert.deepEqual(sanitizeKernelInputSnapshot(s), s, 'idempotent')
+    const by = (n: string) => s.facts.find(f => f.exchangeId === n)!
+    const fp = by('x1').requestHeaders!.authorization!.slice('Bearer '.length)
+    assert.match(fp, /^kis-fp-[0-9a-f]{16}$/)
+    assert.equal(by('cookie').requestHeaders!.cookie!.split('sid=')[1], fp)
+    assert.deepEqual(JSON.parse(by('json').responseBody!), { token: fp, link: `/s/${fp}` })
+    assert.deepEqual(by('json').responseJson, { token: fp, link: `/s/${fp}` })
+    assert.equal(by('form').requestBody, `keep=%7e&token=${fp}`)
+    assert.deepEqual(by('prg').responseHeaders, {
+      location: `/inbox?token=${fp}&next=%2Fs%253Fv%253D${fp}`,
+      'set-cookie': by('prg').responseHeaders!['set-cookie'],
+    })
+    assert.ok(by('prg').responseHeaders!['set-cookie']!.endsWith(`; Path=/, sid=${fp}; HttpOnly`))
+    assert.equal(by('prg').responseBody, `<a href="/s/${fp}">open</a>`)
+    assert.equal(by('query').path, `/s/${fp}`)
+    assert.deepEqual(by('query').query, { token: fp })
+    return fp
+  }
+  assert.notEqual(planesOf(TOKEN), planesOf(OTHER))
+})
+
+test('a value a host record keeps verbatim, a plain word and a bare decimal are sealed in their slot only', () => {
+  const s = snapshotWith([
+    {
+      ...fact('{"owner":"alice_a1","label":"changeme","id":"1234567890"}', {}),
+      requestHeaders: { cookie: 'user=alice_a1; pw=changeme; n=1234567890' },
+      actorPersona: 'alice_a1',
+    },
+  ])
+  const out = sanitizeKernelInputSnapshot(s).facts[0]!
+  assert.deepEqual(JSON.parse(out.responseBody!), {
+    ...{ owner: 'alice_a1', label: 'changeme', id: '1234567890' },
+  })
+  assert.match(
+    out.requestHeaders!.cookie!,
+    /^user=kis-fp-[0-9a-f]{16}; pw=kis-fp-[g-v]{16}; n=kis-fp-[0-9a-f]{16}$/,
+  )
+})
+
+test('an empty credential stays empty and a scrub placeholder stays hidden', () => {
+  const body = { secret: '', password: '[redacted]', csrf_token: '[redacted:csrf:s1:t#sha256-ab]' }
+  const out = sanitizedFact({ ...fact(JSON.stringify(body), {}), responseJson: body })
+  assert.deepEqual(out.responseJson, body)
+  assert.deepEqual(JSON.parse(out.responseBody!), body)
+})
+
+test('a repeated query name survives capture -> sanitize -> JSON -> hydrate; a unique one stays a record', () => {
+  const at = (exchangeId: string, seq: number, path: string, query: Record<string, string>) => ({
+    ...{ exchangeId, seq, path, query, origin: 'http://127.0.0.1:4000', method: 'GET', status: 200 },
+    ...{ actorPersona: 'alice', actorTenant: 't-a', responseBody: '{}' },
+  })
+  const repeated = at('x2', 2, '/api/items?tag=a%2Db&tag=b&pwd=s3cr3t-a', {
+    tag: 'b',
+    pwd: 's3cr3t-a',
+  })
+  const input: TenancyCanaryInput = {
+    ...{ mode: 'read', victimCanary: CANARY, hostMintLedger: [], anonExchanges: [] },
+    victimSetupExchange: at('x1', 1, '/api/items', { tag: 'a' }),
+    probeExchange: repeated,
+    transcript: [],
+    priorRunGrants: [],
+  }
+  const captured = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
+  const [unique, lossy] = [captured.facts[0]!, captured.facts[1]!]
+  assert.deepEqual([unique.query, unique.queryPairs], [{ tag: 'a' }, undefined])
+  assert.equal(lossy.query, undefined)
+  assert.deepEqual(lossy.queryPairs, [
+    ['tag', 'a-b'],
+    ['tag', 'b'],
+    ['pwd', 's3cr3t-a'],
+  ])
+  const live = hydrateTenancyCanaryInput(captured).probeExchange
+  assert.deepEqual([live.path, live.query], [repeated.path, repeated.query])
+
+  const clean = sanitizeKernelInputSnapshot(captured)
+  assert.ok(!JSON.stringify(clean).includes('s3cr3t-a'))
+  const parsed = parseKernelInputSnapshot(JSON.stringify(clean))!
+  const pwd = parsed.facts[1]!.queryPairs![2]![1]
+  const replayed = hydrateTenancyCanaryInput(parsed).probeExchange
+  assert.equal(replayed.path, `/api/items?tag=a%2Db&tag=b&pwd=${pwd}`)
+  assert.deepEqual(replayed.query, { tag: 'b', pwd })
 })

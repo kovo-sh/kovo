@@ -8,10 +8,25 @@
  * Every piece maps injectively and word boundaries around a piece are kept, so arms that differ outside the canaries
  * still differ on replay. Pure, idempotent, zero I/O.
  */
+import { isTokenShaped } from '../../../secret-redaction.ts'
 import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
 import { booleanCarrierRejection } from '../../kernel/support/boolean-pair.ts'
+import { isSensitiveCredentialKey } from '../../redact.ts'
 import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
-import { isShieldableMint } from './kis-wire-fidelity.ts'
+import {
+  fingerprintOf,
+  isScrubPlaceholder,
+  isShieldableMint,
+  sealedSpansOf,
+} from './kis-wire-fidelity.ts'
+
+/** Short credential keys KIS fingerprints beyond the canonical predicate; kept out of it because `pass` / `otp` also
+ * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). Residual
+ * heuristic (debt): applied only to structurally parsed string values, never as a pattern over raw text. */
+const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
+export const isShortCredentialKey = (k: string): boolean => KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
+export const isKisCredentialKey = (k: string): boolean =>
+  isSensitiveCredentialKey(k) || isShortCredentialKey(k)
 
 /** Seals one credential-slot value. */
 export type CredentialSlotSeal = (value: string) => string
@@ -21,9 +36,6 @@ type Piece =
   | { readonly kind: 'credential'; readonly text: string }
   | { readonly kind: 'other'; readonly text: string }
 
-export const FINGERPRINT_PREFIX = 'kis-fp:'
-const FINGERPRINT_CHARS = FINGERPRINT_PREFIX.length + 16
-const isLowerHex = (c: string): boolean => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
 /** A word character exactly as the kernel's one tokenizer reads it. */
 const isWord = (c: string | undefined): boolean => c !== undefined && unicodeTokens(c).length > 0
 const lastChar = (s: string): string | undefined => [...s.slice(-2)].at(-1)
@@ -47,14 +59,6 @@ function carriesCanary(v: string, canaries: readonly string[]): boolean {
   })
 }
 
-/** The already sealed `kis-fp:<sha256/64>` at `at` (sealing a sealed capsule changes nothing). */
-function fingerprintAt(v: string, at: number): string | undefined {
-  if (!v.startsWith(FINGERPRINT_PREFIX, at)) return undefined
-  const sealed = v.slice(at, at + FINGERPRINT_CHARS)
-  const digest = [...sealed.slice(FINGERPRINT_PREFIX.length)]
-  return sealed.length === FINGERPRINT_CHARS && digest.every(isLowerHex) ? sealed : undefined
-}
-
 /** `v` as exact consecutive pieces; at each position a sealed fingerprint, else the longest known value, wins. */
 function piecesOf(
   v: string,
@@ -64,9 +68,10 @@ function piecesOf(
   const out: Piece[] = []
   let open = 0
   let at = 0
+  const sealedEnd = new Map(sealedSpansOf(v))
   const known = (): Piece | null => {
-    const sealed = fingerprintAt(v, at)
-    if (sealed !== undefined) return { kind: 'kept', text: sealed }
+    const sealed = sealedEnd.get(at)
+    if (sealed !== undefined) return { kind: 'kept', text: v.slice(at, sealed) }
     const canary = canaries.find(c => canaryAt(v, c, at))
     const credential = credentials.find(c => c !== v && delimitedAt(v, c, at))
     if (credential !== undefined && credential.length > (canary?.length ?? 0))
@@ -89,10 +94,10 @@ function piecesOf(
 }
 
 /** The fingerprint of the text between known values, spaced where that text set them apart as words. */
-function sealBetween(text: string, fingerprint: CredentialSlotSeal): string {
+function sealBetween(text: string): string {
   if (text === ' ') return text
   const edge = (c: string | undefined): string => (isWord(c) ? '' : ' ')
-  return `${edge(firstChar(text))}${fingerprint(text)}${edge(lastChar(text))}`
+  return `${edge(firstChar(text))}${fingerprintOf(text)}${edge(lastChar(text))}`
 }
 
 const longestFirst = (values: Iterable<string>): readonly string[] =>
@@ -106,12 +111,11 @@ const longestFirst = (values: Iterable<string>): readonly string[] =>
 export function credentialSlotSeal(
   canaries: readonly string[],
   credentials: Iterable<string>,
-  fingerprint: CredentialSlotSeal,
 ): CredentialSlotSeal {
   const minted = longestFirst(canaries)
   const known = longestFirst(credentials).filter(v => booleanCarrierRejection(v) === null)
   const seal: CredentialSlotSeal = value =>
-    minted.includes(value)
+    minted.includes(value) || isScrubPlaceholder(value)
       ? value
       : sealKeepingStandIns(value, text =>
           carriesCanary(text, minted)
@@ -121,10 +125,111 @@ export function credentialSlotSeal(
                     ? p.text
                     : p.kind === 'credential'
                       ? seal(p.text)
-                      : sealBetween(p.text, fingerprint),
+                      : sealBetween(p.text),
                 )
                 .join('')
-            : fingerprint(text),
+            : fingerprintOf(text),
         )
   return seal
+}
+
+/**
+ * The credential values of a capsule that are sealed wherever they are spelled, not only in their own slot. A value is a
+ * credential in its slot whatever it looks like; elsewhere only a token-shaped one is evidence of the same secret (a bare
+ * decimal is as likely an object id, a plain word a label). `verbatim` holds the values a host record beside the wire
+ * planes keeps as they are (personas, claims, signed database reads): sealing one on the wire alone would split them.
+ */
+export const travellingCredentials = (
+  values: Iterable<string>,
+  canaries: readonly string[],
+  verbatim: ReadonlySet<string>,
+): readonly string[] =>
+  longestFirst(values).filter(
+    v =>
+      isShieldableMint(v) &&
+      isTokenShaped(v) &&
+      !isBareDecimal(v) &&
+      !verbatim.has(v) &&
+      sealedSpansOf(v).length === 0 &&
+      !isScrubPlaceholder(v) &&
+      !carriesCanary(v, canaries),
+  )
+
+const isBareDecimal = (v: string): boolean => [...v].every(c => c >= '0' && c <= '9')
+
+/** One reading of a text: its characters and where each one starts (and the last one ends) in the recorded text. */
+interface TextView {
+  readonly text: string
+  readonly at: readonly number[] | null
+}
+
+const hexByte = (text: string, at: number): number => {
+  const digits = text.slice(at, at + 2)
+  const byte = digits.length === 2 && !digits.includes('+') ? Number(`0x${digits}`) : Number.NaN
+  return Number.isInteger(byte) ? byte : -1
+}
+
+/** The view with one layer of ASCII percent-encoding read off it; `null`: it carries none. */
+function percentDecodedView(view: TextView): TextView | null {
+  if (!view.text.includes('%')) return null
+  const { text } = view
+  const chars: string[] = []
+  const at: number[] = []
+  for (let i = 0; i < text.length; i++) {
+    chars.push(text[i]!)
+    at.push(view.at === null ? i : view.at[i]!)
+    const byte = text[i] === '%' ? hexByte(text, i + 1) : -1
+    if (byte < 0 || byte > 0x7f) continue
+    chars[chars.length - 1] = String.fromCharCode(byte)
+    i += 2
+  }
+  if (chars.length === text.length) return null
+  at.push(view.at === null ? text.length : view.at[text.length]!)
+  return { text: chars.join(''), at }
+}
+
+type Span = readonly [start: number, end: number]
+const overlaps = (spans: readonly Span[], [start, end]: Span): boolean =>
+  spans.some(([s, e]) => s < end && e > start)
+
+/** Every `[start, end)` where `needle` is spelled in `text`. */
+function spellings(text: string, needle: string): Span[] {
+  const out: Span[] = []
+  for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length))
+    out.push([i, i + needle.length])
+  return out
+}
+
+/**
+ * `text` with every travelling credential replaced by its slot fingerprint, in whatever percent-encoding depth it is
+ * spelled (a fingerprint has one spelling at every depth). Host canaries and sealed values are never cut into.
+ */
+export function sealTravellingCredentials(
+  text: string,
+  credentials: readonly string[],
+  canaries: readonly string[],
+): string {
+  if (credentials.length === 0) return text
+  const kept: Span[] = [
+    ...sealedSpansOf(text),
+    ...canaries.filter(isShieldableMint).flatMap(c => spellings(text, c)),
+  ]
+  const hits: { readonly span: Span; readonly value: string }[] = []
+  for (let v: TextView | null = { text, at: null }; v !== null; v = percentDecodedView(v)) {
+    const { at } = v
+    for (const value of credentials)
+      for (const [s, e] of spellings(v.text, value)) {
+        const span: Span = at === null ? [s, e] : [at[s]!, at[e]!]
+        if (overlaps(kept, span)) continue
+        kept.push(span)
+        hits.push({ span, value })
+      }
+  }
+  let out = ''
+  let from = 0
+  for (const { span, value } of hits.sort((a, b) => a.span[0] - b.span[0])) {
+    out += text.slice(from, span[0]) + fingerprintOf(value)
+    from = span[1]
+  }
+  return out + text.slice(from)
 }

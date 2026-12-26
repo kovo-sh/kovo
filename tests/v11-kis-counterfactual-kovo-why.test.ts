@@ -279,7 +279,7 @@ test('store: kernel_input_snapshots CRUD round-trips via saveKernelInputSnapshot
     for (const r of rows) {
       assert.equal(r.snapshotJson.includes('parity-owner-a-token'), false)
       assert.equal(r.snapshotJson.includes('parity-member-a-token'), false)
-      assert.ok(r.snapshotJson.includes('kis-fp:'))
+      assert.ok(r.snapshotJson.includes('kis-fp-'))
       assert.ok(r.snapshotJson.includes(RBAC_MARKER))
     }
     // Unknown versions and a `schemaVersion: 2` capsule without a causal body fail closed; a v1 row never re-labels as v2.

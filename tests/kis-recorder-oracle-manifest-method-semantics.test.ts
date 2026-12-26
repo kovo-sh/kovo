@@ -220,7 +220,7 @@ test('KernelCallRecorder: persisted capsules keep Map / Set request values, sani
   assert.equal('codec' in parsed, false, 'codec stamp is a persistence detail')
   const body = parsed.facts[0]!.requestBody as Map<string, unknown>
   assert.ok(body instanceof Map)
-  assert.match(String(body.get('password')), /^kis-fp:/)
+  assert.match(String(body.get('password')), /^kis-fp-/)
   assert.deepEqual(body.get('labels'), new Set(['l1', 'l2']))
   assert.deepEqual(parsed.facts[1], {
     ...LEGACY_RBAC_SNAPSHOT.facts[1],
