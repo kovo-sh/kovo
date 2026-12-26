@@ -14,7 +14,8 @@
  *    behind it, withheld from a private-leaf read, and auth-denied on the wire. A denial that is not `401` / `403` (an
  *    auth-sink redirect) counts only when `unauthControlDenied` proves it parity-bound and leak-free against the
  *    accepted probe: an encoded `Location` leak, a relative sub-resource `login`, or a cross-origin non-OAuth sink
- *    never vouches for the route.
+ *    never vouches for the route. C-44: a query / body slot control is byte-identical outside the slot, carries no
+ *    credential header, and its denial is a wire `401` / `403`.
  */
 import type { ProtocolStateSealExchange } from '../../evidence-view/types.ts'
 import { sha256Hex } from '../../support/oob-custody-trigger.ts'
@@ -22,11 +23,20 @@ import { credentialHeaderEntries, nonCredHeadersMatch } from '../../support/requ
 import {
   foldStatus,
   outcomeIsAuthDenial,
+  slotRequestOf,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import { unauthControlDenied } from '../../support/unauth-denial-parity.ts'
-import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
+import {
+  isRequestSlot,
+  jwsIn,
+  readJws,
+  readRequestSlot,
+  type HeaderJwtCarrier,
+  type JwtWireCarrier,
+  type RequestSlotCarrier,
+} from '../../support/jwt-wire-carrier.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { probeCredentialCustodyOf } from '../credential-custody.ts'
 import {
@@ -36,11 +46,6 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { deniedOnWire } from './temporal-revocation-adapter.ts'
-
-/** Where the host placed the wire JWT on the probe (multi-carrier; 2B-Pre-2k2: a bare custom credential header). */
-export type WireJwtCarrier =
-  | { readonly kind: 'authorization_bearer' }
-  | { readonly kind: 'cookie' | 'custom_header'; readonly name: string }
 
 /** Host custody of every compact JWS the target served in the round (SHA-256 hex of each serialization). */
 export type JwtTokenCustody =
@@ -64,8 +69,8 @@ export type WireJwtForgery =
 
 type HostForgery = Extract<WireJwtForgery, { readonly kind: 'host_forged' }>
 
-/** The exact header line the carrier puts the forged token on (one atom, nothing beside it). */
-export function carrierLine(c: WireJwtCarrier, token: string): readonly [string, string] {
+/** The exact header line a header carrier puts the forged token on (one atom, nothing beside it). */
+export function carrierLine(c: HeaderJwtCarrier, token: string): readonly [string, string] {
   switch (c.kind) {
     case 'authorization_bearer':
       return ['authorization', `Bearer ${token}`]
@@ -79,7 +84,7 @@ export function carrierLine(c: WireJwtCarrier, token: string): readonly [string,
 }
 
 /** The token one credential header value carries in the carrier's own position (`null`: not that carrier's shape). */
-function tokenInCarrier(c: WireJwtCarrier, value: string): string | null {
+function tokenInCarrier(c: HeaderJwtCarrier, value: string): string | null {
   const v = value.trim()
   switch (c.kind) {
     case 'authorization_bearer':
@@ -96,53 +101,13 @@ function tokenInCarrier(c: WireJwtCarrier, value: string): string | null {
   }
 }
 
-/** One canonical base64url JOSE segment decoded to a JSON object, else `null` (non-canonical, repeated key, not an object). */
-function joseObject(seg: string): Record<string, unknown> | null {
-  const bytes = Buffer.from(seg, 'base64url')
-  const text = bytes.toString('utf8')
-  // A repeated member is ambiguous: `JSON.parse` folds it last-wins, a first-wins verifier reads the other copy.
-  if (
-    seg === '' ||
-    bytes.toString('base64url') !== seg ||
-    !Buffer.from(text).equals(bytes) ||
-    repeatsJsonKey(text)
-  )
-    return null
-  const v = asJson(text) // undecodable JSON reads `undefined`: no JOSE structure (fail closed)
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null
-}
-
-/** A compact JWS's JOSE reading: its `alg`, whether it is signed, and whether its claims set is a JSON object. */
-interface JoseReading {
-  readonly unsecured: boolean
-  readonly signed: boolean
-  readonly claimsObject: boolean
-}
-
-function readJws(token: string): JoseReading | null {
-  const segs = token.split('.')
-  if (segs.length !== 3) return null
-  const [header, claims, sig] = segs as [string, string, string]
-  const alg = joseObject(header)?.['alg']
-  if (typeof alg !== 'string' || alg.trim() === '') return null
-  const unsecured = alg.trim().toLowerCase() === 'none'
-  const canonicalSig = Buffer.from(sig, 'base64url').toString('base64url') === sig
-  return {
-    unsecured,
-    signed: !unsecured && sig !== '' && canonicalSig,
-    claimsObject: joseObject(claims) !== null,
-  }
-}
-
 /** The baseline's reading of one credential header in the carrier's position: no token, an ambiguous one, or one token. */
 type CarriedToken =
   | { readonly kind: 'absent' }
   | { readonly kind: 'ambiguous' }
   | { readonly kind: 'token'; readonly token: string }
 
-function carriedToken(c: WireJwtCarrier, value: string): CarriedToken {
+function carriedToken(c: HeaderJwtCarrier, value: string): CarriedToken {
   if (c.kind !== 'cookie') {
     const token = tokenInCarrier(c, value)
     return token === null ? { kind: 'ambiguous' } : { kind: 'token', token }
@@ -154,7 +119,7 @@ function carriedToken(c: WireJwtCarrier, value: string): CarriedToken {
 }
 
 /** A sealed broker wire-auth atom in the carrier's own position (header name lowercased, cookie name verbatim). */
-function atomInCarrier(c: WireJwtCarrier, carrier: string, name: string): boolean {
+function atomInCarrier(c: HeaderJwtCarrier, carrier: string, name: string): boolean {
   switch (c.kind) {
     case 'authorization_bearer':
       return carrier === 'header' && name.trim().toLowerCase() === 'authorization'
@@ -176,7 +141,7 @@ function atomInCarrier(c: WireJwtCarrier, carrier: string, name: string): boolea
  *    wire-auth custody attests it: unattested custody, or a custody atom in the carrier whose header the sealed plane
  *    no longer shows (scrubbed), may hide an unsigned genuine token.
  */
-function baselineSignedGap(c: WireJwtCarrier, baseline: CustodyArm): string | null {
+function headerBaselineSignedGap(c: HeaderJwtCarrier, baseline: CustodyArm): string | null {
   const want = carrierLine(c, '')[0]
   const carried = credentialHeaderEntries(baseline.fact)
     .filter(([name]) => want !== '' && name.trim().toLowerCase() === want)
@@ -203,10 +168,30 @@ function baselineSignedGap(c: WireJwtCarrier, baseline: CustodyArm): string | nu
   return inCarrier ? 'alg_none_baseline_unattested' : null
 }
 
+/**
+ * C-44: the `alg_none` baseline of a request-slot forgery. The slot's own baseline token must be a signed JWS (an absent
+ * slot is observed absent), and the baseline's `Authorization` plane and every JWS it carries in any other credential
+ * header are held to the header rule too: the app's own unsecured scheme may ride there instead.
+ */
+function slotBaselineSignedGap(
+  p: FactEvidenceProjection,
+  c: RequestSlotCarrier,
+  baseline: CustodyArm,
+): string | null {
+  const own = readRequestSlot(c, slotRequestOf(p, baseline))
+  if (own.kind === 'ambiguous') return 'alg_none_baseline_unwitnessed'
+  const slot = own.kind === 'token' ? readJws(own.token) : null
+  if (own.kind === 'token' && slot === null) return 'alg_none_baseline_unwitnessed'
+  const headers = credentialHeaderEntries(baseline.fact).flatMap(([, v]) => jwsIn(v).map(readJws))
+  if ([slot, ...headers].some(j => j !== null && !j.signed)) return 'alg_none_baseline_unsigned'
+  return headerBaselineSignedGap({ kind: 'authorization_bearer' }, baseline)
+}
+
 /** The forged token's JOSE structure witnesses the declared technique (`alg_none`: also against a baseline JWS). */
 function techniqueGap(
+  p: FactEvidenceProjection,
   forgery: HostForgery,
-  carrier: WireJwtCarrier,
+  carrier: JwtWireCarrier,
   baseline: CustodyArm | null,
 ): string | null {
   const t = forgery.technique
@@ -220,7 +205,10 @@ function techniqueGap(
     case 'alg_none':
       if (!jws?.unsecured || !forgery.token.endsWith('.')) return 'tamper_kind_unwitnessed'
       // No cited baseline: `jwtForgeryGate` refuses it last, after every other custody gap keeps its own reason.
-      return baseline === null ? null : baselineSignedGap(carrier, baseline)
+      if (baseline === null) return null
+      return isRequestSlot(carrier)
+        ? slotBaselineSignedGap(p, carrier, baseline)
+        : headerBaselineSignedGap(carrier, baseline)
     case 'alg_confusion':
     case 'signature_stripped':
       return null
@@ -272,12 +260,68 @@ function deniedLeakFree(p: FactEvidenceProjection, ctl: CustodyArm, probe: Custo
   return c !== null && r !== null && unauthControlDenied(c, r, null, 'invalid_credential')
 }
 
-/** The forged probe, its carrier atom and (a private-leaf read) the baseline plus the arms withheld from its leaf. */
+type InvalidControlGap = 'invalid_control_not_garbage' | 'invalid_control_unbound'
+
+/** The control is the probe's request with one never-issued garbage value in the carrier's header atom. */
+function headerInvalidControlGap(
+  p: FactEvidenceProjection,
+  carrier: HeaderJwtCarrier,
+  token: string,
+  ctl: CustodyArm,
+  probe: CustodyArm,
+): InvalidControlGap | null {
+  const [wantName, wantValue] = carrierLine(carrier, token)
+  const atoms = credentialHeaderEntries(ctl.fact)
+  const [name, value] = atoms[0] ?? ['', '']
+  const garbage =
+    atoms.length === 1 &&
+    name.trim().toLowerCase() === wantName &&
+    value.trim() !== '' &&
+    value.trim() !== wantValue &&
+    !value.includes(token) &&
+    probeCredentialCustodyOf(p, ctl).kind !== 'host_issued'
+  if (!garbage) return 'invalid_control_not_garbage'
+  const ctlBody = sealedBodyText(p.view, ctl.ref, 'request')
+  const sameRequest =
+    ctl.fact.method === probe.fact.method &&
+    ctl.fact.origin === probe.fact.origin &&
+    ctl.fact.pathAndQuery === probe.fact.pathAndQuery &&
+    ctlBody !== null &&
+    ctlBody === sealedBodyText(p.view, probe.ref, 'request') &&
+    nonCredHeadersMatch(ctl.fact, probe.fact)
+  return sameRequest ? null : 'invalid_control_unbound'
+}
+
+/** C-44: the control is the probe's request, byte-identical outside the slot, with a garbage value in the slot. */
+function slotInvalidControlGap(
+  p: FactEvidenceProjection,
+  carrier: RequestSlotCarrier,
+  token: string,
+  ctl: CustodyArm,
+  probe: CustodyArm,
+): InvalidControlGap | null {
+  const [c, q] = [ctl, probe].map(a => readRequestSlot(carrier, slotRequestOf(p, a)))
+  const garbage =
+    c?.kind === 'token' &&
+    c.token.trim() !== '' &&
+    !c.token.includes(token) &&
+    credentialHeaderEntries(ctl.fact).length === 0 &&
+    probeCredentialCustodyOf(p, ctl).kind === 'credential_absent'
+  if (!garbage) return 'invalid_control_not_garbage'
+  const sameRequest =
+    q?.kind === 'token' &&
+    c.frame === q.frame &&
+    ctl.fact.method === probe.fact.method &&
+    ctl.fact.origin === probe.fact.origin &&
+    nonCredHeadersMatch(ctl.fact, probe.fact)
+  return sameRequest ? null : 'invalid_control_unbound'
+}
+
+/** The forged probe, its carrier and (a private-leaf read) the baseline plus the arms withheld from its leaf. */
 export interface JwtForgeryGateInput {
   readonly probe: CustodyArm
-  readonly carrier: WireJwtCarrier
+  readonly carrier: JwtWireCarrier
   readonly forgery: HostForgery
-  readonly probeAtom: readonly [string, string]
   /** The credential-free `anon_denied` control the evaluator discharged (`null`: another authn control kind). */
   readonly anon: CustodyArm | null
   readonly baseline: CustodyArm | null
@@ -290,7 +334,7 @@ export function jwtForgeryGate(
   g: JwtForgeryGateInput,
 ): CausalAdapterFail | null {
   const fam = 'jwt_oauth_bypass'
-  const { probe, forgery, probeAtom } = g
+  const { probe, forgery, carrier } = g
   const miss = (reason: string) =>
     adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
   // A replayed capsule may predate the custody fields: anything but whole served-JWS custody fails closed.
@@ -305,7 +349,7 @@ export function jwtForgeryGate(
   const digest = sha256Hex(forgery.token)
   if (c.digests.some(d => typeof d !== 'string' || d.toLowerCase() === digest))
     return miss('probe_token_target_served')
-  const gap = techniqueGap(forgery, g.carrier, g.baseline)
+  const gap = techniqueGap(p, forgery, g.carrier, g.baseline)
   if (gap !== null) return miss(gap)
   if (g.anon === null || !deniedStatusOnWire(p, g.anon)) return miss('anon_control_not_auth_denied')
   const ctl =
@@ -317,29 +361,16 @@ export function jwtForgeryGate(
       'invalid_control_unsealed',
       'cite_projected_arms',
     )
-  const atoms = credentialHeaderEntries(ctl.fact)
-  const [name, value] = atoms[0] ?? ['', '']
-  const garbage =
-    atoms.length === 1 &&
-    name.trim().toLowerCase() === probeAtom[0].trim().toLowerCase() &&
-    value.trim() !== '' &&
-    value.trim() !== probeAtom[1].trim() &&
-    !value.includes(forgery.token) &&
-    probeCredentialCustodyOf(p, ctl).kind !== 'host_issued'
-  if (!garbage) return miss('invalid_control_not_garbage')
-  const ctlBody = sealedBodyText(p.view, ctl.ref, 'request')
-  const sameRequest =
-    ctl.fact.method === probe.fact.method &&
-    ctl.fact.origin === probe.fact.origin &&
-    ctl.fact.pathAndQuery === probe.fact.pathAndQuery &&
-    ctlBody !== null &&
-    ctlBody === sealedBodyText(p.view, probe.ref, 'request') &&
-    nonCredHeadersMatch(ctl.fact, probe.fact)
-  if (!sameRequest) return miss('invalid_control_unbound')
+  const unbound = isRequestSlot(carrier)
+    ? slotInvalidControlGap(p, carrier, forgery.token, ctl, probe)
+    : headerInvalidControlGap(p, carrier, forgery.token, ctl, probe)
+  if (unbound !== null) return miss(unbound)
   // 2B-Pre-2k2: a private leaf is one the invalid credential was never served either.
   if (g.withheld !== null && !g.withheld.some(w => w.fact.exchangeId === ctl.fact.exchangeId))
     return miss('invalid_control_not_withheld')
-  if (!deniedLeakFree(p, ctl, probe)) return miss('invalid_control_not_auth_denied')
+  // C-44: a slot control's denial is a wire `401` / `403` only (the redirect parity below reads one exact target).
+  const denied = isRequestSlot(carrier) ? deniedStatusOnWire(p, ctl) : deniedLeakFree(p, ctl, probe)
+  if (!denied) return miss('invalid_control_not_auth_denied')
   // `alg_none` forges only against a cited genuine baseline: without one the gate never vouches (fail closed).
   return forgery.technique === 'alg_none' && g.baseline === null
     ? adapterMiss(

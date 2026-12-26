@@ -125,6 +125,7 @@
     "src/server/kernel/causal/policy-toggle.ts",
     "src/server/kernel/causal/premise-chain.ts",
     "src/server/kernel/causal/principal-echo.ts",
+    "src/server/kernel/causal/private-leaf-stage.ts",
     "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
     "src/server/kernel/causal/rehome-collection-value.ts",
     "src/server/kernel/causal/rehome-move.ts",
@@ -370,6 +371,7 @@
     "src/server/kernel/support/impact-target.ts",
     "src/server/kernel/support/int-key-plane.ts",
     "src/server/kernel/support/json-leaves.ts",
+    "src/server/kernel/support/jwt-wire-carrier.ts",
     "src/server/kernel/support/kernel-citations.ts",
     "src/server/kernel/support/key-address-planes.ts",
     "src/server/kernel/support/lattice-role-order.ts",
@@ -2382,6 +2384,14 @@
       "matchedExports": [
         "assessForgeryPlaneCustody"
       ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/private-leaf-stage.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
       "reachableFrom": []
     },
     {
@@ -5710,6 +5720,16 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/jwt-wire-carrier.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac"
       ]
     },
     {
