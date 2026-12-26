@@ -399,6 +399,8 @@ export function enqueueBranch(
     // One commit, one gate: another branch's ticket at this SHA is retired or refuses this one (merge-train-reslice).
     const same = reslice.sameShaVerdict(q, { branch, sha, cur })
     if (same.kind === 'refused') return (log(same.line), { branch, sha, ...cur, ...same.ticket })
+    // A head that landed is done: its re-enqueue takes no new slice number, so it never retires a newer slice.
+    if (cur?.state === 'landed' && cur.sha === sha) return { ...cur, enqueued: false }
     // One admission point: main-red / operator reason / tooling ride critical; an open P0 floors to high.
     const base = reslice.higherPriority(
       priority ?? lane.entryPriority(cur ?? {}),

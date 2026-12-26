@@ -3,7 +3,7 @@
  * `merge-train-queue.mjs hold --branch B --until-landed A` CLI records it while B has no ticket, consumer ticks keep
  * it (never a `no_ticket` release), and once B queues it is not claimable until A lands.
  */
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -97,7 +97,8 @@ test('a re-slice held until the branch it replaces landed is claimable, unless t
   assert.deepEqual(claims(true), { untilLanded: [[B, A]], claimed: [] })
 })
 
-test('an older re-slice enqueued again keeps its number: the newer queued slice is never retired', t => {
+/** A temp queue for re-slices of `base`: `enqueue` declares one, `claim` takes the ready batch, `slices` reads them. */
+function resliceRig(t: TestContext) {
   const state = mkdtempSync(join(tmpdir(), 'kovo-reslice-again-'))
   t.after(() => rmSync(state, { recursive: true, force: true }))
   const env = { ...process.env, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: state }
@@ -113,8 +114,14 @@ test('an older re-slice enqueued again keeps its number: the newer queued slice 
   const [S2, S3] = ['agents/base-r2', 'agents/base-r3']
   const enqueue = (branch: string, digit: string, extra = {}) =>
     q.enqueueBranch({ branch, sha: digit.repeat(40), resliceOf: 'base', ...extra }, { file, env })
+  const claim = () => q.dequeueReadyBatch({ file, env, soloSlots: 4, holdFacts: facts(Date.now()) })
+  return { file, slices, enqueue, claim, S2, S3 }
+}
+
+test('an older re-slice enqueued again keeps its number: the newer queued slice is never retired', t => {
+  const { slices, enqueue, claim, S2, S3 } = resliceRig(t)
   enqueue(S2, '2')
-  q.dequeueReadyBatch({ file, env, soloSlots: 4, holdFacts: facts(Date.now()) }) // the train claims S2 alone
+  claim() // the train claims S2 alone
   enqueue(S3, '3')
   assert.deepEqual(slices(), { [S2]: ['in_flight', 2], [S3]: ['queued', 3] })
   // The same head at a higher priority, then a follow-up commit: S2 stays slice 2 both times.
@@ -129,4 +136,17 @@ test('an older re-slice enqueued again keeps its number: the newer queued slice 
     [S3]: ['superseded', 3],
     'agents/base-r4': ['queued', 4],
   })
+})
+
+test('a landed slice enqueued again at its landed head never retires the newer slice', t => {
+  const { file, slices, enqueue, claim, S2, S3 } = resliceRig(t)
+  enqueue(S2, '2')
+  const claims = claim()
+  const row = { branch: S2, status: 'MERGED', sha: '2'.repeat(40) }
+  q.applyBatchResults(claims, [row], { file, mainSha: '9'.repeat(40) })
+  enqueue(S3, '3')
+  const before = { [S2]: ['landed', 2], [S3]: ['queued', 3] }
+  assert.deepEqual(slices(), before)
+  assert.equal(enqueue(S2, '2').enqueued, false)
+  assert.deepEqual(slices(), before)
 })

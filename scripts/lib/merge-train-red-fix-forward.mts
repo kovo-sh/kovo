@@ -373,7 +373,19 @@ async function gateAndSettle(
   return settleGate(d, claim, gate, lockToken)
 }
 
-/** The lane boundary: release the claim a throwing settlement left in_flight (CAS: in_flight -> queued only). */
+/** Settle a claim whose head `<base>` contains as landed; null: not there, or an unreadable base (it goes back). */
+function settleIfLanded(d: RedFixForwardDeps, claim: Claim, why: string): Settled | null {
+  const seen = observeBase(d.repo, d.base, d.push, claim.sha)
+  if (seen.kind !== 'landed') return null
+  const note = `${why}; ${seen.ref} contains it`
+  const row = { branch: claim.branch, status: MERGE_STATUS.MERGED, sha: seen.landedSha, note }
+  return applyRow(d, claim, row)
+}
+
+/**
+ * The lane boundary for the claim a throwing settlement left in_flight: a fix the gate already landed settles landed
+ * (a red-revert reads that record), any other goes back (CAS: in_flight -> queued only).
+ */
 function settleFault(
   d: RedFixForwardDeps,
   claim: { readonly branch: string; readonly sha: string },
@@ -382,6 +394,8 @@ function settleFault(
   const reasons = [errText(err)]
   let released = 0
   try {
+    const landed = settleIfLanded(d, claim, `its settle threw (${errText(err)})`)
+    if (landed) return { ...landed, released: true }
     releaseClaims([claim], { file: d.queueFile })
     released = 1
   } catch (releaseErr) {
@@ -412,7 +426,8 @@ const writeRecord = (d: RedFixForwardDeps, rec: RedFixForwardRecord) =>
   )
 
 /**
- * Release the claim the last attempt ledgered as stranded, only while the queue still names that exact claim
+ * Settle the claim the last attempt ledgered as stranded: landed when `<base>` contains its head, else released, only
+ * while the queue still names that exact claim
  * (state, sha, claimant pid and claim time, compared under the queue flock by `releaseOwnedClaim`: a re-claim or
  * settlement since, even one landing while this release waits for the flock, is never touched). False: the release
  * threw again, so the ledger stays for the next attempt.
@@ -424,6 +439,11 @@ function releaseStranded(
 ): boolean {
   let owned: boolean
   try {
+    if (settleIfLanded(d, s, 'its settle threw in an earlier attempt')?.outcome === 'landed') {
+      d.log(`RED_FIX_FORWARD_STRANDED_LANDED branch=${s.branch} sha=${short(s.sha)}`)
+      writeRecord(d, { ...rec, stranded: null })
+      return true
+    }
     owned = releaseOwnedClaim(s, { file: d.queueFile }) === 'released'
   } catch (err) {
     d.log(
