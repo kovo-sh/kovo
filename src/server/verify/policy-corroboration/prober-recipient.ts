@@ -17,6 +17,7 @@
  * handle that spells a role (`{"role":"member"}` grants a role, it names nobody).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { readOwnPrimaryId } from '../../kernel/support/shared-authz-bedrock.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -49,7 +50,7 @@ export type AnchorAddressing =
 const UNADDRESSED: AnchorAddressing = { kind: 'unaddressed' }
 
 const identifierOf = (value: string): ProberIdentifier => ({
-  kind: /^[0-9]+$/.test(value) ? 'serial' : 'distinctive',
+  kind: isNumericSegment(value) ? 'serial' : 'distinctive',
   value,
 })
 

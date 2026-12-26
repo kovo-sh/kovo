@@ -212,7 +212,10 @@ describe('vulnerable twins: the owner named somebody else, or nobody', () => {
   test('a role that spells the prober’s handle, and a path segment that equals its id', () => {
     const member = { prober: 'member', identities: [] }
     assert.equal(settle({ ...member, sent: { role: 'member' } }), ADMITTED)
-    assert.equal(settle({ sent: {}, path: `/projects/${OPAQUE}/items`, identities: [OPAQUE] }), ADMITTED)
+    assert.equal(
+      settle({ sent: {}, path: `/projects/${OPAQUE}/items`, identities: [OPAQUE] }),
+      ADMITTED,
+    )
   })
 
   test('an identity attested for another persona is not the prober’s', () => {
