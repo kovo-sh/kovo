@@ -25,8 +25,6 @@ import {
   type SharedPrincipalAddress,
   UNADDRESSED_SHARED_PRINCIPAL,
 } from './broker-session-generations.ts'
-import { isBrokerDenied } from './broker-denial.ts'
-import { BrokerDenied } from './broker-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import type { CustodyHost } from './persona-custody-host.ts'
@@ -250,13 +248,8 @@ function refuteCreated(
   if (!readBackOf(own, row)) own.foreignCollections.add(collection)
 }
 
-/** Leading tag of every own-principal refusal message (the seam forwards exactly these host diagnostics). */
+/** Leading tag of every own-principal refusal message. */
 const OWN_PRINCIPAL_REFUSAL_TAG = 'OWN_PRINCIPAL_MUTATION_REFUSED'
-
-/** Whether a broker refusal is this ledger's own-principal mutation veto (a host-authored, secret-free diagnostic). */
-export function isOwnPrincipalMutationRefusal(cause: unknown): cause is BrokerDenied {
-  return isBrokerDenied(cause) && cause.message.startsWith(`${OWN_PRINCIPAL_REFUSAL_TAG}: `)
-}
 
 export class PersonaSelfPrincipalLedger {
   /** `runKey\0origin\0pathAndQuery` -> persona handle -> the record that persona's `2xx` GET returned. */
