@@ -173,6 +173,25 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     assert.equal(clean.confirmed, false, `clean must never confirm (0 FP): ${brief(clean)}`)
   })
 
+  it('the canary is the one the probe carried, not the last mint; two carried canaries are a named gap', async t => {
+    const prove = await runtimeFor(t)
+    const lateMint = headerTokenScript('{}').replace(
+      "const c = kovo.mint('mutationCanary')",
+      "const c = kovo.mint('mutationCanary')\n  const spare = kovo.mint('mutationCanary')",
+    )
+    const vuln = await prove(lateMint, 'vuln')
+    assert.equal(vuln.confirmed, true, `vuln: ${brief(vuln)}`)
+    const clean = await prove(lateMint, 'clean')
+    assert.equal(clean.confirmed, false, `clean must never confirm (0 FP): ${brief(clean)}`)
+    const both = await prove(
+      lateMint.replace("displayName: c, note: 'b'", 'displayName: c, note: spare'),
+      'vuln',
+    )
+    assert.equal(both.confirmed, false, brief(both))
+    assert.match(both.reasonCode ?? '', /missing_protocol_state_custody/, brief(both))
+    assert.match(both.hint ?? '', /carried 2 mutationCanary handles/, brief(both))
+  })
+
   it('a token issued in an HTML attribute and submitted as a form field is the carrier', async t => {
     const prove = await runtimeFor(t)
     const s = (probeForm: string) => `

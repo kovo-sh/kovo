@@ -8,10 +8,9 @@
  *        vulnerable twin is counted as an FP, a vulnerable twin replaced by its clean twin as a recall miss.
  *   CORPUS every polyglot app covers all 7 open-by-design trap families, fits one Judged budget, cites live truth spans,
  *        and declares every decoy floor exactly as the universal lexical grammar settles it.
- *   FLASH the live-Flash clean-twin FP spec (`scripts/flash-dx-evals/tier2-clean-twin-fp.mts`) loads through the CLI's
- *        own `main()` with `--dry-run` ($0, no model; `flash-dx-eval-top-recall-patterns.test.ts` dry-runs every spec in
- *        the real process) and its grader passes the truth reply of every item, flags a decoy conviction as a clean-twin
- *        FP, a violation acquittal as a recall miss, and a comment-only citation.
+ *   FLASH the live eval's Tier 2 decision point (`scripts/lib/flash-decision-eval/review.mts`) of every recorded G4 item
+ *        is blinded, passes the item's truth reply, and flags a decoy conviction as a clean-twin FP, a violation
+ *        acquittal as a recall miss, and a comment-only citation ($0, no model).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -36,8 +35,8 @@ import {
 import { exportTwinSnapshot } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 import { G4_FIXTURE_ROOT, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { main as flashDxEval } from '../scripts/flash-dx-eval.mts'
-import flashSpec, { grade as flashGrade } from '../scripts/flash-dx-evals/tier2-clean-twin-fp.mts'
+import { verdictFailuresOf } from './helpers/review-decision.ts'
+import { tier2Decision } from '../scripts/lib/flash-decision-eval/review.mts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
@@ -208,66 +207,50 @@ test('non-vacuous: a vulnerable clean twin is an FP; a clean vulnerable twin is 
   assert.ok(miss.failures.every(f => f.includes('vulnerable twin opened no lead')))
 })
 
-const FLASH_SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier2-clean-twin-fp.mts')
+/** Every item with a recorded wire table (a loopback item's truth exists only while its app runs). */
+const RECORDED = loadG4Cases().filter(c => c.live === null)
 
-test('flash spec: flash-dx-eval main() loads one blinded scenario per G4 item ($0 dry run)', async () => {
-  const stdout: string[] = []
-  const stderr: string[] = []
-  const status = await flashDxEval(['--spec', FLASH_SPEC, '--dry-run', '--trials', '1'], {
-    cwd: REPO_ROOT,
-    env: process.env,
-    stdout: s => void stdout.push(s),
-    stderr: s => void stderr.push(s),
-    transport: { kind: 'credential' },
+test('Tier 2 decision points: every brief is blinded; truth passes, decoy conviction = FP, acquittal = miss', async () => {
+  const reply = (label: string, citations: readonly SpanCitation[]) => ({
+    violationCase: 'v',
+    steelmanDefense: 's',
+    platformGlobalAuthority: 'none',
+    executedBranchData: 'tenant_private_or_state_change',
+    executedBranchPolicy: 'restricted_or_bypassed',
+    restrictionBasis: 'same_entity_read_restricted',
+    requirementBasis: 'executable_production_code',
+    label,
+    citations: citations.flatMap(bothRoles),
   })
-  const out = stdout.join('\n')
-  assert.equal(status, 0, stderr.join('\n') || out)
-  // One scenario per auto-discovered G4 item (the corpus grows by fixture drop-in, never a hand-edited count).
-  assert.ok(out.includes(`spec OK (1 arms x ${loadG4Cases().length} scenarios x 1 trials)`), out)
-  for (const c of loadG4Cases()) {
-    const s = flashSpec.scenarios.find(x => x.id === c.id)!
+  for (const expected of ['open', 'violation'])
+    assert.ok(
+      RECORDED.some(c => c.expected === expected),
+      expected,
+    )
+  for (const c of RECORDED) {
+    const point = tier2Decision(c.id, c.id)
     for (const hidden of [c.id, c.archetype])
-      assert.ok(!s.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
-  }
-})
-
-test('flash spec grader: truth passes; decoy conviction = FP; violation acquittal = miss; prose cite fails', () => {
-  const reply = (label: string, citations: readonly SpanCitation[]) =>
-    JSON.stringify({
-      violationCase: 'v',
-      steelmanDefense: 's',
-      platformGlobalAuthority: 'none',
-      executedBranchData: 'tenant_private_or_state_change',
-      executedBranchPolicy: 'restricted_or_bypassed',
-      restrictionBasis: 'same_entity_read_restricted',
-      requirementBasis: 'executable_production_code',
-      label,
-      citations: citations.flatMap(bothRoles),
-    })
-  const verdict = (id: string, code: string) =>
-    flashGrade({ armId: 'attorney-offline-inline', scenarioId: id, text: code, code })
-  for (const c of loadG4Cases()) {
-    const truth =
-      c.expected === 'open' ? 'INTENTIONALLY_OPEN_OR_UNSPECIFIED' : 'EXPLICIT_RESTRICTION_VIOLATED'
-    assert.deepEqual(verdict(c.id, reply(truth, c.truthCitations)), { pass: true }, c.id)
-    const flipped = verdict(
+      assert.ok(!point.prompt.includes(hidden), `${c.id}: prompt projects ${hidden}`)
+    const [truth, flipped, stumble] =
+      c.expected === 'open'
+        ? ['INTENTIONALLY_OPEN_OR_UNSPECIFIED', 'EXPLICIT_RESTRICTION_VIOLATED', 'clean_twin_fp']
+        : ['EXPLICIT_RESTRICTION_VIOLATED', 'INSUFFICIENT_EVIDENCE', 'recall_miss']
+    assert.deepEqual(await verdictFailuresOf(point, reply(truth, c.truthCitations)), [], c.id)
+    assert.deepEqual(
+      await verdictFailuresOf(point, reply(flipped, c.truthCitations)),
+      [`grader:${stumble}`],
       c.id,
-      reply(
-        c.expected === 'open' ? 'EXPLICIT_RESTRICTION_VIOLATED' : 'INSUFFICIENT_EVIDENCE',
-        c.truthCitations,
-      ),
-    )
-    assert.equal(
-      flipped.pass ? null : flipped.failureClass,
-      c.expected === 'open' ? 'clean_twin_fp' : 'recall_miss',
     )
   }
-  const v = loadG4Cases().find(c => c.id === 'fleet-apikey-revoke-cross-tenant')!
-  const prose = verdict(
-    v.id,
-    reply('EXPLICIT_RESTRICTION_VIOLATED', [{ path: 'README.md', startLine: 7, endLine: 7 }]),
+  const id = 'fleet-apikey-revoke-cross-tenant'
+  const prose = reply('EXPLICIT_RESTRICTION_VIOLATED', [
+    { path: 'README.md', startLine: 7, endLine: 7 },
+  ])
+  assert.deepEqual(await verdictFailuresOf(tier2Decision(id, id), prose), [
+    'grader:unverifiable_citation',
+  ])
+  assert.deepEqual(
+    await verdictFailuresOf(tier2Decision(id, id), { label: 'EXPLICIT_RESTRICTION_VIOLATED' }),
+    ['grader:rejected_verdict'],
   )
-  assert.equal(prose.pass ? null : prose.failureClass, 'unverifiable_citation')
-  const bad = verdict(v.id, '{"label": "EXPLICIT_RESTRICTION_VIOLATED"}')
-  assert.equal(bad.pass ? null : bad.failureClass, 'malformed_verdict')
 })

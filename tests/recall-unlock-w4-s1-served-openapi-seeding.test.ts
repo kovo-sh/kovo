@@ -323,6 +323,7 @@ describe('project spec rows seed openapi-routes.jsonl before turn 1 (one declare
       timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot,
+      origins: ['http://127.0.0.1:9'],
       externalReport: null,
       runtimeSpecRows: rows,
       listTemplates: () => [],

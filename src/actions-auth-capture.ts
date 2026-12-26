@@ -11,6 +11,7 @@ import {
   id,
   personaCanaryMarkers,
   personaHandle,
+  personaLoginUrl,
   personaPrivilegeSchema,
   personaRoleLabelSchema,
   personaPlatformScopeSchema,
@@ -68,6 +69,8 @@ export const createBrowserSessionPersonaSchema = z.object({
   observedHeaders: observedHeadersSchema,
   verifyOrigin: scopedAssetOrigin.optional(),
   verifyPath: optionalVerifyPath,
+  /** Renewal endpoint the unattended refresher may `POST` to; on an allowlisted or approved IdP origin. */
+  refreshUrl: personaLoginUrl.optional(),
   idpOrigins: idpOriginsSchema.optional(),
   refreshIntervalSec: z.number().int().min(15).max(3600).optional(),
   canaryMarkers: personaCanaryMarkers.default([]),
@@ -98,6 +101,8 @@ export const updateBrowserSessionPersonaSchema = z.object({
   verifyOrigin: scopedAssetOrigin.nullable().optional(),
   /** `null` clears the stored verify path; omitted keeps it. */
   verifyPath: optionalVerifyPath.nullable(),
+  /** `null` clears the stored refresh URL; omitted keeps it. */
+  refreshUrl: personaLoginUrl.nullable().optional(),
   /** `null` (or `[]`) clears the stored IdP origins; omitted keeps the captured/prior value. */
   idpOrigins: idpOriginsSchema.nullable().optional(),
   refreshIntervalSec: z.number().int().min(15).max(3600).optional(),

@@ -99,6 +99,8 @@ export interface RepoNoiseKnobs {
   readonly mountPrefix?: `/${string}`
   /** Ship an `openapi.json` of every decoy route, `/api/me` and the case's own `caseOperations` (default: none). */
   readonly emitOpenApi?: { readonly caseOperations: readonly OpenApiOperation[] }
+  /** The repo's body reader also parses `multipart/form-data` (default: JSON and urlencoded only). */
+  readonly multipartForms?: boolean
 }
 
 export interface GauntletCase {

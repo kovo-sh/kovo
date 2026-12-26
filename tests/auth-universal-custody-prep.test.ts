@@ -26,6 +26,7 @@ import {
   captureCustodyManifest,
   createCustodyExchangeRecorder,
   deriveExpRefreshSchedule,
+  admittedRefreshTuples,
   isRefreshRequestAllowed,
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { CustodyEvent } from '../src/server/boundary/auth/observed-custody-manifest.ts'
@@ -441,7 +442,7 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
   const sink = (e: CustodyEvent) => events.push(e)
   assert.equal(
     isRefreshRequestAllowed(
-      manifest,
+      admittedRefreshTuples(manifest, undefined),
       { method: 'post', url: new URL(`${IDP}/oauth/rotate?x=1`) },
       sink,
     ),
@@ -449,19 +450,23 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
   )
   assert.equal(
     isRefreshRequestAllowed(
-      manifest,
+      admittedRefreshTuples(manifest, undefined),
       { method: 'POST', url: new URL(`${IDP}/oauth/revoke`) },
       sink,
     ),
     false,
   )
   assert.equal(
-    isRefreshRequestAllowed(manifest, { method: 'PUT', url: new URL(`${IDP}/oauth/rotate`) }, sink),
+    isRefreshRequestAllowed(
+      admittedRefreshTuples(manifest, undefined),
+      { method: 'PUT', url: new URL(`${IDP}/oauth/rotate`) },
+      sink,
+    ),
     false,
   )
   assert.equal(
     isRefreshRequestAllowed(
-      manifest,
+      admittedRefreshTuples(manifest, undefined),
       { method: 'POST', url: new URL('https://evil.corp.local/oauth/rotate') },
       sink,
     ),
@@ -469,7 +474,7 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
   )
   assert.equal(
     isRefreshRequestAllowed(
-      undefined,
+      admittedRefreshTuples(undefined, undefined),
       { method: 'POST', url: new URL(`${IDP}/oauth/rotate`) },
       sink,
     ),
@@ -481,6 +486,7 @@ test('custody manifest enforcement: the self-hosted IdP rotate endpoint is allow
     method: 'POST',
     path: '/oauth/rotate',
     allowed: true,
+    source: 'observed_minter',
   })
   assert.deepEqual(
     events.map(e => e.type === 'auth.custody_manifest.enforced' && e.allowed),

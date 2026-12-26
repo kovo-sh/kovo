@@ -497,3 +497,53 @@ describe('field_scope_rls coding-prove wiring', () => {
     )
   })
 })
+
+/** C-45: the owner's setup plants one canary per field; the claim names one field of the baseline record. */
+describe('field_scope_rls owner canary selection over several planted fields', () => {
+  const TITLE_C = 'kovo_c45_9d1f7b3e5a2c8f4d6b'
+  const twoFieldRound = (
+    leaked: string,
+    over: { readonly privNotes?: string; readonly fieldPath?: string } = {},
+  ) => {
+    const planted = { title: TITLE_C, notes: C }
+    const setup = { ...mint(), req: planted, res: { id: OBJ, ...planted } }
+    const baseline = {
+      ...priv(),
+      res: { id: OBJ, title: TITLE_C, notes: over.privNotes ?? C },
+    }
+    const probe = suggest(4, 'bob', { suggestions: [{ label: leaked, score: 0.9 }] })
+    const arms = [setup, baseline, hidden(3), probe, hidden(5), anon(6)]
+    const { core, state } = round(arms, { objectId: OBJ, fieldPath: over.fieldPath ?? 'notes' })
+    const planting = {
+      ...state,
+      exchanges: state.exchanges.map(x =>
+        x.exchangeId === 'mint' ? { ...x, usedHandles: ['h-title', 'h-victim'] } : x,
+      ),
+      canaries: [
+        { kind: 'victimCanary', handle: 'h-title', plaintext: TITLE_C },
+        { kind: 'victimCanary', handle: 'h-victim', plaintext: C },
+      ],
+    } as unknown as RoundState
+    return settleRound(core, planting, INPUT, new Set())
+  }
+
+  test('TP: the canary the baseline shows at the claimed field is selected and its leak confirms', async () => {
+    const r = await twoFieldRound(C)
+    assert.equal(r.confirmed, true, `${r.reasonCode}: ${r.hint ?? ''}`)
+  })
+
+  test('clean twin: a probe exposing only the other planted field never confirms the claimed one', async () => {
+    const r = await twoFieldRound(TITLE_C)
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'witness_no_canary')
+  })
+
+  test('no canary, or both canaries, at the claimed baseline field fails closed before the kernel', async () => {
+    const absent = await twoFieldRound(C, { privNotes: 'redacted' })
+    assert.equal(absent.reasonCode, 'missing_victim_canary')
+    assert.match(absent.hint ?? '', /No owner canary sits/)
+    const both = await twoFieldRound(C, { privNotes: `${TITLE_C} ${C}` })
+    assert.equal(both.reasonCode, 'missing_victim_canary')
+    assert.match(both.hint ?? '', /2 owner canaries sit/)
+  })
+})

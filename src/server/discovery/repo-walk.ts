@@ -6,7 +6,13 @@
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DataAccessObligationScanBudgets } from '../run-safety-budgets.ts'
-import { isSecretWorkspacePath } from '../core/fs/secret-workspace-path.ts'
+import {
+  emptyWithheldTally,
+  workspacePathCustodyOf,
+  type WithheldTally,
+} from '../core/fs/secret-workspace-path.ts'
+import { isSourceCodeExtension } from '../core/fs/source-code-extensions.ts'
+import { assertNever } from '../../shared/run-status.ts'
 import {
   isIgnored,
   NOISE_DIRS,
@@ -23,10 +29,35 @@ export interface RepoSourceFile {
 }
 /**
  * Why source the walk was asked for is missing from the index. `max_depth`, `unreadable` (on a directory) and
- * `walk_budget` stand for a whole subtree / the rest of the walk; policy exclusions (ignored, vendored, test, secret and
- * symlinked paths) are out of scope by contract and are not gaps.
+ * `walk_budget` stand for a whole subtree / the rest of the walk; `no_grammar` is program source the caller asked for no
+ * reading of (never opened). Policy exclusions (ignored, vendored, test, secret and symlinked paths) are out of scope by
+ * contract and are not gaps.
  */
-export type RepoWalkSkipReason = 'oversize' | 'unreadable' | 'binary' | 'max_depth' | 'walk_budget'
+export type RepoWalkSkipReason =
+  | 'oversize'
+  | 'unreadable'
+  | 'binary'
+  | 'max_depth'
+  | 'walk_budget'
+  | 'no_grammar'
+
+/** What the walk does with a file, by its extension alone (no body is read to decide). */
+export type SourceFileEligibility =
+  | { readonly kind: 'grammar_backed' }
+  /** Program source the caller has no grammar for: a recorded gap, never a silent drop. */
+  | { readonly kind: 'unmapped_source'; readonly ext: string }
+  /** Data, configuration, markup, style or an extensionless file. */
+  | { readonly kind: 'non_source_asset' }
+
+export function sourceFileEligibilityOf(
+  ext: string,
+  grammarExts: ReadonlySet<string>,
+): SourceFileEligibility {
+  if (grammarExts.has(ext)) return { kind: 'grammar_backed' }
+  return isSourceCodeExtension(ext)
+    ? { kind: 'unmapped_source', ext }
+    : { kind: 'non_source_asset' }
+}
 export interface RepoWalkSkip {
   /** Repo-relative path (`.` = the repo root); for `walk_budget`, the first path that was not visited. */
   readonly rel: string
@@ -112,7 +143,8 @@ function readWalkIgnoreFile(path: string, maxFileBytes: number): WalkIgnoreFile 
  * Nested `.gitignore` files (the repo's own declaration of generated / vendored trees) and the shared pruned-dir registry
  * skip trees before they count against `maxFiles`; `extraSkipDirs` lets a caller skip more; `exts` is the caller's source
  * family (the obligation pass derives it from its consumers). Every coverage gap is one `skipped` row; `truncated` is
- * true when a budget or an unreadable path (never a merely oversize or binary file) left source out.
+ * true when a budget or an unreadable path (never a merely oversize, binary or grammarless file) left source out;
+ * `withheld` counts the source files path custody kept out.
  */
 export function buildRepoSourceIndex(
   repoRoot: string,
@@ -126,6 +158,7 @@ export function buildRepoSourceIndex(
 ): RepoSourceIndex & {
   readonly oversizeSkipped: number
   readonly skipped: readonly RepoWalkSkip[]
+  readonly withheld: WithheldTally
 } {
   const skipDir = (name: string): boolean =>
     isPrunedDir(name) || opts.extraSkipDirs?.has(name) === true
@@ -135,8 +168,10 @@ export function buildRepoSourceIndex(
     root = realpathSync(repoRoot)
   } catch (err) {
     const skipped: RepoWalkSkip[] = [{ rel: '.', reason: 'unreadable', detail: errnoOf(err) }]
-    return { files: [], truncated: true, bytesRead: 0, oversizeSkipped: 0, skipped }
+    const withheld = emptyWithheldTally()
+    return { files: [], truncated: true, bytesRead: 0, oversizeSkipped: 0, skipped, withheld }
   }
+  const withheld = emptyWithheldTally()
   const files: RepoSourceFile[] = []
   const skipped: RepoWalkSkip[] = []
   let bytesRead = 0,
@@ -197,9 +232,25 @@ export function buildRepoSourceIndex(
         continue
       }
       const ext = extOf(name)
-      if (!st.isFile() || !exts.has(ext) || isTestFile(name) || isSecretWorkspacePath(childRel))
-        continue
+      const eligibility = sourceFileEligibilityOf(ext, exts)
+      if (!st.isFile() || eligibility.kind === 'non_source_asset' || isTestFile(name)) continue
       if (isIgnored(local, childRel, false)) continue
+      const custody = workspacePathCustodyOf(childRel)
+      if (custody.kind === 'withheld') {
+        withheld[custody.cause] += 1
+        continue
+      }
+      switch (eligibility.kind) {
+        case 'unmapped_source': {
+          const detail = `no grammar for ${eligibility.ext}`
+          skipped.push({ rel: childRel, reason: 'no_grammar', detail })
+          continue
+        }
+        case 'grammar_backed':
+          break
+        default:
+          assertNever(eligibility, 'SourceFileEligibility')
+      }
       if (st.size > budgets.maxFileBytes) {
         oversizeSkipped += 1
         const detail = `${st.size} bytes > ${budgets.maxFileBytes}`
@@ -222,7 +273,8 @@ export function buildRepoSourceIndex(
     }
   }
   visit(root, '', 0, [])
-  return { files, truncated: budgetSpent || incomplete, bytesRead, oversizeSkipped, skipped }
+  const truncated = budgetSpent || incomplete
+  return { files, truncated, bytesRead, oversizeSkipped, skipped, withheld }
 }
 
 // ---- logical router markers + GraphQL SDL ---------------------------------------------------------------------

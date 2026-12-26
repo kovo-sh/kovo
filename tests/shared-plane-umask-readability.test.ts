@@ -75,6 +75,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
       timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: repo,
+      origins: ['http://127.0.0.1:9'],
       externalReport: null,
       runtimeSpecRows: [],
       listTemplates: () => [],

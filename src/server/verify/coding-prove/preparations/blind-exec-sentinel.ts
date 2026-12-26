@@ -4,8 +4,9 @@
  * synchronous BPF ringbuf-drain fence: every exec the kernel committed before it is journaled (or a gap) when the host
  * stamps the watch end, so a late-delivered literal-control exec can never be missed (it vetoes; never a silent pass).
  */
-import { abortableDelay } from '../../../core/async/poll-until.ts'
+import { abortableDelay, pollUntil, SYSTEM_POLL_CLOCK } from '../../../core/async/poll-until.ts'
 import type { HostExecSensor } from '../../../kernel/causal/effects/oob-blind-exec-effect.ts'
+import { PROVE_SETTLE_POLL_INTERVAL_MS } from '../../../run-safety-budgets.ts'
 import { processHostOrderClock } from '../../../runtime/lab/physical-sensor-envelope.ts'
 import { openOobDrainWindow } from '../oob/custody-session.ts'
 import type { ArmPrepare, RouteSettlementContext } from '../oracle-module-contract.ts'
@@ -17,8 +18,9 @@ import {
 } from '../projector/builders/blind-exec-sentinel.ts'
 import type { BlindExecObserverWatch } from '../prove-blind-exec-mints.ts'
 import {
-  blindExecWatchDueMs,
+  blindExecWatchDue,
   type BlindExecObserverWatchClose,
+  type WatchDue,
 } from '../prove-causal-blind-exec-producer.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { snapshotFsSentinel, type FsSentinelRecord } from '../prove-host-mints-nonauthz.ts'
@@ -26,21 +28,35 @@ import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
 
+/** No listing can change what the watch waits for: every product landed, or an untimed probe already bars the round. */
+const productsSettled = (dues: readonly WatchDue[]): boolean =>
+  dues.some(d => d.kind === 'untimed') || dues.every(d => d.kind === 'due_at')
+
 /**
- * Closes the host watch: one host listing at settlement, then (when a listing already holds a product) a wait until
- * every pair's due instant and a closing listing. The wait is bounded by the registered drain window and the round's
- * signal; a watch the bound cuts short stays short (the kernel then rejects the control window).
+ * Closes the host watch over one registered drain window: lists the drop tree until every pair's product landed (an
+ * async worker may write it after the probe was answered) or the window's await expires, then waits until the latest
+ * landed pair's due instant and takes the closing listing. Both waits also end on the round's signal; a watch a bound
+ * cuts short stays short (the kernel then rejects the missing product or the control window).
  */
 async function closeHostWatch(
   state: RoundState,
   rec: FsSentinelRecord,
-  dueMs: () => number | null,
+  duesOf: () => readonly WatchDue[],
 ): Promise<DropWatch> {
   try {
-    snapshotFsSentinel(state, rec)
-    const due = dueMs()
-    if (due === null || Date.now() >= due) return { kind: 'closed' }
-    const { controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
+    const { bound, controlWatch } = openOobDrainWindow(effectiveRoundSignal(state.signal))
+    const { value: dues } = await pollUntil({
+      read: () => {
+        snapshotFsSentinel(state, rec)
+        return duesOf()
+      },
+      done: productsSettled,
+      intervalMs: PROVE_SETTLE_POLL_INTERVAL_MS,
+      ...bound,
+      clock: SYSTEM_POLL_CLOCK,
+    })
+    const due = Math.max(...dues.map(d => (d.kind === 'due_at' ? d.dueMs : 0)))
+    if (Date.now() >= due) return { kind: 'closed' }
     await abortableDelay(
       Math.min(due - Date.now(), controlWatch.remainingMs()),
       controlWatch.signal,
@@ -95,10 +111,9 @@ async function closedWatchOf(
   if (custody.kind === 'host_exec_observer')
     return closeExecWatch(ctx.core, ctx.state, custody.watch)
   const { rec } = custody
-  return closeHostWatch(ctx.state, rec, () => {
-    const due = pairs.map(p => blindExecWatchDueMs(ledger, p, rec.snapshots))
-    return due.some(d => d !== null) ? Math.max(...due.map(d => d ?? 0)) : null
-  })
+  return closeHostWatch(ctx.state, rec, () =>
+    pairs.map(p => blindExecWatchDue(ledger, p, rec.snapshots)),
+  )
 }
 
 /** A round whose arms never bound has no watch to close; a bound one is read again once its watch closed. */

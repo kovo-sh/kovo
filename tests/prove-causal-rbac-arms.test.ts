@@ -313,6 +313,7 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
       probeIsReadOperation: false,
       probePath: SETTINGS,
       probePersona: 'alice',
+      probeServed: true,
       denialWitnessCount: 1,
       unresolved: 'owner_does_not_outrank_probe',
       writeDenialWitnesses: 0,

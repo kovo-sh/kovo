@@ -63,6 +63,8 @@ export interface RolePremiseGapFacts {
   readonly probePath: string
   /** The probe's acting persona id (the `--premise ... --as <id>` actor). */
   readonly probePersona: string
+  /** Whether the target served the probe; `false` is no observed allow, so the gap settles nothing and names no pivot. */
+  readonly probeServed: boolean
   readonly denialWitnessCount: number
   readonly unresolved: DynamicPremiseUnresolvedReason | null
   readonly writeDenialWitnesses: number

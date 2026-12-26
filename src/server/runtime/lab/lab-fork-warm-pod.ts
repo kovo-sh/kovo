@@ -9,12 +9,13 @@
  *     so a DB-only reset is never enough for a proof.
  *   - Explore rounds (never confirming) reuse a warm app container: zero attested writes -> `reuse`; otherwise a DB
  *     reset back to `S_0` -> `reset`. Either way the app's heap has served traffic (`db_reset_dirty_heap`), and so has
- *     its container-local rootfs / tmpfs: nothing such a round observes can promote a lead on its own.
- *   - Fail closed to a full cold fork: any writable persistent mount ({@link ForkWriteSurface}; whatever method the
+ *     its own rootfs, tmpfs, mount clones and image volumes: nothing such a round observes can promote a lead on its own.
+ *   - Fail closed to a full cold fork: any writable mount not the fork's own ({@link ForkWriteSurface}; whatever method the
  *     round sent, a `GET` writes a file too), an unbound reset port, any un-resettable sidecar, a reset answering
  *     anything but success, or an attested statement journal that no longer reads `complete`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { defineContract, invariant, maskedFact, tokenFact } from '../../core/contracts/index.ts'
 import { readForkStatements } from './lab-fork-statement-journal.ts'
 import type { ForkStatementSource } from './lab-fork-statement-journal.ts'
 
@@ -37,11 +38,11 @@ export const CLEAN_S0_HEAP: CleanS0Heap = Object.freeze({ kind: 'clean_s0_heap',
 
 /**
  * Where a fork's app container can write, read from the engine's own account of the launched container
- * (`lab-fork-write-surface.ts`). No sensor attests what a persistent mount holds, so any in `writableMounts` ends reuse.
+ * (`lab-fork-write-surface.ts`). A mount the fork may share is read by no sensor, so any in `writableMounts` ends reuse.
  */
 export interface ForkWriteSurface {
   readonly rootfs: 'read_only' | 'writable'
-  /** In-container target of every writable volume / bind but the host's own (its DB store, its sentinel dir). */
+  /** In-container target of every writable volume / bind that is not known to be this fork's own. */
   readonly writableMounts: readonly string[]
 }
 
@@ -99,7 +100,10 @@ export type WarmPodSettle =
     }
   | { readonly kind: 'cold_fork'; readonly reason: string }
 
-/** Whether every place the app can persist a write is one a DB read-back covers. */
+/** A kept pod's app writes nowhere but in the fork's own mounts; the target's mounts can break it, so it only records. */
+const WRITABLE_MOUNTS = defineContract('runtime.lab_fork.warm_pod_writable_mounts', 'diagnostic')
+
+/** Whether every place the app can persist a write is the fork's own. */
 export const mountsAttestable = ({ writableMounts }: ForkWriteSurface): boolean =>
   writableMounts.length === 0
 
@@ -109,11 +113,16 @@ export const mountsAttestable = ({ writableMounts }: ForkWriteSurface): boolean 
  */
 export function resetOrReuseWarmPod(pod: WarmPodView, effect: WarmPodRoundEffect): WarmPodSettle {
   const heap: DirtyHeap = { kind: 'db_reset_dirty_heap', heapEpoch: pod.heap.heapEpoch + 1 }
-  if (!mountsAttestable(pod.writeSurface))
-    return {
-      kind: 'cold_fork',
-      reason: `writable_mounts:${pod.writeSurface.writableMounts.join(',')}`,
-    }
+  const { rootfs, writableMounts } = pod.writeSurface
+  const targets = writableMounts.join(',')
+  const isolated = invariant(WRITABLE_MOUNTS, mountsAttestable(pod.writeSurface), {
+    mounts: writableMounts.length,
+    targets: maskedFact(targets),
+    rootfs: tokenFact(['read_only', 'writable'], rootfs),
+    effect: tokenFact(['read_only', 'dirty'], effect.kind),
+    heap_epoch: pod.heap.heapEpoch,
+  })
+  if (!isolated) return { kind: 'cold_fork', reason: `writable_mounts:${targets}` }
   if (effect.kind === 'read_only') return { kind: 'reuse', heap }
   const { reset } = pod
   if (reset.kind === 'unbound') return { kind: 'cold_fork', reason: reset.reason }

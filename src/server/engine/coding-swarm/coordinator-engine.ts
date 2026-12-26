@@ -52,6 +52,7 @@ import { RunSurfaceAdapter } from './seam-surface-adapter.ts'
 import { postWireFactLead } from './source-leads.ts'
 import { RefusedWriteFrontier, refusedWriteLeadSink } from './refused-write-lead.ts'
 import { withRootIdentity } from './seam-worker-identity.ts'
+import { planeDeclaredGraphqlOf } from './declared-graphql-surface.ts'
 import { planeOpenapiRoutesOf } from './seam-surface.ts'
 import {
   RootOrchestrator,
@@ -388,6 +389,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       run: () => {
         const declared = planeOpenapiRoutesOf(scratch.shared.hostDir)
         routeLedger.seedDeclaredRoutes(declared) // raw coverage only
+        routeLedger.seedDeclaredGraphql(planeDeclaredGraphqlOf(scratch.shared.hostDir))
         routeLedger.bindCodeGraph(() => readCodeGraphIndex(scratch.shared.hostDir, counter))
         routeLedger.seedServedSpecDocuments(srt.phase0SpecDocuments)
         return declared.length

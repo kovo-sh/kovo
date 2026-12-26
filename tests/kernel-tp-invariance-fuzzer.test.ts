@@ -30,6 +30,7 @@ import {
   BASELINE_SCHEMA,
   diffBaseline,
   discoverFixtures,
+  GATE_SEED,
   kernelEvaluate,
   nextBaseline,
   parseBaseline,
@@ -250,7 +251,11 @@ test('synthetic FP injection: a confirming transformed clean twin fails closed a
     confirmed: c.side === 'tp' || JSON.stringify(c) !== original,
     reason: 'synthetic',
   })
-  const run = runFuzz([fixtureOf(tp), fixtureOf(fp)], broken, { combos: true, exhaustive: false })
+  const run = runFuzz([fixtureOf(tp), fixtureOf(fp)], broken, {
+    combos: true,
+    exhaustive: false,
+    seed: GATE_SEED,
+  })
   const empty: TpInvarianceBaseline = { schema: BASELINE_SCHEMA, sampler: SAMPLER, fn: [], ok: [] }
   const report = buildReport(run, diffBaseline(run, empty))
   assert.ok(report.mirrorDecoyFp > 0, 'injected FP not detected')
@@ -270,7 +275,11 @@ test('synthetic FP injection: a confirming transformed clean twin fails closed a
     confirmed: c.side === 'tp',
     reason: c.side === 'tp' ? 'confirmed' : 'synthetic/reject',
   })
-  const clean = runFuzz([fixtureOf(tp), fixtureOf(fp)], sound, { combos: true, exhaustive: false })
+  const clean = runFuzz([fixtureOf(tp), fixtureOf(fp)], sound, {
+    combos: true,
+    exhaustive: false,
+    seed: GATE_SEED,
+  })
   assert.equal(buildReport(clean, diffBaseline(clean, empty)).mirrorDecoyFp, 0)
   assert.deepEqual(clean.identityMisses, [])
 })
@@ -283,7 +292,7 @@ test('FP identity miss: a confirming untransformed clean twin is reported even w
   const run = runFuzz(
     [fixtureOf(tp), fixtureOf(fp)],
     c => ({ confirmed: c.side === 'tp' || JSON.stringify(c) === original, reason: 'synthetic' }),
-    { combos: false, exhaustive: false },
+    { combos: false, exhaustive: false, seed: GATE_SEED },
   )
   assert.deepEqual(run.identityMisses, [
     { id: 'synthetic-fp', side: 'fp', confirmed: true, reason: 'synthetic' },
@@ -308,7 +317,9 @@ test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTI
     runCli(t, ['--cassettes', lonePath]),
   ])
   assert.equal(res.status, 1, res.stderr)
-  assert.match(res.stderr, /^FP_IDENTITY_MISS .*"rbac-confirming-twin"/m)
+  // A cassette's case id names its recorded app: stderr carries only the hashed alias.
+  assert.match(res.stderr, /^FP_IDENTITY_MISS .*"cassette-[0-9a-f]{12}"/m)
+  assert.doesNotMatch(res.stderr, /rbac-confirming-twin/)
   assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
   // With no other fixture the run is also vacuous: the false positive still decides the exit code.
   assert.equal(lone.status, 1)
@@ -355,7 +366,7 @@ test('entry builder: dropping broker custody turns a rejecting corpus twin into 
   const twin = discoverFixtures(corpus).find(
     f => f.id === 'r305-abn-r8-live-atoms-only-no-setcookie-fp',
   )!
-  const opts = { combos: false, exhaustive: false }
+  const opts = { combos: false, exhaustive: false, seed: GATE_SEED }
   assert.deepEqual(runFuzz([twin], kernelEvaluate, opts).identityMisses, [])
   const stripped = structuredClone(twin.source)
   for (const ex of stripped.exchanges) delete ex.wireAuthCustody

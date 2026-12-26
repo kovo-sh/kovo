@@ -9,6 +9,7 @@ import { describe, it } from 'node:test'
 
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../src/server/core/budgets/run-safety-budgets-repo-topology.ts'
 import { extractDeclaredRouteIR } from '../src/server/discovery/route-ir/declared-spec-routes.ts'
+import { placeDeclaredRoute } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { openapiRouteRow } from '../src/server/engine/coding-swarm/seam-surface.ts'
 import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 
@@ -47,7 +48,9 @@ describe('servedSpecRoutesOf (one declared-spec codec)', () => {
     const repo = extractDeclaredRouteIR({
       source: { kind: 'files', files: [{ path: 'openapi.json', content: body }] },
       signal: null,
-    }).records.map(openapiRouteRow)
+    }).records.flatMap(r =>
+      placeDeclaredRoute(r, [TARGET], () => false).routes.map(p => openapiRouteRow(r, p, TARGET)),
+    )
     assert.deepEqual(
       served.rows.map(r => r.row),
       repo.map(r => ({ ...r, sourceFile: ARTIFACT })),

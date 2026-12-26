@@ -421,6 +421,21 @@ test('multipart credential fields are sealed in place; every other byte is verba
   assert.ok(out.includes(form.slice('password='.length)))
 })
 
+test('a qualified credential name (`user.token`, `user[password]`) is sealed as its member on every body codec', () => {
+  for (const name of ['user.token', 'user[password]', 'otp[]']) {
+    const secret = 'Secret98qualified'
+    const json = JSON.stringify({ note: CANARY, in: { [name]: secret } })
+    const sealed = sanitizedRequest(json, { 'content-type': 'application/json' })
+    const members = (JSON.parse(sealed) as { in: Record<string, string> }).in
+    assert.match(members[name] ?? '', /^kis-fp-[0-9a-f]{16}$/, `json ${name}: ${sealed}`)
+    const part = (value: string) =>
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n--${BOUNDARY}--\r\n`
+    assert.equal(sanitizedRequest(part(secret), MULTIPART), part(members[name]!), name)
+  }
+  const plain = JSON.stringify({ 'token.kind': 'public', 'list[0]': 'a' })
+  assert.equal(sanitizedRequest(plain, { 'content-type': 'application/json' }), plain)
+})
+
 test('a cut or unreadable multipart body never keeps a credential', () => {
   const cutInValue = `${part('title', CANARY)}${part('password', 'Secret9876')}`.slice(0, -4)
   const cutInHead = `${part('password', 'Secret9876')}--${BOUNDARY}\r\nContent-Dispo`

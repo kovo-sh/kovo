@@ -49,6 +49,7 @@ import {
   canonicalOrigin,
   checkoutFaultOf,
   ContainerSpawnMeter,
+  forkRefusal,
   unsettled,
 } from './lab-s0-forkability.ts'
 import type { RefusedFinding, S0Finding, S0Reading } from './lab-s0-forkability.ts'
@@ -630,7 +631,7 @@ export class LabForkPool<
   #faultOutcome(runId: string, cause: BootFault): PoolPrewarmOutcome {
     switch (cause.kind) {
       case 'unavailable':
-        return { kind: 'unavailable', reason: cause.reason }
+        return cause
       case 'failed':
         throw new Error(`${this.#engine.label}: standby launch for run ${runId} failed`, {
           cause: cause.error,
@@ -643,7 +644,7 @@ export class LabForkPool<
 
 /** The refusal a reading answers every fork with, or null when the target can be forked. */
 function refusalOf(reading: S0Reading): ForkUnavailable | null {
-  if (reading.kind === 'unsettled') return { kind: 'unavailable', reason: reading.fault }
+  if (reading.kind === 'unsettled') return forkRefusal(reading.fault, reading.detail)
   return reading.value.kind === 'permanently_unforkable'
     ? { kind: 'unavailable', reason: reading.value.standingReason }
     : null

@@ -21,6 +21,7 @@ import {
   CLEAN_TWIN_MUTATORS,
   mutatorCategoryOf,
   mutatorLabel,
+  NOISE_PRESERVE_MUTATORS,
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import {
@@ -61,7 +62,9 @@ test('every family file on disk is discovered and contributes uniquely labelled,
   const sources = await discoverMutatorFamilies(LIB)
   assert.deepEqual(sources.map(s => s.file).sort(), onDisk.sort())
 
-  const registered = new Set<string>(CLEAN_TWIN_MUTATORS.map(m => m.name))
+  const registered = new Set<string>(
+    [...CLEAN_TWIN_MUTATORS, ...NOISE_PRESERVE_MUTATORS].map(m => m.name),
+  )
   const claimed = new Map<string, string>()
   for (const source of sources) {
     const own = buildMutatorRegistry([source])
@@ -113,6 +116,26 @@ test('families sort by order, then by file name', async () => {
   )
 })
 
+const noise = (over: string, category = 'noise_synthetic'): string =>
+  `export const MUTATOR_FAMILY_MODULE = { kind: 'noise_preserve', order: 1, ${over} category: '${category}',
+  mutators: [{ name: 'hum', mutate: ${SKIP} }] }\n`
+
+test('the family kind alone decides the polarity: only noise_preserve mutants must keep a verdict', async () => {
+  const { entries } = await load({
+    a: plain('p'),
+    b: parameterized(),
+    c: noise(`over: 'any',`),
+  })
+  assert.deepEqual(Object.fromEntries(entries.map(e => [e.name, e.polarity])), {
+    p: { kind: 'must_reject' },
+    synth: { kind: 'must_reject' },
+    hum: { kind: 'must_preserve', over: 'any' },
+  })
+  const mustReject = new Set<string>(CLEAN_TWIN_MUTATORS.map(m => m.name))
+  assert.ok(NOISE_PRESERVE_MUTATORS.length > 0)
+  for (const m of NOISE_PRESERVE_MUTATORS) assert.ok(!mustReject.has(m.name), m.name)
+})
+
 test('a mutator name registered twice fails closed, across modules and within one', async () => {
   await assert.rejects(
     load({ a: plain('same'), b: plain('same') }),
@@ -138,6 +161,9 @@ test('a family module without a well-formed registration fails closed, naming th
       `export const MUTATOR_FAMILY_MODULE = { kind: 'plain', order: 1, category: 'x', mutators: [] }`,
       /registers no mutator/,
     ],
+    [noise(''), /invalid `over` undefined/],
+    [noise(`over: 'any',`, 'synthetic'), /category "synthetic" under kind "noise_preserve"/],
+    [plain('x').replace(`'synthetic',`, `'noise_x',`), /category "noise_x" under kind "plain"/],
     [plain('x').replace(`'synthetic',`, `'Not Valid',`), /invalid category/],
     [parameterized('variants: {}, factories: {}, families: {}'), /registers no mutator/],
     [parameterized('variants: { synth: [] }'), /no variant of synth/],

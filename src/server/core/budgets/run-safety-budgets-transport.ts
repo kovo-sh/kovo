@@ -169,7 +169,7 @@ export const CANARY_CALLBACK_CAPTURE_BUDGETS = Object.freeze({
  * frame past the frame budget, never sent) is counted in `truncatedFrames` / `truncatedBytes` and sets
  * `captureTruncated`, as does a clipped close reason; the run fact then carries the reserved `x-kovo-truncated` mark.
  */
-// kovo-cap: physical:STREAM_CAPTURE_BUDGETS (per-conversation WS + SSE frame/event/byte/idle ceilings; cuts flagged)
+// kovo-cap: physical:STREAM_CAPTURE_BUDGETS (per-conversation WS frame + SSE byte/idle/duration ceilings; cuts flagged)
 export const STREAM_CAPTURE_BUDGETS = Object.freeze({
   ws: Object.freeze({
     defaultMaxFrames: 10,
@@ -185,13 +185,12 @@ export const STREAM_CAPTURE_BUDGETS = Object.freeze({
     readTimeoutMs: 5_000,
   } as const),
   /**
-   * Bounded `text/event-stream` capture (`boundary/egress/gateway-sse.ts`, every Layer-1 H1/H2 reader): `maxEvents`
-   * dispatched events, `maxBytes` decoded stream bytes (further clamped to the exchange body cap), `idleWindowMs` of
-   * wire silence, and `durationWindowMs` from the first body read. A stream the server ends settles horizon
+   * Bounded `text/event-stream` capture (`boundary/egress/gateway-sse.ts`, every Layer-1 H1/H2 reader): `maxBytes`
+   * decoded stream bytes (further clamped to the exchange body cap), `idleWindowMs` of wire silence once the first
+   * unit arrived, and `durationWindowMs` from the first body read. A stream the server ends settles horizon
    * `complete_eof`; any budget cut settles a `linksTruncated` horizon and the exchange `bodyTruncated`.
    */
   sse: Object.freeze({
-    maxEvents: 64,
     maxBytes: 256 * 1024,
     idleWindowMs: 1_000,
     durationWindowMs: 8_000,

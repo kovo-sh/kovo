@@ -114,6 +114,7 @@ describe('dynamic surfacing', () => {
       'unproved_cross_persona_2xx',
       'unproved_delete_beside_collection_403',
       'declared_spec_ops',
+      'unplaced_graphql_operations',
       'unanchored_sibling_files',
       'unvisited_graph_dirs',
       'unvisited_graph_files',

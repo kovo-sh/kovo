@@ -4,12 +4,16 @@
  * `traceCredentialProvenance(exchanges)` links every credential a request carried — the `Authorization`
  * value, each `Cookie` pair, and any other request header — back to the exact earlier response that minted
  * it: a JSON body path, a response header, or a `Set-Cookie`. Linking is by exact value equality of
- * credential-shaped values (JWT or high-entropy opaque, the shared `discoverLoginTokenCandidates` shape test),
- * so there are no framework token paths, header-name lists, or cookie-name lists anywhere.
+ * credential-shaped values (JWT or high-entropy opaque, in the grammar of the carrier that minted them), so there
+ * are no framework token paths, header-name lists, or cookie-name lists anywhere.
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
-import { discoverLoginTokenCandidates } from './persona-token-discovery.ts'
+import {
+  bearerCredentialShape,
+  cookieCredentialShape,
+  discoverLoginTokenCandidates,
+} from './persona-token-discovery.ts'
 
 /** One observed request/response pair, in response-arrival order. */
 export interface CapturedExchange {
@@ -79,9 +83,9 @@ function endpointOf(exchange: CapturedExchange, exchangeIndex: number): Credenti
   }
 }
 
-/** Credential shape of one scalar value, via the shared login-token shape classifier. */
+/** Credential shape of one scalar value outside a cookie, via the shared login-token shape classifier. */
 export function credentialShape(value: string): 'jwt' | 'opaque' | null {
-  return discoverLoginTokenCandidates({ value }).candidates[0]?.shape ?? null
+  return bearerCredentialShape(value.trim())
 }
 
 /** Values of a response header other than `Set-Cookie` (whose one splitter is `setCookieLines`). */
@@ -142,7 +146,8 @@ export function exchangeCredentialMints(exchange: CapturedExchange): {
 } {
   const mints: ExchangeCredentialMint[] = []
   const put = (value: string, source: CredentialSource) => {
-    const shape = credentialShape(value)
+    const shape =
+      source.kind === 'set_cookie' ? cookieCredentialShape(value) : credentialShape(value)
     if (shape) mints.push({ value, source, shape })
   }
   for (const [rawName, rawValue] of Object.entries(exchange.responseHeaders)) {

@@ -62,6 +62,7 @@ import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.
 import type { PgForkEngineHost } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const RUN = 'run-leak56'
 const NETWORK = 'kovo-lab-runleak-0011aabb'
@@ -359,7 +360,7 @@ async function assertRefused(
   outcome: typeof REFUSED | typeof MOVED | typeof REMOTE | typeof UNATTESTED_PEER,
   why: string,
 ): Promise<void> {
-  assert.deepEqual(await h.fork(), outcome, why)
+  assert.deepEqual(bareRefusal(await h.fork()), outcome, why)
   assert.equal(forkRunOf(h.calls), undefined, `${why}: no fork primary launched`)
   assert.deepEqual(h.engine.networks, [], `${why}: no bridge created`)
 }
@@ -432,7 +433,7 @@ test('a SQLite fork beside an unattested live compose sibling is refused on both
     () => attached(t, { peers: [SIBLING] }),
   ]) {
     const h = await make()
-    assert.deepEqual(await h.fork(), UNATTESTED_PEER)
+    assert.deepEqual(bareRefusal(await h.fork()), UNATTESTED_PEER)
     assert.equal(forkRunOf(h.calls), undefined, 'no fork primary launched')
     assert.deepEqual(h.engine.networks, [], 'no bridge created')
     await h.router.disposeRun(RUN)
@@ -623,7 +624,7 @@ test('a stopped container sharing a primary mount refuses the fork, also under a
     assert.deepEqual(await h.port.prewarm(standby.signal), { kind: 'ready' })
     const launched = nameOfRun(forkRunOf(h.calls) ?? [])
     stopped.push(sidecar) // created, never started: it can start at any time
-    assert.deepEqual(await h.fork(), MOVED, 'the standby is not handed over')
+    assert.deepEqual(bareRefusal(await h.fork()), MOVED, 'the standby is not handed over')
     await h.router.disposeRun(RUN)
     assert.ok(
       h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(launched)),
@@ -651,7 +652,7 @@ test('a booted cold fork whose stack changed while it booted is refused once hea
         stopped.push({ container: 'app-a-redis-1', aliases: [], mounts: [run] })
     },
   })
-  assert.deepEqual(await h.fork(), MOVED)
+  assert.deepEqual(bareRefusal(await h.fork()), MOVED)
   const launched = nameOfRun(forkRunOf(h.calls) ?? [])
   assert.ok(launched, 'the fork primary had launched')
   assert.ok(h.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(launched)))
@@ -688,7 +689,10 @@ test('a booted data-volume clone whose create fails is a typed refusal that stil
       throw new Error('engine: connection lost')
     },
   })
-  assert.deepEqual(await h.fork(), { kind: 'unavailable', reason: 'fork_volume_clone_failed' })
+  assert.deepEqual(bareRefusal(await h.fork()), {
+    kind: 'unavailable',
+    reason: 'fork_volume_clone_failed',
+  })
   assert.ok(created !== '')
   assert.ok(
     h.calls.some(a => a[0] === 'volume' && a[1] === 'rm' && a.includes(created)),
@@ -767,7 +771,7 @@ test('a booted fork with an armed FS sentinel gets its own write dir and is neve
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
   })
-  assert.deepEqual(verbatim, MOVED)
+  assert.deepEqual(bareRefusal(verbatim), MOVED)
 
   const outcome = await h.fork()
   assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))

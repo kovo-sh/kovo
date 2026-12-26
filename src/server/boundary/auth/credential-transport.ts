@@ -235,6 +235,7 @@ export class CredentialTransport {
       assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
+      declaredRefreshUrl: undefined,
     })
     const verdict = policy.evaluateEgress({ origin: parsed.origin, method: 'GET', url: parsed })
     if (!verdict.allowed) throw new PersonaAuthError('ORIGIN_REFUSED', `${label} ${verdict.reason}`)

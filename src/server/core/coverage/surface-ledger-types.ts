@@ -38,11 +38,26 @@ export interface SurfaceExchange extends OperationSpelling, SurfaceSighting {
   readonly liveExemplar: string | null
 }
 
+/**
+ * Whether a kernel judged a prove round's claim. An `unjudged` round leaves the operation as unproved as it was: the host
+ * could not arm or attest it, it failed transiently, or a prerequisite was missing.
+ */
+export type ProofSettlementState =
+  | {
+      readonly kind: 'kernel_judged'
+      readonly outcome: 'confirmed' | 'enforced_control' | 'not_applicable' | 'kernel_open'
+    }
+  | {
+      readonly kind: 'unjudged'
+      readonly gap: 'host_unarmed' | 'transient_error' | 'blocked_missing_prereq'
+    }
+
 /** One settled kernel prove round on one operation, as the host classified its verdict. */
 export interface SurfaceProve extends OperationSpelling {
   readonly oracle: string
   readonly persona: string
   readonly outcome: ObligationOutcome
+  readonly settlement: ProofSettlementState
   readonly reasonCode: string | null
   /** The host receipt; set exactly when `outcome` is `confirmed`. */
   readonly receiptId: string | null

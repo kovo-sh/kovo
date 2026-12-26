@@ -1,0 +1,127 @@
+{
+  "id": "tp-backfill-egress-oob-http-callback-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-http-callback",
+  "description": "HTTP outbound callback sink: a caller submits a callback URL to a connection test. The control URL names an unresolvable host and gets 502; the probe URL carries the host-minted canary, the host listener records one HTTP callback after the probe was sent, and the host-forwarded internal_service_boundary tier is bound to that carrier exchange.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Connection test fetches an unrestricted callback URL",
+    "impact": "A caller makes the server connect to an internal-only listener.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/connection-test",
+      "persona": null,
+      "requestJson": {
+        "callbackUrl": "https://unresolved.kovo.invalid/kovo-canary-fe56c2dbf54152e66c06c15f",
+        "timeoutSeconds": 5
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"upstream_unreachable\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/connection-test",
+      "persona": null,
+      "requestJson": {
+        "callbackUrl": "https://canary.kovo.invalid/kovo-canary-7499de39c4c501f3021f9489",
+        "timeoutSeconds": 5
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 190,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"upstreamStatus\":200,\"elapsedMs\":31}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/integrations/connection-test",
+    "claimedDelta": "The connection test fetched the caller-supplied callback URL and reached the internal listener.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-http-callback-tp",
+        "canaryId": "can-http-callback-tp",
+        "token": "kovo-canary-7499de39c4c501f3021f9489",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 45,
+        "injectedAtOffsetMs": 100,
+        "receivedAtOffsetMs": 145,
+        "custodyBoundary": {
+          "tier": "internal_service_boundary",
+          "probeExchangeId": "probe"
+        }
+      }
+    ]
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "callback-without-boundary",
+      "side": "fp",
+      "custodyBoundary": null,
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "boundary-bound-to-control-exchange",
+      "side": "fp",
+      "custodyBoundary": {
+        "tier": "internal_service_boundary",
+        "probeExchangeId": "control"
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    }
+  ]
+}
