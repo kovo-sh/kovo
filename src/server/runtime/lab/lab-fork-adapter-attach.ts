@@ -19,11 +19,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import {
-  attachPrimaryData,
-  buildAttachForkRunArgs,
-  liveDirOf,
-} from './lab-attach-fork-launch.ts'
+import { attachPrimaryData, buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
@@ -171,7 +167,8 @@ export class AttachLabForks {
           return origin === undefined ? undefined : { id: origin }
         },
         targetOf: (runId, facts) => this.#target(runId, facts),
-        memoryLimitOf: ({ template }) => mirrorContainerQuotas(template.quotas, deps.env).memoryLimit,
+        memoryLimitOf: ({ template }) =>
+          mirrorContainerQuotas(template.quotas, deps.env).memoryLimit,
         ingress: (runId, _key, signal) => ingress.open(runId, signal),
         drop: runId => ingress.drop(runId),
       },

@@ -29,6 +29,7 @@ function numericUidGid(value: string): { uid: number; gid: number } | null {
 }
 
 /** The CFS period in microseconds the kernel runs a `CpuQuota` under when no `CpuPeriod` is set. */
+// kovo-cap: physical:LAB_CONTAINER_CPU (the kernel default period: a unit conversion, bounds nothing)
 const DEFAULT_CPU_PERIOD_US = 100_000
 
 /** Numeric `HostConfig[key]`, 0 when the engine leaves it out or null (its "not set"); any other value throws. */
