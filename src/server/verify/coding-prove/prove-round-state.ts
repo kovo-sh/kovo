@@ -46,6 +46,7 @@ import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-
 import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { machineCode } from './settlement-result.ts'
 import { wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
@@ -645,16 +646,22 @@ export function tenancyVerdictResult(
 /**
  * RACE-ENDPOINT-ATTRIBUTION: the exchange a round's finding is attributed to: the round's probe anchor (its `probe`
  * slot, `kovo.diff`'s included, else a tag-free settlement's adjudicated probe: `prove-round-probe.ts`), else the
- * first `parallel` race arm (the raced operation, never its `afterRead` readback), else the last recorded exchange.
+ * first `parallel` race arm (the raced operation, never its `afterRead` readback), else a disclosure's first `exposure`
+ * arm when it was served (never the anonymous control the host replays after it), else the last recorded exchange.
  * Several `probe` tags attribute it to none (`undefined`).
  */
-export function roundProbeOf<E extends { readonly exchangeId: string; readonly roleTag?: string }>(
-  round: RoundProbeSource<E>,
-): E | undefined {
+export function roundProbeOf<
+  E extends { readonly exchangeId: string; readonly roleTag?: string; readonly status?: number },
+>(round: RoundProbeSource<E>): E | undefined {
   const anchor = roundProbeAnchorOf(round)
   if (anchor.kind === 'ambiguous') return undefined
   if (anchor.kind !== 'none') return anchor.exchange
-  return round.exchanges.find(e => e.roleTag === 'parallel') ?? round.exchanges.at(-1)
+  const raced = round.exchanges.find(e => e.roleTag === 'parallel')
+  if (raced !== undefined) return raced
+  // The settlement judges the first exposure: a later one never stands in for a refused first.
+  const exposure = round.exchanges.find(e => e.roleTag === 'exposure')
+  if (exposure !== undefined && outcomeIsOk(foldStatus(exposure.status))) return exposure
+  return round.exchanges.at(-1)
 }
 
 export function inferPathTemplate(

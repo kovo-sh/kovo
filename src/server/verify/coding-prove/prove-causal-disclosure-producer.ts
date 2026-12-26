@@ -148,7 +148,7 @@ const toCodecPath = (path: DisclosureCodecPath): CodecPath =>
     typeof step === 'number' ? { kind: 'index', index: step } : { kind: 'key', key: step },
   )
 
-const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+export const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.origin === b.origin &&
   a.method.toUpperCase() === b.method.toUpperCase() &&
   a.pathAndQuery === b.pathAndQuery
