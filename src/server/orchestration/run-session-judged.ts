@@ -8,9 +8,9 @@
  * wall). The pass records its deadline on `policy.tier2_judged.started`, so the outer poller extends its stop past it.
  * It reviews every open lead and every `kovo-board lead` post in one queue (`unified-intake.ts`), each in one uncaged
  * Defense-Attorney conversation on the shared pinned-repo reviewer (`pinned-repo-reviewer.ts`: a turn driver whose tool
- * surface is `bash` + `submit_verdict`), at most the run's worker lanes at once:
- *   - `bash` runs in the attorney's own sandbox (`createSeamSandbox`: `/repos` read-only, a fresh `/kovo-scratch`,
- *     `/kovo-shared/kovo.d.ts` + `docs/*.md`) and reaches no network and no host builtin;
+ * surface is `bash` + `submit_verdict`), every case at once while budget remains (`attorneyLanesOf`):
+ *   - each `bash` command leases a wiped read-only container of the pass's warm pool (`/repos`,
+ *     `/kovo-shared/kovo.d.ts` + `docs/*.md`) and reaches no network and no host builtin but `kovo-graph`;
  *   - `/repos` is ONE export of the pinned intake commit, never the live checkout (`intake-pin.ts`);
  *   - the conversation ends at a `submit_verdict` that is its turn's only tool call (or a text-only turn / refused
  *     turn: abstain, never a verdict);
@@ -256,6 +256,16 @@ export interface ReviewedRun {
   readonly timeline: ReviewTimeline
 }
 
+/**
+ * Reviews in flight at once: every case, for as long as the operator budget has money left. A review waiting on the
+ * model holds no container, and the provider's own headroom paces the turns: each one takes a permit of its profile's
+ * adaptive governor (`llm-concurrency-governor.ts`). With nothing left to spend each review is refused at its first turn.
+ */
+export const attorneyLanesOf = (pass: {
+  readonly caseCount: number
+  readonly remainingUsd: number
+}): number => (pass.remainingUsd > 0 ? pass.caseCount : 1)
+
 /** Everything one review pass decides on: the run's open leads and every stored board lead (a `kovo-board acquit` is board-local). */
 export interface Tier2JudgedPlan extends ReviewedRun {
   /** The reviewable leads of `leadSet` (`[]` for a faulted set: only the board leads are argued). */
@@ -438,26 +448,22 @@ export async function startTier2JudgedPass(
       const { kind: _kind, reason, ...diag } = binding
       return skipJudged(session, timeline, reason, diag)
     }
+    const { budgetUsd, spentUsd } = session.graph.storage.run(session.run.id)
+    const remainingUsd = Math.max(0, budgetUsd - spentUsd)
+    const lanes = attorneyLanesOf({ caseCount, remainingUsd })
     reviewEvent(session, TIER2_JUDGED_EVENT.started, 'Tier 2 Judged pass started.', {
       deadlineMs,
       maxWallMs,
       leadSet: plan.leadSet.kind,
       leads: leads.length,
       boardLeads: plan.boardLeads.length,
-      lanes: session.run.workerConcurrency,
+      lanes,
     })
     const { model: reviewerModel } = binding
-    timeline.reviewersReady(() => {
-      const { budgetUsd, spentUsd } = session.graph.storage.run(session.run.id)
-      return {
-        ...{ model: reviewerModel, lanes: session.run.workerConcurrency, maxWallMs, deadlineMs },
-        budget: {
-          limitUsd: budgetUsd,
-          spentUsd,
-          remainingUsd: Math.max(0, budgetUsd - spentUsd),
-        },
-      }
-    })
+    timeline.reviewersReady(() => ({
+      ...{ model: reviewerModel, lanes, maxWallMs, deadlineMs },
+      budget: { limitUsd: budgetUsd, spentUsd, remainingUsd },
+    }))
     const { storage } = session.graph
     timeline.leadOrigins(() => reviewLeadOriginsOf(storage, session.run.id, leads, plan.boardLeads))
     session.graph.trace.count('policy.blind_judge.offline_only')
@@ -538,7 +544,7 @@ export async function startTier2JudgedPass(
           runId: session.run.id,
           port: session.graph.storage.sealedEffectFacts.port(),
         },
-        lanes: session.run.workerConcurrency,
+        lanes,
         signal,
       })
       // The pass built every brief before it returned: no recorded body is held through the conversations.

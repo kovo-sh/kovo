@@ -1,9 +1,9 @@
 /**
- * The neutral pinned-repo reviewer the post-loop review runs on (`run-session-judged.ts`): one fresh sandbox + coding-swarm LLM conversation per brief on
- * the run's configured scan model (`createSeamLlmPort` over a turn driver whose tool surface is `bash` + the brief's
+ * The neutral pinned-repo reviewer the post-loop review runs on (`run-session-judged.ts`): one coding-swarm LLM conversation per brief on the run's configured scan model (`createSeamLlmPort` over a turn driver whose tool surface is `bash` + the brief's
  * verdict tool), torn down after the pass.
- *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`); the sandbox gets a
- *     fresh plane (`runScratchDir: null`), so the scan's scratch and wire index stay unseen;
+ *   - `/repos` is an export of the pinned intake commit, never the live checkout (`intake-pin.ts`), and `/kovo-shared` is
+ *     the pass's own plane, so the scan's scratch and wire index stay unseen. Both are read-only: the reviews share a
+ *     warm container pool, one lease per command, wiped before the next (`judged-attorney-sandbox.ts`);
  *   - it is offline: the scan's live targets are already released (`run-session-close.ts`), and the prompt and tool text
  *     say `There is no network.`;
  *   - its one host builtin is the read-only `kovo-graph` (`judged-attorney-shell.ts`) over a code graph built from that
@@ -19,19 +19,17 @@ import { brandPhase2AbortSignal, type Phase2AbortSignal } from '../core/lifecycl
 import type { Tier2AttorneyConfig } from '../core/config/index.ts'
 import { assertTier2AttorneyNotAnthropic } from '../core/config/schema.ts'
 import type { ReviewCodeGraph, ReviewTimeline } from '../observability/post-loop-review.ts'
-import { UNRECORDED_TURN0 } from '../observability/turn0-timeline.ts'
 import { createStallCreditedRunTimeHorizon } from '../engine/coding-swarm/seam-contracts.ts'
 import { createSeamLlmPort } from '../engine/coding-swarm/seam-llm-port.ts'
-import { createSeamSandbox } from '../engine/coding-swarm/seam-workspace.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
   ATTORNEY_BASH_TOOL,
   attorneyBashPiToolOf,
-  relayedTo,
 } from '../engine/coding-swarm/tool-surface.ts'
 import { codeGraphStatus } from '../engine/coding-swarm/code-graph-plane.ts'
 import { LENGTH_CONTINUATION_NOTICE } from '../engine/coding-swarm/worker-turn-shape.ts'
 import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
+import { resolveLiveSandboxReplCapacity } from '../engine/live-adapters.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
 import { createV9TurnDriver } from '../engine/live-turn-driver.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
@@ -48,10 +46,9 @@ import { packetOf } from '../verify/policy-corroboration/review-packet.ts'
 import type { SpanClaimCheckInput } from '../verify/policy-corroboration/span-claim-check.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import {
-  attorneyBuiltinsOf,
   attorneyCommandOf,
+  createAttorneyShell,
   createPinnedCodeGraph,
-  runSandboxCommand,
 } from './judged-attorney-shell.ts'
 import type { RunSession } from './run-session.ts'
 import { ReviewWallExhaustedError, withRefusalCause } from './review-failure.ts'
@@ -304,31 +301,29 @@ export function bindPinnedRepoReviewer(
     assignmentId: `${session.assignment.id}-${reviewerId}`,
     runId: run.id,
     reposDir: mounted.dir,
-    capacity: input.leadCount,
+    // Containers, not reviews: a review holds one only while its command runs.
+    capacity: Math.min(input.leadCount, resolveLiveSandboxReplCapacity()),
     onCloseFailed: err =>
       reviewEvent(session, input.sandboxCloseFailedEvent, 'Reviewer sandbox close failed.', {
         errorName: err instanceof Error ? err.name : typeof err,
       }),
   })
-  /** Code-graph build and query counts of this pass, recorded as one run event at close. */
+  /** Code-graph and shell counts of this pass, recorded as one run event at close. */
   const graphCounts = new Map<string, number>()
   const bumpGraph = (name: string, delta = 1): void => {
     graphCounts.set(name, (graphCounts.get(name) ?? 0) + delta)
   }
   const codeGraph = createPinnedCodeGraph(mounted.dir, graph.runtime, bumpGraph)
-  // `runScratchDir: null`: a fresh plane per pass, never the scan's (`wire-index`, worker scratch stay unseen).
-  const sandbox = createSeamSandbox({
+  const shell = createAttorneyShell({
     pool: shells,
-    leaseMode: 'sticky_workspace',
-    runSignal: signal,
-    bump: () => undefined,
-    seedSharedPlane: (planeDir, seedSignal) =>
+    runtime: graph.runtime,
+    signal,
+    bump: bumpGraph,
+    seedGraph: (planeDir, seedSignal) =>
       input.timeline.codeGraph(
         () => codeGraph.seed(planeDir, seedSignal),
         () => builtGraphOf(planeDir, graphCounts),
       ),
-    runScratchDir: null,
-    timeline: UNRECORDED_TURN0,
   })
   const metrics: V9LiveMetrics = {
     probesSent: 0,
@@ -397,14 +392,11 @@ export function bindPinnedRepoReviewer(
     submissions: ReviewSubmissions<End>,
     callSignal: AbortSignal,
   ): Promise<End> => {
-    // A spent operator budget opens no sandbox: the refusal is the conversation's failure.
+    // A spent operator budget opens no review: the refusal is the conversation's failure.
     assertRunLimit(limits, run.id, metrics, deadline)
     const verdictTool = brief.verdictTool
     const llm = llmOf([bashPiTool, verdictTool], callSignal)
-    const workspace = await sandbox.openWorkspace(`${reviewerId}-${brief.leadId}`, callSignal)
-    const unbind = workspace.bindBuiltinRelayDispatcher(
-      relayedTo(attorneyBuiltinsOf(workspace.shared, bumpGraph)),
-    )
+    const bash = await shell.open()
     const conversation = conversations.open(packetOf(brief))
     const tell = (content: string): void => {
       messages.push({ role: 'user', content })
@@ -473,9 +465,7 @@ export function bindPinnedRepoReviewer(
           if (name === bashTool.function.name) {
             const parsed = attorneyCommandOf(raw)
             content =
-              typeof parsed === 'string'
-                ? parsed
-                : await runSandboxCommand(workspace.sandbox, parsed.command, hostRuntime.wallNow())
+              typeof parsed === 'string' ? parsed : await bash(parsed.command, callSignal)
           } else content = `unknown tool ${name}: use bash or ${verdictTool.name}`
           messages.push({ role: 'tool', tool_call_id: call.id, content })
           conversation.toolResult(call, content)
@@ -483,8 +473,6 @@ export function bindPinnedRepoReviewer(
       }
     } finally {
       conversation.end()
-      unbind()
-      await workspace.release()
     }
   }
   return {
@@ -501,8 +489,7 @@ export function bindPinnedRepoReviewer(
           reviewEvent(session, 'post_loop_review.code_graph', 'Reviewer code graph.', {
             ...Object.fromEntries(graphCounts),
           })
-        await sandbox.dispose()
-        await shells.close()
+        await shell.close()
       } finally {
         mounted.release()
         await conversationsSaved
