@@ -11,6 +11,7 @@ import {
   type OracleExchangeLike,
 } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange, MintedCanaryInput } from '../fact-graph/types.ts'
+import { decodeFormFields } from '../../protocol/operation-ir.ts'
 import type { KernelHandleUniverse } from '../primitives/obligation-types.ts'
 import { isDecimalIntKey } from './carries-token.ts'
 import { sealedRequestOf, type SealedRequest } from './principal-planes.ts'
@@ -137,6 +138,8 @@ const leafCarries = (v: unknown, id: string, d = 0): boolean =>
   (typeof v === 'string' || typeof v === 'number'
     ? boundedContains(String(v), id)
     : !!v && typeof v === 'object' && Object.values(v).some(x => leafCarries(x, id, d + 1)))
+/** Decoded urlencoded fields through the shared REST codec: a repeated key keeps every value. */
+const formFields = (text: string): Record<string, unknown> => decodeFormFields(text, null).fields
 const hasNum = (v: unknown, d = 0): boolean =>
   d > 8 ||
   typeof v === 'number' ||
@@ -154,12 +157,12 @@ export function sameConcreteObject(
   const [c, p] = [sealedRequestOf(ctl), sealedRequestOf(pf)]
   const body = (f: FactExchange, r: SealedRequest) =>
       `${(f.requestHeaders['content-type'] ?? '').trim().toLowerCase()}\n${stableJson(reqValue(r))}`,
-    q = new URLSearchParams(pf.pathAndQuery.split('#')[0]?.split('?')[1] ?? '')
+    q = formFields(pf.pathAndQuery.split('#')[0]?.split('?')[1] ?? '')
   const carries = (id: string) =>
     p === null ||
-    leafCarries([p.json, p.text, [...new URLSearchParams(p.text ?? '').values()]], id) ||
+    leafCarries([p.json, p.text, formFields(p.text ?? '')], id) ||
     leafCarries(
-      Object.entries(pf.args).flatMap(([k, v]) => (q.has(k) ? [] : [v])),
+      Object.entries(pf.args).flatMap(([k, v]) => (Object.hasOwn(q, k) ? [] : [v])),
       id,
     )
   if (!ids.some(id => id && carries(id))) return true
