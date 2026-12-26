@@ -694,12 +694,8 @@ function undoneBySeries(
   return reach.has(chain.length)
 }
 
-/**
- * MERGED landing records from the merge-train queue file (`merge-train-queue.mjs` queuePath()): every ticket settled
- * `state: landed` / `status: MERGED` keyed by (branch, ticket sha). A missing file is no records; an unreadable one
- * throws (the caller reports it, never treats it as a landing).
- */
-export function readTrainLandingRecords(queueFile: string): LandingRecord[] {
+/** The raw merge-train queue rows; a missing file is no rows, an unreadable or misshapen one throws. */
+function readTrainEntries(queueFile: string): Record<string, unknown>[] {
   let text: string
   try {
     text = readFileSync(queueFile, 'utf8')
@@ -710,7 +706,25 @@ export function readTrainLandingRecords(queueFile: string): LandingRecord[] {
   const data = JSON.parse(text) as { entries?: unknown }
   if (!Array.isArray(data?.entries))
     throw new Error(`merge-train queue ${queueFile}: no entries array`)
-  return data.entries.flatMap((e: Record<string, unknown>) =>
+  return data.entries
+}
+
+/** Every ticket's branch and state, whatever the state; a row without both throws (it may hide a live ticket). */
+export function readTrainTickets(queueFile: string): { branch: string; state: string }[] {
+  return readTrainEntries(queueFile).map((e, n) => {
+    if (typeof e?.branch !== 'string' || typeof e.state !== 'string')
+      throw new Error(`merge-train queue ${queueFile}: entry ${n} has no branch/state`)
+    return { branch: e.branch, state: e.state }
+  })
+}
+
+/**
+ * MERGED landing records from the merge-train queue file (`merge-train-queue.mjs` queuePath()): every ticket settled
+ * `state: landed` / `status: MERGED` keyed by (branch, ticket sha). A missing file is no records; an unreadable one
+ * throws (the caller reports it, never treats it as a landing).
+ */
+export function readTrainLandingRecords(queueFile: string): LandingRecord[] {
+  return readTrainEntries(queueFile).flatMap(e =>
     e?.state === 'landed' &&
     e.status === 'MERGED' &&
     typeof e.branch === 'string' &&

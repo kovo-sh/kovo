@@ -11,6 +11,8 @@
  *   triage-c100 [--track <t>] [--json]
  *   claim <id...> [--by <name>]
  *   done  <id...> [--sha <sha>]   (the last open item of an origin room closing prints SIGNOFF_DUE)
+ *   release <id...> (--by <claimer> | --all-claimers)   (claimed -> open)
+ *   reconcile-orphans --before <ISO-date> [--dry-run] [--close-missing-only] [--json]
  *   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
  *   reconcile-pmr [--ledger <post-merge-reviews.jsonl>] [--json]
  *
@@ -29,6 +31,7 @@ import {
   pruneStaleMergeNoise,
   rankNext,
   readBacklog,
+  releaseItems,
   validateInput,
   writeFileAtomic,
 } from './lib/coord-backlog.mts'
@@ -42,6 +45,11 @@ import {
   triageReport,
 } from './c100-delete-triage.mts'
 import { writeGeneratedBrief } from './lib/log-redact.mts'
+import {
+  formatOrphanReport,
+  readOrphanEvidence,
+  reconcileOrphans,
+} from './lib/coord-backlog-orphans.mts'
 import { reconcileSettledPmrBacklogItems } from './lib/pmr-backlog-reconcile.mts'
 import { ledgerPath, resolveStateDir } from './lib/post-merge-review-ledger.mts'
 
@@ -76,7 +84,7 @@ export function rankWithRecallLane(
 }
 type Flags = Record<string, string | true>
 
-const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|prune-stale-merge-noise|reconcile-pmr> [options] [--file <path>]
+const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|release|reconcile-orphans|prune-stale-merge-noise|reconcile-pmr> [options] [--file <path>]
   add   --json '<obj>' | --source <room> --track <t> --priority p0|p1|p2|p3 --urgency pull|interrupt
         --files a,b --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel]
         [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0)
@@ -87,6 +95,10 @@ const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|
   triage-c100 [--track <t>] [--json]  open items: dispatch_now vs defer_to_causal_parity grouped by C100 wave
   claim <id...> [--by <name>]
   done  <id...> [--sha <sha>]  (closing an originRoom's last open item marks its sign-off due: SIGNOFF_DUE)
+  release <id...> (--by <claimer> | --all-claimers)  hand claimed rows back to open
+  reconcile-orphans --before <ISO-date> [--dry-run] [--close-missing-only] [--json]
+        Claimed rows last updated before the date that no agents/<id> branch, live DAG run or merge ticket owns:
+        done (missing_files) when no listed file is on main, else back to open (kept with --close-missing-only).
   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
         Preview by default. Close duplicate test classes or classes superseded by a green main commit.
         Only consider rows last updated more than 24 hours ago by default.
@@ -95,6 +107,9 @@ const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|
 `
 const PRUNE = 'prune-stale-merge-noise'
 const RECONCILE_PMR = 'reconcile-pmr'
+const RECONCILE_ORPHANS = 'reconcile-orphans'
+const ID_COMMANDS: ReadonlySet<string> = new Set(['claim', 'done', 'release'])
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/
 const VALUE_FLAGS: Record<string, readonly string[]> = {
   add: [
     '--json',
@@ -114,6 +129,8 @@ const VALUE_FLAGS: Record<string, readonly string[]> = {
   'triage-c100': ['--track'],
   claim: ['--by'],
   done: ['--sha'],
+  release: ['--by'],
+  [RECONCILE_ORPHANS]: ['--before'],
   [PRUNE]: ['--older-than-hours'],
   [RECONCILE_PMR]: ['--ledger'],
 }
@@ -133,6 +150,8 @@ function parse(argv: readonly string[]): { cmd: string; flags: Flags; ids: strin
       (a === '--include-deferred' && cmd === 'next') ||
       (a === '--allow-kernel' && cmd === 'add') ||
       (a === '--keep-track' && cmd === 'add') ||
+      (a === '--all-claimers' && cmd === 'release') ||
+      (cmd === RECONCILE_ORPHANS && (a === '--dry-run' || a === '--close-missing-only')) ||
       (cmd === PRUNE && (a === '--dry-run' || a === '--apply'))
     if (bool) flags[a] = true
     else if (a === '--file' || allowed.includes(a)) {
@@ -140,7 +159,7 @@ function parse(argv: readonly string[]): { cmd: string; flags: Flags; ids: strin
       if (v === undefined || v.startsWith('--')) throw new BacklogInputError(`${a} needs a value`)
       flags[a] = v
     } else if (a.startsWith('-')) throw new BacklogInputError(`unknown option ${a} for ${cmd}`)
-    else if (cmd === 'claim' || cmd === 'done') ids.push(a)
+    else if (ID_COMMANDS.has(cmd)) ids.push(a)
     else throw new BacklogInputError(`unexpected argument ${JSON.stringify(a)}`)
   }
   return { cmd, flags, ids }
@@ -213,6 +232,27 @@ function pruneAgeMs(flags: Flags): number {
   if (!raw.trim() || !Number.isFinite(ageMs) || ageMs < 0)
     throw new BacklogInputError('--older-than-hours must be a finite non-negative number')
   return ageMs
+}
+
+/** Whose claims `release` hands back: exactly one of `--by` or `--all-claimers` (null). */
+function releaseClaimer(flags: Flags): string | null {
+  const by = val(flags, '--by')
+  const all = flags['--all-claimers'] === true
+  if ((by !== undefined) === all)
+    throw new BacklogInputError('release needs exactly one of --by <claimer> or --all-claimers')
+  return by ?? null
+}
+
+/** `--before` as epoch ms: a UTC date or an ISO instant, never in the future (that would cover fresh claims). */
+function beforeFlag(flags: Flags, now: string): number {
+  const raw = val(flags, '--before')
+  if (raw === undefined)
+    throw new BacklogInputError(`${RECONCILE_ORPHANS} needs --before <ISO-date>`)
+  const ms = ISO_DATE_RE.test(raw) ? Date.parse(raw) : Number.NaN
+  if (!Number.isFinite(ms))
+    throw new BacklogInputError('--before must be YYYY-MM-DD or an ISO instant with a UTC offset')
+  if (ms > Date.parse(now)) throw new BacklogInputError('--before must not be in the future')
+  return ms
 }
 
 /** Merge-gate PASS notes are written before landing. Require the stamped tree on main's first-parent history. */
@@ -326,6 +366,33 @@ export function main(
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
       if (cmd === 'done')
         markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout, stderr })
+      return 0
+    }
+    if (cmd === 'release') {
+      const by = releaseClaimer(flags)
+      const released = mutateBacklog(file, items => {
+        const out = releaseItems(items, ids, by, now())
+        return { items: out.items, result: out.changed }
+      })
+      for (const i of released) stdout.write(`${i.status} ${i.id}\n`)
+      return 0
+    }
+    if (cmd === RECONCILE_ORPHANS) {
+      const at = now()
+      const beforeMs = beforeFlag(flags, at)
+      const dryRun = flags['--dry-run'] === true
+      const closeMissingOnly = flags['--close-missing-only'] === true
+      const evidence = readOrphanEvidence(env, cwd)
+      const plan = (items: BacklogItem[]) => {
+        const out = reconcileOrphans(items, evidence, { beforeMs, closeMissingOnly, now: at })
+        return { items: out.items, result: { ...out, after: out.items ?? items } }
+      }
+      const r = dryRun ? plan(readBacklog(file)).result : mutateBacklog(file, plan)
+      print({ dryRun, ...r.result }, formatOrphanReport(r.result, dryRun))
+      // Sign-off lines go to stderr under --json so stdout stays one document.
+      const out = asJson ? stderr : stdout
+      if (!dryRun)
+        markRoomSignoffsDue(r.closedItems, r.after, { env, cwd, now: at, stdout: out, stderr })
       return 0
     }
     if (cmd === PRUNE) {
