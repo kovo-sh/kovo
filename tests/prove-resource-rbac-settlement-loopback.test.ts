@@ -504,9 +504,7 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
       e => !['b_create', 'b_read0'].includes(e.exchangeId),
     )
     const gap = settleDirect(
-      unowned.map(e =>
-        e.roleTag === 'beforeRead' ? { ...e, actorPersona: 'carol' } : e,
-      ),
+      unowned.map(e => (e.roleTag === 'beforeRead' ? { ...e, actorPersona: 'carol' } : e)),
     ).out
     assert.equal(
       gap.kind === 'settled' && gap.result.failedStage,

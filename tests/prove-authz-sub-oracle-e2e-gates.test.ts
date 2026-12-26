@@ -617,7 +617,7 @@ describe('C59 e2e: resource_scoped_rbac node-style resource lattice loopback', (
 
   // The control mints its own canary first: the settlement must read the marker the probe carried.
   const controlMintFirst = latticeScript()
-    .replace("const mark =", "const ctl = kovo.mint('mutationCanary')\nconst mark =")
+    .replace('const mark =', "const ctl = kovo.mint('mutationCanary')\nconst mark =")
     .replace("{ title: 'ctl-' + r2 }", '{ title: ctl }')
 
   test('a control canary minted before the probe canary still confirms', async t => {
