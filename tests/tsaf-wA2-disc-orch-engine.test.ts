@@ -4,12 +4,15 @@
  * (each vulnerable pair beside its clean twin), the repo-mount reading and the plugin that locks the class. No mocks.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
-import { invariant } from '../scripts/static-invariants/closed-union-exhaustiveness.mts'
+import {
+  CLOSED_MODULES,
+  invariant,
+} from '../scripts/static-invariants/closed-union-exhaustiveness.mts'
 import {
   classifyBrokerFailure,
   isBrokerDenied,
@@ -284,4 +287,13 @@ describe('closed-union-exhaustiveness plugin', () => {
       /cause\.ts @closed-union below the first statement closes nothing/,
     )
   })
+})
+
+describe('modules closed by the plugin instead of by a header tag', () => {
+  for (const rel of CLOSED_MODULES)
+    it(`${rel} exists and carries no tag (a tagged module leaves the list)`, () => {
+      const text = readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
+      assert.doesNotMatch(text, /^\/\/ @closed-union\b/m)
+      assert.match(text, /^export (type|const) /m)
+    })
 })

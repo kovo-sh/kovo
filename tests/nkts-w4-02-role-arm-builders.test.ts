@@ -112,6 +112,43 @@ describe('projector builders refuse an over-filled role slot', () => {
       assert.notEqual(single.reasonCode, 'ambiguous_role_slot', JSON.stringify(single))
     })
 
+  const signedUrl = (tags: readonly string[]) =>
+    settle('signed_url_upload_policy', undefined, tags)
+  it('signed_url_upload_policy: a second mint probe is ambiguous; one is not', async () => {
+    const out = await signedUrl(['probe', 'probe'])
+    assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
+    assert.notEqual((await signedUrl(['probe'])).reasonCode, 'ambiguous_role_slot')
+  })
+
+  const headerContract = (mode: string, tags: readonly string[]) => {
+    const mint = mode === 'open_redirect' ? 'redirectCanary' : 'corsCanaryOrigin'
+    const script = `kovo.mint('${mint}')
+for (const slot of ${JSON.stringify(tags)})
+  kovo.bind({ [slot]: await kovo.http(slot === 'variant' ? 'alice' : 'anonymous', '/api/items') })`
+    return rt.kernel.runProofScript({ oracle: 'header_contract', mode, script })
+  }
+  for (const [mode, tags] of [
+    ['cors_credentialed_read', ['variant', 'variant', 'control']],
+    ['cors_credentialed_read', ['variant', 'control', 'control']],
+    ['open_redirect', ['variant', 'control', 'control']],
+  ] as const)
+    it(`header_contract ${mode}: ${tags.join(' + ')} is ambiguous`, async () => {
+      const out = await headerContract(mode, tags)
+      assert.equal(out.confirmed, false)
+      assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
+    })
+
+  it('header_contract: one arm each, or an open_redirect variant resent under its tag, reaches the kernel', async () => {
+    for (const [mode, tags] of [
+      ['cors_credentialed_read', ['variant', 'control']],
+      ['open_redirect', ['variant', 'variant', 'control']],
+    ] as const) {
+      const out = await headerContract(mode, tags)
+      // The kernel's own reading of the pair (its arms carry no canary), no host gap.
+      assert.match(out.hint ?? '', /^Header contract not proven/, JSON.stringify(out))
+    }
+  })
+
   it('an afterRead series of file_boundary is no single slot', async () => {
     const tags = ['baseline', 'benignControl', 'afterRead', 'variant', 'afterRead']
     const out = await settle('file_boundary', 'out_of_root_read', tags)

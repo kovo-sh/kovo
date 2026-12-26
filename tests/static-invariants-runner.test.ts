@@ -65,6 +65,23 @@ describe('static-invariants negative controls', () => {
     })
   }
 
+  // The whole-fixture control above passes on one hit, so a dead sub-rule would hide behind its neighbours.
+  for (const id of [
+    'closed-union-exhaustiveness',
+    'kernel-wire-plane-invariants',
+    'no-silent-truncation-or-clip',
+    'no-swallowed-host-failure',
+  ])
+    test(`${id}: every planted file is flagged by itself`, () => {
+      const rule = rules.find(r => r.id === id)!
+      const { clean, violating } = rule.fixtures
+      const found = runInvariants([rule], createRepoContext(tree(violating))).rules[0]!.violations
+      const planted = Object.keys(violating).filter(rel => violating[rel] !== clean[rel])
+      assert.ok(planted.length > 0)
+      const missed = planted.filter(rel => !found.some(v => v.startsWith(`${rel}:`)))
+      assert.deepEqual(missed, [], found.join('\n'))
+    })
+
   test('a rule that throws is a violation (fail closed), never a pass', () => {
     const rule = rules.find(r => r.id === 'run-duration-single-wall-clock')!
     const report = runInvariants([rule], createRepoContext(join(scratch, 'absent-tree')))

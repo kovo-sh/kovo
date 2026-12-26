@@ -9,7 +9,10 @@ import { HostHop, withHostHop, type HostHopSpan } from './prove-host-hop.ts'
 import { recordHostOrder } from './prove-host-order.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
-import { attributeCanaryMints } from './support/prove-exchange-custody-leaves.ts'
+import {
+  attributeCanaryMints,
+  type OwnerSendSettlement,
+} from './support/prove-exchange-custody-leaves.ts'
 
 /** BH83 host order: handed to the transport / response landed (ticks of the round's one host order ledger). */
 interface HostStamped {
@@ -113,20 +116,19 @@ function attributeSentCanaries(
   exchangeId: string,
   seq: number,
 ): void {
-  const attribute = (answer: { readonly status?: number }): void =>
+  const attribute = (settled: OwnerSendSettlement): void =>
     attributeCanaryMints(state.canaries, c.usedHandles, {
       ...personaInfoOf(core, c.persona),
       persona: c.persona,
       exchangeId,
       seq,
-      ...answer,
+      settled,
       ...(c.roleTag !== null ? { roleTag: c.roleTag } : {}),
     })
   switch (acceptance.kind) {
     case 'http':
-      return attribute({ status: acceptance.status })
     case 'ws_conversation':
-      return attribute({})
+      return attribute(acceptance)
     case 'ws_refused':
     case 'ws_unsettled':
       if (c.usedHandles.size > 0)

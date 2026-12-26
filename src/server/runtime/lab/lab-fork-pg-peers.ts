@@ -31,7 +31,7 @@
  *     by others (an unlabelled `docker run` peer, another project's, a one-off, a `db-tap`) is `fork_peers_unattested`.
  *   - unattested (the caller refuses `fork_peers_unattested`): a member this attestation could not settle, which proves
  *     nothing standing about the target: one the engine could not inspect, one with no endpoint on the network it was
- *     just listed on, or a container of another Kovo run (it leaves with that run).
+ *     just listed on, one whose endpoint names are no list of strings, or a container of another Kovo run (it leaves with that run).
  *
  * A member can vanish between the listing and its own inspect (another fork's relay being reaped). It is skipped only
  * when the engine answers that no such container exists AND one fresh listing of the network holds neither its id nor
@@ -41,6 +41,7 @@ import type { DbPlantExecutor } from './db-plant.ts'
 import { standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
+import { readEngineStrings } from './lab-engine-list.ts'
 import type { ClonedServerS0 } from './lab-fork-cloned-server.ts'
 import { containerGone } from './lab-fork-pg-mounts.ts'
 import { parseNetworkInspectContainers } from './lab-network-inspect.ts'
@@ -75,8 +76,6 @@ const asRecord = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-const asStrings = (raw: unknown): string[] =>
-  Array.isArray(raw) ? raw.filter((s): s is string => typeof s === 'string' && s !== '') : []
 const asString = (value: unknown): string => (typeof value === 'string' ? value : '')
 
 async function inspectJson(
@@ -214,8 +213,14 @@ export async function attestPgForkPeers(
     const ours = kovo && labels[LAB_LABELS.run] === input.runId
     const refused = { name: label, containerId: id, service: standingServiceOf(doc) }
     const own = new Set(known)
+    const aliases = readEngineStrings(ep.Aliases, 'Aliases')
+    const dnsNames = readEngineStrings(ep.DNSNames, 'DNSNames')
+    if (aliases.kind === 'malformed' || dnsNames.kind === 'malformed') {
+      unattested.push(`${label} (its names on ${networkName} are no list of strings)`)
+      continue
+    }
     const served = [
-      ...new Set([...asStrings(ep.Aliases), ...asStrings(ep.DNSNames)].filter(n => !own.has(n))),
+      ...new Set([...aliases.items, ...dnsNames.items].filter(n => !own.has(n))),
     ].sort()
     if ([...served, name, shortId(id)].every(n => n === '' || cloned.has(n))) continue
     // A host db tap forwards to a live server: one any of whose names no clone answers (a server no adapter froze)

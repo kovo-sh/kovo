@@ -27,8 +27,8 @@ const OWNER_SEND = {
   tenant: 't-a',
   exchangeId: 'x1',
   seq: 1,
-  status: 201,
-}
+  settled: { kind: 'http', status: 201 },
+} as const
 
 const exchange = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
   exchangeId: 'x1',
@@ -68,11 +68,11 @@ describe('canary mint custody', () => {
 
   test('a refused, anonymous, tenant-less or probe send owns nothing, and an unowned mint is not in the ledger', () => {
     for (const over of [
-      { status: 403 },
+      { settled: { kind: 'http', status: 403 } },
       { persona: 'anonymous', authenticated: false, tenant: null },
       { tenant: null },
       { roleTag: 'probe' },
-    ]) {
+    ] as const) {
       const mint = seed()
       attributeCanaryMints([mint], ['h-seed'], { ...OWNER_SEND, ...over })
       assert.equal(mint.mintedInExchangeId, undefined, JSON.stringify(over))
@@ -80,10 +80,22 @@ describe('canary mint custody', () => {
     }
   })
 
+  test('a settled ws conversation owns a seed for good; a redirect only until an accepted send', () => {
+    const ws = seed()
+    attributeCanaryMints([ws], ['h-seed'], { ...OWNER_SEND, settled: { kind: 'ws_conversation' } })
+    assert.deepEqual([ws.mintedInExchangeId, ws.mintSettle], ['x1', undefined])
+    const prg = seed()
+    const redirect = { ...OWNER_SEND, settled: { kind: 'http', status: 303 } } as const
+    attributeCanaryMints([prg], ['h-seed'], redirect)
+    assert.deepEqual([prg.mintedInExchangeId, prg.mintSettle], ['x1', 'redirect'])
+    attributeCanaryMints([prg], ['h-seed'], { ...OWNER_SEND, exchangeId: 'x2' })
+    assert.deepEqual([prg.mintedInExchangeId, prg.mintSettle], ['x2', undefined])
+  })
+
   test('a prg_witness surfaces as a second owner seed and is never the bound owner canary', () => {
     const witness: ProveCanaryMint = { handle: 'h-w', kind: 'prg_witness', plaintext: 'kovo_tc_w' }
     const mints = [witness, seed()]
-    const send = { ...OWNER_SEND, exchangeId: 'x2', seq: 2, status: 302 }
+    const send = { ...OWNER_SEND, exchangeId: 'x2', seq: 2, settled: { kind: 'http', status: 302 } } as const
     attributeCanaryMints(mints, ['h-seed'], OWNER_SEND)
     attributeCanaryMints(mints, ['h-w'], send)
     assert.deepEqual(

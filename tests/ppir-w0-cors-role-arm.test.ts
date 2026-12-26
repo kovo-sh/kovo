@@ -1,6 +1,6 @@
 /**
  * `cors_credentialed_read` settlement binds a scripted control under any registry synonym of `control`
- * (`firstRoleArm`), exactly as its `variant` and the open-redirect arms do. Every round runs over the real prove seam
+ * (`soleRoleArms`), exactly as its `variant` and the open-redirect arms do; two bound controls are ambiguous. Every round runs over the real prove seam
  * against a loopback target and the untouched kernel.
  *
  * The in-process seam binds no rendered browser, so a CORS round whose arms all bound and passed every header, anonymity
@@ -97,11 +97,13 @@ describe('cors_credentialed_read control binding by role synonym', () => {
     assert.equal(out.reasonCode, ALL_CORS_ARMS_ACCEPTED, JSON.stringify(out))
   })
 
-  it('the canonical control wins over an earlier synonym arm', async () => {
+  it('a control beside an earlier synonym arm is ambiguous: the host picks neither', async () => {
     const out = await proveCors(
       `${bindControl('benignControl', 'bob')}\n${bindControl('control', 'anonymous')}`,
     )
-    assert.equal(out.reasonCode, ALL_CORS_ARMS_ACCEPTED, JSON.stringify(out))
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'ambiguous_role_slot', JSON.stringify(out))
+    assert.match(out.hint ?? '', /control holds 2 exchanges/)
   })
 
   it('clean twin: a credentialed synonym control is never accepted as anonymous', async () => {

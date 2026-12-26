@@ -33,6 +33,7 @@ import type { AttachMount } from './lab-attach-fork-launch.ts'
 import { composeServiceOf, labelsOfDoc, standingServiceOf } from './lab-container-lifecycle.ts'
 import type { SurveyedContainer } from './lab-container-lifecycle.ts'
 import { shortId } from './lab-db-anchor.ts'
+import { readEngineList } from './lab-engine-list.ts'
 import { canonicalHostPath } from './lab-fork-host-paths.ts'
 import type { EngineLocality } from './lab-fork-host-paths.ts'
 import type { ImmutableContainerFacts, LabForkMountCache } from './lab-fork-mount-cache.ts'
@@ -348,9 +349,6 @@ function inspectedMounts(
   return mounts
 }
 
-const rawMountsOf = (doc: Record<string, unknown>): readonly unknown[] =>
-  Array.isArray(doc.Mounts) ? (doc.Mounts as readonly unknown[]) : []
-
 /** One inspected container's name (Docker spells it with a leading slash). */
 function inspectedName(doc: Record<string, unknown>): string {
   const name = asString(doc.Name)
@@ -373,7 +371,9 @@ function readInspected(
   const doc = asRecord(raw)
   if (asString(doc.Id) !== id)
     return { unattested: `inspect of ${id} answered id ${JSON.stringify(doc.Id)}` }
-  const facts = { name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: rawMountsOf(doc) }
+  const mounts = readEngineList(doc.Mounts, '.Mounts')
+  if (mounts.kind === 'malformed') return { unattested: `inspect of ${id}: ${mounts.detail}` }
+  const facts = { name: inspectedName(doc), labels: labelsOfDoc(doc), rawMounts: mounts.items }
   mountCache.remember(id, facts)
   return { id, facts, service: standingServiceOf(doc) }
 }
@@ -607,7 +607,10 @@ export async function primaryMountDrift(
   }
   if (!isId(asString(doc.Id), primary.id) || inspectedName(doc) !== primary.name)
     return moved('fork_primary_drifted', `primary ${primary.name} was replaced`)
-  const inspected = inspectedMounts(rawMountsOf(doc), primary.name)
+  const mounts = readEngineList(doc.Mounts, '.Mounts')
+  if (mounts.kind === 'malformed')
+    return moved('fork_mounts_unattested', `primary ${primary.name}: ${mounts.detail}`)
+  const inspected = inspectedMounts(mounts.items, primary.name)
   if ('unattested' in inspected) return moved('fork_mounts_unattested', inspected.unattested)
   const onHost = (m: AttachMount): AttachMount =>
     m.kind === 'bind' ? { ...m, source: canonicalHostPath(m.source) } : m
