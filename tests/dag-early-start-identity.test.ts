@@ -7,7 +7,10 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { earlyStartRefusal, writeEarlyStart } from '../scripts/lib/kovo-dispatch-dag-early-record.mts'
+import {
+  earlyStartRefusal,
+  writeEarlyStart,
+} from '../scripts/lib/kovo-dispatch-dag-early-record.mts'
 import { fixture, gitPort } from './helpers/dag-early-start-fixture.ts'
 
 const B = 'agents/down'
@@ -47,7 +50,8 @@ function started() {
     landUp: () => git('merge', '-q', '--no-ff', '-m', 'Merge agents/up', 'agents/up'),
     own: () => git('diff', '--name-only', `main...${B}`).split('\n').filter(Boolean),
     message: () => git('show', '-s', '--format=%B', B),
-    recorded: () => git('for-each-ref', '--format=%(objectname)', `refs/kovo/early-start/${B}/base`),
+    recorded: () =>
+      git('for-each-ref', '--format=%(objectname)', `refs/kovo/early-start/${B}/base`),
     /** Refused with branch and record untouched. */
     refuses(why: RegExp, ...args: string[]) {
       const tip = head()
@@ -71,7 +75,8 @@ function started() {
     },
   }
 }
-const ABSENT = /no longer holds the start base .*--resolved \$\(git rev-parse agents\/down\) --own-base/
+const ABSENT =
+  /no longer holds the start base .*--resolved \$\(git rev-parse agents\/down\) --own-base/
 
 describe('early start: identity of the own change', { concurrency: true }, () => {
   it('ticket: work amended into the start commit survives --resolved and the next replay', () => {

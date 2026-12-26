@@ -302,7 +302,14 @@ describe('early-start record', { concurrency: true }, () => {
     writeFileSync(join(wt, 'docs/down.md'), 'amended\n')
     f.git(wt, 'add', '-A')
     f.git(wt, 'commit', '-q', '--amend', '--no-edit')
-    const at = { repoRoot: f.repo, branch: B, worktree: wt, startBase, landedMain: null, ownBase: null }
+    const at = {
+      repoRoot: f.repo,
+      branch: B,
+      worktree: wt,
+      startBase,
+      landedMain: null,
+      ownBase: null,
+    }
     const tip = head(f)
     assert.equal(replayOwnChange(gitPort(f), at).kind, 'fault', 'own work is never dropped')
     assert.equal(head(f), tip)

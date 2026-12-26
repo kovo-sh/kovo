@@ -155,7 +155,8 @@ function parseUpstreams(body: string, branch: string | null): RecordedUpstream[]
   } catch {
     return null // the caller refuses it as unreadable
   }
-  if (!raw || (branch !== null && raw.branch !== branch) || !Array.isArray(raw.upstreams)) return null
+  if (!raw || (branch !== null && raw.branch !== branch) || !Array.isArray(raw.upstreams))
+    return null
   const ok = raw.upstreams.every(u =>
     ['id', 'branch', 'sha'].every(k => typeof u?.[k] === 'string'),
   )
@@ -181,7 +182,10 @@ export function recordedStartIn(git: Git, repoRoot: string, sha: string): EarlyS
   const [first, ...more] = made.stdout.split('\n').filter(s => s && commits.has(s))
   if (!first) return { kind: 'none' }
   if (more.length)
-    return { kind: 'unreadable', why: `its history holds several start bases: ${[first, ...more].join(' ')}` }
+    return {
+      kind: 'unreadable',
+      why: `its history holds several start bases: ${[first, ...more].join(' ')}`,
+    }
   return readStart(git, repoRoot, { sha: first, branch: null, landedMain: null })
 }
 
@@ -191,7 +195,12 @@ export function withoutStartMessage(message: string): string {
     line.includes(`${SUBJECT}${STREAM_BRANCH_PREFIX}`) ||
     (line.includes('{"branch":') && line.includes('"upstreams":['))
   const lines = message.split('\n')
-  return lines.some(marks) ? lines.filter(l => !marks(l)).join('\n').trim() : message
+  return lines.some(marks)
+    ? lines
+        .filter(l => !marks(l))
+        .join('\n')
+        .trim()
+    : message
 }
 
 /** The early start `branch` at `sha` (null = no such branch) still has to be replayed from: its record, else its history. */

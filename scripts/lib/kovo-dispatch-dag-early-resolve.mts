@@ -56,8 +56,7 @@ export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
     const stuck = clearEarlyStart(git, repoRoot, branch)
     return stuck === null ? done : kept(`the record was not removed: ${stuck}`)
   }
-  if (answer && tip !== answer.tip)
-    return kept(`${answer.tip} is not the head of ${branch}`)
+  if (answer && tip !== answer.tip) return kept(`${answer.tip} is not the head of ${branch}`)
   const cmd = `\`${resolveCommand(repoRoot, branch)} --resolved $(git rev-parse ${branch})\``
   let read = unresolvedStart(git, repoRoot, branch, tip)
   if (read.kind === 'none') return read
@@ -79,7 +78,8 @@ export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
     const from = answer.ownBase
     const fork = git(repoRoot, ['merge-base', 'refs/heads/main', answer.tip])
     ownBase = from === null ? fork.stdout.split('\n')[0]! : commitOf(git, repoRoot, from)
-    if (!ownBase) return kept(from ? `${from} is not a commit` : `no merge base with main: ${fork.stderr}`)
+    if (!ownBase)
+      return kept(from ? `${from} is not a commit` : `no merge base with main: ${fork.stderr}`)
   }
   const worktree = worktreeOf(git, repoRoot, branch)
   if (worktree === null) return kept('git worktree list failed')

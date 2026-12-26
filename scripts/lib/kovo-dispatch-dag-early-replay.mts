@@ -169,7 +169,9 @@ function ownCommit(
   const range = [tip, `^${startBase}`, `^${base}`, `^${main}`]
   const field = (format: string, ...args: string[]) => {
     const r = git(repoRoot, ['log', '--reverse', '--no-merges', `--format=${format}%x1e`, ...args])
-    return r.code === 0 ? r.stdout.split('\x1e').flatMap(s => withoutStartMessage(s.trim()) || []) : null
+    return r.code === 0
+      ? r.stdout.split('\x1e').flatMap(s => withoutStartMessage(s.trim()) || [])
+      : null
   }
   const own = field('%B', ...range)
   const bodies = own?.length ? own : field('%B', '-1', tip) // only merge commits: the tip's last plain message
@@ -179,7 +181,10 @@ function ownCommit(
   const [name = '', email = ''] = who.stdout.split('\x1f')
   // git reads trailers only from the last paragraph: several messages repeat their union there.
   const union = [...new Set(trailers.flatMap(t => t.split('\n')))].join('\n')
-  const message = bodies.length < 2 ? (bodies[0] ?? `${branch}: own change`) : [...bodies, union].filter(Boolean).join('\n\n')
+  const message =
+    bodies.length < 2
+      ? (bodies[0] ?? `${branch}: own change`)
+      : [...bodies, union].filter(Boolean).join('\n\n')
   const ident = ['-c', `user.name=${name}`, '-c', `user.email=${email}`]
   const out = git(repoRoot, [...ident, 'commit-tree', tree, '-p', main, '-m', message])
   return out.code === 0 && out.stdout ? out.stdout : null
