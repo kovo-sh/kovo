@@ -153,6 +153,37 @@ test('a visible code field behind a hidden one is the field that is filled', asy
   assert.deepEqual(new Set(seen.codes), new Set([CODE]))
 })
 
+/** Six one-character boxes: a digit moves the focus on, and the page joins them into the one field it posts. */
+const SEGMENTED = codeForm(
+  `<input type="hidden" name="code">
+   ${'<input class="box" maxlength="1" inputmode="numeric" autocomplete="one-time-code">'.repeat(6)}`,
+).concat(`<script>
+  const boxes = [...document.querySelectorAll('.box')]
+  boxes[0].value = '9'
+  boxes.forEach((box, i) => box.addEventListener('input', () => {
+    if (box.value.length > 1) box.value = box.value.slice(0, 1)
+    if (box.value !== '') boxes[i + 1]?.focus()
+    document.querySelector('[name=code]').value = boxes.map(b => b.value).join('')
+  }))
+</script>`)
+
+test('a code split over one-character boxes is typed one digit per box', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { result, seen } = await signIn(t, SEGMENTED, HAS_CODE)
+  assert.match((await result).session?.value ?? '', new RegExp(SESSION))
+  assert.deepEqual(new Set(seen.codes), new Set([CODE]))
+})
+
+test('a wrong code in one-character boxes stays MFA_REQUIRED', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const { result, seen } = await signIn(t, SEGMENTED, { kind: 'vendor_test_code', code: '131313' })
+  await assert.rejects(
+    result,
+    (error: unknown) => error instanceof PersonaAuthError && error.code === 'MFA_REQUIRED',
+  )
+  assert.deepEqual(new Set(seen.codes), new Set(['131313']))
+})
+
 test('a code field the page shows a moment after it loaded still starts the code step', async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const landing = `<div id="step" hidden>${codeForm('<input name="otp">')}</div>

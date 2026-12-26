@@ -1,8 +1,9 @@
 /**
  * Candidate session headers a sign-in handed out, found by value flow alone (no header-name list): a request header the
- * signed-in page sends to the app is a candidate when its value was issued by the response to the sign-in itself (a
- * response header, or a JSON leaf of the body) and no signed-out request carried it. Value flow cannot tell a session
- * token from a project id the sign-in also returned, and neither can a name or the look of a value, so nothing is judged
+ * signed-in page sends to the app is a candidate when its value was issued earlier by the response to the sign-in or to
+ * any request after it (a response header, or a JSON leaf of the body: an app may trade its sign-in for a session in a
+ * second request) and the page had not sent that header before anything issued its value. Value flow cannot tell a session
+ * token from a project id an answer also returned, and neither can a name or the look of a value, so nothing is judged
  * here: a candidate is no credential until the app's own answers prove it (`issued-session-header-proof.ts`).
  *
  * `Cookie` and `Authorization: Bearer` keep their own custody paths (the jar, `session-wire-truth.ts`), a value issued
@@ -57,7 +58,7 @@ export function jsonLeaves(body: string | undefined): string[] {
 }
 
 /**
- * Add every response header value and scalar JSON body leaf of a sign-in response to `issued`, each also without its auth
+ * Add every response header value and scalar JSON body leaf of a response to `issued`, each also without its auth
  * scheme: an app that answers `"Bearer abc"` may read `abc` from a header of its own.
  */
 function recordIssued(issued: Set<string>, exchange: CapturedExchange): void {
@@ -100,18 +101,18 @@ function isCandidate(name: string, value: string): boolean {
   return !isRfcShapingHeader(name)
 }
 
-/** The headers of one signed-in request whose values the sign-in issued. */
+/** The headers of one signed-in request whose values an earlier answer issued. */
 function sessionHeadersOf(
   exchange: CapturedExchange,
   issued: ReadonlySet<string>,
-  signedOut: ReadonlySet<string>,
+  pageOwn: ReadonlySet<string>,
   typed: ReadonlySet<string>,
 ): Array<[string, string]> {
   const out: Array<[string, string]> = []
   for (const [rawName, rawValue] of Object.entries(exchange.requestHeaders)) {
     const name = rawName.toLowerCase()
     const value = rawValue.trim()
-    if (!isCandidate(name, value) || signedOut.has(headerKey(name, value))) continue
+    if (!isCandidate(name, value) || pageOwn.has(headerKey(name, value))) continue
     // `Token abc`, `Basic <user:abc>`: the server issued a part of it, in whatever header the page sends it. What Kovo
     // typed is no such part: an answer that repeats the account name does not make the typed pair a session.
     const parts = carriedForms(value).filter(form => form !== value && !typed.has(form))
@@ -123,8 +124,9 @@ function sessionHeadersOf(
 
 /**
  * Per request origin, the candidate session headers the signed-in page sent there. `typed` are the
- * values Kovo entered into the sign-in form: the response to a request that carries one is the sign-in's, and every
- * request before the first of them is signed out. Empty when no captured request carries one (nothing is guessed).
+ * values Kovo entered into the sign-in form: the first request that carries one starts the sign-in, and every request
+ * before it is signed out. Empty when no captured request carries one (nothing is guessed). A request is read before its
+ * own answer is recorded, so an app that echoes a header issues nothing by it.
  */
 export function issuedSessionHeaders(input: {
   readonly exchanges: readonly CapturedExchange[]
@@ -136,32 +138,33 @@ export function issuedSessionHeaders(input: {
 }): Map<string, SessionHeaderCandidates> {
   const typed = new Set(input.typed.filter(value => value.length > 0))
   const issued = new Set<string>()
-  const signedOut = new Set<string>()
+  /** Header lines the page sent signed out, or before any answer gave their value: its own, whoever repeats them. */
+  const pageOwn = new Set<string>()
   const byOrigin = new Map<string, SessionHeaderCandidates>()
   let signInSent = false
   for (const exchange of input.exchanges) {
     if (!URL.canParse(exchange.url)) continue
     const { origin } = new URL(exchange.url)
     const isSignIn = requestBodySlots(exchange).some(([, value]) => typed.has(value))
-    if (!signInSent) {
-      for (const [name, value] of Object.entries(exchange.requestHeaders))
-        signedOut.add(headerKey(name, value.trim()))
+    if (signInSent && !isSignIn && input.receivesCredentials(origin)) {
+      const headers = sessionHeadersOf(exchange, issued, pageOwn, typed)
+      if (headers.length > 0) {
+        const seen = byOrigin.get(origin)
+        const isWitness =
+          exchange.method.toUpperCase() === 'GET' && isHttp2xxStatus(exchange.status ?? null)
+        byOrigin.set(origin, {
+          headers: new Map([...(seen?.headers ?? []), ...headers]),
+          witnesses: [...(seen?.witnesses ?? []), ...(isWitness ? [exchange.url] : [])],
+        })
+      }
     }
-    if (isSignIn) {
-      signInSent = true
-      if ((exchange.status ?? 0) < 400 && input.issuesSessions(origin))
-        recordIssued(issued, exchange)
-    } else if (signInSent && input.receivesCredentials(origin)) {
-      const headers = sessionHeadersOf(exchange, issued, signedOut, typed)
-      if (headers.length === 0) continue
-      const seen = byOrigin.get(origin)
-      const isWitness =
-        exchange.method.toUpperCase() === 'GET' && isHttp2xxStatus(exchange.status ?? null)
-      byOrigin.set(origin, {
-        headers: new Map([...(seen?.headers ?? []), ...headers]),
-        witnesses: [...(seen?.witnesses ?? []), ...(isWitness ? [exchange.url] : [])],
-      })
+    for (const [name, raw] of Object.entries(exchange.requestHeaders)) {
+      const value = raw.trim()
+      if (!carriedForms(value).some(form => issued.has(form))) pageOwn.add(headerKey(name, value))
     }
+    signInSent ||= isSignIn
+    if (signInSent && (exchange.status ?? 0) < 400 && input.issuesSessions(origin))
+      recordIssued(issued, exchange)
   }
   return byOrigin
 }

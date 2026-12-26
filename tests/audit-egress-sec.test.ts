@@ -16,7 +16,7 @@
  *         `installWebSocketGuard` `allowConnectPort` + `scopePolicy` enforcement.
  *   - H10-egress: `resolveAndValidateHost` intersects `allowedOrigins` AND `allowOrigin` (never OR).
  */
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { admitAnyForward } from './helpers/admit-any-forward.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -926,6 +926,7 @@ describe('C5 & H9: ScopedBrowser isolation, cookie filtering, ScopePolicy, WS gu
                     first: () => loc,
                     and: () => loc,
                     filter: () => loc,
+                    ...inFormField,
                     fill: async () => undefined,
                     click: async () => { submitted = true },
                     press: async () => undefined,

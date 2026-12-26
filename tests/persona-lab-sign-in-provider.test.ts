@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-sign-in-data-'))
@@ -520,6 +521,10 @@ function clerkSignInBrowser(
       }
     },
     fill: async (value: string) => {
+      filled.push({ selector, value })
+    },
+    evaluateAll: inFormField.evaluateAll,
+    pressSequentially: async (value: string) => {
       filled.push({ selector, value })
     },
     click: async () => {

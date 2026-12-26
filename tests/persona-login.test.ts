@@ -1,5 +1,5 @@
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -469,6 +469,7 @@ test('browser_session login succeeds on clean login forms', async t => {
             and() { return this },
             filter() { return this },
             press: async () => undefined,
+            ...inFormField,
             fill: async (v: string) => { filledValues.push(`${kind}:${v}`) },
             click: async () => { if (kind === 'submit') submitted = true },
           }
@@ -540,6 +541,7 @@ test('browser_session login fails closed when the login page renders no credenti
           and() { return this },
           filter() { return this },
           press: async () => undefined,
+          ...inFormField,
           fill: async () => { throw new Error('nothing to fill') },
           click: async () => { clicked.push(selectorKind(selector)) },
         }),
@@ -592,6 +594,7 @@ function declaredFieldBrowser(rendered: ReadonlySet<string>) {
             and() { return this },
             filter() { return this },
             press: async () => undefined,
+            ...inFormField,
             fill: async (v: string) => { filled.push(`${selector}=${v}`) },
             click: async () => { if (selector === 'button[type="submit"]') submitted = true },
           }
