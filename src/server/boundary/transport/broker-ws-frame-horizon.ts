@@ -7,7 +7,10 @@
  *    left on an open socket;
  *  - `duration_window`: the caller deadline (`timeoutMs`) bounded the reader's last wait on a still-open socket before
  *    the conversation settled (a quiet window the deadline clipped is no settle either), so unread frames may follow;
- *  - `eof`: the socket is closed, or the server stayed silent for a full quiet window inside the deadline.
+ *  - `eof`: the socket is closed with no message left unread, or the server stayed silent for a full quiet window
+ *    inside the deadline.
+ * A closed socket may still hold messages the server sent before its close: each one is counted uncaptured, and any of
+ * them makes the stop the cut of the bound that stopped the reader.
  * The reader reports which bound ended its last wait ({@link WsReaderStop}); the stop is never re-derived from a
  * clock read after the wait (a timer can fire a few ms before `Date.now()` reaches the deadline).
  */
@@ -29,7 +32,13 @@ export async function wsScriptStop(
   endsAt: number,
   signal: AbortSignal,
 ): Promise<StreamCaptureStop> {
-  if (!session.isOpen) return 'eof'
+  if (!session.isOpen) {
+    let unread = false
+    // A closed session never waits: each read takes one queued message, until none is left.
+    while (await session.recvUncaptured(0)) unread = true
+    if (!unread) return 'eof'
+    return reader.kind === 'frame_budget' ? 'event_budget' : 'duration_window'
+  }
   switch (reader.kind) {
     case 'frame_budget': {
       const remaining = endsAt - Date.now()

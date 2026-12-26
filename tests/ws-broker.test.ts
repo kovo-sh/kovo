@@ -6,7 +6,8 @@
  *      same-origin Origin, forced dialect subprotocol, and redaction of every recorded frame;
  *   2. `subscriptions-transport-ws` (legacy dialect) keepalive + data + complete + terminate;
  *   3. `untilFirstNext` client stop and wire-deadline cut with zero leaked sockets;
- *   4. fail-closed frame budget (truncation counted) and fail-closed admission (bad plan, out of scope);
+ *   4. fail-closed frame budget (truncation counted) and fail-closed admission (bad plan, out of scope),
+ *      and a byte-budget cut that keeps the events already read;
  *   5. an upgrade that opens no conversation: a client-failed `101` names its reason, an HTTP refusal is no error.
  */
 import assert from 'node:assert/strict'
@@ -427,6 +428,63 @@ test('frame budget fails closed with counted truncation; invalid plans and out-o
   } finally {
     await lb.close()
   }
+})
+
+test('an event past the byte budget cuts the subscription and keeps the events already read', async () => {
+  const run = async (padBytes: number) => {
+    const lb = await startLoopback('graphql-transport-ws', (msg, send) => {
+      if (msg.type === 'connection_init') send({ type: 'connection_ack' })
+      if (msg.type === 'subscribe') {
+        send({ id: '1', type: 'next', payload: { data: { n: 1 } } })
+        send({ type: 'ping' })
+      }
+      // The pong proves the first event was read before the large one leaves the server.
+      if (msg.type === 'pong') {
+        send({ id: '1', type: 'next', payload: { data: { pad: 'x'.repeat(padBytes) } } })
+        send({ id: '1', type: 'complete' })
+      }
+    })
+    const origin = `http://127.0.0.1:${lb.port}`
+    try {
+      return await withLab(broker =>
+        broker.probeWebsocket(
+          {
+            custody: { kind: 'grant' },
+            origin,
+            pathAndQuery: '/graphql',
+            maxBytes: 2_048,
+            graphqlSubscription: { dialect: 'graphql-ws', query: 'subscription { n }' },
+          },
+          labGrant(origin),
+          AbortSignal.timeout(10_000),
+        ),
+      )
+    } finally {
+      await lb.close()
+    }
+  }
+  const cut = await run(4_096)
+  assert.deepEqual([cut.connected, cut.upgradeStatus, cut.error], [true, 101, null])
+  assert.deepEqual(cut.graphqlWs?.end, { kind: 'cut', by: 'byte_budget' })
+  assert.deepEqual([cut.graphqlWs?.acked, cut.graphqlWs?.nextCount], [true, 1])
+  assert.ok((cut.graphqlWs?.truncatedBytes ?? 0) > 4_096)
+  assert.equal(cut.graphqlWs?.truncatedFrames, 1)
+  assert.equal(cut.graphqlWs?.truncatedBytes, cut.truncatedBytes)
+  assert.equal(cut.captureTruncated, true)
+  assert.deepEqual(types(cut.frames.map(f => JSON.parse(f.data) as unknown)), [
+    'connection_init',
+    'connection_ack',
+    'subscribe',
+    'next',
+    'ping',
+    'pong',
+  ])
+
+  // Clean twin: the same conversation with an event inside the budget reaches the server's own end.
+  const whole = await run(512)
+  assert.deepEqual(whole.graphqlWs?.end, { kind: 'server_complete' })
+  assert.equal(whole.graphqlWs?.nextCount, 2)
+  assert.deepEqual([whole.captureTruncated, whole.truncatedBytes], [false, 0])
 })
 
 test('a client-failed 101 keeps its reason; an HTTP refusal and a missing subprotocol are no error', async t => {

@@ -69,7 +69,7 @@ export type WsAssembledMessage = {
 type ParsedWsFrame = { fin: boolean; opcode: number; payload: Buffer }
 
 /** Target-triggered frame-protocol violation (e.g. a declared length above the session cap). */
-class WebSocketFrameError extends Error {
+export class WebSocketFrameError extends Error {
   override readonly name = 'WebSocketFrameError'
 }
 
@@ -77,7 +77,7 @@ class WebSocketFrameError extends Error {
  * Fail-closed byte-budget overflow: a target streamed more unconsumed bytes (queued frames + open fragments)
  * than `maxBufferedBytes`. Reading stopped and the socket was destroyed; the buffered bytes were released.
  */
-class WebSocketBudgetError extends Error {
+export class WebSocketBudgetError extends Error {
   override readonly name = 'WebSocketBudgetError'
   /** Received payload bytes released unrecorded (queued frames + open fragments + the refused frame). */
   readonly bufferedBytes: number
