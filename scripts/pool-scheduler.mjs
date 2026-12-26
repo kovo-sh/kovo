@@ -1804,7 +1804,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const select = ({ lastPlacedAt, leases, gateDemand }) => {
     seen = leases
     if (yielded) return yielded
-    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, env })
+    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, yieldsGateNodes, gateDemand, nodes: all, env })
     reserveDemandLine = view.line
     return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
       { lastPlacedAt, requiredCap, gateDemand, ...floor })

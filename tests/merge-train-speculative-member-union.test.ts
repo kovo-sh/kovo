@@ -24,6 +24,7 @@ import {
   type MemberSelection,
   type SelectMember,
 } from '../scripts/lib/merge-train-speculative-member-union.mts'
+import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -111,7 +112,7 @@ async function runPipeline(t: TestContext, select: SelectMember) {
     treeOf: (_repo, sha) => `tree:${sha}`,
     queue: {
       dequeueReadyBatch: () => batches.shift() ?? [],
-      claimableCount: () => batches.length,
+      claimableTickets: () => batches.flat(),
       criticalClaimable: () => false,
       passRate: lane => ({ lane, p: 1, samples: 10 }),
       releaseClaims: claims => void batches.unshift([...claims]),
@@ -122,6 +123,7 @@ async function runPipeline(t: TestContext, select: SelectMember) {
         stale: [],
       }),
     },
+    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(stateDir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,
