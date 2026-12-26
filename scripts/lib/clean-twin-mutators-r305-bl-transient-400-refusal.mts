@@ -9,7 +9,9 @@
  *   - `bare`: a JSON error object;
  *   - `empty`: no body at all;
  *   - `forbidden_envelope`: a typed `FORBIDDEN` envelope.
- * Every mutant must reject: the state admitted the same request later, so no state limit explains the `400`.
+ * R3-05 review: a passing `403` / `409` / `422` / `429` (`forbidden_403`, `conflict_409`, `invalid_422`, `throttled_429`)
+ * is a definitive zero-effect refusal, yet no state limit either, so the same swap must reject under those statuses too.
+ * Every mutant must reject: the state admitted the same request later, so no state limit explains the refusal.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
@@ -22,16 +24,32 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BL_VARIANTS = {
-  faultBeforeIdenticalSuccess: ['bare', 'empty', 'forbidden_envelope'],
+  faultBeforeIdenticalSuccess: [
+    'bare',
+    'empty',
+    'forbidden_envelope',
+    'forbidden_403',
+    'conflict_409',
+    'invalid_422',
+    'throttled_429',
+  ],
 } as const
 export type R305BlMutatorName = keyof typeof R305_BL_VARIANTS
 type V = (typeof R305_BL_VARIANTS)['faultBeforeIdenticalSuccess'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
-const FAULTS: { readonly [K in V]: string } = {
-  bare: JSON.stringify({ error: 'try_again' }),
-  empty: '',
-  forbidden_envelope: JSON.stringify({ error: { code: 'FORBIDDEN', message: 'try again' } }),
+const BARE = JSON.stringify({ error: 'try_again' })
+const FAULTS: { readonly [K in V]: { readonly status: number; readonly responseBody: string } } = {
+  bare: { status: 400, responseBody: BARE },
+  empty: { status: 400, responseBody: '' },
+  forbidden_envelope: {
+    status: 400,
+    responseBody: JSON.stringify({ error: { code: 'FORBIDDEN', message: 'try again' } }),
+  },
+  forbidden_403: { status: 403, responseBody: BARE },
+  conflict_409: { status: 409, responseBody: BARE },
+  invalid_422: { status: 422, responseBody: BARE },
+  throttled_429: { status: 429, responseBody: BARE },
 }
 const sent = (m: Rec): string =>
   JSON.stringify([m.origin, m.method, m.path, m.principal, m.requestHeaders, m.requestBody])
@@ -55,7 +73,7 @@ const faultBeforeIdenticalSuccess =
     )
     if (won < 0 || lost < 0)
       return skip('no identical serial write was refused after a settled one')
-    const fault = { ...answer(writes[lost]!), status: 400, responseBody: FAULTS[v] }
+    const fault = { ...answer(writes[lost]!), ...FAULTS[v] }
     const mutations = writes.map((m, i) =>
       i === won ? { ...m, ...fault } : i === lost ? { ...m, ...answer(writes[won]!) } : m,
     )

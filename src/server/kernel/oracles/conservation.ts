@@ -26,6 +26,8 @@
  *   - a burst with `concurrency >= 2` and `>= 2` successful (200/201/204) mutations whose observed delta is a whole
  *     multiple `k·d` with `k ≠ min(burstSuccesses, serialSuccesses)` and `0 <= k <= burstSuccesses`:
  *     `k < min` is a lost update, `k > serialSuccesses` is over-admission. Non-multiples (unexplained drift) reject.
+ *     Over-admission reads `serialSuccesses` as the state limit, so no serial refusal of any status may precede an
+ *     identical settled write (a lock conflict or throttle that passed is no limit: `async_mutation_unsettled`).
  * The per-unit delta (and so the count comparison) is only sound for a STRICTLY HOMOGENEOUS workload: byte-identical
  * mutations, or one identical host-witnessed committed amount per accepted operation. Equal success counts never imply
  * equal committed value for heterogeneous amounts (a legal reordering admits a different subset), so heterogeneous
@@ -764,6 +766,20 @@ export function evaluateEconomicConservation(
       evidence,
     )
   const subRule = kr > sOk ? 'over_admission' : 'lost_update'
+  // Only a serial twin whose refusals held bounds what the state admits; a later identical success disproves the limit.
+  if (
+    subRule === 'over_admission' &&
+    s.mutations.some(m => {
+      if (c.settled(m)) return false
+      const id = c.identity(m)
+      return s.mutations.some(x => c.settled(x) && c.identity(x) === id && precedesIn(c, m, x))
+    })
+  )
+    return reject(
+      'async_mutation_unsettled',
+      'a serial refusal passed before an identical write settled, so it proves no state limit',
+      evidence,
+    )
   return verdict(
     true,
     subRule,
