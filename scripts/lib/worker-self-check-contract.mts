@@ -44,7 +44,8 @@ export const NODE_TEST_RUNNER_RULE =
 /** Checks the coordinator / pre-enqueue already run against the true base: never re-run them by hand. */
 export const COORDINATOR_OWNED_CHECKS_RULE =
   'Do NOT manually re-run coordinator-owned `--base main` checks (`check-contract-change`, `check-kis-flips`, ' +
-  '`check-kernel-review`, `check-verdict-flip`, provenance): pre-enqueue runs them on the true base.'
+  '`check-kernel-review`, `check-verdict-flip`, provenance): pre-enqueue runs them on the true base, ' +
+  'and the self-check already runs the TP-twin part of `check-kernel-review`.'
 
 /** Paths whose suites `scripts/sim-gate.sh` runs, and the kernel, transport and prove host those suites drive. */
 const SIM_GATE_PATH_PREFIXES: readonly string[] = Object.freeze([
