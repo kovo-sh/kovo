@@ -83,6 +83,7 @@ const answer = (ledger: RunSurfaceLedger, path: string): void =>
     method: 'GET',
     path,
     exchangeId: `ex-${path}`,
+    universe: { kind: 'canonical' },
     persona: 'member',
     authenticated: true,
     status: 403,

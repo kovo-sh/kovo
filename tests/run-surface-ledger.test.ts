@@ -15,7 +15,7 @@ import {
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { CanonicalOperationKey } from '../src/server/protocol/operation-key-serializer.ts'
 import type { CanonicalRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { judgedSettlementOf } from './helpers/proof-settlement.ts'
+import { judgedVerdictOf } from './helpers/proof-settlement.ts'
 
 const ORIGIN = 'http://app-a.test'
 
@@ -26,6 +26,7 @@ const keyOf = (method: string, path: string, origin = ORIGIN): string => {
 
 const sighting = (exchangeId: string, persona: string, status: number) => ({
   exchangeId,
+  universe: { kind: 'canonical' as const },
   persona,
   status,
   authenticated: persona !== 'anonymous',
@@ -108,7 +109,7 @@ test('declared id-shaped literal routes stay distinct and their requests join th
     ledger.recordExchange(get('/auth/disable-2fa', 'ex-1'))
     ledger.recordExchange(get('/rpc/getUserByIdV2?x=1', 'ex-2'))
     ledger.recordExchange(get('/orgs/42/getUserByIdV2', 'ex-3'))
-    ledger.recordProve({ ...prove('open', null), path: '/rpc/deleteUserByIdV2' })
+    ledger.recordProve({ ...prove('open'), path: '/rpc/deleteUserByIdV2' })
     assert.deepEqual(opsOf(ledger), [
       ['GET /auth/enable-2fa', 0],
       ['GET /auth/disable-2fa', 1],
@@ -250,38 +251,55 @@ test('a mount fact never re-keys an operation, whatever the order', () => {
   ])
 })
 
-const prove = (outcome: 'confirmed' | 'open', receiptId: string | null) => ({
+const prove = (outcome: 'confirmed' | 'open', receiptId?: string) => ({
   origin: ORIGIN,
   method: 'GET',
   path: '/items/7',
   oracle: 'cross_tenant_read',
   persona: 'bob',
-  outcome,
-  settlement: judgedSettlementOf(outcome),
+  verdict: judgedVerdictOf(outcome, receiptId),
   reasonCode: null,
-  receiptId,
 })
 
 test('each distinct prove verdict keeps its own row and counts its rounds', () => {
   const ledger = new RunSurfaceLedger()
-  ledger.recordProve(prove('open', null))
-  ledger.recordProve(prove('open', null))
+  ledger.recordProve(prove('open'))
+  ledger.recordProve(prove('open'))
   ledger.recordProve(prove('confirmed', 'rc-1'))
   assert.deepEqual(
-    ledger.snapshot().operations[0]?.proofs.map(p => [p.outcome, p.attempts, p.receiptId]),
+    ledger.snapshot().operations[0]?.proofs.map(p => [p.verdict, p.attempts]),
     [
-      ['open', 2, null],
-      ['confirmed', 1, 'rc-1'],
+      [{ kind: 'kernel_judged', outcome: 'open' }, 2],
+      [{ kind: 'confirmed', receiptId: 'rc-1' }, 1],
     ],
   )
-  assert.throws(() => ledger.recordProve(prove('confirmed', null)), /host receipt id/)
-  assert.throws(() => ledger.recordProve(prove('open', 'rc-2')), /host receipt id/)
+  assert.throws(() => ledger.recordProve(prove('confirmed', ' ')), /host receipt id/)
+})
+
+test("a fork's answer never takes the live target's slot, nor another fork's", () => {
+  const ledger = new RunSurfaceLedger()
+  const fork = (forkId: string) => ({ kind: 'fork' as const, forkId })
+  const drawn = [
+    { ...get('/items/1', 'ex-f1'), universe: fork('f1') },
+    { ...get('/items/1', 'ex-f2'), universe: fork('f2') },
+    get('/items/1', 'ex-live'),
+    { ...get('/items/1', 'ex-f1-again'), universe: fork('f1') },
+  ]
+  const fresh = drawn.map(x => {
+    const out = ledger.recordExchange(x)
+    return out.kind === 'recorded' && out.fresh
+  })
+  assert.deepEqual(fresh, [true, true, true, false])
+  assert.deepEqual(
+    ledger.snapshot().operations[0]?.answers.map(a => a.exchangeId),
+    ['ex-f1', 'ex-f2', 'ex-live'],
+  )
 })
 
 test('a restored fact is marked resumed and never hides the live one', () => {
   const prior = new RunSurfaceLedger()
   prior.recordExchange(get('/items/1', 'ex-old'))
-  prior.recordProve(prove('open', null))
+  prior.recordProve(prove('open'))
   const ledger = new RunSurfaceLedger()
   ledger.restore(prior.snapshot())
   const live = ledger.recordExchange(get('/items/1', 'ex-new'))

@@ -17,10 +17,7 @@ import {
   proveDispositionOf,
   settlesOperation,
 } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
-import {
-  ANY_ORACLE,
-  RouteLedgerSettlement,
-} from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
+import { RouteLedgerSettlement } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 
@@ -39,10 +36,7 @@ describe('(a) a single-oracle not_applicable leaves the other oracles open', () 
   test('a not_applicable retires nothing; a confirmation retires the raw differential', () => {
     const counters: string[] = []
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
-    assert.equal(
-      s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }, ANY_ORACLE),
-      true,
-    )
+    assert.equal(s.admit('principal_split', { origin: TARGET, route: operationKey(OP) }), true)
 
     s.settle(inapplicable(RBAC))
     assert.equal(counters.length, 0, 'a single-oracle not_applicable retires nothing')
@@ -55,12 +49,58 @@ describe('(a) a single-oracle not_applicable leaves the other oracles open', () 
     const counters: string[] = []
     const s = new RouteLedgerSettlement(TARGET, name => void counters.push(name))
     const route = operationKey(OP)
-    s.admit('principal_split', { origin: OTHER, route }, ANY_ORACLE)
+    s.admit('principal_split', { origin: OTHER, route })
     s.settle(confirmed(RBAC)) // attests no origin: the bare --op names the target
     s.settle({ ...confirmed(RBAC), origin: TARGET })
     assert.deepEqual(counters, [])
     s.settle({ ...confirmed(RBAC), origin: OTHER })
     assert.deepEqual(counters, ['wire_lead.retired.principal_split'])
+  })
+})
+
+describe('(a2) only an access-control confirmation answers a difference between personas', () => {
+  const at = { origin: TARGET, route: operationKey(OP) }
+  const SPLITS = ['authentication_split', 'principal_split', 'multi_persona_write'] as const
+  const settlement = () => {
+    const counters: string[] = []
+    return { counters, s: new RouteLedgerSettlement(TARGET, name => void counters.push(name)) }
+  }
+
+  test('TP: another defect confirmed there neither retires nor suppresses it', () => {
+    for (const oracle of ['query_differential', 'header_contract', 'xss_stored', 'not_an_oracle'])
+      for (const kind of SPLITS) {
+        const { counters, s } = settlement()
+        s.settle(confirmed(oracle))
+        assert.equal(s.admit(kind, at), true, `${oracle} ${kind}`)
+        s.settle(confirmed(`${oracle}`))
+        s.settle({ ...confirmed(oracle), oracle: 'compute_expr' })
+        assert.deepEqual(counters, [], `${oracle} ${kind}`)
+      }
+  })
+
+  test('clean twin: an access-control confirmation retires a posted one and suppresses a later one', () => {
+    for (const oracle of [RBAC, TENANCY, 'missing_authentication'])
+      for (const kind of SPLITS) {
+        const { counters, s } = settlement()
+        s.admit(kind, at)
+        s.settle(confirmed('query_differential'))
+        s.settle(confirmed(oracle))
+        assert.deepEqual(counters, [`wire_lead.retired.${kind}`])
+        const later = settlement()
+        later.s.settle(confirmed(oracle))
+        assert.equal(later.s.admit(kind, at), false)
+        assert.deepEqual(later.counters, ['wire_lead.settled_before_post'])
+      }
+  })
+
+  test('any confirmation answers an unexplored template; none answers a crossed canary', () => {
+    const { counters, s } = settlement()
+    s.admit('unexplored_template', at)
+    for (const kind of ['foreign_canary', 'redirect_canary', 'vertical_canary'] as const)
+      s.admit(kind, at)
+    s.settle(confirmed('query_differential'))
+    s.settle(confirmed(RBAC))
+    assert.deepEqual(counters, ['wire_lead.retired.unexplored_template'])
   })
 })
 

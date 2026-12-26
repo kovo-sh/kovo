@@ -4,6 +4,7 @@
  * parent collection answered `403`. An operation may sit in several. Nothing is ranked, clipped or gated (Harness Law
  * 3), and no path is guessed: a collection is the item's own template without its last parameter, on the same origin.
  */
+import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   SurfaceAnswer,
   SurfaceOperationRecord,
@@ -20,7 +21,7 @@ export interface UnprovedOperationRow {
 /** An unproved operation two or more personas were answered `2xx` on. */
 export interface CrossPersonaRow extends UnprovedOperationRow {
   readonly access: 'read' | 'write'
-  /** Every persona answered `2xx`, first-seen order. */
+  /** Every persona answered `2xx` beside another in the same universe, first-seen order. */
   readonly personas: readonly string[]
 }
 
@@ -61,7 +62,17 @@ const personasAnswered = (
  * nor does a round no kernel judged (unarmed host, transient failure, missing prerequisite).
  */
 const kernelJudged = (o: SurfaceOperationRecord): boolean =>
-  o.proofs.some(p => p.phase !== 'prior_run' && p.settlement.kind === 'kernel_judged')
+  o.proofs.some(p => p.phase !== 'prior_run' && p.verdict.kind !== 'host_unarmed')
+
+/** The personas answered `2xx` in a universe that so answered two or more: a fork's answer never pairs with a live one. */
+const crossPersonasOf = (answers: readonly SurfaceAnswer[]): string[] => [
+  ...new Set(
+    [...answersByUniverse(answers).values()]
+      .map(drawn => personasAnswered(drawn, status => status >= 200 && status < 300))
+      .filter(personas => personas.length >= 2)
+      .flat(),
+  ),
+]
 
 const placeOf = (origin: CanonicalOrigin, template: string): string => `${origin} ${template}`
 
@@ -90,8 +101,8 @@ export function unprovedOperationsOf(
     const { method, template } = operation
     const row = { op: operation.key, origin }
     if (o.sources.includes('source_attested')) sourceRoutes.push(row)
-    const personas = personasAnswered(o.answers, status => status >= 200 && status < 300)
-    if (personas.length >= 2)
+    const personas = crossPersonasOf(o.answers)
+    if (personas.length > 0)
       crossPersona2xx.push({
         ...row,
         access: isStateChangingMethod(method) ? 'write' : 'read',

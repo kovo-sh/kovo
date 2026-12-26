@@ -44,6 +44,7 @@ import {
   type KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureScenarioSnapshot } from '../src/server/verify/replay/kis-extended-capsules.ts'
+import { tapExchanges } from './helpers/route-hops.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 
 const kernel = createKernel()
@@ -499,7 +500,13 @@ function routeLedger() {
   const plane = mkdtempSync(join(tmpdir(), 'c2-route-ledger-'))
   dirs.push(plane)
   const fold = (exchanges: ExploreScriptExchange[], roundId = 'r1') =>
-    ledger.foldExplore({ workerId: 'w1', roundId, exchanges, personaCount: 2, plane })
+    ledger.foldExplore({
+      workerId: 'w1',
+      roundId,
+      exchanges: tapExchanges(ledger, ORIGIN, exchanges),
+      personaCount: 2,
+      plane,
+    })
   return { ledger, counters, posted, fold }
 }
 const settle = (ledger: RunSurfaceAdapter, oracle: string, opId: string, confirmed: boolean) =>
@@ -531,7 +538,7 @@ describe('oracle-keyed swarm route settlement', () => {
     assert.equal(counters['wire_lead.settled_before_post'], undefined)
   })
 
-  test('a differential fact retires on any oracle confirming its operation', () => {
+  test('a differential fact retires on an access-control confirmation of its operation, never on another defect', () => {
     const { ledger, counters, posted, fold } = routeLedger()
     fold([
       sighting('principal_a', 'GET', '/api/docs/5', 200),
@@ -541,6 +548,8 @@ describe('oracle-keyed swarm route settlement', () => {
       posted.map(a => a.kind),
       ['principal_split'],
     )
+    settle(ledger, 'query_differential', 'GET /api/docs/5', true)
+    assert.equal(counters['wire_lead.retired.principal_split'], undefined)
     settle(ledger, 'intra_tenant_rbac', 'GET /api/docs/5', true)
     assert.equal(counters['wire_lead.retired.principal_split'], 1)
   })

@@ -1,6 +1,7 @@
 /** Answered hops for route-ledger tests, always built through the REAL tap projection (`routeHopOf`: lane + scrub). */
 import assert from 'node:assert/strict'
 import type {
+  ExploreScriptExchange,
   RuntimeHttpRequest,
   RuntimeRoundCaller,
 } from '../../src/server/core/ports/kovo-scan-runtime.ts'
@@ -68,4 +69,21 @@ export function tappedHop(h: HopSpec): RouteHop {
   const hop = tapHop(h)
   assert.ok(hop, `${h.url} was not tapped`)
   return hop
+}
+
+/**
+ * Tap each exchange of an explore round before its fold, as the seam send does: an untapped exchange attests no universe, so
+ * no differential rests on it. Returns `exchanges`.
+ */
+export function tapExchanges<T extends readonly ExploreScriptExchange[]>(
+  ledger: { recordHop(hop: RouteHop): void },
+  target: string,
+  exchanges: T,
+): T {
+  for (const { exchangeId, persona, method, path, status } of exchanges) {
+    const url = new URL(path, target).href
+    const hop = tapHop({ url, method, persona, status, exchangeId, round: 0 })
+    if (hop !== null) ledger.recordHop(hop)
+  }
+  return exchanges
 }
