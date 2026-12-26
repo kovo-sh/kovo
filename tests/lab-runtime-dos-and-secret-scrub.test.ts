@@ -19,10 +19,6 @@ import type {
   ForkOwnMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
-import {
-  DEFAULT_LAB_CPUS,
-  DEFAULT_LAB_PIDS_LIMIT,
-} from '../src/server/runtime/lab/lab-runner-boot.ts'
 import { scrubDbWireCredentials } from '../src/server/runtime/lab/lab-db-wire-codecs.ts'
 import {
   SmtpDataBody,
@@ -373,6 +369,11 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
     cmd: ['node', 'server.js'],
     workdir: '/app',
     user: { kind: 'non_root', user: '1000:1000' },
+    quotas: {
+      memoryBytes: { kind: 'limited', amount: 3 * 1024 ** 3 },
+      cpus: { kind: 'limited', amount: 2 },
+      pids: { kind: 'limited', amount: 300 },
+    },
     mounts: [
       { kind: 'volume', name: 'app-a_data', target: '/data', readOnly: false },
       { kind: 'volume', name: 'app-a_uploads', target: '/app/uploads', readOnly: false },
@@ -420,13 +421,13 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
   const mounts = (argv: readonly string[]) =>
     argv.flatMap((arg, i) => (argv[i - 1] === '--mount' ? [arg] : []))
 
-  it('bounds memory, swap, CPU and PIDs with the lab primary defaults, clamped by the operator memory ceiling', () => {
+  it('bounds memory, swap, CPU and PIDs with the live primary own limits, clamped by the operator memory ceiling', () => {
     const argv = build({}, true)
     assertSandboxRuleArgv(argv, 'lab')
-    assert.equal(flag(argv, '--memory'), '2048m')
-    assert.equal(flag(argv, '--memory-swap'), '2048m')
-    assert.equal(flag(argv, '--cpus'), DEFAULT_LAB_CPUS)
-    assert.equal(flag(argv, '--pids-limit'), String(DEFAULT_LAB_PIDS_LIMIT))
+    assert.equal(flag(argv, '--memory'), '3072m')
+    assert.equal(flag(argv, '--memory-swap'), '3072m')
+    assert.equal(flag(argv, '--cpus'), '2.0')
+    assert.equal(flag(argv, '--pids-limit'), '300')
     assert.equal(flag(build({ KOVO_LAB_MAX_MEMORY_LIMIT: '512m' }, true), '--memory'), '512m')
   })
 

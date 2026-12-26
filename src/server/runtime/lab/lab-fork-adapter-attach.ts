@@ -19,12 +19,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { originBootFactsOf } from '../../boundary/transport/origin-recovery-probe.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
-import {
-  attachForkResourceLimits,
-  attachPrimaryData,
-  buildAttachForkRunArgs,
-  liveDirOf,
-} from './lab-attach-fork-launch.ts'
+import { attachPrimaryData, buildAttachForkRunArgs, liveDirOf } from './lab-attach-fork-launch.ts'
 import type { AttachForkTemplate } from './lab-attach-fork-launch.ts'
 import { resolveAttachForkNetwork } from './lab-attach-fork-network.ts'
 import { readAttachForkTemplate } from './lab-attach-fork-template.ts'
@@ -51,6 +46,7 @@ import { AttachRunIngress } from './lab-fork-ingress-proxy.ts'
 import { discoverLabForkLiveDbs } from './lab-fork-universe-discovery.ts'
 import type { LabForkLiveDbDiscovery } from './lab-fork-universe-discovery.ts'
 import type { LabPrimaryData } from './lab-runner-base.ts'
+import { mirrorContainerQuotas } from './lab-runner-boot.ts'
 import {
   ambiguousDbFinding,
   canonicalOrigin,
@@ -159,7 +155,6 @@ export class AttachLabForks {
   constructor(deps: AttachLabForkDeps) {
     this.#deps = deps
     const ingress = new AttachRunIngress(deps, deps.relayImage, deps.env)
-    const { memoryLimit } = attachForkResourceLimits(deps.env)
     this.#forks = new LabForkCoordinator<AttachFacts, OriginKey>(
       {
         label: 'lab attach fork',
@@ -172,7 +167,8 @@ export class AttachLabForks {
           return origin === undefined ? undefined : { id: origin }
         },
         targetOf: (runId, facts) => this.#target(runId, facts),
-        memoryLimitOf: () => memoryLimit,
+        memoryLimitOf: ({ template }) =>
+          mirrorContainerQuotas(template.quotas, deps.env).memoryLimit,
         ingress: (runId, _key, signal) => ingress.open(runId, signal),
         drop: runId => ingress.drop(runId),
       },

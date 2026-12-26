@@ -130,7 +130,7 @@ function bootedForkAdapter(deps: BootedLabForkDeps): ForkTargetAdapter<null, Tem
       return { id: createHash('sha256').update(canonicalJson(launch)).digest('hex'), template }
     },
     targetOf: (runId, _facts, { template }) => bootedTarget(deps, runId, template),
-    memoryLimitOf: ({ template }) => template.runArgs.memoryLimit,
+    memoryLimitOf: (_facts, { template }) => template.runArgs.memoryLimit,
     ingress: async (_runId, { template }) => ({
       kind: 'booted_run_proxy',
       proxyDir: template.proxyDir,
