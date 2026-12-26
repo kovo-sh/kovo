@@ -46,20 +46,42 @@ function literalPrefix(path: string): string {
   return `/${(cut < 0 ? segments : segments.slice(0, cut)).join('/')}`
 }
 
+/** `path` without its matrix parameters (RFC 3986 §3.3): each segment up to its first `;`. */
+const withoutPathParameters = (path: string): string =>
+  path
+    .split('/')
+    .map(segment => segment.split(';', 1)[0]!)
+    .join('/')
+
+/** `text` with `\` read literally and as `/`. */
+const separatorSpellings = (text: string): readonly string[] => [text, text.replaceAll('\\', '/')]
+
 /**
  * Every route a server may resolve `raw` to: as spelled and dot-resolved, before and after each decoding pass, with `\`
- * read literally and as `/`. A pass that decodes anything shortens the text, so the walk ends on its own.
+ * read literally and as `/`, and with matrix parameters kept or stripped at any pass (a server may strip them before or
+ * after it decodes). A pass that decodes anything shortens the text, so each walk ends on its own.
  */
 function routeReadings(raw: RawWirePath): readonly CanonicalPathAndQuery[] {
   const query = raw.indexOf('?')
   const search = query < 0 ? '' : raw.slice(query)
   const readings = new Set<CanonicalPathAndQuery>()
+  const addReadings = (spelled: string): void => {
+    for (const path of [spelled, posix.normalize(spelled)]) {
+      const reading = canonicalPathAndQuery(`${literalPrefix(path)}${search}`)
+      if (reading !== null) readings.add(reading)
+    }
+  }
+  /** Parameter-stripped texts already walked: a walk that meets one has nothing new to add. */
+  const stripped = new Set<string>()
   let text = query < 0 ? raw : raw.slice(0, query)
   for (;;) {
-    for (const spelled of [text, text.replaceAll('\\', '/')]) {
-      for (const path of [spelled, posix.normalize(spelled)]) {
-        const reading = canonicalPathAndQuery(`${literalPrefix(path)}${search}`)
-        if (reading !== null) readings.add(reading)
+    for (const spelled of separatorSpellings(text)) {
+      addReadings(spelled)
+      let bare = withoutPathParameters(spelled)
+      while (!stripped.has(bare)) {
+        stripped.add(bare)
+        separatorSpellings(bare).forEach(addReadings)
+        bare = decodeAsciiOctets(bare)
       }
     }
     const decoded = decodeAsciiOctets(text)
