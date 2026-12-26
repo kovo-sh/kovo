@@ -18,12 +18,14 @@ export type NonRefutedRejectClass =
 /**
  * What a refuted literal says beyond its own attempt. `target_safe`: the target answered safely, or the probing persona
  * was entitled to the object (its own, a shared or a public one): it refutes the oracle's claim on that object, alone or
- * beside another attempt. `attempt_defect`: the code names, or may name, an incomplete or malformed attempt (a missing
+ * beside another attempt. `actor_entitled`: the acting persona's own rank already allowed the operation. It refutes that
+ * persona's other attempts on the object, but judged no lower-ranked one, so it never vetoes alone (an exported veto names
+ * no persona). `attempt_defect`: the code names, or may name, an incomplete or malformed attempt (a missing
  * control, a wrong sender, a stale mask) or an unreadable response: only that attempt drops, and another one on the same
  * object may still prove the claim. A code that mixes both is an `attempt_defect`, unless its unread arm can only follow
  * a probe the kernel already accepted (e.g. `readback_no_state_delta`).
  */
-export type RefutedReading = 'target_safe' | 'attempt_defect'
+export type RefutedReading = 'target_safe' | 'actor_entitled' | 'attempt_defect'
 
 /**
  * One oracle family's slice of the closed reject lattice. Each family owns its module under `reject-codes/`, so an

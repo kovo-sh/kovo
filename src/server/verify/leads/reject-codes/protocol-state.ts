@@ -39,7 +39,7 @@ const REFUTED = {
   // C56 M10a: the probe presented the current credential (re-auth was supplied).
   current_credential_presented: 'attempt_defect',
   // BH76: a role-dependent mass-assign premise written by an elevated writer (like actor_role_not_below_required).
-  elevated_writer_role_dependent_premise: 'target_safe',
+  elevated_writer_role_dependent_premise: 'actor_entitled',
   factor_tags: 'attempt_defect',
   forged_redemption_accepted: 'attempt_defect',
   invalid_control_not_auth_denied: 'attempt_defect',
@@ -75,7 +75,9 @@ const REFUTED = {
   serial_state_unchanged: 'attempt_defect',
   server_defaulted: 'attempt_defect',
   session_custody: 'attempt_defect',
-  state_not_persisted: 'target_safe',
+  // Also a readback whose own request carries the canary, or a legitimate control run with no effect: the write itself
+  // may well have persisted.
+  state_not_persisted: 'attempt_defect',
   tampered_not_substantive: 'attempt_defect',
   tampered_rejected: 'attempt_defect',
   tampered_shape_mismatch: 'attempt_defect',
