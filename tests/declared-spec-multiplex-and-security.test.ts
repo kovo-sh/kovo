@@ -68,7 +68,10 @@ describe('declared multiplex keys', () => {
         ['http:POST /rpc#listUsers', '/rpc', ['page']],
       ],
     )
-    assert.equal(buildStage1StructuralIndex({ declaredRoutes: records }).routes, 4)
+    assert.equal(
+      buildStage1StructuralIndex({ declaredRoutes: records, runtimeRoutes: [] }).routes,
+      4,
+    )
   })
 
   it('serves each sibling to workers under the path to send', () => {

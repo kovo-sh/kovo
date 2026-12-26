@@ -142,9 +142,10 @@ describe('stage-1 structural index', () => {
       confidence: 1,
     })
     const records = [rec('POST', '/b', 9), rec('GET', '/a', 2), rec('GET', '/b', 5)]
-    const a = buildStage1StructuralIndex({ declaredRoutes: records })
+    const a = buildStage1StructuralIndex({ declaredRoutes: records, runtimeRoutes: [] })
     const b = buildStage1StructuralIndex({
       declaredRoutes: [...records].reverse(),
+      runtimeRoutes: [],
     })
     assert.equal(JSON.stringify(a), JSON.stringify(b))
     assert.deepEqual(

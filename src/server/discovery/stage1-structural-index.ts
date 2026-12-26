@@ -1,24 +1,28 @@
 /**
  * Stage-1 `$0` structural index (C56 W0 M11a): ONE deterministic JSONL doc on the run-shared plane
  * (`/kovo-shared/structural-index.jsonl`) that a white-box audit / verify worker slices with `jq` / `rg` before reading
- * any source. It is a pure projection of the ONE surface walk (`buildSurfaceTopology`: the declared OpenAPI / Swagger
- * operations read from the repo topology file list) — never a second walk, never a framework-specific extractor:
+ * any source. It is a pure projection of route records the host already holds — never a second walk, never a
+ * framework-specific extractor:
+ *   - `declaredRoutes`: the operations the ONE surface walk (`buildSurfaceTopology`) read from the repo's own documents;
+ *   - `runtimeRoutes`: the operations of documents that came from outside the repo (stored on the project, or served by
+ *     the target), so a repo that commits no spec still gets an index. Their `opKey` / `pathTemplate` are spelled as in
+ *     `openapi-routes.jsonl` (server mount, multiplex suffix and any non-target origin included).
  *
- *   {kind:'route', opKey, method, pathTemplate, declaredAt, handlerAt, params}  one row per declared operation;
- *   {kind:'spec',  path, operations}                                              one row per declaring spec document.
+ *   {kind:'route', opKey, method, pathTemplate, declaredAt, handlerAt, params}  one row per operation and location;
+ *   {kind:'spec',  path, operations}                                    one row per document, with its `route` row count.
  *
  * `handlerAt` is the declared handler location when the declaring source names one (`null` otherwise: resolving a
  * handler is the agent's navigation, not a host heuristic). Every other file, schema / IDL documents included, is
  * listed raw in `repo-files.txt`. Rows are sorted (kind, then key), so the same repo always yields byte-identical
- * output. Bounded by the walk's registered ceilings (`DECLARED_SPEC_ROUTE_IR_BUDGET` records): this module adds no
- * ceiling of its own and drops nothing.
+ * output. Bounded by the codec's registered ceilings (`DECLARED_SPEC_ROUTE_IR_BUDGET` records): this module adds no
+ * ceiling of its own and drops only a runtime row that repeats an indexed `(opKey, declaredAt)`.
  */
 import { join } from 'node:path'
 import { defineContract, post } from '../core/contracts/index.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
 import type { RouteGuardIRRecord, RouteIRParamSlot } from './route-ir/types.ts'
 
-/** One row per declared operation, strictly ordered: the walk already keeps one record per operation and location. */
+/** One row per operation and location, strictly ordered: the walk already keeps one record of each. */
 const SORTED_UNIQUE = defineContract(
   'discovery.structural_index.sorted_unique_bijection',
   'hard_abort',
@@ -32,7 +36,7 @@ export interface StructuralRouteRow {
   readonly opKey: string
   readonly method: string
   readonly pathTemplate: string
-  /** `file:line` of the declaring document entry. */
+  /** `file:line` of the declaring document entry (a served document is named by its URL). */
   readonly declaredAt: string
   /** `file:line` of the declared handler, `null` when the declaration names none. */
   readonly handlerAt: string | null
@@ -53,9 +57,20 @@ export interface Stage1StructuralIndex {
   readonly specs: number
 }
 
-/** What the index projects: the ONE walk's declared-spec operations. */
+/** A route the host holds from a document outside the repo (an `openapi-routes.jsonl` row satisfies it). */
+export interface RuntimeRouteSource {
+  readonly opKey: string
+  readonly method: string
+  readonly pathTemplate: string
+  readonly sourceFile: string
+  readonly line: number
+  readonly paramSlots: readonly RouteIRParamSlot[]
+}
+
+/** What the index projects: the ONE walk's operations plus the runtime rows the repo does not already declare. */
 export interface Stage1StructuralIndexInput {
   readonly declaredRoutes: readonly RouteGuardIRRecord[]
+  readonly runtimeRoutes: readonly RuntimeRouteSource[]
 }
 
 const at = (file: string, line: number): string => `${file}:${line}`
@@ -63,25 +78,40 @@ const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const byOperation = (a: StructuralRouteRow, b: StructuralRouteRow): number =>
   byString(a.opKey, b.opKey) || byString(a.declaredAt, b.declaredAt)
 
+const locationKey = (r: RuntimeRouteSource): string => `${r.opKey}@${at(r.sourceFile, r.line)}`
+
+const routeRow = (r: RuntimeRouteSource, handlerAt: string | null): StructuralRouteRow => ({
+  kind: 'route',
+  opKey: r.opKey,
+  method: r.method,
+  pathTemplate: r.pathTemplate,
+  declaredAt: at(r.sourceFile, r.line),
+  handlerAt,
+  params: r.paramSlots,
+})
+
 /** Build the index (pure, deterministic: the same input always yields the same rows in the same order). */
 export function buildStage1StructuralIndex(
   input: Stage1StructuralIndexInput,
 ): Stage1StructuralIndex {
-  const routes: StructuralRouteRow[] = input.declaredRoutes
-    .map(r => ({
-      kind: 'route' as const,
-      opKey: r.opKey,
-      method: r.method,
-      pathTemplate: r.pathTemplate,
-      declaredAt: at(r.sourceFile, r.line),
-      handlerAt: r.handler ? at(r.handler.file, r.handler.line) : null,
-      params: r.paramSlots,
-    }))
-    .sort(byOperation)
+  // Runtime documents are target-controlled: a repeat among them is dropped here, so only a host bug trips the contract.
+  const indexed = new Set(input.declaredRoutes.map(locationKey))
+  const runtimeRoutes = input.runtimeRoutes.filter(r => {
+    const key = locationKey(r)
+    if (indexed.has(key)) return false
+    indexed.add(key)
+    return true
+  })
+  const routes: StructuralRouteRow[] = [
+    ...input.declaredRoutes.map(r =>
+      routeRow(r, r.handler ? at(r.handler.file, r.handler.line) : null),
+    ),
+    ...runtimeRoutes.map(r => routeRow(r, null)),
+  ].sort(byOperation)
   const repeated = routes.filter((r, i) => i > 0 && byOperation(routes[i - 1]!, r) >= 0).length
   post(SORTED_UNIQUE, repeated === 0, { routes: routes.length, repeated })
   const perSpec = new Map<string, number>()
-  for (const r of input.declaredRoutes)
+  for (const r of [...input.declaredRoutes, ...runtimeRoutes])
     perSpec.set(r.sourceFile, (perSpec.get(r.sourceFile) ?? 0) + 1)
   const specs: StructuralSpecRow[] = [...perSpec]
     .sort(([a], [b]) => byString(a, b))
