@@ -145,7 +145,9 @@ test(
   'clean twin: control arm whose isolated login succeeds goes out on its own credential',
   { timeout: 4_000 },
   async t => {
-    const h = harness(async () => mintedLogin({ headers: { Authorization: `Bearer ${ISO_TOKEN}` } }))
+    const h = harness(async () =>
+      mintedLogin({ headers: { Authorization: `Bearer ${ISO_TOKEN}` } }),
+    )
     t.after(() => h.broker.disposeRun(h.runId))
 
     const res = await h.broker.executeHttp(h.controlReq, h.grant, AbortSignal.timeout(2_000))
@@ -238,7 +240,10 @@ test(
       JSON.stringify(failed),
     )
     // Clean twin: an unisolatable persona (a static credential) fails without a thrown-login error class.
-    assert.deepEqual(await retry(async () => STATIC_CREDENTIAL), { kind: 'failed', errorClass: null })
+    assert.deepEqual(await retry(async () => STATIC_CREDENTIAL), {
+      kind: 'failed',
+      errorClass: null,
+    })
 
     const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
     const host: CustodyHost = {

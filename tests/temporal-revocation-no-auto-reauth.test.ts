@@ -215,9 +215,10 @@ async function runTwin(revokedStillAccepted: boolean, path: 'seam' | 'gate6') {
       token = relogin('reauth')
       return { kind: 'refreshed' } as const
     },
-    mintIsolatedSession: async () => mintedLogin({
-      headers: { Authorization: `Bearer ${relogin('mint')}` },
-    }),
+    mintIsolatedSession: async () =>
+      mintedLogin({
+        headers: { Authorization: `Bearer ${relogin('mint')}` },
+      }),
     transport: target.transport as never,
   })
   const runId = `tr-no-reauth-${path}-${revokedStillAccepted ? 'vuln' : 'clean'}`

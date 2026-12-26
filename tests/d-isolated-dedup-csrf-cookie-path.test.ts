@@ -182,9 +182,10 @@ function harness(
   return { send }
 }
 
-const isolatedLogin = async (at: string): Promise<IsolatedMintResult> => mintedLogin({
-  headers: { Cookie: `sid=${await login(at)}` },
-})
+const isolatedLogin = async (at: string): Promise<IsolatedMintResult> =>
+  mintedLogin({
+    headers: { Cookie: `sid=${await login(at)}` },
+  })
 const wire = (path: string): Seen[] => seen.filter(s => s.path === path)
 const sids = (path: string) => wire(path).map(s => cookieOf(s.cookie, 'sid'))
 const until = async (done: () => boolean): Promise<void> => {

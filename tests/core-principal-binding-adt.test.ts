@@ -160,7 +160,8 @@ describe('IsolatedSessionCache principal binding', () => {
 
   it('refuses an isolated session that reuses another persona credential', async () => {
     const cache = new IsolatedSessionCache()
-    const mint = async () => mintedLogin({ headers: { Authorization: 'Bearer shared_iso_token_123' } })
+    const mint = async () =>
+      mintedLogin({ headers: { Authorization: 'Bearer shared_iso_token_123' } })
     const alice = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'alice', origin },
       mint,
@@ -183,7 +184,8 @@ describe('IsolatedSessionCache principal binding', () => {
 
   it('an unauthenticated persona label never yields an isolated session', async () => {
     const cache = new IsolatedSessionCache()
-    const mint = async () => mintedLogin({ headers: { Authorization: 'Bearer anon_iso_token_456' } })
+    const mint = async () =>
+      mintedLogin({ headers: { Authorization: 'Bearer anon_iso_token_456' } })
     const out = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'anonymous', origin },
       mint,

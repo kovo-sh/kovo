@@ -334,7 +334,8 @@ describe('a run resumed under its disposed id (real broker)', () => {
         status: 200,
         body: JSON.stringify(req.pathname === '/api/me' ? { id: OWN_ID[req.cookie] } : {}),
       }),
-      mintIsolatedSession: async () => mintedLogin({ headers: { Cookie: `sid=round-${++logins}` } }),
+      mintIsolatedSession: async () =>
+        mintedLogin({ headers: { Cookie: `sid=round-${++logins}` } }),
     })
     /** One session's start: its first hop seals the run, and both personas read their own id. */
     const start = async () => {

@@ -79,9 +79,10 @@ function harness(
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    mintIsolatedSession: async ({ personaHandle }) => mintedLogin({
-      headers: { Authorization: `Bearer iso-${personaHandle}` },
-    }),
+    mintIsolatedSession: async ({ personaHandle }) =>
+      mintedLogin({
+        headers: { Authorization: `Bearer iso-${personaHandle}` },
+      }),
     transport: async (url, _address, _signal, options) => {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''
       const method = options?.method ?? 'GET'

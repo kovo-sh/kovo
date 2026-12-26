@@ -74,9 +74,10 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [PUBLIC_ADDR],
-    mintIsolatedSession: async () => mintedLogin({
-      headers: { Authorization: 'Bearer owner_iso_bbbbbbbbbbbb' },
-    }),
+    mintIsolatedSession: async () =>
+      mintedLogin({
+        headers: { Authorization: 'Bearer owner_iso_bbbbbbbbbbbb' },
+      }),
     ...(reauth ? { reauth } : {}),
     transport: async (url, _address, _signal, options) => {
       const token = /^Bearer (\S+)$/.exec(options?.headers?.Authorization ?? '')?.[1] ?? ''

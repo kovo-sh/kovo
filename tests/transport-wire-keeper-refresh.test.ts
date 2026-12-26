@@ -78,7 +78,10 @@ async function signedOutRefreshes(
           ? { status: 302, headers: { 'content-type': 'text/html', ...headers }, body: '' }
           : { status: 200 },
     reauth: async () => (counts.reauth++, REFRESH_FAILED),
-    mintIsolatedSession: async () => (counts.mints++, mintedLogin({ headers: { Cookie: 'sid=iso1' } })),
+    mintIsolatedSession: async () => (
+      counts.mints++,
+      mintedLogin({ headers: { Cookie: 'sid=iso1' } })
+    ),
   })
   await lab.send('alice', 'GET', path, {
     followRedirects: false,

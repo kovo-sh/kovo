@@ -208,9 +208,10 @@ async function runTwin(revokedStillAccepted: boolean, script: string, label: str
       token = relogin('reauth')
       return { kind: 'refreshed' } as const
     },
-    mintIsolatedSession: async () => mintedLogin({
-      headers: { Authorization: `Bearer ${relogin('mint')}` },
-    }),
+    mintIsolatedSession: async () =>
+      mintedLogin({
+        headers: { Authorization: `Bearer ${relogin('mint')}` },
+      }),
     transport: target.transport as never,
   })
   const runId = `asj-c1-${label}-${revokedStillAccepted ? 'vuln' : 'clean'}`

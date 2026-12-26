@@ -84,7 +84,8 @@ function pooledLab(
     route: opts.route,
     reauth: (handle, runId, _origin, { trigger, signal }) =>
       manager.requestReauthOutcome(handle, trigger, runId, signal),
-    mintIsolatedSession: async () => mintedLogin({ headers: { Cookie: `sid=iso${(isolated += 1)}` } }),
+    mintIsolatedSession: async () =>
+      mintedLogin({ headers: { Cookie: `sid=iso${(isolated += 1)}` } }),
   })
   const registration = { session: cookie('g1'), allowlist: [LAB_ORIGIN], refresh: opts.refresh }
   manager.registerSession('alice', registration, lab.runId)

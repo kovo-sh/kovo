@@ -56,9 +56,10 @@ async function runtimeOver(
     ),
     ...(login
       ? {
-          mintIsolatedSession: async (input: { personaHandle: string }) => mintedLogin({
-            headers: { Authorization: `Bearer ${login(input.personaHandle)}` },
-          }),
+          mintIsolatedSession: async (input: { personaHandle: string }) =>
+            mintedLogin({
+              headers: { Authorization: `Bearer ${login(input.personaHandle)}` },
+            }),
         }
       : {}),
   })

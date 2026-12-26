@@ -214,7 +214,9 @@ describe('a round vault login signs in to its own universe', () => {
     const minted: LoginUniverse[] = []
     broker.setMintIsolatedSession(async ({ universe }) => {
       minted.push(universe)
-      return mintedLogin({ headers: { Authorization: `Bearer gen-${minted.length}-0123456789abcdef` } })
+      return mintedLogin({
+        headers: { Authorization: `Bearer gen-${minted.length}-0123456789abcdef` },
+      })
     })
     const dial: RuntimeForkDial = {
       ...{

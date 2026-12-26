@@ -64,7 +64,7 @@ test('a signed-out file ends the cached session, and the next sign-in is picked 
   const state = readSessionFileState(sessionPath)
   assert.ok(state.kind === 'signed_out')
   assert.equal(refreshPersonaSession(persona), null)
-  assert.equal(persona.session, undefined)
+  assert.equal(persona.session, null)
   // The stamp advances, so the unchanged file is not parsed again.
   assert.deepEqual([persona.sessionMtimeMs, persona.sessionIno], Object.values(state.stamp))
   assert.ok(needles().includes(TOKEN), 'the ended session stays redacted')
@@ -86,7 +86,7 @@ test('a drained legacy file ends the cached session, and what it recorded is red
 
   assert.equal(readSessionFileState(sessionPath).kind, 'drained_legacy')
   assert.equal(refreshPersonaSession(persona), null)
-  assert.equal(persona.session, undefined)
+  assert.equal(persona.session, null)
   for (const value of [TOKEN, NEXT, 's_17']) assert.ok(needles().includes(value), value)
 })
 

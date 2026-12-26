@@ -97,7 +97,8 @@ test(
       },
       mintIsolatedSession: async () => {
         mintCalls += 1
-        if (mintCalls === 1) return mintedLogin({ headers: { Authorization: `Bearer ${ISO_MINT1}` } })
+        if (mintCalls === 1)
+          return mintedLogin({ headers: { Authorization: `Bearer ${ISO_MINT1}` } })
         remintStarted.resolve()
         await waitOrTimeout(reauthStarted.promise)
         return mintedLogin({ headers: { Authorization: `Bearer ${ISO_MINT2}` } })

@@ -166,7 +166,9 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     t.after(() => disposePrincipalCustodyStore(RUN))
     custody.registerPersona({ ...persona, secretHistory: [`Bearer ${HISTORY}`] } as ResolvedPersona)
     // A login generation of the persona minted for a round's upstream login.
-    broker.setMintIsolatedSession(async () => mintedLogin({ headers: { Authorization: `Bearer ${GEN}` } }))
+    broker.setMintIsolatedSession(async () =>
+      mintedLogin({ headers: { Authorization: `Bearer ${GEN}` } }),
+    )
     const minted = await broker.mintRoundPersonaLogin({
       runId: RUN,
       personaHandle: persona.handle,

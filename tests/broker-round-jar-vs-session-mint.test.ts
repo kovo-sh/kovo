@@ -196,7 +196,9 @@ function harness(
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
       mints.push({ persona: input.personaHandle, sessionKey: input.sessionKey })
-      return mintedLogin({ headers: { Authorization: `Bearer ${target.login(input.personaHandle)}` } })
+      return mintedLogin({
+        headers: { Authorization: `Bearer ${target.login(input.personaHandle)}` },
+      })
     },
     transport: target.transport as never,
   })

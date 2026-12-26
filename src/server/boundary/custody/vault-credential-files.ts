@@ -359,7 +359,7 @@ function dropCachedSession(
   // A token or issued header is a primary needle whatever its shape; a login persona's history is shape-gated.
   if (issued.length > 0)
     persona.retiredNeedles = [...new Set([...(persona.retiredNeedles ?? []), ...issued])]
-  persona.session = undefined
+  persona.session = null
   persona.sessionMtimeMs = stamp.mtimeMs
   persona.sessionIno = stamp.ino
   return null
