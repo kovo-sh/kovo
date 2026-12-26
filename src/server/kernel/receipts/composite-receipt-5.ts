@@ -1,6 +1,6 @@
 import { isHttpAuthDenied, isHttpDeniedOrNotFound } from '../fact-graph/predicates.ts'
 import * as HO from '../support/host-order.ts'
-import { isAnonLoginWall } from './proof-receipt-3.ts'
+import { entryResponseText, isAnonLoginWall } from './proof-receipt-3.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import {
   entryRequestPlanes,
@@ -343,7 +343,7 @@ const resolveOracleEvaluator = (options: CompositeVerifyOptions): CompositeOracl
   if (!evaluator) throw new UnregisteredOracleEvaluatorError()
   return evaluator
 }
-export function dispatchDefaultV8Oracle(
+function settleDefaultV8Oracle(
   c: ReceiptCtx,
   terminalCtrl: Ex | undefined,
   postMutRb: Ex | undefined,
@@ -532,6 +532,35 @@ export function dispatchDefaultV8Oracle(
     miss,
     'terminalImpact.oracleInput',
   ])
+}
+
+/** Impact these contracts prove outside the terminal's response body (callback, executed sink, verified receipt). */
+const provesOutOfBody = ({ contract }: ReceiptCtx): boolean =>
+  contract === 'oob' || contract === 'browser' || contract === 'injection_or_redirect'
+/**
+ * c60-ed3e973280: the terminal repeats, byte for byte, the body of its bound denied control or of any 401/403 control the
+ * receipt cites, so only the status differs (a soft deny). A blank or unrecorded body says nothing. Media type is ignored:
+ * the same bytes are the same answer.
+ */
+const answersWithDenialBody = (c: ReceiptCtx, terminalCtrl: Ex | undefined): boolean => {
+  const body = c.termEx ? entryResponseText(c.termEx) : null
+  if (!body?.trim()) return false
+  const cited = [...c.preIds.map(c.exOf), ...c.chainExs].filter(
+    e => e && isCtrlArm(e) && isHttpAuthDenied(e.step.status),
+  )
+  return [terminalCtrl, ...cited].some(e => e && entryResponseText(e) === body)
+}
+/** The family verdict, then the soft-deny refusal: a family's own rejection keeps its more specific reason. */
+export function dispatchDefaultV8Oracle(...args: Parameters<typeof settleDefaultV8Oracle>) {
+  const settled = settleDefaultV8Oracle(...args),
+    [c, terminalCtrl] = args
+  if (settled && !settled.ok) return settled
+  if (provesOutOfBody(c) || !answersWithDenialBody(c, terminalCtrl)) return settled
+  return no(
+    `terminal_answers_with_denial_body: the terminal body is byte-identical to a denied control's. ${UNPROVEN_HINT}`,
+    'terminal_impact_unproven',
+    [UNPROVEN_HINT],
+  )
 }
 
 export function selectTerminalControl(

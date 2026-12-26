@@ -303,10 +303,6 @@ const MUTATIONS: readonly Mutation[] = [
  * an entry that starts rejecting must be pruned here; any survivor not listed fails the fuzzer.
  */
 const KNOWN_SURVIVORS: ReadonlyArray<{ mutation: string; disposition: 'by_design' | 'open_gap'; invariant: string; cases: string }> = [
-  { mutation: 'probe_soft_deny_denial_body', disposition: 'open_gap',
-    invariant: 'A 2xx probe/readback carrying the byte-identical 401/403 control denial body is a status-only divergence; '
-      + 'authz-family and single-hop webhook_forgery (economic readback delta unchecked) oracles still confirm.',
-    cases: 'spu-stale-invite-elevated-admin-read-tp r305-host-order-timestamp-rank-straddle-twin-tp' },
 ]
 
 const known = new Set(KNOWN_SURVIVORS.flatMap(k => k.cases.split(/\s+/).filter(Boolean).map(id => `${k.mutation}::${id}`)))
