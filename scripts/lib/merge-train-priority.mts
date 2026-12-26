@@ -716,8 +716,8 @@ export function openP0Of(claimedP0s: readonly string[], env: NodeJS.ProcessEnv):
   )
 }
 
-/** The operator reason a lane-less re-enqueue keeps from the ticket's stored `laneAdmission` (else null). */
-function keptOperatorReason(
+/** The operator reason a re-enqueue or an orphan repair keeps from the ticket's stored `laneAdmission` (else null). */
+export function keptOperatorReason(
   kept: { readonly laneAdmission?: unknown } | null,
 ): CriticalReason | null {
   const via = (kept?.laneAdmission as { via?: { kind?: unknown; reason?: unknown } } | undefined)

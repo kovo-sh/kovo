@@ -31,6 +31,7 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
   normalizeTicketPriority,
+  type CriticalReason,
   type TicketPriority,
 } from './merge-train-priority.mts'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -89,13 +90,21 @@ export function placementLane(raw: unknown, env: NodeJS.ProcessEnv = {}): Ticket
 /**
  * The lanes of a job that repairs a branch the merge train or its pre-enqueue check bounced (FIRST-P90-1226-16 a): its
  * worker and its re-check take the next free node (`critical` placement), since the branch already waited for a whole
- * landing attempt. Its merge ticket keeps the branch's own lane (`mergePriority`, stated so placement never raises it).
+ * landing attempt. Its merge ticket keeps the branch's own lane (`mergePriority`, stated so placement never raises it)
+ * and the operator reason that admitted it: a stated `critical` lane without its `criticalReason` is capped to `high`
+ * (merge-train-priority.mts `admitTicketLane`), so every caller must say which reason it has, or null.
  */
-export const repairLanes = (
-  mergePriority: TicketPriority | null | undefined,
-): { readonly priority: TicketPriority; readonly mergePriority: TicketPriority } => ({
+export const repairLanes = (branch: {
+  readonly mergePriority: TicketPriority | null
+  readonly criticalReason: CriticalReason | null
+}): {
+  readonly priority: TicketPriority
+  readonly mergePriority: TicketPriority
+  readonly criticalReason?: CriticalReason
+} => ({
   priority: 'critical',
-  mergePriority: mergePriority ?? 'normal',
+  mergePriority: branch.mergePriority ?? 'normal',
+  ...(branch.criticalReason === null ? {} : { criticalReason: branch.criticalReason }),
 })
 
 /**

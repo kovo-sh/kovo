@@ -160,6 +160,8 @@ export interface QueueEntry {
   derivedLease?: DerivedLease
   /** Merge-train lane recorded at enqueue (merge-train-priority.mts `entryPriority`; absent = `normal`). */
   priority?: unknown
+  /** How that lane was admitted (`admitTicketLane`): an operator reason rides the repair (`keptOperatorReason`). */
+  laneAdmission?: unknown
   /** Post-merge ids the head's commits fix (merge-train-claimed-p0s.mts). */
   claimedP0s?: readonly string[]
   orphanRepairAt?: string
@@ -723,7 +725,7 @@ function prepareJob(
     readonly processes: () => readonly ProcessRow[]
   },
 ): { readonly kind: 'job'; readonly job: Omit<OrphanRepairJob, 'pid'> } | EscalateDecision {
-  const { lease, mergePriority } = ticket
+  const { lease, mergePriority, criticalReason } = ticket
   let kernel = kernelFiles === null || kernelFiles.length > 0
   let brief: string
   const bounded = gateFailure(entry)
@@ -769,6 +771,7 @@ function prepareJob(
     bounded,
     lease,
     mergePriority,
+    criticalReason,
     openP0: openP0Of(entry.claimedP0s ?? [], io.env as NodeJS.ProcessEnv),
   })
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`)

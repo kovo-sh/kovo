@@ -181,6 +181,7 @@ test('a non-kernel orphan repair omits model; a kernel one pins opus with allowK
     bounded: false,
     lease: null,
     mergePriority: 'normal' as never,
+    criticalReason: null,
     openP0: null,
   }
   const [plain] = orphanDispatchManifest({ ...base, kernel: false }).jobs
