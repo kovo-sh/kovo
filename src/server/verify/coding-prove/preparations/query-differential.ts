@@ -305,9 +305,7 @@ function recordedWindow(
   if (!true_1 || !false_1 || !true_2 || !false_2) return null
   const first = Math.min(...[true_1, false_1, true_2, false_2].map(e => e.seq))
   const baselineKey = actorRequestKeyOf(baselineEx)
-  const repeats = state.exchanges.filter(
-    e => e.seq < first && actorRequestKeyOf(e) === baselineKey,
-  )
+  const repeats = state.exchanges.filter(e => e.seq < first && actorRequestKeyOf(e) === baselineKey)
   const at = repeats.findIndex(e => e.exchangeId === baselineEx.exchangeId)
   const [base_1, base_2] =
     at >= 0 && repeats[at + 1] !== undefined

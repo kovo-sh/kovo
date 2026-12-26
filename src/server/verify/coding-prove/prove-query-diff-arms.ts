@@ -30,12 +30,7 @@ type ActorRequestKey = string & { readonly [actorRequestKey]: true }
 export const actorRequestKeyOf = (
   e: Pick<
     RecordedProveExchange,
-    | 'origin'
-    | 'method'
-    | 'pathAndQuery'
-    | 'requestBody'
-    | 'actorPersona'
-    | 'credentialFingerprint'
+    'origin' | 'method' | 'pathAndQuery' | 'requestBody' | 'actorPersona' | 'credentialFingerprint'
   >,
 ): ActorRequestKey =>
   JSON.stringify([
