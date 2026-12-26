@@ -704,3 +704,50 @@ test('the timeline pages have one home, which only the viewer imports', () => {
   for (const file of moved) assert.equal(layerOf(file), 'ui', file)
   assert.deepEqual(checkLayerBoundaries({ rootDir: REPO }).violations, [])
 })
+
+test('the product image, the CLI package and the web app ship nothing from tools/', () => {
+  const text = (file: string) => readFileSync(join(REPO, file), 'utf8')
+  const image =
+    text('Dockerfile')
+      .split(/^FROM .*$/m)
+      .at(-1) ?? ''
+  const copied = image
+    .replaceAll('\\\n', ' ')
+    .split('\n')
+    .filter(line => /^\s*(COPY|ADD)\s/i.test(line))
+    .flatMap(line => line.trim().split(/\s+/).slice(1))
+    .filter(word => !word.startsWith('--'))
+  assert.ok(copied.includes('/app/build') && copied.includes('/app/src'))
+  // `/app` or `.` whole would bring tools/ along.
+  const whole = /^(\/app\/?|\.\/?|\*)$/
+  const sources = copied.filter(word => word !== './')
+  assert.deepEqual(
+    sources.filter(word => whole.test(word) || /(^|\/)tools(\/|$)/.test(word)),
+    [],
+  )
+  assert.doesNotMatch(text('worker/Dockerfile'), /tools\/run-viewer/)
+  const cli = JSON.parse(text('packages/cli/package.json')) as { files: string[] }
+  assert.deepEqual(
+    cli.files.filter(entry => /\.\.|tools/.test(entry)),
+    [],
+  )
+
+  // What does ship never imports it, so no bundler can pull it in.
+  const config = loadResolverConfig(REPO)
+  const shipped = ['src', 'worker', 'scripts', 'packages/cli'].flatMap(dir =>
+    readdirSync(join(REPO, dir), { recursive: true, encoding: 'utf8' })
+      .filter(file => /\.[cm]?[jt]sx?$/.test(file) && !/(^|\/)node_modules\//.test(file))
+      .map(file => `${dir}/${file}`),
+  )
+  assert.ok(shipped.includes('src/server.ts') && shipped.includes('packages/cli/bin/kovo.mjs'))
+  const importers = shipped.filter(file => {
+    const source = text(file)
+    return (
+      source.includes('tools/') &&
+      extractResolvedImports(file, config, source).some(({ resolved }) =>
+        resolved?.startsWith('tools/'),
+      )
+    )
+  })
+  assert.deepEqual(importers, [])
+})
