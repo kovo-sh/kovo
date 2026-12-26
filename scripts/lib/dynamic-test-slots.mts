@@ -264,7 +264,7 @@ export function hostTestSlotCount(o: { nproc?: number; envSlots?: string }): num
 }
 
 /**
- * `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-slots`. Hermetic suites get a sandboxed `KOVO_CACHE_DIR`, so a runner
+ * `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-slots`. Hermetic (gate) suites get a sandboxed `KOVO_CACHE_DIR`, so a runner
  * nested inside a test never waits on (or deadlocks against) the slots its own parent runner holds. Pure given env.
  */
 function testSlotDir(env: NodeJS.ProcessEnv): string {
@@ -363,6 +363,15 @@ export function createHostSlotCapacity(probe: OutsideLoadProbe): () => HostSlotR
     }))
   read()
   return read
+}
+
+/**
+ * A runner nested in a plain `node --test` suite (worker-self-check.sh, a shell) that has no sandboxed cache dir. Its
+ * CPU is its caller's, whose clock runs while it waits, so it never queues on the host pool: its own `--jobs` bounds it,
+ * as in the gate, where a hermetic suite's `KOVO_CACHE_DIR` gives a nested runner a pool of its own (`testSlotDir`).
+ */
+export function isNestedInPlainTest(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.NODE_TEST_CONTEXT) && !String(env.KOVO_CACHE_DIR ?? '').trim()
 }
 
 /** This host's shared test-slot pool: where it lives, its ceiling, its capacity now, and this run's reservation. */
