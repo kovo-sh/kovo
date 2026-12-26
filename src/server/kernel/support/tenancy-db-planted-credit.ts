@@ -32,20 +32,24 @@ import { factIdsByHostId, sealedRun, type TranscriptSealPort } from './tenancy-s
 import type { TenancyCanaryInput } from './tenancy-types.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 
-/** A 128-bit hex key: a UUID, hyphenated or not. */
-// @syntactic-regex: wire-grammar RFC 9562 section 4 UUID text, or its 32 hex digits undashed
-const HEX128_KEY_RE = /^[0-9a-f]{8}(-?)[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{4}\1[0-9a-f]{12}$/
+/**
+ * A random or time-based UUID (RFC 9562 versions 1, 4, 6, 7), hyphenated or not. A name-based one (3, 5) or a bare digest
+ * spells the same key for the same name in every table (a period, a slug), so it is a natural key, never a run-unique one.
+ */
+// @syntactic-regex: wire-grammar RFC 9562 sections 4.1 / 4.2 UUID variant and version digits, or the same undashed
+const UUID_RE = /^[\da-f]{8}(-?)[\da-f]{4}\1[1467][\da-f]{3}\1[89ab][\da-f]{3}\1[\da-f]{12}$/
 /** The key the host mints for a text-keyed table without a published key grammar (`db-plant-text-key.ts`). */
 // @syntactic-regex: wire-grammar `mintTextKey` `prefixed` key: `kovo_pk_` + 16 hex digits
 const HOST_MINTED_KEY_RE = /^kovo_pk_[0-9a-f]{16}$/
 
 /**
- * The case-folded key names one row of the whole run by value alone: a host-minted key, or 128 bits of hex that also pass the
- * canary entropy floor (a hand-numbered fixture UUID such as `00000000-…-000000000001` repeats across tables).
+ * The case-folded key names one row of the whole run by value alone: a host-minted key, or a random / time-based UUID
+ * that also passes the canary entropy floor (a hand-numbered fixture UUID such as `00000000-…-000000000001` repeats
+ * across tables).
  */
 const isRunUniqueKey = (key: string): boolean =>
   HOST_MINTED_KEY_RE.test(key) ||
-  (HEX128_KEY_RE.test(key) && isHighEntropyTenancyCanary(`kovo_tc_${key.replaceAll('-', '')}`))
+  (UUID_RE.test(key) && isHighEntropyTenancyCanary(`kovo_tc_${key.replaceAll('-', '')}`))
 
 /**
  * The kernel principal (`factPrincipalKey`: the folded persona handle) a sealed holder names. The host seals a holder as

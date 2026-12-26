@@ -226,6 +226,10 @@ test('a planted text key binds only when its spelling is run-unique', () => {
     'quarterly-planning-2026-overview',
     '00000000-0000-4000-8000-000000000001',
     '11111111-1111-4111-8111-111111111111',
+    // Name-derived: a version 5 UUID (hyphenated or not) and the bare digest of `2026-2027`.
+    '2f160147-28b5-5965-a554-25b630b3fa0f',
+    '2f16014728b55965a55425b630b3fa0f',
+    '1b500393e937ed92015b9a425f98b026',
   ])
     assert.equal(keyed(key), UNBOUND, key)
 })
