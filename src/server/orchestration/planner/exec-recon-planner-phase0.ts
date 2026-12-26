@@ -13,6 +13,12 @@ import {
   applyDiscoveredSubdomainsToRun,
   discoverSubdomainsForOrigins,
 } from '../../discovery/surface/subdomain-discovery.ts'
+import {
+  recordSkippedStep,
+  type SurfaceMapTimeline,
+} from '../../discovery/providers/phase0/surface-map-trace.ts'
+import { StepAttempt } from '../../observability/run-timeline-tracer.ts'
+import { redact } from '../../redact.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
 import {
   emitPreconditionUnmet,
@@ -117,6 +123,44 @@ export function sortPersonasLowPrivFirst<
     .map(entry => entry.persona)
 }
 
+/** One attempt at the timeline's surface-mapping step. */
+export const openSurfaceMapTimeline = (
+  storage: Store,
+  runId: string,
+  scrub: (text: string) => string,
+): SurfaceMapTimeline => ({ attempt: new StepAttempt(storage, runId, 'surface_map'), scrub })
+
+type ServedSpecs = Awaited<ReturnType<typeof runRuntimeDeclaredSpecDiscovery>>
+
+/** The timeline's view of runtime spec discovery: counts, early stops and limits, never a served path or body. */
+function servedSpecsDetail(served: ServedSpecs) {
+  const total = (key: 'endpoints' | 'params') => served.specs.reduce((sum, s) => sum + s[key], 0)
+  return {
+    kind: 'served_specs_checked' as const,
+    result: {
+      kind: 'ran' as const,
+      originCount: served.originsProbed,
+      requestCount: served.requestsUsed,
+      transportErrorCount: served.transportErrors,
+      specCount: served.specs.length,
+      endpointCount: total('endpoints'),
+      parameterCount: total('params'),
+      stops: served.stops.map(({ origin, reason }) => ({ origin, reason })),
+      warnings: [
+        ...served.truncations.map(
+          t =>
+            `${t.category} limit ${t.cap} reached on ${t.origin ?? 'the run'} (needed ${t.observed})`,
+        ),
+        ...served.specs.flatMap(s =>
+          s.truncations.length > 0
+            ? [`a spec served by ${s.origin} hit ${s.truncations.length} extraction limit(s)`]
+            : [],
+        ),
+      ],
+    },
+  }
+}
+
 /**
  * Phase-0 deterministic surface discovery (CT/DNS subdomain admission, `runPhase0Recon` root probes,
  * runtime-declared spec discovery) inside the caller's claimed `threat_model` worker. Idempotent on
@@ -136,6 +180,9 @@ export async function runPhase0InWorker(
   // Zero-LLM Phase-0 deterministic surface mapper (runs before LLM Turn 1)
   const phase0RootExchanges = new Map<string, BrokerExchangeResult>()
   if (!freshRun.phase0CompletedAt && approvedOrigins.size > 0 && host.authorize(job)) {
+    const timeline = openSurfaceMapTimeline(host.storage, freshRun.id, text =>
+      redact(text, secrets),
+    )
     // Passive CT-log + live DNS subdomain discovery for public origins. `discoverSubdomainsForOrigins` (seeds) and
     // `applyDiscoveredSubdomainsToRun` (admission) own the PSL / shared-PaaS / SaaS / CNAME scope boundary; the
     // planner only withholds assets already attested third-party (operator flag or recorded external DNS alias).
@@ -145,33 +192,63 @@ export async function runPhase0InWorker(
       host.storage.project(freshRun.projectId).environment === 'public'
     ) {
       try {
-        const firstPartyOrigins = [...approvedOrigins].filter(origin => {
-          const asset = approvedAssets.find(a => a.origin === origin)
-          return !asset?.thirdParty && !asset?.dnsSource?.externalAliases?.length
+        await timeline.attempt.trace({
+          atom: { kind: 'subdomains_found' },
+          run: async () => {
+            const firstPartyOrigins = [...approvedOrigins].filter(origin => {
+              const asset = approvedAssets.find(a => a.origin === origin)
+              return !asset?.thirdParty && !asset?.dnsSource?.externalAliases?.length
+            })
+            const subResult = await discoverSubdomainsForOrigins(firstPartyOrigins, {
+              signal: task.controller.signal,
+            })
+            const applied =
+              subResult.queriedApexes.length > 0
+                ? applyDiscoveredSubdomainsToRun(
+                    host.storage,
+                    freshRun.id,
+                    subResult,
+                    approvedOrigins,
+                  )
+                : { admitted: [] }
+            if (applied.admitted.length > 0) {
+              for (const cand of applied.admitted) {
+                job.origins.add(cand.origin)
+                if (!approvedAssets.some(a => a.origin === cand.origin)) approvedAssets.push(cand)
+              }
+              freshRun = host.storage.run(freshRun.id)
+              adoptOwnScopeAdmissions(task, applied.admitted.length, freshRun) // own admit != supersede
+              const refreshed = host.buildGrant(job, freshRun, approvedOrigins)
+              grant = refreshed.grant
+              secrets = refreshed.secrets
+            }
+            return { subResult, admittedCount: applied.admitted.length }
+          },
+          succeeded: ({ subResult, admittedCount }) => ({
+            kind: 'subdomains_found',
+            result: {
+              kind: 'ran',
+              queriedDomainCount: subResult.queriedApexes.length,
+              discoveredCount: subResult.discovered.length,
+              admittedCount,
+              warnings: subResult.warnings.map(timeline.scrub),
+            },
+          }),
+          failed: () => null,
+          scrub: timeline.scrub,
         })
-        const subResult = await discoverSubdomainsForOrigins(firstPartyOrigins, {
-          signal: task.controller.signal,
-        })
-        const applied =
-          subResult.queriedApexes.length > 0
-            ? applyDiscoveredSubdomainsToRun(host.storage, freshRun.id, subResult, approvedOrigins)
-            : { admitted: [] }
-        if (applied.admitted.length > 0) {
-          for (const cand of applied.admitted) {
-            job.origins.add(cand.origin)
-            if (!approvedAssets.some(a => a.origin === cand.origin)) approvedAssets.push(cand)
-          }
-          freshRun = host.storage.run(freshRun.id)
-          adoptOwnScopeAdmissions(task, applied.admitted.length, freshRun) // own admit != supersede
-          const refreshed = host.buildGrant(job, freshRun, approvedOrigins)
-          grant = refreshed.grant
-          secrets = refreshed.secrets
-        }
       } catch (err) {
         if (task.controller.signal.aborted) throw err
         // Passive CT discovery is advisory: surface the failure and continue Phase-0 on the approved roots.
         noteLifecycleWarning(host.storage, freshRun.id, 'phase0.subdomainDiscovery', err)
       }
+    } else {
+      const live = freshRun.sourceMode !== 'prepared' && freshRun.capabilityTier > 0
+      recordSkippedStep(
+        timeline,
+        'subdomains_found',
+        live ? 'not_public_target' : 'live_requests_not_allowed',
+      )
     }
     try {
       const phase0Browser = freshRun.capabilityTier >= 2 ? host.browser : undefined
@@ -235,6 +312,7 @@ export async function runPhase0InWorker(
         signal: task.controller.signal,
         assignmentId: claimed.id,
         onExchange,
+        timeline,
       })
       // Host acts ONLY on transport_dead (breaker seeding + `$0` preflight); 401 / 403 / 52x roots stay live.
       recordPhase0TransportDead(state, freshRun.id, reconResult.skippedDeadHosts, approvedOrigins)
@@ -242,22 +320,29 @@ export async function runPhase0InWorker(
       // its live origins (`approved \ transport_dead`), continuing the shared pre-pass request ledger. A resume
       // past phase0CompletedAt skips it.
       if (!task.controller.signal.aborted) {
-        await runRuntimeDeclaredSpecDiscovery({
-          storage: host.storage,
-          runId: freshRun.id,
-          scopeRevision: freshRun.scopeRevision,
-          tier: freshRun.capabilityTier,
-          budgetRequests: freshRun.budgetRequests,
-          broker: host.broker,
-          grant,
-          signal: task.controller.signal,
-          assignmentId: claimed.id,
-          onExchange,
-          handoff: withObservedMountEvidence(
-            reconResult.activeDiscovery,
-            [...(grant.personas?.values() ?? [])],
-            getRunWireCatalog(freshRun.id),
-          ),
+        await timeline.attempt.trace({
+          atom: { kind: 'served_specs_checked' },
+          run: () =>
+            runRuntimeDeclaredSpecDiscovery({
+              storage: host.storage,
+              runId: freshRun.id,
+              scopeRevision: freshRun.scopeRevision,
+              tier: freshRun.capabilityTier,
+              budgetRequests: freshRun.budgetRequests,
+              broker: host.broker,
+              grant,
+              signal: task.controller.signal,
+              assignmentId: claimed.id,
+              onExchange,
+              handoff: withObservedMountEvidence(
+                reconResult.activeDiscovery,
+                [...(grant.personas?.values() ?? [])],
+                getRunWireCatalog(freshRun.id),
+              ),
+            }),
+          succeeded: servedSpecsDetail,
+          failed: () => null,
+          scrub: timeline.scrub,
         })
       }
     } catch (err) {

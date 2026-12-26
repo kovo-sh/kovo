@@ -474,11 +474,11 @@ async function probeOrigin(
  * Post-approval entry point: project runtime-served declared specs on every live origin, then emit
  * `discovery.static_coverage`. Tier 0 (zero live requests) probes nothing.
  * Coverage is `runtime_spec` when a served document was projected, `static` when any target origin has static rows,
- * else `none`.
+ * else `none`. Returns the emitted summary.
  */
 export async function runRuntimeDeclaredSpecDiscovery(
   params: RuntimeSpecDiscoveryParams,
-): Promise<void> {
+): Promise<RuntimeSpecProjectionSummary> {
   const { handoff } = params
   const ledger: Phase0ProbeLedger = {
     requestsUsed: handoff.prepassRequestsUsed,
@@ -530,4 +530,5 @@ export async function runRuntimeDeclaredSpecDiscovery(
     `Active discovery static coverage: ${staticCoverage}.`,
     summary,
   )
+  return summary
 }
