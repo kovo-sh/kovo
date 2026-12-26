@@ -109,14 +109,10 @@ describe('unattested_read_seed never becomes a trusted owner seed', () => {
     assert.equal(gap([probe]), 'no_owner_readback')
   })
 
-  it('the same readback under custody binds and hands its row to the mint', () => {
+  it('the same readback under custody binds', () => {
     const attested = { ...unattested, origin: custodyOrigin('i-row') }
     const b = bindDbPlantedCanaryToOwnerReadback(attested, probe, [ownerRead, probe])
     assert.equal(b.kind, 'bound')
-    assert.deepEqual(b.kind === 'bound' ? b.mint.plantedRow : null, {
-      table: 'kovo_fixture_planted_rows',
-      pk: 'i-row',
-    })
   })
 
   it('grant seed settlement: a marker-only admin seed is blocked and counted, a custody seed binds', () => {

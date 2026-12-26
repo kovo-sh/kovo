@@ -81,7 +81,6 @@ function compoundRead(shape: Shape = {}): string {
     ownerTenant: OWNER.tenant,
     purpose: 'victim_seed',
     mintedInExchangeId: setup.exchangeId,
-    plantedRow: { table: 'articles', pk: PK },
   }
   const v = evaluateTenancyCanary({
     priorRunGrants: [],

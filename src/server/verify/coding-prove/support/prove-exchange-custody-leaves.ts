@@ -25,7 +25,6 @@ import {
   canonicalPersonaId,
   toAuthenticatedPersona,
 } from '../persona-aliases.ts'
-import type { PlantedRowRef } from '../prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from '../prove-host-core.ts'
 import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -61,8 +60,6 @@ export interface ProveCanaryMint {
    * (2xx) send of the same owner canary supersedes; absent once an accepted send or an explicit `kovo.bind` owns it.
    */
   mintSettle?: 'redirect'
-  /** A grant seed's host-attested DB-plant row (`PlantedSeedMarker.origin` custody); the kernel's last-resort object id. */
-  plantedRow?: PlantedRowRef
 }
 
 /**
@@ -166,7 +163,6 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
         purpose: ledgerPurposeOf(c.kind),
         ...(c.mintedInExchangeId ? { mintedInExchangeId: c.mintedInExchangeId } : {}),
         ...(c.mintedSeq !== undefined ? { mintedSeq: c.mintedSeq } : {}),
-        ...(c.plantedRow ? { plantedRow: c.plantedRow } : {}),
         ...(draw ? { draw } : {}),
       }
     })

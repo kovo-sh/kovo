@@ -16,7 +16,6 @@ export interface HostCanaryMintRecord {
   readonly purpose: HostCanaryPurpose
   readonly mintedInExchangeId?: string
   readonly mintedSeq?: number
-  readonly plantedRow?: { readonly table: string; readonly pk: string } // SWEEP2: host `DbPlant` row
   readonly draw?: HostCanaryDraw // CFVC host draw attestation; absent = unattested (`mintRecordDrawOf`)
 }
 /** C53 host stamp (read by `victimIssuedHandle`; absent = fail-closed raw-seq order, cross-timeline redeemable; pmr-719520888774). */

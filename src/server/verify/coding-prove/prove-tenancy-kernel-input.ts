@@ -27,7 +27,6 @@ import {
   type SealedHostBindingLedger,
 } from './prove-binding-ledger.ts'
 import { dbCreateSpanClaims } from './prove-db-create-bracket.ts'
-import { carriedPlantedRowOf, custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { originQuiesceInputOf } from './prove-prior-run-grants.ts'
@@ -156,22 +155,15 @@ export function tenancyKernelInputOf(
   })
   // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
   const hostMintLedger: HostCanaryMintRecord[] = [
-    ...hostMintLedgerOf(grantSeed ? [...canaries, grantSeed] : canaries, baseline).map(m =>
-      withPlantedRowCarrier(m, exchanges),
-    ),
+    ...hostMintLedgerOf(grantSeed ? [...canaries, grantSeed] : canaries, baseline),
     ...[...core.personaMap.values()].flatMap(p =>
       p.authenticated && p.tenant
-        ? (p.seedMarkers ?? []).map(canary => {
-            // Its custody row too: the kernel's pk fallback refuses a pk any other marker's row also claims.
-            const plantedRow = custodyRowOf(plantedRowSlotOf([p], canary))
-            return {
-              canary,
-              ownerPersona: p.id,
-              ownerTenant: p.tenant!,
-              purpose: 'grant_seed' as const,
-              ...(plantedRow ? { plantedRow } : {}),
-            }
-          })
+        ? (p.seedMarkers ?? []).map(canary => ({
+            canary,
+            ownerPersona: p.id,
+            ownerTenant: p.tenant!,
+            purpose: 'grant_seed' as const,
+          }))
         : [],
     ),
   ]
@@ -222,24 +214,6 @@ export function tenancyKernelInputOf(
     ...(peerIsolation ? { peerIsolation: true } : {}),
     bindingLedger,
   }
-}
-
-/**
- * DJ-WIRE-ANCHOR F3: a read `victim_seed` record's custody planted row (only a sealed `owned` `DbPlant` custody slot ever
- * stamps one) with the wire address carrier its pk rides on the record's own mint exchange ({@link carriedPlantedRowOf}),
- * so the kernel's `plantedRowSlot` reads it as `custody`; a row no unique carrier rides keeps its bare `{ table, pk }`
- * (the kernel never binds it). Every other record is returned unchanged.
- */
-function withPlantedRowCarrier(
-  m: HostCanaryMintRecord,
-  exchanges: readonly RecordedRoundExchange[],
-): HostCanaryMintRecord {
-  const mint =
-    m.purpose === 'victim_seed' && m.plantedRow
-      ? exchanges.find(e => e.exchangeId === m.mintedInExchangeId)
-      : undefined
-  const row = mint && m.plantedRow ? carriedPlantedRowOf(m.plantedRow, mint) : null
-  return row ? { ...m, plantedRow: row } : m
 }
 
 /** A tenancy kernel evaluation whose whole input is sealed ({@link judgeTenancyCanary} reads nothing else). */
