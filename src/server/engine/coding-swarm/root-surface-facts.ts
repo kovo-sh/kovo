@@ -38,6 +38,8 @@ export interface RootHostSummary {
   readonly unsentAllowedPaths: number
   /** Path the latest `route-coverage.json` spill is read at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
+  /** Answered sends per HTTP method (`RouteLedgerTally.verbsSent`; a method nobody sent is absent). */
+  readonly verbsSent: Readonly<Record<string, number>>
   readonly spendUsd: number
   readonly budgetUsd: number
   /** Seconds to the run deadline (`null`: no deadline). */
@@ -146,6 +148,7 @@ export function rootHostSummaryOf(s: RootSurface): RootHostSummary {
     getOnlyPaths: surface.getOnlyPaths,
     unsentAllowedPaths: surface.unsentAllowedPaths,
     routeCoverageFile: s.routeCoverageFile,
+    verbsSent: surface.verbsSent,
     spendUsd: host.spendUsd(),
     budgetUsd: s.budgetUsd,
     secondsLeft: s.secondsLeft,

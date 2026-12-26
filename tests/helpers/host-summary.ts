@@ -10,6 +10,7 @@ export const noHostSummary = (): RootHostSummary => ({
   getOnlyPaths: 0,
   unsentAllowedPaths: 0,
   routeCoverageFile: null,
+  verbsSent: {},
   spendUsd: 0,
   budgetUsd: 1,
   secondsLeft: null,

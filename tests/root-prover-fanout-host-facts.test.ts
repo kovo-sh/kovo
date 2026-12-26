@@ -172,16 +172,21 @@ describe('the unproved facts', () => {
       `unproved_source_routes=1 (${TARGET}: DELETE /keys/:id) ` +
       `unproved_cross_persona_2xx=1 (reads=0 writes=1) (${TARGET}: DELETE /keys/:id write [alice,bob]) ` +
       `unproved_delete_beside_collection_403=1 (${TARGET}: DELETE /keys/:id [/keys 403: bob])`
+    // The collection only `GET` tried stands beside them: no verdict on the item closes it.
+    const getOnly = `get_only_paths=1 (${TARGET}: /keys [403])`
     const first = renderRootFooterDelta(rootFooterSegments(facts()), FRESH_ROOT_FOOTER)
-    assert.ok(first.text.includes(` ${open} idle_worker_slots=0 `), first.text)
+    assert.ok(first.text.includes(` ${open} ${getOnly} idle_worker_slots=0 `), first.text)
     assert.ok(first.text.indexOf(open) < first.text.indexOf('unvisited_graph_files=2/2'))
     const left = 'left=$10.00 (100%) / none'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
-    assert.equal(again.text, `${left} ${open}`)
+    assert.equal(again.text, `${left} ${open} ${getOnly}`)
     prove('DELETE', '/keys/7')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)
     const none = ['source_routes', 'cross_persona_2xx', 'delete_beside_collection_403']
-    assert.equal(closed.text, `${left} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
-    assert.equal(renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text, left)
+    assert.equal(closed.text, `${left} ${getOnly} ${none.map(k => `unproved_${k}=none`).join(' ')}`)
+    assert.equal(
+      renderRootFooterDelta(rootFooterSegments(facts()), closed.state).text,
+      `${left} ${getOnly}`,
+    )
   })
 })

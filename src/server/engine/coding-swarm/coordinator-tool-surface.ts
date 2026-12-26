@@ -93,7 +93,8 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'is {activeChildren, maxChildren, queuedFinders, queuedProvers, liveRoutes (a count), getOnlyPaths ' +
     '(count of paths no state-changing method was sent to), unsentAllowedPaths (count of paths whose Allow header names a ' +
     'method nobody sent), routeCoverageFile (route-coverage.json: ' +
-    'one raw row per operation, sent or not, and each such path), spendUsd, budgetUsd, secondsLeft}. ' +
+    'one raw row per operation, sent or not, and each such path), verbsSent (answered sends per HTTP method; ' +
+    'an absent method was never sent), spendUsd, budgetUsd, secondsLeft}. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

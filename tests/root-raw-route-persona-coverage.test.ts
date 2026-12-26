@@ -216,6 +216,7 @@ describe('Root dynamic observation: raw route summary, remaining wall time, free
         getOnlyPaths: 0,
         unsentAllowedPaths: 0,
         routeCoverageFile: '/kovo-shared/route-coverage.json',
+        verbsSent: {},
         spendUsd: 0.5,
         budgetUsd: 2,
         secondsLeft: 480,
