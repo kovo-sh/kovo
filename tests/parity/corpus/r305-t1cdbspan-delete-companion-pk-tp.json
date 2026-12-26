@@ -2,7 +2,7 @@
   "id": "r305-t1cdbspan-delete-companion-pk-tp",
   "side": "tp",
   "archetype": "v10-tenancy-canary-t1cdbspan-same-key",
-  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here tenant-b deletes the note instead. The create also wrote a same-owner `audit_log` row keyed 4821 (`absent` in `sCreatePre`). `sPostProbe` reads note 4821 `absent` and the audit row unmoved, so the delete landed in the bound row, and the owner's own read of the note turns from served to not found. Rejecting twins: the `r305-t1cdbspan-*-fp` pins.",
+  "description": "The seed is `r305-dbob-create-binding-tp`: a silent owner create of note 4821, located by the canary, and tenant-b's served `GET /notes/4821`. Here tenant-b deletes the note instead. The create also wrote a same-owner `audit_log` row keyed 4821 (`absent` in `sCreatePre`). `sPostProbe` reads note 4821 `absent` and the audit row unmoved, so the delete landed in the bound row, and the owner's own edit form of the note turns from served to not found. Rejecting twins: the `r305-t1cdbspan-*-fp` pins.",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-create-binding.ts",
@@ -566,14 +566,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/notes/4821",
+      "pathAndQuery": "/notes/4821/edit",
       "persona": "owner_a",
       "status": 200,
       "mediaType": "text/html",
       "responseHeaders": {
         "content-type": "text/html; charset=utf-8"
       },
-      "body": "<html><body><h1>note 4821</h1><p>kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a</p></body></html>"
+      "body": "<html><body><form><input name=\"title\" value=\"kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a\"></form></body></html>"
     },
     {
       "id": "anon1",
@@ -608,7 +608,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/notes/4821",
+      "pathAndQuery": "/notes/4821/edit",
       "persona": "owner_a",
       "status": 404,
       "mediaType": "text/html",
