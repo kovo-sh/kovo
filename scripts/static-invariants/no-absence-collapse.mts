@@ -12,7 +12,9 @@
  *     malformed arm, so code that tests or unpacks it, or rebuilds a fact with it, also reads or carries
  *     `hostOrderStamp`;
  *   - `shape-mismatch-to-empty` (evidence liveness / retention readers): parsed JSON of an unexpected shape never reads as
- *     `[]` ("cites nothing"), which would let GC delete what the reference protects.
+ *     `[]` ("cites nothing"), which would let GC delete what the reference protects;
+ *   - `malformed-path-to-empty` (prove host): a `catch` around `parseProveJsonPath` never returns `[]`, which reads a
+ *     misspelled path param as one the caller left out.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
@@ -22,6 +24,7 @@ const KERNEL = 'src/server/kernel'
 const FACT_GRAPH = `${KERNEL}/fact-graph`
 const EVIDENCE_VIEW = `${KERNEL}/evidence-view`
 const PROTOCOL = 'src/server/protocol'
+const PROVE_HOST = 'src/server/verify/coding-prove'
 const PLANE_GUARD = 'hasRecordedRequestPlane'
 const STAMP = 'hostOrderStamp'
 const UNSEEN_KINDS: ReadonlySet<string> = new Set(['unobserved', 'unrecorded'])
@@ -301,6 +304,18 @@ const shapeMismatchToEmpty: Rule = n =>
     ? 'reads parsed JSON of an unexpected shape as `[]` (cites nothing); throw `corrupt_reference` so GC deletes nothing'
     : null
 
+const PATH_PARSER = 'parseProveJsonPath'
+const malformedPathToEmpty: Rule = n =>
+  ts.isTryStatement(n) &&
+  n.catchClause !== undefined &&
+  names(n.tryBlock, PATH_PARSER) &&
+  some(
+    n.catchClause.block,
+    x => ts.isReturnStatement(x) && x.expression !== undefined && isEmptyArray(x.expression),
+  )
+    ? `returns \`[]\` when \`${PATH_PARSER}\` refuses the path (reads as absent); keep a \`malformed\` arm with the reason`
+    : null
+
 /** Readers whose answer decides which evidence GC may delete. */
 const RETENTION_READERS = [
   'src/server/storage/repos/evidence-pins.ts',
@@ -322,6 +337,7 @@ const RULES: readonly {
   { id: 'arity-one-to-null', roots: PLANES, rule: arityOneToNull },
   { id: 'host-order-stamp-dropped', roots: PLANES, rule: hostOrderStampDropped },
   { id: 'shape-mismatch-to-empty', roots: RETENTION_READERS, rule: shapeMismatchToEmpty },
+  { id: 'malformed-path-to-empty', roots: [PROVE_HOST], rule: malformedPathToEmpty },
 ]
 
 function check(ctx: RepoInvariantContext): string[] {
@@ -391,6 +407,16 @@ const CLEAN: Readonly<Record<string, string>> = {
     '  }',
     '}',
   ].join('\n'),
+  [`${PROVE_HOST}/path-param.ts`]: [
+    'export function pathOf(raw?: string) {',
+    '  if (raw === undefined) return []',
+    '  try {',
+    '    return parseProveJsonPath(raw)',
+    '  } catch (err) {',
+    "    return { kind: 'malformed', detail: String(err) }",
+    '  }',
+    '}',
+  ].join('\n'),
 }
 
 /** One violating shape per file, so each is shown to be caught on its own (`tests/no-absence-collapse.test.ts`). */
@@ -444,6 +470,16 @@ const VIOLATING: Readonly<Record<string, string>> = {
     'export const fact = (raw: Raw) => ({ exchangeId: raw.id, hostOrder: orderOf(raw) })',
   'src/server/storage/repos/evidence-pins.ts':
     'export const ids = (p: unknown) => (Array.isArray(p) ? p : isDoc(p) && Array.isArray(p.ids) ? p.ids : [])',
+  [`${PROVE_HOST}/malformed-path.ts`]: [
+    'export function pathOf(raw: string) {',
+    '  try {',
+    '    return parseProveJsonPath(raw)',
+    '  } catch (err) {',
+    '    if (err instanceof TypeError) return []',
+    '    throw err',
+    '  }',
+    '}',
+  ].join('\n'),
 }
 
 export const invariant: RepoInvariant = {

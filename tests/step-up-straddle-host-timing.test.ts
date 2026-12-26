@@ -7,7 +7,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
-import { stepUpContractCustodyRequest } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import {
+  hostRequestBodyPlaneOf,
+  stepUpContractCustodyRequest,
+} from '../src/server/verify/inline/non-authz-dispatch.ts'
 import { dispatchNonAuthzCustody } from './helpers/non-authz-custody-dispatch.ts'
 import { PRE_W1_ARM_IDENTITY } from './helpers/pre-w1-arm-identity.ts'
 
@@ -88,6 +91,65 @@ function choreography(
   onRequest(req)
   return dispatchNonAuthzCustody(req)
 }
+
+/** The same in-session deletion sent as a form post; `unauthBody` is the credential-free control's own body. */
+function formChoreography(unauthBody: string) {
+  const form = (f: HostExchangeFact): HostExchangeFact => ({
+    ...f,
+    requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+  })
+  const wrong = {
+    ...form(
+      factOf(10, 'POST', DEL, 'alice', 403, [0, 10], 'confirm=true&otp=000000', { error: 'otp' }),
+    ),
+    responseHeaders: { ...JSON_HDR, otp: 'required; app' },
+  }
+  const unauth = form(factOf(20, 'POST', DEL, null, 401, [20, 30], unauthBody, { error: 'auth' }))
+  const before = factOf(30, 'GET', ITEM, 'alice', 200, [40, 50], null, { item: { id: 42 } })
+  const probe = form(
+    factOf(40, 'POST', DEL, 'alice', 200, [60, 70], 'confirm=true', { status: 'mfa_required' }),
+  )
+  const after = factOf(50, 'GET', ITEM, 'alice', 404, [80, 100], null, { error: 'not_found' })
+  const req = stepUpContractCustodyRequest({
+    effect: 'resource_deletion',
+    statePath: ['item', 'id'],
+    wrongFactorControl: wrong,
+    unauthControl: unauth,
+    beforeStateReadback: before,
+    factorlessProbe: probe,
+    afterStateReadback: after,
+    transcript: [wrong, unauth, before, probe, after],
+    credentialFingerprintOf: p => (p === null ? null : `fp-${p}`),
+  })
+  assert.ok(req?.input.oracle === 'step_up_bypass', 'factor twin attested')
+  return { input: req.input.input, verdict: dispatchNonAuthzCustody(req) }
+}
+
+describe('step-up arms carry the wire request body (nkts-06-01)', () => {
+  it('vulnerable: a form-encoded factor-less deletion reaches the kernel with its body and confirms', () => {
+    const { input, verdict } = formChoreography('confirm=true')
+    assert.ok(input.effect === 'resource_deletion')
+    assert.equal(input.factorlessProbe?.requestBody, 'confirm=true')
+    assert.equal(input.wrongFactorControl?.requestBody, 'confirm=true&otp=000000')
+    assert.ok(!('requestBody' in input.beforeStateReadback!), 'a bodyless read stays bodyless')
+    assert.equal(verdict.confirmed, true, verdict.reasonCode)
+  })
+
+  it('clean twin: a credential-free control that posted another form body never binds', () => {
+    const { verdict } = formChoreography('confirm=false')
+    assert.equal(verdict.confirmed, false)
+  })
+
+  it('every non-null body keeps its wire text; only a JSON one adds a parsed record', () => {
+    assert.deepEqual(hostRequestBodyPlaneOf(null), { requestBodyPlane: 'none' })
+    assert.deepEqual(hostRequestBodyPlaneOf(''), { requestBodyPlane: 'wire', requestBody: '' })
+    assert.deepEqual(hostRequestBodyPlaneOf('{ "a": 1 }'), {
+      requestBodyPlane: 'wire',
+      requestBody: '{ "a": 1 }',
+      requestJson: { a: 1 },
+    })
+  })
+})
 
 describe('step-up straddle veto via host timing (@kernel)', () => {
   it('an uncited DELETE straddling the after-readback vetoes the confirmation', () => {

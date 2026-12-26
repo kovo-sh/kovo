@@ -240,13 +240,40 @@ export interface StepUpCustodyArms {
   readonly credentialFingerprintOf: (persona: string | null) => string | null
 }
 
+/**
+ * The request body of a host-built step-up arm. `requestJson` exists only beside the wire text it was parsed from: the
+ * kernel seals a body it cannot see as `no body sent`, so a form or other non-JSON body must travel as `requestBody`.
+ */
+type HostRequestBodyPlane =
+  | {
+      readonly requestBodyPlane: 'none'
+      readonly requestBody?: never
+      readonly requestJson?: never
+    }
+  | {
+      readonly requestBodyPlane: 'wire'
+      readonly requestBody: string
+      readonly requestJson?: unknown
+    }
+
+export function hostRequestBodyPlaneOf(
+  rawRequestBody: string | null | undefined,
+): HostRequestBodyPlane {
+  if (rawRequestBody === null || rawRequestBody === undefined) return { requestBodyPlane: 'none' }
+  const requestJson = safeJsonParse<unknown>(rawRequestBody, undefined)
+  return {
+    requestBodyPlane: 'wire',
+    requestBody: rawRequestBody,
+    ...(requestJson !== undefined ? { requestJson } : {}),
+  }
+}
+
 function stepUpArmOf(
   f: WithRecordedRequestPlane<Readonly<HostExchangeFact>>,
   fingerprintOf: (persona: string | null) => string | null,
   tag: StepUpFactorTag = UNTAGGED_STEP_UP_ARM,
 ) {
-  const requestJson = safeJsonParse<unknown>(f.rawRequestBody ?? '', undefined),
-    responseJson = safeJsonParse<unknown>(f.rawResponseBody ?? '', undefined)
+  const responseJson = safeJsonParse<unknown>(f.rawResponseBody ?? '', undefined)
   return {
     exchangeId: f.exchangeId,
     seq: f.seq,
@@ -254,7 +281,7 @@ function stepUpArmOf(
     method: f.method,
     pathAndQuery: f.pathAndQuery,
     status: f.status,
-    ...(requestJson !== undefined ? { requestJson } : {}),
+    ...hostRequestBodyPlaneOf(f.rawRequestBody),
     ...(responseJson !== undefined ? { responseJson } : {}),
     principalId: f.actor,
     credentialFingerprint: fingerprintOf(f.actor),
