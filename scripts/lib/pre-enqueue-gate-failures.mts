@@ -2,13 +2,15 @@
  * The recorded gate failures of a pre-enqueue check whose tests are selected on a pool node. Only the coordinator holds
  * the train state (gate-failure-history.mts), so it resolves the history for the checked branch once and sends the
  * result as one `--gate-failures <json>` argument of the node's plan and unsharded `tree` commands:
- * `{"overlap":[<test file>...],"recent":[<test file>...],"recentOnce":[<test file>...],"unreadable":<n>}`. Test file names only: never ledger rows,
- * branch names or host paths.
+ * `{"overlap":[<test file>...],"recent":[<test file>...],"recentOnce":[<test file>...],"unreadable":<n>}`.
+ * Test file names only: never ledger rows, branch names or host paths.
  *
  * The node checks every name with the shard list's path rule (`parseShardTestList`); a malformed argument is a usage
  * error, never an empty history. A node that got the argument never reads its own state. A checkout older than the
- * argument ignores it (both node CLIs look up only the flags they know) and selects as it did before. An empty
- * `recentOnce` is left out, and an absent one reads as empty. A coordinator older than the field sends none: its `recent` holds every recent failure, and all of them stay must-run.
+ * argument ignores it (both node CLIs look up only the flags they know) and selects as it did before.
+ *
+ * An empty `recentOnce` is left out, and an absent one reads as empty. A coordinator older than the field sends none: its
+ * `recent` holds every recent failure, and all of them stay must-run.
  */
 import { parseShardTestList } from './gate-batch-dispatch.mts'
 import {
