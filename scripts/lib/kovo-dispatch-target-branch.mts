@@ -6,8 +6,9 @@
  *      fast-forward moves the ref by compare-and-swap; anything else is a `--no-edit` ort merge inside a
  *      clean temporary detached worktree (removed in `finally`), then a CAS `update-ref`. A branch checked
  *      out in a clean worktree merges in place; a dirty one, or a genuine conflict, fails with a clear line.
- *   1b. A sync conflict always runs ONE nested implement job onto the branch (`resolveTargetSyncConflict`; its
- *      landing passes the target preflight gate incl. typecheck), then TARGET_SYNC re-runs and must come back
+ *   1b. A sync conflict always runs ONE nested implement job onto the branch (`resolveTargetSyncConflict`), leased
+ *      on the conflicted files plus the files both sides changed (`resolverLease`), so a failed preflight gate gets the
+ *      normal bounded repair round (kovo-dispatch-preflight-repair.mts) inside that fence. Then TARGET_SYNC re-runs and must come back
  *      clean, else the dispatch aborts TARGET_SYNC_FAILED and `recordTargetSyncFailure` ledgers one
  *      `target_sync_failed` row for `merge-queue-daemon.mjs --status`. An external `--repo` always holds, so its
  *      conflict is ledgered without a resolver. `--no-target-sync` (held experiments: keep the base, never with
@@ -21,13 +22,20 @@
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { join } from 'node:path'
+import { isAgentDocPath } from './agent-docs-dispatch.mts'
+import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { splitTrainOwned } from './merge-train-owned-paths.mts'
 import { generatedRawFactsLine } from './raw-facts-justification.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
+import {
+  readFailedCheck,
+  unresolvedFields,
+  writeResolverRetry,
+} from './kovo-dispatch-target-sync-report.mts'
 
 type GitResult = { code: number; stdout: string; stderr?: string }
 export type Git = (cwd: string, args: string[]) => GitResult
@@ -81,6 +89,15 @@ export type TargetSync =
   /** Merged with every conflicted file train-owned: main's copy taken for each `waived` file (never silent). */
   | { ok: true; status: 'merged-train-owned'; sha: string; line: string; waived: string[] }
   | { ok: false; status: 'conflict'; line: string; upstream: Upstream; files: string[] }
+  /** A conflict its resolver job left unsynced: what failed, on which files, and the command that retries it. */
+  | {
+      ok: false
+      status: 'unresolved'
+      line: string
+      files: readonly string[]
+      failedCheck: string
+      retry: string
+    }
   | { ok: false; status: 'failed'; line: string }
 
 type SyncInput = {
@@ -308,13 +325,18 @@ export type ResolverRequest = {
   upstream: Upstream
   files: string[]
   kernelFiles: string[]
+  /** The job's file lease (`resolverLease`): the fence of its repair round. */
+  lease: string[]
   /** Full child argv (`<kovo-dispatch.mjs> ...flags`), run with `process.execPath`. */
   argv: string[]
 }
-export type ResolverRun = (req: ResolverRequest) => Promise<{ exit: number }>
+/** `failedCheck`: the gate check the job's own output names, null when it named none. */
+export type ResolverRun = (
+  req: ResolverRequest,
+) => Promise<{ exit: number; failedCheck: string | null }>
 
 /**
- * Fresh `agents/<stream>` per attempt (a stale resolver branch is never resumed): `tsync-<ref slug>_<UTC stamp>`.
+ * Fresh `agents/<stream>` per conflict (only its own retry script resumes one): `tsync-<ref slug>_<UTC stamp>`.
  * A resolver is a conflict merge, never a cutover: the slug and stamp join with `_` (no `-` after `tsync-`), so a
  * target named `*-cutover`, `*-delete-*` or `retire` never makes the resolver stream cutover-shaped.
  */
@@ -360,8 +382,51 @@ export function targetKernelFiles(
   }
 }
 
+/** Files both `ref` and `upstreamSha` changed since their merge base (sorted), or null when git cannot say. */
+export function bothSidesChanged(
+  repoRoot: string,
+  ref: string,
+  upstreamSha: string,
+): string[] | null {
+  const ours = kernelReview.branchChangedFiles(repoRoot, ref, { base: upstreamSha })
+  const theirs = kernelReview.branchChangedFiles(repoRoot, upstreamSha, { base: ref })
+  if (!ours || !theirs) return null
+  const upstream = new Set(theirs)
+  return ours.filter(f => upstream.has(f)).sort()
+}
+
+/** A path `--lease a,b` cannot carry as a literal glob (glob syntax, a list separator). */
+const NOT_A_LITERAL_GLOB_RE = /[*?{}[\]!\\,]/
+
+/**
+ * The resolver's lease: the conflicted files plus the files both sides changed. Left out (and named via `say`): paths
+ * no worker lease may name (train-regenerated artifacts, agent docs: a lease naming one refuses the launch) and paths
+ * that are no literal glob. Kernel files stay: the kernel lane, not the lease, decides whether they may change.
+ */
+export function resolverLease(
+  repoRoot: string,
+  ref: string,
+  c: TargetSyncConflict,
+  say: (line: string) => void,
+): string[] {
+  const both = bothSidesChanged(repoRoot, ref, c.upstream.sha)
+  if (!both)
+    say(
+      `[kovo-dispatch] TARGET_SYNC_LEASE_NARROWED target=${ref} (git diff failed; conflicted files only)`,
+    )
+  const all = [...new Set([...c.files, ...(both ?? [])])].sort()
+  const barred = (f: string) =>
+    isAutofixOwnedLeasePath(f) || isAgentDocPath(f) || NOT_A_LITERAL_GLOB_RE.test(f)
+  const omitted = all.filter(barred)
+  if (omitted.length)
+    say(`[kovo-dispatch] TARGET_SYNC_LEASE_OMITTED target=${ref} files=${omitted.join(',')}`)
+  return all.filter(f => !barred(f))
+}
+
 /** The resolver's brief: the exact upstream sha + conflicted files, one attempt, no unrelated edits. */
-export function resolverBrief(req: Omit<ResolverRequest, 'argv' | 'stream'>): string {
+export function resolverBrief(
+  req: Pick<ResolverRequest, 'ref' | 'upstream' | 'files' | 'kernelFiles'>,
+): string {
   const { ref, upstream: u, files, kernelFiles } = req
   return [
     `# Target-sync merge resolution: \`${ref}\``,
@@ -374,13 +439,15 @@ export function resolverBrief(req: Omit<ResolverRequest, 'argv' | 'stream'>): st
     `1. Run \`git merge --no-edit ${u.sha}\`.`,
     '2. Resolve exactly these conflicted files, keeping the intent of BOTH sides:',
     ...files.map(f => `   - \`${f}\``),
-    '3. Touch other files only to fix a typecheck error the merge itself introduced.',
+    '   A generated JSON that also conflicts is not listed: take the upstream copy (`git checkout --theirs`).',
+    '3. Touch other files only to fix a typecheck error the merge itself introduced. Never raise a ratchet',
+    '   baseline above the upstream copy: change the code the check flags instead.',
     '4. Run `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`, then `git commit --no-edit`.',
     '',
     kernelFiles.length
       ? `Kernel-lane files in this branch's diff (edit only to resolve the merge): ${kernelFiles.join(', ')}`
       : 'No kernel-lane files are in this diff; do not edit any.',
-    'One attempt only: never push, rebase or merge any other ref. If the merge cannot be resolved',
+    'Never push, rebase or merge any other ref. If the merge cannot be resolved',
     'safely, run `git merge --abort` and stop without committing.',
     '',
   ].join('\n')
@@ -415,7 +482,8 @@ function resolverKernelFlags(lane: ResolverKernelLane): string[] {
 export type ResolverPool = 'auto' | 'local' | 'remote'
 
 /**
- * Child argv: one opus implement job onto `<ref>` (no nested sync, no repair/escalation retries). Placement
+ * Child argv: one leased opus implement job onto `<ref>` (no nested sync, no escalation; the normal repair budget).
+ * An empty lease (every file barred, see `resolverLease`) stays unleased: its gate failure is then final. Placement
  * follows the parent's `--pool` (a registry with `local` disabled places it remote); the upstream sha the worker
  * merges always rides the remote in.bundle via `--extra-ref` (ignored by a local placement).
  */
@@ -426,6 +494,7 @@ export function resolverArgv(o: {
   stream: string
   briefPath: string
   kernelLane: ResolverKernelLane
+  lease: readonly string[]
   pool: ResolverPool
   upstreamSha: string
 }): string[] {
@@ -444,13 +513,17 @@ export function resolverArgv(o: {
       // Explicit landing decision (the default): the resolved merge fast-merges onto `<ref>`, never main.
       '--auto-merge',
     ],
-    ...['--target-branch', o.ref, NO_TARGET_SYNC_FLAG, '--auto-repair', '0', '--no-auto-escalate'],
+    ...['--target-branch', o.ref, NO_TARGET_SYNC_FLAG, '--no-auto-escalate'],
+    ...(o.lease.length ? ['--lease', o.lease.join(',')] : []),
     ...['--pool', o.pool, '--extra-ref', o.upstreamSha],
     ...resolverKernelFlags(o.kernelLane),
   ]
 }
 
-/** Production resolver: the real kovo-dispatch child, output relayed to `write`. */
+/**
+ * Production resolver: the real kovo-dispatch child, output relayed to `write`. It runs verbose: the compact terminal
+ * view drops middle lines, and with them the cause line `failedCheck` is read from.
+ */
 export function spawnResolverDispatch(o: {
   cwd: string
   env: NodeJS.ProcessEnv
@@ -462,24 +535,27 @@ export function spawnResolverDispatch(o: {
     new Promise(done => {
       const child = spawn(process.execPath, req.argv, {
         cwd: o.cwd,
-        env: o.env,
+        env: { ...o.env, KOVO_DISPATCH_VERBOSE: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
+      let failedCheck: string | null = null
+      let partial = ''
       child.stdout?.on('data', c => o.write(String(c)))
-      child.stderr?.on('data', c => o.write(String(c)))
+      child.stderr?.setEncoding('utf8').on('data', (c: string) => {
+        o.write(c)
+        const lines = `${partial}${c}`.split('\n')
+        partial = lines.pop() ?? ''
+        for (const l of lines) failedCheck = readFailedCheck(l, req.stream) ?? failedCheck
+      })
       child.once('error', err => {
         o.write(`[kovo-dispatch] TARGET_SYNC_RESOLVE_SPAWN_ERROR ${err?.message ?? err}\n`)
-        done({ exit: 1 })
+        done({ exit: 1, failedCheck })
       })
-      child.once('close', (code, signal) => done({ exit: code ?? (signal ? 128 : 1) }))
+      child.once('close', (code, signal) => done({ exit: code ?? (signal ? 128 : 1), failedCheck }))
     })
 }
 
-/**
- * The default for every TARGET_SYNC conflict: ONE resolver job, then `resync()` must report a clean
- * sync. Returns the final TargetSync (a `failed` one names the resolver stream; its branch is kept).
- */
-export async function resolveTargetSyncConflict(input: {
+interface ResolveInput {
   conflict: TargetSyncConflict
   ref: string
   repoRoot: string
@@ -491,20 +567,21 @@ export async function resolveTargetSyncConflict(input: {
   resync: () => Promise<TargetSync>
   say: (line: string) => void
   now?: () => Date
-}): Promise<TargetSync> {
-  const { conflict: c, ref, run, resync, say } = input
+}
+
+/** One resolver job for `c`, ready to run: its request, its brief on disk and the command that relaunches it. */
+function prepareResolver(input: ResolveInput, c: TargetSyncConflict) {
+  const { ref, repoRoot, say } = input
   const stream = resolverStream(ref, (input.now ?? (() => new Date()))())
-  const kernelFiles = targetKernelFiles(input.repoRoot, ref, c, say)
-  const fail = (why: string): TargetSync => ({
-    ok: false,
-    status: 'failed',
-    line: `${ref}: ${why}`,
-  })
-  const dir = mkdtempSync(join(input.scratchRoot, 'kovo-target-sync-resolve-'))
+  const kernelFiles = targetKernelFiles(repoRoot, ref, c, say)
+  const kernelLane = resolverKernelLane(kernelFiles)
+  const lease = resolverLease(repoRoot, ref, c, say)
+  const dir = join(input.scratchRoot, stream)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
   const briefPath = join(dir, 'brief.md')
   const base = { ref, upstream: c.upstream, files: c.files, kernelFiles }
-  writeGeneratedBrief(briefPath, resolverBrief(base))
-  const kernelLane = resolverKernelLane(kernelFiles)
+  const brief = resolverBrief(base)
+  writeGeneratedBrief(briefPath, brief)
   const argv = resolverArgv({
     script: input.script,
     repo: input.repo,
@@ -512,28 +589,68 @@ export async function resolveTargetSyncConflict(input: {
     stream,
     briefPath,
     kernelLane,
+    lease,
     pool: input.pool,
     upstreamSha: c.upstream.sha,
   })
+  const req: ResolverRequest = { ...base, stream, lease, argv }
+  const retry = writeResolverRetry(dir, repoRoot, argv)
+  /** The kept branch already holds the merge: a retry must go straight at the check that failed. */
+  const noteFailure = (failedCheck: string) =>
+    writeGeneratedBrief(
+      briefPath,
+      `${brief}\n## Previous attempt\n\nThis branch may already contain the merge. It failed: ${failedCheck}.\n` +
+        'Fix that on this branch and commit.\n',
+    )
+  return { req, dir, retry, kernelLane, noteFailure }
+}
+
+/**
+ * The default for every TARGET_SYNC conflict: ONE resolver job, then `resync()` must report a clean
+ * sync. Returns the final TargetSync; an `unresolved` one names the failed check, the conflicting files and the
+ * command that retries it (the resolver's branch, brief and retry script are kept for it).
+ */
+export async function resolveTargetSyncConflict(input: ResolveInput): Promise<TargetSync> {
+  const { conflict: c, ref, run, resync, say } = input
+  const job = prepareResolver(input, c)
+  const { stream, lease } = job.req
+  const unresolved = (
+    why: string,
+    u: { files: readonly string[]; failedCheck: string; retry: string },
+  ): TargetSync => ({
+    ok: false,
+    status: 'unresolved',
+    line: `${ref}: ${why} ${unresolvedFields(u)}`,
+    ...u,
+  })
   say(
     `[kovo-dispatch] TARGET_SYNC_RESOLVE target=${ref} upstream=${c.upstream.ref}@${c.upstream.sha.slice(0, 8)} ` +
-      `stream=${stream} pool=${input.pool} attempt=1/1 kernel_lane=${kernelLane.kind} files=${c.files.join(',')}`,
+      `stream=${stream} pool=${input.pool} kernel_lane=${job.kernelLane.kind} files=${c.files.join(',')} ` +
+      `lease=${lease.join(',') || '-'}`,
   )
-  let exit: number
-  try {
-    exit = (await run({ ...base, stream, argv })).exit
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+  const { exit, failedCheck } = await run(job.req)
+  if (exit !== 0) {
+    const check = failedCheck ?? `resolver exit ${exit}, no gate check named`
+    job.noteFailure(check)
+    const u = { files: c.files, failedCheck: check, retry: job.retry }
+    return unresolved(`resolver agents/${stream} exit=${exit} (branch kept)`, u)
   }
-  if (exit !== 0) return fail(`resolver agents/${stream} exit=${exit} (1/1 attempt, branch kept)`)
+  rmSync(job.dir, { recursive: true, force: true })
   const s = await resync()
-  if (!s.ok) return fail(`still not synced after resolver agents/${stream}: ${s.line}`)
-  return {
-    ok: true,
-    status: 'merged',
-    sha: s.sha,
-    line: `${ref} resolved via agents/${stream} at ${s.sha.slice(0, 8)}`,
+  if (s.ok)
+    return {
+      ok: true,
+      status: 'merged',
+      sha: s.sha,
+      line: `${ref} resolved via agents/${stream} at ${s.sha.slice(0, 8)}`,
+    }
+  const still = `still not synced after resolver agents/${stream}`
+  // Upstream moved into a new conflict meanwhile: the retry is a resolver for THAT conflict, prepared but not run.
+  if (s.status === 'conflict') {
+    const { retry } = prepareResolver(input, s)
+    return unresolved(still, { files: s.files, failedCheck: 'merge conflict', retry })
   }
+  return { ok: false, status: 'failed', line: `${ref}: ${still}: ${s.line}` }
 }
 
 /** `kind` of the `--status` ledger row a target sync that stays unsynced after its conflict leaves behind. */
@@ -594,6 +711,9 @@ export async function settleTargetSyncConflict(input: {
       `[kovo-dispatch] ${s.ok ? 'TARGET_SYNC_RESOLVED' : 'TARGET_SYNC_FAILED status=resolve-failed'} ${s.line}`,
     )
   }
-  if (!s.ok) recordTargetSyncFailure({ target: ref, files: c.files, reason: s.line }, input)
+  if (!s.ok) {
+    const files = s.status === 'unresolved' ? s.files : c.files
+    recordTargetSyncFailure({ target: ref, files, reason: s.line }, input)
+  }
   return s
 }
