@@ -217,3 +217,42 @@ test('red revert: a faulted base listing is inconclusive, never "the test file i
     )
   }
 })
+
+test('sibling rebase: a checked-out branch is never moved, but its real conflict still fails at once', t => {
+  const { repo, git, commit } = setup(t)
+  const sibling = (name: string, file: string) => {
+    git('checkout', '-q', '-b', name, 'main')
+    const sha = commit(file, `${name}\n`, name)
+    git('checkout', '-q', 'main')
+    git('worktree', 'add', '-q', join(repo, '..', name.replace('/', '-')), name)
+    return { branch: name, sha }
+  }
+  const clean = sibling('agents/clean', 'clean.txt')
+  const clash = sibling('agents/clash', 'both.txt')
+  const mainSha = commit('both.txt', 'main\n', 'main changes the same file')
+  const failed: string[] = []
+  const lines: string[] = []
+  const settled = rebaseConflictSiblings(
+    [clean, clash],
+    [clean, clash].map(c => ({ branch: c.branch, status: MERGE_STATUS.CONFLICT_DEFERRED })),
+    () => ({ landed: [], requeued: [clean.branch], failed: [], stale: [clash.branch] }),
+    {
+      queue: {
+        withQueue: () => assert.fail('a checked-out branch ref is never moved'),
+        markFailed: (branch, _sha, o) => failed.push(`${branch}: ${o.reason}`) > 0,
+      },
+      repo,
+      file: 'unused',
+      mainSha,
+      log: l => void lines.push(l),
+    },
+  )
+  assert.deepEqual(failed, [`agents/clash: conflicts with main ${mainSha.slice(0, 12)}: both.txt`])
+  assert.deepEqual(settled, {
+    landed: [],
+    requeued: ['agents/clean'],
+    failed: ['agents/clash'],
+    stale: [],
+  })
+  assert.match(lines[0]!, /branch=agents\/clean outcome=kept .*branch checked out at /)
+})

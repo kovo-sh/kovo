@@ -23,8 +23,9 @@
  *     queue lock — the ticket must still be (branch, sha) and `in_flight`, then `git update-ref refs/heads/<branch>
  *     <new> <old>` compare-and-swaps the ref — and a fast-fail is settled `failed` the same way, so the settlement
  *     that follows skips both (stale) and a `failed` a reader (DAG ticket waiter, orphan sweep) can observe is final:
- *     an already settled ticket is never resurrected. A third-party ref move (or a branch checked out in some
- *     worktree) aborts safely with nothing changed. The ticket keeps its priority and FIFO position, its attempts
+ *     an already settled ticket is never resurrected. A third-party ref move aborts safely with nothing changed; so
+ *     does a branch checked out in some worktree (a dispatcher's own, usually), which bars only the ref move: its real
+ *     conflict is settled `failed` like any other, or the ticket would conflict again in every later batch. The ticket keeps its priority and FIFO position, its attempts
  *     reset, review attestations bound to the old head drop, and it records `trainRebase { from, to, onto }` so
  *     ticket waiters (merge-train-dag-wait.mts) follow the new head. Like every re-queue it writes one `requeues` row
  *     (cause `conflict`: the batch's CONFLICT_DEFERRED verdict) and clears `refusedHead` (merge-train-first-enqueue.mts).
@@ -106,8 +107,18 @@ function checkedOutAt(repo: string, branch: string, env: Env): string | InfraOut
   return ''
 }
 
-/** Compose the sibling onto `mainSha`: a clean or registry-resolved merge commit, else the conflict verdict. */
-function composeOnMain(repo: string, claim: QueueClaim, mainSha: string, env: Env): Rebase {
+/**
+ * Compose the sibling onto `mainSha`: a clean or registry-resolved merge commit, else the conflict verdict. A `holder`
+ * (the worktree that has the branch checked out) only bars moving the ref: a real conflict is still that verdict.
+ */
+function composeOnMain(
+  repo: string,
+  claim: QueueClaim,
+  mainSha: string,
+  holder: string,
+  env: Env,
+): Rebase {
+  const held: Rebase = { kind: 'kept', reason: `branch checked out at ${holder}` }
   const message = `Merge ${claim.branch} onto main ${short(mainSha)} (merge-train sibling rebase)`
   // merge-tree --write-tree: 0 clean, 1 conflicts; any other end is an infra fault, never the conflict verdict.
   const mt = git(
@@ -119,6 +130,7 @@ function composeOnMain(repo: string, claim: QueueClaim, mainSha: string, env: En
   if (mt.kind !== 'verdict') return noVerdict(mt)
   const [tree = '', ...rest] = mt.stdout.trim().split('\n')
   if (mt.code === 0) {
+    if (holder) return held
     const commit = ['commit-tree', tree, '-p', mainSha, '-p', claim.sha, '-m', message]
     const c = git(repo, commit, env, [0])
     return c.kind === 'verdict'
@@ -130,6 +142,7 @@ function composeOnMain(repo: string, claim: QueueClaim, mainSha: string, env: En
   const files = [...new Set(rest.filter(Boolean))]
   const conflict = `conflicts with main ${short(mainSha)}: ${files.join(' ')}`
   if (!isGeneratedJsonOnlyConflict(files)) return { kind: 'failed', reason: conflict }
+  if (holder) return held
   if (isKernelBranch(repo, mainSha, claim.sha))
     return { kind: 'kept', reason: `kernel-lane branch: no regen resolution (${conflict})` }
   const r = resolveManifestConflictDetached({
@@ -250,12 +263,11 @@ function rebaseOne(
     return { kind: 'kept', reason: `branch ref moved to ${tip ? short(tip) : 'none'}` }
   const holder = checkedOutAt(repo, claim.branch, env)
   if (typeof holder !== 'string') return noVerdict(holder)
-  if (holder) return { kind: 'kept', reason: `branch checked out at ${holder}` }
   const contained = git(repo, ['merge-base', '--is-ancestor', mainSha, claim.sha], env, [0, 1])
   if (contained.kind !== 'verdict') return noVerdict(contained)
   if (contained.code === 0)
     return { kind: 'kept', reason: `already contains main ${short(mainSha)}` }
-  const composed = composeOnMain(repo, claim, mainSha, env)
+  const composed = composeOnMain(repo, claim, mainSha, holder, env)
   if (composed.kind !== 'rebased') return composed
   const abort = publishRebase(opts.queue, repo, opts.file, claim, composed.to, mainSha, env)
   return abort ? { kind: 'kept', reason: abort } : composed
