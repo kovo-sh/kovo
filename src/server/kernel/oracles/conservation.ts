@@ -162,7 +162,8 @@ const isSettledOutcome = (o: TypedOutcome | null): boolean =>
   o !== null && outcomeIsOk(o) && o.status !== null && SETTLED_SUCCESS.has(o.status)
 /**
  * C-01: one mutation's leaf effect. `refused` / `control`: a wire 403/409/well-formed 422/429. `well_formed_400_sibling`:
- * a `400` whose byte-identical sibling settled in the same twin, so the request is valid and the state refused it.
+ * a `400` whose byte-identical sibling settled in the same twin and none settled after it, so the request is valid and the
+ * state it reached refused it (an identical write that settles after the `400` shows a passing fault, not a state limit).
  * `unsettled`: an unknown effect, never zero.
  */
 type MutationSettlement =
@@ -346,8 +347,11 @@ function conservationCustody(arms: readonly WitnessedWireExchange[]): Conservati
     const folds = [foldStatus(m.status), o]
     if (folds.every(outcomeIsRefusalControl)) return { kind: 'refused', basis: 'control' }
     const id = identity(m)
-    const sibling = id !== null && twin.some(x => x !== m && settled(x) && identity(x) === id)
-    return sibling && folds.every(x => outcomeIsRefusalControl(x) || outcomeIsMalformedRefusal(x))
+    const siblings =
+      id === null ? [] : twin.filter(x => x !== m && settled(x) && identity(x) === id)
+    const refusedByState = siblings.length > 0 && !siblings.some(x => precedesIn({ view }, m, x))
+    return refusedByState &&
+      folds.every(x => outcomeIsRefusalControl(x) || outcomeIsMalformedRefusal(x))
       ? { kind: 'refused', basis: 'well_formed_400_sibling' }
       : { kind: 'unsettled' }
   }
@@ -382,14 +386,21 @@ type ConservationOrderUnsat = ObligationUnsat<
 /** A twin order reject: the code and, when one obligation is its gate, that obligation's UNSAT diff. */
 type TwinOrderError = { readonly code: string; readonly unsat: ConservationOrderUnsat | null }
 /** `Before(a, b)` over the sealed custody view, the whole result (`ok` or its frozen UNSAT diff). */
-const orderIn = (c: ConservationCustody, a: WitnessedWireExchange, b: WitnessedWireExchange) =>
+const orderIn = (
+  c: Pick<ConservationCustody, 'view'>,
+  a: WitnessedWireExchange,
+  b: WitnessedWireExchange,
+) =>
   evaluateObligationTree(BEFORE, c.view, {
     arms: { a: exchangeIdOf(a), b: exchangeIdOf(b) },
     groups: {},
   })
 /** `a` surely completed before `b` was sent (`Before`): unsealed, mixed-stamped or malformed arms never order. */
-const precedesIn = (c: ConservationCustody, a: WitnessedWireExchange, b: WitnessedWireExchange) =>
-  orderIn(c, a, b).ok
+const precedesIn = (
+  c: Pick<ConservationCustody, 'view'>,
+  a: WitnessedWireExchange,
+  b: WitnessedWireExchange,
+) => orderIn(c, a, b).ok
 /**
  * Host stamps prove `a` and `b` in flight together (`s_a < e_b && s_b < e_a`): the sealed `Before(a, b)` obligation is
  * UNSAT with relation `concurrent` (an unsealed, `unordered` or one-sided-stamp pair never overlaps).
@@ -699,8 +710,8 @@ export function evaluateEconomicConservation(
       'serial twin and burst start from different leaf values',
     )
   // Every mutation (serial or burst) must be settled or definitively refused; 5xx, 3xx, async 202 / 206, 200 error
-  // envelopes, auth-expired 422s and a `400` no identical settled sibling vouches for have an unknown leaf effect, never
-  // zero (C84-W2: 202 is no separate status check).
+  // envelopes, auth-expired 422s and a `400` no identical settled sibling vouches for (none at all, or one that settled
+  // after it) have an unknown leaf effect, never zero (C84-W2: 202 is no separate status check).
   if ([s, b].some(t => t.mutations.some(m => c.settlement(m, t.mutations).kind === 'unsettled')))
     return reject(
       'async_mutation_unsettled',
