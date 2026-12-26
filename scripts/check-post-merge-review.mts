@@ -18,6 +18,8 @@
  *                                                                       its own orphan backstop fails closed at once.
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
+ *   --close and --fail-on-open then mark every coord-backlog `r305-pm-*` row whose findings all settled done
+ *   (scripts/lib/pmr-backlog-reconcile.mts; reported on stderr, never part of the exit code).
  *   node scripts/check-post-merge-review.mts --dispatch-open [--json]   claim + dispatch a fix-forward worker for every
  *                                                                       unowned open P0 (scripts/lib/post-merge-p0-
  *                                                                       dispatch.mts; same path the review child runs)
@@ -486,6 +488,16 @@ async function replayErrors(
   return ok ? 0 : 1
 }
 
+/** Close the coord-backlog rows this ledger has settled (lazy import: listing modes stay dependency-free). */
+async function reconcileBacklog(o: Opts, env: NodeJS.ProcessEnv): Promise<void> {
+  const pmr = await import('./lib/pmr-backlog-reconcile.mts')
+  const backlogPath = pmr.backlogPathForLedger(o.ledger, env)
+  pmr.reconcilePmrBacklogAfterSettle(
+    { backlogPath, pmrLedgerPath: o.ledger },
+    l => void process.stderr.write(`${TAG}: ${l}\n`),
+  )
+}
+
 export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -520,11 +532,12 @@ export async function main(
           ? JSON.stringify({ ok: true, closed: brief(f, null), by })
           : `closed ${f.id} by ${by}`,
       )
-      return 0
     } catch (e) {
       err((e as Error).message)
       return 1
     }
+    await reconcileBacklog(o, env)
+    return 0
   }
   if (o.mode === 'dispatch') return dispatchOpen(o, env)
   if (o.mode === 'replay') {
@@ -561,7 +574,9 @@ export async function main(
         `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending`,
     )
   }
-  return o.mode === 'fail' && !scan.ok ? 1 : 0
+  if (o.mode !== 'fail') return 0
+  await reconcileBacklog(o, env)
+  return scan.ok ? 0 : 1
 }
 
 const isMain = (): boolean => {
