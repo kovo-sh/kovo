@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * fleet-gc — fail-closed, $0 garbage collector for already-merged idle worktrees and stale orphan
- * `kovo-org-sim-*_scratch` Docker volumes, so abandoned worktrees never hold file leases.
+ * fleet-gc — fail-closed, $0 garbage collector for idle worktrees whose commits are safe elsewhere (merged, or kept
+ * by their branch) and stale orphan `kovo-org-sim-*_scratch` Docker volumes, so abandoned worktrees never hold leases.
  *
  *   node scripts/fleet-gc.mts [--dry-run | --apply] [--json] [--min-age-hours <h>]
  *                             [--repo <primary checkout>] [--worktrees-dir <dir>] [--state-dir <dir>]
@@ -11,11 +11,14 @@
  *       (`agents/exp-*`, `agents/c*-cutover`, `agents/pino-*`);
  *   (b) no live `worker-registry.json` row names its path / branch / key and no live process has its cwd or an
  *       argv token inside it (an unreadable registry or unavailable process scan keeps EVERY worktree);
- *   (c) `git merge-base --is-ancestor HEAD origin/main` succeeds, it is clean (no dirty / untracked files, no
- *       merge / rebase / cherry-pick in progress, not locked), and its last activity is older than
- *       `--min-age-hours` (default 2).
- * `--apply` re-gathers each candidate's facts right before `git worktree remove --force`, then runs one
- * `git worktree prune`. Branches are never deleted.
+ *   (c) it is clean (no dirty / untracked files, no merge / rebase / cherry-pick in progress, not locked), and its
+ *       last activity is older than `--min-age-hours` (default 2);
+ *   (d) removing it loses no commit, by one of two rules (the report's `rule`):
+ *       `merged`          `git merge-base --is-ancestor HEAD origin/main` succeeds;
+ *       `idle-on-branch`  not merged, but a local branch is checked out, HEAD is exactly that branch's tip, and the
+ *                         last activity is at least 72h old. A detached unmerged worktree is always kept.
+ * `--apply` re-gathers each candidate's facts (including HEAD = branch tip) right before
+ * `git worktree remove --force`, then runs one `git worktree prune`. Branches are never deleted.
  *
  * A Docker volume is removed ONLY when its name matches `^kovo-org-sim-[^/]+_scratch$`, it has 0 attached
  * containers (running or stopped), and it was created more than 24h ago. A missing `docker` binary skips the
@@ -39,6 +42,8 @@ import { resolveLocalPath } from './lib/kovo-paths.mts'
 
 const HOUR_MS = 3_600_000
 const WORKTREE_MIN_AGE_FALLBACK_MS = 2 * HOUR_MS
+/** An unmerged worktree whose branch keeps its commits must be idle for at least this long before it is removed. */
+const UNMERGED_IDLE_MS = 72 * HOUR_MS
 /** Orphan sim volumes must be strictly older than this before they are pruned. */
 export const VOLUME_MIN_AGE_MS = 24 * HOUR_MS
 const SUBPROCESS_TIMEOUT_MS = 30_000
@@ -72,6 +77,8 @@ export interface WorktreeFacts {
   locked: boolean
   /** `merge-base --is-ancestor HEAD origin/main`: true merged, false not, null probe failed. */
   merged: boolean | null
+  /** Commit of the checked-out local branch; null when detached, unresolvable or not probed (never "on its tip"). */
+  branchTip: string | null
   dirty: boolean | null
   operationInProgress: boolean | null
   /** Epoch ms of the most recent activity (HEAD commit, index / HEAD / dir mtime), null if unknown. */
@@ -85,13 +92,15 @@ export interface LiveHolders {
   processes: ReadonlyArray<{ pid: number; cwd: string | null; argv: readonly string[] }>
 }
 
-export interface WorktreePlanEntry {
+/** Why removing a worktree loses no commit: HEAD is in origin/main, or its idle branch keeps it. */
+export type WorktreePruneRule = 'merged' | 'idle-on-branch'
+
+export type WorktreePlanEntry = {
   path: string
   branch: string | null
   head: string | null
-  action: GcAction
   reasons: string[]
-}
+} & ({ action: 'prune'; rule: WorktreePruneRule } | { action: 'keep'; rule: null })
 
 export interface WorktreeGcInput {
   worktrees: readonly WorktreeFacts[]
@@ -118,6 +127,15 @@ function tokenReferences(token: string, path: string): boolean {
 
 export function isHeldBranch(branch: string | null): boolean {
   return branch != null && HELD_BRANCH_RES.some(re => re.test(branch))
+}
+
+/** The rule that makes removal lose no commit, or null (`merged === null` is a failed probe: never safe). */
+function pruneRule(wt: WorktreeFacts, now: number): WorktreePruneRule | null {
+  if (wt.merged === null) return null
+  if (wt.merged) return 'merged'
+  const onBranchTip = wt.branch !== null && wt.head !== null && wt.branchTip === wt.head
+  const idle = wt.lastActivityMs !== null && now - wt.lastActivityMs >= UNMERGED_IDLE_MS
+  return onBranchTip && idle ? 'idle-on-branch' : null
 }
 
 /** Pure: classify every worktree as prune / keep with the reasons that keep it. */
@@ -149,20 +167,17 @@ export function planWorktreeGc(input: WorktreeGcInput): WorktreePlanEntry[] {
       if (procs.length > 0) reasons.push(`live-process:${procs.map(p => p.pid).join(',')}`)
     }
     if (wt.head == null) reasons.push('head-unknown')
-    if (wt.merged === null) reasons.push('merge-check-failed')
-    else if (!wt.merged) reasons.push('not-merged')
+    const rule = pruneRule(wt, now)
+    if (rule === null) reasons.push(wt.merged === null ? 'merge-check-failed' : 'not-merged')
     if (wt.dirty === null) reasons.push('status-failed')
     else if (wt.dirty) reasons.push('dirty')
     if (wt.operationInProgress !== false) reasons.push('operation-in-progress')
     if (wt.lastActivityMs === null) reasons.push('age-unknown')
     else if (now - wt.lastActivityMs < minAgeMs) reasons.push('recent-activity')
-    return {
-      path: wt.path,
-      branch: wt.branch,
-      head: wt.head,
-      action: reasons.length === 0 ? 'prune' : 'keep',
-      reasons,
-    }
+    const entry = { path: wt.path, branch: wt.branch, head: wt.head, reasons }
+    return rule !== null && reasons.length === 0
+      ? { ...entry, action: 'prune', rule }
+      : { ...entry, action: 'keep', rule: null }
   })
 }
 
@@ -272,6 +287,7 @@ function worktreeFacts(
     isPrimary,
     locked: wt.locked,
     merged: null,
+    branchTip: null,
     dirty: null,
     operationInProgress: null,
     lastActivityMs: null,
@@ -291,6 +307,11 @@ function worktreeFacts(
     MERGE_BASE_REF,
   ])
   const merged = anc.status === 0 ? true : anc.status === 1 ? false : null
+  // Only an unmerged worktree needs its branch to keep the commits (one git call each).
+  const tipArgs = ['rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}^{commit}`]
+  const tip =
+    merged === false && wt.branch !== null ? run('git', ['-C', primaryRepo, ...tipArgs]) : null
+  const branchTip = tip?.status === 0 ? tip.stdout.trim() : null
   const statusArgs = [
     '--no-optional-locks',
     '-C',
@@ -311,7 +332,7 @@ function worktreeFacts(
   const known = stamps.filter((s): s is number => s !== null)
   // Without a commit time the remaining mtimes alone are not trusted as "idle" evidence.
   const lastActivityMs = commitMs === null || known.length === 0 ? null : Math.max(...known)
-  return { ...base, merged, dirty, operationInProgress, lastActivityMs }
+  return { ...base, merged, branchTip, dirty, operationInProgress, lastActivityMs }
 }
 
 interface RegistryRow {
@@ -394,7 +415,7 @@ export interface GcOptions {
 export interface WorktreeSection {
   skipped: string | null
   plan: WorktreePlanEntry[]
-  removed: string[]
+  removed: Array<{ path: string; rule: WorktreePruneRule }>
   failed: Array<{ path: string; error: string }>
   pruned: boolean
   uninspectableProcesses: number
@@ -514,7 +535,7 @@ export function runWorktreeGc(deps: GcDeps, opts: GcOptions, errors: string[]): 
     }
     const args = ['-C', opts.primaryRepo, 'worktree', 'remove', '--force', candidate.path]
     const r = deps.run('git', args)
-    if (r.status === 0) section.removed.push(candidate.path)
+    if (r.status === 0) section.removed.push({ path: candidate.path, rule: fresh.rule })
     else section.failed.push({ path: candidate.path, error: describeFailure('git', args, r) })
   }
   const pruneArgs = ['-C', opts.primaryRepo, 'worktree', 'prune']
@@ -652,9 +673,9 @@ function renderText(r: GcReport): string {
   if (r.worktrees.skipped) lines.push(`worktrees: skipped (${r.worktrees.skipped})`)
   for (const e of r.worktrees.plan)
     lines.push(
-      `  ${e.action.padEnd(5)} ${e.path} [${e.branch ?? 'detached'}] ${e.reasons.join(',')}`,
+      `  ${e.action.padEnd(5)} ${e.path} [${e.branch ?? 'detached'}] ${e.rule ?? e.reasons.join(',')}`,
     )
-  for (const p of r.worktrees.removed) lines.push(`  removed ${p}`)
+  for (const w of r.worktrees.removed) lines.push(`  removed ${w.path} (${w.rule})`)
   for (const f of r.worktrees.failed) lines.push(`  FAILED  ${f.path}: ${f.error}`)
   if (r.volumes.skipped) lines.push(`volumes: skipped (${r.volumes.skipped})`)
   for (const e of r.volumes.plan)
