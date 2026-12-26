@@ -53,6 +53,7 @@
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/authz/authz-effect-witness.ts",
+    "src/server/kernel/authz/scope-proof-core.ts",
     "src/server/kernel/authz/types.ts",
     "src/server/kernel/authz/universe-isolation.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
@@ -1807,6 +1808,14 @@
     },
     {
       "file": "src/server/kernel/authz/authz-effect-witness.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/authz/scope-proof-core.ts",
       "reasons": [
         "kernel_directory"
       ],
