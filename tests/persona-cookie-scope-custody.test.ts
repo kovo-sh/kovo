@@ -22,6 +22,7 @@ import {
   resolveRunPersonas,
 } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
+import { signedInHome } from './helpers/cookie-login-probe.ts'
 
 const APP = requireCanonicalOrigin('https://app.cookie-scope.example')
 const API = requireCanonicalOrigin('https://api.cookie-scope.example')
@@ -119,7 +120,7 @@ test('cookie-only JSON login returns the scoped bundle and never widens the cook
     canaryMarkers: [],
   })
   const manager = new PersonaAuthManager({
-    fetchImpl: async input => {
+    fetchImpl: async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.endsWith('/session/csrf')) {
         const headers = setCookieHeaders([
@@ -131,6 +132,7 @@ test('cookie-only JSON login returns the scoped bundle and never widens the cook
           headers,
         })
       }
+      if (init?.method === 'GET') return signedInHome(init)
       const headers = setCookieHeaders([
         'sid=scoped_session_value_9f8e7d; Path=/; Secure; HttpOnly',
         'sid=scoped_admin_value_1a2b3c; Path=/admin; Secure; HttpOnly',

@@ -4,8 +4,12 @@
  * beside a `TP twin:` that differs only in the fact the guard reads. Ledgers are sealed by the production `sealLedger`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, it, test } from 'node:test'
+import {
+  R305_BH_FACTORIES,
+  R305_BH_VARIANTS,
+} from '../scripts/lib/clean-twin-mutators-r305-bh-media-type-parameter.mts'
 import type { AuthzEffectInput } from '../src/server/kernel/authz/authz-effect-witness.ts'
 import { verifyScopeProof } from '../src/server/kernel/authz/scope-proof-core.ts'
 import type { FramingDeltaKind, RoundScopeClaim } from '../src/server/kernel/authz/types.ts'
@@ -164,9 +168,9 @@ function effectOf({ effect }: Claim, r: Refs): AuthzEffectInput['claim'] {
   }
 }
 
-/** Seals `hops` as one closed fork round and returns the verdict kind, the open reason or the reject code. */
-function judge(hops: readonly Hop[], claim: Claim = REFUSED): string {
-  const raw = hops.map((h, i): RawFactExchangeInput => ({
+/** `hops` as the exchanges of one round, in wire order. */
+const recorded = (hops: readonly Hop[]): RawFactExchangeInput[] =>
+  hops.map((h, i): RawFactExchangeInput => ({
     exchangeId: h.id,
     seq: i + 1,
     sentOrder: i * 10 + 1,
@@ -189,6 +193,11 @@ function judge(hops: readonly Hop[], claim: Claim = REFUSED): string {
     },
     responseBody: JSON.stringify(h.json),
   }))
+const judge = (hops: readonly Hop[], claim: Claim = REFUSED): string =>
+  judgeRecorded(recorded(hops), claim)
+
+/** Seals `raw` as one closed fork round and returns the verdict kind, the open reason or the reject code. */
+function judgeRecorded(raw: readonly RawFactExchangeInput[], claim: Claim): string {
   const sealed = sealLedger(raw)
   assert.ok(sealed, 'the ledger seals')
   const { view } = sealed.p
@@ -243,7 +252,7 @@ function judge(hops: readonly Hop[], claim: Claim = REFUSED): string {
   }
 }
 
-describe('aks-w1b-scope-proof-core corpus pins', () => {
+describe('scope proof corpus pins', () => {
   interface Pin {
     readonly id: string
     readonly side: 'tp' | 'fp'
@@ -251,10 +260,13 @@ describe('aks-w1b-scope-proof-core corpus pins', () => {
     readonly claim: Claim
     readonly hops: readonly Hop[]
   }
-  for (const file of ['aks-w1b-scope-proof-core-fp', 'aks-w1b-scope-proof-core-tp']) {
-    const { scopeProofPins: pins } = JSON.parse(
-      readFileSync(new URL(`./parity/corpus/${file}.json`, import.meta.url), 'utf8'),
-    ) as { scopeProofPins: readonly Pin[] }
+  const corpus = new URL('./parity/corpus/', import.meta.url)
+  const files = readdirSync(corpus).filter(name => name.includes('-scope-proof-'))
+  assert.ok(files.length >= 3, 'the scope-proof cases are discovered by file name')
+  for (const file of files) {
+    const { scopeProofPins: pins } = JSON.parse(readFileSync(new URL(file, corpus), 'utf8')) as {
+      scopeProofPins: readonly Pin[]
+    }
     for (const pin of pins)
       it(`${file}: ${pin.id}`, () => {
         assert.equal(judge(pin.hops, pin.claim), pin.expected)
@@ -492,6 +504,47 @@ describe('content-type framing of a write', () => {
   test('TP twin: the same fields as a form write what the JSON body may not', () => {
     assert.equal(judge(WRITE, claim), 'confirmed')
   })
+
+  /** `WRITE` with the framed request (or `ids`) under another content type. */
+  const typed = (type: string, ids: readonly string[] = ['control', 'probe', 'anon']) =>
+    edit(WRITE, ...ids.map(id => [id, { headers: { 'content-type': type } }] as const))
+  const FORM_TYPE = FORM['content-type']
+
+  it('FP: a media-type parameter may be the argument the app accepts', () => {
+    for (const param of [
+      'profile=suggestion',
+      'profile="suggestion"',
+      'charset=utf-8; profile=suggestion',
+      'charset=utf-7',
+      'profile="a; charset=utf-8"',
+    ])
+      assert.equal(
+        judge(typed(`${FORM_TYPE}; ${param}`), claim),
+        'semantic_delta_requires_policy',
+        param,
+      )
+    // The refused request carries it instead: still two representations.
+    const plainSide = typed('application/json; profile=strict', ['self', 'd1', 'd2'])
+    assert.equal(judge(plainSide, claim), 'semantic_delta_requires_policy')
+  })
+
+  test('TP twin: a plain utf-8 charset on either side selects nothing', () => {
+    for (const param of ['charset=utf-8', 'charset=UTF-8', 'Charset="utf-8"'])
+      assert.equal(judge(typed(`${FORM_TYPE};${param}`), claim), 'confirmed', param)
+    const plainSide = typed('application/json; charset=utf-8', ['self', 'd1', 'd2'])
+    assert.equal(judge(plainSide, claim), 'confirmed')
+  })
+
+  for (const variant of R305_BH_VARIANTS.parameterizeFramedMediaType)
+    it(`FP: Family BH parameterizeFramedMediaType(${variant}) never confirms`, () => {
+      const exchanges = recorded(WRITE)
+      const input = { framedIds: ['control', 'probe', 'anon'], exchanges }
+      const subject = { kind: 'oracle_input', oracle: 'scope_proof', input } as const
+      const twin = R305_BH_FACTORIES.parameterizeFramedMediaType(variant)(subject)
+      assert.ok(twin.applied && twin.mutated.kind === 'oracle_input')
+      const mutated = twin.mutated.input as typeof input
+      assert.equal(judgeRecorded(mutated.exchanges, claim), 'semantic_delta_requires_policy')
+    })
 
   it('FP: a form with one more field is a semantic change', () => {
     const more = (title: string): Partial<Hop> => ({ body: `title=${title}&suggest=1` })

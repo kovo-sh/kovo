@@ -249,10 +249,15 @@ const cookieLogin = (): Answer =>
     },
   )
 
+/** `/` answers the signed-in account with its own page. */
+const cookieHome = ({ headers }: Seen): Answer =>
+  headers.cookie?.includes('sid=') ? json({ me: 'member' }) : json({}, { status: 401 })
+
 test('cookie_only renews a cookie session from its path-scoped cookies with no body', async t => {
   const { result, session, cookies, requests } = await signIn(
     t,
     {
+      'GET /': cookieHome,
       'POST /login': cookieLogin,
       'POST /auth/refresh': ({ headers }) => {
         const next = headers.cookie?.includes('renew=renew-cookie-1') ? 2 : 3
@@ -295,7 +300,11 @@ test('cookie_only renews a cookie session from its path-scoped cookies with no b
 test('cookie_only fails closed when the answer rotates no cookie', async t => {
   const { result, cookies } = await signIn(
     t,
-    { 'POST /login': cookieLogin, 'POST /auth/refresh': () => json({ ok: true }) },
+    {
+      'GET /': cookieHome,
+      'POST /login': cookieLogin,
+      'POST /auth/refresh': () => json({ ok: true }),
+    },
     { refreshGrantKind: 'cookie_only' },
   )
   const held = cookies()
@@ -304,7 +313,7 @@ test('cookie_only fails closed when the answer rotates no cookie', async t => {
 })
 
 test('a cookie session without a declared cookie grant has no refresh of its own', async t => {
-  const { result } = await signIn(t, { 'POST /login': cookieLogin }, {})
+  const { result } = await signIn(t, { 'GET /': cookieHome, 'POST /login': cookieLogin }, {})
   assert.equal(result.refresh, undefined)
 })
 

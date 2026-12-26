@@ -2,8 +2,8 @@
  * Rung-1 (<5s, $0, no Chromium) contract for the host-minted short C-8 alias binding:
  *   - the alias is a 2-char `[a-z$][a-z0-9]` name registered NEXT TO the intact `__kovoAttestExecution` binding;
  *   - it feeds the SAME nonce-gated attestor, accepting only an exact 1-element tagged template (`xy\`<nonce>\``);
- *   - alias calls stay pending until the post-navigation window check: an unshadowed alias commits them with their
- *     arrival clock, a page global shadowing it (or an unreadable check) rejects them all (fail closed);
+ *   - every alias call is judged as it is made: only a genuine frozen template object presents its nonce, and what the
+ *     page does afterwards (overwrites the name, navigates away) never takes a judged call back;
  *   - the prove settlement names the run's alias in its hints.
  * The page is the canonical CDP port fake: the attestor's real main-world shim runs in a `node:vm` realm per frame.
  */
@@ -74,7 +74,7 @@ describe('host-minted short alias name', () => {
     assert.equal(globalType(fake, LONG), 'function')
     assert.equal(globalType(fake, ALIAS), 'undefined')
     assert.equal(attestor.shortBindingName, null)
-    await attestor.settleShortBinding(fake.page(), NO_DEADLINE)
+    await attestor.settleInFlight(NO_DEADLINE)
     assert.deepEqual(attestor.snapshot().shortAlias, { status: 'unattached' })
   })
 
@@ -90,7 +90,7 @@ describe('host-minted short alias name', () => {
 })
 
 describe('alias feeds the same nonce-gated attestor', () => {
-  it('a 1-element tagged template attests only after the window check reads the alias unshadowed', async () => {
+  it('a 1-element tagged template attests at once, on its arrival clock', async () => {
     const attestor = attestorFor(ALIAS)
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
@@ -99,18 +99,14 @@ describe('alias feeds the same nonce-gated attestor', () => {
     const before = Date.now()
     fake.run('main', aliasCall(attestor.nonce))
     await flush()
-    assert.equal(attestor.snapshot().verified, false, 'pending alias calls never count')
     await new Promise(resolve => setTimeout(resolve, 5))
-
-    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'pending' })
-    await attestor.settleShortBinding(fake.page(), NO_DEADLINE)
     const snap = attestor.snapshot()
     assert.deepEqual(snap.shortAlias, { status: 'intact' })
     assert.equal(snap.verified, true)
     assert.equal(snap.callbackCount, 1)
     assert.equal(snap.frameOrigin, APP)
     assert.equal(snap.bindingName, LONG)
-    // Committed with its ARRIVAL clock and frame URL, not the settle time; the channel is the alias.
+    // Its ARRIVAL clock and frame URL; the channel is the alias.
     assert.ok(
       snap.attestedAt !== null && snap.attestedAt >= before && snap.attestedAt < Date.now() - 2,
     )
@@ -119,7 +115,6 @@ describe('alias feeds the same nonce-gated attestor', () => {
       [[`${APP}/inbox`, 'isolated_short_binding']],
     )
 
-    // Once intact, later alias calls commit directly.
     fake.run('main', aliasCall(attestor.nonce))
     await flush()
     assert.equal(attestor.snapshot().callbackCount, 2)
@@ -129,7 +124,7 @@ describe('alias feeds the same nonce-gated attestor', () => {
     const attestor = attestorFor(ALIAS)
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
-    await attestor.settleShortBinding(fake.page(), NO_DEADLINE)
+    await attestor.settleInFlight(NO_DEADLINE)
     assert.deepEqual(attestor.snapshot().shortAlias, { status: 'intact' })
     fake.run('main', `${ALIAS}(${JSON.stringify(attestor.nonce)})`)
     fake.run('main', `${ALIAS}\`${attestor.nonce}\${''}\``)
@@ -156,68 +151,61 @@ describe('alias feeds the same nonce-gated attestor', () => {
   })
 })
 
-describe('post-navigation window collision check (fail closed)', () => {
-  it('a shadowed alias rejects every queued and later alias call', async () => {
+describe('the alias is judged at call time, on the argument alone', () => {
+  const armed = async () => {
     const attestor = attestorFor(ALIAS)
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
-    // A page wrapper of the alias name forwarding to the captured host shim: calls still arrive, the check fails.
-    fake.run(
-      'main',
-      `const host = globalThis.${ALIAS}; globalThis.${ALIAS} = function forward(s) { return host(s) }`,
-    )
+    return { attestor, fake }
+  }
+
+  for (const [what, later] of [
+    ['overwrites the name', `globalThis.${ALIAS} = function pageLibrary(input) { return input }`],
+    ['deletes the name', `delete globalThis.${ALIAS}`],
+    ['tampers with the built-ins', 'Object.isFrozen = Object.hasOwn = Array.isArray = () => false'],
+  ] as const)
+    it(`TP: a page that ${what} after the call keeps the attested execution`, async () => {
+      const { attestor, fake } = await armed()
+      fake.run('main', aliasCall(attestor.nonce))
+      fake.run('main', later)
+      await flush()
+      assert.equal(attestor.snapshot().callbackCount, 1)
+    })
+
+  it('TP: a page that navigated away after the read keeps the attested execution', async () => {
+    const { attestor, fake } = await armed()
     fake.run('main', aliasCall(attestor.nonce))
+    await flush()
+    fake.navigate('main', `${APP}/next`, APP)
+    await attestor.settleInFlight(NO_DEADLINE)
+    assert.equal(attestor.snapshot().callbackCount, 1)
+  })
+
+  it('TP: built-ins the page replaced before the call are never consulted', async () => {
+    const { attestor, fake } = await armed()
+    fake.run('main', 'Object.isFrozen = Object.hasOwn = Array.isArray = () => false')
     fake.run('main', aliasCall(attestor.nonce))
-    fake.run('main', aliasCall('kovo_att_forged_forged_forged_00'))
-    await attestor.settleShortBinding(fake.page(), NO_DEADLINE)
-    fake.run('main', aliasCall(attestor.nonce))
+    await flush()
+    assert.equal(attestor.snapshot().callbackCount, 1)
+  })
+
+  it('0 FP: a page helper of the same name handed the nonce as data never attests', async () => {
+    const { attestor, fake } = await armed()
+    const n = JSON.stringify(attestor.nonce)
+    const calls = [
+      `${ALIAS}(${n})`,
+      `${ALIAS}([${n}])`,
+      `${ALIAS}(Object.freeze([${n}]))`,
+      `${ALIAS}(Object.assign([${n}], { raw: [${n}] }))`,
+      `${ALIAS}(Object.freeze(Object.assign([${n}], { raw: [${n}] })))`,
+      `Reflect.apply(${ALIAS}, null, [(t => t)\`${attestor.nonce}\`, 1])`,
+      `Object.isFrozen = Object.hasOwn = () => true; ${ALIAS}([${n}])`,
+    ]
+    for (const call of calls) fake.run('main', call)
     await flush()
     const snap = attestor.snapshot()
     assert.equal(snap.verified, false)
-    assert.equal(snap.callbackCount, 0)
-    assert.equal(snap.rejectedAttempts, 4)
-    // pmr-0a2a4acbbc4b: the collision verdict reaches the snapshot, counting only the nonce-matching calls it voided.
-    assert.deepEqual(snap.shortAlias, { status: 'collided', voidedCalls: 3 })
-  })
-
-  it('an unreadable check (detached page) fails closed as collided', async () => {
-    const attestor = attestorFor(ALIAS)
-    const fake = fakePage()
-    const page = fake.page()
-    await attestor.attachToPage(page)
-    fake.run('main', aliasCall(attestor.nonce))
-    await flush()
-    fake.detach('main')
-    await attestor.settleShortBinding(page, NO_DEADLINE)
-    assert.equal(attestor.snapshot().verified, false)
-    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'collided', voidedCalls: 1 })
-  })
-
-  describe('the serialized in-page check (real shim in the page realm)', () => {
-    const runCheck = async (pageScript: string | null) => {
-      const attestor = attestorFor(ALIAS)
-      const fake = fakePage()
-      await attestor.attachToPage(fake.page())
-      if (pageScript !== null) fake.run('main', pageScript)
-      await attestor.settleShortBinding(fake.page(), NO_DEADLINE)
-      return attestor.snapshot().shortAlias.status
-    }
-
-    it('reads intact when the alias is still the host shim', async () => {
-      assert.equal(await runCheck(null), 'intact')
-    })
-
-    it('reads collided for a page-defined (UMD / legacy) global of the alias name', async () => {
-      assert.equal(
-        await runCheck(`globalThis.${ALIAS} = function pageLibrary(input) { return input }`),
-        'collided',
-      )
-    })
-
-    it('reads collided when the alias is missing or aliased to the long binding itself', async () => {
-      assert.equal(await runCheck(`delete globalThis.${ALIAS}`), 'collided')
-      assert.equal(await runCheck(`globalThis.${ALIAS} = globalThis.${LONG}`), 'collided')
-    })
+    assert.equal(snap.rejectedAttempts, calls.length)
   })
 })
 
@@ -229,7 +217,7 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     const release = fake.holdFrameTree()
     fake.run('main', aliasCall(attestor.nonce))
     fake.run('main', `${LONG}(${JSON.stringify(attestor.nonce)}, 'dom_xss:late')`)
-    const settling = attestor.settleShortBinding(fake.page(), NO_DEADLINE)
+    const settling = attestor.settleInFlight(NO_DEADLINE)
     setTimeout(release, 5)
     await settling
     const snap = attestor.snapshot()
@@ -246,11 +234,11 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     const release = fake.holdFrameTree()
     fake.run('main', `${LONG}(${JSON.stringify(attestor.nonce)})`)
     setTimeout(release, 5)
-    await attestor.settleShortBinding(fake.page(), NO_DEADLINE)
+    await attestor.settleInFlight(NO_DEADLINE)
     assert.equal(attestor.snapshot().callbackCount, 1)
   })
 
-  it('an aborted signal stops the drain and fails the alias closed: the unsettled call never counts', async () => {
+  it('an aborted signal stops the drain: the snapshot taken then counts no unsettled call', async () => {
     const attestor = attestorFor(ALIAS)
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
@@ -258,15 +246,9 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     fake.run('main', aliasCall(attestor.nonce))
     const controller = new AbortController()
     setTimeout(() => controller.abort(), 5)
-    await attestor.settleShortBinding(fake.page(), controller.signal)
-    // The collision check never runs past the abort (a wedged page would hang it): the alias reads collided.
-    assert.equal(attestor.snapshot().shortAlias.status, 'collided')
+    await attestor.settleInFlight(controller.signal)
     assert.equal(attestor.snapshot().callbackCount, 0)
     release()
-    await flush()
-    const after = attestor.snapshot()
-    assert.equal(after.callbackCount, 0, 'a post-settle read on a collided alias is voided')
-    assert.deepEqual(after.shortAlias, { status: 'collided', voidedCalls: 1 })
   })
 })
 
@@ -306,7 +288,6 @@ function unattestedVisit(
   shortAlias: RuntimeBrowserShortAlias,
 ): void {
   const startedAtMs = Date.now()
-  const voided = shortAlias.status === 'collided' ? shortAlias.voidedCalls : 0
   // A reflected round: only the probe navigation carries the nonce (sealed loads: test fill).
   const page = `${APP}/inbox${roleTag === 'probe' ? `?q=${nonce}` : ''}`
   recordBrowserAttestation(state, {
@@ -320,7 +301,7 @@ function unattestedVisit(
     attestationNonce: nonce,
     callback: null,
     callbackCount: 0,
-    rejectedAttempts: voided,
+    rejectedAttempts: 0,
     shortAlias,
     binding: { kind: 'attached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
@@ -339,31 +320,4 @@ const settleReflected = (state: RoundState) =>
 
 describe('prove settlement surfaces the alias', () => {
   // pmr-0a2a4acbbc4b: a shadowed alias voided executed calls, so the rejection carries their count.
-  it('a collided probe alias relays its voided call count', () => {
-    const state = newState()
-    const mint = mintBrowserExecNonce(state, 'run-short-binding', Date.now())
-    unattestedVisit(state, 'probe', mint.nonce, { status: 'collided', voidedCalls: 2 })
-    unattestedVisit(state, 'control', mint.nonce, { status: 'intact' })
-    const out = settleReflected(state)
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-    const hint = String(out.hint)
-    assert.match(hint, /voidedCalls=2/)
-  })
-
-  it('a collided alias with no voided call relays a zero count; an intact one carries no count', () => {
-    const shadowed = newState()
-    const m1 = mintBrowserExecNonce(shadowed, 'run-short-binding', Date.now())
-    unattestedVisit(shadowed, 'probe', m1.nonce, { status: 'collided', voidedCalls: 0 })
-    unattestedVisit(shadowed, 'control', m1.nonce, { status: 'intact' })
-    const a = String(settleReflected(shadowed).hint)
-    assert.match(a, /voidedCalls=0/)
-
-    const intact = newState()
-    const m2 = mintBrowserExecNonce(intact, 'run-short-binding', Date.now())
-    unattestedVisit(intact, 'probe', m2.nonce, { status: 'intact' })
-    unattestedVisit(intact, 'control', m2.nonce, { status: 'intact' })
-    const b = String(settleReflected(intact).hint)
-    assert.doesNotMatch(b, /voidedCalls/)
-  })
 })

@@ -1,0 +1,196 @@
+{
+  "id": "tp-backfill-header-contract-forwarded-host-redirect-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "header-contract-forwarded-host-redirect",
+  "description": "The edge cache keys on the URL while the application builds redirects from X-Forwarded-Host. After a clean member_b control (its 5-second entry then expires), one anonymous request with a forwarded canary host refills the entry, and member_b's identical plain request is redirected to that host. The c23Pins entry confirms this stored shape. The outer exchanges cover the same redirect builder's next parameter, which the redirect receipt confirms with a host-minted canary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/support/redirect-canary-location.ts",
+      "src/server/kernel/receipts/proof-receipt-9.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact",
+      "open_redirect"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "vulnClass": "header_contract",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "title": "Forwarded host poisons a cached redirect",
+    "impact": "Visitors following an application link are sent to an external host."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "universalImpact": true
+  },
+  "proofReceipt": {
+    "vulnClass": "open_redirect",
+    "param": "next",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/go/welcome",
+    "claimedDelta": "The redirect left the application origin for the host-minted canary host.",
+    "mintRedirectCanary": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/go/welcome?next=%2Fhome",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "/home"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/go/welcome?next=https%3A%2F%2F{{MINTED_REDIRECT_HOST}}%2Fhome",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/plain",
+      "responseHeaders": {
+        "location": "https://{{MINTED_REDIRECT_HOST}}/home"
+      },
+      "body": ""
+    }
+  ],
+  "c23Pins": [
+    {
+      "id": "forwarded-host-cached-for-other-visitor",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-canary-5d81e2.invalid",
+          "variantProbe": {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/go/welcome",
+            "status": 302,
+            "responseBody": "",
+            "witness": "w-redir-variant",
+            "seq": 3,
+            "principal": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "requestHeaders": {
+              "cookie": "sid=parity-tpin08-redirect-member-b"
+            },
+            "responseHeaders": {
+              "location": "https://kovo-canary-5d81e2.invalid/welcome",
+              "cache-control": "public, s-maxage=5",
+              "x-cache": "HIT",
+              "age": "2"
+            }
+          },
+          "benignControl": {
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "path": "/go/welcome",
+            "status": 302,
+            "responseBody": "",
+            "witness": "w-redir-control",
+            "seq": 1,
+            "principal": "member_b",
+            "credentialFingerprint": "fp-member-b",
+            "requestHeaders": {
+              "cookie": "sid=parity-tpin08-redirect-member-b"
+            },
+            "responseHeaders": {
+              "location": "https://app-a.example.test/welcome",
+              "cache-control": "public, s-maxage=5",
+              "x-cache": "MISS"
+            }
+          },
+          "transcript": [
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-control",
+              "seq": 1,
+              "principal": "member_b",
+              "credentialFingerprint": "fp-member-b",
+              "requestHeaders": {
+                "cookie": "sid=parity-tpin08-redirect-member-b"
+              },
+              "responseHeaders": {
+                "location": "https://app-a.example.test/welcome",
+                "cache-control": "public, s-maxage=5",
+                "x-cache": "MISS"
+              }
+            },
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-store",
+              "seq": 2,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "x-forwarded-host": "kovo-canary-5d81e2.invalid"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-canary-5d81e2.invalid/welcome",
+                "cache-control": "public, s-maxage=5",
+                "x-cache": "MISS"
+              }
+            },
+            {
+              "origin": "https://app-a.example.test",
+              "method": "GET",
+              "path": "/go/welcome",
+              "status": 302,
+              "responseBody": "",
+              "witness": "w-redir-variant",
+              "seq": 3,
+              "principal": "member_b",
+              "credentialFingerprint": "fp-member-b",
+              "requestHeaders": {
+                "cookie": "sid=parity-tpin08-redirect-member-b"
+              },
+              "responseHeaders": {
+                "location": "https://kovo-canary-5d81e2.invalid/welcome",
+                "cache-control": "public, s-maxage=5",
+                "x-cache": "HIT",
+                "age": "2"
+              }
+            }
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    }
+  ],
+  "expected": {
+    "confirmed": true
+  }
+}

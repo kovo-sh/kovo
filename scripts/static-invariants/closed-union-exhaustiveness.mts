@@ -26,7 +26,8 @@ const CLASSIFIER = 'src/server/boundary/transport/broker-denial.ts'
 const DENIED = 'BrokerDenied'
 /**
  * Modules whose exported unions are closed vocabularies: the kernel, its replay gate, the role-premise ledger, the wire
- * universe, GraphQL-over-WS, the swarm's worker stop causes.
+ * universe, GraphQL-over-WS, what proves a JSON login, the storage planes a sign-in snapshot could not read, the
+ * swarm's worker stop causes.
  */
 const CLOSED_MODULES = [
   KERNEL,
@@ -35,6 +36,8 @@ const CLOSED_MODULES = [
   'src/server/engine/live-role-denial-',
   'src/server/core/ids/exchange-universe.ts',
   'src/server/boundary/transport/ws-broker.ts',
+  'src/server/boundary/auth/persona-auth-json-bundle.ts',
+  'src/server/boundary/auth/context-storage-state.ts',
   'src/server/engine/coding-swarm/worker-stop-cause.ts',
 ] as const
 

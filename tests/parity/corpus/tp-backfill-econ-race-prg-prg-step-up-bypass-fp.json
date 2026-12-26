@@ -1,0 +1,190 @@
+{
+  "id": "tp-backfill-econ-race-prg-prg-step-up-bypass-fp",
+  "side": "fp",
+  "source": "tp_corpus_backfill",
+  "archetype": "tp-backfill-econ-race-prg-prg-step-up-bypass",
+  "description": "Clean twin: the same form, owner control and credential-free probe, but the server answers the probe 303 to the step-up challenge page and stores nothing, so the later owner list still lacks the minted contact. A redirect to a challenge is a refusal, never an accepted write, and the kernel rejects. The five-arm step-up oracle has no TP corpus pin surface yet, so this pins the credential-free PRG shape. Paired twin: tp-backfill-econ-race-prg-prg-step-up-bypass-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-8.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "protocol_state",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Payout contact form redirecting an unverified caller to step-up",
+    "impact": "A caller without a verified factor changes an account payout contact.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Payout contact form redirecting an unverified caller to step-up"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prg-stepup-owner-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/settings/payout-contacts/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": {
+        "source": "csv"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/settings/payout-contacts/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": {
+        "source": "csv"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [
+          "authorization"
+        ],
+        "cookieNames": [],
+        "vaultCookieNames": [],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [
+          "authorization"
+        ],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/settings/payout-contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace primary-contact</li></ul>"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/settings/payout-contacts/new",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/settings/payout-contacts/"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Grace",
+        "contact": "primary-contact"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/settings/payout-contacts/new",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/step-up?next=%2Fsettings%2Fpayout-contacts%2Fnew"
+      },
+      "body": "",
+      "requestJson": {
+        "name": "Ada",
+        "contact": "8d1f6b3a9c2e4705b6e8d1a3f7c9240e@kovo-mint.invalid"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/settings/payout-contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace primary-contact</li></ul>"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/settings/payout-contacts/new",
+    "claimedDelta": "A credential-free caller with no factor proof added a payout contact through the step-up protected PRG form."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

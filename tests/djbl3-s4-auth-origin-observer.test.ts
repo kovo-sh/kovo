@@ -173,11 +173,10 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
     refresh.attach(page)
     request(`${APP}/dashboard`, { authorization: BEARER, 'x-csrf-token': 'csrf-a' })
     const viaPage = refresh.snapshot()
-    assert.deepEqual(viaPage.headersByOrigin.get(APP), {
+    assert.deepEqual(viaPage.headersByOrigin.get(requireCanonicalOrigin(APP)), {
       Authorization: BEARER,
       'x-csrf-token': 'csrf-a',
     })
-    assert.deepEqual(viaPage.flatHeaders, { Authorization: BEARER, 'x-csrf-token': 'csrf-a' })
     assert.deepEqual(viaPage.wireBearers.get(APP), { Authorization: BEARER })
 
     const form = createAuthWireObserver({
@@ -210,7 +209,6 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
     capture.observeRouted({ url: () => `${API}/v1/me`, resourceType: () => 'fetch' })
     assert.deepEqual(hops, [IDP, APP])
     assert.deepEqual(Object.keys(capture.snapshot()).sort(), [
-      'flatHeaders',
       'headersByOrigin',
       'interceptedBearers',
       'latestDocument',
@@ -337,7 +335,6 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
     request(`${IDP}/userinfo`, { authorization: BEARER })
     const snap = observer.snapshot()
     assert.equal(snap.headersByOrigin.size, 0)
-    assert.deepEqual(snap.flatHeaders, {})
     assert.equal(snap.wireBearers.size, 0)
     // The out-of-scope bearer is still scrub material, never a credential.
     assert.deepEqual([...snap.interceptedBearers], [BEARER.slice('Bearer '.length)])

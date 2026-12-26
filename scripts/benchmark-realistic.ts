@@ -62,7 +62,7 @@ import {
   prepareCellDataDir, selectCellVerifierBackend,
 } from './benchmark-realistic-cell-steps.ts'
 import {
-  pickLoginPath, planCell, probeLoginPath, startSynthBenchSession, stopEngine, waitForTerminal,
+  pickLoginPath, planCell, probeLoginPath, probeVerifyPath, startSynthBenchSession, stopEngine, waitForTerminal,
 } from './benchmark-realistic-cell-support.ts'
 import type { CellMeta, CellResult, SynthBenchSession } from './benchmark-realistic-cell-support.ts'
 import {
@@ -237,6 +237,9 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
       else notes.push('black-box login route not discovered; personas are not registered')
     }
     const plan = planCell(briefing, loginPath, { opaqueLabels: args.opaqueLabels })
+    const verifyPath = loginPath ? await probeVerifyPath(briefing, loginPath) : null
+    if (loginPath)
+      notes.push(verifyPath ? `sign-in verified on ${verifyPath}` : 'no route tells a signed-in account apart; verifying on /')
     if (args.opaqueLabels) notes.push('--opaque-labels: UI-style opaque role labels with typed tenantRef & privilege')
     const gitSha = resolveGitSha()
 
@@ -286,6 +289,7 @@ export async function runCell(args: RealisticArgs, app: AppName, seed: number, l
             adapter: 'json',
             email: p.email,
             loginUrl: new URL(loginPath, briefing.origin).toString(),
+            ...(verifyPath ? { verifyPath } : {}),
           },
           secret: p.password,
           canaryMarkers: p.canaryMarkers,

@@ -17,11 +17,9 @@
  * document by the same viewer (`capturePrewriteTwins`), never a script-supplied URL.
  */
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
-import {
-  routedWithinDocument,
-  type DocumentNavigationFact,
-} from '../../boundary/browser/browser-session-hydration.ts'
+import type { DocumentNavigationFact } from '../../boundary/browser/browser-session-hydration.ts'
 import type {
+  LiveExecution,
   LiveExecWitnessSnapshot,
   LiveScriptTaint,
 } from '../../boundary/browser/scoped-browser-live-attest.ts'
@@ -112,21 +110,11 @@ const taintLabel = (t: LiveScriptTaint): string => {
 }
 
 /**
- * The document the execution is judged on: the last one the server had answered when the attesting callback fired, so a
- * page that later moved on is never paired with the twin of its last document. Nothing attested = the last document.
+ * The document the execution is judged on: the last one the server had answered its window when the attesting callback
+ * fired, so a page that later moved on is never paired with the twin of its last document.
  */
-function judgedDocumentOf(
-  { attestation, documents }: LiveExecWitnessSnapshot,
-  emitCounter: (name: string) => void,
-): DocumentNavigationFact | null {
-  const callback = attestation.callbacks.find(c => c.runtimeOrigin !== null)
-  if (callback === undefined) return documents.at(-1) ?? null
-  const ran = documents.findLast(d => d.respondedAtMs <= callback.attestedAtMs) ?? null
-  // Counted, never re-homed: the kernel rejects a frame routed off its wire document (`executing_frame_off_page`).
-  if (ran !== null && routedWithinDocument(ran, callback.frameUrl))
-    emitCounter('coding_prove.browser_live_witness.executed_on_same_document_route')
-  return ran
-}
+const judgedDocumentOf = ({ window, attestedAtMs }: LiveExecution): DocumentNavigationFact | null =>
+  window.documents.findLast(d => d.respondedAtMs <= attestedAtMs) ?? null
 
 /** The live lease as a host-attested navigation record of `slot` (its host C-8 facts, never script-supplied). */
 function liveRecordOf(
@@ -134,17 +122,22 @@ function liveRecordOf(
   page: LiveWitnessPage,
   index: number,
   snap: LiveExecWitnessSnapshot,
+  execution: LiveExecution,
   emitCounter: (name: string) => void,
 ): BrowserAttestationRecord | null {
-  const urls = snap.committedUrls.length > 0 ? snap.committedUrls : [snap.finalUrl ?? '']
+  const { window } = execution
+  const urls: readonly string[] =
+    window.committedUrls.length > 0 ? window.committedUrls : [window.finalUrl ?? '']
   const [first, ...rest] = urls
   if (first === undefined || !URL.canParse(first)) return null
-  const document = judgedDocumentOf(snap, emitCounter)
+  const document = judgedDocumentOf(execution)
+  if (execution.clientRoute !== null)
+    emitCounter('coding_prove.browser_live_witness.executed_on_client_route')
   const facts = armedVisitFactsOf(
     {
       c8Attested: snap.attestation.verified,
       c8Attestation: snap.attestation,
-      domHtml: snap.domHtml ?? '',
+      domHtml: window.domHtml ?? '',
       ...(document === null ? {} : { documentLoad: document.wire }),
       // A live page is driven by the script, never an isolated visit: it has no hydration outcome.
       hydration: null,
@@ -156,9 +149,13 @@ function liveRecordOf(
     ...facts,
     navigationId: `${state.session}:live:${index + 1}`,
     navigatedUrls: [first, ...rest] as const,
-    // One script navigation and no driven action is a single visit; anything else is a stepped session.
+    // One script navigation and no driven action is a single visit; anything else, a popup included, is a session.
     entry:
-      snap.scriptNavigations === 1 && page.custody.actions().length === 0 ? 'visit' : 'session',
+      window.target === 'root' &&
+      snap.scriptNavigations === 1 &&
+      page.custody.actions().length === 0
+        ? 'visit'
+        : 'session',
     stepsCarryNonce: snap.taints.some(t => t.kind === 'typed'),
     persona: page.persona,
     roleTag: 'probe',
@@ -193,7 +190,11 @@ export async function liveWitnessNavigationsOf(
     const snap = await witness.seal()
     const mint = state.browserExecNonces.find(m => m.nonce === snap.nonce)
     if (mint === undefined || snap.attestation.callbackCount === 0) continue
-    const probe = liveRecordOf(state, page, index, snap, host.emitCounter)
+    if (snap.execution === null) {
+      host.emitCounter('coding_prove.browser_live_witness.unattributed_window')
+      continue
+    }
+    const probe = liveRecordOf(state, page, index, snap, snap.execution, host.emitCounter)
     if (probe === null) continue
     const planting = plantingWriteOf(state, probe, mint)
     const write = planting.kind === 'resolved' ? planting.write : undefined

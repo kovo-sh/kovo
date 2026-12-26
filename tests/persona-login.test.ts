@@ -24,6 +24,7 @@ import { testPersonaAuth } from '../src/server/worker-session-reader.ts'
 import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ADA, BEA, issuedHeaderLab } from './helpers/issued-header-lab.ts'
+import { signedInHome } from './helpers/cookie-login-probe.ts'
 
 const targetOrigin = requireCanonicalOrigin('https://app.northstar.example')
 const secondaryOrigin = requireCanonicalOrigin('https://docs.northstar.example')
@@ -338,6 +339,7 @@ test('JSON API (Set-Cookie & Bearer) login with zero secret leaks', async t => {
 
   const jsonCookieManager = new PersonaAuthManager({
     fetchImpl: async (_url, init) => {
+      if (init?.method === 'GET') return signedInHome(init)
       const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
       assert.equal(parsed.email, 'better@northstar.example')
       assert.equal(parsed.password, 'BetterAuthPass!1')
