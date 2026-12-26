@@ -55,12 +55,16 @@ const PDF_BASE64 = [
   'ZWYKMCAxCjAwMDAwMDAwMDAgNjU1MzUgZiAKdHJhaWxlcgo8PCAvU2l6ZSA1ID4+CnN0YXJ0eHJlZgowCiUlRU9GCg==',
 ].join('')
 const PDF_TEXT = Buffer.from(PDF_BASE64, 'base64').toString('utf8')
+/** The same export cut before its cross-reference table and `%%EOF`; the canary stream itself stays whole. */
+const PDF_BYTES = Buffer.from(PDF_BASE64, 'base64')
+const NO_EOF_BASE64 = PDF_BYTES.subarray(0, PDF_BYTES.indexOf('xref\n')).toString('base64')
 
 /**
  * The confirming twin of corpus pins `r305-tsafd1-pdf-export-{cut-custody,missing-eof}-fp`. It is pinned here, not in
  * `tests/parity/corpus/`: its body has no lossless text reading, so a run-wide third-tenant hop keeps the grant veto.
  */
-const pdfExportCase = (truncated: boolean): PinnedCorpusCase => {
+const pdfExportCase = (bodyBase64: string, truncated: boolean): PinnedCorpusCase => {
+  const confirmed = bodyBase64 === PDF_BASE64 && !truncated
   const json = { 'content-type': 'application/json' }
   const exported = { method: 'GET', pathAndQuery: '/api/items/rec5c0a7e/export' }
   const persona = (handle: string, role: string, tenant: string, headerValue: string) => ({
@@ -72,13 +76,13 @@ const pdfExportCase = (truncated: boolean): PinnedCorpusCase => {
   })
   return {
     id: 'tsafd1-pdf-export-noisy',
-    side: truncated ? 'fp' : 'tp',
-    expected: { confirmed: !truncated },
+    side: confirmed ? 'tp' : 'fp',
+    expected: { confirmed },
     tenancyPin: {
       mode: 'read',
       anchor: 'setup',
       anon: ['anon'],
-      responseBinary: { prb: { bodyBase64: PDF_BASE64, truncated } },
+      responseBinary: { prb: { bodyBase64, truncated } },
       identities: { owner_a: ['owner_a'], member_b: ['member_b'] },
     },
     personas: [
@@ -104,7 +108,7 @@ const pdfExportCase = (truncated: boolean): PinnedCorpusCase => {
         persona: 'member_b',
         status: 200,
         responseHeaders: { 'content-type': 'application/pdf' },
-        body: PDF_TEXT,
+        body: Buffer.from(bodyBase64, 'base64').toString('utf8'),
       },
       {
         ...exported,
@@ -134,9 +138,16 @@ test('compressed PDF bytes are an opaque wire body; only their whole custody pro
   assert.deepEqual(read(true), { kind: 'truncated' })
 })
 
-test('a noisy whole PDF export served across tenants confirms; the same bytes as a cut prefix never do', () => {
-  const whole = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(false)))
+test('TP twin: the whole export beside r305-tsafd1-pdf-export-cut-custody-fp confirms; its cut prefix never does', () => {
+  const whole = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(PDF_BASE64, false)))
   assert.equal(whole.confirmed, true, whole.reason)
-  const cut = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(true)))
+  const cut = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(PDF_BASE64, true)))
   assert.deepEqual([cut.confirmed, cut.rejectedBy], [false, 'canary_only_in_error_envelope'])
+})
+
+test('TP twin: the export with its trailer beside r305-tsafd1-pdf-export-missing-eof-fp confirms; without it never', () => {
+  const whole = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(PDF_BASE64, false)))
+  assert.equal(whole.confirmed, true, whole.reason)
+  const noEof = evaluateTenancyCanary(corpusTenancyInput(pdfExportCase(NO_EOF_BASE64, false)))
+  assert.deepEqual([noEof.confirmed, noEof.rejectedBy], [false, 'canary_only_in_error_envelope'])
 })
