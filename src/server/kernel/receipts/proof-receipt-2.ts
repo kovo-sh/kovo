@@ -1,5 +1,4 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import * as CW from '../support/conserved-balance-window.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 import type { ArmProvenance, HostSanitizedReceipt } from '../../evidence-provenance.ts'
@@ -14,11 +13,10 @@ import type { OracleFailureCode } from '../../core/receipts/receipt-records.ts'
 import type { BinaryUploadCanariesCarried } from '../support/missing-authentication-binary-upload.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
-import { hostInstantOf, hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
+import { hostInstantOf } from '../support/host-order.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { readStepJson } from '../support/json-leaves.ts'
-import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import type {
   HostMintedExpressionChallenge,
   HostMintedTimingChallenge,
@@ -262,148 +260,11 @@ export function hostOf(value: string | null, base?: string | null): string | nul
   }
 }
 
-export function webhookAcknowledged(step: ImpactStep): boolean {
-  const visit = (value: unknown, depth: number): boolean => {
-    if (depth > 4 || !value || typeof value !== 'object') return false
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (
-        /^(?:ok|received|processed|accepted|success)$/i.test(key) &&
-        (child === true ||
-          (typeof child === 'string' && /^(?:true|processed|accepted|received)$/i.test(child)))
-      )
-        return true
-      if (visit(child, depth + 1)) return true
-    }
-    return false
-  }
-  return visit(step.json, 0)
-}
-
-/** An id-named key (`id`, `event_id`, `uuid`, ...). */
-const isIdKey = (key: string): boolean => /(?:^|_)(?:id|uuid)$/i.test(key)
-/** QA-B5CBADA71 n1: a delivery identifier distinctive enough to bind a readback (never empty / short / repetitive). */
-const isBindableDeliveryId = (v: string): boolean => v.length >= 8 && new Set(v).size >= 4
-/** `a` completed strictly before `b` was sent, by recorded host spans on BOTH steps (receipt position never orders). */
-function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
-  const [x, y] = [hostSpanOf(a.startedAt, a.endedAt), hostSpanOf(b.startedAt, b.endedAt)]
-  return (
-    typeof x === 'object' &&
-    typeof y === 'object' &&
-    strictlyBeforeByHostOrder({ span: x }, { span: y }, () => true)
-  )
-}
-
-/**
- * QA-B5CBADA71 n1: an identifier-bound readback stands in for a processing acknowledgement only when a 2xx GET on the
- * probe's recorded origin, sent after the probe completed (host spans on both steps; an untimed pair or a receipt
- * position never orders), serves ONE record whose id-named field EQUALS a bindable delivery identifier (>= 8 characters,
- * >= 4 distinct) AND that also carries another delivery string the readback request never sent (the server held the
- * delivery: an echo of the readback's own path / query never binds). An empty / short id, a substring hit inside an
- * unrelated body, a pre-probe or off-origin read never binds. c60-08da60764a: the bound id must also be ABSENT from a
- * pre-delivery baseline (the identical readback, completed before the probe was sent, 2xx with a readable body): a
- * pre-existing id (e.g. a foreign key the server already served) or a missing / unreadable baseline never binds.
- */
-export function webhookReadbackBound(
-  steps: readonly ImpactStep[],
-  probeIndex: number,
-  request: unknown,
-): boolean {
-  const probe = steps[probeIndex]
-  if (probe === undefined) return false
-  if (!request || typeof request !== 'object') return false
-  const [ids, values] = [new Set<string>(), new Set<string>()]
-  // S7-N19: the delivery's ids / strings over the registered kernel walk budget; an unseen remainder never binds.
-  const delivery = walkJsonBounded(
-    request,
-    leafVisitor(
-      v => {
-        if (typeof v === 'string' && v.trim().length >= 3) values.add(v)
-      },
-      {
-        onEntry: (key, child) => {
-          if (typeof child !== 'string' || !isIdKey(key)) return 'descend'
-          if (child.length > 128 || !isBindableDeliveryId(child)) return 'descend'
-          ids.add(child)
-          return 'skip'
-        },
-      },
-    ),
-  )
-  if (delivery.kind === 'budget_exhausted') return false
-  const pOrigin = normalizeExchangeOrigin(probe)
-  const sentOf = (step: ImpactStep): string | null => {
-    const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)
-    return body === null ? null : `${step.pathAndQuery ?? step.route ?? ''}\n${body}`
-  }
-  const boundIds = (step: ImpactStep, sent: string): string[] => {
-    const held = (v: unknown) => typeof v === 'string' && values.has(v) && !sent.includes(v)
-    const hits: string[] = []
-    const reading = readStepJson(step) // c60-6de1f3a4fb: only the one sealed reading binds
-    if (reading.kind !== 'parsed') return hits
-    walkJsonBounded(
-      reading.value,
-      leafVisitor(() => undefined, {
-        onObjectEnd: o => {
-          const kv = Object.entries(o)
-          if (kv.some(([k, v]) => !isIdKey(k) && held(v)))
-            for (const [k, v] of kv)
-              if (isIdKey(k) && typeof v === 'string' && ids.has(v)) hits.push(v)
-        },
-      }),
-    )
-    return hits
-  }
-  const sameOriginGet = (step: ImpactStep, i: number): boolean =>
-    i !== probeIndex &&
-    (step.method ?? '').toUpperCase() === 'GET' &&
-    is2xxStatus(step.status) &&
-    normalizeExchangeOrigin(step) === pOrigin
-  /**
-   * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
-   * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
-   * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
-   * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
-   * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
-   * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
-   */
-  const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
-    const needles = [id, JSON.stringify(id).slice(1, -1)]
-    const baselines = steps
-      .map(b => ({ b, reading: readStepJson(b) }))
-      .filter(
-        ({ b }, i) =>
-          sameOriginGet(b, i) &&
-          b !== readback &&
-          sentOf(b) === sent &&
-          (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
-          stepSpanBefore(b, probe),
-      )
-    // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
-    if (baselines.some(({ reading }) => reading.kind === 'unread')) return false
-    const served = ({ b, reading }: (typeof baselines)[number]): boolean =>
-      [b.body, reading.kind === 'parsed' ? JSON.stringify(reading.value) : undefined].some(
-        t => typeof t === 'string' && needles.some(n => t.includes(n)),
-      )
-    return (
-      baselines.some(
-        ({ reading: r }) => r.kind === 'parsed' && typeof r.value === 'object' && r.value !== null,
-      ) && !baselines.some(served)
-    )
-  }
-  return (
-    pOrigin !== null &&
-    ids.size > 0 &&
-    steps.some((step, i) => {
-      const sent = sentOf(step)
-      return (
-        sameOriginGet(step, i) &&
-        stepSpanBefore(probe, step) &&
-        sent !== null &&
-        boundIds(step, sent).some(id => absentBefore(step, sent, id))
-      )
-    })
-  )
-}
+/** The inline-key webhook effect readings: the webhook causal adapter holds their one implementation. */
+export {
+  webhookAcknowledged,
+  webhookReadbackBound,
+} from '../causal/adapters/webhook-causal-adapter.ts'
 
 export const NOSQL_RE = /^(?:nosqli|nosql_injection)$/i
 

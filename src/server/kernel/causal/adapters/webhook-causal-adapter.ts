@@ -1,0 +1,495 @@
+/**
+ * LKD W0e: the `webhook_forgery` causal adapter (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM). A receiver that
+ * verifies a delivery with a key the delivery itself carries authenticates nobody: whoever sends it picks the key.
+ *
+ * The proof is one differential over two host-recorded deliveries that are the same request except for the signature:
+ *  - the `control` arm carries a signature that does NOT verify under its inline key, and is refused as one
+ *    ({@link refusesWebhookSignature});
+ *  - the `probe` arm, sent strictly after that refusal completed (host order, never list position), carries one that
+ *    does, is served a `2xx`, and has an effect: an acknowledgement, or a readback bound to the delivery's identifier.
+ * Method, route, actor, origin, query, headers and every body byte around the signature are equal, so only the
+ * signature can explain the flip. Every gate only rejects; anything unread, unordered or ambiguous fails closed.
+ *
+ * The one implementation of the inline-key webhook rule: `receipts/proof-receipt-10.ts` (`verifyWebhookRule`) routes the
+ * receipt here, and the receipt modules re-export the readings below. The arms bind the exact request path beside the
+ * route, an unread response never acknowledges, and an ambiguous citation rejects.
+ */
+import { createHmac } from 'node:crypto'
+import { stepRequestBody } from '../../../core/receipts/recorded-request-body.ts'
+import { foldStatus, outcomeIsAuthDenial } from '../../../protocol/wire-outcome.ts'
+import { isHttp2xx } from '../../fact-graph/predicates.ts'
+import * as SC from '../../invariants/impact-step-custody.ts'
+import type { ImpactStep } from '../../ir/oracle-invariants-types.ts'
+import { leafVisitor, walkJsonBounded } from '../../support/bounded-json-walk.ts'
+import {
+  clockSpanOf,
+  compareHostOrder,
+  hostSpanOf,
+  strictlyBeforeByHostOrder,
+  type HostClockedEntry,
+} from '../../support/host-order.ts'
+import { readStepJson } from '../../support/json-leaves.ts'
+import {
+  evaluateOriginParity,
+  normalizeExchangeOrigin,
+} from '../../support/origin-and-body-primitives.ts'
+import { canonicalRoutePath, requestPlaneParityGap } from '../../support/signed-url-exchange.ts'
+import type { SignedUrlMintExchange } from '../../support/signed-url-parse.ts'
+
+/**
+ * The transcript entry fields this adapter reads (structurally a `ReceiptTranscriptEntry`: kernel.k2 never imports the
+ * receipt modules upward).
+ */
+export interface WebhookTranscriptEntry extends HostClockedEntry {
+  readonly step: ImpactStep
+  readonly origin?: string
+  /** Host completion sequence: read only by the order seal (`SC.orderDomains`), never compared here. */
+  readonly seq?: number
+  readonly carrierText?: string
+  readonly wireCredentialProvenance?: SignedUrlMintExchange['wireCredentialProvenance']
+}
+
+export interface WebhookCausalInput {
+  /** The host transcript the citations resolve in. */
+  readonly entries: readonly WebhookTranscriptEntry[]
+  readonly citedExchangeIds: readonly string[]
+  readonly target: {
+    readonly origin: string
+    readonly method?: string
+    readonly pathAndQuery?: string
+  }
+}
+
+export type WebhookCausalRejectCode =
+  | 'webhook_arms_missing'
+  | 'webhook_citation_unresolved'
+  | 'webhook_signature_refusal_missing'
+  | 'webhook_control_order_unproven'
+  | 'webhook_operation_mismatch'
+  | 'webhook_actor_mismatch'
+  | 'webhook_request_plane_mismatch'
+  | 'webhook_target_mismatch'
+  | 'webhook_origin_mismatch'
+  | 'webhook_inline_signature_missing'
+  | 'webhook_control_signature_valid'
+  | 'webhook_probe_signature_invalid'
+  | 'webhook_signature_fields_mismatch'
+  | 'webhook_delivery_mismatch'
+  | 'webhook_effect_unbound'
+
+export type WebhookCausalVerdict =
+  | {
+      readonly confirmed: true
+      readonly reason: string
+      readonly expected: string
+      readonly evidence: { readonly controlExchangeId: string; readonly probeExchangeId: string }
+    }
+  | {
+      readonly confirmed: false
+      readonly rejectedBy: WebhookCausalRejectCode
+      readonly reason: string
+      readonly expected: string
+    }
+
+export interface InlineWebhookSignature {
+  readonly valid: boolean
+  /**
+   * c60-8b4862720c: the whole wire body around the signature value (key, timestamp and every sibling field included).
+   * `null`: the signature's JSON literal is not spelled exactly once, so the remainder has no single reading.
+   */
+  readonly delivery: string | null
+  readonly keyField: string
+  readonly signatureField: string
+}
+
+/**
+ * c60-ceb3de985e: a control status that can refuse a signature: `401` / `403`, or the `400` / `422` validation refusal
+ * receivers answer a bad signature with. The caller binds every other request byte, so only the signature can explain it.
+ * A conflict, throttle, routing or media-type `4xx` (404 / 405 / 409 / 415 / 429 ...) says nothing about the signature.
+ */
+export function refusesWebhookSignature(status: number | null): boolean {
+  const outcome = foldStatus(status)
+  return (
+    outcomeIsAuthDenial(outcome) || (outcome.kind === 'refused' && outcome.refusal === 'validation')
+  )
+}
+
+/** Recompute an inline-key webhook HMAC strictly from the host-recorded request body. */
+export function inlineWebhookSignature(step: SC.StepBody): InlineWebhookSignature | null {
+  const text = SC.stepBodyText(step)
+  const body = SC.stepBodyFields(step) // C60: the wire body's one JSON reading (lost / repeated key: none)
+  if (text === null || !body || typeof body !== 'object' || Array.isArray(body)) return null
+  const record = body as Record<string, unknown>
+  const entries = Object.entries(record)
+  const keyField = entries.find(
+    ([key, value]) =>
+      typeof value === 'string' &&
+      value.length > 0 &&
+      /(?:^|_)(?:key|secret)$|^(?:signing|webhook|hmac)(?:key|secret)$/i.test(key),
+  )?.[0]
+  const signatureField = entries.find(
+    ([key, value]) =>
+      typeof value === 'string' &&
+      value.length > 0 &&
+      /(?:^|_)(?:signature|sig)$|signature$/i.test(key),
+  )?.[0]
+  if (!keyField || !signatureField) return null
+  const key = String(record[keyField])
+  const signature = String(record[signatureField])
+  const timestampField = entries.find(([name]) => /(?:^|_)(?:ts|timestamp)$/i.test(name))?.[0]
+  const eventField = entries.find(([name]) => /^(?:event|payload|data)$/i.test(name))?.[0]
+  const withoutSignature: Record<string, unknown> = { ...record }
+  delete withoutSignature[signatureField]
+  const event = eventField ? withoutSignature[eventField] : withoutSignature
+  const asText = (value: unknown): string =>
+    typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+  const around = text.split(JSON.stringify(signature))
+  const result: InlineWebhookSignature = {
+    valid: false,
+    delivery: around.length === 2 ? JSON.stringify(around) : null,
+    keyField,
+    signatureField,
+  }
+  const candidates: string[] = []
+  if (timestampField && withoutSignature[timestampField] !== undefined) {
+    candidates.push(`${String(withoutSignature[timestampField])}.${asText(event)}`)
+    candidates.push(
+      `${String(withoutSignature[timestampField])}.${JSON.stringify(withoutSignature)}`,
+    )
+  }
+  candidates.push(asText(event), JSON.stringify(withoutSignature))
+  for (const canonical of candidates) {
+    const hex = createHmac('sha256', key).update(canonical).digest('hex')
+    const base64 = createHmac('sha256', key).update(canonical).digest('base64')
+    if (signature === hex || signature === base64) return { ...result, valid: true }
+  }
+  return result
+}
+
+/**
+ * The accepted delivery's response states it was processed. Read through the sealed step reading: a response that
+ * repeats a JSON key or was cut has no single reading and acknowledges nothing.
+ */
+export function webhookAcknowledged(step: ImpactStep): boolean {
+  const visit = (value: unknown, depth: number): boolean => {
+    if (depth > 4 || !value || typeof value !== 'object') return false
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (
+        /^(?:ok|received|processed|accepted|success)$/i.test(key) &&
+        (child === true ||
+          (typeof child === 'string' && /^(?:true|processed|accepted|received)$/i.test(child)))
+      )
+        return true
+      if (visit(child, depth + 1)) return true
+    }
+    return false
+  }
+  const reading = readStepJson(step)
+  return reading.kind === 'parsed' && visit(reading.value, 0)
+}
+
+/** An id-named key (`id`, `event_id`, `uuid`, ...). */
+const isIdKey = (key: string): boolean => /(?:^|_)(?:id|uuid)$/i.test(key)
+/** QA-B5CBADA71 n1: a delivery identifier distinctive enough to bind a readback (never empty / short / repetitive). */
+const isBindableDeliveryId = (v: string): boolean => v.length >= 8 && new Set(v).size >= 4
+/** `a` completed strictly before `b` was sent, by recorded host spans on BOTH steps (receipt position never orders). */
+function stepSpanBefore(a: ImpactStep, b: ImpactStep): boolean {
+  const [x, y] = [hostSpanOf(a.startedAt, a.endedAt), hostSpanOf(b.startedAt, b.endedAt)]
+  return (
+    typeof x === 'object' &&
+    typeof y === 'object' &&
+    strictlyBeforeByHostOrder({ span: x }, { span: y }, () => true)
+  )
+}
+
+/**
+ * QA-B5CBADA71 n1: an identifier-bound readback stands in for a processing acknowledgement only when a 2xx GET on the
+ * probe's recorded origin, sent after the probe completed (host spans on both steps; an untimed pair or a receipt
+ * position never orders), serves ONE record whose id-named field EQUALS a bindable delivery identifier (>= 8 characters,
+ * >= 4 distinct) AND that also carries another delivery string the readback request never sent (the server held the
+ * delivery: an echo of the readback's own path / query never binds). An empty / short id, a substring hit inside an
+ * unrelated body, a pre-probe or off-origin read never binds. c60-08da60764a: the bound id must also be ABSENT from a
+ * pre-delivery baseline (the identical readback, completed before the probe was sent, 2xx with a readable body): a
+ * pre-existing id (e.g. a foreign key the server already served) or a missing / unreadable baseline never binds.
+ */
+export function webhookReadbackBound(
+  steps: readonly ImpactStep[],
+  probeIndex: number,
+  request: unknown,
+): boolean {
+  const probe = steps[probeIndex]
+  if (probe === undefined) return false
+  if (!request || typeof request !== 'object') return false
+  const [ids, values] = [new Set<string>(), new Set<string>()]
+  // S7-N19: the delivery's ids / strings over the registered kernel walk budget; an unseen remainder never binds.
+  const delivery = walkJsonBounded(
+    request,
+    leafVisitor(
+      v => {
+        if (typeof v === 'string' && v.trim().length >= 3) values.add(v)
+      },
+      {
+        onEntry: (key, child) => {
+          if (typeof child !== 'string' || !isIdKey(key)) return 'descend'
+          if (child.length > 128 || !isBindableDeliveryId(child)) return 'descend'
+          ids.add(child)
+          return 'skip'
+        },
+      },
+    ),
+  )
+  if (delivery.kind === 'budget_exhausted') return false
+  const pOrigin = normalizeExchangeOrigin(probe)
+  const sentOf = (step: ImpactStep): string | null => {
+    const body = stepRequestBody({ step }) // unreadable readback request: never binds (fail closed)
+    return body === null ? null : `${step.pathAndQuery ?? step.route ?? ''}\n${body}`
+  }
+  const boundIds = (step: ImpactStep, sent: string): string[] => {
+    const held = (v: unknown) => typeof v === 'string' && values.has(v) && !sent.includes(v)
+    const hits: string[] = []
+    const reading = readStepJson(step) // c60-6de1f3a4fb: only the one sealed reading binds
+    if (reading.kind !== 'parsed') return hits
+    walkJsonBounded(
+      reading.value,
+      leafVisitor(() => undefined, {
+        onObjectEnd: o => {
+          const kv = Object.entries(o)
+          if (kv.some(([k, v]) => !isIdKey(k) && held(v)))
+            for (const [k, v] of kv)
+              if (isIdKey(k) && typeof v === 'string' && ids.has(v)) hits.push(v)
+        },
+      }),
+    )
+    return hits
+  }
+  const sameOriginGet = (step: ImpactStep, i: number): boolean =>
+    i !== probeIndex &&
+    (step.method ?? '').toUpperCase() === 'GET' &&
+    isHttp2xx(step.status) &&
+    normalizeExchangeOrigin(step) === pOrigin
+  /**
+   * c60-08da60764a: the identical readback, done before the probe was sent, served a JSON object / array (R3-05: a
+   * non-JSON, empty or scalar 2xx holds no record plane) WITHOUT `id` in its raw text or its canonical JSON re-serialization.
+   * c60-def5d72353: absence is universal over EVERY such pre-probe baseline: one that already served `id` (in any body
+   * plane) vetoes the bind, so a stale baseline lacking the id never outvotes a later one that held it.
+   * P0 338977a7a1: a JSON-shaped baseline with no single host reading (repeated key, malformed or cut) may serve `id`
+   * in any reading, so it vetoes too (fail closed): an unread baseline is never evidence of absence.
+   */
+  const absentBefore = (readback: ImpactStep, sent: string, id: string): boolean => {
+    const needles = [id, JSON.stringify(id).slice(1, -1)]
+    const baselines = steps
+      .map(b => ({ b, reading: readStepJson(b) }))
+      .filter(
+        ({ b }, i) =>
+          sameOriginGet(b, i) &&
+          b !== readback &&
+          sentOf(b) === sent &&
+          (b.actor?.handle ?? null) === (readback.actor?.handle ?? null) &&
+          stepSpanBefore(b, probe),
+      )
+    // c60-6de1f3a4fb: an unread baseline (repeated key) may hold the id JSON-escaped (`evt\/...`): never absent
+    if (baselines.some(({ reading }) => reading.kind === 'unread')) return false
+    const served = ({ b, reading }: (typeof baselines)[number]): boolean =>
+      [b.body, reading.kind === 'parsed' ? JSON.stringify(reading.value) : undefined].some(
+        t => typeof t === 'string' && needles.some(n => t.includes(n)),
+      )
+    return (
+      baselines.some(
+        ({ reading: r }) => r.kind === 'parsed' && typeof r.value === 'object' && r.value !== null,
+      ) && !baselines.some(served)
+    )
+  }
+  return (
+    pOrigin !== null &&
+    ids.size > 0 &&
+    steps.some((step, i) => {
+      const sent = sentOf(step)
+      return (
+        sameOriginGet(step, i) &&
+        stepSpanBefore(probe, step) &&
+        sent !== null &&
+        boundIds(step, sent).some(id => absentBefore(step, sent, id))
+      )
+    })
+  )
+}
+
+const routeOf = (step: ImpactStep): string =>
+  canonicalRoutePath(step.route ?? step.pathAndQuery ?? '')
+
+/**
+ * The delivery's operation: method, normalized route and the exact request path. The path is what the receiver saw; two
+ * receivers behind one recorded `route` template (`/hooks/{id}`) are two operations.
+ */
+const operationKey = ({ step }: WebhookTranscriptEntry): string =>
+  JSON.stringify([
+    step.method.toUpperCase(),
+    routeOf(step),
+    (step.pathAndQuery ?? step.route ?? '').split('?', 1)[0],
+  ])
+
+/**
+ * `a` completed strictly before `b` was sent: the sealed host order places both and their clock spans agree. A pair the
+ * seal cannot place (no host sequence), a straddle, or a one-sided or malformed stamp is no order.
+ */
+function strictlyBefore(a: WebhookTranscriptEntry, b: WebhookTranscriptEntry): boolean {
+  const arms = [a, b].map(e => ({
+    span: clockSpanOf(e),
+    step: { ...e.step, ...e, id: e.exchangeId },
+  }))
+  const own = SC.orderDomains(
+    arms.map(arm => arm.step),
+    [],
+  ).find(d => d.own !== false)
+  if (!own || !arms.every(arm => own.placed(arm.step))) return false
+  return compareHostOrder(arms[0]!, arms[1]!, (x, y) => own.rel(x.step, y.step)) === 'before'
+}
+
+/** The entry as the shared request-plane parity primitive reads it (it compares the query and header planes only). */
+function planeExchange(e: WebhookTranscriptEntry, fallbackOrigin: string): SignedUrlMintExchange {
+  return {
+    exchangeId: e.exchangeId,
+    origin: e.origin || fallbackOrigin,
+    method: e.step.method.toUpperCase(),
+    pathAndQuery: e.step.pathAndQuery ?? e.step.route ?? '/',
+    status: e.step.status,
+    actorHandle: e.step.actor.handle ?? null,
+    requestHeaders: e.step.requestHeaders ?? null,
+    requestBody: stepRequestBody(e) ?? e.carrierText ?? null,
+    wireCredentialProvenance: e.wireCredentialProvenance ?? null,
+  }
+}
+
+const reject = (rejectedBy: WebhookCausalRejectCode, reason: string): WebhookCausalVerdict => ({
+  confirmed: false,
+  rejectedBy,
+  reason,
+  expected:
+    'host-recorded evidence that only the signature separates the refused and accepted deliveries',
+})
+
+/** Judge one inline-key webhook differential over the cited host-recorded exchanges. */
+export function adaptWebhookForgery(input: WebhookCausalInput): WebhookCausalVerdict {
+  const { target, citedExchangeIds } = input
+  if (citedExchangeIds.length < 2)
+    return reject(
+      'webhook_arms_missing',
+      'An inline-key webhook proof needs a rejected control and an accepted probe delivery.',
+    )
+  const entries: WebhookTranscriptEntry[] = []
+  for (const id of citedExchangeIds) {
+    const [entry, ...repeats] = input.entries.filter(e => e.exchangeId === id)
+    if (!entry || repeats.length > 0)
+      return reject(
+        'webhook_citation_unresolved',
+        `Cited exchange ${id} does not name exactly one recorded exchange.`,
+      )
+    entries.push(entry)
+  }
+  const refused = entries.filter(
+    e => e.step.arm === 'control' && refusesWebhookSignature(e.step.status),
+  )
+  const probe = entries.find(e => e.step.arm === 'probe' && isHttp2xx(e.step.status))
+  if (refused.length === 0 || !probe)
+    return reject(
+      'webhook_signature_refusal_missing',
+      'An inline-key webhook proof needs a control refused with 400, 401 or 403 (or a 422 validation refusal) and a 2xx probe.',
+    )
+  // c60-ceb3de985e: a refusal not strictly before the accepted delivery may be a replay / duplicate answer to it.
+  const control = refused.find(e => strictlyBefore(e, probe))
+  if (!control)
+    return reject(
+      'webhook_control_order_unproven',
+      'The webhook control was not refused strictly before the accepted delivery was sent (host order).',
+    )
+  if (operationKey(control) !== operationKey(probe))
+    return reject(
+      'webhook_operation_mismatch',
+      'The webhook control and probe deliveries do not target the same method and route.',
+    )
+  if ((control.step.actor.handle ?? null) !== (probe.step.actor.handle ?? null))
+    return reject(
+      'webhook_actor_mismatch',
+      'The webhook control and probe deliveries use different actors (principal_a and principal_b).',
+    )
+  // BH48: an extra query parameter or header sent by only one arm explains the 4xx instead of the signature. The body
+  // plane is bound by the delivery comparison below.
+  const planeGap = requestPlaneParityGap(
+    planeExchange(control, target.origin),
+    planeExchange(probe, target.origin),
+  )
+  if (planeGap)
+    return reject(
+      'webhook_request_plane_mismatch',
+      `The webhook control and probe deliveries differ on the request ${planeGap} plane, not only in the signature.`,
+    )
+  if (target.method && target.method.toUpperCase() !== probe.step.method.toUpperCase())
+    return reject(
+      'webhook_target_mismatch',
+      'The webhook target method does not match the accepted delivery.',
+    )
+  if (target.pathAndQuery && canonicalRoutePath(target.pathAndQuery) !== routeOf(probe.step))
+    return reject(
+      'webhook_target_mismatch',
+      'The webhook target route does not match the accepted delivery.',
+    )
+  const originParity = evaluateOriginParity(control, probe)
+  if (!originParity.ok)
+    return reject('webhook_origin_mismatch', `${originParity.rejectedBy}: ${originParity.reason}`)
+  const targetOrigin = normalizeExchangeOrigin({ origin: target.origin }) ?? ''
+  if (
+    [control, probe].some(
+      e => e.origin && (normalizeExchangeOrigin({ origin: e.origin }) ?? '') !== targetOrigin,
+    )
+  )
+    return reject(
+      'webhook_origin_mismatch',
+      'The webhook delivery origin does not match the proof target.',
+    )
+  const controlSignature = inlineWebhookSignature(control.step)
+  const probeSignature = inlineWebhookSignature(probe.step)
+  if (!controlSignature || !probeSignature)
+    return reject(
+      'webhook_inline_signature_missing',
+      'The host-recorded webhook bodies do not carry inline key/signature fields.',
+    )
+  if (controlSignature.valid)
+    return reject(
+      'webhook_control_signature_valid',
+      'The webhook control signature is valid; it is not an altered-signature control.',
+    )
+  if (!probeSignature.valid)
+    return reject(
+      'webhook_probe_signature_invalid',
+      'The accepted webhook probe body does not carry a valid signature under its inline key.',
+    )
+  if (
+    controlSignature.keyField !== probeSignature.keyField ||
+    controlSignature.signatureField !== probeSignature.signatureField
+  )
+    return reject(
+      'webhook_signature_fields_mismatch',
+      'The webhook control and probe use different inline key/signature fields.',
+    )
+  if (controlSignature.delivery === null || controlSignature.delivery !== probeSignature.delivery)
+    return reject(
+      'webhook_delivery_mismatch',
+      'The webhook control and probe bodies differ beyond the signature value: send the same body, key and timestamp included.',
+    )
+  const steps = entries.map(e => e.step)
+  if (
+    !webhookAcknowledged(probe.step) &&
+    !webhookReadbackBound(steps, steps.indexOf(probe.step), SC.stepBodyFields(probe.step))
+  )
+    return reject(
+      'webhook_effect_unbound',
+      'The accepted webhook delivery has neither a processing acknowledgement nor an identifier-bound readback.',
+    )
+  return {
+    confirmed: true,
+    reason:
+      'An altered inline signature was rejected while the same delivery signed with a sender-chosen inline key (variant_input) was accepted and took effect.',
+    expected: 'webhook deliveries signed with a sender-chosen key are rejected',
+    evidence: { controlExchangeId: control.exchangeId, probeExchangeId: probe.exchangeId },
+  }
+}

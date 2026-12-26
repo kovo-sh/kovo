@@ -153,7 +153,6 @@ const LEGACY_STEP_JSON_ALLOWLIST: ReadonlySet<string> = new Set([
   'src/server/kernel/receipts/composite-terminal-2.ts',
   'src/server/kernel/receipts/composite-terminal-3.ts',
   'src/server/kernel/receipts/proof-receipt-10.ts',
-  'src/server/kernel/receipts/proof-receipt-2.ts',
   'src/server/kernel/receipts/proof-receipt-3.ts',
   'src/server/kernel/receipts/proof-receipt-6.ts',
   'src/server/kernel/receipts/proof-receipt-7.ts',

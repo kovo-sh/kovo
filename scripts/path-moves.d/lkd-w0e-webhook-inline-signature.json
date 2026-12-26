@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/receipts/webhook-inline-signature.ts",
+      "to": "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["InlineWebhookSignature", "refusesWebhookSignature", "inlineWebhookSignature"],
+      "liveShimUntil": "lkd-w1a"
+    }
+  ]
+}

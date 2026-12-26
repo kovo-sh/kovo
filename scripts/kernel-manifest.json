@@ -85,6 +85,7 @@
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/adapters/temporal-revocation-adapter.ts",
+    "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
     "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
@@ -2146,6 +2147,16 @@
       "reachableFrom": [
         "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export",
         "src/server/kernel/index.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/webhook-causal-adapter.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
       ]
     },
     {
@@ -4889,12 +4900,10 @@
     {
       "file": "src/server/kernel/receipts/webhook-inline-signature.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory"
       ],
       "matchedExports": [],
-      "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/spi.ts",
