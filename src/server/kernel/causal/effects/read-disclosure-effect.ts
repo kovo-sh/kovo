@@ -92,6 +92,19 @@ export type ViewerBaseline<A = CustodyArm> =
   | { readonly kind: 'observed'; readonly arm: A }
   | { readonly kind: 'created_by_plant'; readonly entityPath: CodecPath }
 
+/**
+ * A cited `secret_mint` recorded before the baseline tag: its bare `lowBefore` read is its `observed` baseline, the one
+ * reading it had. A present tag, known or not, is left for the leaf to judge. The sealer and the KIS upcaster share this.
+ */
+export function baselineTaggedMint<D extends object>(
+  mint: D,
+): D | (Omit<D, 'lowBefore'> & { readonly viewerBaseline: ViewerBaseline<string> }) {
+  if ('viewerBaseline' in mint && mint.viewerBaseline !== undefined) return mint
+  if (!('lowBefore' in mint) || typeof mint.lowBefore !== 'string') return mint
+  const { lowBefore: arm, ...rest } = mint
+  return { ...rest, viewerBaseline: { kind: 'observed', arm } }
+}
+
 export type ReadDisclosureEffect =
   | {
       readonly kind: 'secret_mint'

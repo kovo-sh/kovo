@@ -16,6 +16,8 @@
  *    and an untagged race its `forked_equal` state custody (`upcastRace`): the one reading each had when recorded.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { custodyTaggedRace } from '../../kernel/causal/effects/event-plane-race-effect.ts'
+import { baselineTaggedMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
 import { closedTagOf, DB_BRACKETS, STATE_MINTS } from './kis-closed-tags.ts'
 
@@ -123,15 +125,11 @@ function upcastDbBracket(v: unknown): unknown {
 
 /** A recorded `secret_mint` disclosure's bare `lowBefore` read re-encoded as the `observed` viewer baseline (C-26). */
 function upcastDisclosure(v: unknown): unknown {
-  if (!isRec(v) || v.kind !== 'secret_mint' || v.viewerBaseline !== undefined) return v
-  if (!isStr(v.lowBefore)) return v
-  const { lowBefore: arm, ...rest } = v
-  return { ...rest, viewerBaseline: { kind: 'observed', arm } }
+  return isRec(v) && v.kind === 'secret_mint' ? baselineTaggedMint(v) : v
 }
 
 /** A recorded race with no state custody claimed equal fresh baselines, the only reading there was (C-23). */
-const upcastRace = (v: unknown): unknown =>
-  isRec(v) && v.stateCustody === undefined ? { ...v, stateCustody: { kind: 'forked_equal' } } : v
+const upcastRace = (v: unknown): unknown => (isRec(v) ? custodyTaggedRace(v) : v)
 
 /** `rec` with member `key` re-encoded (`rec` itself when that member is absent or already canonical). */
 function upcastMember(

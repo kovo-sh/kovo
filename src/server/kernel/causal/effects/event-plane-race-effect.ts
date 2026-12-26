@@ -428,6 +428,14 @@ export type RaceInvariant =
 export type RunStateCustody =
   | { readonly kind: 'forked_equal' }
   | { readonly kind: 'in_place_chain' }
+/**
+ * A race recorded before the custody tag, read as the one custody its runs could claim then: equal fresh copies. A
+ * present tag, known or not, is left for the leaf to judge. The sealer and the KIS upcaster share this one reading.
+ */
+export function custodyTaggedRace<R extends object>(race: R): R {
+  if ('stateCustody' in race && race.stateCustody !== undefined) return race
+  return { ...race, stateCustody: { kind: 'forked_equal' } satisfies RunStateCustody }
+}
 export interface MixedOpRaceEffectInput {
   readonly invariant: RaceInvariant
   readonly stateCustody: RunStateCustody

@@ -26,11 +26,15 @@ import type {
   BlindExecEffectInput,
   OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
-import type { MixedOpRaceEffectInput } from '../effects/event-plane-race-effect.ts'
-import type {
-  ProjectionDisclosureTarget,
-  ReadDisclosureEffect,
-  ViewerBaseline,
+import {
+  custodyTaggedRace,
+  type MixedOpRaceEffectInput,
+} from '../effects/event-plane-race-effect.ts'
+import {
+  baselineTaggedMint,
+  type ProjectionDisclosureTarget,
+  type ReadDisclosureEffect,
+  type ViewerBaseline,
 } from '../effects/read-disclosure-effect.ts'
 import type { CodecPath } from '../entity-binding.ts'
 import type { CausalEffect, CausalPrimitiveMiss } from '../evaluator.ts'
@@ -398,15 +402,17 @@ function viewerBaseline(b: ViewerBaseline<ArmId>, cite: Citation): ViewerBaselin
 function readDisclosure(d: CitedReadDisclosure, cite: Citation): ReadDisclosureEffect {
   const otherWrites = cite.ids(d.otherWrites)
   switch (d.kind) {
-    case 'secret_mint':
+    case 'secret_mint': {
+      const mint = baselineTaggedMint(d)
       return {
-        ...d,
-        plant: cite.arm(d.plant),
-        viewerBaseline: viewerBaseline(d.viewerBaseline, cite),
-        exposure: cite.arm(d.exposure),
-        anonControl: cite.arm(d.anonControl),
+        ...mint,
+        plant: cite.arm(mint.plant),
+        viewerBaseline: viewerBaseline(mint.viewerBaseline, cite),
+        exposure: cite.arm(mint.exposure),
+        anonControl: cite.arm(mint.anonControl),
         otherWrites,
       }
+    }
     case 'projection_differential': {
       const target = (t: CitedDisclosureTarget): ProjectionDisclosureTarget => ({
         privileged: cite.arm(t.privileged),
@@ -657,7 +663,7 @@ function settleSealed(
         family: req.family,
         racers: [c.arm(first), c.arm(second), ...rest.map(c.arm)] as const,
         twins: req.twins.map(run => run.map(c.arm)),
-        race: req.race,
+        race: custodyTaggedRace(req.race),
         leafArms: leafIds.map(c.arm),
         premises: handoffs,
       }

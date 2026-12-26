@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import {
   evaluateAlgebraicEvalEffect,
@@ -717,4 +717,49 @@ test('corpus pins: every recorded request replays to its pinned verdict', () => 
   for (const pin of pins) assert.equal(settle(pin.request), pin.expected.reason, pin.id)
   for (const confirmed of [true, false])
     assert.ok(pins.some(p => p.expected.confirmed === confirmed))
+})
+
+/** `request` in the spelling recorded before the C-23 / C-26 tags (`null`: it has none, or says what only a tag can). */
+function untagged(request: CausalProofRequest): CausalProofRequest | null {
+  if (request.family === 'mixed_op_race') {
+    const { stateCustody, ...race } = request.race
+    return stateCustody.kind === 'forked_equal'
+      ? ({ ...request, race } as unknown as CausalProofRequest)
+      : null
+  }
+  if (request.family !== 'sensitive_disclosure') return null
+  const d = request.disclosure
+  if (d.kind !== 'secret_mint' || d.viewerBaseline.kind !== 'observed') return null
+  const { viewerBaseline, ...rest } = d
+  const disclosure = { ...rest, lowBefore: viewerBaseline.arm }
+  return { ...request, disclosure } as unknown as CausalProofRequest
+}
+
+test('corpus pins: a request recorded before the tags settles live as its tagged form does', () => {
+  const dir = new URL('./parity/corpus/', import.meta.url)
+  const seen = new Set<string>()
+  for (const file of readdirSync(dir).filter(f => f.endsWith('.json'))) {
+    const { causalSealerPins: pins = [] } = JSON.parse(
+      readFileSync(new URL(file, dir), 'utf8'),
+    ) as {
+      readonly causalSealerPins?: readonly {
+        readonly id: string
+        readonly request: CausalProofRequest
+      }[]
+    }
+    for (const pin of pins) {
+      const old = untagged(pin.request)
+      if (old === null) continue
+      const tagged = settle(pin.request)
+      assert.equal(settle(old), tagged, pin.id)
+      seen.add(`${pin.request.family}:${tagged === 'confirmed'}`)
+    }
+  }
+  // Both encodings are exercised on a confirming pin and on a clean twin.
+  assert.deepEqual([...seen].sort(), [
+    'mixed_op_race:false',
+    'mixed_op_race:true',
+    'sensitive_disclosure:false',
+    'sensitive_disclosure:true',
+  ])
 })
