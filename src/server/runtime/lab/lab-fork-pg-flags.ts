@@ -57,6 +57,7 @@ const CLONE_OWNED_SETTINGS = new Set([
   'log_min_error_statement',
   'log_parameter_max_length',
   'log_parameter_max_length_on_error',
+  'log_connections',
 ])
 
 /**
@@ -77,6 +78,9 @@ const STATEMENT_JOURNAL_SETTINGS = [
   // A statement the server rejects (a syntax error never reaches `log_statement`) is journaled only as its `ERROR`
   // row's `query` column, and only while `log_min_error_statement` is `error` or lower.
   'log_min_error_statement=error',
+  // Every session leaves a row naming its role, whatever it then does to its own logging. Defense in depth only: the
+  // setting is `PGC_SU_BACKEND`, so a superuser may still start a session with it off.
+  'log_connections=on',
 ] as const
 
 /**

@@ -11,16 +11,19 @@ import { redact } from '../../redact.ts'
 import { maskDsnUserinfo, maskSqlLiterals } from '../../runtime/lab/log-sanitizer.ts'
 import { forkErrorText } from './prove-explore-fork-warm.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import type { ProveForkRefusal, ProveForkUniverse } from './prove-host-ports.ts'
+import type { FreshForkUniverse, ProveForkRefusal, ProveForkUniverse } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 /** Live counter prefix (`.checked_out` / `.unavailable` / `.checkout_retried`). */
 export const FORK_COUNTER = 'coding_prove.fork'
 
-/** One checkout's outcome; a `reason` is already redacted ({@link redactedForkReason}). */
-export type ForkCheckout =
-  | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
+/**
+ * One checkout's outcome; a `reason` is already redacted ({@link redactedForkReason}). The lab answers only with a fresh
+ * fork; a round's ledger may also hold an explore round's warm one (`ForkCheckout<ProveForkUniverse>`).
+ */
+export type ForkCheckout<F extends ProveForkUniverse = FreshForkUniverse> =
+  | { readonly kind: 'forked'; readonly fork: F }
   | {
       readonly kind: 'unforkable'
       readonly witness: PermanentlyUnforkableWitness

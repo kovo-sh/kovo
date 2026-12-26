@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { cloneForkAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
@@ -81,7 +82,8 @@ const cpShim = (dir: string, reflink: boolean, then: string): string =>
     'PATH=${PATH#*:}',
     'cp "$@"',
     'status=$?',
-    then,
+    // Only the walk of the whole source meets a vanishing file, never the install of `S_0` after it.
+    `case "$*" in *'/. '*) ${then || ':'} ;; esac`,
     'exit "$status"',
   ].join('\n')
 
@@ -146,7 +148,8 @@ for (const reflink of [true, false])
       'type=volume,source=app-a-data,target=/kovo-baseline,readonly',
       'type=volume,source=app-a-fork,target=/app/data',
     ])
-    assert.deepEqual(readdirSync(b.fork).sort(), ['app.db', 'upload.txt'])
+    // `S_0` stays beside the file it was installed over: a warm reset goes back to it.
+    assert.deepEqual(readdirSync(b.fork).sort(), ['app.db', FORK_FILE, 'upload.txt'])
     assert.equal(readFileSync(join(b.fork, 'app.db'), 'utf8'), 's0')
     assert.deepEqual(readdirSync(b.live).sort(), before, 'the live volume never changes')
     assert.equal(readFileSync(join(b.live, 'app.db'), 'utf8'), 'live')
@@ -161,7 +164,7 @@ const complain = (path: string): string =>
 test('a tolerated partial copy still installs S_0; a vanished app file or S_0 itself fails the clone', async t => {
   const journal = sqliteBench(t, { reflink: true, then: complain('./app.db-wal') })
   await journal.clone()
-  assert.deepEqual(readdirSync(journal.fork).sort(), ['app.db', 'upload.txt'])
+  assert.deepEqual(readdirSync(journal.fork).sort(), ['app.db', FORK_FILE, 'upload.txt'])
   assert.equal(readFileSync(join(journal.fork, 'app.db'), 'utf8'), 's0')
 
   const upload = sqliteBench(t, { reflink: true, then: complain('./upload.txt') })
@@ -230,11 +233,12 @@ const APP = {
   ...{ runId: RUN, mounts: MOUNTS, forkUser: '1000:1000', bindImage: 'kovo-relay:local' },
   primary: { name: 'app-a-web-1', id: idOf('app-a-web-1') },
 }
+const appMounts = () => ({ ...APP, mountCache: new LabForkMountCache() })
 
 test('app mounts copy side by side, one /tmp volume per helper, and stay in mount order', async t => {
   const h = harness(t, rendezvous(MOUNTS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneForkAppMounts(h.io, APP, clones, signal())
+  const own = await cloneForkAppMounts(h.io, appMounts(), clones, signal())
   const helpers = h.calls.filter(isCloneHelper)
   assert.equal(helpers.length, MOUNTS.length)
   for (const argv of helpers) {
@@ -264,7 +268,7 @@ test('a failed mount copy surfaces only after every sibling copy ended, as the t
     })
     const clones: AttachForkVolumeClone[] = []
     await assert.rejects(
-      cloneForkAppMounts(h.io, APP, clones, signal()),
+      cloneForkAppMounts(h.io, appMounts(), clones, signal()),
       (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
     )
     assert.equal(ended, MOUNTS.length - failing.length, 'no copy still runs when the caller reaps')
@@ -349,7 +353,6 @@ test('one failed server clone leaves no sibling still booting, and everything is
 
 test('a MySQL-family reset replays the staged S_0 dump, and refuses an empty one', async t => {
   const { warmReset } = MARIADB_ADAPTER
-  assert.ok(warmReset.kind === 's0_replay')
   const dataDirectory = scratch(t)
   type Spec = Parameters<typeof warmReset.replay>[0]['spec']
   const spec = {

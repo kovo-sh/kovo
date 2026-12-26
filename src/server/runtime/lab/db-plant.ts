@@ -66,6 +66,7 @@ import {
   tableScanSpec,
   walkClosures,
 } from './db-plant-reads.ts'
+import { readCatalogState } from './db-catalog-state-read.ts'
 import { buildSchemaGraph } from './db-plant-schema-graph.ts'
 import { raiseSequenceFloors, type SequenceFloorReport } from './db-plant-sequence-floor.ts'
 
@@ -309,9 +310,16 @@ export type DbReadback =
   | { readonly kind: 'value'; readonly value: string | null }
   | { readonly kind: 'row_absent' }
 
+/** What a database is beside its rows, for hashing alone (`db-engine/catalog-state.ts`): sorted rows, one per line. */
+export type DbCatalogState =
+  | { readonly kind: 'read'; readonly ddl: string; readonly counters: string }
+  | { readonly kind: 'refused'; readonly unreadableCounter: string }
+
 export interface DbPlant {
   readonly labProvenance: 'sandbox-lab'
   introspect(signal: AbortSignal): Promise<DbSchemaGraph>
+  /** The database's whole declared catalog and every key counter, or the counter the session may not read. */
+  catalogState(signal: AbortSignal): Promise<DbCatalogState>
   plant(req: DbPlantRequest, signal: AbortSignal): Promise<DbPlantOutcome>
   /** Batched owned inserts (`db-plant-insert.ts`): one outcome per request, in request order. */
   insertOwned(reqs: readonly DbInsertRequest[], signal: AbortSignal): Promise<DbPlantOutcome[]>
@@ -564,6 +572,7 @@ function plantOver(conn: DbConnection, client: SqlClient, state: PlantState): Db
   return {
     labProvenance: 'sandbox-lab',
     introspect,
+    catalogState: signal => readCatalogState(conn.engine, runSql, signal),
     plant,
     insertOwned: async (reqs, signal) => {
       const graph = state.schema ?? (await introspect(signal))

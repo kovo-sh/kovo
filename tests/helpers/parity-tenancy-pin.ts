@@ -10,11 +10,11 @@
 import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { RunGrantCustodyInput } from '../../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
-import type {
-  CarriedPlantedRowRef,
-  PlantedRowRef,
-} from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
-import { decodeKisPlantedRow } from '../../src/server/verify/replay/kis-planted-row-codec.ts'
+import type { PlantedRowRef } from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
+import {
+  decodeKisPlantedRow,
+  type CarriedPlantedRowRef,
+} from '../../src/server/verify/replay/kis-planted-row-codec.ts'
 
 export interface TenancyPin {
   mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
@@ -67,8 +67,8 @@ export interface TenancyPin {
   /** QA-A1A78DA5D R3-05 review: raw wire request body strings per exchange id (preserves duplicate JSON keys). */
   rawRequestBodies?: Readonly<Record<string, string>>
   /**
-   * SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row on the victim mint record (`plantedRow`); DJ-WIRE-ANCHOR
-   * F3b: a host custody row also carries its pk's wire address `carrier` (the kernel reads only a carried row as `custody`).
+   * SWEEP2-PLANT-ROW-PK-CUSTODY R3-05 review: the host-planted DB row a frozen case recorded on the victim mint record;
+   * DJ-WIRE-ANCHOR F3b: a custody row also carries its pk's wire address `carrier`. Decode-only: the kernel reads neither.
    */
   plantedRow?: PlantedRowRef | CarriedPlantedRowRef
   /** PGT-E0B R3-05 review: host binary response custody (`responseBinary`) per exchange id (base64 export bytes). */
@@ -84,7 +84,7 @@ export interface TenancyPin {
   /**
    * OB R6: the round's recorded sealed host binding ledger (`TenancyCanaryInput.bindingLedger`, re-sealed on replay).
    * Only `containment_edge` (R6-1 `derived_copy`), `owner_create` / `bracket_span` (R6-2 creation bracket) and DJ6 G4
-   * `planted_row_custody` (an exact-shape sealed `owned` row) and DB-BINDING S1 `db_create_span` (an exact-shape owner
+   * `planted_row_custody` (an exact-shape row) and DB-BINDING S1 `db_create_span` (an exact-shape owner
    * create DB span; the kernel re-judges every signed read) observations with exact keys, host order spans, exact-shape principals and empty refusals validate.
    */
   bindingLedger?: SealedHostBindingLedger
@@ -266,7 +266,10 @@ const PINNED_OBSERVATION_KEYS: Readonly<Record<string, readonly string[]>> = {
   bracket_span: ['owner', 'listBefore', 'create', 'listAfter'],
 }
 
-/** One sealed `owned` planted row (`sealPlantedRow`): exact keys, string columns, exact-shape FK parent edges. */
+/**
+ * One planted row by shape: exact keys, string columns, exact-shape FK parent edges. The host seals only an `owned` walk
+ * (`sealPlantedRow`); a clean twin may pin `owner_fk_foreign` to prove the kernel itself refuses it.
+ */
 function isPinnedPlantedRow(r: unknown): boolean {
   const cols = ['plaintext', 'table', 'pkCol', 'markerCol', 'pk'] as const
   const edge = ['fkCol', 'parentTable', 'parentPkCol', 'parentPk'] as const
@@ -274,7 +277,7 @@ function isPinnedPlantedRow(r: unknown): boolean {
     isPlainObject(r) &&
     hasExactKeys(r, [...cols, 'fkParents', 'ownerFkWalk']) &&
     cols.every(k => typeof r[k] === 'string') &&
-    r.ownerFkWalk === 'owned' &&
+    (r.ownerFkWalk === 'owned' || r.ownerFkWalk === 'owner_fk_foreign') &&
     Array.isArray(r.fkParents) &&
     r.fkParents.every(
       e => isPlainObject(e) && hasExactKeys(e, edge) && edge.every(k => typeof e[k] === 'string'),

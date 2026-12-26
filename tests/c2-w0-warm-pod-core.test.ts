@@ -25,7 +25,7 @@ import {
   readForkStatements,
 } from '../src/server/runtime/lab/lab-fork-statement-journal.ts'
 import {
-  checkoutWarmPod,
+  CLEAN_S0_HEAP,
   resetOrReuseWarmPod,
   resetWarmPod,
 } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
@@ -36,8 +36,6 @@ import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-ty
 const GIB = 1024 ** 3
 const NO_SIGNAL = new AbortController().signal
 const PG_SUPERUSERS = ['postgres']
-const PROOF = { kind: 'proof' } as const
-const EXPLORE = { kind: 'explore' } as const
 
 /** A recording engine executor answering each argv by its first matching prefix. */
 function engine(answers: readonly (readonly [string, string | Error])[]) {
@@ -59,67 +57,57 @@ const clonedDb = (
   resetToTemplate: () => Promise<void> = async () => undefined,
 ): WarmPodSidecar => ({
   kind: 'cloned_db',
+  engine: 'postgres',
   resetToTemplate,
   journal: {
-    engine: 'postgres',
-    container: 'kovo-pg-1',
-    csvlogFile: '/var/lib/postgresql/data/log/kovo.csv',
-    superuserRoles: ['postgres'],
+    kind: 'journal_attested',
+    journal: {
+      engine: 'postgres',
+      container: 'kovo-pg-1',
+      csvlogFile: '/var/lib/postgresql/data/log/kovo.csv',
+      superuserRoles: ['postgres'],
+    },
   },
 })
 const pod = (heapEpoch: number, over: Partial<WarmPodView> = {}): WarmPodView => ({
-  heapEpoch,
+  heap: heapEpoch === 0 ? CLEAN_S0_HEAP : { kind: 'db_reset_dirty_heap', heapEpoch },
   reset: bound([clonedDb()]),
-  persistentMounts: 'unmutated',
+  writeSurface: { rootfs: 'read_only', writableMounts: [] },
   ...over,
 })
 
-test('proof rounds always check out a fresh zero-traffic app container (heapEpoch === 0)', () => {
-  for (const idle of [null, pod(0), pod(1), pod(9)]) {
-    const out = checkoutWarmPod(PROOF, idle)
-    assert.deepEqual(out, { kind: 'fresh_app', stateIsolation: 'clean_s0_heap', heapEpoch: 0 })
-  }
-  assert.deepEqual(checkoutWarmPod(EXPLORE, pod(3)), {
-    kind: 'warm',
-    stateIsolation: 'db_reset_dirty_heap',
-    heapEpoch: 3,
+test('a drained pod never counts as a clean S_0 heap again', () => {
+  const settled = resetOrReuseWarmPod(pod(0), { kind: 'read_only' })
+  assert.deepEqual(settled, {
+    kind: 'reuse',
+    heap: { kind: 'db_reset_dirty_heap', heapEpoch: 1 },
   })
-  assert.equal(checkoutWarmPod(EXPLORE, null).kind, 'fresh_app')
-})
-
-test('db_reset_dirty_heap is refused on proof rounds: a pod a proof dialed always goes cold', () => {
-  for (const effect of [
-    { kind: 'read_only' } as const,
-    { kind: 'dirty', reason: 'mutating_hop' } as const,
-  ])
-    assert.deepEqual(resetOrReuseWarmPod(pod(0), PROOF, effect), {
-      kind: 'cold_fork',
-      reason: 'proof_round_spent',
-    })
 })
 
 test('explore rounds reuse on zero writes, reset when resettable, else fail closed to a cold fork', () => {
-  assert.deepEqual(resetOrReuseWarmPod(pod(2), EXPLORE, { kind: 'read_only' }), {
+  assert.deepEqual(resetOrReuseWarmPod(pod(2), { kind: 'read_only' }), {
     kind: 'reuse',
-    heapEpoch: 3,
+    heap: { kind: 'db_reset_dirty_heap', heapEpoch: 3 },
   })
   const dirty = { kind: 'dirty', reason: 'mutating_hop' } as const
-  const reset = resetOrReuseWarmPod(pod(1), EXPLORE, dirty)
+  const reset = resetOrReuseWarmPod(pod(1), dirty)
   assert.equal(reset.kind, 'reset')
   const unbound = pod(1, { reset: { kind: 'unbound', reason: 'fork_reset_port_unbound' } })
-  assert.deepEqual(resetOrReuseWarmPod(unbound, EXPLORE, dirty), {
+  assert.deepEqual(resetOrReuseWarmPod(unbound, dirty), {
     kind: 'cold_fork',
     reason: 'fork_reset_port_unbound',
   })
   const stuck = pod(1, {
     reset: bound([{ kind: 'unresettable', name: 'worker-queue', reason: 'no adapter' }]),
   })
-  assert.deepEqual(resetOrReuseWarmPod(stuck, EXPLORE, dirty), {
+  assert.deepEqual(resetOrReuseWarmPod(stuck, dirty), {
     kind: 'cold_fork',
-    reason: 'sidecar_unresettable:worker-queue',
+    reason: 'sidecar_unresettable:worker-queue:no adapter',
   })
-  const mounted = pod(1, { persistentMounts: 'mutated' })
-  assert.equal(resetOrReuseWarmPod(mounted, EXPLORE, { kind: 'read_only' }).kind, 'cold_fork')
+  const mounted = pod(1, {
+    writeSurface: { rootfs: 'read_only', writableMounts: ['/app/uploads'] },
+  })
+  assert.equal(resetOrReuseWarmPod(mounted, { kind: 'read_only' }).kind, 'cold_fork')
 })
 
 test('resetWarmPod resets each cloned DB and re-reads its journal; any failure goes cold', async () => {

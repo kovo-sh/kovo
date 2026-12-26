@@ -18,18 +18,8 @@ import type {
   RuntimeBrowserShortAlias,
   RuntimeRoundCaller,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { randomBytes, randomUUID } from 'node:crypto'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
-import type {
-  DbPlantChoice,
-  DbRowTarget,
-  DbSnapshotOwnershipContext,
-} from '../../runtime/lab/db-row-snapshot.ts'
-import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
-import type { BracketAddress } from './prove-db-bracket-peer.ts'
-import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
-import type { DbCreateBracket } from './prove-db-create-bracket.ts'
+import { newDbBracketLedger, type DbBracketLedger } from './prove-db-bracket-ledger.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CausalPrimitiveMiss } from '../../kernel/causal/evaluator-helpers.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
@@ -330,8 +320,8 @@ export interface RoundState {
   readonly settlementIntent: RoundSettlementIntent
   /** Broker Retry-After policy of every hop of the round (`raw_429`: a rate-limit route's proof round). */
   readonly retryAfter: RoundRetryAfterPolicy
-  /** DJ-DBDIFF: the round's host DB row-diff bracket around its write probe (`prove-db-row-bracket.ts`). */
-  readonly dbRowSnapshots: RoundDbSnapshotLedger
+  /** The round's own lab DB brackets and owner-create spans (`prove-db-bracket-ledger.ts`; never a sub-round's). */
+  readonly dbRowSnapshots: DbBracketLedger
   /**
    * P5C: the round's `kovo.fork` / `kovo.prove({ twins })` ledger (`prove-fork-universe.ts`): where new hops dial and which
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
@@ -368,65 +358,6 @@ export interface TenancyRearmLedger {
 export type StandingSettlement = (
   ended: RoundExecutionResult,
 ) => Promise<RoundExecutionResult | null>
-
-/**
- * DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`), then KU-1's
- * peer command-transition window: `s4PeerPost` / `s5PeerPersist` after the peer's own-row run, `s6PeerRepeat` after its
- * byte re-send.
- */
-export type DbBracketPhase =
-  | 's0PreControl'
-  | 's1PreProbe'
-  | 's2PostProbe'
-  | 's3Persist'
-  | 's4PeerPost'
-  | 's5PeerPersist'
-  | 's6PeerRepeat'
-
-/**
- * What one DB row-diff bracket reads: its victim row (and the request slot addressing it), every host-planted row, the
- * discovered seeded peer row when no claimed row gives the peer one, and their owners' sealed anchors.
- */
-export interface DbBracketScope extends BracketAddress {
-  readonly targets: readonly DbRowTarget[]
-  readonly ownership: DbSnapshotOwnershipContext
-  /** The lab database every read of the bracket rides: a located or pre-seeded target pins the one it sits in. */
-  readonly plant: DbPlantChoice
-  /** The broker seq cursor opened on the round's lease right before `s0PreControl` (DBOP M2). */
-  readonly cursor: DbBracketQuiesceCursor
-  /**
-   * The hop that opened it: a claimed `probe` hop, or (P27-KU1) an untagged write the script may bind as its probe
-   * only after sending it (`kovo.bind({ probe: r })`), which a later claimed probe hop supersedes, and so does a later
-   * untagged write once this one landed as a clean `4xx` (`supersededScopeOf`).
-   */
-  readonly opener: 'claimed_probe' | 'unclaimed_write'
-  /** How many brackets of the round this one superseded: its controls' demands are its own (`controlDemandKeyOf`). */
-  readonly generation: number
-}
-
-/**
- * The round's DB snapshot ledger: per-round HMAC key and epoch, the write bracket's scope (`null`: none opened), its
- * signed reads (each beside the live plane it was read under) and its peer replay, and the read bracket
- * (`prove-db-read-bracket.ts`) with a pending G5b replay's own locate. Round-scoped: it dies with its `RoundState`.
- */
-export interface RoundDbSnapshotLedger {
-  readonly epochId: string
-  readonly signingKey: string
-  scope: DbBracketScope | null
-  readonly snapshots: {
-    readonly phase: DbBracketPhase
-    readonly fact: HostDbRowSnapshotFact
-    readonly plane: ReadPlane
-  }[]
-  /** The write bracket's third-tenant peer replay and the dispatch it rode (`null`: none armed). */
-  peerReplay: DbPeerReplay | null
-  /** The round's read bracket (`null`: none opened). */
-  read: ReadBracketState | null
-  /** A G5b replay's own locate, consumed by the pre-window its dispatch opens (`null`: no replay in flight). */
-  replayLocated: ReplayLocated | null
-  /** DB-BINDING S2: the round's owner-create DB span (`prove-db-create-bracket.ts`; `null`: none opened). */
-  createBracket: DbCreateBracket | null
-}
 
 /**
  * The pre-probe `observe` of a round's differential: `unsent` by the host so far, `sent` by a host-run phase, or
@@ -469,16 +400,7 @@ export const newRoundExecLedgers = (): Pick<
   chain: { kind: 'undeclared' },
   proveCalls: [],
   settleSeries: [],
-  dbRowSnapshots: {
-    epochId: randomUUID(),
-    signingKey: randomBytes(32).toString('hex'),
-    scope: null,
-    snapshots: [],
-    peerReplay: null,
-    read: null,
-    replayLocated: null,
-    createBracket: null,
-  },
+  dbRowSnapshots: newDbBracketLedger(),
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
   tenancyRearms: { sent: new Set(), jarReplays: new Map() },
@@ -495,7 +417,8 @@ type SubRoundLedgers = Pick<
  * THE sub-round constructor: `parent` under its `own` ledgers. The causal clock, jar-rotation listeners, secret
  * custody and WebSocket ledger are the parent's objects, so the copy shares them; `seq` is a plain number that several
  * channels increment in place, so it is bridged to the parent's (a copied value would mint colliding `seq` / `x<seq>`
- * ids). Its transcript is its own, so it opens with no adjudicated probe and no choreography.
+ * ids). Its transcript is its own, so it opens with no adjudicated probe, no choreography and its own DB brackets (a
+ * parent's bracket or settlement never answers for a hop the sub-round sent, nor the reverse).
  */
 export function subRoundOf(
   parent: RoundState,
@@ -507,6 +430,7 @@ export function subRoundOf(
     ...own,
     probeAdjudication: null,
     choreography: newRoundChoreographyState(),
+    dbRowSnapshots: newDbBracketLedger(),
   }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,

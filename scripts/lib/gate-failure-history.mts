@@ -20,8 +20,9 @@
  *
  * Recent failures of other branches (`recent`): the test files that failed ANY branch's merge gate in the last 24h, from
  * the failure-class ledger (merge-train-failure-ledger.mts, in the same dir), which a later landing does not erase.
- * They carry no overlap key: the selector promotes one only when the failing branch is another stream than the one being
- * checked and the change can affect the test. The checked tree's own branches (`ownBranches`) are the branch the caller
+ * They carry no overlap key: the selector considers one only when the failing branch is another stream than the one being
+ * checked and the change can affect the test. A test that failed two or more other streams is must-run; one that failed a
+ * single other stream competes for the wall-clock budget. Streams are counted, never retries or rebuilds of one. The checked tree's own branches (`ownBranches`) are the branch the caller
  * names, or (`CheckedStream` `head`) HEAD's branch plus every local branch HEAD contains and main does not: the
  * pre-enqueue scratch tree is a detached merge of the branch, so its tip is found through the refs the worktree shares.
  * When git names none, every recent failure counts as another branch's, which can only run more tests.
@@ -71,8 +72,10 @@ export interface LocalGateFailures {
 export interface PromotableGateFailures {
   /** Tests that failed for an open change overlapping this one. */
   readonly overlap: readonly string[]
-  /** Tests that recently failed another stream's gate (promoted only when the change can affect them). */
+  /** Tests that recently failed the gates of two or more other streams (must-run when the change can affect them). */
   readonly recent: readonly string[]
+  /** Tests that recently failed one other stream's gate (budgeted when the change can affect them). */
+  readonly recentOnce: readonly string[]
   /** Records that could not be resolved. */
   readonly unreadable: number
 }
@@ -257,11 +260,22 @@ function overlappingFailures(history: LocalGateFailures, changed: readonly strin
 
 const familyOf = (branch: string): string => streamFamilyOf(streamKeyOf(branch))
 
-/** Sorted recent failing tests of another stream; a `-r<N>` / `-v<N>` rebuild is the same stream. Pure. */
-function recentFailuresElsewhere(history: LocalGateFailures): string[] {
+/** Sorted recent failing tests of other streams, split by how many; a `-r<N>` / `-v<N>` rebuild is the same stream. Pure. */
+function recentFailuresElsewhere(
+  history: LocalGateFailures,
+): Pick<PromotableGateFailures, 'recent' | 'recentOnce'> {
   const own = new Set(history.ownBranches.map(familyOf))
-  const others = history.recent.filter(f => !own.has(familyOf(f.branch)))
-  return [...new Set(others.map(f => f.test))].sort()
+  const streams = new Map<string, Set<string>>()
+  for (const { branch, test } of history.recent) {
+    const stream = familyOf(branch)
+    if (own.has(stream)) continue
+    streams.set(test, (streams.get(test) ?? new Set<string>()).add(stream))
+  }
+  const tests = [...streams.keys()].sort()
+  return {
+    recent: tests.filter(t => streams.get(t)!.size >= 2),
+    recentOnce: tests.filter(t => streams.get(t)!.size === 1),
+  }
 }
 
 /** What `history` may promote for a change of `changed`. Pure. */
@@ -271,13 +285,13 @@ export function promotableGateFailures(
 ): PromotableGateFailures {
   switch (history.kind) {
     case 'none':
-      return { overlap: [], recent: [], unreadable: 0 }
+      return { overlap: [], recent: [], recentOnce: [], unreadable: 0 }
     case 'sent':
       return history
     case 'local':
       return {
         overlap: overlappingFailures(history, changed),
-        recent: recentFailuresElsewhere(history),
+        ...recentFailuresElsewhere(history),
         unreadable: history.unreadable,
       }
     default:

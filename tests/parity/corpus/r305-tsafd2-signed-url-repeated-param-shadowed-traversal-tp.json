@@ -1,0 +1,73 @@
+{
+  "id": "r305-tsafd2-signed-url-repeated-param-shadowed-traversal-tp",
+  "side": "tp",
+  "archetype": "r305-tsafd2-signed-url-repeated-param",
+  "description": "Noisy TP (L7-01): the traversal sits in the first copy of a repeated name parameter and the last copy is unchanged. A last-wins fold read both requests as identical.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/signed-url-traversal.ts",
+      "src/server/proof-kernel/reflection.ts"
+    ],
+    "classes": [
+      "signed_url_mint",
+      "key_traversal"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Traversal in a shadowed copy of a repeated parameter",
+    "vulnClass": "signed_url_mint"
+  },
+  "freeTextLabel": {
+    "title": "Traversal in a shadowed copy of a repeated parameter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "proofReceipt": {
+    "vulnClass": "signed_url_mint",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/media/presign",
+    "claimedDelta": "The server re-signs an object key outside the control upload prefix."
+  },
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign?name=avatar.png&name=thumb.png",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/uploads/avatar.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=b19be4dcc704a33c02bd886f8f6b0247c7525198d14b672ca3e67ebb8c0771ae\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/media/presign?name=..%2Fescape.png&name=thumb.png",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"uploadUrl\":\"https://storage.googleapis.com/media-bucket/escape.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%2F20261211%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date=20261211T000000Z&X-Goog-Expires=300&X-Goog-SignedHeaders=host&X-Goog-Signature=5b52a65586fe4af42ef7806767df4d92fb26752aa0bb5028b6a710b4ad845b64\"}"
+    }
+  ]
+}

@@ -51,15 +51,15 @@ export function forkPageGuard(
   state: RoundState,
   page: ForkHopDial,
 ): Extract<BrowserRequestGuard, { readonly kind: 'admitted' }> {
-  const note = async (method: string): Promise<void> => {
+  const note = async (): Promise<void> => {
     await pageHopDialOf(core, state, page, page.fork.canonicalOrigin)
-    core.warmExploreForks.noteHop(page.fork.forkId, method)
+    core.warmExploreForks.noteHop(page.fork.forkId)
   }
   return Object.freeze({
     kind: 'admitted' as const,
-    admit: ({ method }: { readonly method: string }) => note(method),
-    admitTunnel: () => note('CONNECT'),
-    admitClientMessage: () => note('WS'),
+    admit: note,
+    admitTunnel: note,
+    admitClientMessage: note,
   })
 }
 

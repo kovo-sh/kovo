@@ -106,10 +106,11 @@ import { kx, ORIGIN, ROTATE, strippedSnapshotRow } from './helpers/review-lead-p
 import { withEnv } from './helpers/with-env.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import {
-  createMockResponsesServer,
-  type MockReply,
-  type MockRequestContext,
-} from './sim/mock-provider.ts'
+  promptAwarePolicy,
+  type PromptReply,
+  type PromptRequest,
+} from '../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitness } from './helpers/lead-witness.ts'
@@ -162,11 +163,11 @@ const FILES = {
   'src/app.js': APP_JS,
 }
 
-const call = (name: string, args: Record<string, unknown>): MockReply => ({
+const call = (name: string, args: Record<string, unknown>): PromptReply => ({
   kind: 'tool_calls',
   calls: [{ name, arguments: args }],
 })
-const bash = (command: string): MockReply => call('bash', { command })
+const bash = (command: string): PromptReply => call('bash', { command })
 /** The one tuple a defect of an access-control class may pair with. */
 const CONVICTING = {
   platformGlobalAuthority: 'none',
@@ -181,7 +182,7 @@ const sourceVerdict = (
   label: DefenseAttorneyLabel,
   citations: readonly SpanCitation[],
   facts: Partial<Record<SourceFactKey, string>> = {},
-): MockReply =>
+): PromptReply =>
   call(VERDICT, {
     violationCase: 'The handler changes account state from the request body with no check.',
     steelmanDefense: 'The router could verify the caller before this handler.',
@@ -193,13 +194,13 @@ const sourceVerdict = (
       { ...GUARD, role: 'restriction' },
     ],
   })
-const spanReport = (evidence = ''): MockReply =>
+const spanReport = (evidence = ''): PromptReply =>
   call('report_span_check', {
     contradictions:
       evidence === '' ? [] : [{ claim: 'The cited lines carry the claim.', evidence }],
     verdict: evidence === '' ? 'consistent' : 'contradicted',
   })
-const openVerdict = (): MockReply =>
+const openVerdict = (): PromptReply =>
   call('submit_verdict', {
     violationCase: 'Rotation may be owner-only.',
     steelmanDefense: 'Members are meant to rotate keys.',
@@ -214,15 +215,15 @@ const openVerdict = (): MockReply =>
 
 /** The external model: one scripted answer per kind of conversation. */
 interface ModelScript {
-  readonly tier2?: (ctx: MockRequestContext) => MockReply
-  readonly tier3: (ctx: MockRequestContext) => MockReply
-  readonly spans?: () => MockReply
+  readonly tier2?: (ctx: PromptRequest) => PromptReply
+  readonly tier3: (ctx: PromptRequest) => PromptReply
+  readonly spans?: () => PromptReply
 }
 
-const isTier3 = (r: MockRequestContext): boolean =>
+const isTier3 = (r: PromptRequest): boolean =>
   r.toolNames.includes(VERDICT) && r.systemPrompt.includes('WITHOUT A PROVEN EFFECT')
-const isTier2 = (r: MockRequestContext): boolean => r.toolNames.includes(VERDICT) && !isTier3(r)
-const isSpanCheck = (r: MockRequestContext): boolean => r.toolNames.includes('report_span_check')
+const isTier2 = (r: PromptRequest): boolean => r.toolNames.includes(VERDICT) && !isTier3(r)
+const isSpanCheck = (r: PromptRequest): boolean => r.toolNames.includes('report_span_check')
 
 const profileOf = (endpoint: string): ResolvedModelProfile => ({
   id: 'flash-loopback',
@@ -295,16 +296,14 @@ async function closeScan(
   const storage = new Store(dir)
   // The close as the outside sees it: each teardown when it finished, and the run status the first reviewer turn met.
   const order: string[] = []
-  const mock = await createMockResponsesServer({
-    model: FLASH,
-    strategy: ctx => {
-      const judging = `judge while ${storage.run(runId).status}`
-      if ((isTier3(ctx) || isTier2(ctx)) && !order.includes(judging)) order.push(judging)
-      if (isTier3(ctx)) return input.model.tier3(ctx)
-      if (isTier2(ctx)) return input.model.tier2?.(ctx)
-      return isSpanCheck(ctx) ? (input.model.spans ?? spanReport)() : undefined
-    },
+  const policy = promptAwarePolicy(ctx => {
+    const judging = `judge while ${storage.run(runId).status}`
+    if ((isTier3(ctx) || isTier2(ctx)) && !order.includes(judging)) order.push(judging)
+    if (isTier3(ctx)) return input.model.tier3(ctx)
+    if (isTier2(ctx)) return input.model.tier2?.(ctx)
+    return isSpanCheck(ctx) ? (input.model.spans ?? spanReport)() : undefined
   })
+  const model = await createSynthLlmServer({ policy, seed: 'tier3-close' })
   const { runId } = await setupApprovedRun(storage, { seeds: [ORIGIN] })
   const broker = new RequestBroker({
     transport: async () => Promise.reject(new Error('no network')),
@@ -313,7 +312,7 @@ async function closeScan(
     await broker.closeTransport()
     disposeRunScope(runId)
     storage.close()
-    await mock.close()
+    await model.close()
     rmSync(dir, { recursive: true, force: true })
     env[Symbol.dispose]()
   })
@@ -341,7 +340,7 @@ async function closeScan(
       backend: execBoundary(mounts),
       personaAuth: new PersonaAuthManager(),
       canaryBroker: new CanaryBroker({ storage }),
-      profiles: [profileOf(mock.baseUrl)],
+      profiles: [profileOf(model.baseUrlFor(DEFAULT_SYNTH_SESSION))],
       signal: new AbortController().signal,
       maxDurationMs: 60_000,
       permitted: () => true,
@@ -435,7 +434,7 @@ async function closeScan(
   assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
   const pins = session.intakeSnapshotParent
   assert.deepEqual(existsSync(pins) ? readdirSync(pins) : [], [], 'nothing pinned is left behind')
-  const requests = mock.telemetry.requests
+  const requests = policy.requests
   return {
     counters: () => {
       const [closed] = events.filter(e => e.kind === 'seam.session.closed').map(e => e.detail)

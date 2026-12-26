@@ -653,7 +653,8 @@ test('attach fork (SQLite nested in a named volume, code-configured): exact volu
     ['NODE_ENV=production'],
     'zero env keys rewritten: the env rides verbatim',
   )
-  assert.deepEqual(outcome.fork.connections, [fork])
+  // The host reads the file the forked app writes in its own clone, never the pool's copy in the live container.
+  assert.deepEqual(outcome.fork.connections, [{ ...live, container: outcome.fork.containerName }])
 
   await outcome.fork.dispose()
   const reap = engine.calls.findIndex(a => a[0] === 'container' && a[1] === 'rm')
@@ -909,7 +910,8 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
   const h1 = harness(t, ok, LIVE_SQLITE)
   const forked = await h1.router.portFor('run-d', ORIGIN).fork(AbortSignal.timeout(4_000))
   assert.equal(forked.kind, 'forked')
-  assert.deepEqual(stagedDirs(h1.stateDir), [sqliteForkOf(h1, '/data').id])
+  const { id } = sqliteForkOf(h1, '/data')
+  assert.deepEqual(stagedDirs(h1.stateDir), [id, `${id}.s0.sqlite`], 'the mounted dir and its S_0')
   await h1.router.disposeRun('run-d')
   assert.deepEqual(stagedDirs(h1.stateDir), [], 'disposeRun removes the staged snapshot')
 

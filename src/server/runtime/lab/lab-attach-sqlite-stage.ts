@@ -7,7 +7,7 @@
  * at {@link ATTACH_SQLITE_FORK_MOUNT}. The decoded bytes fail closed unless they are one whole SQLite database: the
  * header's page size x in-header page count must equal the decoded length (a truncated stream is refused).
  */
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, constants, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
@@ -29,6 +29,9 @@ export function attachSqliteForkDir(stateDir: string, forkId: string): string {
 export function attachSqliteForkFile(snapshotFile: string): string {
   return posix.join(ATTACH_SQLITE_FORK_MOUNT, posix.basename(snapshotFile))
 }
+
+/** The fork's `S_0` copy its file is reset from: beside `hostDir`, so no fork ever mounts it. */
+export const attachSqliteS0File = (hostDir: string): string => `${hostDir}.s0.sqlite`
 
 const SQLITE_MAGIC = 'SQLite format 3\0'
 
@@ -82,11 +85,17 @@ export async function stageAttachSqliteFork(input: {
   const hostFile = join(hostDir, posix.basename(snapshotFile))
   writeFileSync(hostFile, bytes, { mode: 0o666, flag: 'wx' })
   chmodSync(hostFile, 0o666)
+  copyFileSync(
+    hostFile,
+    attachSqliteS0File(hostDir),
+    constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
+  )
   return hostFile
 }
 
-/** Remove a fork's staging dir (idempotent; a never-staged fork is a no-op). */
+/** Remove a fork's staging dir and its `S_0` copy (idempotent; a never-staged fork is a no-op). */
 export function removeAttachSqliteFork(hostDir: string): void {
+  rmSync(attachSqliteS0File(hostDir), { force: true })
   rmSync(hostDir, { recursive: true, force: true })
 }
 

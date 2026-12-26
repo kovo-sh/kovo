@@ -153,7 +153,6 @@ describe('custody closure: only a sealed, agreeing closure binds a victim_seed',
     })
     const out = bind(markerOf([owners[0]!]))
     assert.ok(out.kind === 'bound', JSON.stringify(out))
-    assert.deepEqual(out.mint.plantedRow, { table: 'notes', pk: '7301' })
     assert.equal(out.mint.mintedInExchangeId, 'owner-read')
   })
 

@@ -40,7 +40,8 @@ test('violating fixture fires each class exactly on its planted site', () => {
   one('OPTIONAL_CONTROL_FIELD: src/server/kernel/oracles/anon-replay.ts', 'AnonReplayArm.graph?')
   one('HOLLOW_BRANCH_WRAPPER: src/server/verify/run-manifest.ts', 'runManifestOf()')
   one('HOLLOW_BRANCH_WRAPPER: src/server/verify/probe-tactics.ts', 'probeTacticTableOf()')
-  assert.equal(v.length, 7, v.join('\n'))
+  one('BARE_BRANDED_ID: src/server/kernel/fact-graph/ids.ts', 'HopIndex.hopId')
+  assert.equal(v.length, 8, v.join('\n'))
 })
 
 test('clean fixture (consumed witness, closed-union switch, required port) passes', () => {

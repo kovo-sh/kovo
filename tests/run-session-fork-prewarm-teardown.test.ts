@@ -128,6 +128,7 @@ if (a[0] === 'run' && a.includes('dev.kovo.role=attach-proxy')) {
 }
 if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
+if (fmt.includes('.HostConfig.ReadonlyRootfs')) ok('[true,[]]\\n')
 if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
   if (a[2] === 'sqlite3' && String(a.at(-1)).startsWith('VACUUM INTO ')) {

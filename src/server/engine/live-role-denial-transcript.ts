@@ -20,7 +20,7 @@ import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts
 import type { SameOriginTranscript } from '../verify/coding-prove/prove-host-ports.ts'
 import { attestedAuthHeaderNames } from '../verify/inline/live-dynamic-role-premises.ts'
 import { toWitnessSnapshot } from './live-role-denial-classify.ts'
-import type { LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
+import type { LedgerHostOrder, VetoTranscriptExchange } from './live-role-denial-ledger.ts'
 
 interface TranscriptEntry {
   readonly snapshot: RecordedRequestExchange
@@ -42,7 +42,7 @@ export class SameOriginTranscriptLog {
   }
 
   /** Record one ledger-fed exchange (before any classification: anonymous / tenantless hops included). */
-  record(ex: LiveRoleDenialExchange): void {
+  record(ex: VetoTranscriptExchange, hostOrder: LedgerHostOrder): void {
     const origin = normOrigin(ex.origin)
     if (carriesBrokerCutMark(ex.responseHeaders)) this.cut.add(origin)
     if (this.size >= LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges) {
@@ -51,7 +51,7 @@ export class SameOriginTranscriptLog {
     }
     const credKey = (ex.credKey ?? '').trim()
     const anonymous = isUnauthenticatedPersonaId(credKey) || credKey.toLowerCase() === 'none'
-    const seq = ex.factLogSeq ?? null
+    const seq = hostOrder.kind === 'fact_log' ? hostOrder.seq : null
     const snapshot = toWitnessSnapshot(
       ex,
       origin,

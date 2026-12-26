@@ -649,7 +649,10 @@ export function dequeueReadyBatch({
   })
 }
 
-/** Tickets the next dequeueReadyBatch() would claim (queued + in-flight claims of a dead consumer). */
+/** Tickets the next dequeueReadyBatch() could claim (queued + in-flight claims of a dead consumer). */
+export function claimableTickets(file = queuePath()) {
+  return claimable(file)
+}
 export function claimableCount(file = queuePath()) {
   return claimable(file).length
 }

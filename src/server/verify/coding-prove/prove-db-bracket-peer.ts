@@ -159,7 +159,7 @@ function thirdTenantHolder(
 /**
  * The third-tenant peer a bracket replays the probe as, among the personas owning one of `rows` (`null`: none).
  */
-export const bracketPeerOf = (
+export const selectDischargingPeer = (
   core: ProveHostCore,
   at: BracketAddress,
   rows: readonly DbRowTarget[],
@@ -187,7 +187,7 @@ export async function discoverPeerRow(
   signal: AbortSignal,
 ): Promise<DbRowTarget | null> {
   const port = boundSnapshotPort(core, state)
-  if (port === null || bracketPeerOf(core, at, scope.targets, actor) !== null) return null
+  if (port === null || selectDischargingPeer(core, at, scope.targets, actor) !== null) return null
   const refused = new Set<string>()
   const nextPeer = (): string | null => thirdTenantHolder(core, at, actor, id => !refused.has(id))
   if (nextPeer() === null) return null

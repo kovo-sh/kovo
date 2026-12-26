@@ -404,7 +404,7 @@ export abstract class LabRunnerBase {
               state.handle.origin,
               state.handle.healthPath,
               state.labConfig.healthTimeoutMs ?? 30_000,
-              Date.now(),
+              { kind: 'target', startedAtMs: Date.now() },
               signal,
             )
           } catch (err) {

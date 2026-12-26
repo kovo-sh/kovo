@@ -36,6 +36,7 @@ import {
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:4312'
 const ENTITY = '/api/projects/prj-owner-91'
@@ -261,7 +262,7 @@ function scenario(alive: 'bound' | 'unbound', factLog: 'recorded' | 'unrecorded'
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'prj-owner-91', name: 'roadmap' }),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
+      ...custodyStamps({ sessionGeneration: `gen-${who}` }),
       ...o,
     })
   live('w-me', 'member', { pathAndQuery: '/api/me', responseBody: JSON.stringify(ME) })

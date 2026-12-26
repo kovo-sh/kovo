@@ -14,7 +14,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import { BROKER_REAUTH_DEADLINE_MS } from '../../broker-session-isolation.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import { capturedBodyText, readCompleteBrokerBody } from './broker-response-custody.ts'
+import { capturedBodyText, type CapturedResponseBody } from './broker-response-custody.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 
 export type LivenessProbeOutcome = 'alive' | 'dead' | 'drifted' | 'inconclusive'
@@ -84,12 +84,11 @@ export type LivenessFirstHop = {
   readonly expiry: SessionExpiryReason | null
 }
 
-/** The wire answer of one liveness GET the custody host reads (a broker exchange result). */
+/** The wire answer of one liveness GET the custody host reads: its capture already says whole or cut. */
 interface LivenessProbeResponse {
   readonly status: number
   readonly respHeaders: Record<string, string>
-  readonly body: string
-  readonly bodyTruncated: boolean
+  readonly captured: CapturedResponseBody
 }
 
 /**
@@ -110,11 +109,10 @@ function firstHopOf(
   const base = `${liveness.origin}${liveness.pathAndQuery}`
   const url = new URL(base)
   // A broker-cut body is incomplete evidence (fail closed): the classifier never reads a prefix as a whole shell.
-  const body = readCompleteBrokerBody(res)
   const verdict = classifyAuthState({
     ...calibrationForRequest(persona?.livenessCalibration, 'GET', url, liveness.pathAndQuery),
-    ...{ status, headers: wireHeaders, body: capturedBodyText(body) },
-    bodyIncomplete: body.kind === 'truncated',
+    ...{ status, headers: wireHeaders, body: capturedBodyText(res.captured) },
+    bodyIncomplete: res.captured.kind === 'truncated',
     requestOrigin: liveness.origin,
     loginUrl: persona?.loginConfig?.loginUrl,
     request: { method: 'GET', pathAndQuery: liveness.pathAndQuery },

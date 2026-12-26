@@ -31,7 +31,7 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { forkPageGuard } from '../src/server/verify/coding-prove/prove-round-browser.ts'
-import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
@@ -97,7 +97,7 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
               forkId,
               origin: universe.origin,
               dbSnapshots,
-              warmReset: NO_WARM_RESET,
+              ...FRESH_FORK_POD,
               isAlive: FORK_ALIVE,
             },
             fsSentinel: { kind: 'not_mounted' },

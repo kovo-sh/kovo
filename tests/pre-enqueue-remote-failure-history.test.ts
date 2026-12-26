@@ -37,9 +37,13 @@ const QUEUE = 'merge-train-queue.json'
 const CHANGED = 'scripts/lib/a.mts'
 const VIA = 'scripts/lib/b.mts'
 /** Two hops from the change and over the budget, so only a promotion runs them. */
-const [OVERLAP, RECENT, OWN, NODE_ONLY] = ['overlap', 'recent', 'own', 'node-only'].map(
-  n => `tests/far-${n}.test.ts`,
-)
+const [OVERLAP, RECENT, ONCE, OWN, NODE_ONLY] = [
+  'overlap',
+  'recent',
+  'once',
+  'own',
+  'node-only',
+].map(n => `tests/far-${n}.test.ts`)
 const UNRELATED = 'tests/unrelated.test.ts'
 const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
 /** Directly affected suites that fill the budget (an untimed suite is estimated at 1 s); enough that the plan shards. */
@@ -93,7 +97,8 @@ describe('recorded gate failures sent to a pool node', () => {
     write(wt, 'scripts/run-fast-tests.sh', RUNNER)
     chmodSync(join(wt, 'scripts/run-fast-tests.sh'), 0o755)
     for (const t of NEAR) write(wt, t, `import '../${CHANGED}'\n${PASS}`)
-    for (const t of [OVERLAP, RECENT, OWN, NODE_ONLY]) write(wt, t, `import '../${VIA}'\n${PASS}`)
+    for (const t of [OVERLAP, RECENT, ONCE, OWN, NODE_ONLY])
+      write(wt, t, `import '../${VIA}'\n${PASS}`)
     write(wt, UNRELATED, PASS)
     git('init', '-q', '-b', 'main')
     git('add', '.')
@@ -103,7 +108,9 @@ describe('recorded gate failures sent to a pool node', () => {
     write(wt, CHANGED, 'export const a = 2\n')
     git('commit', '-qam', 'change')
     tip = git('rev-parse', 'HEAD')
-    nodeState = state({ [LEDGER]: ledger(failed('agents/node', [NODE_ONLY])) })
+    nodeState = state({
+      [LEDGER]: ledger(failed('agents/node', [NODE_ONLY]), failed('agents/node-b', [NODE_ONLY])),
+    })
   })
   after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -127,7 +134,8 @@ describe('recorded gate failures sent to a pool node', () => {
       [LEDGER]: ledger(
         failed('agents/mine', [OWN]),
         failed('agents/mine-r2', [OWN]),
-        failed('agents/other', [RECENT, UNRELATED]),
+        failed('agents/other', [RECENT, UNRELATED, ONCE]),
+        failed('agents/another', [RECENT, UNRELATED]),
       ),
     })
   const resolveFor = (s: string, branch = 'agents/mine') =>
@@ -161,10 +169,11 @@ describe('recorded gate failures sent to a pool node', () => {
   /** The sent failures are promoted and counted; own-stream, unreachable and node-local ones are not. */
   const assertPromoted = (tests: readonly string[], selection: string) => {
     assert.ok(tests.includes(OVERLAP) && tests.includes(RECENT), selection)
-    for (const absent of [OWN, NODE_ONLY, UNRELATED]) assert.ok(!tests.includes(absent), selection)
+    for (const absent of [ONCE, OWN, NODE_ONLY, UNRELATED])
+      assert.ok(!tests.includes(absent), selection)
     assert.match(
       selection,
-      /; 1 promoted from recorded gate failures, 1 from recent failures of other branches/,
+      /; 1 promoted from recorded gate failures, 1 must-run from recent .*, 0\/1 budgeted from recent/,
     )
   }
 
@@ -174,11 +183,16 @@ describe('recorded gate failures sent to a pool node', () => {
       kind: 'sent',
       overlap: [OVERLAP],
       recent: [RECENT, UNRELATED],
+      recentOnce: [ONCE],
       unreadable: 0,
     }
     assert.deepEqual(sent, expected)
     // HEAD is agents/mine: a check of another branch still counts agents/mine as another stream.
-    assert.deepEqual(resolveFor(trainState(), 'agents/other-r3').recent, [OWN])
+    assert.deepEqual(resolveFor(trainState(), 'agents/other-r3').recentOnce, [
+      OWN,
+      RECENT,
+      UNRELATED,
+    ])
     const wire = gateFailureShellArgs(sent)
     for (const leak of ['agents/', dir, tip]) assert.ok(!wire.includes(leak), wire)
     assert.deepEqual(gateFailureSource(gateFailureArgs(sent)), sent)
@@ -219,13 +233,15 @@ describe('recorded gate failures sent to a pool node', () => {
 
   test('a malformed or unsafe argument is a usage error on every node path, never an empty history', () => {
     const body = (over: object) =>
-      JSON.stringify({ overlap: [], recent: [], unreadable: 0, ...over })
+      JSON.stringify({ overlap: [], recent: [], recentOnce: [], unreadable: 0, ...over })
     const bad = [
       [],
       ['{ torn'],
       ['null'],
       [body({ recent: undefined })],
       [body({ overlap: 'tests/a.test.ts' })],
+      [body({ recentOnce: 'tests/a.test.ts' })],
+      [body({ recentOnce: ['tests/../../x.test.ts'] })],
       [body({ unreadable: -1 })],
       [body({ recent: ['tests/../../x.test.ts'] })],
       [body({ overlap: ["tests/a'; id;.test.ts"] })],
@@ -247,17 +263,18 @@ describe('recorded gate failures sent to a pool node', () => {
 
   test('what the coordinator cannot read, or cannot send, shows up in the selection line', () => {
     const torn = resolveFor(state({ [LEDGER]: '{ torn', [QUEUE]: '{ torn' }))
-    assert.deepEqual(torn, { kind: 'sent', overlap: [], recent: [], unreadable: 2 })
+    assert.deepEqual(torn, { kind: 'sent', overlap: [], recent: [], recentOnce: [], unreadable: 2 })
     assert.match(
       runPlan(gateFailureArgs(torn)).selection,
-      /0 from recent failures of other branches \(2 unreadable record\(s\)\)/,
+      /0\/0 budgeted from recent .* \(2 unreadable record\(s\)\)/,
     )
     // One unusable recorded name is counted; it never turns every check into a usage error.
     const odd = state({ [LEDGER]: ledger(failed('agents/other', ['tests/a b.test.ts', RECENT])) })
     const sent: SentGateFailures = {
       kind: 'sent',
       overlap: [],
-      recent: [RECENT],
+      recent: [],
+      recentOnce: [RECENT],
       unreadable: 1,
     }
     assert.deepEqual(resolveFor(odd), sent)
@@ -268,6 +285,14 @@ describe('recorded gate failures sent to a pool node', () => {
     assert.ok(own.tests.includes(NODE_ONLY), own.selection)
     const none = runPlan([], state({}))
     assert.deepEqual(none.tests.toSorted(), NEAR.toSorted())
-    assert.match(none.selection, /; 0 promoted from recorded gate failures, 0 from recent failures/)
+    assert.match(none.selection, /; 0 promoted from recorded gate failures, 0 must-run from recent/)
+  })
+
+  test('a coordinator older than `recentOnce` sends every recent failure as must-run', () => {
+    const old = ['--gate-failures', JSON.stringify({ overlap: [], recent: [ONCE], unreadable: 0 })]
+    const expected = { kind: 'sent', overlap: [], recent: [ONCE], recentOnce: [], unreadable: 0 }
+    assert.deepEqual(gateFailureSource(old), expected)
+    const plan = runPlan(old)
+    assert.ok(plan.tests.includes(ONCE), plan.selection)
   })
 })

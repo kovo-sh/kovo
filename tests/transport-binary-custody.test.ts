@@ -20,11 +20,11 @@ import { deflateSync } from 'node:zlib'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
-  headersExceedCeiling,
   projectResponseBodyCustody,
   responseBodyCaptureProjection,
   responseBodyCeilingCut,
 } from '../src/server/boundary/transport/broker-response-custody.ts'
+import { clipWireHeaders } from '../src/server/boundary/egress/wire-header-value.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { zipOf } from './fixtures/archive-fixtures.ts'
 
@@ -298,9 +298,10 @@ describe('projectResponseBodyCustody', () => {
     assert.equal(c.outcome, 'preserved')
   })
 
-  test('headersExceedCeiling reads joined multi-value headers', () => {
-    assert.equal(headersExceedCeiling({ 'set-cookie': ['a'.repeat(1500), 'b'.repeat(1500)] }), true)
-    assert.equal(headersExceedCeiling({ 'x-short': 'ok' }), false)
+  test('clipWireHeaders reads joined multi-value headers', () => {
+    const cut = clipWireHeaders({ 'set-cookie': ['a'.repeat(1500), 'b'.repeat(1500)] })
+    assert.deepEqual([...cut.clippedNames], ['set-cookie'])
+    assert.equal(clipWireHeaders({ 'x-short': 'ok' }).clippedNames.size, 0)
   })
 })
 

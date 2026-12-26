@@ -39,7 +39,11 @@ import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { attestedPersonas, fakeBrokerPersonaAttestation } from './helpers/prove-host-test-ports.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
-import { NO_FRONTIER_STORE, ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
+import {
+  NO_FRONTIER_STORE,
+  NO_SEAM_RUN_CONTROLS,
+  ZERO_SEAM_METRICS,
+} from './helpers/seam-test-factory.ts'
 
 const RUN_ID = 'c82-chain-persistence'
 const PERSONAS = attestedPersonas([
@@ -188,6 +192,7 @@ async function proveAndPersist(
     {
       runId: RUN_ID,
       seam: {
+        ...NO_SEAM_RUN_CONTROLS,
         frontierStore: NO_FRONTIER_STORE,
         getMetrics: ZERO_SEAM_METRICS,
         hostRuntime: liveHostRuntime,

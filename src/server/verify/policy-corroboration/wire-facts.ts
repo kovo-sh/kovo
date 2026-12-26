@@ -64,7 +64,7 @@ import {
   kisPayloadOf,
   kisQueryPairsOf,
 } from '../replay/kis-capsule-arms.ts'
-import { decodeKisPlantedRow } from '../replay/kis-planted-row-codec.ts'
+import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
 import { sharesConfigRole } from '../replay/kis-config-roles.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../coding-prove/prove-oracle-routing.ts'
 import {
@@ -370,11 +370,10 @@ function recordNamingOf(
   record: ReadonlyMap<string, string>,
 ): RecordNaming {
   const minted = mintedValuesOf(snapshot)
-  const attested = snapshot.canaries.flatMap(canary => {
-    const row = decodeKisPlantedRow(canary)
-    if (!row.ok || row.slot.kind !== 'custody' || !minted.includes(canary.value)) return []
-    const pk = selfIdNorm(row.slot.row.pk)
-    return args.includes(pk) && mintedRecordNames(record, [canary.value]).has(pk) ? [pk] : []
+  const attested = kisPlantedCustodyRowsOf(snapshot).flatMap(row => {
+    const pk = selfIdNorm(row.pk)
+    if (!minted.includes(row.plaintext) || !args.includes(pk)) return []
+    return mintedRecordNames(record, [row.plaintext]).has(pk) ? [pk] : []
   })
   if (attested.length > 0) return { kind: 'attested', names: attested }
   const held = mintedRecordNames(record, minted)

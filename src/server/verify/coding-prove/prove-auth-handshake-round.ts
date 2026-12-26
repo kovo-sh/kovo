@@ -241,7 +241,7 @@ export function openRoundAuthHandshake(
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
     const origin = new URL(req.url).origin
     // The hop's one dial: its quiesce lane, custody, socket and recorded fork scope all read it.
-    const dial = await hopDialOf(core, state, origin, ROUND_DIAL, req.method ?? 'GET')
+    const dial = await hopDialOf(core, state, origin, ROUND_DIAL)
     const quiesce = await roundHopQuiesceOf(
       core,
       state,
@@ -308,7 +308,7 @@ export function openRoundAuthHandshake(
         const own = await ledgerSend(generation, persona, { ...read, session: sessionKey }, minted)
         return { anonControl: anon.ref, minted: own.ref }
       }
-      const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL, 'POST')
+      const dial = await hopDialOf(core, state, core.targetOrigin, ROUND_DIAL)
       const { forkDial = null } = forkDialWireOf(dial)
       const login = await vault.loginPersona(persona, sessionKey, state.caller, liveness, forkDial)
       // A session the wire denied is released here: it never registers, so round teardown never sees it.

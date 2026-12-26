@@ -15,7 +15,8 @@
  * broker's hard body window (a clipped document is dropped whole and reported).
  */
 import { createHash } from 'node:crypto'
-import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
+import type { BrokerDenied } from '../../boundary/transport/broker.ts'
+import { classifyBrokerFailure } from '../../boundary/transport/broker-denial.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-response-custody.ts'
 import {
@@ -402,14 +403,22 @@ async function probeOrigin(
       return { kind: 'body', url, text: captured.text, linkHeader }
     } catch (err) {
       if (params.signal.aborted) return { kind: 'stop', reason: 'aborted' }
-      if (err instanceof BrokerCircuitOpen) return { kind: 'stop', reason: 'circuit_open' }
-      // A refused redirect or a path-prefix operator denylist refuses only this location: skip it and keep walking the
-      // origin. Every other denial (origin denylist, scope, tier, egress) is origin-wide or unscoped and ends the walk.
-      if (err instanceof BrokerDenied) {
-        return isPathLevelDenial(err) ? { kind: 'skip' } : { kind: 'stop', reason: 'broker_denied' }
+      const failure = classifyBrokerFailure(err)
+      switch (failure.kind) {
+        case 'circuit_open':
+          return { kind: 'stop', reason: 'circuit_open' }
+        // A refused redirect or a path-prefix operator denylist refuses only this location: skip it and keep walking the
+        // origin. Every other denial (origin denylist, scope, tier, egress) is origin-wide or unscoped and ends the walk.
+        case 'denied':
+          return isPathLevelDenial(failure.denial)
+            ? { kind: 'skip' }
+            : { kind: 'stop', reason: 'broker_denied' }
+        case 'other':
+          transportErrors += 1
+          return { kind: 'skip' }
+        default:
+          return assertNever(failure, 'BrokerFailure')
       }
-      transportErrors += 1
-      return { kind: 'skip' }
     }
   }
   const projectSpec = (sentPath: string, { url, text }: FetchedSpecBody): RuntimeSpecHit | null => {

@@ -479,7 +479,6 @@ describe('bindDbPlantedCanaryToOwnerReadback', () => {
         ownerTenant: 'tenant-a',
         mintedInExchangeId: 'setup',
         mintedSeq: 2,
-        plantedRow: { table: CUSTODY_FIXTURE_TABLE, pk: 'kovo-fixture-pk-0' },
       },
     })
   })

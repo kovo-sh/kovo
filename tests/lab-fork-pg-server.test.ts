@@ -38,6 +38,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { exposeFork } from '../src/server/runtime/lab/lab-fork-ingress-proxy.ts'
 import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts'
 import { fromTest } from './helpers/disposable.ts'
@@ -65,6 +66,7 @@ import {
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { releaseLabNetworkSubnet } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
+import { PG_STAGE_RESET_SCRIPT } from '../src/server/runtime/lab/lab-fork-pg-warm-reset.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
   pgJournalRoleFenceSql,
@@ -288,6 +290,7 @@ test('freezePgServerS0 keeps role password hashes, installs the live pg_hba.conf
     'KOVO_PGPORT=5432',
     'KOVO_PGSU=postgres',
     "KOVO_PGOPTIONS='-c' 'default_transaction_read_only=off'",
+    `KOVO_PGRESET=${PG_STAGE_RESET_SCRIPT}`,
   ])
   assert.equal(init[init.indexOf('--') + 1], PG_FORK_ENGINE_IMAGE)
   const script = init.at(-1) ?? ''
@@ -784,6 +787,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
         primaryMounts: [mount],
         livePgMounts: liveMounts,
         otherMounts: [],
+        mountCache: new LabForkMountCache(),
         unixSocketDirs: ['/srv/pgsock'],
         signal: signal(),
       }),
@@ -830,6 +834,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
         primaryMounts: [],
         livePgMounts: live,
         otherMounts: [],
+        mountCache: new LabForkMountCache(),
         unixSocketDirs: [],
         signal: signal(),
       }),
@@ -846,6 +851,7 @@ test('hasSharedPgMount refuses socket dirs and shared mount sources as the host 
     primaryMounts: [vol('uploads', '/app/uploads')],
     livePgMounts: live,
     otherMounts: [],
+    mountCache: new LabForkMountCache(),
     unixSocketDirs: [],
     signal: signal(),
   })
@@ -889,6 +895,7 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
         primaryMounts: [primary],
         livePgMounts: [vol('pgdata', '/var/lib/postgresql/data', false), live],
         otherMounts: [],
+        mountCache: new LabForkMountCache(),
         unixSocketDirs: ['/srv/pgsock'],
         signal: signal(),
       }),
@@ -956,6 +963,7 @@ async function admit(
     otherNetworks: [],
     replacedMounts: [],
     externalBridgePeerIds: new Set<string>(),
+    mountCache: new LabForkMountCache(),
     signal: signal(),
   })
   for (const argv of h.calls) assertSandboxRuleArgv(argv, 'lab')

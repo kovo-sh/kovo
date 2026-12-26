@@ -7,8 +7,11 @@
  *   - `--systemic-redesign <report>` / DAG `"systemicRedesign"`: an existing, structured audit / council report
  *     (`reportProblem`);
  *   - red main: `main-red.lock` on disk (state location `gate`), or `--emergency red-main` / DAG `"emergency"`;
- *   - `--emergency fp-p0` with a non-empty `--emergency-ref <ref>` / DAG `"emergencyRef"`.
- * A malformed exemption (missing report, fp-p0 without a ref) is rejected even when no leased file is hot.
+ *   - `--emergency fp-p0` with a non-empty `--emergency-ref <ref>` / DAG `"emergencyRef"`;
+ *   - `--emergency post-merge-p0` with a ref: the fix-forward of an open post-merge review P0. The automated P0
+ *     dispatcher names it on every manifest (`writeP0DagManifest`, ref = its `fix-p0-<id>` stream): refusing that
+ *     worker would leave the P0 without an owner while its file stays hot.
+ * A malformed exemption (missing report, a ref-bearing emergency without a ref) is rejected even when no leased file is hot.
  *
  * "Bugfix" is the shared `isFixCommit` (repeat-hit-adt-gate.mts), minus every other conventional-commit type (`feat:`,
  * `refactor:`, `chore:`, ...), commits that only remove `src/server` lines, commits landed by a council / migration /
@@ -45,12 +48,15 @@ export const REPEAT_PATCH_FLAG_KEYS = {
 export const REPEAT_PATCH_FIX_HINT =
   'Stop point-patching the named file(s): write an audit / council report and redesign the subsystem with ' +
   `${SYSTEMIC_REDESIGN_FLAG} <report-path> (DAG "systemicRedesign"), or narrow the lease. Emergencies only: ` +
-  `${EMERGENCY_FLAG} red-main, or ${EMERGENCY_FLAG} fp-p0 with ${EMERGENCY_REF_FLAG} <audit-or-incident-ref>.`
+  `${EMERGENCY_FLAG} red-main, or ${EMERGENCY_FLAG} fp-p0|post-merge-p0 with ${EMERGENCY_REF_FLAG} <audit-or-incident-ref>.`
 
 const SERVER_DIR = 'src/server'
 const WINDOW = '72 hours ago'
 const REPEAT_THRESHOLD = 2
-const EMERGENCIES = ['red-main', 'fp-p0'] as const
+/** Emergencies that only count with an `emergencyRef` naming the audit, incident or P0 stream. */
+const REF_EMERGENCIES = ['fp-p0', 'post-merge-p0'] as const
+type RefEmergency = (typeof REF_EMERGENCIES)[number]
+const EMERGENCIES = ['red-main', ...REF_EMERGENCIES] as const
 type Emergency = (typeof EMERGENCIES)[number]
 /** Conventional-commit types that are never a bugfix, even with a `Fixes:` trailer or "regression" in the subject. */
 const NON_BUGFIX_SUBJECT_RE =
@@ -92,7 +98,7 @@ type Exemption =
   | { readonly kind: 'none' }
   | { readonly kind: 'systemic-redesign'; readonly report: string }
   | { readonly kind: 'red-main'; readonly source: 'flag' | 'main-red.lock' }
-  | { readonly kind: 'fp-p0'; readonly ref: string }
+  | { readonly kind: RefEmergency; readonly ref: string }
 
 export interface RepeatPatchHit {
   readonly file: string
@@ -286,9 +292,10 @@ function reportProblem(text: string): string | null {
 
 /** The job's own named exemption; a malformed one fails closed through `fail`. */
 function namedExemption(job: TripwireJob, fail: (why: string) => never): Exemption {
-  if (job.emergency === 'fp-p0' && job.emergencyRef === undefined)
+  const refKind = REF_EMERGENCIES.find(e => e === job.emergency)
+  if (refKind && job.emergencyRef === undefined)
     fail(
-      `job ${job.stream}: ${EMERGENCY_FLAG} fp-p0 needs ${EMERGENCY_REF_FLAG} <audit-or-incident-ref>`,
+      `job ${job.stream}: ${EMERGENCY_FLAG} ${refKind} needs ${EMERGENCY_REF_FLAG} <audit-or-incident-ref>`,
     )
   if (job.systemicRedesign !== undefined) {
     const report = job.systemicRedesign
@@ -305,8 +312,7 @@ function namedExemption(job: TripwireJob, fail: (why: string) => never): Exempti
     return { kind: 'systemic-redesign', report }
   }
   if (job.emergency === 'red-main') return { kind: 'red-main', source: 'flag' }
-  if (job.emergency === 'fp-p0' && job.emergencyRef !== undefined)
-    return { kind: 'fp-p0', ref: job.emergencyRef }
+  if (refKind && job.emergencyRef !== undefined) return { kind: refKind, ref: job.emergencyRef }
   return { kind: 'none' }
 }
 
@@ -317,7 +323,8 @@ function describeExemption(e: Exclude<Exemption, { kind: 'none' }>): string {
     case 'red-main':
       return `red-main source=${e.source}`
     case 'fp-p0':
-      return `fp-p0 ref=${JSON.stringify(e.ref)}`
+    case 'post-merge-p0':
+      return `${e.kind} ref=${JSON.stringify(e.ref)}`
     default: {
       const never: never = e
       throw new Error(`unknown tripwire exemption ${JSON.stringify(never)}`)

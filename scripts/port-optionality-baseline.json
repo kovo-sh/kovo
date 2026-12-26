@@ -2,13 +2,5 @@
   "version": 1,
   "generator": "node scripts/check-port-optionality.mts --write-baseline",
   "description": "Optional callables / runtime controls on exported port & seam types. Shrink-only ratchet: entries may only be removed; new seams use required members or a discriminated-union ADT.",
-  "entries": [
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.budgetUsd",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.deadlineMs",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.onComplete",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.onError",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.onEvent",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.onTurn",
-    "src/server/engine/index.ts:V9Option7ExecutionSeam.signal"
-  ]
+  "entries": []
 }

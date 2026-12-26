@@ -18,6 +18,7 @@ import type {
   PoolLaunchOutcome,
   StandbyDemand,
 } from '../../src/server/runtime/lab/lab-fork-pool-types.ts'
+import { CLEAN_S0_HEAP } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { WarmPodResetPort } from '../../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { ProveDbSnapshotPort } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 
@@ -32,6 +33,13 @@ export const NO_WARM_RESET: WarmPodResetPort = Object.freeze({
   kind: 'unbound',
   reason: 'test_fork_reset_unbound',
 })
+
+/** A fake fork's pod facts: nobody dialed it, its app can persist nothing, and nothing puts its DB back. */
+export const FRESH_FORK_POD = Object.freeze({
+  warmReset: NO_WARM_RESET,
+  writeSurface: { rootfs: 'read_only', writableMounts: [] },
+  heap: CLEAN_S0_HEAP,
+} satisfies Pick<LaunchedForkUniverse, 'warmReset' | 'writeSurface' | 'heap'>)
 
 const GIB = 1024 ** 3
 
@@ -53,7 +61,7 @@ export const FORK_ALIVE = async (): Promise<ForkVitality> => ({ kind: 'alive' })
  * rejects the caller's `dispose`). Its containers never die on their own.
  */
 export function pooledFork(
-  launched: Omit<LaunchedForkUniverse, 'warmReset'>,
+  launched: Omit<LaunchedForkUniverse, keyof typeof FRESH_FORK_POD>,
   dispose: () => Promise<void>,
 ): LabForkUniverse {
   const lifetime = openForkLifetime(launched.forkId, async () => {
@@ -62,7 +70,7 @@ export function pooledFork(
   })
   return {
     ...launched,
-    warmReset: NO_WARM_RESET,
+    ...FRESH_FORK_POD,
     lifetime,
     isAlive: FORK_ALIVE,
     dispose: async () => {
@@ -75,7 +83,7 @@ export function pooledFork(
 
 /** A scripted launch as the pool receives it: `launched` on its real lifetime, always alive, torn down by `dispose`. */
 export function pooledLaunch(
-  launched: Omit<LaunchedForkUniverse, 'warmReset'>,
+  launched: Omit<LaunchedForkUniverse, keyof typeof FRESH_FORK_POD>,
   dispose: () => Promise<void>,
   readmit: ForkLease<LaunchedForkUniverse>['readmit'] = async () => ({ kind: 'admitted' }),
 ): PoolLaunchOutcome<LaunchedForkUniverse> {
@@ -83,7 +91,7 @@ export function pooledLaunch(
     await dispose()
     return { kind: 'gone', faults: [] }
   })
-  const universe = { ...launched, warmReset: NO_WARM_RESET }
+  const universe = { ...launched, ...FRESH_FORK_POD }
   return { kind: 'launched', lease: { universe, readmit, vitality: FORK_ALIVE, lifetime } }
 }
 

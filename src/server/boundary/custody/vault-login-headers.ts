@@ -142,11 +142,13 @@ export function resolvePostLoginHeaders(input: {
   captures: Readonly<Record<string, string>>
   primaryHeaders: HeaderBag
 }): ResolvedLoginHeaders {
-  const resolved: Record<string, string> = {}
+  const resolved = new Map<string, string>()
   for (const [name, value] of Object.entries(input.extraHeaders ?? {})) {
-    resolved[name] = resolveHeaderValue(name, value, input.captures)
+    resolved.set(name, resolveHeaderValue(name, value, input.captures))
   }
-  const validated = normalizePersonaExtraHeaders(resolved, { authKind: 'login' })
+  const validated = normalizePersonaExtraHeaders(Object.fromEntries(resolved), {
+    authKind: 'login',
+  })
   const primaryNames = new Set([
     ...LOGIN_CREDENTIAL_HEADER_NAMES,
     ...Object.keys(input.primaryHeaders ?? {}).map(name => name.toLowerCase()),
@@ -181,21 +183,21 @@ export function loginPersonaFrame(
     session.headerType === 'header'
       ? (session.headerName || persona.headerName || 'X-Api-Key').toLowerCase()
       : null
-  const primaryHeaders: Record<string, string> = {}
-  const sessionHeaders: Record<string, string> = {}
+  const primaryHeaders = new Map<string, string>()
+  const sessionHeaders = new Map<string, string>()
   for (const [name, value] of Object.entries(frame.headers)) {
     const lower = name.toLowerCase()
     const isCredential = LOGIN_CREDENTIAL_HEADER_NAMES.includes(lower) || lower === credentialName
-    if (isCredential) primaryHeaders[name] = value
-    else sessionHeaders[name] = value
+    if (isCredential) primaryHeaders.set(name, value)
+    else sessionHeaders.set(name, value)
   }
   const { headers } = resolvePostLoginHeaders({
     extraHeaders,
     captures: loginSessionCaptures(session),
-    primaryHeaders,
+    primaryHeaders: Object.fromEntries(primaryHeaders),
   })
   const framed = new Set(Object.keys(headers).map(name => name.toLowerCase()))
-  const kept = Object.entries(sessionHeaders).filter(([name]) => !framed.has(name.toLowerCase()))
+  const kept = [...sessionHeaders].filter(([name]) => !framed.has(name.toLowerCase()))
   return { ...frame, headers: { ...Object.fromEntries(kept), ...headers } }
 }
 
@@ -268,9 +270,9 @@ export function loginHeaderTemplates(extraHeaders: HeaderBag): CustodyHeaderMap 
  * cookies (bundle cookies, plus the pairs of a cookie-typed session value). First declaration of a name wins.
  */
 function loginSessionCaptures(session: MintedPersonaSession): Record<string, string> {
-  const captures: Record<string, string> = {}
+  const captures = new Map<string, string>()
   const add = (name: string, value: string) => {
-    if (name && value && !Object.hasOwn(captures, name)) captures[name] = value
+    if (name && value && !captures.has(name)) captures.set(name, value)
   }
   for (const [name, value] of Object.entries(session.bundle?.headers ?? {})) add(name, value)
   for (const cookie of session.bundle?.cookies ?? []) add(cookie.name, cookie.value)
@@ -280,7 +282,7 @@ function loginSessionCaptures(session: MintedPersonaSession): Record<string, str
       if (eq > 0) add(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim())
     }
   }
-  return captures
+  return Object.fromEntries(captures)
 }
 
 function sessionPrimaryHeaders(session: MintedPersonaSession): Record<string, string> {
@@ -326,7 +328,7 @@ function bindLoginExtraHeaders(
   session: MintedPersonaSession | null,
 ): BoundLoginExtraHeaders {
   const captures = session ? loginSessionCaptures(session) : {}
-  const considered: Record<string, string> = {}
+  const considered = new Map<string, string>()
   const unresolvedCaptureRefs: UnresolvedCaptureRef[] = []
   let deferredCaptureHeaders = 0
   for (const [header, value] of Object.entries(templates)) {
@@ -340,10 +342,10 @@ function bindLoginExtraHeaders(
       unresolvedCaptureRefs.push(...missing.map(capture => ({ header, capture })))
       continue
     }
-    considered[header] = value
+    considered.set(header, value)
   }
   const resolved = resolvePostLoginHeaders({
-    extraHeaders: considered,
+    extraHeaders: Object.fromEntries(considered),
     captures,
     primaryHeaders: session ? sessionPrimaryHeaders(session) : {},
   })
@@ -351,7 +353,7 @@ function bindLoginExtraHeaders(
     ...resolved,
     deferredCaptureHeaders,
     unresolvedCaptureRefs,
-    considered: Object.keys(considered).length,
+    considered: considered.size,
   }
 }
 

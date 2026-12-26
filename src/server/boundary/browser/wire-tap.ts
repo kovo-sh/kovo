@@ -31,7 +31,7 @@ import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES, BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
-import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
+import { classifyBrokerFailure } from '../transport/broker-denial.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
@@ -498,9 +498,21 @@ function admissionBudgetCode(reasonCode: string | undefined): AdmissionBudgetRea
 /** Classified by the denial's structured `reasonCode` only — never by its (human-facing) message text. */
 function failureDisposition(err: unknown): FailureDisposition {
   if (err instanceof BrowserResponseTruncated) return { disposition: 'failed_network', reason: 'response_body_ceiling' }
-  if (err instanceof BrokerCircuitOpen) return { disposition: 'quarantined', reason: 'circuit_open' }
-  if (!(err instanceof BrokerDenied)) return { disposition: 'failed_network', reason: 'network_error' }
-  const budget = admissionBudgetCode(err.reasonCode)
+  const failure = classifyBrokerFailure(err)
+  switch (failure.kind) {
+    case 'circuit_open':
+      return { disposition: 'quarantined', reason: 'circuit_open' }
+    case 'other':
+      return { disposition: 'failed_network', reason: 'network_error' }
+    case 'denied':
+      return denialDisposition(failure.denial.reasonCode)
+    default:
+      return assertNever(failure, 'BrokerFailure')
+  }
+}
+
+function denialDisposition(reasonCode: string | undefined): FailureDisposition {
+  const budget = admissionBudgetCode(reasonCode)
   if (budget === null) return { disposition: 'denied_policy', reason: 'broker_denied' }
   switch (budget) {
     case 'budget_exhausted':

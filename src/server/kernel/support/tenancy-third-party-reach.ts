@@ -30,6 +30,7 @@ import {
   addLeaves,
   allDigits,
   CANON_SEG_RE,
+  headerTokens,
   idValue,
   keysOf,
   type Leaves,
@@ -67,6 +68,7 @@ import {
 } from './tenancy-handover-planes.ts'
 import { handsNoCredential, onForeignFork } from './tenancy-foreign-fork.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
+import { isWireIdentityValue } from './wire-identity-floor.ts'
 
 export type { HostUniverseStamp } from './tenancy-foreign-fork.ts'
 
@@ -909,7 +911,8 @@ function shownValues(
  *
  * P49: a carrier that is a plain read on a foreign fork (`foreignForkRead`: `GET /transactions` beside a displayed word
  * `Transactions`) changed nothing the proof reads, so it hands `g`'s value on only through what it was itself shown. The
- * scan follows those displayed values, fork read by fork read, and vetoes once one rides any other carrier.
+ * scan follows those displayed values, fork read by fork read, and vetoes once one rides any other carrier or reaches the
+ * owner side of the round (`relayedToOwner`: the owner may have addressed the record to what the read displayed).
  */
 function handsOverValue(
   g: OracleExchangeLike,
@@ -923,6 +926,8 @@ function handsOverValue(
     pending = [{ from: g, values: first }]
   // An array iterates members added while it is walked; `seen` admits each hop once.
   for (const { from, values } of pending) {
+    // The oracle judges what `g` itself displayed against the owner side (`shownValueReachesOwner`); a relay's is judged here.
+    if (from !== g && relayedToOwner(values, from, ctx)) return true
     if (values.size === 0) continue
     const carriers = handoverCarriers(from, ctx),
       reads = carriers.filter(y => foreignForkRead(y, ctx))
@@ -946,6 +951,112 @@ function handsOverValue(
  */
 const foreignForkRead = (y: OracleExchangeLike, ctx: ScopeCtx): boolean =>
   onForeignFork(y, [ctx.probe, ...ctx.proof]) && !mayRedeem(y, ctx.cv.fact(y), ctx)
+
+/** A wall-clock hour (`2026-12-25T10`), the run a `:` cuts off a timestamp: it names no one. */
+function clockHour(v: string): boolean {
+  const at = Date.parse(`${v}:00Z`)
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 13) === v.toUpperCase()
+}
+
+/**
+ * R3-05 P0 10c87e2c54: one of `values`, displayed by the foreign-fork read `from`, reaches the owner side of the round: any
+ * request plane of an owner write that may have shaped it, or, for an identity-shaped value, the response of such a write or
+ * of an owner read in the settling proof (the app may do the addressing itself). `handoverCarriers` never holds these hops.
+ * Digit runs of 1-3 chars, clock hours and a header the app serves an anonymous caller verbatim name no one; an unreadable
+ * plane fails closed.
+ * R3-05 review: `shownValues` drops a letters-only member name under 16 chars (`{"teams":{"greenfield-ops":"member"}}`), which
+ * may key a map by slug as well as spell the app's schema. It counts once the other side shows it as a whole VALUE, which
+ * a schema name is not; a name on both sides stays ambiguous. A transport request header (`Host`) counts for an id.
+ */
+function relayedToOwner(
+  values: ReadonlySet<string>,
+  from: OracleExchangeLike,
+  ctx: ScopeCtx,
+): boolean {
+  const { cv } = ctx,
+    round = [ctx.probe, ...ctx.proof],
+    all = [...new Set([...ctx.proof, ...ctx.run])],
+    own = proberOwnOf(ctx.probe)
+  const writes = (y: OracleExchangeLike): boolean =>
+    !cv.fact(y).isReadOperation || isMethodOverridden(cv.fact(y))
+  const hops = all.filter(
+    y =>
+      normStr(y.actorTenant) === normStr(ctx.owner) &&
+      !own(y) &&
+      (writes(y) || ctx.proof.includes(y)) &&
+      !onForeignFork(y, round) &&
+      !cv.before(ctx.probe, y),
+  )
+  const naming = [...values].filter(v => !(allDigits(v) && v.length <= 3) && !clockHour(v))
+  const shown = shownMembers(from, cv)
+  if (shown === null) return true
+  const slugs = [...shown.names].filter(n => n.length >= CAPABILITY_FLOOR_CHARS)
+  if (naming.length === 0 && slugs.length === 0) return false
+  if (rides(new Set(naming), from, hops.filter(writes), ctx, false)) return true
+  const issued = naming.filter(isWireIdentityValue).map(normStr),
+    ids = issued.filter(identityToken)
+  for (const y of hops.filter(writes)) {
+    const sent = sentScalars(y, ctx),
+      heads = headerTokens(cv.fact(y).requestHeaders)
+    if (sent === null || heads === null || slugs.some(n => sent.has(n))) return true
+    if (heads.some(t => ids.some(v => boundedContains(t, v)))) return true
+  }
+  const issuedNames = slugs.filter(isWireIdentityValue)
+  if (issued.length === 0 && issuedNames.length === 0) return false
+  const pair = ([k, v]: readonly [string, string]): string => `${normStr(k)}:${v.trim()}`
+  const common = new Set(
+    all
+      .filter(x => isAnonExchange(x) && cv.fact(x).isAnonymous)
+      .flatMap(x => Object.entries(cv.fact(x).responseHeaders).map(pair)),
+  )
+  return hops.some(y => {
+    const fy = cv.fact(y),
+      kept = Object.entries(fy.responseHeaders).filter(e => !common.has(pair(e)))
+    const served = shownValues(y, { ...fy, responseHeaders: Object.fromEntries(kept) }, cv, null),
+      members = shownMembers(y, cv)
+    if (served === null || members === null) return true
+    return (
+      foldedTexts([...served]).some(t => issued.some(v => boundedContains(t, v))) ||
+      issuedNames.some(n => members.vals.has(n)) ||
+      issued.some(v => members.names.has(v))
+    )
+  })
+}
+
+/** Every whole JSON member name and scalar leaf of `y`'s response, in every reading (`null`: too deep, fail closed). */
+function shownMembers(
+  y: OracleExchangeLike,
+  cv: ScopeCustody,
+): { readonly names: ReadonlySet<string>; readonly vals: ReadonlySet<string> } | null {
+  const wj = parseWireJsonText(cv.response(y) ?? ''),
+    readings: unknown[] = [y.responseJson, cv.fact(y).responseJson],
+    leaves: Leaves = { vals: new Set(), truncated: false },
+    keys: string[] = []
+  if (wj.kind === 'unique') readings.push(wj.value)
+  else if (wj.kind === 'duplicate_key') readings.push(wj.firstWins, wj.lastWins)
+  for (const n of readings) addLeaves(n, leaves)
+  if (leaves.truncated || readings.some(n => keysOf(n, keys) === null)) return null
+  return { names: new Set(keys.map(normStr)), vals: leaves.vals }
+}
+
+/**
+ * Every whole scalar owner write `y` sent as a value: body, form and query values, header tokens and the path segments the
+ * probe's own route does not share (`/transactions` names the collection). `null`: a plane the host cannot read.
+ */
+function sentScalars(y: OracleExchangeLike, ctx: ScopeCtx): ReadonlySet<string> | null {
+  const fy = ctx.cv.fact(y),
+    req = requestJsonOf(y, ctx.cv),
+    query = ctx.cv.query(y),
+    heads = identityHeaders(fy.requestHeaders, 'request'),
+    out: Leaves = { vals: new Set(), truncated: false }
+  if (req === null || query === null || heads === null) return null
+  const wj = parseWireJsonText(req.text),
+    dup = wj.kind === 'duplicate_key' ? [wj.firstWins, wj.lastWins] : []
+  const segs = segsOf(y.path).filter(s => !ctx.probeSegs.includes(s))
+  const pairs = [...query, ...(req.form ?? [])].map(([, v]) => v)
+  addLeaves([req.json, fy.args, ...dup, ...pairs, ...heads, ...segs.map(percentDecode)], out)
+  return out.truncated ? null : out.vals
+}
 
 /** One of `values`, displayed by `from`, rides a request plane of `carriers` (an unreadable carrier: yes, fail closed). */
 function rides(

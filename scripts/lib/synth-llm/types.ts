@@ -141,6 +141,8 @@ export type PlannedSynthReply =
       readonly calls: readonly SynthToolCall[]
       readonly text?: string
       readonly label: string
+      /** Reasoning summary, sent as the leading `reasoning` output item. */
+      readonly reasoning?: string
       readonly faults?: FaultPlan
       readonly usage?: PlannedSynthUsage
       /** The ideal oracle re-issues a chain step the harness's own L3 arg fault corrupted (`oracleReissues`). */
@@ -150,6 +152,7 @@ export type PlannedSynthReply =
       readonly kind: 'text'
       readonly text: string
       readonly label: string
+      readonly reasoning?: string
       readonly faults?: FaultPlan
       readonly usage?: PlannedSynthUsage
     }

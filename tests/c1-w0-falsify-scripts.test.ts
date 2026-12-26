@@ -36,7 +36,8 @@ import { bothRoles } from './helpers/review-offer.ts'
 import { PREMISE, strippedSnapshotRow } from './helpers/review-lead-premise-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { createMockResponsesServer, type MockRequestContext } from './sim/mock-provider.ts'
+import { promptAwarePolicy, type PromptRequest } from '../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../scripts/lib/synth-llm/server.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const ROOT = join(import.meta.dirname, '..')
@@ -396,9 +397,10 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
     const g4 = loadScreenCases(null)
     const violation = g4.find(c => c.stratum === 'g4_violation')!
     const decoy = g4.find(c => c.stratum === 'g4_open' && !c.gatePasses)!
-    const seen: MockRequestContext[] = []
-    const server = await createMockResponsesServer({
-      strategy: ctx => {
+    const seen: PromptRequest[] = []
+    const server = await createSynthLlmServer({
+      seed: 'screen-live',
+      policy: promptAwarePolicy(ctx => {
         seen.push(ctx)
         if (ctx.toolNames.includes('report_span_check'))
           return {
@@ -430,11 +432,11 @@ describe('Wave-0 falsifier scripts', { concurrency: true }, () => {
           kind: 'tool_calls',
           calls: [{ name: 'submit_verdict', arguments: first ? { ...args, label: 'NOPE' } : args }],
         }
-      },
+      }),
     })
     t.after(() => server.close())
     const dir = scratch(t)
-    await seedDataDir(join(dir, 'operator'), server.baseUrl)
+    await seedDataDir(join(dir, 'operator'), server.baseUrlFor(DEFAULT_SYNTH_SESSION))
     const outDir = join(dir, 'out')
     const ids = `${violation.item.id},${decoy.item.id}`
     const live = await run(

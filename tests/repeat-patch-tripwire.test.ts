@@ -5,7 +5,15 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -16,6 +24,8 @@ import { planSkipReporter, repeatPatchSkipOf } from '../scripts/lib/coord-backlo
 import { planWave, readDrainerFleet } from '../scripts/lib/coord-backlog-drainer.mts'
 import type { BacklogItem } from '../scripts/lib/coord-backlog.mts'
 import { openDagRun } from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
+import { p0DispatchArgv } from '../scripts/lib/post-merge-p0-dispatch.mts'
+import { p0FindingLease, writeP0DagManifest } from '../scripts/lib/post-merge-review-p0.mts'
 import {
   assertRepeatPatchTripwire,
   isBugfixShapedJob,
@@ -223,14 +233,18 @@ describe('repeat-patch tripwire verdicts', () => {
     assert.match(check([f('hot')], { emergency: 'red-main' }).join(), /via=red-main source=flag/)
     const ref = { emergency: 'fp-p0', emergencyRef: 'INC-7' }
     assert.match(check([f('hot')], ref).join(), /via=fp-p0 ref="INC-7"/)
-    assert.throws(() => check([f('hot')], { emergency: 'fp-p0' }), blocked(/needs --emergency-ref/))
+    for (const emergency of ['fp-p0', 'post-merge-p0'])
+      assert.throws(
+        () => check([f('hot')], { emergency }),
+        blocked(new RegExp(`--emergency ${emergency} needs --emergency-ref`)),
+      )
     assert.throws(
       () => check([f('hot')], { emergency: 'fp-p0', emergencyRef: ' ' }),
       /non-empty string/,
     )
     assert.throws(
       () => check([f('hot')], { emergency: 'urgent' }),
-      /must be one of red-main\|fp-p0/,
+      /must be one of red-main\|fp-p0\|post-merge-p0/,
     )
     assert.throws(() => check([f('hot')], { emergencyRef: 'INC-7' }), /needs an emergency/)
     assert.throws(() => check([f('hot')]), blocked(/bugfixes/))
@@ -434,6 +448,29 @@ describe('kovo-dispatch wiring', () => {
         env,
       })
       assert.equal(ok.code, 0, ok.stderr)
+    }
+  })
+
+  it('the automated post-merge P0 fix-forward of a hot file is admitted, first attempt and widened retry', () => {
+    const id = 'pmr-0123456789ab'
+    const plan = p0FindingLease([{ id, file: f('hot') }], () => false)
+    assert.ok(plan.kind === 'leased')
+    for (const stream of [`fix-p0-${id}`, `fix-p0-${id}-w`]) {
+      const dagFile = join(dir, `${stream}.dag.json`)
+      const job = { stream, promptFile: BRIEF, lease: plan.lease, closesPostReviews: [] }
+      writeP0DagManifest(dagFile, job)
+      const [script = '', ...argv] = p0DispatchArgv(dagFile, { kernel: false, rawEvidence: false })
+      assert.equal(resolve(dirname(DISPATCH), '..', script), DISPATCH)
+      const r = spawnSync(process.execPath, [DISPATCH, '--validate', ...argv], {
+        cwd: repo,
+        env,
+        encoding: 'utf8',
+      })
+      assert.equal(r.status, 0, r.stdout + r.stderr)
+      const [node] = JSON.parse(readFileSync(dagFile, 'utf8')) as Record<string, unknown>[]
+      const { emergency, emergencyRef } = node ?? {}
+      const [audit = ''] = check(plan.lease, { emergency, emergencyRef })
+      assert.ok(audit.includes(`via=post-merge-p0 ref="${stream}" files=${f('hot')}`), audit)
     }
   })
 

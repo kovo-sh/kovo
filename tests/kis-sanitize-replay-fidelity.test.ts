@@ -157,7 +157,7 @@ test('an already cut body stays cut with its exact byte deficit (fail closed)', 
   )
 })
 
-test('plantedRow round-trips capture -> JSON -> sanitize -> hydrate -> capture', () => {
+test('a frozen canary planted row still parses and replays; the hydrated mint ledger and a recapture never carry it', () => {
   const exchange = (
     exchangeId: string,
     seq: number,
@@ -188,7 +188,6 @@ test('plantedRow round-trips capture -> JSON -> sanitize -> hydrate -> capture',
         ownerPersona: 'alice',
         ownerTenant: 't-a',
         mintedInExchangeId: 'x1',
-        plantedRow: { table: 'items', pk: '1' },
       },
     ],
     victimSetupExchange: owner,
@@ -197,20 +196,27 @@ test('plantedRow round-trips capture -> JSON -> sanitize -> hydrate -> capture',
     transcript: [],
     priorRunGrants: [],
   }
-  const captured = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input))
-  assert.deepEqual(captured.canaries[0]!.plantedRow, { table: 'items', pk: '1' })
-  const parsed = parseKernelInputSnapshot(JSON.stringify(sanitizeKernelInputSnapshot(captured)))
-  assert.ok(parsed)
-  const hydrated = hydrateTenancyCanaryInput(parsed)
-  assert.deepEqual(hydrated.hostMintLedger![0]!.plantedRow, { table: 'items', pk: '1' })
-  const recaptured = captureTenancyCanarySnapshot(hydrated, evaluateTenancyCanary(hydrated))
-  assert.deepEqual(recaptured.canaries[0]!.plantedRow, { table: 'items', pk: '1' })
-  // Snapshots without a planted row hydrate without one; a malformed handle is dropped.
-  const legacy = { ...parsed, canaries: parsed.canaries.map(({ plantedRow: _p, ...c }) => c) }
-  assert.equal(hydrateTenancyCanaryInput(legacy).hostMintLedger![0]!.plantedRow, undefined)
-  const malformed = {
-    ...parsed,
-    canaries: [{ ...parsed.canaries[0]!, plantedRow: { table: 'items' } as never }],
+  const verdict = evaluateTenancyCanary(input)
+  const live = captureTenancyCanarySnapshot(input, verdict)
+  assert.equal('plantedRow' in live.canaries[0]!, false, 'a live capture stamps no row')
+  const row = { table: 'items', pk: '1' }
+  const custody = {
+    plantedRow: row,
+    plantedRowSlot: 'custody',
+    plantedRowOwnerFk: 'owned',
+  } as const
+  for (const planted of [{ plantedRow: row }, custody]) {
+    const frozen = { ...live, canaries: [{ ...live.canaries[0]!, ...planted }] }
+    const parsed = parseKernelInputSnapshot(JSON.stringify(sanitizeKernelInputSnapshot(frozen)))
+    assert.ok(parsed)
+    assert.deepEqual(parsed.canaries[0]!.plantedRow, row)
+    const hydrated = hydrateTenancyCanaryInput(parsed)
+    assert.deepEqual(hydrated.hostMintLedger, input.hostMintLedger)
+    assert.deepEqual(evaluateTenancyCanary(hydrated), verdict)
   }
-  assert.equal(hydrateTenancyCanaryInput(malformed).hostMintLedger![0]!.plantedRow, undefined)
+  const malformed = {
+    ...live,
+    canaries: [{ ...live.canaries[0]!, plantedRow: { table: 'items' } as never }],
+  }
+  assert.equal(parseKernelInputSnapshot(JSON.stringify(malformed)), null)
 })

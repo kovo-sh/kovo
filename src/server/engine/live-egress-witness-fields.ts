@@ -16,6 +16,7 @@ import {
 } from '../verify/fact-credential-custody.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { EgressUniverse } from '../core/ports/universe-dial.ts'
+import { sessionReadingOf } from './live-role-denial-alive.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 
 /** Same-tenant live role-denial store: fed every fact-logged exchange. */
@@ -211,7 +212,7 @@ export function recordLiveRoleDenialWitness(
   if (universe.kind === 'fork') trace.count('rbac.live_denial_ledger.fork_excluded')
   const { res, sent, actorPersona } = w
   roleDenialLedgerOf(sink, universe)?.recordExchange({
-    factLogSeq: w.factLogSeq,
+    hostOrder: { kind: 'fact_log', seq: w.factLogSeq },
     exchangeId: w.exchangeId,
     origin: res.origin,
     method: res.method,
@@ -225,7 +226,9 @@ export function recordLiveRoleDenialWitness(
     responseHeaders: w.responseHeaders,
     responseBody: w.responseBody,
     attestedAuthHeaders: res.wireCredentialProvenance?.vaultHeaderNames ?? [],
-    sessionGeneration: actorPersona ? (res.credentialFingerprint ?? null) : null,
-    sessionExpired: sessionExpiredOf(res, w.responseHeaders, w.traceBody, w.loginUrl),
+    session: sessionReadingOf(
+      sessionExpiredOf(res, w.responseHeaders, w.traceBody, w.loginUrl),
+      actorPersona ? (res.credentialFingerprint ?? null) : null,
+    ),
   })
 }

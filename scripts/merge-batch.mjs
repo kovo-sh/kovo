@@ -63,8 +63,9 @@ import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-stat
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { loadPoolConfig, runRemoteJob } from './pool-scheduler.mjs'
-import { applyBatchResults, claimableCount, criticalClaimable, dequeueReadyBatch, describeRedLock, markFailed, markLanded,
+import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
+import { createPoolBusy, POOL_HAS_ROOM } from './lib/merge-train-pool-busy.mts'
+import { applyBatchResults, claimableTickets, criticalClaimable, dequeueReadyBatch, describeRedLock, markFailed, markLanded,
   queuePath, readQueue, releaseClaims, verifyPremergeReview, withQueue } from './lib/merge-train-queue.mjs'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
@@ -728,6 +729,10 @@ function startLandedReview({ opts, repo, startBase, candidates, results, opusCle
   }
 }
 
+/** One gate at a time while the pool is busy: one reader per process, so its hysteresis spans the consume cycles. */
+const trainPoolBusy = createPoolBusy({ probe: async () =>
+  (await probePool({ nodes: loadPoolConfig().filter((n) => !n.local && n.gateDisabled !== true) })).nodes })
+
 /** Rolling-train consumer: claim every ready ticket, run ONE batch pinned to the claimed SHAs, settle each claim from its
  * verdict, and speculatively gate the next batch on this batch's tip (lib/merge-train-speculative.mts). A crash before
  * verdicts returns unlanded claims to the queue (lib/merge-train-settle.mts). */
@@ -757,7 +762,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     return o.dryRun ? settleAll() : rebaseConflictSiblings(claims, results, settleAll,
       { queue: { withQueue, markFailed }, repo, file: qo.file || queuePath(), mainSha: qo.mainSha, log: settle.log })
   }
-  const queue = { applyBatchResults: settleThenRebase, claimableCount, criticalClaimable, dequeueReadyBatch: claim,
+  const queue = { applyBatchResults: settleThenRebase, claimableTickets, criticalClaimable, dequeueReadyBatch: claim,
     passRate: (lane, file) => firstTryPassRate(readQueue(file || queuePath()).entries, (deps.now || Date.now)(), lane),
     releaseClaims: landedAwareRelease({ ...settle, releaseClaims, isAncestor: (a, b) => ancestry(repo, a, b), landingOf: (sha, ref) =>
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }
@@ -767,6 +772,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
   const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
+    poolBusy: deps.gate ? POOL_HAS_ROOM : trainPoolBusy, // injected gates (tests) never probe the real pool
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null

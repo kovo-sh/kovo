@@ -82,11 +82,7 @@ function extractToolExchangeIds(req: CassetteWireRequest): string[] {
 function mapStrings(value: unknown, fn: (s: string) => string): unknown {
   if (typeof value === 'string') return fn(value)
   if (Array.isArray(value)) return value.map(item => mapStrings(item, fn))
-  if (isPlainRecord(value)) {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(value)) out[k] = mapStrings(v, fn)
-    return out
-  }
+  if (isPlainRecord(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, mapStrings(v, fn)]))
   return value
 }
 
@@ -113,8 +109,11 @@ function actionsToCassetteParts(
     const rec = action as unknown as Record<string, unknown>
     const name = typeof rec.tool === 'string' ? rec.tool : 'complete'
     const callId = typeof rec.callId === 'string' ? rec.callId : undefined
-    const args: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(rec)) if (k !== 'tool' && k !== 'callId' && v !== undefined) args[k] = mapStrings(v, scrub)
+    const args: Record<string, unknown> = Object.fromEntries(
+      Object.entries(rec)
+        .filter(([k, v]) => k !== 'tool' && k !== 'callId' && v !== undefined)
+        .map(([k, v]) => [k, mapStrings(v, scrub)]),
+    )
     if (name === 'complete' && actions.length === 1 && typeof args.summary === 'string' && Object.keys(args).length === 1) text = args.summary
     toolCalls.push({ name, arguments: args, ...(callId ? { callId } : {}) })
   }

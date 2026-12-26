@@ -457,6 +457,7 @@
     "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
     "src/server/kernel/support/tenancy-context-helpers.ts",
     "src/server/kernel/support/tenancy-db-create-credit.ts",
+    "src/server/kernel/support/tenancy-db-planted-credit.ts",
     "src/server/kernel/support/tenancy-foreign-fork.ts",
     "src/server/kernel/support/tenancy-form-write-leg.ts",
     "src/server/kernel/support/tenancy-grant-provenance.ts",
@@ -6842,6 +6843,16 @@
     },
     {
       "file": "src/server/kernel/support/tenancy-db-create-credit.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-db-planted-credit.ts",
       "reasons": [
         "call_graph_reachable"
       ],

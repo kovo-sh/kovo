@@ -213,14 +213,15 @@ export function scrubAttestedAuthHeaders(
   headers: Readonly<Record<string, string>>,
   attested: readonly string[],
 ): Record<string, string> {
-  const names = new Set(attested),
-    out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(headers)) {
-    out[k] = names.has(k.trim().toLowerCase())
-      ? `${ATTESTED_AUTH_DIGEST_PREFIX}${createHash('sha256').update(v.trim()).digest('hex').slice(0, 32)}`
-      : v
-  }
-  return out
+  const names = new Set(attested)
+  return Object.fromEntries(
+    Object.entries(headers).map(([k, v]) => [
+      k,
+      names.has(k.trim().toLowerCase())
+        ? `${ATTESTED_AUTH_DIGEST_PREFIX}${createHash('sha256').update(v.trim()).digest('hex').slice(0, 32)}`
+        : v,
+    ]),
+  )
 }
 
 /** Keep every non-credential request header (tenant-context + protocol verbatim); record the CSRF header NAME only. */
@@ -228,7 +229,7 @@ export function captureRequestHeaders(
   headers: Readonly<Record<string, string>> | undefined,
   matcher?: SecretMatcher,
 ): { readonly headers: Readonly<Record<string, string>>; readonly csrfHeaderName: string | null } {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   let csrfHeaderName: string | null = null
   for (const [rawKey, rawVal] of Object.entries(headers ?? {})) {
     const name = rawKey.trim().toLowerCase()
@@ -242,16 +243,16 @@ export function captureRequestHeaders(
       rawVal.replace(CONTROL_CHARS_RE, ' ').trim(),
       MAX_HEADER_VALUE_BYTES,
     ).text
-    out[name] = matcher ? matcher.redact(value) : value
+    out.set(name, matcher ? matcher.redact(value) : value)
   }
-  return { headers: out, csrfHeaderName }
+  return { headers: Object.fromEntries(out), csrfHeaderName }
 }
 
 function captureResponseHeaders(
   headers: Readonly<Record<string, string>> | undefined,
   matcher?: SecretMatcher,
 ): Record<string, string> {
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [rawKey, rawVal] of Object.entries(headers ?? {})) {
     const name = rawKey.trim().toLowerCase()
     if (
@@ -265,9 +266,9 @@ function captureResponseHeaders(
       rawVal.replace(CONTROL_CHARS_RE, ' ').trim(),
       MAX_HEADER_VALUE_BYTES,
     ).text
-    out[name] = matcher ? matcher.redact(value) : value
+    out.set(name, matcher ? matcher.redact(value) : value)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /** Decode a response body as JSON, or as Next.js Flight when served as `text/x-component`. */

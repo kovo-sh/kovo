@@ -53,6 +53,9 @@
  *     closure accepted at base, unless the review still closes at HEAD (e.g. a new closure lands in the range).
  *     Diff-scoped: only the rejecting FP case IDs the range loses are traced (`lib/kernel-post-review-scan.ts`).
  *
+ * TP-twin parity (`lib/kernel-review-tp-twin.ts`, range mode): a rejecting FP pin added beside a behavioral kernel,
+ * policy-corroboration, coding-prove or lead-admission change needs a confirming TP twin on the same boundary.
+ *
  * Non-corpus, non-kernel diffs pass cleanly in milliseconds.
  *
  * Usage:
@@ -109,6 +112,7 @@ import {
 import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation } from './lib/override-attestation.ts'
 import { kernelDeltaLineCount, type MemoSpawnSync } from './lib/kernel-review-memo.mts'
 import { deltaSessionChainProblems, readReviewerSessions, reviewChainGit } from './lib/kernel-reviewer-sessions.mts'
+import { checkTpTwins } from './lib/kernel-review-tp-twin-range.ts'
 import { acceptedReviewPassLine, optimisticPostMergePassLine } from './lib/kernel-review-pass-summary.mts'
 
 export { extractModelFamily, isConcreteReviewerModelId }
@@ -182,6 +186,8 @@ export interface KernelReviewEvalResult {
   /** Concrete `Post-review: pending <review-id>` IDs in the range (the merge-time pass when no `Reviewed-by:`). */
   postReviewPending?: string[]
   violations: string[]
+  /** Non-blocking findings (a missing TP twin under an authenticated expedited override). */
+  warnings?: string[]
   durationMs: number
 }
 
@@ -660,6 +666,7 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     corpusFileContents.set(file, text)
   })
 
+  const expeditedSignatures = readExpeditedSignatureAttestations(rootDir, range)
   const evalRes = evaluateKernelReview({
     changedFiles,
     addedOrModifiedCorpusFiles,
@@ -670,18 +677,32 @@ export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): 
     sourceLabel: `committed (${range})`,
     corpusFileContents,
     kernelFilesOverride: protectedFiles,
-    expeditedSignatures: readExpeditedSignatureAttestations(rootDir, range),
+    expeditedSignatures,
   })
   // Only a rejecting FP case the range deletes / renames away / flips can invalidate an accepted closure.
   const reopened = findReopenedPostReviewClosures(rootDir, baseRef, corpusChanges)
+  const twins = checkTpTwins({
+    rootDir,
+    baseRef,
+    changedFiles,
+    commitMessages,
+    behavioralKernelFiles: evalRes.kernelFilesTouched,
+    exemptKernelFiles: [
+      ...(evalRes.formatEquivalentFiles ?? []),
+      ...(evalRes.typeOnlyEquivalentFiles ?? []),
+      ...(evalRes.deadExportDeletions ?? []).map(d => d.file),
+    ],
+    expedited: authenticateExpeditedOverride(expeditedSignatures).ok,
+  })
   const chain =
     opts.deltaSession === undefined
       ? []
       : deltaChainViolations(rootDir, baseRef, opts.deltaSession, protectedFiles, evalRes.kernelFilesTouched)
   return {
     ...evalRes,
-    ok: evalRes.ok && reopened.length === 0 && chain.length === 0,
-    violations: [...evalRes.violations, ...reopened.map(formatReopenedClosureViolation), ...chain],
+    ok: evalRes.ok && reopened.length === 0 && chain.length === 0 && twins.violations.length === 0,
+    violations: [...evalRes.violations, ...reopened.map(formatReopenedClosureViolation), ...chain, ...twins.violations],
+    ...(twins.warnings.length ? { warnings: twins.warnings } : {}),
     manifestSource: manifest.source,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
   }
@@ -798,6 +819,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       const report = `${formatKernelReviewReport(result)}\n`
       if (result.ok) process.stdout.write(report)
       else process.stderr.write(report)
+      for (const w of result.warnings ?? []) process.stderr.write(`check-kernel-review: WARN ${w}\n`)
     }
     return result.ok ? 0 : 1
   })

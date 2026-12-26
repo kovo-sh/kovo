@@ -260,25 +260,20 @@ async function prepareHop(
   // A live page's owner create lands its DB reads before any later hop (or its warm-up and arms) reaches the wire.
   await drainPageCreateLanding(state)
   const method = (rawReq.method ?? 'GET').toUpperCase()
-  const rawHeaders: Record<string, string> = {}
-  for (const [k, v] of Object.entries(rawReq.headers ?? {})) {
-    rawHeaders[k] = String(v)
-  }
+  const headerFields = new Map<string, string>()
+  for (const [k, v] of Object.entries(rawReq.headers ?? {})) headerFields.set(k, String(v))
   // An unauthenticated hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
   if (!personaInfoOf(core, persona).authenticated)
-    Object.assign(
-      rawHeaders,
-      Object.fromEntries(
-        anonTargetRoutingHeaders(core.personaMap.values(), Object.keys(rawHeaders)),
-      ),
-    )
+    for (const [k, v] of anonTargetRoutingHeaders(core.personaMap.values(), headerFields.keys()))
+      headerFields.set(k, v)
   const wireBody = proveWireBodyOf(rawReq)
   let rawBody = wireBody ? proveWireBodyTranscript(wireBody) : rawReq.body
   if (rawBody === undefined && rawReq.json !== undefined) {
     rawBody = JSON.stringify(rawReq.json)
-    const hasContentType = Object.keys(rawHeaders).some(k => k.toLowerCase() === 'content-type')
-    if (!hasContentType) rawHeaders['content-type'] = 'application/json'
+    const hasContentType = [...headerFields.keys()].some(k => k.toLowerCase() === 'content-type')
+    if (!hasContentType) headerFields.set('content-type', 'application/json')
   }
+  const rawHeaders = Object.fromEntries(headerFields)
 
   // Fail closed with zero hops: a `user.secret` / `kovo.users.disposable()` placeholder never rides a raw hop as text
   // (a `kovo.jar()` hop substitutes its vault placeholders below, after mint resolution).
@@ -309,7 +304,7 @@ async function prepareHop(
   }
   // The hop's universe, captured now: an auto-forked explore round checks its fork out on its first canonical hop; a
   // hop the fork does not serve re-checks its persona on the shared recon lane (`canonical_only`).
-  const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource, method)
+  const dial = await hopDialOf(core, state, resolvedUrl.origin, dialSource)
   if (state.explore && dial.kind === 'canonical')
     dispatchPersonaOf(core, state, persona, 'canonical_only')
   await assertNoLivePrincipalWrite(core, state, { dial, method, url: resolvedUrl })

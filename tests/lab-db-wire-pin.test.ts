@@ -37,7 +37,7 @@ import { openForkLifetime } from '../src/server/runtime/lab/lab-fork-lifetime.ts
 import type { WarmPodResetPort } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { FORK_ALIVE } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -324,7 +324,7 @@ describe('read sessions are gone before their database is reset or removed', () 
     assert.ok(port.kind === 'bound')
     assert.equal((await port.digestScope(live())).kind, 'attested')
     const probes = shim.exits().length
-    await port.drainSessions()
+    await port.drainSessions('all')
     assert.equal(shim.exits().length, probes + 2, 'the read and the snapshot client both exited')
     assert.deepEqual(drained, [{ children: 2 }])
     assert.equal((await port.digestScope(live())).kind, 'attested', 'a later read spawns afresh')
@@ -356,11 +356,15 @@ describe('read sessions are gone before their database is reset or removed', () 
       sidecars: [
         {
           kind: 'cloned_db',
+          engine: 'mariadb',
           resetToTemplate: async () => {
             drainsAtReset.push(drained.length)
             write(file, 'DELETE FROM t WHERE id = 9')
           },
-          journal: { engine: 'mariadb', container: 'fork-db', client },
+          journal: {
+            kind: 'journal_attested',
+            journal: { engine: 'mariadb', container: 'fork-db', client },
+          },
         },
       ],
     }
@@ -378,7 +382,7 @@ describe('read sessions are gone before their database is reset or removed', () 
             origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
             fsSentinel: { kind: 'not_mounted' },
             dbSnapshots: labForkDbSnapshots([conn], lifetime),
-            warmReset,
+            ...{ ...FRESH_FORK_POD, warmReset },
             isAlive: FORK_ALIVE,
             dispose: async () => void (await lifetime.close()),
           },

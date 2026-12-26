@@ -1,5 +1,5 @@
 /**
- * DEAD-WITNESS-FIELDS (DJ-PROCESS-V4 stream 2, V7 stream 2): four parser-only bug classes over non-test `src/server/**` sources
+ * DEAD-WITNESS-FIELDS (DJ-PROCESS-V4 stream 2, V7 stream 2): five parser-only bug classes over non-test `src/server/**` sources
  * (detectors: `scripts/lib/dead-witness-field-check.mts`, read through the shared ctx; no TypeChecker program):
  *
  *   - DEAD_WITNESS_FIELD: an exported `*Witness*` / `*Custody*` function returns an object-literal property that no
@@ -16,6 +16,9 @@
  *     branch: a branch that looks like a decision but witnesses nothing. V9: also an exported `*TacticTable*` /
  *     `*BrokerTable*` / `*DispatchTable*` factory whose every returned entry is a static refusal record
  *     (`{ kind: 'declined' | 'unsupported' | 'unavailable' | 'noop' }`, no broker): a table that dispatches nothing.
+ *   - BARE_BRANDED_ID: in one `src/server/kernel/**` file, a member typed with an optional-brand id alias
+ *     (`string & { readonly [B]?: Space }`) in one interface and bare `string` in another. Such a brand accepts any
+ *     plain string, so the bare spelling is never needed: it only lets an id of one space flow into another unseen.
  *
  * LEGACY_DEBT pins the hits on main when the rule landed by line-free fingerprint (shrink-only, in-module, never a
  * baseline JSON): an unpinned hit fails; a pin whose file still exists but whose hit is gone fails until the pin is
@@ -143,6 +146,64 @@ function optionalControls(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] 
   return out
 }
 
+/** `string & { [B]?: .. }`: a brand every plain string satisfies, so no producer ever needs the bare spelling. */
+const isOptionalBrand = (t: ts.TypeNode): boolean =>
+  ts.isIntersectionTypeNode(t) &&
+  t.types.some(m => m.kind === ts.SyntaxKind.StringKeyword) &&
+  t.types.some(
+    m => ts.isTypeLiteralNode(m) && m.members.length > 0 && m.members.every(b => b.questionToken),
+  )
+
+/** The file's optional-brand id aliases: the brand itself and every alias naming one (`type A = FactId<'a'>`). */
+function optionalBrandAliases(sf: ts.SourceFile): ReadonlySet<string> {
+  const aliases = sf.statements.filter(ts.isTypeAliasDeclaration)
+  const out = new Set(aliases.filter(a => isOptionalBrand(a.type)).map(a => a.name.text))
+  for (let size = -1; size !== out.size;) {
+    size = out.size
+    for (const { name, type } of aliases)
+      if (
+        ts.isTypeReferenceNode(type) &&
+        ts.isIdentifier(type.typeName) &&
+        out.has(type.typeName.text)
+      )
+        out.add(name.text)
+  }
+  return out
+}
+
+function bareBrandedIds(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] {
+  const brands = optionalBrandAliases(sf)
+  if (brands.size === 0) return []
+  const brandOf = new Map<string, string>()
+  const bare: { readonly host: string; readonly name: string; readonly line: number }[] = []
+  const scan = (host: string, members: ts.NodeArray<ts.TypeElement>): void => {
+    for (const m of members) {
+      const name = nameText(m.name)
+      if (name === null || !ts.isPropertySignature(m) || !m.type) continue
+      let brand: string | null = null
+      let raw = false
+      walk(m.type, t => {
+        if (t.kind === ts.SyntaxKind.StringKeyword) raw = true
+        else if (ts.isIdentifier(t) && brands.has(t.text)) brand ??= t.text
+      })
+      if (brand !== null) brandOf.set(name, brand)
+      else if (raw) bare.push({ host, name, line: lineOf(sf, m) })
+    }
+  }
+  walk(sf, n => {
+    if (ts.isInterfaceDeclaration(n)) scan(n.name.text, n.members)
+    else if (ts.isTypeAliasDeclaration(n) && ts.isTypeLiteralNode(n.type))
+      scan(n.name.text, n.type.members)
+  })
+  return bare.flatMap(({ host, name, line }) => {
+    const brand = brandOf.get(name)
+    if (brand === undefined) return []
+    const member = `${host}.${name}`
+    const detail = `${member} is a bare string but the same id is ${brand} elsewhere in this file: use ${brand}`
+    return [finding('BARE_BRANDED_ID', rel, line, member, detail)]
+  })
+}
+
 const fileOfKey = (key: string): string => key.split(' ')[1]!
 
 function deadWitnessViolations(
@@ -169,8 +230,11 @@ function deadWitnessViolations(
 function check(ctx: RepoInvariantContext): string[] {
   const server = serverSources(ctx)
   const findings = deadWitnessFindings(ctx, server)
-  for (const rel of server)
-    if (ctx.read(rel).includes('?')) findings.push(...optionalControls(rel, ctx.sourceFile(rel)))
+  for (const rel of server) {
+    if (!ctx.read(rel).includes('?')) continue
+    findings.push(...optionalControls(rel, ctx.sourceFile(rel)))
+    if (isKernelSource(rel)) findings.push(...bareBrandedIds(rel, ctx.sourceFile(rel)))
+  }
   return deadWitnessViolations(findings, rel => ctx.exists(rel))
 }
 
@@ -203,6 +267,13 @@ const CLEAN: FixtureFiles = {
     "const none = { kind: 'declined', reason: 'no_host_broker' } as const\n" +
     'export function probeTacticTableOf(send: () => Promise<void>) {\n' +
     "  return { Anon: { kind: 'broker', discharge: send }, Peer: none }\n}\n",
+  // Every spelling of one id carries its brand; a mandatory brand may still be minted from a bare string.
+  'src/server/kernel/fact-graph/ids.ts':
+    'declare const B: unique symbol\ntype Id<S extends string> = string & { readonly [B]?: S }\n' +
+    "type HopId = Id<'hop'>\nexport interface Hop {\n  readonly hopId: HopId\n  readonly label: string\n}\n" +
+    'export interface HopIndex {\n  readonly hopId: HopId | null\n}\n' +
+    "type Minted = string & { readonly __brand: 'Minted' }\n" +
+    'export interface Sealed {\n  readonly digest: Minted\n}\nexport interface Unsealed {\n  readonly digest: string\n}\n',
   // Test files are out of scope.
   'src/server/core/ports/probe-port.test.ts':
     'export interface FakeDeps {\n  onTick?: () => void\n}\n',
@@ -215,7 +286,8 @@ export const invariant: RepoInvariant = {
     'its closed union, no optional function/Map/Set/mutable-record member on a *State/*Deps/*Port seam, no ' +
     'optional sealed graph/view/ledger/custody member on a src/server/kernel *Arm/*Input/*Context, no ' +
     '*Witness*/*Custody*/*Manifest* branch returning one identical expression from every arm, no ' +
-    '*TacticTable*/*BrokerTable*/*DispatchTable* factory whose every entry is a static refusal record',
+    '*TacticTable*/*BrokerTable*/*DispatchTable* factory whose every entry is a static refusal record, no ' +
+    'kernel member spelled bare string beside its optional-brand id type',
   check,
   fixtures: {
     clean: CLEAN,
@@ -231,6 +303,10 @@ export const invariant: RepoInvariant = {
       'src/server/kernel/oracles/anon-replay.ts':
         "import type { EvidenceFactGraph } from '../fact-graph/types.ts'\n" +
         'export interface AnonReplayArm {\n  readonly graph?: EvidenceFactGraph\n  readonly note?: string\n}\n',
+      'src/server/kernel/fact-graph/ids.ts':
+        'declare const B: unique symbol\ntype Id<S extends string> = string & { readonly [B]?: S }\n' +
+        "type HopId = Id<'hop'>\nexport interface Hop {\n  readonly hopId: HopId\n}\n" +
+        'export interface HopIndex {\n  readonly hopId: string | null\n}\n',
       'src/server/verify/run-manifest.ts':
         'export function runManifestOf(live: boolean, a: string, b: string) {\n  if (live) {\n    return a /* live */\n' +
         '  } else {\n    return a\n  }\n}\n',

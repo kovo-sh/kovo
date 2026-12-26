@@ -35,6 +35,7 @@ import {
   startForkIsolation,
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { ForkIo, ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   MARIADB_ADAPTER,
@@ -262,6 +263,7 @@ async function liveForkRoundTrip(t: TestContext, flavor: Flavor): Promise<void> 
           primaryMounts,
           livePgMounts: spec.mounts,
           otherMounts: [],
+          mountCache: new LabForkMountCache(),
           unixSocketDirs: spec.socketDirs,
           signal,
         },

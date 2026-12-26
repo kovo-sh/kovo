@@ -24,6 +24,7 @@ import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
 import { dbCreateCreditedId } from '../support/tenancy-db-create-credit.ts'
+import { dbPlantedCreditedId } from '../support/tenancy-db-planted-credit.ts'
 import type { DbCreateAttestation } from '../support/tenancy-graph-binding.ts'
 import { canaryEntityIds, canaryOwnershipVeto, responseLeaf } from './tenancy-context-swap.ts'
 import { baselineNotProber } from './tenancy-peer-binding.ts'
@@ -407,7 +408,11 @@ export function admitTenancyClaim(
   const credited = n.fallbackId ?? bracketCreditedId(graph, input, n, shape, VICTIM_NODE_PORT) // OB R7-3
   const dbCreate: DbCreateAttestation =
     credited === null ? dbCreateCreditedId(graph, input, n, shape) : { kind: 'unattested' } // DB-BINDING S1
-  const fallbackId = credited ?? (dbCreate.kind === 'db_create_attested' ? dbCreate.id : null)
+  const fallbackId =
+    credited ??
+    (dbCreate.kind === 'db_create_attested'
+      ? dbCreate.id
+      : dbPlantedCreditedId(graph, input, n, shape, VICTIM_NODE_PORT.seal)) // T1C: the host-planted row's pk
   const node = { ...n, fallbackId, dbCreate }
   const bind = victimNodeBinding(graph, input, node, shape, VICTIM_NODE_PORT)
   if (bind.kind === 'refuted') return no(bind.code, bind.detail, ev) // OB-W1C: graph refutation

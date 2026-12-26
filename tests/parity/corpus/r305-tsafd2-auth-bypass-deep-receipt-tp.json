@@ -1,0 +1,77 @@
+{
+  "id": "r305-tsafd2-auth-bypass-deep-receipt-tp",
+  "side": "tp",
+  "archetype": "r305-tsafd2-auth-bypass-bounded-walk",
+  "description": "Noisy TP (NA-01): the only private fields sit six containers deep beside a status leaf. The retired depth-4 ceiling silently read this body as holding no data.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Forged proxy header returns deeply nested ledger rows",
+    "impact": "Forged proxy header returns deeply nested ledger rows",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Forged proxy header returns deeply nested ledger rows"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "body": "{\"status\":\"ok\",\"page\":{\"shard\":{\"region\":{\"bucket\":{\"batch\":{\"ledger\":[{\"accountOwner\":\"owner-a@tenant-a.example\",\"balanceCents\":482210}]}}}}}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/ledger/export",
+    "claimedDelta": "Forged x-forwarded-user header passed the 401 gate on the ledger export."
+  }
+}

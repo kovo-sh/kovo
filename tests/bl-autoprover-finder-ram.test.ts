@@ -61,7 +61,7 @@ function providerOver(t: TestContext, repo: boolean) {
     },
   })
   const binding = bindSeamWorkspace(
-    { seam: repo ? { v9RepoDir: dir } : {}, bump: () => undefined },
+    { seam: repo ? { signal: never, v9RepoDir: dir } : { signal: never }, bump: () => undefined },
     { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') },
     () => {},
   )

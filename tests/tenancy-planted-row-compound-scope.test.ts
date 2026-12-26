@@ -107,7 +107,6 @@ function plantedRead(s: ReadShape = {}): string {
     ownerTenant: OWNER.tenant,
     purpose: 'victim_seed',
     mintedInExchangeId: setup.exchangeId,
-    plantedRow: { table: 'notes', pk: s.pk ?? PK },
   }
   const rest = [...(s.controls ?? [deny()]), ...(s.extra ?? [CHROME])].map(ex)
   return verdict(

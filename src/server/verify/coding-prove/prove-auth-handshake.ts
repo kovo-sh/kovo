@@ -72,6 +72,7 @@ import {
   type SecretRefusal,
 } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
+import { wireKeyRecord } from '../wire-key-fold.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
 /** Live counter: one persona login generation minted. */
@@ -419,7 +420,7 @@ function substituteSecrets(session: AuthHandshakeSession, req: RoundlessHttpRequ
     used.push(...resolved.used)
     return resolved.text
   }
-  const headers: Record<string, string> = {}
+  const headers = wireKeyRecord<string>()
   for (const [name, value] of Object.entries(req.headers ?? {})) {
     const next = replace(value)
     if (typeof next !== 'string') return { kind: 'refused', reason: next.refused }

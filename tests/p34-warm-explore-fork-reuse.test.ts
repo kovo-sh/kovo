@@ -35,7 +35,7 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const ORIGIN = 'http://127.0.0.1:4021'
@@ -116,7 +116,7 @@ function lab(t: TestContext) {
             forkId,
             origin,
             fsSentinel: { kind: 'not_mounted' },
-            warmReset: NO_WARM_RESET,
+            ...FRESH_FORK_POD,
             isAlive: FORK_ALIVE,
             dbSnapshots,
             dispose,
@@ -210,7 +210,7 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
     assert.equal(l.forks.checkedOut.length, 2)
   })
 
-  it('a POST that leaves its fork DB unchanged still spends the fork: no sensor attests the mounts', async t => {
+  it('a POST that leaves its fork DB unchanged keeps the fork: it can persist nothing else', async t => {
     const l = lab(t)
     const w = worker()
     const search = await l.explore(
@@ -218,26 +218,22 @@ describe('P34: one warm explore fork per worker across read-only rounds', () => 
       `return (await kovo.http('alice', { method: 'POST', url: '/search' })).status`,
     )
     assert.equal(search.ok, true, JSON.stringify(search.error))
-    assert.ok(
-      l.counters.includes('coding_prove.fork.explore_spent.mount_unattested'),
-      String(l.counters),
-    )
-    assert.deepEqual(l.forks.disposed, l.forks.checkedOut)
+    assert.ok(l.counters.includes('coding_prove.fork.explore_mounts_clean'), String(l.counters))
+    assert.deepEqual(l.forks.disposed, [])
   })
 
-  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
-    it(`a ${method} round spends the warm fork: the next round starts on a fresh one`, async t => {
-      const l = lab(t)
-      const w = worker()
-      await l.explore(w.caller, READ)
-      const write = `return (await kovo.http('alice', { method: '${method}', url: '/notes' })).status`
-      const wrote = await l.explore(w.caller, write)
-      assert.equal(wrote.ok, true, JSON.stringify(wrote.error))
-      assert.equal(l.forks.checkedOut.length, 1, 'the write rode the warm fork')
-      assert.deepEqual(l.forks.disposed, l.forks.checkedOut, 'disposed when the round drained')
-      assert.equal((await l.explore(w.caller, READ)).returnValue, 0, 'no write crosses rounds')
-      assert.equal(l.forks.checkedOut.length, 2)
-    })
+  it('a writing POST round spends the warm fork: the next round starts on a fresh one', async t => {
+    const l = lab(t)
+    const w = worker()
+    await l.explore(w.caller, READ)
+    const write = `return (await kovo.http('alice', { method: 'POST', url: '/notes' })).status`
+    const wrote = await l.explore(w.caller, write)
+    assert.equal(wrote.ok, true, JSON.stringify(wrote.error))
+    assert.equal(l.forks.checkedOut.length, 1, 'the write rode the warm fork')
+    assert.deepEqual(l.forks.disposed, l.forks.checkedOut, 'disposed when the round drained')
+    assert.equal((await l.explore(w.caller, READ)).returnValue, 0, 'no write crosses rounds')
+    assert.equal(l.forks.checkedOut.length, 2)
+  })
 
   it('concurrent rounds, of one worker or of two, never share a fork', async t => {
     const l = lab(t)

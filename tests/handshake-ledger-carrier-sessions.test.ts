@@ -81,6 +81,7 @@ function vaultOf(
   }
   const personas = new Map([[persona.handle, persona]])
   const seam: Parameters<typeof seamCredentialVaultPort>[0] = {
+    onEvent: null,
     swarmRuntime: { personas, persistSwarmLead: unused },
     v9ProveRoundBroker: { workerId: 'c104a-worker', broker },
   }

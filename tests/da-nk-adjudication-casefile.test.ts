@@ -9,6 +9,8 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { sealPlantedRow } from '../src/domain/persona.ts'
+import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
 import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { decodedWireOf, namesObjectOf } from '../src/server/verify/leads/run-wire-rows.ts'
@@ -27,10 +29,7 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { captureHostGapSnapshot } from '../src/server/verify/replay/kis-host-gap-capsule.ts'
-import {
-  encodeKisPlantedRow,
-  type KisPlantedRowFields,
-} from '../src/server/verify/replay/kis-planted-row-codec.ts'
+import type { KisPlantedRowFields } from '../src/server/verify/replay/kis-planted-row-codec.ts'
 
 const ORIGIN = 'http://app-a.test'
 const JSON_TYPE = { 'content-type': 'application/json' }
@@ -264,8 +263,33 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
   const VETOED = { thinWire: true, leads: 0, leadDrop: 1 }
   const ADMITTED = { thinWire: false, leads: 1, leadDrop: 0 }
   /** The host planted the minted row under primary key `pk`. */
-  const custodyOf = (pk: string) =>
-    encodeKisPlantedRow({ kind: 'custody', row: { table: 'docs', pk } })
+  const custodyOf = (pk: string): KisPlantedRowFields => ({
+    plantedRow: { table: 'docs', pk },
+    plantedRowSlot: 'custody',
+    plantedRowOwnerFk: 'owned',
+  })
+  /** The sealed binding ledger of a live round that attests the minted row under primary key `pk`. */
+  const ledgerOf = (pk: string): SealedHostBindingLedger => {
+    const row = sealPlantedRow(MINT, {
+      table: 'docs',
+      pkCol: 'id',
+      markerCol: 'body',
+      pk,
+      fkParents: [],
+      ownerFkWalk: 'owned',
+    })
+    const observation = {
+      kind: 'planted_row_custody' as const,
+      holders: [],
+      row,
+      readback: 'x0',
+    }
+    return {
+      entries: [{ observation, anchor: { exchangeId: 'x0', sentOrder: 1, doneOrder: 2 } }],
+      refusals: [],
+      principals: [],
+    }
+  }
   /** One document, its id and view in variables: the answer echoes both, like any selected field. */
   const viewed = (id: string, locale: string, body: string): Partial<KisFact> => ({
     ...call('', { doc: { id, locale, body } }),
@@ -282,6 +306,17 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
     const paged = (id: number, body: string) =>
       call(`{ doc(id: ${id}, first: 20) { id body } }`, { doc: { id, body } })
     assert.deepEqual(vetoesOf(paged(7, MINT), paged(1, 'text'), MINT, custodyOf('7')), ADMITTED)
+  })
+
+  test('a live capsule names the planted record through its sealed binding ledger alone', () => {
+    const sealed = (pk: string, body: string): boolean => {
+      const own = fact('probe', 'member_a', viewed('d-7', 'fr', MINT))
+      const anon = fact('anon', 'anonymous', viewed(pk, 'fr', body))
+      const gap = gapOf('tenancy_canary', [own, anon], {}, MINT)
+      return probedObjectServedAnonymously({ ...gap, bindingLedger: ledgerOf('d-7') }, own)
+    }
+    assert.equal(sealed('d-1', 'text'), false, 'TP: a public sibling is another record')
+    assert.equal(sealed('d-7', 'text'), true, 'clean twin: the planted record itself is public')
   })
 
   test('clean twins: the planted record itself, asked for or shown under any view, is public', () => {

@@ -16,7 +16,7 @@ import type { ProveForkUniversePort } from '../src/server/verify/coding-prove/pr
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/oob/carrier-mint.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   LOOPBACK_RUN_ID,
@@ -112,7 +112,7 @@ async function labHostOf(
               forkId,
               origin,
               dbSnapshots: NO_FORK_DB,
-              warmReset: NO_WARM_RESET,
+              ...FRESH_FORK_POD,
               isAlive: FORK_ALIVE,
             },
             fsSentinel: { kind: 'not_mounted' },
