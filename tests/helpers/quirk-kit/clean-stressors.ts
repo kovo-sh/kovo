@@ -19,9 +19,7 @@ import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
 import { evaluateHeaderContract } from '../../../src/server/kernel/oracles/header-contract.ts'
 import * as RB from '../../../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import * as PS from '../../../src/server/kernel/oracles/protocol-state.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../../../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../../../src/server/kernel/support/host-exchange-witness.ts'
 import * as TC from '../../../src/server/kernel/oracles/tenancy-canary.ts'
 import { evaluateTimingDose } from '../../../src/server/kernel/oracles/timing-dose.ts'
 import {

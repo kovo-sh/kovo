@@ -93,7 +93,6 @@ export type SignedUrlRejectCode =
   | 'unsafe_url_components'
   | 'unverified_exchange'
 
-
 export type SignedUrlPersonaPrivilege = 'anon' | 'unprivileged' | 'privileged'
 export interface SignedUrlHandlerWitness {
   readonly handlerFile: string

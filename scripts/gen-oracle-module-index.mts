@@ -216,9 +216,7 @@ function scanRouteSpec(
   const slots = exportedConsts(sf, 'roleSlots').length
   if (slots > 1)
     return {
-      errors: [
-        `${rel}: expected at most one top-level \`export const roleSlots\`, found ${slots}`,
-      ],
+      errors: [`${rel}: expected at most one top-level \`export const roleSlots\`, found ${slots}`],
     }
   return { menuRank: value, roleSlots: slots === 1 }
 }

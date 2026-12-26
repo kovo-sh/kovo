@@ -9,9 +9,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateSignedUrlUploadPolicy,
   type SignedUrlUploadPolicyInput,

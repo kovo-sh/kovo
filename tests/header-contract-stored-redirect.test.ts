@@ -11,9 +11,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 import { evaluateHeaderContract } from '../src/server/kernel/oracles/header-contract.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,

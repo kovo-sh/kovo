@@ -11,9 +11,7 @@ import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { analyzeCrossTenantTerminalEvidence } from '../src/server/kernel/invariants/baseline-disclosure.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,

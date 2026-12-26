@@ -9,9 +9,7 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { EvidenceView, LiveSealSource } from '../src/server/kernel/evidence-view/types.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import type { HydratableEntry } from '../src/server/v8-oracle-hydrate.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'

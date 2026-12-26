@@ -46,9 +46,7 @@ function oobConfirmation(
   { confirmation, oobEventIds }: Extract<ProveOobRoundAttestation, { readonly kind: 'attested' }>,
 ): RoundExecutionResult {
   const { witness, judgedExchangeIds, probeExchangeId } = confirmation
-  const exchangeIds = round.exchanges
-    .map(e => e.exchangeId)
-    .filter(id => judgedExchangeIds.has(id))
+  const exchangeIds = round.exchanges.map(e => e.exchangeId).filter(id => judgedExchangeIds.has(id))
   const receipt = { oracle, exchangeIds, oobEventIds: [...oobEventIds] }
   return withSettledProbe(
     confirmedSettlement(witness, pathTemplate, 'confirmed', receipt),

@@ -40,9 +40,7 @@ import {
   type QueryDiffExchange,
   type QueryDiffInput,
 } from './helpers/query-diff-canaries.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { verifyBooleanArmBaseParity } from '../src/server/kernel/support/boolean-pair.ts'
 import {
   sealWitnessedWireExchange,

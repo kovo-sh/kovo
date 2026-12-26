@@ -119,8 +119,7 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
-  if (attestation.kind === 'none')
-    await ensureAuthContractCausalArms(core, state, input)
+  if (attestation.kind === 'none') await ensureAuthContractCausalArms(core, state, input)
   return { kind: 'oob_attestation', attestation }
 }
 

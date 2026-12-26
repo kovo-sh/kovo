@@ -60,10 +60,7 @@ import type {
 } from './prove-host-ports.ts'
 import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import {
-  resolveKernelVulnClass,
-  type ProveOracleRoute,
-} from './prove-oracle-routing.ts'
+import { resolveKernelVulnClass, type ProveOracleRoute } from './prove-oracle-routing.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'

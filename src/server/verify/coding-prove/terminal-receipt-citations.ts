@@ -20,7 +20,9 @@ function schemaMaxItems(): number {
   const cited = z.toJSONSchema(proofReceiptSchema.shape.exchangeIds, { io: 'input' })
   const max = (cited as { maxItems?: unknown }).maxItems
   if (typeof max !== 'number' || !Number.isSafeInteger(max) || max <= 0)
-    throw new Error(`terminal-receipt-citations: ProofReceipt.exchangeIds carries no maxItems bound`)
+    throw new Error(
+      `terminal-receipt-citations: ProofReceipt.exchangeIds carries no maxItems bound`,
+    )
   return max
 }
 

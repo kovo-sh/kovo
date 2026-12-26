@@ -12,9 +12,7 @@ import {
   type HeaderContractInput,
   type WitnessedWireExchange,
 } from '../../src/server/kernel/index.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../../src/server/kernel/support/host-exchange-witness.ts'
 import { sealWitnessedWireExchange } from '../../src/server/kernel/wire-leaves.ts'
 import {
   type AnyBmcFamily,

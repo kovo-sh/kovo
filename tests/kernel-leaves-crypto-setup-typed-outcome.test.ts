@@ -14,9 +14,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { evaluateSignatureProvenanceGuard } from '../src/server/kernel/invariants/crypto-forgery.ts'
 import { evaluateSuperiorTargetMutation } from '../src/server/kernel/support/capability-lattice.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   anonControlInconclusive,
   sealWitnessedWireExchange,

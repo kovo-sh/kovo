@@ -14,9 +14,7 @@ import {
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import { evaluateFileBoundaryOracle } from '../src/server/kernel/index.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
 import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'

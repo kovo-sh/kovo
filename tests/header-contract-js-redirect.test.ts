@@ -23,9 +23,7 @@ import {
   type HeaderContractInput,
   type OpenRedirectInput,
 } from '../src/server/kernel/oracles/header-contract.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,

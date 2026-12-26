@@ -8,9 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { htmlDomTokens } from '../src/server/core/http/html-dom-codec.ts'
 import { htmlTokens } from '../src/server/core/http/html-wire-codec.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import { htmlVetoText } from '../src/server/kernel/wire-html-leaves.ts'
 import {
   extractWireLeafSet,

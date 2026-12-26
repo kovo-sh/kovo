@@ -8,12 +8,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
-import {
-  computeHostExchangeContentDigest,
-} from '../src/server/kernel/support/modern-saas-custody-bind.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
+import { computeHostExchangeContentDigest } from '../src/server/kernel/support/modern-saas-custody-bind.ts'
 import type { XffRateLimitExchange } from '../src/server/kernel/oracles/xff-ratelimit-bypass.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 

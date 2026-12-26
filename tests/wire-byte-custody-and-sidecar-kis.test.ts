@@ -27,9 +27,7 @@ import {
   custodyTextRead,
   decodeWireBodyCustody,
 } from '../src/server/kernel/evidence-view/wire-body-custody.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   sealWitnessedWireExchange,
   witnessedExchangeError,

@@ -10,9 +10,7 @@
  * a TP case confirms only when every `tp` variant confirms and no `fp` variant does.
  */
 import assert from 'node:assert/strict'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,

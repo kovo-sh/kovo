@@ -37,7 +37,8 @@ export const spec: RouteRow = {
     'conserved_balance',
     'toctou',
   ],
-  summary: 'A conserved balance breaks: a concurrent burst beats its serial twin, or a readback window does not add up.',
+  summary:
+    'A conserved balance breaks: a concurrent burst beats its serial twin, or a readback window does not add up.',
   note:
     "Race: ONE kovo.prove({ twins: 'race' }) whose probe is ONE kovo.sync barrier; before / after read the same balance. " +
     'Window: bind the readbacks around the mutations.',

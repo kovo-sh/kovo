@@ -11,9 +11,7 @@ import {
   createHostVerifiedExchangeWitness,
   type HostVerifiedExchangeWitness,
 } from '../src/server/kernel/support/host-exchange-witness.ts'
-import {
-  computeHostExchangeContentDigest,
-} from '../src/server/kernel/support/modern-saas-custody-bind.ts'
+import { computeHostExchangeContentDigest } from '../src/server/kernel/support/modern-saas-custody-bind.ts'
 import type {
   XffRateLimitBypassInput,
   XffRateLimitExchange,

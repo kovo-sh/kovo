@@ -13,9 +13,7 @@ import type {
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
-import {
-  createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/support/host-exchange-witness.ts'
+import { createHostVerifiedExchangeWitness } from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   sealWitnessedWireExchange,
   witnessedExchangeError,
