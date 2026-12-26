@@ -81,6 +81,6 @@ const fixtures = [
 for (const [name, raw, expected] of fixtures) {
   test(`declared document parity for ${name}`, async () => {
     assert.deepEqual(parseJsonOrYaml(raw), expected)
-    assert.deepEqual(await parseJsonOrYamlInWorker(raw), expected)
+    assert.deepEqual(await parseJsonOrYamlInWorker(raw, { signal: undefined }), expected)
   })
 }

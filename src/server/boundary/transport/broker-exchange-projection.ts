@@ -16,11 +16,11 @@ import {
   brokerTrailerProjection,
   capturedBodyText,
   emitBinaryCustodyEvents,
-  headersExceedCeiling,
   projectResponseBodyCustody,
   readCompleteBrokerBody,
   responseBodyCaptureProjection,
 } from './broker-response-custody.ts'
+import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
@@ -36,7 +36,6 @@ import {
   collectExchangeSecretMatches,
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
-  normalizeHeaders,
   normalizeRunKey,
 } from './broker-types.ts'
 import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
@@ -164,7 +163,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       ...this.getRegisteredSecrets(runKey),
       ...s.extraSecrets,
     ]
-    const rawResponseHeaders = normalizeHeaders(response.headers)
+    const responsePlane = clipWireHeaders(response.headers)
+    const rawResponseHeaders = responsePlane.headers
     this.observeEphemeralResponseTokens({
       req,
       grant,
@@ -278,7 +278,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         ? { rawResponseBodyBase64: custody.rawResponseBodyBase64 }
         : {}),
       ...(response.locationCount !== undefined ? { locationCount: response.locationCount } : {}),
-      headerTruncated: response.headerTruncated === true || headersExceedCeiling(response.headers),
+      headerTruncated: response.headerTruncated === true || responsePlane.clippedNames.size > 0,
       reqBody: projectRequestBody(
         s.wireRequestBody,
         effectiveSecrets,

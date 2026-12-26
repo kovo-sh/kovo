@@ -12,7 +12,7 @@ import {
   orderCookiesByPathSpecificity,
 } from '../custody/vault-bundle.ts'
 import { heldHeaders } from '../custody/vault-header-custody.ts'
-import type { UnprovenReason } from './issued-session-header-proof.ts'
+import type { CookieEvidence, UnprovenReason } from './issued-session-header-proof.ts'
 import {
   proveIssuedSessionHeaders,
   type ProvenOrigin,
@@ -24,6 +24,9 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInObservation } from './sign-in-observation.ts'
 
 type ProofInput = Parameters<typeof proveIssuedSessionHeaders>[0]
+interface HeldCookies {
+  readonly cookies: readonly PersonaCookieRecord[]
+}
 
 export interface SettledSessionHeaders {
   /** The headers the session sends per origin: operator-declared ones and the proven ones. */
@@ -35,7 +38,8 @@ export interface SettledSessionHeaders {
   /** Every value either sign-in was issued: a secret whatever its proof says, also when the session never sends it. */
   readonly scrub: readonly string[]
   readonly unproven: readonly UnprovenReason[]
-  readonly cookieStands: boolean
+  /** `undecided` only after a first sign-in: a second one then decides, unless something else is the session. */
+  readonly cookies: CookieEvidence
   /** A second sign-in has to decide; everything above then holds without any proven header. */
   readonly needsSecondSignIn: boolean
 }
@@ -151,14 +155,45 @@ function logProof(persona: string, origin: string, names: string[], proof: Prove
   console.info(JSON.stringify({ ...event, persona, origin }))
 }
 
+/**
+ * What a sign-in's cookies are once every origin's candidates were replayed. Where no replay told the two apart (the page
+ * only sends `POST`s, or reads public pages), a header only later answers issued is either a workspace id of a data call
+ * or the session an app trades its sign-in for. A second sign-in tells: a selector repeats, a session is minted again.
+ */
+function cookieEvidence(
+  { candidates, cookies, pass }: Pick<ProofInput, 'candidates' | 'pass'> & HeldCookies,
+  proofs: readonly ProvenOrigin[],
+): CookieEvidence {
+  if (proofs.some(proof => proof.kind === 'cookie_session')) return 'stand'
+  if (
+    cookies.length === 0 ||
+    [...candidates.values()].some(({ issuedBySignIn }) => issuedBySignIn) ||
+    !proofs.every(proof => proof.kind === 'unproven' && proof.cookies === 'undecided')
+  )
+    return 'contested'
+  switch (pass.kind) {
+    case 'first':
+      return 'undecided'
+    case 'second': {
+      const { first } = pass
+      const repeated = [...candidates].every(([origin, { headers }]) =>
+        [...headers].every(([name, value]) => first.byOrigin.get(origin)?.get(name) === value),
+      )
+      return first.cookies === 'undecided' && repeated ? 'stand' : 'contested'
+    }
+    default:
+      return assertNever(pass)
+  }
+}
+
 /** Prove and settle the candidates of one completed sign-in. */
 export async function settleSessionHeaders(
-  input: Omit<ProofInput, 'cookieFor'> & {
-    readonly persona: string
-    readonly cookies: readonly PersonaCookieRecord[]
-    /** Operator-declared headers (`loginConfig.headers`): each keeps its declared value on every allowed origin. */
-    readonly declared: Readonly<Record<string, string>>
-  },
+  input: Omit<ProofInput, 'cookieFor'> &
+    HeldCookies & {
+      readonly persona: string
+      /** Operator-declared headers (`loginConfig.headers`): each keeps its declared value on every allowed origin. */
+      readonly declared: Readonly<Record<string, string>>
+    },
 ): Promise<SettledSessionHeaders> {
   const { persona, cookies, declared, ...proofInput } = input
   const issued = candidateHeaders(input.candidates)
@@ -193,7 +228,7 @@ export async function settleSessionHeaders(
     return {
       ...{ headersByOrigin, provenOrigins: new Set(), provenValues: [], scrub },
       ...{ custody: custodyOf(new Map(), new Map()), unproven: [] },
-      ...{ cookieStands: proofs.cookieStands, needsSecondSignIn: true },
+      ...{ cookies: proofs.cookies, needsSecondSignIn: true },
     }
 
   const declaredNames = new Set(Object.keys(declared).map(name => name.toLowerCase()))
@@ -220,14 +255,15 @@ export async function settleSessionHeaders(
     provenValues.push(...proof.credential.map(({ value }) => value))
   }
   const settled = [...proofs.byOrigin.values()]
+  const unproven = [...new Set(settled.flatMap(p => (p.kind === 'unproven' ? [p.reason] : [])))]
   return {
     headersByOrigin,
     provenOrigins,
     provenValues,
     custody: custodyOf(minted, companions),
     scrub,
-    unproven: [...new Set(settled.flatMap(p => (p.kind === 'unproven' ? [p.reason] : [])))],
-    cookieStands: settled.some(proof => proof.kind === 'cookie_session'),
+    unproven,
+    cookies: cookieEvidence(input, settled),
     needsSecondSignIn: false,
   }
 }

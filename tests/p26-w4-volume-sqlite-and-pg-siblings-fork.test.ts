@@ -381,6 +381,10 @@ for (const [label, env] of [
     assert.ok(!run.some(arg => arg.includes(VOLUME.volumeName)), 'the live volume is never mounted')
     for (const [key, value] of Object.entries(env))
       assert.ok(run.includes(`${key}=${value}`), 'env verbatim')
+    // Its host-side reads see the file the forked app writes, never the pool's untouched copy beside the live one.
+    const own = { ...LIVE_SQLITE, container: outcome.fork.containerName }
+    assert.deepEqual(outcome.fork.connections, [own])
+    assert.deepEqual(outcome.fork.writeSurface, { rootfs: 'read_only', writableMounts: [] })
     await outcome.fork.dispose()
     const removed = h.calls.findIndex(argv => argv[0] === 'volume' && argv[1] === 'rm')
     assert.deepEqual(h.engine.removedVolumes, [cloneName])

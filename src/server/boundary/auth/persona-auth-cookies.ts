@@ -28,11 +28,8 @@ import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 export function allowedHostnames(allowlist: readonly string[]): string[] {
   const hosts: string[] = []
   for (const origin of allowlist) {
-    try {
-      hosts.push(normalizeHostname(new URL(origin).hostname))
-    } catch {
-      // Ignore malformed allowlist entries; the broker rejects them independently.
-    }
+    const url = URL.parse(origin) // a malformed entry names no host; the broker rejects it independently
+    if (url !== null) hosts.push(normalizeHostname(url.hostname))
   }
   return hosts
 }
@@ -40,11 +37,8 @@ export function allowedHostnames(allowlist: readonly string[]): string[] {
 export function allowlistOrigins(allowlist: readonly string[]): string[] {
   const origins: string[] = []
   for (const entry of allowlist) {
-    try {
-      origins.push(new URL(entry).origin)
-    } catch {
-      // Ignore malformed allowlist entries.
-    }
+    const url = URL.parse(entry) // a malformed entry names no origin
+    if (url !== null) origins.push(url.origin)
   }
   return origins
 }
@@ -79,13 +73,9 @@ export function isOriginInScope(origin: CanonicalOrigin, allowlist: readonly str
     // registrable-domain match (e.g. clerk.<apex>) carries no port constraint.
     const exactEntries: URL[] = []
     for (const entry of allowlist) {
-      try {
-        const allowed = new URL(entry)
-        if (normalizeHostname(allowed.hostname) === normalizeHostname(parsed.hostname))
-          exactEntries.push(allowed)
-      } catch {
-        // Ignore malformed entries.
-      }
+      const allowed = URL.parse(entry)
+      if (allowed && normalizeHostname(allowed.hostname) === normalizeHostname(parsed.hostname))
+        exactEntries.push(allowed)
     }
     if (exactEntries.length === 0) return true
     return exactEntries.some(allowed => !allowed.port || allowed.port === parsed.port)

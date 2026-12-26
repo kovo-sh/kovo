@@ -10,7 +10,7 @@
  */
 import { LIVE_ROLE_DENIAL_LEDGER_BUDGETS } from '../core/budgets/run-safety-budgets-witness.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
-import type { LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
+import type { LedgerSession, LiveRoleDenialExchange } from './live-role-denial-ledger.ts'
 
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
 export const LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED =
@@ -150,9 +150,17 @@ export class LiveDenialAliveWindows {
 
 /** A rendered browser visit projected for the ledger plus its wire-tap attestation stamps (absent = unattested). */
 export interface BrowserVisitEvidence {
-  readonly exchange: Omit<LiveRoleDenialExchange, 'factLogSeq'>
+  readonly exchange: Omit<LiveRoleDenialExchange, 'hostOrder' | 'session'>
+  /** The visit's session-liveness verdict reads expired (login redirect, auth challenge). */
+  readonly sessionExpired: boolean
   readonly credentialFingerprint: string | undefined
   readonly factLogSeq: number | undefined
+}
+
+/** A hop's session reading: expiry first (its generation proves nothing), then the attested generation when known. */
+export const sessionReadingOf = (expired: boolean, generation: string | null): LedgerSession => {
+  if (expired) return { kind: 'expired' }
+  return generation === null ? { kind: 'unattested' } : { kind: 'attested', generation }
 }
 
 /** The run ledger surface the attested browser feed writes to (`LiveRoleDenialLedger`). */
@@ -176,9 +184,14 @@ export function createAttestedBrowserLedgerFeed(ledger: BrowserLedgerSink): {
   const sequenced = (seq: number | undefined): seq is number =>
     seq !== undefined && Number.isFinite(seq)
   return {
-    feed: ({ exchange, credentialFingerprint, factLogSeq }) => {
+    feed: ({ exchange, sessionExpired, credentialFingerprint, factLogSeq }) => {
       if (!exchange.credKey) {
-        if (sequenced(factLogSeq)) ledger.recordExchange({ ...exchange, factLogSeq })
+        if (sequenced(factLogSeq))
+          ledger.recordExchange({
+            ...exchange,
+            hostOrder: { kind: 'fact_log', seq: factLogSeq },
+            session: sessionReadingOf(sessionExpired, null),
+          })
         else {
           dropped += 1
           ledger.markOriginTruncated(exchange.origin)
@@ -190,7 +203,11 @@ export function createAttestedBrowserLedgerFeed(ledger: BrowserLedgerSink): {
         ledger.markOriginTruncated(exchange.origin)
         return false
       }
-      ledger.recordExchange({ ...exchange, factLogSeq, sessionGeneration: credentialFingerprint })
+      ledger.recordExchange({
+        ...exchange,
+        hostOrder: { kind: 'fact_log', seq: factLogSeq },
+        session: sessionReadingOf(sessionExpired, credentialFingerprint),
+      })
       return true
     },
     get dropped() {

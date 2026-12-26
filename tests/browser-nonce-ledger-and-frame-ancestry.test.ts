@@ -278,6 +278,7 @@ function round(
       },
       rejectedAttempts: role === 'control' ? twinRejected : 0,
       shortAlias: { status: 'intact' },
+      binding: { kind: 'attached' },
       priorNonceCalls: prior,
       startedAtMs,
       endedAtMs: startedAtMs + 500,

@@ -188,8 +188,8 @@ describe('rendered-visit host facts keep the wire body length', () => {
     })
     // DJ-SDR S2: a fact-stamped anonymous visit rides the ledger's same-origin veto transcript (never pair evidence).
     assert.deepEqual(
-      ledger.map(x => [x.credKey ?? null, x.factLogSeq, x.responseBody]),
-      [[null, fact.seq, page]],
+      ledger.map(x => [x.credKey ?? null, x.hostOrder, x.responseBody]),
+      [[null, { kind: 'fact_log', seq: fact.seq }, page]],
       'the anonymous visit reaches the veto transcript with its host seq and wire bytes',
     )
 
@@ -384,6 +384,7 @@ async function isolatedVisit(subrequests: readonly CdpRequest[], cdp = true) {
   const result = await runtime.visitPage('anonymous', `${APP}/page`, {
     requestGuard: UNGUARDED_REQUESTS,
     attestationNonce: 'raw_custody_gate_nonce_0123456789abcdef',
+    signal: undefined,
   })
   return { result, sent, served, taken }
 }

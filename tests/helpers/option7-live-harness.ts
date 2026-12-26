@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Store } from '../../src/server/store.ts'
-import type { MockReply, MockRequestContext } from '../sim/mock-provider.ts'
+import type { PromptReply, PromptRequest } from '../../scripts/lib/synth-llm/policies.ts'
 
 export function applyEnv(vars: Readonly<Record<string, string | undefined>>): () => void {
   const prev = new Map<string, string | undefined>()
@@ -84,9 +84,9 @@ export function listEventKinds(
  * spawns ONE worker on the whole target, waits for its report, then calls `finish_scan` (re-issued after the host's
  * single raw-fact reflection). `null` = not a Coordinator turn (a worker request: offered `[bash]` only).
  */
-export function coordinatorScriptReply(ctx: MockRequestContext): MockReply | null {
+export function coordinatorScriptReply(ctx: PromptRequest): PromptReply | null {
   if (!ctx.toolNames.includes('spawn_worker')) return null
-  const call = (name: string, args: Record<string, unknown>): MockReply => ({
+  const call = (name: string, args: Record<string, unknown>): PromptReply => ({
     kind: 'tool_calls',
     calls: [{ name, arguments: args }],
   })

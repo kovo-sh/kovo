@@ -66,6 +66,7 @@ import {
 import type { ScopedLivePage } from './scoped-browser-live-page-types.ts'
 import { validateSafeSelector } from './scoped-browser-request-policy.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
+import { isPlaywrightTargetClosed } from './browser-custody-failure.ts'
 
 // kovo-cap: physical:CROSS_SITE_ORIGIN_REQUEST_BODY — per-request body retained on the virtual origin server (clipped + flagged).
 export const CROSS_SITE_ORIGIN_REQUEST_MAX_BYTES = 256 * 1024
@@ -405,11 +406,6 @@ const playwrightClick: LocatorClickDispatch = (loc, options) => loc.click(option
 const CROSS_SITE_PAGE_DRAIN_MS = 10_000
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
-/** Playwright tags closed-page/context/browser rejections with the `TargetClosedError` class name. */
-function isPlaywrightTargetClosed(err: unknown): boolean {
-  return err instanceof Error && err.name === 'TargetClosedError'
-}
-
 /** A persona cookie whose `SameSite` custody saw on its own `Set-Cookie` (value as the origin's HMAC). */
 export interface CrossSiteSessionCookie {
   readonly name: string
@@ -535,8 +531,9 @@ export async function openCrossSiteOriginPage(deps: {
     const session = await hostCdpSessionOf(context, p)
     if (session === null) throw new Error('cross_site_page_exposes_no_cdp_session')
     // Fails the attach: an unarmed popup is never witnessed (its receipts could only make a twin vacuous).
-    if (!(await attestation.attestor.attachToCdp(session, target)))
-      throw new Error(`cross_site_execution_attestor_install_failed: ${target}`)
+    const armed = await attestation.attestor.attachToCdp(session, target)
+    if (armed.kind === 'failed')
+      throw new Error(`cross_site_execution_attestor_install_failed: ${target}: ${armed.detail}`)
   }
   const recordPage = async (p: Page): Promise<CrossSiteWireRecorder> => {
     attachedPages.add(p)

@@ -117,17 +117,13 @@ export function resolvePersonaForBrowserRequest(params: {
   if (!resolvedPersona || resolvedPersona.originAllowlist.length === 0) return undefined
   let allowlisted = false
   for (const entry of resolvedPersona.originAllowlist) {
-    try {
-      const parsed = new URL(entry)
-      if (
-        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-        parsed.origin === targetOrigin
-      ) {
-        allowlisted = true
-        break
-      }
-    } catch {
-      // Ignore malformed allowlist entries (fail closed).
+    const parsed = URL.parse(entry) // a malformed entry allowlists nothing
+    if (
+      (parsed?.protocol === 'https:' || parsed?.protocol === 'http:') &&
+      parsed.origin === targetOrigin
+    ) {
+      allowlisted = true
+      break
     }
   }
   if (!allowlisted) return undefined
@@ -203,11 +199,7 @@ export function isAssetOriginAllowed(
     const pattern = raw.trim().toLowerCase()
     if (!pattern || pattern === '*' || pattern === '*/*') continue
     if (pattern.includes('://')) {
-      try {
-        if (new URL(pattern).origin === parsed.origin) return true
-      } catch {
-        /* ignore malformed */
-      }
+      if (URL.parse(pattern)?.origin === parsed.origin) return true
       continue
     }
     if (pattern.startsWith('*.')) {

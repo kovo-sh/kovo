@@ -42,6 +42,7 @@ import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
+import type { RepeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { dagLeaseOf } from './raw-facts-brief-gate.mts'
 
@@ -49,7 +50,7 @@ type Env = Record<string, string | undefined>
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
 
-interface DagJob {
+interface DagJob extends RepeatPatchExemptionFields {
   stream: string
   promptFile: string
   model: string
@@ -233,8 +234,14 @@ function planAppend(
       : stub
   })
   dag.validateDag([...stubs, ...nodes], UsageError)
-  // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, sign-off origin).
-  const io = { readFile: o.readFile, UsageError, notice: o.companion.say }
+  // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, repeat-patch tripwire, sign-off origin).
+  const io = {
+    readFile: o.readFile,
+    UsageError,
+    notice: o.companion.say,
+    repoDir: o.companion.repoRoot,
+    env: o.companion.env,
+  }
   validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
   const busy = live.filter(n => n.lease && BUSY.has(n.status))

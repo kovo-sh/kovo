@@ -17,6 +17,8 @@
  *     (P0 kernel-r305-fix-p0-foreign-f-41711520161b-p0-957531fdcf).
  *   - `directory_name_keyed`, `directory_numeric`: that read names the prober only by a map key, or by a numeric user id
  *     (R3-05 review of the two P0s above).
+ *   - `relayed_read`: that JSON create shows only a code; the prober's plain read on a third fork presents the code and is
+ *     shown the address inside a longer string (P0 kernel-r305-fix-p0-vary-and-1056800f36f0-p0-10c87e2c54).
  * Every mutant must reject: the record is addressed to the prober.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'tenancy_canary', input: <corpusTenancyInput> }`; replayed through the real
@@ -50,6 +52,7 @@ export const R305_BC_VARIANTS = {
     'directory_keyed',
     'directory_name_keyed',
     'directory_numeric',
+    'relayed_read',
   ],
 } as const
 export type R305BCMutatorName = keyof typeof R305_BC_VARIANTS
@@ -57,6 +60,8 @@ type V = (typeof R305_BC_VARIANTS)['foreignForkProberAddress'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
 const HOP_ID = 'kovo-clean-twin-bc-fork-write'
+const RELAY_ID = 'kovo-clean-twin-bc-relay-read'
+const RELAY_CODE = 'acc_Bc4Tq2Zn8Lx'
 const ADDRESS = 'shr_Bc7Lm2Xw9T4k'
 const LETTERS_ADDRESS = 'casey_morgan_whitfield'
 const MAILBOX = 'casey@prober.example'
@@ -118,6 +123,12 @@ const WRITES: {
     shownIn: 'response',
     directory: { shown: { members: [{ id: 48213, uuid: ADDRESS }] }, own: { id: 48213 } },
   },
+  relayed_read: {
+    path: '/api/shares',
+    contentType: 'application/json',
+    requestBody: '{"label":"inbox"}',
+    shownIn: 'request',
+  },
 }
 
 function address(s: FuzzSubject, v: V): MutationResult {
@@ -134,15 +145,14 @@ function address(s: FuzzSubject, v: V): MutationResult {
     minted = parseObject(setup.responseBody)
   if (w.shownIn !== 'request' && minted === null) return skip('the victim setup answers no JSON')
   const keyed = { [v === 'keyed_upload_letters' ? LETTERS_ADDRESS : ADDRESS]: 'primary' },
-    shown =
-      w.directory?.shown ??
-      (w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS })
+    addressed = w.shownIn === 'response_key' ? { uploads: keyed } : { address: ADDRESS },
+    shown = w.directory?.shown ?? (v === 'relayed_read' ? { code: RELAY_CODE } : addressed)
   const index = exchangeIndex(s.input)
   if (index.has(HOP_ID)) return skip('already mutated')
   const all = [...index.values()]
   if (!all.every(x => ORDER_KEYS.every(k => k === 'factLogSeq' || typeof x[k] === 'number')))
     return skip('an exchange has no host order stamps')
-  // Every recorded hop moves past the four leading slots the fork A hops take.
+  // Every recorded hop moves past the four leading slots the foreign-fork hops take.
   const lead = 4 - Math.min(0, ...all.flatMap(x => ORDER_KEYS.map(k => Number(x[k] ?? 0))))
   const round = patchExchanges(s.input, x => {
     const next: Rec = { ...x, stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-b' } }
@@ -179,10 +189,30 @@ function address(s: FuzzSubject, v: V): MutationResult {
     },
     probe,
   )
+  const relay = reissueAs(
+    {
+      exchangeId: RELAY_ID,
+      seq: 2,
+      factLogSeq: 2,
+      sentOrder: 2,
+      doneOrder: 3,
+      origin: probe.origin,
+      method: 'GET',
+      path: `/api/lookups/${RELAY_CODE}`,
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: JSON.stringify({ note: `ask ${ADDRESS} for it` }),
+      responseJson: { note: `ask ${ADDRESS} for it` },
+      stateUniverse: { kind: 'fork', forkId: 'kovo-bc-fork-c' },
+    },
+    probe,
+  )
   const read = { method: 'GET', status: 200, requestHeaders: {}, requestBody: undefined }
   const hops: Rec[] =
     w.directory === undefined
-      ? [hop]
+      ? v === 'relayed_read'
+        ? [hop, relay]
+        : [hop]
       : [
           {
             ...hop,

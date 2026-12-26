@@ -263,25 +263,20 @@ function resolveEngineConfig(
   const stored = seam.storage.run(runId)
   // No operator budget configured => the engine is bounded by the run deadline / broker run-limit checks only. No
   // wall-clock-derived turn ceiling either: the operator's `budgetUsd` + the deadline `AbortSignal` bound the run.
-  const budgetUsd =
-    positive(seam.budgetUsd) ?? positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
+  const budgetUsd = positive(stored.budgetUsd) ?? Number.POSITIVE_INFINITY
   const topology = seam.concurrencyTopology
   // `--focus-report` rides the run's stamped `--report` intake (never benchmark-eligible): its plane doc reaches the engine.
   const report = seam.swarmRuntime?.externalReport ?? null
   // Dev-only `--focus-endpoint` rides its stamped intake (never benchmark-eligible) into the Root's Turn-0 brief.
   const focusEndpoints = seam.swarmRuntime?.focusEndpoints ?? []
-  const config = {
+  // Assigned ONTO the fresh bounds: the horizon's `deadlineMs` stays a live (stall-credited) read the stop gate re-reads.
+  return Object.assign(horizonEngineBounds(horizon, seam), {
     target,
     budgetUsd,
     ...(topology ? { concurrencyTopology: topology } : {}),
     ...(report?.focusReport ? { focusReport: { sharedDoc: report.sharedDoc } } : {}),
     ...(focusEndpoints.length > 0 ? { focusEndpoints } : {}),
-  }
-  // By descriptor: the horizon's `deadlineMs` stays a live (stall-credited) read the engine's stop gate re-reads.
-  return Object.defineProperties(
-    config,
-    Object.getOwnPropertyDescriptors(horizonEngineBounds(horizon, seam)),
-  )
+  })
 }
 
 /** Run event carrying the run's 20 canonical LLM telemetry counters, written once at bridge `close()`. */

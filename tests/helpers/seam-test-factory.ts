@@ -35,6 +35,19 @@ export const ZERO_SEAM_METRICS: V9Option7ExecutionSeam['getMetrics'] = () => ({
   terminationReason: 'completed',
 })
 
+/** The run controls and callbacks of a seam whose test drives none of them (spread first; override what it reads). */
+export const NO_SEAM_RUN_CONTROLS: Pick<
+  V9Option7ExecutionSeam,
+  'deadlineMs' | 'signal' | 'onEvent' | 'onTurn' | 'onComplete' | 'onError'
+> = {
+  deadlineMs: null,
+  signal: null,
+  onEvent: null,
+  onTurn: null,
+  onComplete: null,
+  onError: null,
+}
+
 export const TEST_LIVE_BASE_URL = 'http://127.0.0.1:9'
 
 export interface TestCodingSwarmSeam extends CodingSwarmSeamContract {
@@ -80,7 +93,7 @@ export function seamFieldsFor(
   return {
     ...(horizon.kind === 'bounded'
       ? { deadlineMs: horizon.deadlineMs, signal: horizon.signal }
-      : {}),
+      : { deadlineMs: null, signal: null }),
     browser: browser.kind === 'available' ? browser.browser : null,
     v9RepoDir: repo.kind === 'mounted' ? repo.repoRoot : null,
   }
@@ -102,6 +115,7 @@ export function createTestExecutionSeam(
   overrides: Partial<V9Option7ExecutionSeam> = {},
 ): V9Option7ExecutionSeam {
   const defaults: V9Option7ExecutionSeam = {
+    ...NO_SEAM_RUN_CONTROLS,
     storage: INERT_TEST_SEAM_STORAGE,
     hostRuntime: liveHostRuntime,
     frontierStore: NO_FRONTIER_STORE,

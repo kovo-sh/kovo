@@ -20,6 +20,8 @@ import type {
   PlaywrightStorageState,
 } from '../src/server/boundary/custody/vault-types.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
 import { type PageScript, scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
 
@@ -179,4 +181,50 @@ test('a bearer-only sign-in that stored nothing stays a plain bearer', async t =
   )
   assert.equal(session.value, TOKEN_A)
   assert.equal(session.bundle, undefined)
+})
+
+/** An app that signs in with the password and then the code `accepts`; what it was sent as codes. */
+async function codeApp(t: TestContext, accepts: string) {
+  const codes: unknown[] = []
+  const { origin } = await listenDisposable(t, async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += String(chunk)
+    const { code } = JSON.parse(raw || '{}') as { code?: string }
+    if (req.url === '/auth/code') codes.push(code)
+    const ok = req.url !== '/auth/code' || code === accepts
+    res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' }).end('{}')
+  })
+  return { origin, codes }
+}
+const SID = { name: 'sid', value: 'loopback_session_0123456789abcdef' }
+const landed = { signedIn: async () => {}, cookies: [SID] }
+
+for (const oneTimeCode of [true, 'segmented'] as const) {
+  test(`a one-time code is typed key by key and signs in (${String(oneTimeCode)})`, async t => {
+    const app = await codeApp(t, '424242')
+    const launchBrowser = scriptedSignInBrowser(app.origin, { ...landed, oneTimeCode })
+    const session = await signInAt(app.origin, { launchBrowser })
+    if (session instanceof Error) throw session
+    assert.equal(session.value, `sid=${SID.value}`)
+    assert.deepEqual(app.codes, ['424242'], 'every digit reached the app, once')
+  })
+
+  test(`a wrong one-time code stays MFA_REQUIRED (${String(oneTimeCode)})`, async t => {
+    const app = await codeApp(t, '999999')
+    const launchBrowser = scriptedSignInBrowser(app.origin, { ...landed, oneTimeCode })
+    const refused = await signInAt(app.origin, { launchBrowser, timeoutMs: 1_000 })
+    assert.ok(refused instanceof PersonaAuthError)
+    assert.equal(refused.code, 'MFA_REQUIRED')
+    assert.deepEqual(app.codes, ['424242'])
+  })
+}
+
+test('a sign-in page without a form is submitted by its one button, for the code as well', async t => {
+  const app = await codeApp(t, '424242')
+  const script = { ...landed, formless: true, oneTimeCode: 'segmented' } as const
+  const launchBrowser = scriptedSignInBrowser(app.origin, script)
+  const session = await signInAt(app.origin, { launchBrowser })
+  if (session instanceof Error) throw session
+  assert.equal(session.value, `sid=${SID.value}`)
+  assert.deepEqual(app.codes, ['424242'])
 })

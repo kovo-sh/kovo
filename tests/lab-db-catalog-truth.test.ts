@@ -28,7 +28,7 @@ import {
   type DbPlant,
   type DbSchemaGraph,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { digestDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
+import { readDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
 import { locateAddressedRow } from '../src/server/runtime/lab/db-row-locate.ts'
 import { captureDbScopeSnapshot } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
@@ -74,7 +74,7 @@ function sqliteLab(
 
 const digestOf = async (plant: DbPlant): Promise<string> => {
   const graph = await plant.introspect(signal)
-  const out = await digestDbScope([{ plantIndex: 0, plant, graph }], signal)
+  const out = await readDbScope([{ plantIndex: 0, plant, graph }], 'given', signal)
   assert.ok(out.kind === 'attested', JSON.stringify(out))
   return out.digest
 }
@@ -325,7 +325,7 @@ describe('G2: a claim over every row refuses while a table is unreadable', () =>
     assert.deepEqual([...graph.unreadableTables], ['shares'])
     const reason = 'unreadable_tables:shares'
     const plants = [{ plantIndex: 0, plant, graph }]
-    assert.deepEqual(await digestDbScope(plants, signal), {
+    assert.deepEqual(await readDbScope(plants, 'given', signal), {
       kind: 'unattested',
       reason: 'scan_refused',
       detail: reason,

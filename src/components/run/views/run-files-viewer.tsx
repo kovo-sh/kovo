@@ -284,7 +284,8 @@ function FileList({
   )
 }
 
-function FilePreview({
+/** One run file, read a page at a time. */
+export function FilePreview({
   runId,
   projectId,
   root,

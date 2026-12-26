@@ -21,6 +21,7 @@ import type {
   SafetyJudgeLlmCall,
   Tier3ApprovalEvaluation,
 } from './approval-judge-types.ts'
+import { mintWireHeaderValue, wireHeaderText } from '../egress/wire-header-value.ts'
 import { maxApprovalRiskLevel } from './approval-judge-types.ts'
 import { NOT_DISPOSABLE_TARGET } from './run-disposable-objects.ts'
 import { classifyRequestMutation } from './request-admission-mutation.ts'
@@ -483,11 +484,14 @@ function buildSafetyJudgeUserPrompt(
   const headerEntries = Object.entries(input.headers ?? {})
   const keptEntries = headerEntries.slice(0, APPROVAL_JUDGE_HEADER_MAX_ENTRIES)
   const structuralHeaders: Record<string, string> = {}
+  const clippedHeaderNames: string[] = []
   const valueOmittedHeaderNames: string[] = []
   for (const [name, value] of keptEntries) {
     const lower = name.toLowerCase()
     if (isStructuralJudgeHeader(lower)) {
-      structuralHeaders[lower] = redact(value, secrets).slice(0, APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS)
+      const kept = mintWireHeaderValue(redact(value, secrets), APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS)
+      structuralHeaders[lower] = wireHeaderText(kept)
+      if (kept.kind === 'clipped') clippedHeaderNames.push(lower)
     } else {
       valueOmittedHeaderNames.push(redact(lower, secrets).slice(0, APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS))
     }
@@ -511,6 +515,7 @@ function buildSafetyJudgeUserPrompt(
       ...(headerEntries.length > 0
         ? {
             headers: structuralHeaders,
+            ...(clippedHeaderNames.length > 0 ? { truncatedHeaderNames: clippedHeaderNames } : {}),
             ...(valueOmittedHeaderNames.length > 0 ? { valueOmittedHeaderNames } : {}),
             ...(headerEntries.length > keptEntries.length
               ? { headersOmittedCount: headerEntries.length - keptEntries.length }
@@ -597,7 +602,8 @@ export async function evaluateTier3Approval(
     input.llmCall ??
     (input.profiles && input.profiles.length > 0
       ? createSafetyJudgeLlmCall(input.profiles, {
-          ...(input.signal !== undefined ? { signal: input.signal } : {}),
+          runId: undefined, // this input carries no run id: the judge call stays outside run-scoped provider telemetry
+          signal: input.signal,
           ...(input.secrets !== undefined ? { secrets: input.secrets } : {}),
           ...(input.onUsage !== undefined ? { onUsage: input.onUsage } : {}),
         })

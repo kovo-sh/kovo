@@ -10,6 +10,7 @@ import type { RequestBroker } from '../transport/broker.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import { ScopedBrowser } from './scoped-browser.ts'
 import type { ScopedBrowserOptions } from './scoped-browser.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 export interface BrowserScope {
   /** Exact canonical origins (`scheme://host[:port]`) the lease is for; must be non-empty. */
@@ -97,7 +98,7 @@ function makeLease(scope: BrowserScope, opened: OpenedBrowser, parent: AbortSign
   let teardown: Promise<void> | null = null
   const onParentAbort = () => {
     // A teardown failure is not dropped: it stays on the shared promise and rejects every close() caller.
-    lease.close().catch(() => undefined)
+    lease.close().catch(reportCustodyFailure('lease_close'))
   }
   const lease: BrowserLease = {
     browser: opened.browser,
@@ -201,7 +202,7 @@ export function createBoundedBrowserPort(inner: BrowserPort, maxConcurrent: numb
         }
       }
       // A parent abort closes the inner lease on its own; release the slot on the same signal.
-      lease.signal.addEventListener('abort', () => void close().catch(() => undefined), { once: true })
+      lease.signal.addEventListener('abort', () => void close().catch(reportCustodyFailure('lease_close')), { once: true })
       return Object.freeze({
         browser: lease.browser,
         scope: lease.scope,

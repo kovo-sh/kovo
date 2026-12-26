@@ -177,6 +177,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     return runtime.visitPage('anonymous', `${origin}${path}`, {
       requestGuard: UNGUARDED_REQUESTS,
       timeoutMs: 15_000,
+      signal: undefined,
     })
   }
 

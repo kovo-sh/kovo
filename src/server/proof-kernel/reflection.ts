@@ -33,6 +33,10 @@ export interface NormalizeCarrierOptions {
   strictJson?: boolean
 }
 
+/** Decoded parameter name -> every copy sent, in wire order: a repeated name is never folded last-wins (L7-01). */
+export type CarrierParams = Readonly<Record<string, readonly string[]>>
+type ParamSink = Record<string, string[]>
+
 export interface NormalizedRequestCarrier {
   readonly raw: string
   readonly malformedEscape: boolean
@@ -47,11 +51,11 @@ export interface NormalizedRequestCarrier {
   readonly comparables: string[]
   /** Per-component ASCII `[a-z0-9]` cores, each followed by its Unicode `\p{L}\p{N}` core where that differs. */
   readonly alnumCores: string[]
-  readonly params: Record<string, string>
+  readonly params: CarrierParams
   /** Wire-level components (backslash/unicode + percent decoded, never HTML-entity decoded) for confirm-direction checks. */
   readonly wireComponents: readonly string[]
   /** Wire-level parameters (without HTML-entity decoding) for confirm-direction checks. */
-  readonly wireParams: Readonly<Record<string, string>>
+  readonly wireParams: CarrierParams
 }
 
 export class MalformedCarrierError extends Error {
@@ -437,6 +441,10 @@ function normalizeFragment(
   }
 }
 
+const addParam = (out: ParamSink, k: string, v: string): void => {
+  ;(out[k] ??= []).push(v)
+}
+
 /**
  * S7-N19: every object key and scalar leaf (in walk order) and every `body:<path>` leaf param of a JSON request body over
  * the registered kernel walk budget, or `false` when the walk could not see the whole value (no partial carrier).
@@ -444,7 +452,7 @@ function normalizeFragment(
 function collectJsonLeavesWithPaths(
   value: unknown,
   outLeaves: string[],
-  outParams: Record<string, string>,
+  outParams: readonly ParamSink[],
 ): boolean {
   const leaves: string[] = []
   const walk = walkJsonBounded(
@@ -464,7 +472,8 @@ function collectJsonLeavesWithPaths(
   const paths = collectJsonLeavesBounded(value)
   if (walk.kind === 'budget_exhausted' || paths.kind === 'exhausted') return false
   outLeaves.push(...leaves)
-  for (const l of paths.value) outParams[`body:${l.path || '$'}`] = String(l.value)
+  for (const l of paths.value)
+    for (const p of outParams) addParam(p, `body:${l.path || '$'}`, String(l.value))
   return true
 }
 
@@ -551,8 +560,8 @@ function ingestAmpPairs(
   raw: string,
   keyPrefix: string,
   pushInput: CarrierPushFn,
-  params: Record<string, string>,
-  wireParams: Record<string, string>,
+  params: ParamSink,
+  wireParams: ParamSink,
 ): void {
   for (const pair of raw.split('&')) {
     if (!pair) continue
@@ -560,8 +569,8 @@ function ingestAmpPairs(
     const dk = pushInput(eq >= 0 ? pair.slice(0, eq) : pair, true, true)
     const dv =
       eq >= 0 ? pushInput(pair.slice(eq + 1), true, true) : { decoded: '', wireDecoded: '' }
-    if (dk.decoded) params[`${keyPrefix}${dk.decoded}`] = dv.decoded
-    if (dk.wireDecoded) wireParams[`${keyPrefix}${dk.wireDecoded}`] = dv.wireDecoded
+    if (dk.decoded) addParam(params, `${keyPrefix}${dk.decoded}`, dv.decoded)
+    if (dk.wireDecoded) addParam(wireParams, `${keyPrefix}${dk.wireDecoded}`, dv.wireDecoded)
   }
 }
 
@@ -606,8 +615,8 @@ function ingestCarrierBody(
   out: {
     inputComponents: string[]
     wireComponents: string[]
-    params: Record<string, string>
-    wireParams: Record<string, string>
+    params: ParamSink
+    wireParams: ParamSink
     setMalformed: (r: string) => void
   },
 ): boolean {
@@ -648,19 +657,16 @@ function ingestCarrierBody(
       } else {
         // A repeated key: the raw text (pushed below) keeps every copy; the last-wins leaves only add carrier text.
         const leaves: string[] = []
-        const bodyParams: Record<string, string> = {}
         const value = body.kind === 'json' ? body.value : (JSON.parse(rawBody) as unknown)
         // S7-N19: a body past the registered walk budget reads as `unwalked` (raw text only, malformed carrier).
-        if (!collectJsonLeavesWithPaths(value, leaves, bodyParams))
+        if (!collectJsonLeavesWithPaths(value, leaves, [out.params, out.wireParams]))
           out.setMalformed('request_body_unwalked')
-        Object.assign(out.params, bodyParams)
-        Object.assign(out.wireParams, bodyParams)
         for (const leaf of leaves) pushInput(leaf, false, false)
         pushInput(rawBody, false, false, false)
       }
     } else {
-      out.params['body:$'] = rawBody
-      out.wireParams['body:$'] = rawBody
+      addParam(out.params, 'body:$', rawBody)
+      addParam(out.wireParams, 'body:$', rawBody)
       pushInput(rawBody, false, false)
     }
   }
@@ -717,11 +723,11 @@ export function normalizeRequestCarrier(
         alnumCore: frag.alnumCore,
         comparables: frag.comparable ? [frag.comparable] : [],
         alnumCores: frag.alnumCores,
-        params: Object.create(null) as Record<string, string>,
+        params: Object.create(null) as ParamSink,
         wireComponents: input
           ? [input, ...(frag.wireDecoded !== input ? [frag.wireDecoded] : [])]
           : [],
-        wireParams: Object.create(null) as Record<string, string>,
+        wireParams: Object.create(null) as ParamSink,
       },
       options,
     )
@@ -734,8 +740,8 @@ export function normalizeRequestCarrier(
     alnumCores: string[] = [],
     headerLines: string[] = []
   // Null prototype: a decoded `__proto__` name stays an own key and an unsent `constructor` reads undefined.
-  const params = Object.create(null) as Record<string, string>,
-    wireParams = Object.create(null) as Record<string, string>
+  const params = Object.create(null) as ParamSink,
+    wireParams = Object.create(null) as ParamSink
   let malformedReason: string | null = null
   const setMalformed = (r: string) => {
     malformedReason ??= r
@@ -962,6 +968,29 @@ export function carrierEchoesSignedUrlNeedles(
   return false
 }
 
+/** Every copy of `k`; an unsent parameter reads as one empty copy (`?k=` and no `k` are one request here). */
+const paramCopies = (p: CarrierParams, k: string): readonly string[] => p[k] ?? ['']
+/** The parameter names whose copies differ (value, count or order) between two carriers. */
+export const differingParams = (a: CarrierParams, b: CarrierParams): string[] =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => {
+    const [x, y] = [paramCopies(a, k), paramCopies(b, k)]
+    return x.length !== y.length || x.some((v, i) => v !== y[i])
+  })
+
+/** The one copy the probe changed in place or inserted, with the control copies it stands against; else `null`. */
+function soleChangedCopy(
+  ctl: readonly string[],
+  prb: readonly string[],
+): { readonly value: string; readonly against: readonly string[] } | null {
+  const i = prb.findIndex((v, j) => v !== ctl[j])
+  if (i < 0) return null
+  const inserted = prb.length === ctl.length + 1
+  if (!inserted && prb.length !== ctl.length) return null
+  const rest = ctl.slice(inserted ? i : i + 1)
+  if (rest.some((v, j) => v !== prb[i + 1 + j])) return null
+  return { value: prb[i]!, against: inserted ? ctl : [ctl[i]!] }
+}
+
 /**
  * Shared traversal/path-separator differential check over two normalized carriers (`R4-C-6` / `R3-17`).
  * Confirm-direction: inspects wire-level decoding only (backslash/unicode + percent + NFKC), never HTML character
@@ -978,16 +1007,15 @@ export function hasTraversalOrSeparatorDifferential(
       comp => !ctlSet.has(comp.toLowerCase()) && /(?:\.\.|[\\/])/.test(comp),
     )
   }
-  const allKeys = [
-    ...new Set([...Object.keys(ctlCarrier.wireParams), ...Object.keys(prbCarrier.wireParams)]),
-  ]
-  if (allKeys.length === 0) return false
-  const diffKeys = allKeys.filter(
-    k => (ctlCarrier.wireParams[k] ?? '') !== (prbCarrier.wireParams[k] ?? ''),
-  )
+  // A swapped sibling copy is a second change (`?dir=B&dir=Z`): never a single-parameter differential.
+  const diffKeys = differingParams(ctlCarrier.wireParams, prbCarrier.wireParams)
   if (diffKeys.length !== 1) return false
-  const ctlVal = ctlCarrier.wireParams[diffKeys[0]!] ?? '',
-    prbVal = prbCarrier.wireParams[diffKeys[0]!] ?? ''
+  const changed = soleChangedCopy(
+    paramCopies(ctlCarrier.wireParams, diffKeys[0]!),
+    paramCopies(prbCarrier.wireParams, diffKeys[0]!),
+  )
+  if (!changed) return false
+  const { value: prbVal, against } = changed
   const prbNorm = stripZeroWidthAndInvisible(
     decodeWire(prbVal, true, false, true).decoded.normalize('NFKC'),
   )
@@ -995,8 +1023,11 @@ export function hasTraversalOrSeparatorDifferential(
     .trim()
     .toLowerCase()
   if (prbVal.includes('..') || prbNorm.includes('..')) return true
-  if (!/[\\/]/.test(ctlVal) && (/[\\/]/.test(prbVal) || /[\\/]/.test(prbNorm))) return true
-  return ctlVal.length > 0 && prbVal.startsWith(ctlVal) && /[\\/]/.test(prbVal.slice(ctlVal.length))
+  if (!against.some(c => /[\\/]/.test(c)) && (/[\\/]/.test(prbVal) || /[\\/]/.test(prbNorm)))
+    return true
+  return against.some(
+    c => c.length > 0 && prbVal.startsWith(c) && /[\\/]/.test(prbVal.slice(c.length)),
+  )
 }
 
 const looksVolatileValue = (text: string): boolean =>

@@ -43,6 +43,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/causal/producer-kit.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
@@ -759,7 +760,7 @@ function settleWithKis(request: ArmedJwt) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => ({ store, runId: 'run-jwt-read' }), new Map())
+  const taps = liveKernelKisTaps(() => liveKisSink(store, 'run-jwt-read'), new Map())
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },

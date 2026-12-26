@@ -25,7 +25,7 @@ import {
   PROVE_SDK_DOCS_DIRNAME,
   renderProveSdkDocs,
 } from './prove-sdk-docs.ts'
-import { KOVO_AUTH_JAR_DECLARATIONS } from './prove-auth-jar-transition.ts'
+import { KOVO_AUTH_JAR_DECLARATIONS } from './sdk-auth-jar-spec.ts'
 import { personaIdDeclaration, UNBOUND_PERSONAS } from './sdk-persona-ids.ts'
 import { KOVO_CORE_MEMBERS } from './sdk-prove-spec.ts'
 

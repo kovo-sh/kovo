@@ -432,6 +432,7 @@ export class SwarmWorkerPool {
     this.running.add(w)
     this.notePeak(1 + this.running.size)
     counter('worker.started')
+    if (spec.mode === 'prover') counter('worker.prover_started')
     w.done = this.runWorker(w)
   }
 
@@ -709,6 +710,7 @@ export class SwarmWorkerPool {
     o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', reason: w.status })
     this.running.delete(w)
     o.counter(`worker.stop.${w.status}`)
+    if (w.spec.mode === 'prover') o.counter('worker.prover_settled')
     this.noteUndeliveredMessages(w)
     this.unreported.push(this.report(w))
     this.notify('worker_exit', Number.POSITIVE_INFINITY)

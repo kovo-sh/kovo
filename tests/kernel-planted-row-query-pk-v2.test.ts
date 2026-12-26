@@ -71,7 +71,6 @@ interface Shape {
   readonly prb?: string
   readonly controls?: readonly TenancyCanaryExchange[]
   readonly anonStatus?: number
-  readonly row?: HostCanaryMintRecord['plantedRow']
 }
 /** Owner anchor, the third-tenant controls, the cross-tenant probe, then the anonymous control; returns the verdict tag. */
 function queryRead(shape: Shape = {}): string {
@@ -87,7 +86,6 @@ function queryRead(shape: Shape = {}): string {
     ownerTenant: OWNER.tenant,
     purpose: 'victim_seed',
     mintedInExchangeId: setup.exchangeId,
-    plantedRow: shape.row ?? { table: 'records', pk: PK },
   }
   const v = evaluateTenancyCanary({
     priorRunGrants: [],
@@ -172,17 +170,15 @@ describe('PGT-VOBM-1 FP #2: an anonymous 2xx on the target never confirms (0 FP)
 
 describe('PGT-VOBM-1 FP #3: coincidental / ambiguous query values never bind (0 FP)', () => {
   it('a low-entropy pk coinciding with ?page=1 where other values contain it never binds', () => {
-    const row = { table: 'records', pk: '1' }
     const t = '/items/?page=1&per=10'
     const controls = [denial(t), admission('/items/?page=2&per=10')]
-    assert.equal(queryRead({ own: t, row, controls }), UNBOUND)
+    assert.equal(queryRead({ own: t, controls }), UNBOUND)
   })
   it('?page=1 colliding with pk 1: the third tenant is served page 1 too (no pk-specific refusal)', () => {
-    const row = { table: 'records', pk: '1' }
     const mine = ex('third_page1', 10, THIRD, '/items/?page=1', 200, page('Third tenant page one'))
     const controls = [mine, admission('/items/?page=2')]
-    assert.notEqual(queryRead({ own: '/items/?page=1', row, controls }), 'confirmed')
-    assert.equal(queryRead({ own: '/items/?page=1', row, controls: [] }), UNBOUND)
+    assert.notEqual(queryRead({ own: '/items/?page=1', controls }), 'confirmed')
+    assert.equal(queryRead({ own: '/items/?page=1', controls: [] }), UNBOUND)
   })
   it('the pk in two pairs, a key, a path segment, or a repeated key never binds', () => {
     for (const t of [
@@ -195,9 +191,6 @@ describe('PGT-VOBM-1 FP #3: coincidental / ambiguous query values never bind (0 
       const controls = [denial(t), admission(t.replace(`record=${PK}`, 'record=8840'))]
       assert.equal(queryRead({ own: t, controls }), UNBOUND, t)
     }
-  })
-  it('an unattested value (the ledger row pk differs from the query value) never binds', () => {
-    assert.equal(queryRead({ row: { table: 'records', pk: '7320' } }), UNBOUND)
   })
   it('the owner anchor and the probe on different targets never bind', () => {
     const prb = target(PK, '&tab=notes')

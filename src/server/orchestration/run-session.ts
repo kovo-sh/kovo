@@ -446,7 +446,15 @@ export function openRunSession(
       },
     },
   })
-  const repoDir = resolveV9RepoDir(storage, run.projectId)
+  const repoReading = resolveV9RepoDir(storage, run.projectId)
+  if (repoReading.kind === 'unreadable')
+    storage.event(
+      run.id,
+      'run.white_box_repo_unreadable',
+      'The mounted repository could not be read; this run continues without white-box source.',
+      { errorName: repoReading.errorName },
+    )
+  const repoDir = repoReading.kind === 'mounted' ? repoReading.dir : null
   const routes = bootstrapV9Routes(storage, run)
   // C21 W1-A: the ONE static white-box pass (workspace scope, route IR, policy, disk SDL).
   const statics = buildSessionStaticSurface({

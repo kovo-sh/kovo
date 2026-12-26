@@ -20,6 +20,7 @@ import {
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { probeEffectRankOf } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const TENANT = 'tenant-a'
 const COLLECTION = '/api/items'
@@ -101,6 +102,7 @@ async function startRound(t: Pick<TestContext, 'after'>, method: string) {
           credKey: req.credKey,
           tenant: TENANT,
           dispatchedAfter: n - 1,
+          ...custodyStamps({}),
         })
         return ex
       },

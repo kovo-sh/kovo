@@ -7,6 +7,7 @@ import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
 import { SYNC_KERNEL_REVIEW_REASON_FLAG } from './kovo-dispatch-sync-kernel-review.mts'
+import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
 
 type UsageErrorCtor = new (message: string) => Error
 type RawEntry = Record<string, unknown>
@@ -39,6 +40,7 @@ const SINGLE_APPEND_FLAGS: Record<string, string> = {
   '--effort': 'effort',
   '--mode': 'mode',
   [SYNC_KERNEL_REVIEW_REASON_FLAG]: 'syncKernelReviewReason',
+  ...REPEAT_PATCH_FLAG_KEYS,
 }
 const LIST_FLAGS: Record<string, string> = {
   '--lease': 'lease',

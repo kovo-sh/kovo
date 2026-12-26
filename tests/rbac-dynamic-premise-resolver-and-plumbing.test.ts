@@ -288,7 +288,8 @@ describe('ensureMemberAlive', () => {
     const base = { credKey: 'c', origin: ORIGIN, budget: { timeoutMs: 100 }, send }
     assert.deepEqual(await ensureMemberAlive({ ...base, roleWitnessPort: port(null) }), {
       kind: 'unavailable',
-      reason: 'no_alive_probe_target',
+      // The port's same-origin transcript is cut, so the principal's own self read is unknown, not absent.
+      reason: 'alive_transcript_truncated',
     })
     assert.equal(
       (

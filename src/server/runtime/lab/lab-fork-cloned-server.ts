@@ -654,53 +654,62 @@ const REAP_PHASE: Readonly<Record<ForkResource['kind'], number>> = {
   network: 4,
 }
 
+const REAP_PHASES: readonly number[] = [...new Set(Object.values(REAP_PHASE))].sort((a, b) => a - b)
+
 /**
- * Reap every resource `ledger` holds, phase by phase ({@link REAP_PHASE}; newest first within one): the sinkhole's host
- * stream closed, bridged peers and the run's proxy detached, containers through the supervisor, then volumes and the sensor
- * dir, then the bridge, which every endpoint has left by then. Each leaves the ledger and the run record once gone;
- * rejects with every failure (idempotent). A bridge whose peer failed to detach stays ledgered for a retry or recovery.
+ * Reap every resource `ledger` holds, phase by phase ({@link REAP_PHASE}), those of one phase side by side: the sinkhole's
+ * host stream closed, bridged peers and the run's proxy detached, containers through the supervisor, then volumes and the
+ * sensor dir, then the bridge, which every endpoint has left by then. A phase starts once the one before it settled whole.
+ * Each resource leaves the ledger and the run record once gone; rejects with every failure (idempotent). A bridge whose
+ * peer failed to detach stays ledgered for a retry or recovery.
  */
 export async function stopForkIsolation(io: ForkIo, ledger: ForkLedger): Promise<void> {
   const failures: unknown[] = []
-  const signal = new AbortController().signal
   const pinned = new Set<string>()
-  const order = [...ledger.created].reverse()
-  order.sort((a, b) => REAP_PHASE[a.kind] - REAP_PHASE[b.kind])
-  for (const resource of order) {
-    try {
-      switch (resource.kind) {
-        case 'container':
-          await removeContainer(io, ledger.runId, resource.name)
-          break
-        case 'volume':
-          await removeVolume(io, ledger.runId, resource.name)
-          break
-        case 'network':
-          if (pinned.has(resource.name))
-            throw new Error(`network rm ${resource.name} skipped: a bridged peer failed to detach`)
-          await removeForkBridge(io, ledger.runId, resource.name)
-          break
-        case 'attachment':
-          await disconnectForkBridgePeer(io, resource.network, resource.container, signal).catch(
-            (err: unknown) => {
-              pinned.add(resource.network)
-              throw err
-            },
-          )
-          break
-        case 'sensor_dir':
-          rmSync(resource.path, { recursive: true, force: true })
-          break
-        case 'host_stream':
-          await resource.close()
-          break
-        default:
-          assertNever(resource)
-      }
-      ledger.created.splice(ledger.created.indexOf(resource), 1)
-    } catch (error) {
-      failures.push(error)
-    }
+  for (const phase of REAP_PHASES) {
+    const due = ledger.created.filter(resource => REAP_PHASE[resource.kind] === phase)
+    const settled = await Promise.allSettled(
+      due.map(async resource => {
+        await reapForkResource(io, ledger.runId, resource, pinned)
+        ledger.created.splice(ledger.created.indexOf(resource), 1)
+      }),
+    )
+    for (const step of settled) if (step.status === 'rejected') failures.push(step.reason)
   }
   throwAll(failures, `lab fork server: reaping the isolation of a run ${ledger.runId} fork failed`)
+}
+
+/** Remove one resource; a peer that failed to detach pins its bridge, which is then never removed in this pass. */
+async function reapForkResource(
+  io: ForkIo,
+  runId: string,
+  resource: ForkResource,
+  pinned: Set<string>,
+): Promise<void> {
+  switch (resource.kind) {
+    case 'container':
+      return removeContainer(io, runId, resource.name)
+    case 'volume':
+      return removeVolume(io, runId, resource.name)
+    case 'network':
+      if (pinned.has(resource.name))
+        throw new Error(`network rm ${resource.name} skipped: a bridged peer failed to detach`)
+      return removeForkBridge(io, runId, resource.name)
+    case 'attachment': {
+      const { network, container } = resource
+      try {
+        return await disconnectForkBridgePeer(io, network, container, new AbortController().signal)
+      } catch (err) {
+        pinned.add(network)
+        throw err
+      }
+    }
+    case 'sensor_dir':
+      rmSync(resource.path, { recursive: true, force: true })
+      return
+    case 'host_stream':
+      return resource.close()
+    default:
+      return assertNever(resource)
+  }
 }

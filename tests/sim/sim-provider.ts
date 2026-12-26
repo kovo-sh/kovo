@@ -10,7 +10,11 @@
 import { ChoiceTape, choiceKey } from '../../scripts/lib/synth-llm/choice-tape.ts'
 import { createSynthFetch } from '../../scripts/lib/synth-llm/in-process-fetch.ts'
 import type { SynthPolicy } from '../../scripts/lib/synth-llm/policies.ts'
-import { createSynthRouter } from '../../scripts/lib/synth-llm/server.ts'
+import {
+  createSynthRouter,
+  type SynthClock,
+  type SynthRouter,
+} from '../../scripts/lib/synth-llm/server.ts'
 import type {
   FaultPlan,
   PlannedSynthReply,
@@ -63,7 +67,27 @@ export interface SimProfile {
   readonly fault: (n: number, pick: ChoicePick) => FaultPlan | undefined
 }
 
+/** Where the scripted model listens: its session table and the `fetch` that reaches it. */
+export interface SimModel {
+  readonly sessions: Pick<SynthRouter, 'registerSession'>
+  readonly send: typeof fetch
+}
+
+/** The virtual-clock lane: the handler runs in-process, with no socket. */
+export function inProcessModel(clock: SynthClock): SimModel {
+  const router = createSynthRouter()
+  return { sessions: router, send: createSynthFetch(router, clock) }
+}
+
+/** The scan's clock as the model sees it: its stalls are virtual timers no caller aborts. */
+export const modelClockOf = (runtime: HostRuntime): SynthClock => {
+  const never = new AbortController().signal
+  return { now: runtime.wallNow, sleep: ms => runtime.sleep(ms, never) }
+}
+
 export interface SimProviderOptions {
+  /** Default: {@link inProcessModel} on the scan's clock. */
+  readonly model?: SimModel
   readonly seed: number
   /** Model latency and drawn faults ({@link createSimTapes}). */
   readonly latency: ChoiceTape
@@ -114,8 +138,7 @@ const profileOf = (id: string, priority: number): ResolvedModelProfile => ({
 })
 
 export function createSimProvider(options: SimProviderOptions): SimProvider {
-  const { latency, runtime, seed } = options
-  const router = createSynthRouter()
+  const { latency, runtime, seed, model = inProcessModel(modelClockOf(runtime)) } = options
   for (const { id, fault } of options.profiles) {
     let served = 0
     const policy: SynthPolicy = {
@@ -127,13 +150,8 @@ export function createSimProvider(options: SimProviderOptions): SimProvider {
         return { ...options.brain(view), ...(faults ? { faults } : {}) }
       },
     }
-    router.registerSession(id, { policy, seed })
+    model.sessions.registerSession(id, { policy, seed })
   }
-  const never = new AbortController().signal
-  const model = createSynthFetch(router, {
-    now: runtime.wallNow,
-    sleep: ms => runtime.sleep(ms, never),
-  })
   const perConversation = new Map<string, number>()
   const requests: SimProviderRequest[] = []
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -149,7 +167,7 @@ export function createSimProvider(options: SimProviderOptions): SimProvider {
     const sdkTimeoutCleared = runtime.attributeRealTimer()
     try {
       await runtime.sleep((1 + latency.draw(at, LATENCY_STEPS)) * LATENCY_STEP_MS, request.signal)
-      return await model(request)
+      return await model.send(request)
     } finally {
       sdkTimeoutCleared()
     }

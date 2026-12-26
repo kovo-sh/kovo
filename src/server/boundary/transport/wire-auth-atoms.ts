@@ -35,7 +35,7 @@ import {
   setCookieLines,
 } from '../../core/http/html-wire-codec.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { joinedHeaderValue } from './broker-response-custody.ts'
+import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 

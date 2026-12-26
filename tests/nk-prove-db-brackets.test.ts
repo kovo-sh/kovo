@@ -16,6 +16,8 @@
  * peer's body-swapped twin; a nested route is judged on its declared-FK child, and never opens on a parent of the actor's
  * or one the child does not hang under (the kernel still refuses its peer twin, whose
  * route names the owner's parent); a read's third-tenant peer is picked by live ownership, pre-seeded or planted.
+ * M1h (`helpers/db-create-binding-harness.ts`): every owner create of a round opens its own span; a delete probe reads
+ * `sPostProbe`; a standing same-key row makes the address ambiguous; a sub-round never shares its parent's brackets.
  */
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -38,9 +40,26 @@ import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { postVerdictSubRound } from '../src/server/verify/coding-prove/choreography/spine.ts'
+import { withHostSendScope } from '../src/server/verify/coding-prove/choreography/host-send-scope.ts'
+import { bracketDbCreatePreWindow } from '../src/server/verify/coding-prove/prove-db-create-bracket.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import { UNPLANTED_HOP } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
+import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import {
+  newRoundExecLedgers,
+  type RoundState,
+} from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { dump, prove, spanVerdictOf, type Proved } from './helpers/db-create-binding-harness.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  proveHostTestPorts,
+  sealedRoundEvidence,
+  testProveHostCore,
+  testProvePersona,
+} from './helpers/prove-host-test-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -597,12 +616,15 @@ describe('W2B: a read bracket picks its third-tenant peer by live ownership', ()
 
 /**
  * `broken` refuses only the third tenant; `peer_gated` also refuses it its own task (a feature gate); `twin_noop` acks the
- * third tenant's own write without making it.
+ * third tenant's own write without making it; `parent_touching` rewrites the parent project with every delete.
  */
-type TaskGuard = 'broken' | 'owner_only' | 'peer_gated' | 'twin_noop'
+type TaskGuard = 'broken' | 'owner_only' | 'peer_gated' | 'twin_noop' | 'parent_touching'
+
+/** `task_only`: the owner's parent project is no bracket row, so only the task's frontier names it. */
+type TaskPlanting = 'with_projects' | 'task_only'
 
 /** Tasks owned only through their project: the owner's rows and every project planted, the peer's task pre-seeded. */
-function tasksLab(guard: TaskGuard) {
+function tasksLab(guard: TaskGuard, planting: TaskPlanting) {
   const file = newFile()
   const ids = {
     project: randomUUID(),
@@ -637,8 +659,12 @@ function tasksLab(guard: TaskGuard) {
     files: [file],
     seedRows: {
       owner: [
-        planted('projects', ids.project, marks.project, 'owner_id', 'users', '11'),
-        planted('projects', ids.spare, marks.spare, 'owner_id', 'users', '11'),
+        ...(planting === 'task_only'
+          ? []
+          : [
+              planted('projects', ids.project, marks.project, 'owner_id', 'users', '11'),
+              planted('projects', ids.spare, marks.spare, 'owner_id', 'users', '11'),
+            ]),
         planted('tasks', ids.task, marks.task, 'project_id', 'projects', ids.project),
       ],
       outsider: [
@@ -672,9 +698,13 @@ function tasksLab(guard: TaskGuard) {
         if (!allowed) return json(403, { error: 'forbidden' })
         if (req.method === 'GET') return json(200, { id, title: row.title })
         if (guard === 'twin_noop' && actor === 'peer') return json(200, { ok: true })
-        if (req.method === 'DELETE' || req.url === '/api/tasks/remove')
+        if (req.method === 'DELETE' || req.url === '/api/tasks/remove') {
+          if (guard === 'parent_touching')
+            db.prepare(
+              "UPDATE projects SET title = title || '.' WHERE id = (SELECT project_id FROM tasks WHERE id = ?)",
+            ).run(id)
           db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
-        else db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(sent.title, id)
+        } else db.prepare('UPDATE tasks SET title = ? WHERE id = ?').run(sent.title, id)
         return json(200, { ok: true })
       } finally {
         db.close()
@@ -691,8 +721,9 @@ async function taskProof(
   mode: 'read' | 'write' | 'delete',
   probeOf: (ids: TaskIds) => string,
   guard: TaskGuard = 'broken',
+  planting: TaskPlanting = 'with_projects',
 ) {
-  const { lab, ids } = tasksLab(guard)
+  const { lab, ids } = tasksLab(guard, planting)
   const { host, counters } = await proveHost(t, lab)
   const script = `
     const m = kovo.mint('mutationCanary');
@@ -715,12 +746,27 @@ describe('W2B: a write naming its row in ONE body value opens the bracket (Rule 
   })
 
   it('a JSON body delete is credited on the peer twin deleting its own row', async t => {
-    const remove = (ids: TaskIds): string =>
-      `{ method: 'POST', url: '/api/tasks/remove', json: { id: '${ids.task}' } }`
     const { count, debug } = await taskProof(t, 'delete', remove)
     assert.ok(count('db_row_bracket.opened') >= 1, debug)
     assert.ok(count('causal_write.db_row_diff.confirmed') >= 1, debug)
   })
+
+  const remove = (ids: TaskIds): string =>
+    `{ method: 'POST', url: '/api/tasks/remove', json: { id: '${ids.task}' } }`
+
+  it('H2-5: a delete whose parent only the frontier names keeps a stable frame and is credited', async t => {
+    const { count, debug } = await taskProof(t, 'delete', remove, 'broken', 'task_only')
+    assert.ok(count('causal_write.db_row_diff.confirmed') >= 1, debug)
+    assert.ok(count('db_mutation_witness.sealed.complete') >= 1, debug)
+  })
+
+  for (const guard of ['owner_only', 'parent_touching'] as const)
+    it(`H2-5 clean twin ${guard}: the same delete is never credited`, async t => {
+      const { out, count, debug } = await taskProof(t, 'delete', remove, guard, 'task_only')
+      assert.equal(out.confirmed, false, debug)
+      assert.ok(count('db_row_bracket.opened') >= 1, debug)
+      assert.equal(count('causal_write.db_row_diff.confirmed'), 0, debug)
+    })
 
   for (const guard of ['owner_only', 'peer_gated', 'twin_noop'] as const)
     it(`clean twin ${guard}: the body-swapped twin never confirms`, async t => {
@@ -790,4 +836,158 @@ describe('W2B: a nested route is judged on its one declared-FK child', () => {
         assert.equal(count('db_row_bracket.opened') + count('db_row_read.confirmed'), 0, debug)
       })
   }
+})
+
+const SPAN = 'coding_prove.db_create_span.'
+const spanCount = (r: Proved, name: string): number => r.counters.get(`${SPAN}${name}`) ?? 0
+
+/** The owner's silent note create (`first`: its earlier create of another canary), then the outsider's bound probe. */
+const silentCreate = (probe: string, first = ''): string => `
+  const { lastId } = await (await kovo.http('principal_b', { method: 'GET', url: '/stats?of=notes' })).json();
+  const id = lastId + 1;
+  ${first}
+  const title = kovo.mint('victimCanary', { format: 'slug' });
+  await kovo.http('principal_a', { method: 'POST', url: '/notes', form: { title } });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  await kovo.http('principal_a', { method: 'GET', url: '/notes' });
+  ${probe}
+  kovo.bind({ afterRead: await kovo.http('principal_a', { method: 'GET', url: '/notes' }) });`
+
+/** The owner's board post, created first and never read back. */
+const BOARD_POST = `await kovo.http('principal_a', { method: 'POST', url: '/board',
+    form: { title: kovo.mint('victimCanary', { format: 'slug' }) } });`
+
+const EDIT = `kovo.bind({ probe: await kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/edit',
+    form: { title: kovo.mint('mutationCanary') } }) });`
+const DELETE = `await kovo.http('anonymous', { method: 'POST', url: '/notes/' + id + '/delete' });
+  kovo.bind({ probe: await kovo.http('principal_b', { method: 'POST', url: '/notes/' + id + '/delete' }) });`
+
+describe('M1h: every owner create of a round opens its own span (`CreateSpanLedger`)', () => {
+  it('a note created after another silent create is bound to its own span, and the write confirms', async t => {
+    const script = silentCreate(EDIT, BOARD_POST)
+    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(spanCount(r, 'created'), 4, dump(r))
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
+  })
+
+  it('clean twin: an app that denies the write of the second create never confirms', async t => {
+    const script = silentCreate(EDIT, BOARD_POST)
+    const r = await prove(t, { mode: 'write', twin: 'owner_only_write', script })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.ok(spanCount(r, 'created') >= 2, dump(r))
+  })
+
+  it('a standing row of another table under the created key is an ambiguous address', async t => {
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script: silentCreate(EDIT),
+      seedSql: "INSERT INTO board_posts (id, title) VALUES (43, 'standing');",
+    })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.ok(r.tapped.length >= 1, dump(r))
+    for (const x of r.tapped)
+      assert.equal(spanVerdictOf(x.input), 'db_row_diff_target_ambiguous', dump(r))
+  })
+})
+
+describe('M1h: a delete probe reads `sPostProbe`', () => {
+  it('a hard delete is read as gone, left uncited, and still confirms', async t => {
+    const script = silentCreate(DELETE)
+    const r = await prove(t, { mode: 'delete', twin: 'vulnerable', script })
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(spanCount(r, 'post_probe.delete.row_deleted'), 2, dump(r))
+    for (const x of r.tapped) assert.equal(spanVerdictOf(x.input), 'attested', dump(r))
+  })
+
+  it('clean twin: a delete that left the row standing cites the read and never confirms', async t => {
+    const script = silentCreate(DELETE)
+    const r = await prove(t, { mode: 'delete', twin: 'owner_only_write', script })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.ok(spanCount(r, 'post_probe.delete.cited') >= 1, dump(r))
+    const cited = r.tapped.flatMap(x =>
+      (x.input.bindingLedger?.entries ?? []).flatMap(({ observation: o }) =>
+        o.kind === 'db_create_span' ? [o.span.sPostProbe.kind] : [],
+      ),
+    )
+    assert.ok(cited.length >= 1 && cited.every(k => k === 'read'), dump(r))
+  })
+})
+
+/** A bare round over one real lab database, its owner about to send `role`'s create carrying a fresh canary. */
+async function openerRound(role: string | undefined) {
+  const file = newFile()
+  seedDb(file)
+  const counters: string[] = []
+  const core = testProveHostCore({
+    evidence: sealedRoundEvidence([]),
+    personas: attestedPersonas([testProvePersona('owner', 'tenant_a')]),
+    dbSnapshots: bindLabDbSnapshotPort({
+      exec: sqliteExecutor(),
+      connections: async () => ({
+        conns: [{ engine: 'sqlite', container: 'lab-db', file }],
+        gaps: [],
+      }),
+    }),
+    onCounter: name => void counters.push(name),
+  })
+  const mint = { handle: 'mint-owner', kind: 'victimCanary', plaintext: token() } as const
+  const state = {
+    ...newRoundExecLedgers(),
+    exchanges: [],
+    canaries: [mint],
+    bindings: newProveRoundBindings({}),
+    clock: new ProveRoundClock(core.runtime),
+    session: 'r1:1',
+    explore: false,
+    settlementIntent: { kind: 'tenancy', mode: 'read' },
+  } as unknown as RoundState
+  const url = new URL('/notes', core.targetOrigin)
+  await bracketDbCreatePreWindow(
+    core,
+    state,
+    {
+      ...{ persona: 'owner', role, method: 'POST', resolvedHref: url.href, resolvedUrl: url },
+      ...{ query: {}, resolvedHeaders: {}, resolvedBody: `title=${mint.plaintext}` },
+      ...{ resolvedWireBody: undefined, usedHandles: new Set([mint.handle]) },
+    },
+    AbortSignal.timeout(5000),
+    UNPLANTED_HOP,
+    { kind: 'canonical' },
+  )
+  return { state, counters, span: state.dbRowSnapshots.creates.spans.get(mint.handle)?.kind }
+}
+
+describe('M1h: create purpose and sub-round isolation (`DbBracketLedger`)', () => {
+  it('an untagged create and a host owner-setup create open a span; a control-tagged one never does', async () => {
+    assert.equal((await openerRound(undefined)).span, 'awaiting_create')
+    assert.equal((await openerRound('victimSetup')).span, 'awaiting_create')
+    const control = await openerRound('control')
+    assert.equal(control.span, undefined)
+    assert.ok(control.counters.includes(`${SPAN}skip.hop_role_tagged`))
+  })
+
+  it('both sub-round kinds open an empty ledger under their own epoch and key, and leave the parent its own', async () => {
+    const { state: parent } = await openerRound(undefined)
+    const own = parent.dbRowSnapshots
+    const isolated = (sub: RoundState): void => {
+      const ledger = sub.dbRowSnapshots
+      assert.notEqual(ledger.epochId, own.epochId)
+      assert.notEqual(ledger.signingKey, own.signingKey)
+      assert.equal(ledger.creates.spans.size, 0)
+      ledger.creates.spans.set('sub', { kind: 'void', reason: 'test' })
+      ledger.scope = {} as never
+    }
+    isolated(postVerdictSubRound(parent, () => undefined))
+    await withHostSendScope(
+      parent,
+      [],
+      () => undefined,
+      async sub => isolated(sub),
+    )
+    assert.equal(parent.dbRowSnapshots, own)
+    assert.deepEqual([...own.creates.spans.keys()], ['mint-owner'])
+    assert.equal(own.scope, null)
+  })
 })

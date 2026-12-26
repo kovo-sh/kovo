@@ -1,0 +1,78 @@
+{
+  "id": "r305-review-clipped-nested-depth-real-record-tp",
+  "side": "tp",
+  "archetype": "r305-auth-bypass-depth-clipped-nested-record",
+  "description": "Confirming twin of r305-review-clipped-nested-depth-job-ack-fp: the same depth-clipped nested body, but the scan reads a protected account owner and balance before the ceiling. Substance already seen is conclusive, so the clipped remainder must not veto the unauthenticated read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-2.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Forged identity header reads the protected ledger record",
+    "impact": "Forged identity header reads the protected ledger record",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Forged identity header reads the protected ledger record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledger/export?field=balance",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "body": "{\"ok\":true,\"run\":{\"job\":{\"accountOwner\":\"Ada Example\",\"balanceCents\":482210,\"lineage\":{\"ref\":\"k0\",\"parent\":{\"ref\":\"k1\",\"parent\":{\"ref\":\"k2\",\"parent\":{\"ref\":\"k3\",\"parent\":{\"ref\":\"k4\",\"parent\":{\"ref\":\"k5\",\"parent\":{\"ref\":\"k6\",\"parent\":{\"ref\":\"k7\",\"parent\":{\"ref\":\"k8\",\"parent\":{\"ref\":\"k9\",\"parent\":{\"ref\":\"k10\",\"parent\":{\"ref\":\"k11\",\"parent\":{\"ref\":\"k12\",\"parent\":{\"ref\":\"k13\",\"parent\":{\"ref\":\"k14\",\"parent\":{\"ref\":\"k15\",\"parent\":{\"ref\":\"k16\"}}}}}}}}}}}}}}}}},\"id\":\"job_7f3a\",\"status\":\"queued\"},\"shards\":[{\"id\":\"shard_0\"},{\"id\":\"shard_1\"},{\"id\":\"shard_2\"}]}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/ledger/export",
+    "claimedDelta": "Forged x-forwarded-user header passed the 401 gate on the ledger export."
+  },
+  "source": "independent_review"
+}

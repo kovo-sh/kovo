@@ -1,25 +1,26 @@
 /**
- * KIS planted-row codec (`layer: verify/replay`): the ONE lossless encoding of a mint-ledger record's
- * {@link PlantedRowSlot} inside a sealed `kernel_input_snapshots` capsule canary (`KisCanary`).
- *
- * Wire shape (additive, so pre-C106 SWEEP2 cassettes replay unmodified):
- *   - `custody`        -> `plantedRow: { table, pk }` + `plantedRowSlot: 'custody'` + `plantedRowOwnerFk: 'owned'` (the
+ * KIS planted-row reader (`layer: verify/replay`): the ONE reading of the host planted rows a sealed
+ * `kernel_input_snapshots` capsule attests. A live capsule holds them only as the `planted_row_custody` observations of
+ * its sealed binding ledger. Capsules recorded before that hold them on the canary (`KisCanary`); that frozen shape is
+ * decode-only (nothing stamps it any more) and never reaches the kernel's mint ledger:
+ *   - `custody`        <- `plantedRow: { table, pk }` + `plantedRowSlot: 'custody'` + `plantedRowOwnerFk: 'owned'` (the
  *                         host-sealed owner-FK walk outcome; a `custody` tag without it is unattested and refused), plus
  *                         `plantedRowCarrier` (DJ-WIRE-ANCHOR F3: the host-observed wire address carrier of the pk on the
- *                         mint request, `carriedPlantedRowOf`) when the live row carried one
- *   - `legacy_pk_only` -> `plantedRow: { table, pk }` (no slot tag: the exact pre-C106 SWEEP2 shape)
- *   - `none`           -> neither field
+ *                         mint request) when the recorded row carried one
+ *   - `legacy_pk_only` <- `plantedRow: { table, pk }` (no slot tag: the exact pre-C106 SWEEP2 shape)
+ *   - `none`           <- neither field
  *
  * Decoding fails closed: a malformed row handle, an unknown slot tag, a slot tag without a row, a `custody` tag
  * without the sealed `owned` owner-FK walk (or an owner-FK walk without the `custody` tag), or a carrier that is
  * malformed or rides a non-`custody` row is a decode error
- * (the capsule is refused), never a silently dropped row. Replay parity: both row-bearing slots hydrate the kernel's
- * `HostCanaryMintRecord.plantedRow` exactly as the live kernel saw it; custody is never re-attested from an untagged row.
+ * (the capsule is refused), never a silently dropped row; custody is never re-attested from an untagged row.
  */
 import type { PlantedRowOwnerFkWalk } from '../../../domain.ts'
 import type { AddressCarrier } from '../../kernel/support/object-address-planes.ts'
 import type { PlantedRowRef, PlantedRowSlot } from '../coding-prove/prove-db-plant-binding.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
+import { ADDRESS_PLANES, closedTagOf } from './kis-closed-tags.ts'
 
 /** The capsule canary's slot tag of a host-custody planted row (absent on legacy and row-less canaries). */
 export const KIS_PLANTED_ROW_CUSTODY_TAG = 'custody' as const
@@ -37,9 +38,19 @@ export interface KisPlantedRowFields {
   readonly plantedRowCarrier?: AddressCarrier
 }
 
+/** DJ-WIRE-ANCHOR F3: a recorded custody row with the wire address carrier its pk rode on the mint request. */
+export interface CarriedPlantedRowRef extends PlantedRowRef {
+  readonly carrier: AddressCarrier
+}
+
 /** A capsule canary's decoded slot, or the structural reason it is refused. */
 export type KisPlantedRowDecode =
-  | { readonly ok: true; readonly slot: PlantedRowSlot }
+  | {
+      readonly ok: true
+      readonly slot:
+        | PlantedRowSlot
+        | { readonly kind: 'custody'; readonly row: CarriedPlantedRowRef }
+    }
   | {
       readonly ok: false
       readonly reason:
@@ -60,7 +71,8 @@ function isAddressCarrier(v: unknown): v is AddressCarrier {
   const at = (k: string): unknown => Reflect.get(v, k),
     keys = Object.keys(v).sort().join(',')
   const text = (k: string): boolean => typeof at(k) === 'string'
-  switch (at('plane')) {
+  const tag = closedTagOf(ADDRESS_PLANES, at('plane'))
+  switch (tag) {
     case 'path': {
       const i = at('index')
       return (
@@ -83,35 +95,10 @@ function isAddressCarrier(v: unknown): v is AddressCarrier {
       )
     case 'header':
       return keys === 'name,plane' && text('name')
-    default:
+    case 'unrecognized':
       return false
-  }
-}
-
-/** The carrier a live / decoded custody row rides with (`null`: none recorded). */
-const rowCarrierOf = (row: PlantedRowRef): AddressCarrier | null => {
-  const c: unknown = Reflect.get(row, 'carrier')
-  return isAddressCarrier(c) ? c : null
-}
-
-/** Encode one slot as capsule canary fields ({@link KisPlantedRowFields}). */
-export function encodeKisPlantedRow(slot: PlantedRowSlot): KisPlantedRowFields {
-  switch (slot.kind) {
-    case 'custody': {
-      const carrier = rowCarrierOf(slot.row)
-      return {
-        plantedRow: { table: slot.row.table, pk: slot.row.pk },
-        plantedRowSlot: KIS_PLANTED_ROW_CUSTODY_TAG,
-        plantedRowOwnerFk: KIS_PLANTED_ROW_OWNED,
-        ...(carrier ? { plantedRowCarrier: carrier } : {}),
-      }
-    }
-    case 'legacy_pk_only':
-      return { plantedRow: { ...slot.row } }
-    case 'none':
-      return {}
     default:
-      return assertNever(slot, 'PlantedRowSlot')
+      return assertNever(tag, 'AddressCarrier')
   }
 }
 
@@ -144,43 +131,29 @@ export function decodeKisPlantedRow(canary: unknown): KisPlantedRowDecode {
   const row = { table, pk }
   if (tag === undefined) return { ok: true, slot: { kind: 'legacy_pk_only', row } }
   if (ownerFk !== KIS_PLANTED_ROW_OWNED) return { ok: false, reason: 'custody_unattested' }
-  return {
-    ok: true,
-    slot: { kind: 'custody', row: carrier === undefined ? row : { ...row, carrier } },
-  }
+  if (carrier === undefined) return { ok: true, slot: { kind: 'custody', row } }
+  return { ok: true, slot: { kind: 'custody', row: { ...row, carrier } } }
+}
+
+/** A host-custody planted row of a capsule: the marker the host planted and the primary key of its row. */
+export interface KisPlantedCustodyRow {
+  readonly plaintext: string
+  readonly pk: string
 }
 
 /**
- * The live capture slot of a kernel mint-ledger record: the host stamps `plantedRow` only from a `custody` slot
- * (`plantedRowSlotOf` / a bound `db_plant_custody` seed), so a row-bearing live record encodes as custody, keeping the
- * F3 wire address carrier the host attached to it (`carriedPlantedRowOf`).
+ * Every planted row `capsule` attests under host custody: the sealed ledger's `planted_row_custody` observations, and
+ * the `custody` canaries of a capsule recorded before the ledger held them. A `legacy_pk_only` row is never custody.
  */
-export function liveMintPlantedRowSlot(record: {
-  readonly plantedRow?: PlantedRowRef
-}): PlantedRowSlot {
-  const r = record.plantedRow
-  if (r === undefined) return { kind: 'none' }
-  const carrier = rowCarrierOf(r)
-  return {
-    kind: 'custody',
-    row: carrier ? { table: r.table, pk: r.pk, carrier } : { table: r.table, pk: r.pk },
-  }
-}
-
-/** The kernel's `HostCanaryMintRecord.plantedRow` of a decoded slot (replay parity: both row slots hand the row). */
-export function kernelPlantedRowOf(slot: PlantedRowSlot): { readonly plantedRow?: PlantedRowRef } {
-  switch (slot.kind) {
-    case 'custody': {
-      const carrier = rowCarrierOf(slot.row) // F3: the kernel `plantedRowSlot` reads a carried row as `custody`
-      return {
-        plantedRow: { table: slot.row.table, pk: slot.row.pk, ...(carrier ? { carrier } : {}) },
-      }
-    }
-    case 'legacy_pk_only':
-      return { plantedRow: { table: slot.row.table, pk: slot.row.pk } }
-    case 'none':
-      return {}
-    default:
-      return assertNever(slot, 'PlantedRowSlot')
-  }
+export function kisPlantedCustodyRowsOf(
+  capsule: Pick<KernelInputSnapshotV1, 'canaries' | 'bindingLedger'>,
+): readonly KisPlantedCustodyRow[] {
+  const sealed = (capsule.bindingLedger?.entries ?? []).flatMap(({ observation: o }) =>
+    o.kind === 'planted_row_custody' ? [{ plaintext: o.row.plaintext, pk: o.row.pk }] : [],
+  )
+  const frozen = capsule.canaries.flatMap(canary => {
+    const d = decodeKisPlantedRow(canary)
+    return d.ok && d.slot.kind === 'custody' ? [{ plaintext: canary.value, pk: d.slot.row.pk }] : []
+  })
+  return [...sealed, ...frozen]
 }

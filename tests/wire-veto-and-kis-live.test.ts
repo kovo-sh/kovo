@@ -16,8 +16,8 @@ test('KIS: liveKisSink needs a store with insertKernelInputSnapshot; persist fai
   assert.equal(a.opId, 'GET /api/x/{id}')
   assert.equal(b.opId, undefined)
   assert.ok(!('attemptIndex' in a), 'attempt indices are allocated by the store insert, never a process-memory counter')
-  a.onResult!({ saved: false, oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' })
-  a.onResult!({ saved: true, oracle: 'flow_canary', snapshotId: 's1' })
+  a.onResult({ saved: false, oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' })
+  a.onResult({ saved: true, oracle: 'flow_canary', snapshotId: 's1' })
   assert.deepEqual(events, [
     { kind: 'v11.kis.persist_failed', detail: { oracle: 'flow_canary', reason: 'persist_failed', errorName: 'Error' } },
     { kind: 'v11.kis.telemetry_counter', detail: { counter: 'kis.generic_record.written' } },

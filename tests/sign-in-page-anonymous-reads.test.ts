@@ -20,6 +20,7 @@ import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-sur
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { ACCOUNT, SESSION, signInAt } from './helpers/form-login-driver.ts'
+import { inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { signInFlowApp } from './helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -134,6 +135,7 @@ function spaBrowser(origin: string, { headers = {}, held = [] }: SpaOptions = {}
           waiting.add(look)
           look()
         }),
+      ...inFormField,
       fill: async (value: string) => void typed.set(field ?? '', value),
       ...{ click: submit, press: submit },
     }

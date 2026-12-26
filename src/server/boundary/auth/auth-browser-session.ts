@@ -32,6 +32,7 @@ import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth-types.ts'
 import { createOrderedRefreshTeardown, throwIfRefreshAborted } from './refresh-abort.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export type ResolveHost = (hostname: string) => Promise<string[]>
 /** Hostname to the validated addresses it resolved to before the browser started. */
@@ -63,7 +64,7 @@ async function resolvePinnedHosts(
   await Promise.all(
     [...hosts].map(async host => {
       // An unresolvable host gets no pin; the proxy resolves and judges it again if the page ever asks for it.
-      const addresses = await resolveHost(host).catch(() => [])
+      const addresses = (await resolveHost(host).catch(reportCustodyFailure('host_resolve'))) ?? []
       const grant = { exactAllowlisted: loopbackHosts.has(host), labOrigin: labHosts.has(host) }
       // Fail closed on any mixed or rebound private/metadata/loopback resolution.
       if (addresses.length && addresses.every(a => isCredentialAddressAdmitted(a, grant)))

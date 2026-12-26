@@ -37,7 +37,7 @@ export interface RuntimeBrowserScratch {
   readonly shared: RuntimeSharedPlaneBinding
   /** The round's run-shared bundle archive: every in-scope script chunk the visit loads is persisted into it. */
   readonly bundles: PageBundleArchive
-  readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+  readonly onCounter: ((name: string, delta?: number) => void) | undefined
 }
 
 export interface RuntimeBrowserVisitOptions {
@@ -46,7 +46,7 @@ export interface RuntimeBrowserVisitOptions {
   /** Request host-minted isolated-world execution attestation (C-8) for this visit. */
   readonly attest?: boolean
   /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
-  readonly signal?: AbortSignal
+  readonly signal: AbortSignal | undefined
   /** Persist every captured wire frame (`<visitId>.jsonl`) and DOM snapshot under this scratch dir. */
   readonly scratch?: RuntimeBrowserScratch
 }
@@ -89,8 +89,22 @@ export interface RuntimeBrowserStepOutcome {
   readonly path?: string
 }
 
+/**
+ * Install receipt of the C-8 host binding on the visit's own page, before any page script ran. A `failed` page could
+ * not have reported a callback, so its silence is never a clean observation.
+ */
+export type RuntimeBrowserBindingAttachment =
+  | { readonly kind: 'attached' }
+  | {
+      readonly kind: 'failed'
+      readonly reason: 'never_attached' | 'no_cdp_session' | 'install_rejected'
+      readonly detail: string
+    }
+
 /** Host C-8 attestor snapshot of one armed visit (`BrowserExecutionAttestation` minus the nonce + sink tags). */
 export interface RuntimeBrowserAttestation {
+  /** Whether the host binding was really installed on the visit's page (host-observed, never assumed). */
+  readonly binding: RuntimeBrowserBindingAttachment
   readonly verified: boolean
   readonly callbackCount: number
   readonly rejectedAttempts: number

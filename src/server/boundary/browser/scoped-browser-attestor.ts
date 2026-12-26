@@ -26,6 +26,8 @@ import type {
   PlaywrightPage,
   ShortBindingStatus,
 } from './scoped-browser-types.ts'
+import type { RuntimeBrowserBindingAttachment } from '../../core/ports/kovo-scan-runtime.ts'
+import { custodyErrorDetail } from './browser-custody-failure.ts'
 import type { ShortAliasHostExecutionAttestor } from './scoped-browser-isolated-visit.ts'
 
 /** Host-registered C-8 long binding name (the page-visible call `__kovoAttestExecution(nonce, sink)`). */
@@ -148,17 +150,27 @@ function cdpField(raw: unknown, key: string): unknown {
   return typeof raw === 'object' && raw !== null ? Reflect.get(raw, key) : undefined
 }
 
+type FailedAttachment = Extract<RuntimeBrowserBindingAttachment, { kind: 'failed' }>
+
+const attachFailed = (reason: FailedAttachment['reason'], detail: string): FailedAttachment => ({
+  kind: 'failed',
+  reason,
+  detail,
+})
+
 /** The attached page's one host CDP session; `null` (no channel, or a failed open) never installs the binding. */
-async function attachedPageSession(page: PlaywrightPage): Promise<HostCdpSession | null> {
+async function attachedPageSession(
+  page: PlaywrightPage,
+): Promise<HostCdpSession | FailedAttachment> {
   const contextOf: unknown = Reflect.get(page, 'context')
-  if (typeof contextOf !== 'function') return null
+  if (typeof contextOf !== 'function') return attachFailed('no_cdp_session', 'page has no context')
   try {
-    return await hostCdpSessionOf(Reflect.apply(contextOf, page, []), page)
+    const session = await hostCdpSessionOf(Reflect.apply(contextOf, page, []), page)
+    return session ?? attachFailed('no_cdp_session', 'context exposes no CDP channel')
   } catch (err) {
-    console.warn(
-      `C-8 host CDP session unavailable: ${err instanceof Error ? err.message : String(err)}`,
-    )
-    return null
+    const failed = attachFailed('no_cdp_session', custodyErrorDetail(err))
+    console.warn(`C-8 host CDP session unavailable: ${failed.detail}`)
+    return failed
   }
 }
 
@@ -453,6 +465,7 @@ export function createHostExecutionAttestor(options: {
     : null
   const rawBindingName = `__kovo_raw_${randomBytes(12).toString('hex')}`
 
+  let binding: RuntimeBrowserBindingAttachment | null = null
   let verified = false
   let callbackCount = 0
   let rejectedAttempts = 0
@@ -601,7 +614,17 @@ export function createHostExecutionAttestor(options: {
     )
   }
 
+  /** The root page is the first `page` target attached; a later popup's receipt is its own caller's to judge. */
+  const receiptOf = (
+    target: BrowserAttestTarget,
+    receipt: RuntimeBrowserBindingAttachment,
+  ): RuntimeBrowserBindingAttachment => {
+    if (target === 'page') binding ??= receipt
+    return receipt
+  }
+
   const snapshot = (): BrowserExecutionAttestation => ({
+    binding: binding ?? attachFailed('never_attached', 'the host binding was never installed'),
     nonce,
     bindingName,
     verified,
@@ -628,11 +651,14 @@ export function createHostExecutionAttestor(options: {
     nonce,
     bindingName,
     shortBindingName,
-    async attachToPage(page: PlaywrightPage): Promise<boolean> {
+    async attachToPage(page: PlaywrightPage): Promise<RuntimeBrowserBindingAttachment> {
       const session = await attachedPageSession(page)
-      return session === null ? false : this.attachToCdp(session, 'page')
+      return 'kind' in session ? receiptOf('page', session) : this.attachToCdp(session, 'page')
     },
-    async attachToCdp(session: HostCdpSession, target: BrowserAttestTarget): Promise<boolean> {
+    async attachToCdp(
+      session: HostCdpSession,
+      target: BrowserAttestTarget,
+    ): Promise<RuntimeBrowserBindingAttachment> {
       // Every listener is registered before the first send: `Runtime.enable` reports the existing contexts at once.
       const frames = new ExecutionContextFrames()
       session.on('Runtime.executionContextCreated', params => frames.created(params))
@@ -650,13 +676,12 @@ export function createHostExecutionAttestor(options: {
           runImmediately: true,
         })
       } catch (err) {
-        console.warn(
-          `C-8 host binding install failed: ${err instanceof Error ? err.message : String(err)}`,
-        )
-        return false
+        const failed = attachFailed('install_rejected', custodyErrorDetail(err))
+        console.warn(`C-8 host binding install failed: ${failed.detail}`)
+        return receiptOf(target, failed)
       }
       if (shortBindingName !== null) shortStatus = 'pending'
-      return true
+      return receiptOf(target, { kind: 'attached' })
     },
     async settleShortBinding(
       page: Pick<PlaywrightPage, 'evaluate'>,

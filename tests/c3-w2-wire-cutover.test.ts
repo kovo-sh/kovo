@@ -95,7 +95,7 @@ function workspaceOver(
       },
     },
   })
-  const st = { seam: { v9RepoDir: repo }, bump }
+  const st = { seam: { v9RepoDir: repo, signal: null }, bump }
   const port = { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') } as const
   const binding = bindSeamWorkspace(st, port, () => {})
   assert.ok(binding.kind === 'docker_pool')
@@ -212,7 +212,12 @@ function runEngine(t: TestContext, availableAgents = 11) {
     },
     runScratchDir: join(dir, 'scratch'),
   }
-  const run = codingSwarmEngine.run(rt, { target: `${TARGET}/`, budgetUsd: 50 })
+  const run = codingSwarmEngine.run(rt, {
+    target: `${TARGET}/`,
+    budgetUsd: 50,
+    deadlineMs: undefined,
+    signal: undefined,
+  })
   return { run, counters, openings, transcript, systemPrompts, pool }
 }
 

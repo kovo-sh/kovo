@@ -255,6 +255,7 @@ describe('clean-twin Family BC', () => {
         'directory_keyed',
         'directory_name_keyed',
         'directory_numeric',
+        'relayed_read',
       ],
     )
     for (const p of points) {

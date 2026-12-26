@@ -16,6 +16,7 @@ import {
   newCoverageLedger,
   type CoverageLedger,
   type SynthPolicy,
+  type SynthWireRequest,
 } from './policies.ts'
 import { exercisedKeys, mutateToolCalls } from './schema-synth.ts'
 import {
@@ -294,6 +295,7 @@ function countFault(st: SessionState, kind: string): void {
 function planTurn(
   st: SessionState,
   view: SynthRequestView,
+  wire: SynthWireRequest,
   seq: number,
   manifest: SynthTargetManifest | undefined,
 ): {
@@ -309,6 +311,7 @@ function planTurn(
   const tape = st.tape.forTurn(view.sessionKey, view.conversationTurn, attempt)
   const ctx = {
     coverage: st.coverage,
+    wire,
     attempt,
     argFaulted: (callId: string) => st.emitted.get(callId)?.argFault === true,
     ...(manifest ? { manifest } : {}),
@@ -520,6 +523,7 @@ async function serveRequest(
   const { reply, calls, attempt, verdicts, faultedVerdicts } = planTurn(
     st,
     view,
+    { body, headers: req.headers },
     n,
     shellTool && st.config.manifest ? shellManifest(st.config.manifest) : st.config.manifest,
   )
@@ -542,6 +546,7 @@ async function serveRequest(
     responseId: `resp_${n}`,
     model,
     text: reply.kind === 'text' ? reply.text : (reply.text ?? ''),
+    ...(reply.reasoning ? { reasoning: reply.reasoning } : {}),
     calls: prepareCalls(shellTool ? encodeShellCalls(shellTool, calls) : calls, n),
     usage: { ...usage, ...(kvUsage ?? {}), ...(reply.usage ?? {}) },
   }
@@ -557,9 +562,17 @@ async function serveRequest(
   if (out.completed) st.telemetry.sseStreamsCompleted += 1
 }
 
+export interface SynthServerOptions {
+  /** Time every stall and HTTP-date `Retry-After` follows (default: the host's, whose sleeps `close()` ends). */
+  readonly clock?: SynthClock
+  /** `false`: every response closes its connection, so no idle socket outlives its request (default: `true`). */
+  readonly keepAlive?: boolean
+}
+
 /** Start the single-listener Synth-LLM server. */
 export async function createSynthLlmServer(
   defaultSession?: SynthSessionConfig,
+  options: SynthServerOptions = {},
 ): Promise<SynthLlmServer> {
   const router = createSynthRouter(defaultSession)
   const timers = new Set<{ timer: ReturnType<typeof setTimeout>; done: () => void }>()
@@ -574,6 +587,10 @@ export async function createSynthLlmServer(
       timers.add(entry)
     })
 
+  const clock = options.clock ?? { sleep, now: Date.now }
+  const connection: Readonly<Record<string, string>> =
+    options.keepAlive === false ? { connection: 'close' } : {}
+
   const server = createServer((req, res) => {
     const request: SynthHttpRequest = {
       method: req.method ?? 'GET',
@@ -581,7 +598,7 @@ export async function createSynthLlmServer(
       headers: req.headers,
       readBody: () => readBody(req),
     }
-    void handleSynthRequest(router, request, serverResponseSink(res), { sleep, now: Date.now })
+    void handleSynthRequest(router, request, serverResponseSink(res, connection), clock)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as AddressInfo).port

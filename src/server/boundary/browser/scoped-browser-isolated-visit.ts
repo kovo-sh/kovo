@@ -84,6 +84,7 @@ import type {
   PlaywrightPage,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
+import { reportCustodyFailure } from './browser-custody-failure.ts'
 
 /**
  * Short-binding alphabet: head `[a-z$]` (never `_`, so legacy `_x` / UMD underscore globals are out of range), tail
@@ -311,7 +312,7 @@ class PassiveSubresourceGate {
 
   private async deny(route: WireTapRoute, origin: string): Promise<void> {
     this.refuse(origin)
-    await route.abort('blockedbyclient').catch(() => undefined)
+    await route.abort('blockedbyclient').catch(reportCustodyFailure('route_abort'))
   }
 
   private async intercept(route: WireTapRoute, next: WireTapHandler): Promise<void> {
@@ -362,7 +363,7 @@ class PassiveSubresourceGate {
         ...(pin.contentType ? { contentType: pin.contentType } : {}),
         body: pin.bytes,
       })
-      .catch(() => undefined)
+      .catch(reportCustodyFailure('route_fulfill'))
   }
 
   /** The brokered response pins (SRI-checked) before Chromium sees it; a concurrent earlier pin wins. */
@@ -694,7 +695,10 @@ export async function runIsolatedVisit(
       req.attestationNonce ?? null,
     )
     // C-8: Register host-minted isolated callback binding on the page before navigation.
-    await attestor.attachToPage(page)
+    const armed = await attestor.attachToPage(page)
+    // The receipt also rides `snapshot().binding`: a settlement never reads this visit's silence as a clean observation.
+    if (armed.kind === 'failed' && req.attestationNonce !== undefined)
+      console.warn(`C-8 armed visit runs without its host binding (${armed.reason})`)
     // Passive diagnostic only: a nonce-bearing dialog is logged, never attested; no script listener, so host-dismissed.
     attachPassiveDialogObserver(page, {
       nonces: [attestor.nonce],

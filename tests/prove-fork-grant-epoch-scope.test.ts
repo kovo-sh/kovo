@@ -46,7 +46,7 @@ import {
   type ProveForkUniverse,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { FORK_ALIVE, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { boundRoleWitnessTestPort, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
@@ -261,7 +261,7 @@ async function forkedHost(t: TestContext, twin: Twin) {
             forkId: `kovo_fork_${String(++forks).padStart(16, '0')}`,
             origin: (await serveUniverse(t, twin, secretOf)).origin,
             dbSnapshots: { kind: 'unavailable', reason: 'test_no_fork_db' },
-            warmReset: NO_WARM_RESET,
+            ...FRESH_FORK_POD,
             isAlive: FORK_ALIVE,
             fsSentinel: { kind: 'not_mounted' },
             dispose: async () => undefined,

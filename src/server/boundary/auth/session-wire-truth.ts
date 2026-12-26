@@ -130,11 +130,13 @@ export function collectStorageTokenCandidates(
         if (isJwtShaped(trimmed) || opaqueAccess()) {
           push(keyPath, trimmed)
         } else if (/^[{["]/.test(trimmed)) {
+          let nested: unknown
           try {
-            queue.push({ value: JSON.parse(trimmed), keyPath, depth: depth + 1 })
+            nested = JSON.parse(trimmed)
           } catch {
-            /* plain string, not JSON */
+            continue // a plain string, not JSON
           }
+          queue.push({ value: nested, keyPath, depth: depth + 1 })
         }
       }
     }

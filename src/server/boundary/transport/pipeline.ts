@@ -18,7 +18,8 @@
  * Binding contract (fail closed): an applicable bound stage without a hook, or a hook supplied for
  * a stage that does not apply to the protocol, throws before any stage runs.
  */
-import { BrokerCircuitOpen, BrokerDenied } from './broker-types.ts'
+import { isBrokerDenied } from './broker-denial.ts'
+import { BrokerCircuitOpen } from './broker-types.ts'
 import {
   EXCHANGE_PIPELINE,
   HOP_PIPELINE,
@@ -250,7 +251,7 @@ export async function runExchangePipeline(ctx: ExchangeCtx): Promise<ExchangeCtx
   } catch (error) {
     const out = await unwindOnError(ctx, entered, error)
     if (out instanceof BrokerCircuitOpen && ctx.hop.origins.length > 0) out.markWireSent()
-    if (out instanceof BrokerDenied && ctx.response !== null) out.markAnswered()
+    if (isBrokerDenied(out) && ctx.response !== null) out.markAnswered()
     throw out
   } finally {
     try {

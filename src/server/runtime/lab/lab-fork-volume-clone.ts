@@ -1,8 +1,8 @@
 /**
  * Per-fork data volumes for a booted lab primary's volume-backed SQLite (`layer: runtime`, `lab-fork-coordinator.ts`
  * sibling). The fork never mounts the live data volume: it mounts its own clone (`LabPrimaryVolumePort.clone`), in
- * which the fork's `S_0` snapshot file (a `VACUUM INTO` sibling of the live file, so it rode the clone) is moved over
- * the live file path and the live file's `-wal` / `-shm` / `-journal` are removed, so the primary opens `S_0` at its
+ * which the fork's `S_0` snapshot file (a `VACUUM INTO` sibling of the live file, so it rode the clone) is copied over
+ * the live file path (it stays beside it: what a warm reset goes back to, `lab-fork-sqlite-reset.ts`) and the live file's `-wal` / `-shm` / `-journal` are removed, so the primary opens `S_0` at its
  * own (env- or code-configured) path and every journal it writes lands in the fork's volume.
  *
  *   - The mount swap is exact: the live data-volume `--mount` must appear exactly once in the primary's mount argv and
@@ -53,7 +53,7 @@ const LAB_VOLUME_CLONE_SOURCE = '/kovo-baseline'
 
 /**
  * What a data-volume clone holds: the `whole` source, or a SQLite fork's own state (the source with the `S_0` snapshot
- * `forkFile` moved over `liveFile` and `liveFile`'s journals dropped; both are absolute paths under the data dir).
+ * `forkFile` copied over `liveFile` and `liveFile`'s journals dropped; both are absolute paths under the data dir).
  */
 export type LabVolumeCloneContent =
   | { readonly kind: 'whole' }
@@ -178,14 +178,15 @@ const CP_PARTIAL_EXIT_CODE = 1
  */
 const CLONE_SCRIPT = [
   'case "$(cp --help 2>&1)" in',
-  '  *--reflink*) cp -a --reflink=auto "$1" "$2" ;;',
-  '  *) cp -a "$1" "$2" ;;',
+  '  *--reflink*) copy() { cp -a --reflink=auto "$1" "$2"; } ;;',
+  '  *) copy() { cp -a "$1" "$2"; } ;;',
   'esac',
+  'copy "$1" "$2"',
   'copied=$?',
   `[ "$copied" -le ${CP_PARTIAL_EXIT_CODE} ] || exit "$copied"`,
   'if [ "$#" -eq 4 ]; then',
-  '  rm -f -- "$3-wal" "$3-shm" "$3-journal" || exit 70',
-  '  mv -f -- "$4" "$3" || exit 71',
+  '  rm -f -- "$3" "$3-wal" "$3-shm" "$3-journal" || exit 70',
+  '  copy "$4" "$3" || exit 71',
   'fi',
   'exit "$copied"',
 ].join('\n')

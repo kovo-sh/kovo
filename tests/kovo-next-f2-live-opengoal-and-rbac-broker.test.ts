@@ -70,6 +70,7 @@ import {
   boundRoleWitnessTestPort,
   testProveHostCore,
 } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const TENANT = 'tenant-a'
 // The pulse11 fixture entity: its read template is object-unscoped, so Galois calibration admits its `403`.
@@ -207,8 +208,7 @@ async function flatAdminRound(
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify(RECORD),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
-      factLogSeq: n,
+      ...custodyStamps({ sessionGeneration: `gen-${who}`, factLogSeq: n }),
       ...o,
     })
   }
@@ -1029,8 +1029,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: ex.responseBody ?? '',
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${ex.persona}`,
-      factLogSeq: (n += 1),
+      ...custodyStamps({ sessionGeneration: `gen-${ex.persona}`, factLogSeq: (n += 1) }),
     })
   const roleWitnesses = createRoleWitnessPort(ledger)
   const wire: string[] = []

@@ -1016,7 +1016,7 @@ async function proveRecords(
     locate: (canaries, ownership, signal, cells) => lab.locate(canaries, ownership, signal, cells),
     captureScope: signal => lab.captureScope(signal),
     digestScope: signal => lab.digestScope(signal),
-    drainSessions: () => lab.drainSessions(),
+    drainSessions: scope => lab.drainSessions(scope),
     locateAddressedRows: (pks, signal) => lab.locateAddressedRows(pks, signal),
     scanGrantRows: (plantIndex, signal) => lab.scanGrantRows(plantIndex, signal),
     locateOwnedRows: (at, ownership, signal) => lab.locateOwnedRows(at, ownership, signal),

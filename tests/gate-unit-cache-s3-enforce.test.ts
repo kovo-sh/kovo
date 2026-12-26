@@ -290,7 +290,7 @@ test('real process: run-fast-tests.sh under enforce skips a seeded hit and repor
     KOVO_WARM_POOL: '0',
   })
   // Any small pure suite of this checkout: the unit under test.
-  const file = 'tests/kernel-cosmetic-claim.test.ts'
+  const file = 'tests/kernel-review-tp-twin-gate.test.ts'
   const run = (mode: string) => {
     const argv = [
       'scripts/run-fast-tests.sh',
@@ -312,7 +312,7 @@ test('real process: run-fast-tests.sh under enforce skips a seeded hit and repor
   const first = run('shadow')
   assert.match(
     first.stderr,
-    /GATE_UNIT_SHADOW unit=test:tests\/kernel-cosmetic-claim\.test\.ts would=miss /,
+    /GATE_UNIT_SHADOW unit=test:tests\/kernel-review-tp-twin-gate\.test\.ts would=miss /,
   )
   // The coordinator's admission, simulated: the node's own PASS filed as a dispatched gate's seeded replica record.
   const store = join(dir, 'cache', 'gate-unit-cache')
@@ -335,7 +335,7 @@ test('real process: run-fast-tests.sh under enforce skips a seeded hit and repor
   const second = run('enforce')
   assert.match(
     second.stderr,
-    /^GATE_UNIT test:tests\/kernel-cosmetic-claim\.test\.ts outcome=hit entry=[0-9a-f]{12} producer=merge\/run-1 /m,
+    /^GATE_UNIT test:tests\/kernel-review-tp-twin-gate\.test\.ts outcome=hit entry=[0-9a-f]{12} producer=merge\/run-1 /m,
   )
   assert.deepEqual(
     second.files.map(f => [f.file, f.mode, f.ok]),

@@ -19,7 +19,7 @@ import {
   type DbPlant,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { digestDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
+import { readDbScope } from '../src/server/runtime/lab/db-row-digest-stream.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
@@ -66,9 +66,9 @@ function sqlitePlant(
 
 const digestOf = async (plant: DbPlant): Promise<string> => {
   const graph = await plant.introspect(signal)
-  const out = await digestDbScope([{ plantIndex: 0, plant, graph }], signal)
-  assert.equal(out.kind, 'attested', JSON.stringify(out))
-  return JSON.stringify(out)
+  const out = await readDbScope([{ plantIndex: 0, plant, graph }], 'given', signal)
+  assert.ok(out.kind === 'attested', JSON.stringify(out))
+  return out.digest
 }
 
 // Two keys equal up to and past a NUL, one holding bytes no UTF-8 text has.

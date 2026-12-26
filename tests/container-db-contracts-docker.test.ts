@@ -37,6 +37,7 @@ import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import {
   hasSharedPgMount,
@@ -460,6 +461,7 @@ for (const engine of TARGETS) {
             primaryMounts: primary,
             livePgMounts: livePg,
             otherMounts: [],
+            mountCache: new LabForkMountCache(),
             unixSocketDirs,
             signal: AbortSignal.timeout(30_000),
           }),
@@ -562,6 +564,8 @@ for (const engine of TARGETS) {
         runId: run.runId,
         primary,
         ownForkRoles: new Set<string>(),
+        mountCache: new LabForkMountCache(),
+        read: 'cached',
         protectedIds: new Set<string>(),
         signal,
       })
@@ -594,6 +598,7 @@ for (const engine of TARGETS) {
           otherNetworks: [],
           replacedMounts: [],
           externalBridgePeerIds: new Set<string>(),
+          mountCache: new LabForkMountCache(),
           signal,
         },
       )
@@ -713,6 +718,7 @@ for (const engine of TARGETS) {
             primaryMounts,
             livePgMounts: [livePg],
             otherMounts: [],
+            mountCache: new LabForkMountCache(),
             unixSocketDirs: [],
             signal: AbortSignal.timeout(30_000),
           }),

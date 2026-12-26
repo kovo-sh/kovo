@@ -67,6 +67,8 @@ export type CrossSiteMessageDelivery =
 
 /** One sealed page's facts: its CDP exchanges (ledger rows), receipts, verified callbacks and binding calls. */
 interface PageFacts {
+  /** Host install receipt of the binding on the page's root target. */
+  readonly bindingInstalled: boolean
   readonly rows: readonly (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange })[]
   readonly messages: readonly CrossSitePostMessage[]
   readonly callbacks: readonly FrameBoundAttestedCallback[]
@@ -170,6 +172,7 @@ function pageFactsOf(
   const prior = snap?.priorNonceCalls
   const callbacks = a.kind === 'armed' ? a.attestor.frameBoundCallbacks() : []
   return {
+    bindingInstalled: snap !== null && snap.binding.kind === 'attached',
     rows,
     messages: witnesses.flatMap(w => w.postMessages()),
     callbacks,
@@ -243,7 +246,7 @@ function navigationOf(
     frameLoad: load.exchangeId,
     startedAtMs: Math.floor(load.wire.hostSpan.sent),
     endedAtMs: Math.ceil(endedAt),
-    bindingInstalled: true,
+    bindingInstalled: facts.bindingInstalled,
     bindingInvoked: facts.invokingCalls > 0,
     carriesNonce,
     witnesses: facts.callbacks.map(c => ({

@@ -81,6 +81,7 @@ function visitDriver(send: CodingProveHostOptions['send']): BrowserHandle {
               ...{ nonce: req.attestationNonce, bindingName: BINDING, verified: okCalls > 0 },
               ...{ callbackCount: okCalls, rejectedAttempts: calls.length - okCalls },
               shortAlias: { status: 'unattached' },
+              binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
               ...{ attestedSinks: [], sinkTagsOmitted: 0 },
               frameOrigin: okCalls > 0 ? req.origin : null,

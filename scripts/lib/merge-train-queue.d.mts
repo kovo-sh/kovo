@@ -114,6 +114,7 @@ export declare function setHold(
 export declare function dropBranch(branch: string, reason: string, file?: string): number
 /** Queued tickets plus in-flight tickets whose claimant pid is dead. */
 export declare function claimableCount(file?: string): number
+export declare function claimableTickets(file?: string): readonly { readonly sha: string }[]
 /** Is a `critical` ticket of `scope` (merge-train-critical-scope.mts) claimable now? */
 export declare function criticalClaimable(file: string | undefined, scope: CriticalScope): boolean
 /** Claim ready tickets oldest first (`criticalOnly`: only `critical` tickets of that scope; `max`: at most that many). */

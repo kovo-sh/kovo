@@ -162,7 +162,12 @@ describe('(b) open rounds are drained first', () => {
       },
     })
     const engineRt: MinimalSwarmRuntime = { ...rt, surfaceLedger, runScratchDir: scratch }
-    await codingSwarmEngine.run(engineRt, { target: TARGET, budgetUsd: 5 })
+    await codingSwarmEngine.run(engineRt, {
+      target: TARGET,
+      budgetUsd: 5,
+      deadlineMs: undefined,
+      signal: undefined,
+    })
     assert.equal(counters.get('host_summary.surface.unsent_operations'), 1)
     const spill = readdirSync(scratch, { recursive: true, encoding: 'utf8' }).find(f =>
       f.endsWith('route-coverage.json'),

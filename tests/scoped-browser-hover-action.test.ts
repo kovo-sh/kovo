@@ -142,7 +142,7 @@ describe('scoped browser grant hover action', () => {
         { kind: 'hover', selector: '#menu' },
         { kind: 'click', selector: '#go' },
       ],
-      { requestGuard: UNGUARDED_REQUESTS },
+      { requestGuard: UNGUARDED_REQUESTS, signal: undefined },
     )
     assert.deepEqual(seen, [
       { type: 'hover', selector: '#menu' },

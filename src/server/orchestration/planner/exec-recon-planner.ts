@@ -12,8 +12,11 @@ import {
   type ExecReconPlannerHost,
   type PlannerRunState,
 } from './exec-recon-planner-state.ts'
+import { recordSkippedSurfaceMap } from '../../discovery/providers/phase0/surface-map-trace.ts'
+import { redact } from '../../redact.ts'
 import {
   claimThreatModelWorker,
+  openSurfaceMapTimeline,
   runPhase0InWorker,
   type Phase0Context,
   type Phase0Outcome,
@@ -25,6 +28,8 @@ import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownershi
 // every previously exported symbol is re-exported here unchanged.
 export type { ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-planner-phase0.ts'
+
+type Phase0SkipReason = Parameters<typeof recordSkippedSurfaceMap>[1]
 
 export class ExecReconPlanner {
   private readonly state: PlannerRunState = createPlannerRunState()
@@ -49,7 +54,9 @@ export class ExecReconPlanner {
    *  A revise / scope edit that landed meanwhile supersedes the task: it is aborted and throws, so no session opens on
    *  the successor's revisions. */
   async prepareRunForV9(run: Run, task: CoordinatorTask): Promise<ReturnType<Store['run']>> {
-    if (this.needsPhase0BeforeV9(run)) await this.runPhase0IfNeeded(run, task)
+    const skip = this.phase0SkipReason(run)
+    if (skip === null) await this.runPhase0IfNeeded(run, task)
+    else this.recordPhase0Skipped(run.id, skip)
     const fresh = this.host.storage.run(run.id)
     if (taskHoldsRun(task, fresh)) return fresh
     task.controller.abort()
@@ -59,21 +66,28 @@ export class ExecReconPlanner {
   }
 
   /** Phase-0 runs before v9 until the live surface is mapped (local-lab included). Linked repos / JSON OpenAPI specs never skip it (white-box + authenticated
-   *  scans still need the browser crawl); only a pre-seeded declared (non-`surface_probe`) surface covering every approved persona-allowlisted origin does. */
-  needsPhase0BeforeV9(run: Run): boolean {
+   *  scans still need the browser crawl); only a pre-seeded declared (non-`surface_probe`) surface covering every approved persona-allowlisted origin does.
+   *  Returns why Phase-0 is skipped; `null` when it must run. */
+  phase0SkipReason(run: Run): Phase0SkipReason | null {
     const storage = this.host.storage
-    if (run.phase0CompletedAt || run.capabilityTier === 0) return false
+    if (run.phase0CompletedAt) return 'already_mapped'
+    if (run.capabilityTier === 0) return 'live_requests_not_allowed'
     const mapped = (origin?: string) =>
       endpointSources.some(
         source =>
           source !== 'surface_probe' &&
           storage.listEndpoints(run.id, { source, ...(origin ? { origin } : {}), limit: 1 }).length > 0,
       )
-    if (!mapped()) return true
+    if (!mapped()) return null
     const approvedOrigin = (o: string) => run.candidates.some(c => c.origin === o && run.approved.includes(c.id))
-    return [...resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds).values()].some(p =>
+    const unmappedPersonaOrigin = [...resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds).values()].some(p =>
       p.originAllowlist.some(o => !mapped(o) && approvedOrigin(o)),
     )
+    return unmappedPersonaOrigin ? null : 'declared_surface_covers_target'
+  }
+
+  private recordPhase0Skipped(runId: string, reason: Phase0SkipReason): void {
+    recordSkippedSurfaceMap(openSurfaceMapTimeline(this.host.storage, runId, redact), reason)
   }
 
   /** Phase-0 surface discovery (`runPhase0InWorker`); without `ctx` it claims its own `threat_model` worker. */
@@ -88,7 +102,8 @@ export class ExecReconPlanner {
     const freshRun = host.storage.run(run.id)
     const approvedAssets = freshRun.candidates.filter(c => freshRun.approved.includes(c.id))
     const approvedOrigins = new Set(approvedAssets.map(a => a.origin))
-    if (freshRun.phase0CompletedAt || approvedOrigins.size === 0) return
+    if (freshRun.phase0CompletedAt) return this.recordPhase0Skipped(run.id, 'already_mapped')
+    if (approvedOrigins.size === 0) return
     const { claimed, job } = claimThreatModelWorker(host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
       `Map the deterministic surface (endpoints, JS, forms, subdomains) of ${approvedAssets.length} approved hosts before planning.`)
     try {

@@ -44,6 +44,7 @@ import type {
   ForkIsolation,
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
+import type { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { hasSharedPgMount, otherContainerMounts, primaryMountDrift } from './lab-fork-pg-mounts.ts'
 import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
@@ -180,6 +181,8 @@ export interface IsolatedForkInput {
   readonly servers: readonly ClonedServerS0[]
   /** Engine ids the host-only sensors descriptor attests as bridgeable external sidecars (booted mode: empty). */
   readonly externalBridgePeerIds: ReadonlySet<string>
+  /** The engine's immutable container facts, shared by every admission on it. */
+  readonly mountCache: LabForkMountCache
   readonly signal: AbortSignal
 }
 
@@ -298,34 +301,28 @@ export const OWN_FORK_ROLES: ReadonlySet<string> = new Set([
  * primary recreated since its mounts were read. A socket inside a mount never matters: the fork holds a copy of every
  * mount, where it has no listener, whenever the live one appears; the one kind it shares, a read-only volume, has no
  * writer to serve one (and a writer that appears later is a writable pair here, refused on re-admission).
+ *
+ * Cached mounts can clear a fork, but never refuse one by a service only its labels claim: whether that service still
+ * runs decides what the refusal proves, so such a refusal is surveyed again with every container inspected.
  */
 async function liveMountRefusal(
   io: Pick<ForkIo, 'exec'>,
   input: IsolatedForkInput,
 ): Promise<ForkIsolationRefusal | null> {
-  const { runId, primary, primaryMounts, signal } = input
-  const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
-  const others = await otherContainerMounts(io.exec, {
-    ...{ runId, primary, protectedIds, signal },
-    ownForkRoles: OWN_FORK_ROLES,
-  })
-  if (others.kind === 'unattested') return unsettled('fork_mounts_unattested', others.detail)
-  const live = input.servers.map(s0 => s0.spec)
-  const shared = {
-    primaryMounts,
-    livePgMounts: live.flatMap(spec => spec.mounts),
-    otherMounts: others.mounts,
-    unixSocketDirs: live.flatMap(spec => spec.socketDirs),
-    signal,
-  }
-  const reached = shareRefusal(await hasSharedPgMount(io.exec, shared, PACKAGED_SOCKET_DIRS))
-  if (reached !== null) return reached
+  const { primary, primaryMounts, mountCache, signal } = input
+  const cached = await otherMountRefusal(io, input, 'cached')
+  const reached =
+    cached.services === 'claimed' && cached.refusal !== null
+      ? await otherMountRefusal(io, input, 'live')
+      : cached
+  if (reached.refusal !== null) return reached.refusal
   const held = [...primaryMounts, ...input.replacedMounts]
   const own = {
     primaryMounts: primaryMounts.filter(m => m.readOnly),
     livePgMounts: held.filter(m => !m.readOnly),
     otherMounts: [],
     unixSocketDirs: [],
+    mountCache,
     signal,
   }
   const rewritten = await hasSharedPgMount(io.exec, own, [])
@@ -338,6 +335,40 @@ async function liveMountRefusal(
   if (unproven !== null) return unproven
   const drift = await primaryMountDrift(io.exec, { primary, mounts: held, signal })
   return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
+}
+
+/** How a fork could reach a live server or any other container, whose mounts are `read` that way, or a null refusal. */
+async function otherMountRefusal(
+  io: Pick<ForkIo, 'exec'>,
+  input: IsolatedForkInput,
+  read: 'cached' | 'live',
+): Promise<{
+  readonly refusal: ForkIsolationRefusal | null
+  /** Whether every service the refusal could cite was read from its state just now. */
+  readonly services: 'attested' | 'claimed'
+}> {
+  const { runId, primary, primaryMounts, mountCache, signal } = input
+  const protectedIds = new Set([primary.id, ...input.servers.map(s0 => s0.spec.liveId)])
+  const others = await otherContainerMounts(io.exec, {
+    ...{ runId, primary, protectedIds, mountCache, read, signal },
+    ownForkRoles: OWN_FORK_ROLES,
+  })
+  if (others.kind === 'unattested')
+    return {
+      refusal: unsettled('fork_mounts_unattested', others.detail),
+      services: 'attested',
+    }
+  const live = input.servers.map(s0 => s0.spec)
+  const shared = {
+    primaryMounts,
+    livePgMounts: live.flatMap(spec => spec.mounts),
+    otherMounts: others.mounts,
+    unixSocketDirs: live.flatMap(spec => spec.socketDirs),
+    mountCache,
+    signal,
+  }
+  const share = await hasSharedPgMount(io.exec, shared, PACKAGED_SOCKET_DIRS)
+  return { refusal: shareRefusal(share), services: others.services }
 }
 
 /** What a mount share refuses the fork for, or null. */

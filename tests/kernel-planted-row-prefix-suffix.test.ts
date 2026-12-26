@@ -75,7 +75,6 @@ function swapRead(own: string, prb: string, shape: Shape = {}): string {
     ownerTenant: owner.tenant,
     purpose: 'victim_seed',
     mintedInExchangeId: setup.exchangeId,
-    plantedRow: { table: 'articles', pk: PK },
   }
   const v = evaluateTenancyCanary({
     priorRunGrants: [],

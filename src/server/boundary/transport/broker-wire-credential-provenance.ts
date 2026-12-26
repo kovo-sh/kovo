@@ -13,16 +13,12 @@ import type {
   WireCredentialProvenance,
   WireCredentialSource,
 } from '../../core/ports/kernel-host-ports.ts'
-import { HEADER_VALUE_CEILING_CHARS, joinedHeaderValue } from './broker-response-custody.ts'
+import { clipWireHeaders, type LowerCaseHeaders } from '../egress/wire-header-value.ts'
 
-export function normalizeHeaders(headers: IncomingHttpHeaders | HeaderBag): Record<string, string> {
-  const out = new Map<string, string>()
-  for (const [k, v] of Object.entries(headers ?? {})) {
-    if (v === undefined) continue
-    out.set(k.toLowerCase(), joinedHeaderValue(v).slice(0, HEADER_VALUE_CEILING_CHARS))
-  }
-  return Object.fromEntries(out)
-}
+/** The headers of {@link clipWireHeaders} for a reader that needs no clipped state (evidence recorders read the plane). */
+export const normalizeHeaders = (
+  headers: IncomingHttpHeaders | HeaderBag,
+): Readonly<LowerCaseHeaders> => clipWireHeaders(headers).headers
 
 /**
  * Principal fingerprint of one wire exchange: hashes only the identity projection (forwarding credentials plus the

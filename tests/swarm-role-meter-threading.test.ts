@@ -57,7 +57,12 @@ async function runEngine(ports: Pick<MinimalSwarmRuntime, 'llm' | 'roleMeter'>) 
     },
     surface: { read: () => null },
   }
-  const result = await codingSwarmEngine.run(rt, { target: TARGET, budgetUsd: 5 })
+  const result = await codingSwarmEngine.run(rt, {
+    target: TARGET,
+    budgetUsd: 5,
+    deadlineMs: undefined,
+    signal: undefined,
+  })
   return { result: result as CoordinatorEngineResult, counters }
 }
 

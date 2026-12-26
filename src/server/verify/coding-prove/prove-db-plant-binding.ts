@@ -12,11 +12,6 @@
  * judges entropy, ownership exclusivity, reflection, publicness and probe targeting.
  */
 import { sameSealedCustody, sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
-import {
-  decodeAddressPlanes,
-  foldRequestHeaders,
-  type AddressCarrier,
-} from '../../kernel/support/object-address-planes.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
@@ -32,22 +27,14 @@ export interface PlantedRowRef {
 }
 
 /**
- * DJ-WIRE-ANCHOR F3: a custody row plus the host-observed wire address carrier of its pk on the mint exchange's request
- * ({@link carriedPlantedRowOf}): the kernel's `plantedRowSlot` reads only a carried row as `custody`.
- */
-export interface CarriedPlantedRowRef extends PlantedRowRef {
-  readonly carrier: AddressCarrier
-}
-
-/**
- * The lossless planted-row slot of a seed marker or mint-ledger record. `custody`: every owner persona's vault attests
- * the same host `DbPlant` row (the only live producer; a mint-ledger record's row may be a {@link CarriedPlantedRowRef});
+ * The lossless planted-row slot of a seed marker or recorded capsule canary. `custody`: every owner persona's vault
+ * attests the same host `DbPlant` row (the only live producer);
  * `legacy_pk_only`: a replayed capsule's untagged row handle (pre-C106 SWEEP2 cassettes) or a legacy persona
  * `{ table, pk }` handle (the pk survives for kernel replay parity, custody never re-attests); `none`: no row, or
  * missing / duplicate / disagreeing owner handles (fail closed).
  */
 export type PlantedRowSlot =
-  | { readonly kind: 'custody'; readonly row: PlantedRowRef | CarriedPlantedRowRef }
+  | { readonly kind: 'custody'; readonly row: PlantedRowRef }
   | { readonly kind: 'legacy_pk_only'; readonly row: PlantedRowRef }
   | { readonly kind: 'none' }
 
@@ -118,33 +105,6 @@ export function plantedRowSlotOf(
   return sealed.length === handles.length
     ? { kind: 'custody', row }
     : { kind: 'legacy_pk_only', row }
-}
-
-/**
- * DJ-WIRE-ANCHOR F3: custody `row` with the wire address carrier its pk rides on `mint`'s host-recorded request, else null
- * (fail closed). The request's decoded address planes (path / query / form / JSON body; never a header) must hold EXACTLY
- * one slot whose exact value is the pk: an undecodable request, or a pk riding none or several slots, carries no row.
- */
-export function carriedPlantedRowOf(
-  row: PlantedRowRef,
-  mint: Pick<RecordedProveExchange, 'method' | 'pathAndQuery' | 'requestHeaders' | 'requestBody'>,
-): CarriedPlantedRowRef | null {
-  const planes = decodeAddressPlanes(
-    {
-      method: mint.method,
-      target: mint.pathAndQuery,
-      headers: foldRequestHeaders(mint.requestHeaders),
-      attestedAuthHeaders: [],
-      body: mint.requestBody ?? null,
-    },
-    () => false,
-  )
-  const at =
-    planes.kind === 'decoded' && row.pk !== '' ? planes.slots.filter(s => s.exact === row.pk) : []
-  const [one] = at
-  return one !== undefined && at.length === 1
-    ? { table: row.table, pk: row.pk, carrier: one.carrier }
-    : null
 }
 
 /**
@@ -293,7 +253,6 @@ export function bindDbPlantedCanaryToOwnerReadback(
       ownerTenant: anchor.actorTenant,
       mintedInExchangeId: anchor.exchangeId,
       mintedSeq: anchor.seq,
-      plantedRow: origin.row,
     },
   }
 }

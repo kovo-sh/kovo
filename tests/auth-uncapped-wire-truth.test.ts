@@ -106,7 +106,7 @@ test('a 10 KB bearer sent over loopback is captured whole and leaves no raw byte
       provenValues: [],
       scrub: [],
       custody: undefined,
-      cookieStands: false,
+      cookies: 'contested',
       needsSecondSignIn: false,
       unproven: [],
     },

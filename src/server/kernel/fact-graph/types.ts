@@ -9,6 +9,17 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { SealedWireAuthCustody } from '../support/evidence-binding-types.ts'
 
+declare const FACT_ID_BRAND: unique symbol
+/**
+ * One id space of the fact graph. The brand is optional: a plain host string still enters any space (this is no proof
+ * of custody), but an id already read from one space is a compile error in another. Type-only, erased from the emit.
+ */
+type FactId<Space extends string> = string & { readonly [FACT_ID_BRAND]?: Space }
+type FactExchangeId = FactId<'exchange'>
+type FactOperationKey = FactId<'operation'>
+type FactActorId = FactId<'actor'>
+type FactObjectId = FactId<'object'>
+
 export type FactExchangeArm = 'setup' | 'probe' | 'control' | 'readback' | 'other'
 
 /** Pure runtime guard for valid `FactExchangeArm` values (fail-closed to `'other'` in builder). */
@@ -37,7 +48,7 @@ export interface FactBinaryCustody {
 }
 
 export interface RawFactExchangeInput {
-  readonly exchangeId: string
+  readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly timestampMs?: number | null
   /** Prove-host event-order stamps; validated into `FactExchange.hostOrder` (absent / malformed = unstamped). */
@@ -87,9 +98,9 @@ export interface MintedCanaryInput {
   readonly value: string
   readonly tenant?: string | null
   readonly persona?: string | null
-  readonly mintExchangeId?: string | null
+  readonly mintExchangeId?: FactExchangeId | null
   readonly mintSeq?: number | null
-  readonly objectId?: string | null
+  readonly objectId?: FactObjectId | null
 }
 
 export interface BuildEvidenceFactGraphInput {
@@ -101,7 +112,7 @@ export interface BuildEvidenceFactGraphInput {
 export type HostOrderStamp = 'stamped' | 'unstamped' | 'malformed'
 
 export interface FactExchange {
-  readonly exchangeId: string
+  readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly timestampMs: number | null
   /**
@@ -125,7 +136,7 @@ export interface FactExchange {
   readonly pathTemplate: string
   readonly transport: ProtocolTransport
   readonly opId: string
-  readonly operationKey: string
+  readonly operationKey: FactOperationKey
   readonly isReadOperation: boolean
   /** The decoder's batch flag: one request carrying several procedures / operations (never a single operation). */
   readonly isBatch: boolean
@@ -138,7 +149,7 @@ export interface FactExchange {
    * `unbound` or unattested custody reads the host's one unauthenticated-persona id table
    * (`core/ports/kernel-host-ports.ts`), so a configured `guest` stays a persona.
    */
-  readonly canonicalActor: string | null
+  readonly canonicalActor: FactActorId | null
   readonly tenant: string | null
   readonly role: string | null
   readonly isAnonymous: boolean
@@ -156,7 +167,7 @@ export interface FactExchange {
   readonly isJobStub: boolean
   readonly isMasked: boolean
   readonly entityId: string | null
-  readonly objectIds: readonly string[]
+  readonly objectIds: readonly FactObjectId[]
   readonly requestHeaders: Readonly<Record<string, string>>
   /** Canonical attested auth header names (lowercase, sorted, shaping/volatile headers filtered out). */
   readonly attestedAuthHeaders: readonly string[]
@@ -188,45 +199,45 @@ export interface MintedCanaryFact {
   readonly value: string
   readonly tenant: string | null
   readonly persona: string | null
-  readonly mintExchangeId: string | null
+  readonly mintExchangeId: FactExchangeId | null
   readonly mintSeq: number | null
-  readonly objectId: string | null
+  readonly objectId: FactObjectId | null
 }
 
 export interface ControlFact {
-  readonly exchangeId: string
+  readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly origin: string
-  readonly operationKey: string
+  readonly operationKey: FactOperationKey
   readonly actorPersona: string | null
-  readonly canonicalActor: string | null
+  readonly canonicalActor: FactActorId | null
   readonly tenant: string | null
   readonly isAnonymous: boolean
   readonly cleanSession: boolean
   readonly status: number | null
   readonly semanticOutcome: SemanticOutcome
-  readonly objectIds: readonly string[]
+  readonly objectIds: readonly FactObjectId[]
 }
 
 export interface ReadbackFact {
-  readonly exchangeId: string
+  readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly origin: string
-  readonly operationKey: string
+  readonly operationKey: FactOperationKey
   readonly actorPersona: string | null
-  readonly canonicalActor: string | null
+  readonly canonicalActor: FactActorId | null
   readonly tenant: string | null
-  readonly objectIds: readonly string[]
+  readonly objectIds: readonly FactObjectId[]
   readonly isSubstantive: boolean
   readonly isNotFound: boolean
 }
 
 export interface PublicVetoFact {
-  readonly exchangeId: string
+  readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly origin: string
   readonly transport: ProtocolTransport
-  readonly operationKey: string
+  readonly operationKey: FactOperationKey
   /**
    * Veto-polarity links (C69 M5): the exchange's `objectIds` plus every JSON scalar and every token of each JSON key /
    * string leaf (including decoded request args), raw `requestBody` and JSON-family / codec-decoded / oversized-JSON
@@ -236,54 +247,54 @@ export interface PublicVetoFact {
    * under any key, map, duplicate key, JSON-family stream, encoded query value, raw request body, or link `href`/header
    * links. Never positive evidence.
    */
-  readonly objectIds: readonly string[]
+  readonly objectIds: readonly FactObjectId[]
   /** A ceiling (raw body over `MAX_WIRE_BODY_CHARS`, JSON walk budget) hid a link source: counts as linked (fail closed). */
   readonly linksTruncated: boolean
   readonly isSubstantive: boolean
 }
 
 export interface InterveningMutationFact {
-  readonly exchangeId: string
+  readonly exchangeId: FactExchangeId
   readonly seq: number
   readonly origin: string
-  readonly operationKey: string
+  readonly operationKey: FactOperationKey
   readonly actorPersona: string | null
-  readonly canonicalActor: string | null
+  readonly canonicalActor: FactActorId | null
   readonly tenant: string | null
   readonly isShareOrGrant: boolean
   readonly grantSignals: readonly string[]
-  readonly targetObjectIds: readonly string[]
+  readonly targetObjectIds: readonly FactObjectId[]
 }
 
 export interface FactGraphIntegrity {
   readonly ok: boolean
-  readonly duplicateExchangeIds: readonly string[]
-  readonly nonMonotonicSeqIds: readonly string[]
-  readonly missingSeqIds: readonly string[]
+  readonly duplicateExchangeIds: readonly FactExchangeId[]
+  readonly nonMonotonicSeqIds: readonly FactExchangeId[]
+  readonly missingSeqIds: readonly FactExchangeId[]
   /**
    * QA-6BADE8AAD: exchanges whose request or response header record names one header more than once once names are
    * trimmed and lowercased (`Authorization` + `authorization`). The folded record cannot say which copy the server
    * acted on, so any such exchange fails graph integrity closed.
    */
-  readonly repeatedHeaderExchangeIds: readonly string[]
+  readonly repeatedHeaderExchangeIds: readonly FactExchangeId[]
 }
 
 export interface EvidenceFactGraph {
   readonly exchanges: readonly FactExchange[]
-  readonly exchangesById: FrozenReadonlyMap<string, FactExchange>
+  readonly exchangesById: FrozenReadonlyMap<FactExchangeId, FactExchange>
   readonly mintedCanaries: readonly MintedCanaryFact[]
-  readonly objectIds: FrozenReadonlyMap<string, readonly string[]>
+  readonly objectIds: FrozenReadonlyMap<FactObjectId, readonly FactExchangeId[]>
   readonly controls: readonly ControlFact[]
   readonly readbacks: readonly ReadbackFact[]
   readonly publicVetoes: readonly PublicVetoFact[]
   readonly interveningMutations: readonly InterveningMutationFact[]
-  readonly reflectedCanaries: FrozenReadonlyMap<string, readonly string[]>
+  readonly reflectedCanaries: FrozenReadonlyMap<FactExchangeId, readonly string[]>
   readonly integrity: FactGraphIntegrity
 }
 
 export interface PublicAccessVetoQuery {
-  readonly probeExchangeId: string
-  readonly anchorExchangeId?: string | null
-  readonly targetObjectId?: string | null
+  readonly probeExchangeId: FactExchangeId
+  readonly anchorExchangeId?: FactExchangeId | null
+  readonly targetObjectId?: FactObjectId | null
   readonly afterAnchorOnly?: boolean
 }

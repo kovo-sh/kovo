@@ -447,8 +447,9 @@ export function buildV9LiveSeam(
     },
     principals,
     signal: host.signal,
-    horizon,
-    onEvent, // the ONE stall-credited horizon (engine stop gate + runway)
+    deadlineMs: null, // superseded by `horizon`
+    horizon, // the ONE stall-credited horizon (engine stop gate + runway)
+    onEvent,
     getMetrics: () => ({ ...metrics, elapsedMs: host.runtime.wallNow() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
     onTurn: record => {

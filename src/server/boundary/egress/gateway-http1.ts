@@ -28,7 +28,8 @@ import {
   responseBodyDecoding,
   responseHeadersFromRawHeaders,
 } from './gateway-headers.ts'
-import { EgressDeniedError, HEADER_VALUE_CEILING_CHARS, socketEgressIp } from './gateway-types.ts'
+import { EgressDeniedError, socketEgressIp } from './gateway-types.ts'
+import { clipWireHeaders, mintWireHeaderValue } from './wire-header-value.ts'
 import type {
   EgressGatewayHost,
   EgressRawHttp1Response,
@@ -70,7 +71,7 @@ export function originFormOf(url: URL, rawPath: string | undefined): string {
  */
 export function rawHeaderCustody(
   rawPairs: readonly string[],
-  parsed: Readonly<Record<string, string | readonly string[] | undefined>>,
+  parsed: IncomingHttpHeaders,
 ): ResponseHeaderCustody {
   let locationCount = 0
   let headerTruncated = false
@@ -78,15 +79,11 @@ export function rawHeaderCustody(
   for (let i = 0; i + 1 < rawPairs.length; i += 2) {
     const name = rawPairs[i]!.toLowerCase()
     if (name === 'location') locationCount += 1
-    if (rawPairs[i + 1]!.length <= HEADER_VALUE_CEILING_CHARS) continue
+    if (mintWireHeaderValue(rawPairs[i + 1]!).kind === 'complete') continue
     headerTruncated = true
     if (name === 'set-cookie') setCookieLineTruncated = true
   }
-  for (const v of Object.values(parsed)) {
-    if (v === undefined) continue
-    const joined = typeof v === 'string' ? v : v.join(', ')
-    if (joined.length > HEADER_VALUE_CEILING_CHARS) headerTruncated = true
-  }
+  if (clipWireHeaders(parsed).clippedNames.size > 0) headerTruncated = true
   return { locationCount, headerTruncated, setCookieLineTruncated }
 }
 

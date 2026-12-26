@@ -25,6 +25,7 @@ import {
   startForkIsolation,
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import {
   admitIsolatedFork,
@@ -135,6 +136,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
       externalBridgePeerIds,
       signal: signal(),
     })
+  const mountCache = new LabForkMountCache()
   const inputOf = (externalBridgePeerIds: ReadonlySet<string>) => ({
     runId: RUN_ID,
     networkName: LIVE_NET,
@@ -144,6 +146,7 @@ async function liveStack(t: TestContext, peers: readonly PgForkEngineHost[]) {
     otherNetworks: [],
     replacedMounts: [],
     externalBridgePeerIds,
+    mountCache,
     signal: signal(),
   })
   const admit = (ids: ReadonlySet<string>) => admitIsolatedFork(io, inputOf(ids))

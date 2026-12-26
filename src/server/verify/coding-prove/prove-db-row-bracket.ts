@@ -30,6 +30,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   verifyHostDbRowSnapshotFact,
+  type DbRowObservation,
   type DbSnapshotPhase,
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
@@ -42,7 +43,7 @@ import type { CrossTenantDbBracketRequest } from '../../kernel/causal/adapters/a
 import type { DbRowGrantPremise } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
+import type { DbBracketReadContext, DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   controlDemandKeyOf,
@@ -78,7 +79,7 @@ import {
   snapshotPortOn,
 } from './prove-db-universe-port.ts'
 import {
-  bracketPeerOf,
+  selectDischargingPeer,
   captureOn,
   discoverPeerRow,
   liveOwnedRowsOf,
@@ -100,7 +101,8 @@ import { roundHostOrder } from './prove-host-order.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
+import type { DbBracketPhase, DbBracketScope } from './prove-db-bracket-ledger.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { hopSettlementIntentOf } from './prove-universal-intent.ts'
 import { scriptFrameOf } from './unsat-callsite-table.ts'
 import {
@@ -262,6 +264,19 @@ async function sendPeerTransitionWindow(
 }
 
 /**
+ * The scope's ownership context plus each row as the latest bracket read that saw it present: a row the probe deleted
+ * keeps its surviving ancestors and siblings in `links` (read live again), so the kernel's frame check compares the
+ * same frontier.
+ */
+function bracketReadContextOf(state: RoundState, scope: DbBracketScope): DbBracketReadContext {
+  const seen = new Map<string, DbRowObservation>()
+  for (const { fact } of state.dbRowSnapshots.snapshots)
+    for (const row of fact.capture.kind === 'complete' ? fact.capture.rows : [])
+      if (row.presence === 'present') seen.set(JSON.stringify([row.table, row.pk]), row)
+  return { ...scope.ownership, lastPresent: [...seen.values()] }
+}
+
+/**
  * Read and sign the bracket's `phase` snapshot on the round's host counter (`null`: no bracket open, the phase already
  * read, or its predecessor missing: the bracket is then never complete and settles as before).
  */
@@ -280,7 +295,7 @@ export async function captureRoundDbSnapshot(
   if (have.has(phase) || (prior !== null && !have.has(prior))) return null
   const slot = { kind: 'phase', phase: kernelPhaseOf(phase) } as const
   const signed = await signRoundDbRead(core, state, slot, 'round_tick', () =>
-    captureOn(bound, scope.plant, scope.targets, scope.ownership, signal),
+    captureOn(bound, scope.plant, scope.targets, bracketReadContextOf(state, scope), signal),
   )
   // A `round_tick` read always places (only a `run_axis` read needs the run fact log).
   if (signed === null) return null
@@ -362,7 +377,7 @@ function supersededScopeOf(
  * later untagged write after a clean `4xx`, supersedes it (`supersededScopeOf`) under a new control generation
  * (`controlDemandKeyOf`). Any other hop, round or intent, an unbound port, a fork-dialed hop (`snapshotPortOn`), or a hop addressing no single foreign
  * planted, located or pre-seeded (`preSeededTargetOf`) row, or one whose table gives no third-tenant peer a row
- * (`bracketPeerOf`: the kernel's required outsider), only runs `arms`.
+ * (`selectDischargingPeer`: the kernel's required outsider), only runs `arms`.
  */
 export async function bracketDbRowPreWindow(
   core: ProveHostCore,
@@ -433,7 +448,8 @@ export async function bracketDbRowPreWindow(
     planted === null ? [] : peerRow === null ? planted.targets : [...planted.targets, peerRow]
   // No third-tenant peer owns a row here: the bracket could never cite its required outsider, and its open window would
   // only lock the round's own owner baseline read out. The hop keeps its ordinary arms.
-  const peerless = address !== null && bracketPeerOf(core, address, targets, hop.persona) === null
+  const peerless =
+    address !== null && selectDischargingPeer(core, address, targets, hop.persona) === null
   if (peerless && now !== 'blocked')
     core.onCounter?.('coding_prove.db_row_bracket.not_opened.peerless')
   if (
@@ -476,7 +492,12 @@ export async function bracketDbRowPreWindow(
   })
   const anonMode = intent.mode === 'delete' ? 'delete_anon_control' : 'bracket_anon'
   const arm = preProbeAnonArm(core, state, hop, decoded.operationKey, anonMode, onCounter)
-  const peer = bracketPeerOf(core, address, liveOwnedIn(state, ['s0PreControl']), hop.persona)
+  const peer = selectDischargingPeer(
+    core,
+    address,
+    liveOwnedIn(state, ['s0PreControl']),
+    hop.persona,
+  )
   const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
   const peerArm =
@@ -638,7 +659,7 @@ export async function armDbRowDiffRequest(
   const own = await sendPeerOwnRun(core, state, scope, (name, delta) =>
     core.onCounter?.(name, delta),
   )
-  // A deleted target never earns a state transition, and a window read with every bracketed row gone walks no frontier.
+  // A deleted target never earns a state transition.
   // Rule E: a body-value write, a delete too, credits only on its peer twin's own move, read by the window's first read.
   const windowed =
     scope.slot === 'body_value' || bracketTargetRowOf(state, 's3Persist', scope.target) !== null
@@ -647,7 +668,12 @@ export async function armDbRowDiffRequest(
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
   // G1: the third-tenant peer's replay is the outsider (the kernel never discharges on an anonymous denial alone).
-  const peer = bracketPeerOf(core, scope, liveOwnedIn(state, ['s0PreControl']), probe.actorPersona)
+  const peer = selectDischargingPeer(
+    core,
+    scope,
+    liveOwnedIn(state, ['s0PreControl']),
+    probe.actorPersona,
+  )
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined)
     return { kind: 'unarmed', reason: 'db_bracket_outsider_control_missing' }

@@ -1906,6 +1906,7 @@ test('Check 21: the browser_exec recipe names the executing attestation call; a 
       entry: 'visit', renderedMarkupCarriesNonce: false, stepsCarryNonce: false, persona: 'b',
       roleTag, attestationNonce: mint.nonce, callback: null, callbackCount: 0, rejectedAttempts: 0, startedAtMs,
       endedAtMs: startedAtMs + 1, priorExchangeCount: 0, shortAlias: { status: 'unattached' },
+      binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
     })
   }

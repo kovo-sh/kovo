@@ -98,6 +98,7 @@ function visit(
     documentLoad: sealedLoad(url, `doc-${state.browserAttestations.length + 1}`),
     rejectedAttempts: 0,
     shortAlias: { status: 'unattached' },
+    binding: { kind: 'attached' },
     priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
     startedAtMs,
     endedAtMs,

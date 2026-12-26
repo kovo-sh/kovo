@@ -44,8 +44,8 @@ test('request carrier: raw wire text wins over a folded record', () => {
     requestJson: { note: 'a' },
   })
   assert.equal(c.malformedEscape, false)
-  assert.equal(c.params['body:dir'], 'uploads/x')
-  assert.equal(c.params['body:note'], 'a')
+  assert.deepEqual(c.params['body:dir'], ['uploads/x'])
+  assert.deepEqual(c.params['body:note'], ['a'])
 })
 
 test('request carrier: a string record and an object record of one value are one plane', () => {
@@ -59,7 +59,7 @@ test('request carrier: a string record and an object record of one value are one
 test('request carrier: an empty wire text beside a record still reads the record', () => {
   const c = normalizeRequestCarrier({ requestBody: '', requestJson: { target: 'folder-7' } })
   assert.equal(c.malformedEscape, false)
-  assert.equal(c.params['body:target'], 'folder-7')
+  assert.deepEqual(c.params['body:target'], ['folder-7'])
   assert.ok(c.inputComponents.includes('folder-7'))
 })
 

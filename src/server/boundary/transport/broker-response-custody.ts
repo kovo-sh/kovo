@@ -22,6 +22,7 @@ import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import type { BrokerExchangeResult, RawHttpResponse } from './broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
+import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
 import {
   freezeJarLineage,
@@ -31,16 +32,6 @@ import {
 
 /** Single reader-and-broker header-value ceiling (`normalizeHeaders` clips longer values; exchanges surface it). */
 export { HEADER_VALUE_CEILING_CHARS }
-
-export const joinedHeaderValue = (v: string | string[]): string =>
-  Array.isArray(v) ? v.join(', ') : String(v)
-
-/** Whether `normalizeHeaders` clips any value of `headers` (truncation telemetry, never a silent cut). */
-export function headersExceedCeiling(headers: IncomingHttpHeaders): boolean {
-  return Object.values(headers).some(
-    v => v !== undefined && joinedHeaderValue(v).length > HEADER_VALUE_CEILING_CHARS,
-  )
-}
 
 /**
  * The ONE projection of an exchange's reader-attested header custody onto engine / prove responses: spreads
@@ -84,13 +75,8 @@ export function brokerTrailerProjection(
     ([k, v]) => v !== undefined && !k.startsWith(':'),
   )
   if (fields.length === 0) return {}
-  const joined: Record<string, string> = Object.create(null) as Record<string, string>
-  for (const [k, v] of fields)
-    joined[k.toLowerCase()] = joinedHeaderValue(v as string | string[]).slice(
-      0,
-      HEADER_VALUE_CEILING_CHARS,
-    )
-  return { respTrailers: redactHeaders(joined, secrets) }
+  const { headers } = clipWireHeaders(Object.fromEntries(fields))
+  return { respTrailers: redactHeaders(headers, secrets) }
 }
 
 /** The ONE projection of an exchange's redacted trailer fields onto engine / prove responses (absent = none). */

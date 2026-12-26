@@ -10,16 +10,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type {
-  HostCanaryMintRecord,
-  TenancyCanaryExchange,
-} from '../src/server/kernel/support/tenancy-types.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 
 const ORIGIN = 'http://127.0.0.1:4400'
 const MISSING = 'tenancy_canary/victim_object_binding_missing'
 const CANARY_RE = /kovo_tc_[0-9a-f]{32}/
-/** The host `DbPlant` custody handle: the planted pk rides the record page's terminal path segment. */
-const CUSTODY = { carrier: { plane: 'path', index: 3, terminal: true } } as const
 
 interface CorpusEx {
   id: string
@@ -59,7 +54,7 @@ const load = (): CorpusCase =>
     ),
   ) as CorpusCase
 
-function verdict(c: CorpusCase, custody: boolean): string {
+function verdict(c: CorpusCase): string {
   const pin = c.tenancyPin
   const xs = c.exchanges.map((ex, i): TenancyCanaryExchange => {
     const p = c.personas.find(x => x.handle === ex.persona)
@@ -86,9 +81,6 @@ function verdict(c: CorpusCase, custody: boolean): string {
   const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
   const anchor = get(pin.anchor)
   const vc = CANARY_RE.exec(pin.rawRequestBodies[pin.anchor] ?? '')![0]
-  const plantedRow = (
-    custody ? { ...pin.plantedRow, ...CUSTODY } : pin.plantedRow
-  ) as HostCanaryMintRecord['plantedRow']
   const v = evaluateTenancyCanary({
     mode: pin.mode,
     priorRunGrants: [],
@@ -100,7 +92,6 @@ function verdict(c: CorpusCase, custody: boolean): string {
         ownerTenant: anchor.actorTenant ?? '',
         purpose: 'victim_seed',
         mintedInExchangeId: anchor.exchangeId,
-        plantedRow,
       },
     ],
     victimSetupExchange: anchor,
@@ -122,16 +113,16 @@ const writing = (extra: string): CorpusCase => {
 
 test(`in-place write naming the prober's tenant ref or handle never binds (303 PATCH back to the row page)`, () => {
   // Vulnerable twin: the unchanged write (no prober identity) still confirms.
-  assert.equal(verdict(writing(''), true), 'confirmed')
-  assert.equal(verdict(writing('&record%5Bnote%5D=hello'), true), 'confirmed')
+  assert.equal(verdict(writing('')), 'confirmed')
+  assert.equal(verdict(writing('&record%5Bnote%5D=hello')), 'confirmed')
   // The write reassigns the row to tenant B (its host-attested tenant ref), in any case or escape spelling.
-  assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b'), true), MISSING)
-  assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB'), true), MISSING)
+  assert.equal(verdict(writing('&record%5Btenant_id%5D=tenant-b')), MISSING)
+  assert.equal(verdict(writing('&record%5Bgroup%5D=Tenant%2DB')), MISSING)
   // The write names B's persona handle (an owner / assignee field).
-  assert.equal(verdict(writing('&record%5Bowner%5D=member_b'), true), MISSING)
+  assert.equal(verdict(writing('&record%5Bowner%5D=member_b')), MISSING)
 })
 // The deleted planted bridge's `POST <row>/update` shape: no HTTP leg binds a pre-existing planted row any more.
 test('the planted POST <row>/update in-place write never binds over HTTP (DJ-DBOP S3)', () => {
   const c = load()
-  assert.equal(verdict(c, true), MISSING)
+  assert.equal(verdict(c), MISSING)
 })

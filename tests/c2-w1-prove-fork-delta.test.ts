@@ -6,7 +6,7 @@
  *     the ledger's key only, carries no rows on a partial read, and the read-only port hands out only verified ones;
  *   - every round host tick is stamped on the process's ONE monotonic order clock (`processHostOrderClock()`);
  *   - the `RoundUniverseState` ADT's transitions and the DB universe each state reads;
- *   - only an explore round may run on a warm pod; a proof round's pod is always a fresh `heapEpoch === 0` app.
+ *   - only an explore round may run on a warm pod; a proof round refuses any but a `heapEpoch: 0` one.
  * Real seams: `createCodingProveHost` over two real 127.0.0.1 SQLite-backed universes, the real snapshot binding and
  * untouched kernel; the lab's checkout and its in-container `sqlite3` CLI are the faked edges.
  */
@@ -27,10 +27,7 @@ import {
   openDbMutationWitnessLedger,
 } from '../src/server/runtime/lab/lab-db-mutation-delta.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
-import {
-  checkoutWarmPod,
-  resetOrReuseWarmPod,
-} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import { runInProveFork } from '../src/server/verify/coding-prove/prove-auto-fork.ts'
 import { processHostOrderClock } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import {
@@ -52,12 +49,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import {
   NO_ROLE_DENIAL_WITNESSES,
+  type FreshForkUniverse,
   type ProveForkUniverse,
   type ProveForkUniversePort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import {
   loopbackProveHost,
@@ -192,11 +190,11 @@ async function proveInFork(
         forkHops.push(hops)
         const forkId = `kovo_fork_${String(forkHops.length).padStart(16, '0')}`
         const dbSnapshots = forkDb ? sqlitePortOf(file, () => void queries.fork++) : NO_FORK_DB
-        const fork: ProveForkUniverse = {
+        const fork: FreshForkUniverse = {
           forkId,
           origin,
           fsSentinel: { kind: 'not_mounted' },
-          warmReset: NO_WARM_RESET,
+          ...FRESH_FORK_POD,
           isAlive: FORK_ALIVE,
           dbSnapshots,
           dispose: async () => undefined,
@@ -388,11 +386,11 @@ describe('one monotonic host order clock for every round hop', () => {
 })
 
 describe('RoundUniverseState: one exhaustive universe per round', () => {
-  const fork: ProveForkUniverse = {
+  const fork: FreshForkUniverse = {
     forkId: 'kovo_fork_1',
     origin: 'http://127.0.0.1:4202',
     fsSentinel: { kind: 'not_mounted' },
-    warmReset: NO_WARM_RESET,
+    ...FRESH_FORK_POD,
     isAlive: FORK_ALIVE,
     dbSnapshots: NO_FORK_DB,
     dispose: async () => undefined,
@@ -449,19 +447,31 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
 })
 
 describe('warm pods serve explore rounds only', () => {
-  it('a proof round always checks out a fresh zero-traffic app; an explore round may take a warm one', () => {
-    const idle = {
-      heapEpoch: 3,
-      reset: { kind: 'unbound', reason: 'test' },
-      persistentMounts: 'unmutated',
-    } as const
-    assert.deepEqual(checkoutWarmPod({ kind: 'proof' }, idle), {
-      kind: 'fresh_app',
-      stateIsolation: 'clean_s0_heap',
-      heapEpoch: 0,
-    })
-    assert.equal(checkoutWarmPod({ kind: 'explore' }, idle).kind, 'warm')
-    const spent = resetOrReuseWarmPod(idle, { kind: 'proof' }, { kind: 'read_only' })
-    assert.deepEqual(spent, { kind: 'cold_fork', reason: 'proof_round_spent' })
+  it('a proof round refuses a ledger checkout whose app heap already served a round', async () => {
+    const heap = { kind: 'db_reset_dirty_heap', heapEpoch: 3 } as const
+    const warm: ProveForkUniverse = {
+      forkId: 'kovo_fork_warm',
+      origin: 'http://127.0.0.1:4202',
+      fsSentinel: { kind: 'not_mounted' },
+      ...FRESH_FORK_POD,
+      heap,
+      isAlive: FORK_ALIVE,
+      dbSnapshots: NO_FORK_DB,
+      dispose: async () => undefined,
+    }
+    const state = { fork: newSharedRoundForkLedger(), exchanges: [] }
+    state.fork.explore = {
+      kind: 'fork_on_first_hop',
+      checkout: Promise.resolve({ kind: 'forked', fork: warm } as const),
+    }
+    const core = {
+      ...{ forkUniverse: { kind: 'unavailable', reason: 'test' }, onCounter: undefined },
+      ...{ targetOrigin: 'http://127.0.0.1:4201', forkRoleWitnesses: { kind: 'unavailable' } },
+    } as unknown as Parameters<typeof runInProveFork>[0]
+    await assert.rejects(
+      runInProveFork(core, state as never, async () => assert.fail('ran on a dirty heap')),
+      /fork_heap_not_clean/,
+    )
+    assert.deepEqual(state.fork.universe, { kind: 'fork_spent' })
   })
 })

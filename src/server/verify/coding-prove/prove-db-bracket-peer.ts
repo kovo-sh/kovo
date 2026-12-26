@@ -19,6 +19,7 @@ import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import type {
   DbPlantChoice,
+  DbReadContext,
   DbRowTarget,
   DbSnapshotOwnershipContext,
   DbSnapshotReadOutcome,
@@ -46,7 +47,7 @@ export function captureOn(
   port: NonNullable<ReturnType<typeof boundSnapshotPort>>,
   plant: DbPlantChoice,
   targets: readonly DbRowTarget[],
-  ownership: DbSnapshotOwnershipContext,
+  ownership: DbReadContext,
   signal: AbortSignal,
 ): Promise<DbSnapshotReadOutcome> {
   switch (plant.kind) {
@@ -158,7 +159,7 @@ function thirdTenantHolder(
 /**
  * The third-tenant peer a bracket replays the probe as, among the personas owning one of `rows` (`null`: none).
  */
-export const bracketPeerOf = (
+export const selectDischargingPeer = (
   core: ProveHostCore,
   at: BracketAddress,
   rows: readonly DbRowTarget[],
@@ -186,7 +187,7 @@ export async function discoverPeerRow(
   signal: AbortSignal,
 ): Promise<DbRowTarget | null> {
   const port = boundSnapshotPort(core, state)
-  if (port === null || bracketPeerOf(core, at, scope.targets, actor) !== null) return null
+  if (port === null || selectDischargingPeer(core, at, scope.targets, actor) !== null) return null
   const refused = new Set<string>()
   const nextPeer = (): string | null => thirdTenantHolder(core, at, actor, id => !refused.has(id))
   if (nextPeer() === null) return null

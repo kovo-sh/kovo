@@ -64,7 +64,7 @@ function harness(t: TestContext) {
     counter: () => {},
   }
   const root = new RootOrchestrator({
-    cfg: { budgetUsd: 2, concurrencyTopology: { explicitOverride: 1 } },
+    cfg: { budgetUsd: 2, concurrencyTopology: { explicitOverride: 1 }, deadlineMs: undefined },
     board: new SwarmBoard(() => {}),
     host,
     rootId: 'root',

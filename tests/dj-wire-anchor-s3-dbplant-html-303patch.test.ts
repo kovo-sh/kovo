@@ -8,11 +8,9 @@
  *   - the VOBM-A in-place leg binds a `303` PATCH back to the row page under a post-write third-tenant refusal;
  *   - `collectionScopedForeignSighting`: a prober page `/events/1` is no sighting of entry `1` of
  *     `/events/2/entries/1`, while the prober sighting `/entries/1` itself still vetoes;
- *   - DJ-WIRE-ANCHOR F3: the live host wiring (`carriedPlantedRowOf` -> KIS capsule codec -> kernel mint record) carries
- *     the 303-PATCH row; the codec refuses legacy, un-carried and malformed carriers;
  *   - DJ-WIRE-ANCHOR F3b: the REAL production chain (loopback HTML twin <- `RequestBroker` <- `CodingProveHost` round ->
  *     `bindDbPlantedCanaryToOwnerReadback` -> `tenancyKernelInputOf` -> `evaluateTenancyCanary`, no hand-built ledger)
- *     carries the owner's planted GET readback mint and its custody row.
+ *     carries the owner's planted GET readback mint, its custody row only as the sealed ledger's `planted_row_custody`.
  * DJ-DBOP S3: the planted-row HTTP bridges (`dbPlantedInPlaceHtmlReadId`, the G4 planted read) are deleted, so every
  * planted-row twin here rejects (`victim_object_binding_missing`); the DB ownership plane owns planted rows.
  */
@@ -43,21 +41,8 @@ import type {
   BindingExchange,
   ColumnName,
 } from '../src/server/kernel/support/object-binding-types.ts'
-import type {
-  HostCanaryMintRecord,
-  TenancyCanaryExchange,
-} from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  carriedPlantedRowOf,
-  type PlantedRowRef,
-} from '../src/server/verify/coding-prove/prove-db-plant-binding.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import {
-  decodeKisPlantedRow,
-  encodeKisPlantedRow,
-  kernelPlantedRowOf,
-  liveMintPlantedRowSlot,
-} from '../src/server/verify/replay/kis-planted-row-codec.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -166,7 +151,6 @@ interface Pin {
   anon: string[]
   rawRequestBodies: Record<string, string>
   fingerprints: Record<string, string>
-  plantedRow?: PlantedRowRef & { carrier?: { plane: 'path'; index: number; terminal: boolean } }
 }
 interface CorpusCase {
   id: string
@@ -183,12 +167,7 @@ const load = (id = CORPUS_ID): CorpusCase =>
     readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
   ) as CorpusCase
 const CANARY_RE = /kovo_tc_[0-9a-f]{32}/
-/** The host `DbPlant` custody handle: the planted pk rides the record page's terminal path segment. */
-const CUSTODY = { carrier: { plane: 'path', index: 3, terminal: true } } as const
-
-type KernelRow = HostCanaryMintRecord['plantedRow']
-/** `custody`: the synthetic carrier (`true`), the pin's bare handle (`false`), or an exact host-produced kernel row. */
-function verdict(c: CorpusCase, custody: boolean | { readonly row: KernelRow }): string {
+function verdict(c: CorpusCase): string {
   const pin = c.tenancyPin
   const xs = c.exchanges.map((ex, i): TenancyCanaryExchange => {
     const p = c.personas.find(x => x.handle === ex.persona)
@@ -215,13 +194,6 @@ function verdict(c: CorpusCase, custody: boolean | { readonly row: KernelRow }):
   const probe = xs[c.exchanges.findIndex(e => e.arm === 'probe')]!
   const anchor = get(pin.anchor)
   const vc = CANARY_RE.exec(pin.rawRequestBodies[pin.anchor] ?? '')![0]
-  // The kernel mint record type declares the legacy `{ table, pk }` handle; a custody handle adds its wire carrier.
-  const plantedRow =
-    typeof custody === 'object'
-      ? custody.row
-      : ((pin.plantedRow && custody
-          ? { ...pin.plantedRow, ...CUSTODY }
-          : pin.plantedRow) as KernelRow)
   const v = evaluateTenancyCanary({
     mode: pin.mode,
     priorRunGrants: [],
@@ -233,7 +205,6 @@ function verdict(c: CorpusCase, custody: boolean | { readonly row: KernelRow }):
         ownerTenant: anchor.actorTenant ?? '',
         purpose: 'victim_seed',
         mintedInExchangeId: anchor.exchangeId,
-        ...(plantedRow ? { plantedRow } : {}),
       },
     ],
     victimSetupExchange: anchor,
@@ -257,14 +228,8 @@ test('a 303 PATCH back to the row page with a post-write third-tenant 403 and an
   const c = edit(load(), x => {
     ex(x, 'setup').pathAndQuery = '/groups/tenant-a/records/5'
   })
-  assert.equal(verdict(c, true), 'confirmed')
-  assert.equal(
-    verdict(
-      edit(c, x => void (ex(x, 'deny').status = 401)),
-      true,
-    ),
-    MISSING,
-  )
+  assert.equal(verdict(c), 'confirmed')
+  assert.equal(verdict(edit(c, x => void (ex(x, 'deny').status = 401))), MISSING)
 })
 
 // ---- collectionScopedForeignSighting: a sibling collection's short id is no sighting (VOBM-A compound swap) ----
@@ -357,89 +322,19 @@ test('collectionScopedForeignSighting: the prober sighting /events/1 is no sight
     responseHeaders: { 'content-type': HTML },
     body,
   })
-  assert.equal(verdict(entries([]), false), 'confirmed')
+  assert.equal(verdict(entries([])), 'confirmed')
   // The prober earlier read its own event 1 (another collection of the same route): entry 1 stays unsighted.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview')]), false), 'confirmed')
+  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview')])), 'confirmed')
   // Clean twin: the prober earlier read an entry 1 page (the same collection): a foreign sighting vetoes.
-  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')]), false), MISSING)
+  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/5/entries/1')])), MISSING)
   // Clean twin: a listing linking `/entries/1` (the same collection) vetoes too.
   const listed = visit(
     '/t/tenant-b/p/9/events/2',
     '<html><body><a href="/t/tenant-a/p/7/events/2/entries/1">e</a></body></html>',
   )
-  assert.equal(verdict(entries([listed]), false), MISSING)
+  assert.equal(verdict(entries([listed])), MISSING)
   // Clean twin: an id-key plane (`entry_id=1`) is never collection-scoped.
-  assert.equal(
-    verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')]), false),
-    MISSING,
-  )
-})
-
-// ---- DJ-WIRE-ANCHOR F3: the live host custody wiring and the two closed soundness holes ----
-/** A KIS capsule canary's kernel row: the live record slot, encoded, JSON-sealed and decoded (replay parity). */
-function capsuleRow(record: { readonly plantedRow?: PlantedRowRef }): KernelRow {
-  const sealed: unknown = JSON.parse(
-    JSON.stringify(encodeKisPlantedRow(liveMintPlantedRowSlot(record))),
-  )
-  const d = decodeKisPlantedRow(sealed)
-  assert.ok(d.ok, 'the capsule decodes')
-  return kernelPlantedRowOf(d.slot).plantedRow
-}
-/** The host's kernel row of `c`'s planted custody handle, carried by its recorded mint (setup) request. */
-function hostRow(c: CorpusCase): KernelRow | null {
-  const setup = ex(c, c.tenancyPin.anchor)
-  const carried = carriedPlantedRowOf(c.tenancyPin.plantedRow!, {
-    method: setup.method,
-    pathAndQuery: setup.pathAndQuery,
-    requestHeaders: setup.requestHeaders ?? {},
-    requestBody: c.tenancyPin.rawRequestBodies[setup.id],
-  })
-  return carried === null ? null : capsuleRow({ plantedRow: carried })
-}
-const hostVerdict = (c: CorpusCase): string => {
-  const row = hostRow(c)
-  return row === null ? 'uncarried' : verdict(c, { row })
-}
-const withBody = (c: CorpusCase, id: string, body: string): CorpusCase =>
-  edit(c, x => void (x.tenancyPin.rawRequestBodies[id] = body))
-
-test('F3 host wiring: carriedPlantedRowOf + the KIS codec carry the 303-PATCH planted row; no HTTP bridge binds it', () => {
-  const c = load()
-  const row = hostRow(c)
-  // The pk rides the mint request's path segment 3 (`/groups/tenant-a/records/5/update`), host-observed.
-  assert.deepEqual(row, {
-    table: 'records',
-    pk: '5',
-    carrier: { plane: 'path', index: 3, terminal: false },
-  })
-  // DJ-DBOP S3: the planted-row HTTP bridges are deleted; the carried custody row alone never binds a pre-existing row.
-  assert.equal(verdict(c, { row }), MISSING)
-  // Clean twin: the same row as a legacy SWEEP2 capsule (no slot tag, no carrier) is `legacy_pk_only`: never bound.
-  const legacy = decodeKisPlantedRow({ plantedRow: { table: 'records', pk: '5' } })
-  assert.ok(legacy.ok && legacy.slot.kind === 'legacy_pk_only')
-  assert.equal(verdict(c, { row: kernelPlantedRowOf(legacy.slot).plantedRow }), MISSING)
-  // Clean twin: a custody row whose pk rides no / several request slots carries nothing (fail closed).
-  assert.equal(
-    hostVerdict(withBody(c, 'setup', `${c.tenancyPin.rawRequestBodies.setup}&record%5Bref%5D=5`)),
-    'uncarried',
-  )
-  // The codec refuses a carrier off a custody row, or a malformed one.
-  const carrier = { plane: 'path', index: 3, terminal: false }
-  assert.deepEqual(
-    decodeKisPlantedRow({ plantedRow: { table: 'records', pk: '5' }, plantedRowCarrier: carrier }),
-    {
-      ok: false,
-      reason: 'carrier_without_custody',
-    },
-  )
-  const tagged = encodeKisPlantedRow({ kind: 'custody', row: { table: 'records', pk: '5' } })
-  assert.deepEqual(
-    decodeKisPlantedRow({ ...tagged, plantedRowCarrier: { ...carrier, extra: 1 } }),
-    {
-      ok: false,
-      reason: 'malformed_carrier',
-    },
-  )
+  assert.equal(verdict(entries([visit('/t/tenant-b/p/9/events/1/overview?entry_id=1')])), MISSING)
 })
 
 // ---- DJ-WIRE-ANCHOR F3b: the planted GET readback mint through the REAL production chain ----
@@ -580,16 +475,18 @@ const THIRD_DENIED = `await kovo.http('third_c', { url: '${ROW}' })`
 const ANON = `await kovo.http('anonymous', { url: '${ROW}' })`
 const OWNER_WRITE = `await kovo.http('owner_a', { method: 'POST', url: '/groups/tenant-a/settings', form: { audience: 'opaque-77' } })`
 const PROBE = `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${ROW}' }) })`
-/** The custody carrier plane of a kernel row (the kernel mint type declares only the legacy `{ table, pk }` handle). */
-const carrierPlane = (row: KernelRow): unknown =>
-  row && 'carrier' in row ? (row.carrier as { plane?: unknown }).plane : undefined
+/** The planted pks the sealed binding ledger of a host kernel input attests (the row's only live carrier). */
+const sealedPks = (i: TenancyCanaryInput): string[] =>
+  (i.bindingLedger?.entries ?? []).flatMap(({ observation: o }) =>
+    o.kind === 'planted_row_custody' && o.row.plaintext === LIVE ? [o.row.pk] : [],
+  )
 const rejection = (i: TenancyCanaryInput): string => {
   const v = evaluateTenancyCanary(i)
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 
 test('F3b live chain: the planted GET readback mint and its legacy, quiet-window, span-bleed, no-denial twins all reject', async t => {
-  // The host binds the owner's readback as the mint (`mintedInExchangeId`) and carries pk 5's address; DJ-DBOP S3: no
+  // The host binds the owner's readback as the mint (`mintedInExchangeId`) and seals pk 5 in the ledger; DJ-DBOP S3: no
   // planted-row HTTP bridge binds it any more (the DB ownership plane owns planted rows), so even this twin rejects.
   const vuln = await liveRound(t, 'record', [OWNER_READ, THIRD_DENIED, ANON, PROBE])
   assert.equal(vuln.confirmed, false)
@@ -597,25 +494,20 @@ test('F3b live chain: the planted GET readback mint and its legacy, quiet-window
   const victim = first.hostMintLedger?.find(m => m.purpose === 'victim_seed')
   assert.equal(victim?.mintedInExchangeId, first.victimSetupExchange?.exchangeId)
   assert.equal(first.victimSetupExchange?.method, 'GET')
-  assert.deepEqual(victim?.plantedRow, {
-    table: 'records',
-    pk: '5',
-    carrier: { plane: 'path', index: 3, terminal: true },
-  })
+  assert.deepEqual(sealedPks(first), ['5'])
+  assert.ok(
+    first.hostMintLedger.every(m => !('plantedRow' in m)),
+    'no mint record carries the row',
+  )
   // The owner persona's `grant_seed` record of the same planted row rides beside it (the ledger is never one record).
   assert.deepEqual(
     first.hostMintLedger?.map(m => m.purpose),
     ['victim_seed', 'grant_seed'],
   )
   assert.equal(rejection(first), MISSING)
-  // Clean twin (CC-W1D): the same production input with a legacy `{ table, pk }` capsule (no carrier) never binds.
-  const legacy: TenancyCanaryInput = {
-    ...first,
-    hostMintLedger: first.hostMintLedger?.map(m =>
-      m === victim ? { ...m, plantedRow: { table: 'records', pk: '5' } } : m,
-    ),
-  }
-  assert.equal(rejection(legacy), MISSING)
+  // Clean twin (CC-W1D): the same production input without its sealed ledger never binds.
+  const { bindingLedger: _sealed, ...unsealed } = first
+  assert.equal(rejection(unsealed), MISSING)
   // Clean twin: a third tenant's record of the same planted row (a co-owner): the canary is never victim-exclusive.
   const coOwner = {
     canary: LIVE,
@@ -625,7 +517,7 @@ test('F3b live chain: the planted GET readback mint and its legacy, quiet-window
   } as const
   const coOwned = {
     ...first,
-    hostMintLedger: [...(first.hostMintLedger ?? []), { ...coOwner, plantedRow: LIVE_ROW }],
+    hostMintLedger: [...(first.hostMintLedger ?? []), coOwner],
   }
   assert.equal(rejection(coOwned), 'tenancy_canary/canary_not_exclusively_victim_owned')
   // Clean twins through the real chain: each binds the same custody slot, and the kernel refuses the planted anchor.
@@ -638,8 +530,7 @@ test('F3b live chain: the planted GET readback mint and its legacy, quiet-window
     assert.equal(twin.confirmed, false, `${page}: ${hops.length} hops`)
     assert.ok(twin.inputs.length > 0)
     for (const input of twin.inputs) {
-      const row = input.hostMintLedger?.find(m => m.purpose === 'victim_seed')?.plantedRow
-      assert.equal(carrierPlane(row), 'path')
+      assert.deepEqual(sealedPks(input), ['5'])
       assert.equal(rejection(input), MISSING)
     }
   }

@@ -607,6 +607,71 @@ describe('DB-BINDING S1 clean twin (d): a side-table row sharing the key', () =>
     assert.equal(attest(r), 'db_row_diff_target_ambiguous')
     assert.equal(verdict(r), MISSING)
   })
+
+  /** `r` whose create also wrote `row` (absent before it), standing in every later read. */
+  const withCompanion = (r: Round, c: DbRowObservation): Round =>
+    edit(r, {
+      pre: [...r.pre, row(c.table, c.pk, 'absent')],
+      post: [...r.post, c],
+      preProbe: [...r.preProbe, c],
+      postProbe: r.postProbe === null ? null : [...r.postProbe, c],
+    })
+  const AUDIT = row('audit_log', '4821', owned(OWNER), { detail: 'note created' })
+
+  it('TP: a fresh audit row the create sender owns hides nothing from a served canary', () => {
+    const r = withCompanion(TP1, AUDIT)
+    assert.ok(typeof attest(r) !== 'string', String(attest(r)))
+    assert.equal(verdict(r), 'confirmed')
+  })
+
+  it('a fresh same-key row of no owner, the actor or a stranger is no companion', () => {
+    for (const owner of [{ kind: 'no_owner_fk' } as const, owned(MEMBER_B), owned(STRANGER)]) {
+      const r = withCompanion(TP1, row('audit_log', '4821', owner, { detail: 'x' }))
+      assert.equal(attest(r), 'db_row_diff_target_ambiguous', JSON.stringify(owner))
+      assert.equal(verdict(r), MISSING)
+    }
+  })
+
+  it('a companion naming the actor is linked to it', () => {
+    const r = withCompanion(TP1, row('audit_log', '4821', owned(OWNER), { by: 'member_b' }))
+    assert.equal(attest(r), 'db_row_diff_target_ambiguous')
+  })
+
+  it('a standing same-key row, even one the sender owns, is a collision (bracket row or frontier)', () => {
+    const standing = edit(withCompanion(TP1, AUDIT), { pre: [...TP1.pre, AUDIT] })
+    assert.equal(attest(standing), 'db_row_diff_target_ambiguous')
+    const linked = edit(TP1, { links: [AUDIT] })
+    assert.equal(attest(linked), 'db_row_diff_target_ambiguous')
+    assert.equal(verdict(linked), MISSING)
+  })
+
+  it('a read whose response serves no canary witnesses no bound row beside a companion', () => {
+    const r = withEx(withCompanion(TP1, AUDIT), 'prb', { response: html('<h1>audit 4821</h1>') })
+    assert.equal(attest(r), 'db_row_diff_target_ambiguous')
+  })
+
+  it('a write beside a companion needs its draw in the bound row of `sPostProbe`', () => {
+    const o = { boundary: 'peer', mut: MUT } as const
+    const landed = attest(withCompanion(TP3, AUDIT), o)
+    assert.ok(typeof landed !== 'string', String(landed))
+    assert.equal(landed.mutatedInBoundRow, true)
+    const missed = withCompanion(edit(TP3, { postProbe: TP3.preProbe }), AUDIT)
+    assert.equal(attest(missed, o), 'db_row_diff_target_ambiguous')
+    const unread = withCompanion(edit(TP3, { postProbe: null }), AUDIT)
+    assert.equal(attest(unread, o), 'db_row_diff_target_ambiguous')
+  })
+
+  it('a delete beside a companion needs the bound row gone in `sPostProbe`', () => {
+    const gone = [OLD, row('notes', '4821', 'absent')]
+    const o = { boundary: 'peer' } as const
+    const landed = attest(withCompanion(edit(TP3, { postProbe: gone }), AUDIT), o)
+    assert.ok(typeof landed !== 'string', String(landed))
+    // The delete took the audit row instead: the bound note still stands.
+    const other = edit(withCompanion(TP3, AUDIT), {
+      postProbe: [...TP3.preProbe, row('audit_log', '4821', 'absent')],
+    })
+    assert.equal(attest(other, o), 'db_row_diff_target_ambiguous')
+  })
 })
 
 describe('DB-BINDING S1 clean twin (e): the DB span never waives a downstream veto', () => {

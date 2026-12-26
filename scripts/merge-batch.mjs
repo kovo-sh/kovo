@@ -63,8 +63,9 @@ import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-stat
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { loadPoolConfig, runRemoteJob } from './pool-scheduler.mjs'
-import { applyBatchResults, claimableCount, criticalClaimable, dequeueReadyBatch, describeRedLock, markFailed, markLanded,
+import { loadPoolConfig, probePool, runRemoteJob } from './pool-scheduler.mjs'
+import { createPoolBusy, POOL_HAS_ROOM } from './lib/merge-train-pool-busy.mts'
+import { applyBatchResults, claimableTickets, criticalClaimable, dequeueReadyBatch, describeRedLock, markFailed, markLanded,
   queuePath, readQueue, releaseClaims, verifyPremergeReview, withQueue } from './lib/merge-train-queue.mjs'
 import { rebaseConflictSiblings } from './lib/merge-train-sibling-rebase.mts'
 import { runSpeculativeBatches, speculatePollMsFromEnv } from './lib/merge-train-speculative.mts'
@@ -94,6 +95,7 @@ import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
 import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { composedTip, createStaticAttribution, redGateOf } from './lib/merge-batch-static-attribution.mts'
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
+import { gateFindings, lineOwnership } from './lib/merge-batch-static-findings.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
 import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
@@ -604,13 +606,28 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     ledger.batchFail(res, red?.tests ?? [])
     const mix = splitPiggybacked(res.group, rawOpts) // piggybacked riders leave: critical / drum leads re-gate alone
     if (mix.kind === 'none') return split === soloFanout ? ejectOrFanout(res, red, retries) : split(res.group, retries)
-    const eject = async () => {
-      say(formatPiggybackEjectLine(mix))
-      await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
-    }
+    const eject = () => ejectRiders(mix, retries, split)
     // The model names the culprit before a mixed batch splits by priority (one gate round less), unless main is red.
     if ((mix.lane === 'critical' && existsSync(lockFile)) || res.triaged || split !== soloFanout) return eject()
-    return triage(res, red, retries, eject)
+    // A typecheck / static-only red ejects its culprits, never the priority split (it gates every member), when it can.
+    if (gateFindings(gateLogOf(res)).kind === 'other') return triage(res, red, retries, eject)
+    return staticBlames(res) ? ejectOrFanout({ ...res, triaged: true }, red, retries) : eject()
+  }
+  /** A mixed red group splits by priority: the leads re-gate alone at once, the riders settle apart from them. */
+  async function ejectRiders(mix, retries, split) {
+    say(formatPiggybackEjectLine(mix))
+    await Promise.all([solve(mix.lead, retries, null, split), soloFanout(mix.piggybacked, retries)])
+  }
+  /** May static attribution take this red gate? A critical lead with riders waits for line blame (seconds) only, never
+   *  for a pooled check re-run. */
+  const staticBlames = (res) => {
+    const mix = splitPiggybacked(res.group, rawOpts)
+    return mix.kind === 'none' || mix.lane !== 'critical' || lineOwnership(git, repo, redGateOf(res)).kind === 'eject'
+  }
+  /** Blame named nobody: a mixed group splits by priority, so a rider never shares a half with a lead. */
+  const fanoutUnblamed = (group, retries) => {
+    const mix = splitPiggybacked(group, rawOpts)
+    return mix.kind === 'none' ? soloFanout(group, retries) : ejectRiders(mix, retries, soloFanout)
   }
   const gateLogOf = (res) => (res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '')
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
@@ -622,8 +639,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const gateLog = gateLogOf(res), baseRed = red?.tests ?? []
     const first = await statics.first({ ...res, gateLog }, baseRed, { reach: testReachIn(repo) })
     return runBlameEjection(first, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
-      regate: (rest) => test(rest, 'any'), attribute: (r, round) => statics.round(redGateOf(r), round), alone: (g) => soloGates(g, retries),
-      isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => soloFanout(g, retries),
+      regate: (rest) => test(rest, 'any'), alone: (g) => soloGates(g, retries),
+      attribute: async (r, round) => (staticBlames(r) ? statics.round(redGateOf(r), round) : { kind: 'kept' }),
+      isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => fanoutUnblamed(g, retries),
       blame: (b, tests, note) => foldInfraVerdict(blameVerdict(tests.length ? [b] : [], `${b.name} reaches no failing test alone`), {
         inconclusive: (f, detail) => fault([b], 'gate', f, detail, { logPath: res.logPath }),
         conclusive: () => set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRed) }) })
@@ -711,6 +729,10 @@ function startLandedReview({ opts, repo, startBase, candidates, results, opusCle
   }
 }
 
+/** One gate at a time while the pool is busy: one reader per process, so its hysteresis spans the consume cycles. */
+const trainPoolBusy = createPoolBusy({ probe: async () =>
+  (await probePool({ nodes: loadPoolConfig().filter((n) => !n.local && n.gateDisabled !== true) })).nodes })
+
 /** Rolling-train consumer: claim every ready ticket, run ONE batch pinned to the claimed SHAs, settle each claim from its
  * verdict, and speculatively gate the next batch on this batch's tip (lib/merge-train-speculative.mts). A crash before
  * verdicts returns unlanded claims to the queue (lib/merge-train-settle.mts). */
@@ -740,7 +762,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     return o.dryRun ? settleAll() : rebaseConflictSiblings(claims, results, settleAll,
       { queue: { withQueue, markFailed }, repo, file: qo.file || queuePath(), mainSha: qo.mainSha, log: settle.log })
   }
-  const queue = { applyBatchResults: settleThenRebase, claimableCount, criticalClaimable, dequeueReadyBatch: claim,
+  const queue = { applyBatchResults: settleThenRebase, claimableTickets, criticalClaimable, dequeueReadyBatch: claim,
     passRate: (lane, file) => firstTryPassRate(readQueue(file || queuePath()).entries, (deps.now || Date.now)(), lane),
     releaseClaims: landedAwareRelease({ ...settle, releaseClaims, isAncestor: (a, b) => ancestry(repo, a, b), landingOf: (sha, ref) =>
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }
@@ -750,6 +772,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
   const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
+    poolBusy: deps.gate ? POOL_HAS_ROOM : trainPoolBusy, // injected gates (tests) never probe the real pool
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null

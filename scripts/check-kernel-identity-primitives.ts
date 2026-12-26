@@ -140,8 +140,6 @@ const LOSSY_QUERY_MAP_LEGACY: Readonly<Record<string, number>> = {}
 const LOCAL_QUERY_PARSER_LEGACY: Readonly<Record<string, number>> = {
   // fields/valuesByPath: a form-shaped string body's field observation map (last value wins per path).
   'src/server/kernel/invariants/oracle-invariants-3.ts': 1,
-  // decodeQueryInto (last value wins per key).
-  'src/server/proof-kernel/reflection.ts': 1,
 }
 /** The one lossless query codec (`DecodedParamPlane` + its kernel reading): the only home of query-pair parsing. */
 const QUERY_CODEC_OWNERS: ReadonlySet<string> = new Set([

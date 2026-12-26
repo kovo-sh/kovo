@@ -53,6 +53,7 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -854,7 +855,7 @@ function liveChain(run: readonly Ex[]) {
       requestHeaders: e.requestHeaders,
       responseHeaders: e.responseHeaders ?? {},
       responseBody: e.responseBody ?? null,
-      factLogSeq: (n += 1),
+      ...custodyStamps({ factLogSeq: (n += 1) }),
     })
   }
   const witnesses: LiveDynamicDenialWitness[] = [...ledger.witnesses()]

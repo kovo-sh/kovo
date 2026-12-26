@@ -62,7 +62,7 @@ test('parseComposeInWorker parses valid compose YAML in worker_threads and prese
   ].join('\n')
 
   const syncDoc = parseComposeDocument(yaml, { env: {} })
-  const workerDoc = await parseComposeInWorker(yaml, { env: {}, timeoutMs: 5_000 })
+  const workerDoc = await parseComposeInWorker(yaml, { env: {}, timeoutMs: 5_000, signal: undefined })
   assert.deepEqual(workerDoc, syncDoc)
   assert.equal(workerDoc.services.length, 2)
   assert.equal(workerDoc.services[1].normalized.environment?.LOG_LEVEL, 'info')
@@ -73,7 +73,7 @@ test('parseComposeInWorker parses valid compose YAML in worker_threads and prese
     await assert.rejects(
       () => parseComposeInWorker(
         'services:\n  app:\n    image: node:24\n    command: ${KOVO_TEST_HOST_SECRET}\n',
-        { env: process.env as Record<string, string | undefined> },
+        { env: process.env as Record<string, string | undefined>, signal: undefined },
       ),
       err => err instanceof ComposeParseError && /KOVO_TEST_HOST_SECRET/.test(err.message),
     )
@@ -83,7 +83,7 @@ test('parseComposeInWorker parses valid compose YAML in worker_threads and prese
 
   // Verify ComposeParseError lineNumber is preserved across worker IPC.
   await assert.rejects(
-    () => parseComposeInWorker('services:\n\tbad: true\n'),
+    () => parseComposeInWorker('services:\n\tbad: true\n', { signal: undefined }),
     err => err instanceof ComposeParseError && err.lineNumber === 2,
   )
 
@@ -143,7 +143,7 @@ test('UntrustedComputePool terminates infinite/pathological worker tasks on time
   const startedAt = Date.now()
   try {
     await assert.rejects(
-      () => pool.run('spin', {}, { timeoutMs: 100 }),
+      () => pool.run('spin', {}, { timeoutMs: 100, signal: undefined }),
       err => err instanceof UntrustedComputeTimeoutError && err.timeoutMs === 100,
     )
   } finally {
@@ -159,14 +159,14 @@ test('UntrustedComputePool terminates infinite/pathological worker tasks on time
   assert.ok(mainThreadTicks >= 3, `main thread event loop must remain responsive (ticks=${mainThreadTicks})`)
 
   // Pool must recover with a fresh replacement worker after termination.
-  const afterRecovery = await pool.run<{ echoed: string }>('echo', 'healthy-again', { timeoutMs: 2_000 })
+  const afterRecovery = await pool.run<{ echoed: string }>('echo', 'healthy-again', { timeoutMs: 2_000, signal: undefined })
   assert.deepEqual(afterRecovery, { echoed: 'healthy-again' })
 
   // Bounded concurrency (1) + bounded queue (1): 3rd simultaneous task hits backpressure immediately.
-  const first = pool.run('slow_ok', 'one', { timeoutMs: 2_000 })
-  const second = pool.run('slow_ok', 'two', { timeoutMs: 2_000 })
+  const first = pool.run('slow_ok', 'one', { timeoutMs: 2_000, signal: undefined })
+  const second = pool.run('slow_ok', 'two', { timeoutMs: 2_000, signal: undefined })
   await assert.rejects(
-    () => pool.run('slow_ok', 'three', { timeoutMs: 2_000 }),
+    () => pool.run('slow_ok', 'three', { timeoutMs: 2_000, signal: undefined }),
     err => err instanceof UntrustedComputeQueueFullError && err.maxQueueSize === 1,
   )
   assert.deepEqual(await Promise.all([first, second]), ['one', 'two'])

@@ -669,7 +669,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
           { status: 'skipped-brief-lint', skippedBriefLint },
           `skipped-brief-lint ${skippedBriefLint.map(s => `${s.id} (${s.file}: ${s.reason})`).join('; ')}`,
         )
-      checkWave(wave, env)
+      checkWave(wave, env, REPO_DIR)
       const ids = wave.items.map(item => item.id)
       const { command, manifestPath, manifest, briefs, launches } = wave
       const lanesById = Object.fromEntries(ids.map((id, i) => [id, wave.lanes[i]]))

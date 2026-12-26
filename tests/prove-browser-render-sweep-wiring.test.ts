@@ -222,6 +222,7 @@ const loopbackRuntime: ScopedBrowserRuntime = {
               attestedAtMs: count > 0 ? at : null,
               callbacks,
               shortAlias: { status: 'intact' },
+              binding: { kind: 'attached' },
               priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
             },
       // The WireTap seals each document load under its own fact-log exchange id (test fill).
@@ -258,7 +259,10 @@ describe('render sweep pre-send WireTap guard (real loopback seam)', () => {
       'the refused POST never reached the target',
     )
     // Unguarded control: the same page's POST does land, so the guard (not policy) blocked it above.
-    await loopbackRuntime.visitPage('bob', `${origin}/inbox`, { requestGuard: UNGUARDED_REQUESTS })
+    await loopbackRuntime.visitPage('bob', `${origin}/inbox`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.equal(hits.get('POST /api/mark-read'), 1)
   })
 
@@ -443,6 +447,7 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
       documentLoad: null,
       rejectedAttempts: 0,
       shortAlias: { status: 'intact' },
+      binding: { kind: 'attached' },
       priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
       startedAtMs: Date.now(),
       endedAtMs: Date.now() + 1,
@@ -488,6 +493,7 @@ describe('render sweep -> browser_exec settlement (armed browserExecNonce, untou
         documentLoad: null,
         rejectedAttempts: 0,
         shortAlias: { status: 'intact' },
+        binding: { kind: 'attached' },
         priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
         startedAtMs: Date.now(),
         endedAtMs: Date.now() + 1,

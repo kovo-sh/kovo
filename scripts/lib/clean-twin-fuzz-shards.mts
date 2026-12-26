@@ -183,7 +183,8 @@ interface ScopedLane {
  * - `db-create`: a `tenancy_canary` input whose credential custody no wire mutator rewrites (a cookie swap leaves the
  *   sealed prober fingerprint, a mutant no host records), so only the Family M DB-create arms apply;
  * - `beside-error`: the `tenancy_canary` TP reads served beside an error member, rewritten only by the Family BD
- *   refusal-prose mutators (a refusal naming the canary under a member the envelope grammar does not list);
+ *   refusal-prose mutators (a refusal naming the canary under a member the envelope grammar does not list) and the Family
+ *   BE anonymous-teaser mutators (a record leaf rendered for display beside an anonymous error);
  * - `field-mask`: the `write_field_mask` TP inputs, rewritten only by the Family X field-mask mutators (its two reads
  *   split by a write; a lossy rendering of `F` in the prober's reads); every other mutator here is untried on them;
  * - `owner-demotion`: the capability-readback TP inputs of the K3 owner-demotion guard, rewritten only by the Family AF
@@ -206,6 +207,12 @@ const FIELD_MASK_CATEGORIES: ReadonlySet<string> = new Set([
   'r305_x_field_mask_one_record_state',
   'r305_x_field_mask_lossy_rendering',
   'r305_x_field_mask_compact_projection',
+])
+
+/** The mutator categories the scoped `beside-error` lane replays. */
+const BESIDE_ERROR_CATEGORIES: ReadonlySet<string> = new Set([
+  'r305_bd_refusal_prose_member',
+  'r305_be_anon_record_rendering',
 ])
 
 export function fuzzScopedSeeds(
@@ -249,8 +256,8 @@ export function fuzzScopedSeeds(
     {
       lane: 'beside-error',
       fixtures: corpus.besideError,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_bd_refusal_prose_member',
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        BESIDE_ERROR_CATEGORIES.has(mutatorCategoryOf(m.name)),
       ),
       evaluate: evaluateFuzzSubject,
     },

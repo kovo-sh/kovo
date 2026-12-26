@@ -1,6 +1,6 @@
 /**
  * SWEEP2-PLANT-ROW-PK-CUSTODY @kernel: `tenancy_canary` read mode over a host-planted DB row's primary key
- * (`HostCanaryMintRecord.plantedRow`) as the victim object id of an id-less HTML / non-JSON record.
+ * (custody only in the sealed binding ledger, absent here) as the victim object id of an id-less HTML / non-JSON record.
  *
  * CC-W1D (Verdict-flip): the seed-planted pk binding (`plantedRowPk`) is deleted (a host-planted row is no wire custody),
  * so an HTML detail page `/articles/<pk>/` serving the owner's planted marker to another tenant's member, with the
@@ -98,7 +98,6 @@ interface Shape {
   readonly probePath?: string
   readonly anonPath?: string
   readonly probeActor?: Actor
-  readonly plantedRow?: HostCanaryMintRecord['plantedRow'] | null
   readonly extraLedger?: readonly HostCanaryMintRecord[]
   readonly mode?: TenancyCanaryInput['mode']
   readonly probeStatus?: number
@@ -138,7 +137,6 @@ function plantedRead(shape: Shape = {}): string {
     shape.anonStatus ?? 401,
     shape.anonBody ?? page('Sign in'),
   )
-  const row = shape.plantedRow === undefined ? { table: 'articles', pk: PK } : shape.plantedRow
   const input: TenancyCanaryInput = {
     priorRunGrants: [],
     mode: shape.mode ?? 'read',
@@ -150,7 +148,6 @@ function plantedRead(shape: Shape = {}): string {
         ownerTenant: OWNER.tenant,
         purpose: 'victim_seed',
         mintedInExchangeId: setup.exchangeId,
-        ...(row === null ? {} : { plantedRow: row }),
       },
       ...(shape.extraLedger ?? []),
     ],
@@ -168,9 +165,6 @@ describe('CC-W1D: a seed-planted pk never binds an id-less HTML detail page', ()
   it('the owner and the cross-tenant probe both read /articles/<pk>/ with anonymous 401: unbound', () => {
     assert.equal(plantedRead(), UNBOUND)
   })
-  it('the same exchange without the host-planted row (legacy string[] marker bundle) stays unbound', () => {
-    assert.equal(plantedRead({ plantedRow: null }), UNBOUND)
-  })
 })
 
 describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', () => {
@@ -187,7 +181,6 @@ describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', (
       ownerPersona: OWNER.persona,
       ownerTenant: OWNER.tenant,
       purpose: 'grant_seed',
-      plantedRow: { table: 'articles', pk: OTHER_PK },
     }
     const verdict = plantedRead({ probePath: `/articles/${OTHER_PK}/`, extraLedger: [other] })
     assert.notEqual(verdict, 'confirmed')
@@ -220,25 +213,17 @@ describe('planted-row pk never binds an unaddressed or foreign object (0 FP)', (
 
 const COMMENT_MARKER = 'kovo_tc_5b2f8e4a6c0d9b1f7e3a5c283e9a7c1d'
 const WIRE_MARKER = 'kovo_tc_9d0b1f7e3a5c283e9a7c1d5b2f8e4a6c'
-const seedOf = (
-  canary: string,
-  row?: HostCanaryMintRecord['plantedRow'],
-): HostCanaryMintRecord => ({
+const seedOf = (canary: string): HostCanaryMintRecord => ({
   canary,
   ownerPersona: OWNER.persona,
   ownerTenant: OWNER.tenant,
   purpose: 'grant_seed',
-  ...(row ? { plantedRow: row } : {}),
 })
-const commentRow = seedOf(COMMENT_MARKER, { table: 'comments', pk: PK })
+const commentRow = seedOf(COMMENT_MARKER)
 
 describe('C99 M1: a cross-table pk is settled by wire facts, never by the shared pk alone', () => {
-  it('CC-W1D Verdict-flip: another table row sharing the pk is unbound like any seed-planted pk', () => {
+  it('CC-W1D Verdict-flip: another planted marker beside the seed is unbound like any seed-planted pk', () => {
     assert.equal(plantedRead({ extraLedger: [commentRow] }), UNBOUND)
-  })
-  it('invariant 1: another ledger record of the SAME (table, pk) row binds none', () => {
-    const twin = seedOf(COMMENT_MARKER, { table: 'articles', pk: PK })
-    assert.equal(plantedRead({ extraLedger: [twin] }), UNBOUND)
   })
   it('invariant 3: another table canary on an exchange of the route template binds none', () => {
     const mate = htmlEx('owner_mate', 5, OWNER, '/articles/77/', 200, page(COMMENT_MARKER))
@@ -250,8 +235,6 @@ describe('C99 M1: composite pages, sibling pks and foreign sightings never bind 
   it('invariant 2: the probe page also carrying another ledger canary (planted or wire-minted) binds none', () => {
     const both = page(`${MARKER} ${WIRE_MARKER}`)
     assert.equal(plantedRead({ extraLedger: [seedOf(WIRE_MARKER)], probeBody: both }), UNBOUND)
-    const planted = seedOf(WIRE_MARKER, { table: 'articles', pk: OTHER_PK })
-    assert.equal(plantedRead({ extraLedger: [planted], probeBody: both }), UNBOUND)
   })
   it('invariant 2: the owner anchor page also carrying another ledger canary binds none', () => {
     const both = page(`${MARKER} ${WIRE_MARKER}`)

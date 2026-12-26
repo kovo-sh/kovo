@@ -15,14 +15,18 @@
  *  - freshness: the canary is one honest host draw (`uniformCanaryBits`), no cell of `sCreatePre` carries it, it
  *    locates the SAME present row `(T, K)` (one row, in one or more of its cells; no frontier row) in `sCreatePost` and
  *    `sPreProbe`, that row read `absent` in `sCreatePre` (an
- *    update or a soft-delete revival is no create), it is the ONLY row of `T` that appeared, and no other table's row
- *    shares its folded key (an audit or side row the probe may address instead);
+ *    update or a soft-delete revival is no create), and it is the ONLY row of `T` that appeared;
+ *  - same key, other table (a row the probe may address instead): any frontier row or any row not read `absent` in
+ *    `sCreatePre` sharing `K`'s fold is a standing collision (veto). A fresh one is the create's own companion only when
+ *    the create's sender owns it, nothing links it to the actor, it carries no canary, and the probe's effect is
+ *    witnessed in `(T, K)` itself (`effectInBoundRow`);
  *  - custody: the create is a decoded write whose sealed request carries the canary; the row is owned by the create's
  *    exact sender (`judgeDbRowBoundary` across the claimed boundary, then a principal and tenant pin) and links the
  *    actor nowhere (`actorLinked` under the claim's party scope);
  *  - the probe: its sealed request carries no 64-bit (16-hex) span of the canary, and it addresses `K` in exactly one
  *    spelling (`probeAddressSlot` for a high-entropy key; a small integer key on its one request-target slot or one
  *    form / JSON body slot with no other occurrence).
+ * A delete's `sPostProbe` reads the bound row `absent` (no owner cell left): its owner is judged on the earlier reads.
  * `mutatedInBoundRow`: a write's `sPostProbe` shows the host's mutation draw newly in the bound row.
  */
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
@@ -43,6 +47,7 @@ import { probeAddressSlot } from './db-row-diff-request-values.ts'
 import {
   armPlace,
   before,
+  isDecodedRead,
   isDecodedWrite,
   probeRequestValues,
   quiescedOver,
@@ -186,6 +191,28 @@ function locateSingleRowByCanary(s: IndexedSnapshot, canary: string): IndexedRow
   return hit !== null && hit.row.presence === 'present' ? hit : null
 }
 
+/** The `rows` of tables other than `table` whose key folds to `pk`'s. */
+const sameKeyElsewhere = (rows: Iterable<IndexedRow>, table: string, pk: string): IndexedRow[] =>
+  [...rows].filter(r => r.row.table !== table && foldedId(r.row.pk) === foldedId(pk))
+
+/**
+ * The same-key rows of other tables that appeared with the create, or `null` on a standing collision: a frontier row
+ * (its freshness is unprovable) or a row `sCreatePre` did not read `absent` (present, or never read).
+ */
+function freshCompanions(
+  pre: IndexedSnapshot,
+  post: IndexedSnapshot,
+  table: string,
+  pk: string,
+): readonly IndexedRow[] | null {
+  if (sameKeyElsewhere(post.links.values(), table, pk).length !== 0) return null
+  const rows = sameKeyElsewhere(post.rows.values(), table, pk)
+  const fresh = (r: IndexedRow): boolean =>
+    r.row.presence === 'present' &&
+    pre.rows.get(rowKey(r.row.table, r.row.pk))?.row.presence === 'absent'
+  return rows.every(fresh) ? rows : null
+}
+
 /** Binds the probe to the owner's freshly created row (module doc). */
 export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict {
   const { p, span, create, probe } = i
@@ -253,10 +280,6 @@ export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict
       pre.rows.get(rowKey(table, r.row.pk))?.row.presence !== 'present',
   )
   if (appeared.length !== 1) return no('db_row_diff_concurrent_row')
-  if (
-    [...post.rows.values()].some(r => r.row.table !== table && foldedId(r.row.pk) === foldedId(pk))
-  )
-    return no('db_row_diff_target_ambiguous')
   // The create carries the canary; the probe carries no 64-bit span of it.
   const [cw, pw] = [wholeWire(create), wholeWire(probe)]
   if (
@@ -273,12 +296,15 @@ export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict
   if (canonicalActor === null || tenant === null) return no('db_row_diff_probe_actor_unattested')
   const actor: Owner = { principal: norm(canonicalActor), tenant: norm(tenant) }
   const rAfter = postProbe?.rows.get(rowKey(table, pk))
+  if (postProbe !== undefined && rAfter === undefined) return no('db_row_diff_target_unobserved')
+  const deleted = i.mutationCanary === null && rAfter?.row.presence === 'absent'
   const reads: readonly (readonly [IndexedSnapshot, IndexedRow])[] = [
     [post, rPost],
     [preProbe, rPreProbe],
-    ...(postProbe === undefined || rAfter === undefined ? [] : [[postProbe, rAfter] as const]),
+    ...(postProbe === undefined || rAfter === undefined || deleted
+      ? []
+      : [[postProbe, rAfter] as const]),
   ]
-  if (reads.length !== 2 + tail.length) return no('db_row_diff_target_unobserved')
   const bound = reads.map(([, r]) => r.row)
   const judged =
     i.boundary === 'peer'
@@ -342,5 +368,29 @@ export function attestDbOwnerCreate(i: DbOwnerCreateInput): DbOwnerCreateVerdict
     rAfter.row.presence === 'present' &&
     !carries(rPreProbe, mut) &&
     carries(rAfter, mut)
+  // Same key, other table (module doc): judged last, so a custody or window miss keeps its own code.
+  const companions = freshCompanions(pre, post, table, pk)
+  if (companions === null) return no('db_row_diff_target_ambiguous')
+  // A read's canary was served from the bound row (no other row holds it); a write or delete needs its `sPostProbe`.
+  const served =
+    i.mutationCanary === null &&
+    isDecodedRead(p, probe) &&
+    pw.response.some(x => foldedId(x.value).includes(canary))
+  const effectInBoundRow = served || mutatedInBoundRow || deleted
+  const owned = (s: IndexedSnapshot, r: IndexedRow): boolean =>
+    r.row.owner.kind === 'owned' &&
+    norm(r.row.owner.principal) === owner.principal &&
+    norm(r.row.owner.tenant) === owner.tenant &&
+    !textOf(r).some(x => foldedId(x).includes(canary)) &&
+    !actorLinked(s, [r], who, pk, scope)
+  const ownCompanion = (c: IndexedRow): boolean =>
+    [post, preProbe, ...(postProbe === undefined ? [] : [postProbe])].every(s => {
+      const r = s.rows.get(rowKey(c.row.table, c.row.pk))
+      // A delete may take its companion along (a cascade); every other read must still show it.
+      if (r?.row.presence === 'absent') return deleted && s === postProbe
+      return r !== undefined && owned(s, r)
+    })
+  if (companions.length !== 0 && !(effectInBoundRow && companions.every(ownCompanion)))
+    return no('db_row_diff_target_ambiguous')
   return { kind: 'attested', table, id, owner, mutatedInBoundRow }
 }

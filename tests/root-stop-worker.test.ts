@@ -147,7 +147,12 @@ describe('Root stop_worker cancels one child through its own abort signal', () =
     const script = stopScript(runSignal)
     const f = swarmRuntime(script.llm)
     await withEnv({ KOVO_WORKER_CONCURRENCY: '4' }, () =>
-      codingSwarmEngine.run(f.rt, { target: TARGET, budgetUsd: 1, signal: runSignal }),
+      codingSwarmEngine.run(f.rt, {
+        target: TARGET,
+        budgetUsd: 1,
+        signal: runSignal,
+        deadlineMs: undefined,
+      }),
     )
     assert.equal(f.c('root.tool.stop_worker'), 3)
     assert.equal(f.c('worker.stop_requested_by_root'), 1, 'a repeated stop never aborts twice')

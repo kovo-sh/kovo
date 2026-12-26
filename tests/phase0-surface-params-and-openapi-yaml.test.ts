@@ -193,14 +193,14 @@ describe('declared document worker ceiling', () => {
     })
 
   test('a 5 MiB document parses in the isolate', async () => {
-    const doc = await parseJsonOrYamlInWorker(specOf(5 * 1024 * 1024))
+    const doc = await parseJsonOrYamlInWorker(specOf(5 * 1024 * 1024), { signal: undefined })
     assert.ok(isOpenApiDocument(doc))
     assert.equal(declaredSpecDocumentOperations(doc).length, 1)
   })
 
   test('clean twin: a document over the registered ceiling is refused by the worker', async () => {
     await assert.rejects(
-      parseJsonOrYamlInWorker(specOf(DECLARED_SPEC_MAX_FILE_BYTES)),
+      parseJsonOrYamlInWorker(specOf(DECLARED_SPEC_MAX_FILE_BYTES), { signal: undefined }),
       new RegExp(`exceeds maximum size of ${DECLARED_SPEC_MAX_FILE_BYTES} bytes`),
     )
   })
@@ -216,7 +216,11 @@ describe('declared document worker ceiling', () => {
       assert.deepEqual(pool.resourceLimits, DEFAULT_WORKER_RESOURCE_LIMITS)
       const text = `[${'{"a":{}},'.repeat(1_600_000)}{}]`
       assert.ok(Buffer.byteLength(text) < DECLARED_SPEC_MAX_FILE_BYTES)
-      const opts = { maxPayloadBytes: DECLARED_SPEC_MAX_FILE_BYTES, timeoutMs: 20 }
+      const opts = {
+        maxPayloadBytes: DECLARED_SPEC_MAX_FILE_BYTES,
+        timeoutMs: 20,
+        signal: undefined,
+      }
       await assert.rejects(
         pool.run('parse_json_or_yaml', { text }, opts),
         UntrustedComputeTimeoutError,

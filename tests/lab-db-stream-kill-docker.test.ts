@@ -128,7 +128,7 @@ async function killedMidStream(t: TestContext, flavor: Flavor): Promise<void> {
         assert.equal(decodeStreamRows(whole, 3, 'whole').length, ROWS, `${transport} clean twin`)
       }
   } finally {
-    await drainReadSessions(live)
+    await drainReadSessions(live, 'all')
     lifetime.abort(new Error('test over'))
   }
 }

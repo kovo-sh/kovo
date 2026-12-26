@@ -52,7 +52,7 @@ import { causalMissRejection, evaluateCausalProofWithKis } from './causal/produc
 import { derivePersonaTenancy } from './support/prove-exchange-custody-leaves.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
-  bracketPeerOf,
+  selectDischargingPeer,
   captureOn,
   discoverPeerRow,
   liveOwnedRowsOf,
@@ -345,7 +345,7 @@ export async function bracketDbRowReadPreWindow(
     body: hop.resolvedBody,
   })
   const anon = preProbeAnonArm(core, state, hop, decoded.operationKey, 'bracket_anon', onCounter)
-  const peer = bracketPeerOf(core, b, liveOwnedIn(b, ['sPre']), hop.persona)
+  const peer = selectDischargingPeer(core, b, liveOwnedIn(b, ['sPre']), hop.persona)
   const peerArm =
     peer === null
       ? null
@@ -460,7 +460,7 @@ async function settleOnce(
   const controls = exchangesBetween(state, sPre.span.endOrder, probeOrder)
   const anon = controls.find(e => e.roleTag === 'anon')
   if (anon === undefined) return unarmed('db_bracket_anon_control_missing')
-  const peer = bracketPeerOf(core, b, liveOwnedIn(b, ['sPre']), probe.actorPersona)
+  const peer = selectDischargingPeer(core, b, liveOwnedIn(b, ['sPre']), probe.actorPersona)
   const outsider = controls.find(e => e.roleTag === 'control' && e.actorPersona === peer)
   if (peer === null || outsider === undefined) return unarmed('db_bracket_outsider_control_missing')
   const owner = b.target.owner

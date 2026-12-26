@@ -4,14 +4,17 @@
  * `read_replay_post_revoke` effect, every arm a string id. A capsule naming any other shape is refused whole.
  */
 import type { TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
+import { closedTagOf, REVOCATIONS } from './kis-closed-tags.ts'
 
 type Scope = TemporalRevocationCausalRequest['revocationScope']
 
 /** A closed revocation scope (the kernel's `RevocationScope<ArmId>`). */
 export function isRevocationScope(v: unknown): boolean {
   if (!isRec(v)) return false
-  switch (v.revocation) {
+  const tag = closedTagOf(REVOCATIONS, v.revocation)
+  switch (tag) {
     case 'logout':
     case 'token_revoke':
       return v.kind === 'credential_revoke' && (v.loginRepeat === null || isStr(v.loginRepeat))
@@ -23,8 +26,10 @@ export function isRevocationScope(v: unknown): boolean {
     case 'grant_revoke':
     case 'share_revoke':
       return v.kind === 'grant_or_share_revoke' && isStr(v.preGrantControl) && isStr(v.grantEvent)
-    default:
+    case 'unrecognized':
       return false
+    default:
+      return assertNever(tag, 'RevocationScope')
   }
 }
 

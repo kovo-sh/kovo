@@ -352,7 +352,10 @@ test('live-seam browser onExchange persists visit write exchanges with their req
       recorded.push(id)
       return id
     })
-    await runtime!.visitPage('anon', `${labOrigin}/form`, { requestGuard: UNGUARDED_REQUESTS })
+    await runtime!.visitPage('anon', `${labOrigin}/form`, {
+      requestGuard: UNGUARDED_REQUESTS,
+      signal: undefined,
+    })
     assert.deepEqual(visitExchangeIds, recorded, 'recorder ids land on the visit exchangeIds')
     const [writeRow, readRow] = recorded.map(id => store.getExchange(ctx.run.id, id)!)
     assert.equal(store.readBlob(writeRow!.reqBodyArtifactId!, ctx.run.id), formBody)

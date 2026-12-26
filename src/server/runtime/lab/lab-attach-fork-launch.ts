@@ -11,8 +11,8 @@
  *     where the primary holds it read-only (a read-only volume with no writer is itself, `readonly`); every primary
  *     tmpfs is the fork's own fresh `--tmpfs` ({@link attachTmpfsMounts}, `nosuid,nodev`); a Postgres fork joins
  *     only its own bridge, unpublished.
- *     The fork runs under the same bounded memory / CPU / PIDs limits as a lab primary
- *     ({@link resolveLabServiceResourceLimits}, clamped by the operator ceilings).
+ *     The fork runs under the live primary's own memory / CPU / PIDs limits, each clamped to the lab ceilings
+ *     ({@link mirrorContainerQuotas}; an unlimited primary's fork runs at the ceiling).
  *   - Ledger: every fork container and cloned volume is named in the run's write-ahead record before it is created
  *     and dropped only once removed; an attach-only record left with nothing to reap is removed.
  *   - Health: {@link waitForForkHealthOrExit} races the fork's HTTP health wait against its container's liveness, so a
@@ -38,9 +38,9 @@ import {
 import type { LabVolumeCloneContent } from './lab-fork-volume-clone.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
-import { labServiceMemoryRequest } from './lab-runner-base.ts'
 import type { LabPrimaryData, LabPrimaryVolume } from './lab-runner-base.ts'
-import { resolveLabServiceResourceLimits } from './lab-runner-boot.ts'
+import { mirrorContainerQuotas } from './lab-runner-boot.ts'
+import type { ContainerQuotas } from './lab-runner-boot.ts'
 
 export type AttachMount =
   | {
@@ -96,6 +96,8 @@ export interface AttachForkTemplate {
   readonly cmd: readonly string[]
   readonly workdir: string
   readonly user: PrimaryUser
+  /** The primary's own cgroup limits, which every fork mirrors. */
+  readonly quotas: ContainerQuotas
   readonly mounts: readonly AttachMount[]
   /** Every primary tmpfs (`Mounts` `Type: tmpfs` and `HostConfig.Tmpfs`, one per target). */
   readonly tmpfs: readonly AttachTmpfsMount[]
@@ -225,13 +227,9 @@ export function isClonedLiveVolume(m: AttachMount, volume: AttachForkVolumeMount
   )
 }
 
-/** The cgroup limits of every attach fork primary: the lab primary defaults under the operator's `KOVO_LAB_MAX_*`. */
-export const attachForkResourceLimits = (env: NodeJS.ProcessEnv) =>
-  resolveLabServiceResourceLimits({ memoryLimit: labServiceMemoryRequest({}, {}, true) }, {}, env)
-
 /**
- * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): bounded
- * cgroup limits, every mount swapped for the fork's own (the SQLite data volume's clone, or one of `ownMounts`:
+ * The fork's hardened `docker run` argv (every value from the inspected primary rides as one argv element): the
+ * primary's cgroup limits under the lab ceilings, every mount swapped for the fork's own (the SQLite data volume's clone, or one of `ownMounts`:
  * a live mount with neither throws), and each primary tmpfs as the
  * fork's own `--tmpfs` (one colliding with any other fork mount target throws).
  */
@@ -255,7 +253,7 @@ export function buildAttachForkRunArgs(input: {
   readonly env: NodeJS.ProcessEnv
 }): string[] {
   const { template: t } = input
-  const limits = attachForkResourceLimits(input.env)
+  const limits = mirrorContainerQuotas(t.quotas, input.env)
   const labels = {
     [LAB_LABELS.lab]: '1',
     [LAB_LABELS.run]: input.runId,
@@ -448,9 +446,13 @@ export async function waitForForkHealthOrExit(
   const { origin, healthPath, timeoutMs, containerName } = input
   const race = new AbortController()
   const raced = AbortSignal.any([signal, race.signal])
-  const health = waitForHealthCheck(origin, healthPath, timeoutMs, Date.now(), raced).then(
-    () => ({ kind: 'healthy' }) as const,
-  )
+  const health = waitForHealthCheck(
+    origin,
+    healthPath,
+    timeoutMs,
+    { kind: 'ephemeral_fork' },
+    raced,
+  ).then(() => ({ kind: 'healthy' }) as const)
   const exit = watchForkExit(docker, containerName, raced)
   const first = await Promise.race([health, exit]).then(
     outcome => ({ kind: 'settled', outcome }) as const,

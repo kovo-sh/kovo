@@ -245,13 +245,14 @@ function normalizeHttpArgs(scriptArgs: unknown[]): NormalizedProveHttpCall {
   ) {
     throw misuse('"headers" must be a plain object')
   }
-  const headers: Record<string, string> = {}
+  const headerFields = new Map<string, string>()
   for (const [k, v] of realmHeaders ?? Object.entries(rawHeaders ?? {})) {
     // Only a host primitive is ever coerced; a record (a structured mint, a nested object, a function stand-in) never
     // is (its `toString` / `valueOf` would run here): name the field to send instead.
-    if (v === null || v === undefined || isPrimitive(v)) headers[k] = String(v)
+    if (v === null || v === undefined || isPrimitive(v)) headerFields.set(k, String(v))
     else throw misuse(`"headers.${k}" must be a string, number, or boolean`)
   }
+  const headers = Object.fromEntries(headerFields)
   applyCookies(headers, raw['cookies'])
   const { body, wire } = normalizeBody(raw, headers)
   const method = optionalString(raw, 'method')

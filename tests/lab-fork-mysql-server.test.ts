@@ -31,6 +31,7 @@ import {
   startForkIsolation,
   stopForkIsolation,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import type { ForkIo, ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   MARIADB_ADAPTER,
@@ -638,6 +639,7 @@ test('mounts: packaged socket dirs and a writable shared datadir refuse; a mutua
           primaryMounts: primary,
           livePgMounts: liveMounts,
           otherMounts: [],
+          mountCache: new LabForkMountCache(),
           unixSocketDirs: ['/run/mysqld'],
           signal,
         },

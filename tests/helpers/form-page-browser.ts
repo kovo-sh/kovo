@@ -3,6 +3,7 @@
  * and posts the page's form when Enter is pressed in its field.
  */
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
+import { evaluateFieldOf } from './auth-browser-driver-fake.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
 
 /** The attribute in a selector of the driver that says which field it looks for. */
@@ -69,6 +70,8 @@ export async function formPageBrowser(): Promise<AuthBrowserDriver> {
         if (shown() !== (state === 'visible')) throw new Error(`not ${state}`)
       },
       fill: async (value: string) => void (filled = value),
+      evaluateAll: evaluateFieldOf({}),
+      pressSequentially: async (value: string) => void (filled += value),
       ...{ click: submit, press: submit },
     }
     return self

@@ -36,6 +36,7 @@ import {
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
+import { custodyStamps } from './helpers/live-denial-sequential.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const TENANT = 'tenant-a'
@@ -171,7 +172,7 @@ function ledgerOf(owner: string, denied: string): LiveRoleDenialLedger {
       responseHeaders: { 'content-type': 'application/json' },
       responseBody: JSON.stringify({ id: 'crs-41', name: 'algebra' }),
       attestedAuthHeaders: ['cookie'],
-      sessionGeneration: `gen-${who}`,
+      ...custodyStamps({ sessionGeneration: `gen-${who}` }),
       ...o,
     })
   live('w-own', owner, {})

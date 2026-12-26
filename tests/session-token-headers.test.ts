@@ -43,6 +43,7 @@ import { toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
 import { CREDENTIAL_PROVENANCE_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { signInAt } from './helpers/form-login-driver.ts'
 import { issuedHeaderLab, type IssuedHeaderApp } from './helpers/issued-header-lab.ts'
 import {
   ScriptedSignInManager,
@@ -469,6 +470,190 @@ test('every value the sign-in issued is a candidate, whatever its name or shape:
   // No sign-in request in the capture, or an origin the persona's credentials may not go to.
   assert.deepEqual(captured([page({ 'x-user-token': token })]), {})
   assert.deepEqual(captured([signIn({}, body), page({ 'x-user-token': token })], false), {})
+})
+
+test('a session header issued by a request after the sign-in is a candidate; an echoed one of the page never is', () => {
+  const token = 'Zk4vQ9sLw2Xn7Rb1'
+  const signIn = exchange(
+    'POST',
+    '/login',
+    {},
+    { requestBody: { email: EMAIL, password: PASSWORD } },
+  )
+  const trade = exchange('GET', '/api/session', {}, { body: { session: token } })
+  const page = (sent: Record<string, string>, body?: unknown) =>
+    exchange('GET', '/api/me', sent, { body })
+  const sent = { 'x-app-session': token }
+  assert.deepEqual(captured([signIn, trade, page(sent)]), { [APP]: sent })
+  // Before the sign-in, or from an answer that failed, nothing is issued.
+  assert.deepEqual(captured([trade, signIn, page(sent)]), {})
+  assert.deepEqual(captured([signIn, { ...trade, status: 403 }, page(sent)]), {})
+  // An app that repeats a header the page chose issued nothing, however often the page sends it again.
+  const device = { 'x-device': 'device-5f2c81aa' }
+  const echo = page(device, { device: device['x-device'] })
+  assert.deepEqual(captured([signIn, echo]), {})
+  assert.deepEqual(captured([signIn, echo, echo]), {})
+  assert.deepEqual(captured([signIn, echo, trade, page({ ...device, ...sent })]), { [APP]: sent })
+})
+
+/** Sign in to an app that gives its session header in a second request; `issue` is the value of the `n`th one. */
+async function tradedSession(
+  t: TestContext,
+  issue: (n: number) => string,
+  cookies: ReadonlyArray<{ name: string; value: string }> = [],
+) {
+  let issued = 0
+  const current = new Set<string>()
+  const cookie = cookies.map(({ name, value }) => `${name}=${value}`).join('; ')
+  const { origin } = await listenDisposable(t, (req, res) => {
+    req.resume()
+    const trades = req.url === '/api/session'
+    if (trades) current.add(issue((issued += 1)))
+    const sent = String(req.headers['x-app-session'])
+    const allowed =
+      req.url !== '/api/me' || (cookie === '' ? current.has(sent) : req.headers.cookie === cookie)
+    res.writeHead(allowed ? 200 : 401, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(trades ? { session: issue(issued) } : {}))
+  })
+  const jar: Record<string, string> = cookie === '' ? {} : { cookie }
+  return await signInAt(origin, {
+    launchBrowser: scriptedSignInBrowser(origin, {
+      cookies,
+      signedIn: async send => {
+        const { body } = await send('GET', '/api/session', jar)
+        const { session: value } = JSON.parse(body) as { session: string }
+        await send('GET', '/api/me', { ...jar, 'x-app-session': value })
+      },
+    }),
+  })
+}
+
+test('a two-step sign-in keeps the x-app-session its second request issued', async t => {
+  const held = await tradedSession(t, session)
+  if (held instanceof Error) throw held
+  assert.ok(JSON.stringify(held.headerCustody?.minted).includes('x-app-session'))
+  assert.ok(JSON.stringify(held).includes(session(2)), 'the second sign-in of the pair is kept')
+})
+
+test('a static header value from a second request is refused as repeated, and cookies stay the session', async t => {
+  const refused = await tradedSession(t, () => PROJECT)
+  assert.ok(refused instanceof Error)
+  assert.match(refused.message, /repeated_value/)
+  const sid = { name: 'sid', value: 'loopback_session_0123456789abcdef' }
+  const held = await tradedSession(t, () => PROJECT, [sid])
+  if (held instanceof Error) throw held
+  assert.equal(held.headerType, 'cookie')
+  assert.equal(held.value, `sid=${sid.value}`)
+  assert.deepEqual(held.headerCustody?.minted, {})
+})
+
+/** A cookie app whose `POST /rpc` answers with a workspace id the page then sends back; `GET /api/session` is `probe`'s. */
+async function laterSelector(
+  t: TestContext,
+  by: 'sign_in' | 'data_call',
+  probe: (headers: IncomingMessage['headers']) => number = () => 200,
+) {
+  const { origin } = await listenDisposable(t, (req, res) => {
+    req.resume()
+    const issues = req.url === (by === 'sign_in' ? '/auth/sign_in' : '/rpc')
+    const status = req.url === '/api/session' ? probe(req.headers) : 200
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(issues ? { workspace: PROJECT } : {}))
+  })
+  const sid = { name: 'sid', value: 'loopback_session_0123456789abcdef' }
+  const jar = { cookie: `${sid.name}=${sid.value}` }
+  return await signInAt(origin, {
+    launchBrowser: scriptedSignInBrowser(origin, {
+      cookies: [sid],
+      signedIn: async send => {
+        await send('POST', '/rpc', jar, '{}')
+        const selected = { ...jar, 'x-workspace-id': PROJECT }
+        await send('POST', '/rpc', selected, '{}')
+        await send('GET', '/api/session', selected)
+      },
+    }),
+  })
+}
+
+test('a selector a later data call issued never costs a cookie session no page can prove', async t => {
+  const held = await laterSelector(t, 'data_call')
+  if (held instanceof Error) throw held
+  assert.equal(held.headerType, 'cookie')
+  assert.equal(held.value, 'sid=loopback_session_0123456789abcdef')
+  assert.deepEqual(held.headerCustody?.minted, {}, 'the selector is no credential')
+})
+
+test('cookies stay unproven beside a header the sign-in issued, or one a private page answered to', async t => {
+  const signInIssued = await laterSelector(t, 'sign_in')
+  assert.ok(signInIssued instanceof Error)
+  assert.match(signInIssued.message, /no_private_witness/)
+  // The page reads the header and never the cookie, so the cookie is no session, whoever issued the header.
+  const headerOnly = await laterSelector(t, 'data_call', headers =>
+    headers['x-workspace-id'] === PROJECT ? 200 : 401,
+  )
+  assert.ok(headerOnly instanceof Error)
+  assert.match(headerOnly.message, /repeated_value/)
+})
+
+test('a harmless cookie never stands in for a session header a second request issued, whatever signed-out GETs answer', async t => {
+  /** Signs in in two steps; only `x-app-session` is ever a credential. `probe` answers `GET /api/me` without it. */
+  const signIn = async (probe: number | 'no_get' | 'dropped', issue = session) => {
+    let trades = 0
+    const live = new Set<string>()
+    const { origin } = await listenDisposable(t, (req, res) => {
+      req.resume()
+      const allowed = live.has(String(req.headers['x-app-session']))
+      if (req.url === '/api/trade') live.add(issue((trades += 1)))
+      // The page's own request is answered; every replay of it (which carries no `x-page`) loses its connection.
+      if (probe === 'dropped' && req.url === '/api/me' && !req.headers['x-page'])
+        return void req.socket.destroy()
+      const refusal = typeof probe === 'number' ? probe : 401
+      const status = req.url === '/api/me' && !allowed ? refusal : 200
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(req.url === '/api/trade' ? { session: issue(trades) } : {}))
+    })
+    const jar = { cookie: 'locale=en' }
+    const held = await signInAt(origin, {
+      launchBrowser: scriptedSignInBrowser(origin, {
+        cookies: JUNK,
+        signedIn: async send => {
+          const { body } = await send('POST', '/api/trade', jar, '{}')
+          const { session: value } = JSON.parse(body) as { session: string }
+          const sent = { ...jar, 'x-app-session': value, 'x-page': '1' }
+          await send('POST', '/rpc', sent, '{}')
+          if (probe !== 'no_get') await send('GET', '/api/me', sent)
+        },
+      }),
+    })
+    return { held, trades }
+  }
+  const refuses = async (
+    probe: Parameters<typeof signIn>[0],
+    reason: RegExp,
+    signIns: number,
+    issue = session,
+  ) => {
+    const { held, trades } = await signIn(probe, issue)
+    assert.ok(held instanceof Error, String(probe))
+    assert.match(held.message, reason)
+    assert.equal(trades, signIns, String(probe))
+  }
+  await Promise.all([
+    // The page opens to the header and not to the cookie: no second sign-in is needed to refuse the cookie.
+    ...[403, 404, 400].map(status => refuses(status, /no_private_witness/, 1)),
+    // A value that repeats changes nothing about that, and a replay that failed told nothing.
+    refuses(403, /no_private_witness/, 1, () => PROJECT),
+    refuses('dropped', /replay_failed/, 1),
+    // No replay at all, or only of a public page: the second sign-in shows that the header is minted.
+    refuses('no_get', /no_private_witness/, 2),
+    refuses(200, /no_private_witness/, 2),
+  ])
+  // The twin only a repeated value tells from it: a workspace id, so the cookies are the session.
+  const { held, trades } = await signIn('no_get', () => PROJECT)
+  if (held instanceof Error) throw held
+  assert.equal(trades, 2)
+  assert.equal(held.headerType, 'cookie')
+  assert.deepEqual(held.headerCustody?.minted, {})
 })
 
 test('a page that retries a refused write for as long as it is open leaves room for the next session header', async () => {

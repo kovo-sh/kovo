@@ -39,7 +39,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
-import { FORK_ALIVE, NO_FORK_DB, NO_WARM_RESET } from './helpers/fork-db-ports.ts'
+import { FORK_ALIVE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = requireCanonicalOrigin('http://127.0.0.1:4021')
 const ASSETS = 'http://127.0.0.1:4022'
@@ -174,7 +174,7 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
                   forkId,
                   origin: 'http://127.0.0.1:41001',
                   fsSentinel: { kind: 'not_mounted' },
-                  warmReset: NO_WARM_RESET,
+                  ...FRESH_FORK_POD,
                   isAlive: FORK_ALIVE,
                   dbSnapshots: NO_FORK_DB,
                   dispose,

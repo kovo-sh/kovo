@@ -4,17 +4,30 @@
  * structural codes): done rules (`fp>=1` -> twin_fp, `status=fail|premature` -> cell_failed) and live-tick rules
  * over numeric counters (twin FP, sandbox exit-127, zero-prove stall, reject cliff). Crash output (a scan error exit, a
  * nonzero `failed=` tally, a fatal V8 abort) is `cell_failed` too, so a crashed cell never settles GREEN.
+ *
+ * Target and model text is echoed into the same stream, so every marker must head its line, and a `[contract-trip]` line
+ * (which aborts the run with no LLM in the loop) must also carry this attempt's `KOVO_RUN_TAG` and `tripNonce`.
  */
 
-export const STRUCTURAL_CODES = Object.freeze([
+const STRUCTURAL_CODES = Object.freeze([
   'SMOKE_PREFLIGHT_FAIL',
   'FAIRNESS_VIOLATION',
   'PREMATURE_NON_BUDGET_STOP',
   'TARGET_LIVENESS_LOST',
   'TWIN_CELL_FAILED',
 ] as const)
+/** Producer tags heading a progress line (`[arena-race] `, `[arena-cluster] `). */
+const LINE_HEAD = String.raw`^\s*(?:\[[\w.:-]+\]\s+)*`
 /** Cell completion marker: `[cell-done]` (arena-race) or bare `cell-done` (`[arena-cluster] cell-done ...`). */
-const CELL_DONE_RE = /(?:\[cell-done\]|\bcell-done\b)/
+const CELL_DONE_RE = new RegExp(String.raw`${LINE_HEAD}(?:\[cell-done\]|cell-done)(?:\s|$)`)
+/** A code heading its line, or the scorecard's `fairness: <code>` / `INCONCLUSIVE (<code>: ...)` banners. */
+const STRUCTURAL_RE = new RegExp(
+  String.raw`${LINE_HEAD}(?:fairness: |INCONCLUSIVE \()?(${STRUCTURAL_CODES.join('|')})\b`,
+)
+const TRIP_PREFIX_RE = /^\[contract-trip\] /
+/** `[contract-trip] tag=<tag> nonce=<nonce> run=<run> sev=<severity> id=<contract id>[ <facts>]`. */
+const TRIP_RE =
+  /^\[contract-trip\] tag=(\S+) nonce=(\S+) run=\S+ sev=(?:hard_abort|soundness) id=([\w.-]+)(?:\s|$)/
 /** Live `[cell-tick]` heartbeat marker (`scripts/lib/arena-cell-tick.ts` `formatCellTick`). */
 const CELL_TICK_RE = /^\s*\[cell-tick\]\s+(\S+)\s/
 
@@ -47,8 +60,15 @@ const CRASH_RULES: readonly (readonly [RegExp, string])[] = Object.freeze([
   ],
 ])
 
-/** One classified babysitter event; live ticks also carry the `cell` id. */
+/** What an authentic `[contract-trip]` line must carry: this attempt's run tag and its host-only nonce. */
+export interface TripAuth {
+  readonly runTag: string
+  readonly tripNonce: string
+}
+
+/** One classified babysitter event; live ticks also carry the `cell` id, a contract trip its contract id as `code`. */
 type BabysitterEvent =
+  | { kind: 'contract_hard_abort'; code: string; line: string }
   | { kind: 'twin_fp' | 'cell_stall'; code: string; line: string; cell: string }
   | { kind: 'twin_fp' | 'cell_failed' | 'structural_code'; code: string; line: string }
 
@@ -144,13 +164,25 @@ function classifyDone(
 }
 
 /**
- * Classify one output line. Returns null for ordinary output, else `{ kind, code, line }` with kind `twin_fp` |
- * `cell_failed` | `structural_code` | `cell_stall` (live ticks also carry `cell`).
+ * Classify a `[contract-trip]` line. A line with a missing or foreign tag / nonce is target or model text: null, and it
+ * is never read by the other rules either.
+ */
+function classifyTrip(line: string, auth: TripAuth): BabysitterEvent | null {
+  const m = TRIP_RE.exec(line)
+  if (!m || m[1] !== auth.runTag || m[2] !== auth.tripNonce) return null
+  return { kind: 'contract_hard_abort', code: m[3]!, line }
+}
+
+/**
+ * Classify one output line. Returns null for ordinary output, else `{ kind, code, line }` with kind
+ * `contract_hard_abort` | `twin_fp` | `cell_failed` | `structural_code` | `cell_stall` (live ticks also carry `cell`).
  */
 export function classifyLine(
   line: string,
-  thresholds: CellTickThresholds = CELL_TICK_THRESHOLDS,
+  thresholds: CellTickThresholds,
+  auth: TripAuth,
 ): BabysitterEvent | null {
+  if (TRIP_PREFIX_RE.test(line)) return classifyTrip(line, auth)
   if (CELL_TICK_RE.test(line)) return classifyCellTick(line, thresholds)
   if (CELL_DONE_RE.test(line)) {
     const kv = parseKv(line)
@@ -159,6 +191,6 @@ export function classifyLine(
   }
   const crash = CRASH_RULES.find(([re]) => re.test(line))
   if (crash) return { kind: 'cell_failed', code: crash[1], line }
-  const code = STRUCTURAL_CODES.find(c => line.includes(c))
+  const code = STRUCTURAL_RE.exec(line)?.[1]
   return code ? { kind: 'structural_code', code, line } : null
 }

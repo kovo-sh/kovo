@@ -145,7 +145,13 @@ export async function proveLabRuntime(
     healthPath: input.explicitHealthPath || LAB_HEALTH_PATH_DEFAULT,
     retarget: port => writeLabProxyTarget(input.proxyDir, input.primary.containerName, port),
     probe: (path, timeoutMs, startedAtMs) =>
-      waitForHealthCheck(input.origin, path, timeoutMs, startedAtMs, params.signal),
+      waitForHealthCheck(
+        input.origin,
+        path,
+        timeoutMs,
+        { kind: 'target', startedAtMs },
+        params.signal,
+      ),
     timeoutMs: input.healthTimeoutMs,
     signal: params.signal,
   }).catch(async (err: unknown) => {
@@ -200,16 +206,65 @@ export function labBootTimeoutMs(
   )
 }
 
+/** The most memory and PIDs one lab container may be given: the operator's `KOVO_LAB_MAX_*`, else the registered defaults. */
+function labResourceCeilings(env: NodeJS.ProcessEnv): { memoryMb: number; pids: number } {
+  const memoryMb = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
+  // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
+  const pids = Number(env.KOVO_LAB_MAX_PIDS_LIMIT)
+  return {
+    memoryMb: memoryMb
+      ? Math.max(128, Math.min(MAX_LAB_CONTAINER_MEMORY_BYTES / 1024 ** 2, memoryMb))
+      : MAX_LAB_MEMORY_LIMIT_MB,
+    pids:
+      Number.isInteger(pids) && pids > 0
+        ? Math.max(32, Math.min(MAX_LAB_CONTAINER_PIDS, pids))
+        : MAX_LAB_PIDS_LIMIT,
+  }
+}
+
+/** One cgroup limit of a running container, as its engine reports it. */
+export type ContainerQuota =
+  | { readonly kind: 'limited'; readonly amount: number }
+  | { readonly kind: 'unlimited' }
+
+/** The cgroup limits a running container holds: memory in bytes, CPU in whole CPUs, and PIDs. */
+export interface ContainerQuotas {
+  readonly memoryBytes: ContainerQuota
+  readonly cpus: ContainerQuota
+  readonly pids: ContainerQuota
+}
+
+/** A live container's own limits as a lab container's: each clamped to its ceiling, an unlimited one at the ceiling. */
+export function mirrorContainerQuotas(
+  { memoryBytes, cpus, pids }: ContainerQuotas,
+  env: NodeJS.ProcessEnv,
+): LabServiceResourceLimits {
+  const ceilings = labResourceCeilings(env)
+  return resolveLabServiceResourceLimits(
+    {
+      memoryLimit:
+        memoryBytes.kind === 'limited' ? `${memoryBytes.amount}b` : `${ceilings.memoryMb}m`,
+      cpus: String(cpus.kind === 'limited' ? cpus.amount : MAX_LAB_CPUS),
+      pidsLimit: pids.kind === 'limited' ? pids.amount : ceilings.pids,
+    },
+    {},
+    env,
+  )
+}
+
+export interface LabServiceResourceLimits {
+  readonly memoryLimit: string
+  readonly cpus: string
+  readonly pidsLimit: number
+}
+
 /** Resolve bounded memory, CPU, and PIDs limits for a local-lab service container. */
 export function resolveLabServiceResourceLimits(
   service: Pick<LabServiceSpec, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
   labConfig: Pick<LabConfig, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
   env: NodeJS.ProcessEnv,
-): { memoryLimit: string; cpus: string; pidsLimit: number } {
-  const maxMemMbRaw = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
-  const maxMemMb = maxMemMbRaw
-    ? Math.max(128, Math.min(MAX_LAB_CONTAINER_MEMORY_BYTES / 1024 ** 2, maxMemMbRaw))
-    : MAX_LAB_MEMORY_LIMIT_MB
+): LabServiceResourceLimits {
+  const { memoryMb: maxMemMb, pids: maxPids } = labResourceCeilings(env)
   const rawMemory = (service.memoryLimit ?? labConfig.memoryLimit ?? '').trim()
   const parsedMemMb = parseDockerMemoryLimitMb(rawMemory)
   const memoryLimit =
@@ -226,12 +281,6 @@ export function resolveLabServiceResourceLimits(
         : fixedCpus
       : DEFAULT_LAB_CPUS
 
-  // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
-  const maxPidsRaw = Number(env.KOVO_LAB_MAX_PIDS_LIMIT)
-  const maxPids =
-    Number.isInteger(maxPidsRaw) && maxPidsRaw > 0
-      ? Math.max(32, Math.min(MAX_LAB_CONTAINER_PIDS, maxPidsRaw))
-      : MAX_LAB_PIDS_LIMIT
   const rawPids = service.pidsLimit ?? labConfig.pidsLimit
   const pidsLimit =
     typeof rawPids === 'number' && Number.isFinite(rawPids) && rawPids > 0
