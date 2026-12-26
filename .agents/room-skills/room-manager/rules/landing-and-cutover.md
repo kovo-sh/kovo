@@ -40,7 +40,7 @@ Before merging `agents/c<N>-cutover` unconditionally ON to `main` (with every le
 
 ## Post-Wave 4-Lens Seam Audit Exit Gate
 
-A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
+A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens audit passes all-`live` (`file:line` evidence per Edge ID; any `hollow`/`broken` edge or surviving legacy path routes back to its Owning Stream). Point the lenses at an unmerged cutover branch with `--audit-branch <ref>` (or per-job `"auditBranch"` in the `--dag`) (local only; where `local` is parked, use `--pool remote` and `--attach` the branch diff) instead of running research lenses on `main` ([`recipes.md`](../recipes.md)).
 
 | Lens                                     | Model   | Checks                                                                                                  |
 | :--------------------------------------- | :------ | :------------------------------------------------------------------------------------------------------ |

@@ -81,7 +81,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
   - `<pino-decision tag='TAG' pick='a'>what happens now, in one sentence.</pino-decision>` — chip plus sentence.
   - No question card: `<pino-decision tag='TAG'>what was decided (item one, item two, item three) and what follows.</pino-decision>` — a bracketed list of 3+ items, or a long `;` list, shows as bullets.
   - Several decisions: one line each, adjacent, no prose between them (they merge into one "Decided (N)" block).
-  - Avoid: wrapping the line in backticks, putting it inside a `<pino-…>` card or mid bullet list, and writing `pending` (state open questions in prose or keep the card open).
+  - Avoid: wrapping the line in backticks, putting it inside a `<pino-…>` card or mid bullet list, and writing `pending` (keep the question's card open).
 - **Handoffs:** the first line of the `<pino-msg>` body is a plain ask of 8 words or fewer (40 characters or fewer) — that line is the card title and fits one phone line. Keep the body to about 5 lines or a small table with only what the target needs (exact paths, IDs, flags, and codes), using **bold labels, never `##` headings** (a heading ends the card). Put the user's ask in one paraphrased line (e.g. `**Ask (Will):** wants fewer, shorter handoffs` — never a verbatim quote), copy `<pino-decision>` tags when they are the authority for the work, and link a brief file for any long material.
 - **Structure & readability:** use `##` headings past one screen, put >3 parallel items in a list or table with a `Status` column (Pino turns statuses into chips), keep paragraphs to ≤ 3 sentences, use `**Verdict:**` or `> [!VERDICT]` for conclusions, and link files as `[x.ts:12](file:///abs/path#L12)` rather than raw paths.
 - **Work started → launch card:** when you start or dispatch work, write `<pino-launch what='…' ref='task-…' waits='…' then='…'>` with one `<job ref='task-…'>` row per item (subject first in **bold**, 8 words or fewer, detail in `note='…'`), plus `<queued>` and `<also>` rows; `<needs-you>` only for a real ask; when you can estimate, add `eta='~20m'` on `<job>`/`<queued>` rows (`<also>` and `<needs-you>` rows ignore it; values over 16 characters are cut). Example: `<job ref='task-4856'>**App A** run</job>`.
@@ -107,9 +107,9 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 1. Start/rename → `swarm(action="title", ...)`.
 2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → `@meta-agent-docs-skills`, whose only author is Gemini Neon ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
 3. `exit 42` / quota / capacity → escalate that stream only; OOM `137` → auto 32G retry; split on `OOM_SPLIT_WARNING`.
-4. Live count, queue or status question → fresh Helium `research` lookup, never memory. Hard or design call → one-shot `consult-neon` on Neon (High), never Helium, then kill.
+4. Live count, queue or status question, or a hard or design call → [`rules/host-model-and-consults.md`](rules/host-model-and-consults.md).
 5. Verified branch → `scripts/merge-stream.sh` / merge train; cutover → flip gate + 4-lens seam audit.
 6. Batch running → ~30m pulse, hourly consult, Proactive Reflexes, `run-babysitter.mjs` on long runs.
 7. Nothing actionable → backfill check, then `swarm_wait(since=<last_seq>)` ([`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)).
 8. Neutral/diagnostic question → answer factually and stop; card any direction change (omitting `recommended` on [`rules/human-only-decisions.md`](rules/human-only-decisions.md)).
-9. Reply carries a card → prose adds at most one lead sentence; never restate the card.
+9. Reply carries a card → follow **Once** in [Write for Pino](#write-for-pino) (update, result, incident and launch cards get no prose unless the user asked a question); never restate the card.

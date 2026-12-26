@@ -19,7 +19,7 @@ node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --effor
 # Codebase research / forensics / architecture lookups (read-only: Read,Grep,Glob,Agent; --out written locally)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --out "$OUT"
 
-# Read-only seam audit of an unmerged branch (research/review only; local detached worktree of <ref> + <ref>.diff vs main, removed on exit)
+# Read-only seam audit of an unmerged branch (research/review only; local detached worktree of <ref> + <ref>.diff vs main, removed on exit; fails with LOCAL_POOL_DISABLED where local is parked: use --pool remote and --attach the diff)
 node scripts/kovo-dispatch.mjs --stream "$STREAM" --prompt-file "$BRIEF" --mode research --audit-branch agents/c<N>-cutover --out "$OUT"
 #   --dag: per-job "auditBranch": "<ref>" (not combinable with --target-mirror)
 
@@ -50,7 +50,7 @@ node scripts/kovo-dispatch.mjs --stream "$SLUG" --prompt-file "$BRIEF" --mode re
 ```
 
 - **Codex CLI backend (`scripts/lib/dispatch-codex.mjs`):** `--model sol` (`sol-fast` = legacy alias) = `gpt-6.2-sol`; `sol-6` = `gpt-6-sol` + `-c daybreak=true`; `sol-61` = `gpt-6.1-sol`; `astra` = `gpt-6.3-astra`; any `gpt-6.<n>-*` passes through. All Codex aliases use the standard (non-fast) tier by default; `--service-tier fast` (or `priority` | `flex`) is an explicit opt-in. Modes: `research` (`-s read-only`), `ops` and `implement` (`--yolo`; implement runs on `agents/<stream>` and the host commits the clean diff), **`review` rejected** (R3-05 Opus pin). Placed local when the local node is `codexAttested` (the default), else over SSH on attested remote nodes; no attested node → `CODEX_AUTH_MISSING` (`CODEX_LOCAL_DISABLED_NO_ATTESTED_REMOTE` when `local` is parked) (`~/.codex/auth.json` is never copied or synced to workers); skips Claude quota gate; non-zero exit → next ladder tier (keep hardware-key / auth failures distinct from safety stops).
-- **Pool & flags:** `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. When `compute-pool.json` disables `local` (devbox), `--pool local` fails closed (`LOCAL_POOL_DISABLED`): use `--pool remote` + `--attach`. Existing local `agents/<stream>` pins to `local` (resume in place). `implement` jobs auto-merge via `scripts/lib/merge-train-queue.mjs` unless `--hold` / `"hold": true`; kernel diffs need `--allow-kernel --kernel-review` (details: `--help`).
+- **Pool & flags:** `--pool auto` (default; `local` under CI / `KOVO_POOL_OFF=1`) | `local` | `remote`. When `compute-pool.json` disables `local` (devbox), `--pool local` fails closed (`LOCAL_POOL_DISABLED`): use `--pool remote` + `--attach`. An existing clean `agents/<stream>` resumes remotely from its tip; uncommitted local edits, an unresolvable tip or `--pool local` pin it to `local`. `implement` jobs auto-merge via `scripts/lib/merge-train-queue.mjs` unless `--hold` / `"hold": true`; kernel diffs need `--allow-kernel --kernel-review` (details: `--help`).
 
 ## 2. Bridge Internals & Per-Worker Memory Caps (`scripts/dispatch-worker.mjs`)
 
@@ -94,8 +94,9 @@ Runs `opencode run --format json -m opencode-go/deepseek-v4.1-flash --auto --arc
 # ~/.config/guardian-fixtures/*.key all stay local-only — see .agents/skills/pool-onboarding/SKILL.md)
 git -c credential.helper='!gh auth git-credential' push origin main
 
-# Drain the merge train — `@merge-ops` only; coordinator rooms never run merge-queue-daemon.mjs
+# Enqueue verified branch (`@merge-ops` / `@meta-agent-docs-skills`; coordinator uses `scripts/merge-stream.sh`)
 node scripts/lib/merge-train-queue.mjs enqueue --branch <b>   # per branch
+# Drain the merge train — `@merge-ops` only; coordinator rooms never run merge-queue-daemon.mjs
 node scripts/merge-queue-daemon.mjs --drain --push
 
 # Cluster red merged-tree gate / Opus BLOCKED_OPUS_REVIEW into disjoint leased micro-repairs + serialized ratchet
@@ -106,7 +107,7 @@ node scripts/kovo-dispatch.mjs --dag <dag.json> [--target-branch agents/c<N>-cut
 # Babysit every long run (rules/proactive-reflexes.md #10)
 node scripts/run-babysitter.mjs [--nodes <w1,w2>] [--out <incident.json>] -- <command>
 
-# Live multi-tool provider canary before wide matrices (<60s)
+# Live multi-tool provider canary before wide matrices (<60s) — `@foundry-warm-farm-ops` only
 node scripts/preflight-provider-canary.mjs
 
 # Velocity watchdog — `@qa-bug-hunt-hygiene-ops` only; coordinator rooms hand it the stalled DAG id instead
