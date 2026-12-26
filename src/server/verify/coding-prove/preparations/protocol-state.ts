@@ -22,6 +22,7 @@ import {
 } from '../prove-protocol-state-contracts.ts'
 import {
   anonReplayOfRole,
+  armBystanderAnonRead,
   armOrderedControlAfter,
   armRedemptionControls,
   armRoleAnonReplay,
@@ -100,11 +101,14 @@ const HOST_LEGS: Readonly<Record<ProtocolSubOracle, ProtocolHostLegs>> = {
     beforeSettle: anonReplayOfRole(() => contractOf('jwt_oauth_bypass'), 'probe'),
   },
   // Hook 2 (control = bystander alive read, observe = victim reads): the ordered `controlAfter` replay, strictly after
-  // `victimAfter`.
+  // `victimAfter`, then the bystander read's anonymous replay (`anonControl`).
   forced_session_invalidation: {
     ...NO_LEGS,
-    beforeSettle: (core, state) =>
-      armOrderedControlAfter(core, state, contractOf('forced_session_invalidation')),
+    beforeSettle: async (core, state) => {
+      const contract = contractOf('forced_session_invalidation')
+      await armOrderedControlAfter(core, state, contract)
+      await armBystanderAnonRead(core, state, contract)
+    },
   },
 }
 
