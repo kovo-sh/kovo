@@ -78,6 +78,7 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput,
 } from './kis-causal-capsule.ts'
+import { authzCoreParses, type KisAuthzCoreCapsule } from './kis-authz-core-shape.ts'
 import { parseHostGapCapsule, type KisHostGapSnapshotV1 } from './kis-host-gap-capsule.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
@@ -109,6 +110,12 @@ export {
 
 export const KIS_SCHEMA_VERSION = 1 as const
 export { KIS_ARM_IDENTITY_SCHEMA_VERSION } from './kis-arm-identity.ts'
+export {
+  captureAuthzEffectSnapshot,
+  captureWireRbacSnapshot,
+  hydrateAuthzEffectInput,
+  hydrateWireRbacInput,
+} from './kis-authz-core-capsule.ts'
 /**
  * `KernelCallRecorder` tagged-JSON codec id, stamped as `codec` on persisted rows only (Map / Set / byte values survive
  * persistence); legacy rows carry no stamp and decode as plain JSON.
@@ -266,6 +273,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
   readonly headerContract?: never
   readonly causal?: never
+  /** The AuthZ core input judged over `facts` (`authz_effect` / `wire_rbac`; absent on every other oracle). */
+  readonly authzCore?: KisAuthzCoreCapsule
 }
 /** Plain host witness of a persisted wire exchange (the symbol brand + seal never survive JSON; hydrate re-mints both). */
 export interface KisWireWitness {
@@ -712,7 +721,7 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   }
   // P2-2B-5: the legacy `oob_custody` capsule family is retired (OOB rounds replay as causal capsules only).
   if (v.oobCustody !== undefined) return null
-  if (!scenarioCapsuleParses(v)) return null
+  if (!scenarioCapsuleParses(v) || !authzCoreParses(v)) return null
   // PGI E5: a recorded run-grant custody plane decodes whole (canonically re-encoded) or the capsule is refused.
   const custody = decodeCustodyPlane(v)
   if (custody.kind === 'malformed') return null

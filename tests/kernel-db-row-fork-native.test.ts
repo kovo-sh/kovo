@@ -334,7 +334,7 @@ describe('the effect projector over a signed DB bracket', () => {
     }
     const ledger = hops.map(h => h.at)
     const attested: AttestedRound = {
-      ...{ view: p.view, hops, ledger, canaries: [], canaryLeaves: [] },
+      ...{ view: p.view, rawExchanges: req.ledger, hops, ledger, canaries: [], canaryLeaves: [] },
       probe: hops.find(h => h.ex.exchangeId === 'probe')!,
       isRead: h => h.ex.method === 'GET',
       universe: {

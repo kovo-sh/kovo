@@ -15,6 +15,7 @@ import type {
 import { sealLiveEvidenceView } from '../../../kernel/evidence-view/seal.ts'
 import type { EvidenceView } from '../../../kernel/evidence-view/types.ts'
 import { buildEvidenceFactGraph } from '../../../kernel/fact-graph/builder.ts'
+import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
 import type { SightingExchange } from '../../../kernel/support/first-sight.ts'
 import {
   projectFactEvidence,
@@ -40,6 +41,8 @@ export const AUTHZ_LIVE_UNIVERSE_ATTESTED = 'coding_prove.authz.canonical_live_u
 
 export interface AttestedRound {
   readonly view: EvidenceView
+  /** The exact fact inputs `view` was sealed over, in host send order: what a capsule of the round records. */
+  readonly rawExchanges: readonly RawFactExchangeInput[]
   readonly universe: StateUniverse
   /** Every hop of the round in host send order. */
   readonly hops: readonly SealedSighting[]
@@ -72,15 +75,16 @@ function roundProjectionOf(
   core: ProveHostCore,
   state: RoundState,
   exchanges: readonly RecordedProveExchange[],
-): FactEvidenceProjection | null {
+): Pick<AttestedRound, 'rawExchanges'> & { readonly p: FactEvidenceProjection | null } {
   // A reading of its own, not a settlement: it counts no sealed envelope.
   const envelope = sealRoundEnvelope({ ...core, onCounter: () => {} }, state)
   const { mintedCanaries } = envelope
-  const graph = buildEvidenceFactGraph({
-    exchanges: authzRoundFacts(envelope, exchanges),
-    mintedCanaries,
-  })
-  return projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
+  // The absent-object controls are the tenancy kernels' own reading of a round; no fact graph (so no view) holds them.
+  const rawExchanges = authzRoundFacts(envelope, exchanges).map(
+    ({ absentAnonControls: _unread, ...fact }): RawFactExchangeInput => fact,
+  )
+  const graph = buildEvidenceFactGraph({ exchanges: rawExchanges, mintedCanaries })
+  return { rawExchanges, p: projectFactEvidence(graph.exchanges, sealLiveEvidenceView) }
 }
 
 /** The round's armed DB write bracket on the arms `p` seals (`null`: none, or one of its arms is not sealed here). */
@@ -115,7 +119,7 @@ export function sealAttestedRound(core: ProveHostCore, state: RoundState): Attes
   if (slot.kind !== 'one') return null
   const sentAt = (id: string): number => state.hostClock.byId.get(id)?.sentOrder ?? 0
   const inOrder = [...state.exchanges].sort((a, b) => sentAt(a.exchangeId) - sentAt(b.exchangeId))
-  const p = roundProjectionOf(core, state, inOrder)
+  const { rawExchanges, p } = roundProjectionOf(core, state, inOrder)
   const hops = p && sealRoundSightings(evidenceFactLog(core.evidence) ?? null, inOrder, p.view)
   const probe = hops?.find(h => h.ex === slot.probe)
   if (!p || !hops || !probe) return null
@@ -139,7 +143,7 @@ export function sealAttestedRound(core: ProveHostCore, state: RoundState): Attes
     universe.kind === 'canonical_live' ? AUTHZ_LIVE_UNIVERSE_ATTESTED : AUTHZ_UNIVERSE_ATTESTED,
   )
   return {
-    ...{ view, isRead, universe, hops, ledger, probe },
+    ...{ view, rawExchanges, isRead, universe, hops, ledger, probe },
     canaries: state.canaries.flatMap(c => hostCanaryOf(c.plaintext) ?? []),
     canaryLeaves: state.canaries.flatMap(c => hostCanaryLeafOf(c.plaintext) ?? []),
     dbWrite: dbWriteOf(state, p, hops, probe),

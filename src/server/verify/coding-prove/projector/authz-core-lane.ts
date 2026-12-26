@@ -13,6 +13,12 @@
 import type { PolicyOpenReason } from '../../../kernel/authz/composite-authz-adapter.ts'
 import type { BoundKernel, WitnessedAuthzOutcome } from '../../../kernel/index.ts'
 import { assertNever } from '../../../run-status.ts'
+import {
+  captureAuthzEffectSnapshot,
+  captureWireRbacSnapshot,
+  type KernelInputSnapshotV1,
+} from '../../replay/kernel-input-snapshot.ts'
+import type { KisAuthzCaptureMeta } from '../../replay/kis-authz-core-capsule.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { proberIdentityAttestationOf } from '../prove-prior-run-custody.ts'
@@ -30,8 +36,12 @@ export type AuthzCoreFamily = 'authz_effect' | 'wire_rbac'
 /** The reject code of a round whose effect is real and whose policy only the source can settle. */
 export const EFFECT_POLICY_OPEN = 'effect_policy_open'
 
-/** A core's evaluation of a built input, on the kernel facade the judge hands it. */
-type CoreJudge = (kernel: BoundKernel) => WitnessedAuthzOutcome
+/** A core over one built input: its evaluation on the kernel facade, and the capsule of that very input. */
+interface CoreJudge {
+  readonly evaluate: (kernel: BoundKernel) => WitnessedAuthzOutcome
+  /** Throws when a capsule cannot carry the round: the round then settles nothing. */
+  readonly capture: (outcome: WitnessedAuthzOutcome) => KernelInputSnapshotV1
+}
 
 /** One family's reading of the round: its build, to be judged by its core. */
 function readingOf(
@@ -44,14 +54,30 @@ function readingOf(
   const judged = <I>(
     build: AuthzCoreBuild<I>,
     judge: (kernel: BoundKernel, input: I) => WitnessedAuthzOutcome,
-  ): AuthzCoreBuild<CoreJudge> =>
-    build.kind === 'input' ? { kind: 'input', input: kernel => judge(kernel, build.input) } : build
+    snapshot: (i: I, o: WitnessedAuthzOutcome, meta: KisAuthzCaptureMeta) => KernelInputSnapshotV1,
+  ): AuthzCoreBuild<CoreJudge> => {
+    if (build.kind !== 'input') return build
+    const { input } = build
+    const meta = { exchanges: round.rawExchanges }
+    return {
+      kind: 'input',
+      input: { evaluate: k => judge(k, input), capture: outcome => snapshot(input, outcome, meta) },
+    }
+  }
   switch (family) {
     case 'authz_effect':
-      return judged(buildAuthzEffectInput(round, identity), (k, i) => k.settleAuthzEffect(i))
+      return judged(
+        buildAuthzEffectInput(round, identity),
+        (k, i) => k.settleAuthzEffect(i),
+        captureAuthzEffectSnapshot,
+      )
     case 'wire_rbac': {
       const own = identity.kind === 'attested' ? [...identity.identities] : []
-      return judged(buildWireRbacInput(round, own), (k, i) => k.settleWireRbac(i))
+      return judged(
+        buildWireRbacInput(round, own),
+        (k, i) => k.settleWireRbac(i),
+        captureWireRbacSnapshot,
+      )
     }
     default:
       return assertNever(family)
@@ -90,7 +116,6 @@ export function settleOnAuthzCore(
   if (round === null) return keep()
   const count = (name: string): void => core.onCounter?.(`coding_prove.authz.${family}.${name}`)
   const reading = readingOf(core, round, family)
-  const { ex } = round.probe
   const opened = (reason: PolicyOpenReason): RoundExecutionResult => {
     const named = openReasonOf(round, reason)
     count(`${EFFECT_POLICY_OPEN}.${named}`)
@@ -116,9 +141,12 @@ export function settleOnAuthzCore(
     port.onCounter?.(`coding_prove.projector.pure_settled.${family}`)
     return judgeKernelWithKis<WitnessedAuthzOutcome, never>(port, {
       family,
-      evaluate: () => reading.input(port.kernel),
+      evaluate: () => reading.input.evaluate(port.kernel),
       veto: () => null,
-      capture: () => ({ kind: 'direct', probeIds: [ex.exchangeId] }),
+      capture: ({ verdict }) => ({
+        kind: 'codec',
+        seal: snapshots => snapshots.onProjectorSettled(reading.input.capture(verdict)),
+      }),
     }).verdict
   })
   const outcome = held.value
