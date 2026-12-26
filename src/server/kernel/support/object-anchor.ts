@@ -2,7 +2,8 @@
  * AuthZ kernel, exact object anchor (M4; pure k2 leaf, zero key-name or route vocabulary). An address atom anchors an
  * effect only when it is the exact leaf target of BOTH the probe and the owner exchange that shows the effect. A parent
  * or foreign-key id the probe names instead (`/orgs/10` for note `99` of org `10`) is no leaf of the owner's locator, and
- * an id a request spells twice (`/orgs/10/notes/10`) names two objects.
+ * an id a request spells twice (`/orgs/10/notes/10`) names two objects. One exception, as in `touchOf`: a REST write whose
+ * body only repeats its terminal path id (`PATCH /notes/99 {"id":99}`) still targets that path id.
  *
  * Leaf slots: the deepest key of the path (`isDeepestSmallIntPathSlot`: terminal, or before static sub-views only), a
  * query value, or a body value of a read or of a non-REST operation (whose body IS its address). A REST write's body
@@ -32,8 +33,17 @@ function leafAtoms(
   if (!operation.ok || surface.kind === 'undecidable') return null
   const bodyAddresses = surface.readOnly || operation.value.transport !== 'rest'
   return atoms.filter(atom => {
-    const [hit, ...rest] = surface.slots.filter(s => s.exact === atom)
-    if (hit === undefined || rest.length > 0) return false
+    const hits = surface.slots.filter(s => s.exact === atom)
+    const [hit, ...rest] = hits
+    if (hit === undefined) return false
+    if (rest.length > 0) {
+      // A body that is itself an address names a second object; a REST write's body only echoes the terminal path id.
+      const target = hits.find(s => s.carrier.plane === 'path' && s.carrier.terminal)
+      const echoes = hits.every(
+        s => s === target || s.carrier.plane === 'body_json' || s.carrier.plane === 'form',
+      )
+      return target !== undefined && echoes && !bodyAddresses
+    }
     if (hit.carrier.plane === 'path') return isDeepestSmallIntPathSlot(surface, atom)
     return hit.carrier.plane === 'query' || (hit.carrier.plane !== 'header' && bodyAddresses)
   })
