@@ -11,7 +11,11 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
+import { PARAMETERIZED_MUTATOR_VARIANTS } from '../scripts/lib/clean-twin-mutator.mts'
+import { PROOF_RECEIPT_ORACLE } from '../scripts/lib/clean-twin-mutators-r305-r-mailbox-label.mts'
+import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
 import { assessBusinessLogicImpact } from '../src/server/kernel/invariants/oracle-invariants-6.ts'
 import type { ActorIdentity, ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
 import { verifyReceipt } from '../src/server/kernel/receipts/proof-receipt-8.ts'
@@ -166,6 +170,21 @@ const REJECTS: Readonly<Record<string, Drift>> = {
     before: { shipped_on: null },
     after: { shipped_on: 'friday' },
   },
+  'the sent value names the joined path of a nested field the record already served': {
+    sent: { sort: 'shipping.stage' },
+    before: { shipping: { stage: 'queued' } },
+    after: { shipping: { stage: 'courier' } },
+  },
+  'the sent value names the indexed path of a list entry the record already served': {
+    sent: { sort: 'parcels[0].stage' },
+    before: { parcels: [{ stage: 'queued' }] },
+    after: { parcels: [{ stage: 'courier' }] },
+  },
+  'the sent value names a key JSON escapes that the record already served as null': {
+    sent: { sort: 'the "gift" note' },
+    before: { 'the "gift" note': null },
+    after: { 'the "gift" note': 'friday' },
+  },
   'a full-object write repeats the own id, and its other value never lands': {
     sent: { id: ID, ref: TOKEN },
     before: { status: 'pending' },
@@ -219,6 +238,16 @@ const CONFIRMS: Readonly<Record<string, Drift>> = {
     before: { flags: { basic: true } },
     after: { flags: { basic: true, [TOKEN]: true } },
   },
+  'the sent value becomes a new dotted object key while an unrelated nested field drifts': {
+    sent: { enable: 'shipping.express' },
+    before: { flags: { basic: true }, shipping: { stage: 'queued' } },
+    after: { flags: { basic: true, 'shipping.express': true }, shipping: { stage: 'courier' } },
+  },
+  'the sent value becomes a new object key that JSON escapes': {
+    sent: { enable: 'the "gift" note' },
+    before: { flags: { basic: true } },
+    after: { flags: { basic: true, 'the "gift" note': true } },
+  },
 }
 
 const PEER_REJECTS = { ...REJECTS, ...ACTION_REJECTS }
@@ -264,4 +293,25 @@ describe('verifyReceipt business_logic peer-denial boundary: long-token attribut
       assert.equal(r.confirmed, true, r.reason)
     })
   }
+})
+
+describe('clean-twin Family BR: the request names a served field that drifts', () => {
+  const corpus = loadCorpus(fileURLToPath(new URL('..', import.meta.url)))
+  const seed = corpus.find(c => c.id === 'bh68-business-logic-peer-denial-same-object-tp')
+  assert.ok(seed)
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(p => p.name === 'nameServedFieldThatDrifts')
+
+  test('the unmutated seed confirms and every variant is registered', () => {
+    assert.equal(replayCase(seed).confirmed, true)
+    assert.deepEqual(points.map(p => p.variant).sort(), ['escaped_key', 'list_path', 'nested_path'])
+  })
+  for (const p of points)
+    test(`clean twin rejects: ${p.variant}`, () => {
+      const r = p.mutate({ kind: 'oracle_input', oracle: PROOF_RECEIPT_ORACLE, input: seed })
+      assert.ok(r.applied)
+      assert.deepEqual(replayCase((r.mutated as { input: CorpusCase }).input), {
+        confirmed: false,
+        reason: 'proof_receipt/impact:oracle_disagreement',
+      })
+    })
 })
