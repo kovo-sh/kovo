@@ -121,7 +121,7 @@ export function scalarLeaves(root: unknown): (string | number)[] {
 
 interface BodyLeaves {
   readonly strings: readonly string[]
-  /** Verbatim wire numerals (an id past 2^53 keeps its digits). */
+  /** Each number's verbatim wire numeral (an id past 2^53 keeps its digits) and its decoded value (`7.0` is `7`). */
   readonly numerals: readonly string[]
 }
 
@@ -132,7 +132,9 @@ function bodyLeaves(r: RequestReading): BodyLeaves {
   const numerals: string[] = []
   for (const tagged of scalarLeaves(spelledJsonReading(json))) {
     const leaf = readSpelledLeaf(String(tagged))
-    if (leaf) (leaf.valueType === 'json_number' ? numerals : strings).push(leaf.spelling)
+    if (leaf?.valueType === 'json_number')
+      numerals.push(leaf.spelling, String(Number(leaf.spelling)))
+    else if (leaf) strings.push(leaf.spelling)
   }
   return { strings, numerals }
 }
