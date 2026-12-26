@@ -191,7 +191,11 @@ async function observeLoopback(at: CellId, seen: (partial: Observed) => void): P
   const confirmed = run.confirmedRows.map(withoutOrigin)
   seen({ ...NOTHING, trips: run.contractTrips, confirmed, sseStreams })
   assert.deepEqual(run.missed, [], 'every planned fault landed')
-  assert.equal(run.result.status, 'complete')
+  const { status, topRejected, elapsedMs, eventKinds } = run.result
+  const progress = `${status} after ${elapsedMs} ms: ${JSON.stringify(eventKinds)}`
+  assert.equal(status, 'complete', progress)
+  const refused = `the host refused ${JSON.stringify(topRejected)}`
+  assert.equal(confirmed.length, flawsOf(at), `confirmed ${confirmed}; ${refused}`)
   const leaks = run.model.reduce((n, m) => n + m.secretLeaksDetected, 0)
   assert.equal(leaks, 0, 'no credential reached the model')
 }

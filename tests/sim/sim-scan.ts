@@ -47,7 +47,7 @@ import {
   type SimTapes,
 } from './sim-provider.ts'
 import { createSimRuntime, type SimRuntime } from './sim-runtime.ts'
-import { type FaultApp, type FaultSchedule, HANDLES } from './sim-loopback-edge.ts'
+import { type FaultApp, type FaultSchedule, HANDLES, NO_ENGINE_HOST } from './sim-loopback-edge.ts'
 import {
   type AppSimTarget,
   createAppSimTarget,
@@ -395,7 +395,7 @@ function labEnv(dir: string): Readonly<Record<string, string>> {
   writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 1\n')
   chmodSync(join(bin, 'docker'), 0o755)
   return {
-    DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
+    DOCKER_HOST: NO_ENGINE_HOST,
     PATH: `${bin}:${process.env.PATH ?? ''}`,
   }
 }

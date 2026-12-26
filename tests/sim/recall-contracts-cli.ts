@@ -18,8 +18,28 @@ export interface CellRun {
   readonly fault?: LedgerFaultSpec
 }
 
+/** Each process holds half a gigabyte or more, so a suite starts only as many at once as the operator's test jobs. */
+let freeSlots = Number(process.env['KOVO_FAST_TEST_JOBS'] || 4)
+const waiting: (() => void)[] = []
+
+async function inSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (freeSlots > 0) freeSlots -= 1
+  else await new Promise<void>(resolve => waiting.push(resolve))
+  try {
+    return await work()
+  } finally {
+    // A waiter takes this slot over as it is.
+    const next = waiting.shift()
+    if (next === undefined) freeSlots += 1
+    else next()
+  }
+}
+
 /** Every cell of `run`, in seed order; throws when the process printed anything but one outcome per cell. */
-export async function runCells(run: CellRun): Promise<readonly CellOutcome[]> {
+export const runCells = (run: CellRun): Promise<readonly CellOutcome[]> =>
+  inSlot(() => spawnCells(run))
+
+async function spawnCells(run: CellRun): Promise<readonly CellOutcome[]> {
   const { lane = 'virtual', scenario, twins, seeds, fault } = run
   const args = [
     ...(fault === undefined ? [] : ['--import', HOOK]),

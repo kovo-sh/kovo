@@ -24,6 +24,9 @@ import { SHELL_HTTP_TOOL, SHELL_PROVE_TOOL } from '../../scripts/lib/synth-llm/s
 import type { FaultPlan, SynthTargetManifest } from '../../scripts/lib/synth-llm/types.ts'
 import type { SimModel } from './sim-provider.ts'
 
+/** `DOCKER_HOST` of an engine that is not there: a simulated lab never reads the containers of the host it runs on. */
+export const NO_ENGINE_HOST = 'unix:///run/kovo-test/docker.sock'
+
 export type TwinMode = 'vulnerable' | 'hardened'
 
 // ---------------------------------------------------------------------------------------------

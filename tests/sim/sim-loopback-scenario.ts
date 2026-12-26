@@ -15,10 +15,12 @@ import {
   type EdgeFault,
   type FaultApp,
   FaultSchedule,
+  NO_ENGINE_HOST,
   openLoopbackTarget,
   type TwinMode,
   withModelFaults,
 } from './sim-loopback-edge.ts'
+import { withEnv } from '../helpers/with-env.ts'
 import { confirmedRowsOf, contractTripsOf } from './sim-scan.ts'
 
 export interface LoopbackScenario {
@@ -52,12 +54,32 @@ export interface LoopbackRun {
 /** The model profiles of a run, in failover order; a burst follows the product from one to the next. */
 export const PROFILES = ['lead', 'peer'] as const
 
+let engineLeases = 0
+let hiddenEngine: Disposable | undefined
+
+/**
+ * Hide the host's container engine while any scenario runs (they share this process's env). The scan attaches to a
+ * loopback origin, so it would list and inspect every container of the host per checkout, and a slow engine there would
+ * leave it unfinished.
+ */
+function hideEngine(): Disposable {
+  if (engineLeases === 0) hiddenEngine = withEnv({ DOCKER_HOST: NO_ENGINE_HOST })
+  engineLeases += 1
+  return {
+    [Symbol.dispose]: () => {
+      engineLeases -= 1
+      if (engineLeases === 0) hiddenEngine?.[Symbol.dispose]()
+    },
+  }
+}
+
 /** Scan `mode`'s build of the scenario's app with the real `Execution`, over real sockets on every edge. */
 export async function runLoopbackScenario(
   { app, faults }: LoopbackScenario,
   mode: TwinMode,
   seed: number | string = app.name,
 ): Promise<LoopbackRun> {
+  using _engine = hideEngine()
   const schedule = new FaultSchedule(faults)
   await using target = await openLoopbackTarget(app, mode, schedule)
   await using cleanup = new AsyncDisposableStack()
