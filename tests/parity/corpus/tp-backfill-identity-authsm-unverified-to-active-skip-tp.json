@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "tp_corpus_backfill",
   "archetype": "identity-authsm-unverified-to-active-skip",
-  "description": "Auth state-machine TP: the unverified account is refused activation (403 verification_required) and denied the payout accounts, then posts the target state directly to the enrollment-advance step. The server moves unverified -> verified with no verification code, the byte-identical activation now mints an active session, and that session alone reads the payout accounts.",
+  "description": "Auth state-machine TP: the unverified account is refused activation (403) and denied the payout accounts, then posts the target state directly to the enrollment-advance step. The server moves unverified -> verified with no verification code, the byte-identical activation now mints an active session, and that session alone reads the payout accounts.",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -64,7 +64,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"verification_required\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_ctl",

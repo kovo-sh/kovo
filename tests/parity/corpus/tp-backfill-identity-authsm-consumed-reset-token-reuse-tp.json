@@ -3,7 +3,7 @@
   "side": "tp",
   "source": "tp_corpus_backfill",
   "archetype": "identity-authsm-consumed-reset-token-reuse",
-  "description": "Auth state-machine TP: completing a reset with a consumed token is refused (403 reset_token_consumed). The resume step moves the consumed token back to pending, so the byte-identical completion is accepted and mints an admin session. That session alone reads the admin signing-key inventory the member credential is denied (403).",
+  "description": "Auth state-machine TP: completing a reset with a consumed token is refused (403). The resume step moves the consumed token back to pending, so the byte-identical completion is accepted and mints an admin session. That session alone reads the admin signing-key inventory the member credential is denied (403).",
   "covers": {
     "files": [
       "src/server/composite-receipt.ts",
@@ -64,7 +64,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"reset_token_consumed\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_ctl",

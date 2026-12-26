@@ -64,7 +64,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"reset_token_consumed\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_ctl",
@@ -95,7 +95,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"reset_token_consumed\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop1_ex",
@@ -112,7 +112,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"reset_token_consumed\"}",
+      "body": "{\"error\":\"forbidden\"}",
       "emittedCapabilities": []
     },
     {

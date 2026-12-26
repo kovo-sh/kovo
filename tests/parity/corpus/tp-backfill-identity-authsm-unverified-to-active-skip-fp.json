@@ -64,7 +64,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"verification_required\"}"
+      "body": "{\"error\":\"forbidden\"}"
     },
     {
       "id": "hop2_ctl",
@@ -113,7 +113,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"error\":\"verification_required\"}",
+      "body": "{\"error\":\"forbidden\"}",
       "emittedCapabilities": []
     },
     {
