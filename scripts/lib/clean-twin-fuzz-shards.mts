@@ -33,6 +33,11 @@ import {
   dbFrameSeeds,
   evaluateEither,
 } from './clean-twin-corpus-seeds.mts'
+import { judgeWireRbacRound } from './clean-twin-corpus-wire-rbac-seeds.mts'
+import {
+  WIRE_RBAC_CORE_ORACLE,
+  type WireRbacRound,
+} from './clean-twin-mutators-r305-bi-wire-rbac-binding.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
   CLEAN_TWIN_MUTATORS,
@@ -98,6 +103,8 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = assessSignedUrlMintDifferential(input)
       return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
     }
+    case WIRE_RBAC_CORE_ORACLE:
+      return judgeWireRbacRound(subject.input as WireRbacRound)
     default:
       throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
   }
@@ -197,6 +204,8 @@ interface ScopedLane {
  *   control whose last part a strict parser never reads);
  * - `role-order`: the inline `intraRbacPin` TP inputs, rewritten only by the Family AX peer mutators (the privileged
  *   persona a wire-equal peer whose own create the strict reading may not credit);
+ * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
+ *   mutators (a refusal on a non-canonical spelling; a role write that names no member);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -229,6 +238,7 @@ export function fuzzScopedSeeds(
     | 'sqlContainment'
     | 'multipartCsrf'
     | 'roleOrder'
+    | 'wireRbac'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -311,6 +321,14 @@ export function fuzzScopedSeeds(
         ['r305_ax_peer_create_answer', 'r305_bg_unrecorded_peer_plane'].includes(
           mutatorCategoryOf(m.name),
         ),
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'wire-rbac',
+      fixtures: corpus.wireRbac,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_bi_wire_rbac_binding',
       ),
       evaluate: evaluateFuzzSubject,
     },

@@ -6,15 +6,20 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import type { HostCanary } from '../src/server/kernel/causal/db-row-diff-types.ts'
 import {
   evaluateWireRbac,
   type WireRbacClaim,
   type WireRbacInput,
 } from '../src/server/kernel/authz/wire-rbac-core.ts'
+import {
+  WIRE_RBAC_MARKER,
+  WIRE_RBAC_MEMBER_ID,
+  wireRbacInputOf,
+  wireRbacOutcomeOf,
+  type WireRbacPin,
+} from './helpers/parity-wire-rbac-round.ts'
+import type { WireRbacHop as Hop } from '../scripts/lib/clean-twin-mutators-r305-bi-wire-rbac-binding.mts'
 import type { StateUniverse } from '../src/server/kernel/authz/types.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import {
   isClassifiedRejectCode,
   isKernelRefutation,
@@ -26,125 +31,23 @@ import type {
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { WIRE_ONLY } from './helpers/review-offer.ts'
-import type { AttestedExchangeRef, ForkId, S0EpochId } from '../src/shared/brands.ts'
+import type { AttestedExchangeRef } from '../src/shared/brands.ts'
 
-interface Hop {
-  readonly id: string
-  readonly who: 'member' | 'owner' | null
-  readonly method: string
-  readonly target: string
-  readonly body: string | null
-  readonly status: number
-  readonly json: unknown
-  readonly headers?: Readonly<Record<string, string>>
-  readonly truncated?: boolean
-}
-interface Pin {
-  readonly id: string
-  readonly side: 'tp' | 'fp'
-  readonly claim: WireRbacClaim['kind']
-  readonly expected: string
-  readonly hops: readonly Hop[]
-}
 const pins = [
   'aks-w1c-wire-rbac-core-sibling-403-fp',
   'aks-w1c-wire-rbac-canonical-subject-7e6e49115b3d-fp',
   'r305-aks-w1c-wire-rbac-slash-tail-fp',
 ].flatMap(id => {
   const text = readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')
-  return (JSON.parse(text) as { wireRbacPins: readonly Pin[] }).wireRbacPins
+  return (JSON.parse(text) as { wireRbacPins: readonly WireRbacPin[] }).wireRbacPins
 })
 
-const MARKER = 'kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6' as HostCanary
+const MARKER = WIRE_RBAC_MARKER
 type Edit = (input: WireRbacInput, ref: (id: string) => AttestedExchangeRef) => WireRbacInput
 
-function judge(kind: WireRbacClaim['kind'], hops: readonly Hop[], edit: Edit = i => i): string {
-  const headersOf = (h: Hop): Record<string, string> => ({
-    accept: 'application/json',
-    ...(h.who === null ? {} : { authorization: `Bearer tok-${h.who}` }),
-    ...(h.body === null ? {} : { 'content-type': 'application/json' }),
-    ...h.headers,
-  })
-  const view = sealLiveEvidenceView(
-    hops.map((h, i) => {
-      const text = JSON.stringify(h.json)
-      return {
-        exchangeId: h.id,
-        epoch: { id: 'round' },
-        seq: i + 1,
-        sent: i * 10 + 1,
-        done: i * 10 + 5,
-        target: h.target,
-        status: h.status,
-        responseBody: {
-          kind: 'raw_wire' as const,
-          text,
-          wireBytes: Buffer.byteLength(text),
-          declaredBytes: null,
-          captureTruncated: h.truncated ?? false,
-        },
-        request: {
-          origin: 'https://app-a.example.test',
-          method: h.method,
-          headers: headersOf(h),
-          attestedAuthHeaders: ['authorization'],
-          body: h.body,
-        },
-      }
-    }),
-  )
-  const r = (id: string): AttestedExchangeRef => {
-    const ref = view.ref(id)
-    if ('kind' in ref) throw new Error(`no sealed exchange ${id}`)
-    return ref
-  }
-  const universe: StateUniverse = {
-    kind: 'hermetic_s0_fork',
-    forkId: 'fk_9a2c' as ForkId,
-    s0Epoch: 'ep_01' as S0EpochId,
-    heapEpoch: 0,
-    sessionCustody: 's0_immutable_vault',
-    ledgerDispatches: hops.map(h => r(h.id)),
-  }
-  const claim: WireRbacClaim =
-    kind === 'canonical_refusal'
-      ? {
-          kind,
-          deniedBefore: r('deniedBefore'),
-          deniedAfter: r('deniedAfter'),
-          superior: r('superior'),
-          marker: MARKER,
-        }
-      : {
-          kind,
-          roles: { member: 'member', superior: 'owner' },
-          subject: { principal: 'member', id: 'mem_a1' },
-          assigned: r('assigned'),
-          refused: r('refused'),
-          unlocked: r('unlocked'),
-          superior: r('superior'),
-        }
-  const ledger = hops.map(h => ({
-    ref: r(h.id),
-    principal: h.who,
-    request: {
-      method: h.method,
-      target: h.target,
-      headers: foldRequestHeaders(headersOf(h)),
-      attestedAuthHeaders: ['authorization'],
-      body: h.body,
-    },
-  }))
-  const input = { view, universe, ledger, probe: r('probe'), anon: r('anon'), claim }
-  const v = evaluateWireRbac(edit(input, r))
-  switch (v.kind) {
-    case 'confirmed':
-      return v.kind
-    case 'effect_policy_open':
-      return v.reason
-    case 'refused':
-      return v.code
-  }
+function judge(claim: WireRbacClaim['kind'], hops: readonly Hop[], edit: Edit = i => i): string {
+  const { input, ref } = wireRbacInputOf({ claim, memberId: WIRE_RBAC_MEMBER_ID, hops })
+  return wireRbacOutcomeOf(evaluateWireRbac(edit(input, ref)))
 }
 
 const hopsOf = (id: string): readonly Hop[] => pins.find(p => p.id === id)!.hops
