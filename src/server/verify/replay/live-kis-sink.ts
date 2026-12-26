@@ -7,7 +7,7 @@
  * run in `kis_exchanges`, c111 W0-B) and counted as `kis.generic_record.written`.
  */
 import type { V11KisPersistResult, V11KisSink } from '../adjudicator/v11-claim-adjudicator.ts'
-import type { KisStoreLike } from './kernel-input-snapshot.ts'
+import type { KisReadBackStore } from './kis-live-parity.ts'
 
 /** Run-event kind + counter for each capsule persisted through the generic `KernelCallRecorder`. */
 const KIS_TELEMETRY_COUNTER_KIND = 'v11.kis.telemetry_counter'
@@ -18,12 +18,13 @@ export interface LiveKisEventSink {
   event(runId: string, kind: string, message: string, detail?: Record<string, unknown>): unknown
 }
 
-const hasKisStore = (store: unknown): store is KisStoreLike & Partial<LiveKisEventSink> =>
+const hasKisStore = (store: unknown): store is KisReadBackStore & Partial<LiveKisEventSink> =>
   typeof store === 'object' &&
   store !== null &&
-  typeof (store as Partial<KisStoreLike>).insertKernelInputSnapshot === 'function'
+  typeof (store as Partial<KisReadBackStore>).insertKernelInputSnapshot === 'function' &&
+  typeof (store as Partial<KisReadBackStore>).readKisExchange === 'function'
 
-/** KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist snapshots. */
+/** KIS sink for one live adjudication attempt; `undefined` when the run store cannot persist and read back snapshots. */
 export function liveKisSink(
   store: unknown,
   runId: string,

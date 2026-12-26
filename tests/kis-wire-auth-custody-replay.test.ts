@@ -38,6 +38,7 @@ import {
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const CANARY = 'kovo_tc_0123456789abcdef0123456789abcdef'
@@ -112,7 +113,7 @@ function persistLive(custody: RunGrantIsolationCustody) {
     event: () => undefined,
   }
   const taps = liveKernelKisTaps(
-    () => liveKisSink(store, 'qa-run'),
+    () => liveKisSink(withKisReadBack(store), 'qa-run'),
     new Map<string, ResolvedPersona>(),
   )
   const input = tenancyInput()

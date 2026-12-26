@@ -5,72 +5,20 @@
  * does not model, is answered here (an empty file listing).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import test, { describe } from 'node:test'
-import type { TestContext } from 'node:test'
-import { ContainerSupervisor } from '../src/server/lab-runner.ts'
-import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import {
-  AttachLabForks,
-  discoverAttachLiveDbs,
-} from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
-import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import type { S0Reading } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { attached, DB, RUN, STATELESS, stackOf, WEB, WORKER } from './helpers/attached-stack.ts'
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
-import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 
-const RUN = 'run-no-db'
-const ORIGIN = 'http://127.0.0.1:3000'
 const NO_DB = 'attached stack has no attested forkable database'
-const REFUSED = { kind: 'unavailable', reason: 'db_discovery_incomplete' }
+const REFUSED = { kind: 'unavailable', reason: 'attach_databaseless_settled' }
 
-const FULL = composeTopology({ project: 'app-a', hostPort: 3000, oneOff: 'absent' })
-const serviceOf = (service: string): ShimContainer => ({
-  ...(FULL.containers.find(c => c.service === service) ?? assert.fail(service)),
-  ...(service === 'db' ? {} : { env: [] }),
-})
-const [WEB, WORKER, DB] = [serviceOf('web'), serviceOf('worker'), serviceOf('db')]
-const stackOf = (...containers: readonly ShimContainer[]): ShimTopology => ({ ...FULL, containers })
-const STATELESS = stackOf(WEB, WORKER)
-
-/** `listing`: what the app containers' file listing does (`fails` leaves a real discovery gap). */
-function attached(t: TestContext, topology: ShimTopology, listing: 'empty' | 'fails' = 'empty') {
-  const shim = dockerShim(t, topology)
-  const state = { listing, discoveries: 0 }
-  const exec: DbPlantExecutor = {
-    run: async (argv, signal) =>
-      argv[0] === 'exec' && state.listing === 'empty' ? '' : shim.run(argv, signal),
-    readSession: HERMETIC_READS,
-  }
-  const docker = (argv: readonly string[], signal?: AbortSignal) =>
-    shim.run(argv, signal ?? t.signal)
-  const stateDir = mkdtempSync(join(tmpdir(), 'kovo-no-db-'))
-  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
-  const router = new AttachLabForks({
-    watchForkSensors: async () => async () => undefined,
-    s0: new S0Ledger(),
-    docker,
-    exec,
-    discover: (origin, signal, peers) => {
-      state.discoveries += 1
-      return discoverAttachLiveDbs(exec, origin, signal, peers)
-    },
-    supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
-    healthTimeoutMs: 1_000,
-    relayImage: { kind: 'lab_proxy_default' },
-    fsSentinelFor: () => undefined,
-    env: {},
-  })
-  t.after(() => router.disposeAll())
-  return { shim, state, router, port: router.portFor(RUN, ORIGIN) }
-}
-
-function assertNoDb(reading: S0Reading): void {
+function assertNoDb(
+  reading: S0Reading,
+  fault: 'attach_databaseless_settled' | 'db_discovery_incomplete' = 'attach_databaseless_settled',
+): void {
   assert.ok(reading.kind === 'unsettled', 'never a standing refusal: no proof runs on the primary')
-  assert.deepEqual([reading.fault, reading.detail], ['db_discovery_incomplete', NO_DB])
+  assert.deepEqual([reading.fault, reading.detail], [fault, NO_DB])
 }
 
 describe('settled "no database" of an attached stack', { concurrency: true }, () => {
@@ -143,7 +91,7 @@ describe('settled "no database" of an attached stack', { concurrency: true }, ()
   test('a start the engine does not date is never kept', async t => {
     const h = attached(t, stackOf({ ...WEB, startedAt: '' }))
     for (const nth of [1, 2]) {
-      assertNoDb(await h.port.forkability(t.signal))
+      assertNoDb(await h.port.forkability(t.signal), 'db_discovery_incomplete')
       assert.equal(h.state.discoveries, nth)
     }
   })

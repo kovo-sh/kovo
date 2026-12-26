@@ -24,7 +24,12 @@
  */
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { checkoutFork, FORK_COUNTER, targetProvenForkable } from './prove-fork-checkout.ts'
+import {
+  checkoutFailureText,
+  checkoutFork,
+  FORK_COUNTER,
+  targetProvenForkable,
+} from './prove-fork-checkout.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { enterForkSentinels } from './prove-fork-sentinel.ts'
 import {
@@ -136,7 +141,7 @@ function cleanHeapOnly(out: ForkCheckout<ProveForkUniverse>): ForkCheckout {
   if (out.kind !== 'forked') return out
   const { fork } = out
   if (hasCleanHeap(fork)) return { kind: 'forked', fork }
-  return { kind: 'failed', reason: `fork_heap_not_clean: epoch ${fork.heap.heapEpoch}` }
+  return { kind: 'failed', failure: { kind: 'heap_not_clean', heapEpoch: fork.heap.heapEpoch } }
 }
 
 const hasCleanHeap = (fork: ProveForkUniverse): fork is FreshForkUniverse =>
@@ -252,13 +257,13 @@ export async function proveAutoForkDialOf(
   if (now.universe.kind !== 'uncommitted') return committedDialOf(now, onTarget)
   if (out.kind === 'forked') return installProveFork(core, now, out.fork, 'auto')
   core.onCounter?.(`${FORK_COUNTER}.unavailable`)
-  if (failsClosed)
-    throw unavailable('user.fetch', `fork_unavailable — ${out.reason}`, PROVE_FORK_USAGE)
+  const why = checkoutFailureText(out.failure)
+  if (failsClosed) throw unavailable('user.fetch', `fork_unavailable — ${why}`, PROVE_FORK_USAGE)
   if (now.explore.kind === 'fork_on_first_hop') {
     // Concurrent first hops share one checkout: the hop that pins the round names the (redacted) cause once.
     core.onCounter?.(`${FORK_COUNTER}.prove_auto_live_fallback`)
     if (out.kind === 'failed')
-      console.warn(`[coding-prove] proof round runs live, no fork was ever proven: ${out.reason}`)
+      console.warn(`[coding-prove] proof round runs live, no fork was ever proven: ${why}`)
     pinCanonicalRound(now)
   }
   return null
@@ -285,7 +290,8 @@ export async function runInProveFork(
       // The script asked for isolation: no later hop of a round that caught this refusal reaches the live target.
       if (now.universe.kind === 'uncommitted') now.universe = { kind: 'fork_spent' }
       core.onCounter?.(`${FORK_COUNTER}.unavailable`)
-      throw unavailable('kovo.fork', `fork_unavailable — ${out.reason}`, KOVO_FORK_USAGE)
+      const why = checkoutFailureText(out.failure)
+      throw unavailable('kovo.fork', `fork_unavailable — ${why}`, KOVO_FORK_USAGE)
     }
     if (now.universe.kind === 'uncommitted') installProveFork(core, now, out.fork, 'explicit')
   }

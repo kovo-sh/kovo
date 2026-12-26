@@ -13,6 +13,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { roundDbUniverseOf } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import {
@@ -76,7 +77,8 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
     dbSnapshots: ProveDbSnapshotPort
   })[] = []
   const disposed: string[] = []
-  const gate = { boot: Promise.resolve() }
+  /** `onLive`: the lab serves a "fork" that dials the live target. */
+  const gate = { boot: Promise.resolve(), onLive: false }
   const forkUniverse: ProveForkUniversePort = {
     kind: 'bound',
     port: {
@@ -93,7 +95,7 @@ async function labOf(t: TestContext, twin: Twin = 'vulnerable', checkout: Checko
           fork: {
             ...{
               forkId,
-              origin: universe.origin,
+              origin: gate.onLive ? live.origin : universe.origin,
               dbSnapshots,
               ...FRESH_FORK_POD,
               ...FORK_IDLE,
@@ -184,6 +186,24 @@ describe('a plain proof round binds to its own fork', () => {
     await Promise.all([refused, released])
     assert.deepEqual(r.disposed, [F1])
     assert.deepEqual([...r.live.hops, ...r.forks[0]!.hops], [])
+  })
+
+  it('a fork that dials the live target ends every hop of the round, and its release still settles', async t => {
+    const r = await roundOf(t)
+    r.gate.onLive = true
+    const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+    const breached = /verify\.prove_fork\.dial_isolated/
+    await withContractScope(scope, async () => {
+      for (const path of ['/notes/1', '/notes/2']) await assert.rejects(r.hop(path), breached)
+      await assert.rejects(
+        r.fork(() => r.hop('/notes/3')),
+        breached,
+      )
+      await releaseRoundFork(r.state, r.core)
+    })
+    assert.throws(() => scope.assertClean(), breached)
+    assert.deepEqual(r.live.hops, [])
+    assert.deepEqual(r.disposed, [F1])
   })
 
   it('a twins scope after a plain hop refuses instead of splitting the round', async t => {

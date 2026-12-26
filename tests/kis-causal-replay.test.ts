@@ -27,6 +27,7 @@ import {
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
 const ORIGIN = 'https://app.example.test'
@@ -162,7 +163,7 @@ async function recordRound(
   custody: { readonly kind: 'owner_canary_veto' | 'standalone' } = OWNER_CANARY_VETO,
 ) {
   const store = memoryStore()
-  const taps = liveKernelKisTaps(() => liveKisSink(store, 'run-causal'), new Map())
+  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-causal'), new Map())
   const kernelSnapshots: ProveKernelSnapshotPort = {
     kind: 'bound',
     ...taps,

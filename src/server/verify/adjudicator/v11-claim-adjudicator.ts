@@ -18,8 +18,12 @@ import type {
 import {
   captureCausalProofSnapshot, captureIntraTenantRbacSnapshot,
   captureTenancyCanarySnapshot, saveKernelInputSnapshot,
-  type KernelInputSnapshotV1, type KisCaptureMeta, type KisPersona, type KisStoreLike,
+  type KernelInputSnapshotV1, type KisCaptureMeta, type KisOracle, type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import { ContractViolationError } from '../../core/contracts/index.ts'
+import {
+  checkKisParity, readBackPersistedKis, type KisReadBack, type KisReadBackStore,
+} from '../replay/kis-live-parity.ts'
 import type { KernelInputSnapshotRow } from '../../store.ts'
 import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
@@ -30,9 +34,13 @@ type KisPersonas = ReadonlyMap<string, ResolvedPersona>
 
 /** Structured result of one best-effort KIS persist (secret-free: codes and sizes only). */
 export type V11KisPersistResult =
-  | { readonly saved: true; readonly oracle: string; readonly snapshotId: string }
   | {
-    readonly saved: false; readonly oracle: string
+    readonly saved: true; readonly oracle: KisOracle; readonly snapshotId: KisSnapshotId
+    /** The stored row, read back out of the store and replayed. */
+    readonly readBack: KisReadBack
+  }
+  | {
+    readonly saved: false; readonly oracle: KisOracle
     readonly reason: 'snapshot_over_cap' | 'run_storage_ceiling_clipped' | 'persist_failed'
     readonly bytes?: number; readonly errorName?: string
   }
@@ -40,7 +48,7 @@ export type V11KisPersistResult =
 /** A `kernel_input_snapshots` row id minted by the run store's insert (never a caller- or model-supplied string). */
 export type KisSnapshotId = string & { readonly __brand: 'KisSnapshotId' }
 /** Brand the id of a row the run store itself just inserted. */
-export const kisSnapshotIdOf = (row: KernelInputSnapshotRow): KisSnapshotId =>
+const kisSnapshotIdOf = (row: KernelInputSnapshotRow): KisSnapshotId =>
   row.id as KisSnapshotId
 /** Seam settlements that never reached a kernel evaluation (the round was refused before any oracle ran). */
 export type PreKernelStage =
@@ -61,40 +69,50 @@ export type KernelVerdictLinkage = Exclude<VerifyResultLinkage, { readonly kind:
 
 /** Where live `tenancy_canary` / `intra_tenant_rbac_bfla` kernel inputs land (`kernel_input_snapshots` in `kovo.sqlite`). */
 export interface V11KisSink {
-  readonly store: KisStoreLike
+  readonly store: KisReadBackStore
   readonly runId: string
   readonly opId?: string | null
   /** Structured persist outcome, saved or not; a callback that throws surfaces as a secret-free `process.emitWarning`. */
   readonly onResult: (result: V11KisPersistResult) => void
 }
 
+/** `err`'s name, for a structured report; a `soundness` breach is no diagnostic failure and rethrows. */
+function reportableErrorName(err: unknown): string {
+  if (err instanceof ContractViolationError && err.violation.severity === 'soundness') throw err
+  return err instanceof Error ? err.name : typeof err
+}
+
 /**
  * Best-effort diagnostic capture: a capture / sanitize / persist failure is reported structurally (never swallowed,
- * never thrown) so diagnostic persistence can never fail an adjudication.
+ * never thrown) so diagnostic persistence can never fail an adjudication. The one exception is a `soundness` contract:
+ * a live rejection whose saved copy confirms (`kis-live-parity.ts`) throws, after the row was reported.
  */
 export function persistV11Kis(
-  ctx: { readonly kisSink: V11KisSink | undefined; readonly personas: KisPersonas }, oracle: string,
+  ctx: { readonly kisSink: V11KisSink | undefined; readonly personas: KisPersonas }, oracle: KisOracle,
   capture: (personas: readonly KisPersona[]) => KernelInputSnapshotV1,
 ): void {
   const sink = ctx.kisSink
   if (!sink) return
   let result: V11KisPersistResult
+  let live: KernelInputSnapshotV1 | null = null
   try {
     const personas: KisPersona[] = [...ctx.personas].map(([handle, p]) => ({
       handle, tenantRef: p.tenantRef ?? null, role: typeof p.privilege === 'string' && p.privilege.trim() ? p.privilege : null,
     }))
-    const saved = saveKernelInputSnapshot(sink.store, capture(personas), { runId: sink.runId })
+    live = capture(personas)
+    const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId })
     result = saved.saved
-      ? { saved: true, oracle, snapshotId: saved.row.id }
+      ? { saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row), readBack: readBackPersistedKis(sink.store, saved.row, live) }
       : { saved: false, oracle, reason: saved.reason, bytes: saved.bytes }
   } catch (err) {
-    result = { saved: false, oracle, reason: 'persist_failed', errorName: err instanceof Error ? err.name : typeof err }
+    result = { saved: false, oracle, reason: 'persist_failed', errorName: reportableErrorName(err) }
   }
   try {
     sink.onResult(result)
   } catch (err) {
-    process.emitWarning(`KIS onResult callback threw (${err instanceof Error ? err.name : typeof err})`, { code: 'KOVO_KIS_PERSIST' })
+    process.emitWarning(`KIS onResult callback threw (${reportableErrorName(err)})`, { code: 'KOVO_KIS_PERSIST' })
   }
+  if (live !== null && result.saved) checkKisParity(live, result.readBack.parity)
 }
 
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */
@@ -123,7 +141,7 @@ export function liveKernelKisTaps(
   getSink: () => V11KisSink | undefined, personas: KisPersonas,
 ): LiveKernelKisTaps {
   // `opId: null` falls back to the kernel's protocol-aware `operationKey` inside the capture.
-  const tap = (oracle: string, capture: (opId: string | null, ps: readonly KisPersona[]) => KernelInputSnapshotV1): void => {
+  const tap = (oracle: KisOracle, capture: (opId: string | null, ps: readonly KisPersona[]) => KernelInputSnapshotV1): void => {
     const kisSink = getSink()
     persistV11Kis({ kisSink, personas }, oracle, ps => capture(kisSink?.opId ?? null, ps))
   }

@@ -571,7 +571,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
     const preKernel = { kind: 'pre_kernel', stage: 'oracle_unroutable' } as const
     assert.throws(
       () => verifyResultLinkageOf(true, preKernel, kis.linkage),
-      /cannot carry a confirmed verdict/,
+      /engine\.seam\.pre_kernel_never_confirmed/,
     )
     const forged = {
       confirmed: true,

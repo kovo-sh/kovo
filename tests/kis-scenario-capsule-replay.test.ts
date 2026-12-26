@@ -26,6 +26,7 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
 import type { KisScenarioEvaluation } from '../src/server/verify/replay/kis-extended-capsules.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4520'
@@ -172,7 +173,7 @@ function persist(evaluations: readonly KisScenarioEvaluation[]): KernelInputSnap
       return row as KernelInputSnapshotRow
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(store, 'run-scenario'), new Map())
+  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-scenario'), new Map())
   for (const e of evaluations) taps.onScenarioOracleEvaluated(e)
   return rows
 }

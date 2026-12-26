@@ -6,6 +6,7 @@
  *   - A run is one {@link RunPoolPhase}. Leaving `ready` always goes through `retiring` or `disposing`, whose `done`
  *     includes the engine's `dropStarted`: a started universe is never merely forgotten.
  */
+import type { ContractScope } from '../../core/contracts/index.ts'
 import type { StandingUnforkableReason } from '../../core/ports/target-forkability.ts'
 import type { LabForkStandbyLoad, LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
@@ -218,6 +219,8 @@ export interface RunLife {
   readonly origin: string | undefined
   /** The containers its start and `S_0` survey launched. */
   readonly meter: ContainerSpawnMeter
+  /** The contract scope of the run its first caller belongs to: the pool's timers and queue serve several runs. */
+  readonly contracts: ContractScope | null
   /** Every `fork` call and attestation still running. */
   readonly callers: Set<Promise<void>>
   /** What a caller still holding the run is answered once it ended. */

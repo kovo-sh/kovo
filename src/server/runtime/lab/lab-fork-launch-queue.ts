@@ -17,6 +17,7 @@
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { LabForkStandbySizing } from '../../run-safety-budgets.ts'
+import { inRunContracts } from './lab-fork-contracts.ts'
 import { hold } from './lab-fork-lifetime.ts'
 import type {
   BootedFork,
@@ -350,8 +351,11 @@ export class LabForkLaunchQueue<
     inflightCharged.publish({ runId, launching: this.#hostForks('launching') })
     const signal = AbortSignal.any([run.life.lifetime.signal, cancel.signal])
     const startedAt = this.#engine.now()
-    const settled = this.#launch(runId, run, key, signal).then(outcome =>
-      this.#settle(runId, run, { id, key, startedAt }, outcome),
+    // Another run's caller may have woken this pass: the boot belongs to `run`.
+    const settled = inRunContracts(run.life.contracts, () =>
+      this.#launch(runId, run, key, signal).then(outcome =>
+        this.#settle(runId, run, { id, key, startedAt }, outcome),
+      ),
     )
     hold(run.work, settled)
   }

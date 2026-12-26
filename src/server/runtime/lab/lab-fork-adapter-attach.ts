@@ -7,7 +7,9 @@
  *     primary forks as the unprivileged lab user, which cannot share a root-owned SQLite file (`sqlite_root_owned`).
  *   - Databases: the stack's live databases, each server expanded to its siblings; a discovery gap is unsettled, and so is
  *     a stack no database is found in (a label the target's own files stamp never lists an attached stack whole). That
- *     last answer is kept for the run while the stack's running topology (`lab-attach-topology.ts`) stays the same.
+ *     last answer is kept for the run while the stack's running topology (`lab-attach-topology.ts`) stays the same, and
+ *     its reason (`attach_databaseless_settled`) says a retry of the unchanged stack is pointless; a stack whose topology
+ *     could not be observed answers the retryable `db_discovery_incomplete`.
  *   - Data: a SQLite file on a writable named volume of the primary forks into a clone of that volume; one on a tmpfs, a
  *     bind or the rootfs is streamed out once, and copied into a private host dir each fork mounts (`lab-attach-sqlite-stage.ts`); one of
  *     another container stays `sqlite_tmpfs_unshareable`. Server engines keep the env verbatim.
@@ -32,6 +34,7 @@ import {
 } from './lab-attach-sqlite-stage.ts'
 import { readAttachTopology } from './lab-attach-topology.ts'
 import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
+import { checkSettledStackNotRediscovered } from './lab-fork-contracts.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
 import type {
   AttestedForkUniverse,
@@ -250,7 +253,7 @@ export class AttachLabForks {
       topology.kind === 'observed'
         ? JSON.stringify([origin, [...bridgePeerIds].sort(), topology.key])
         : null
-    if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase()
+    if (stack !== null && this.#databaseless.get(runId) === stack) return noForkableDatabase(stack)
     const template = await readAttachForkTemplate(exec, resolved.server, origin, signal)
     const discovery = await discover(origin, signal, bridgePeerIds)
     if (discovery.kind === 'gaps') return unsettled(discovery.reason, discovery.gaps.join('; '))
@@ -258,8 +261,9 @@ export class AttachLabForks {
     const selected = selectForkDbConnections(discovery.conns)
     if (selected.kind === 'unavailable') {
       if (selected.reason === 'no_lab_db') {
+        checkSettledStackNotRediscovered(this.#databaseless.get(runId), stack)
         if (stack !== null) this.#databaseless.set(runId, stack)
-        return noForkableDatabase()
+        return noForkableDatabase(stack)
       }
       const holders = discovery.conns.map(conn => conn.container)
       return ambiguousDbFinding(exec, { runId, primary, holders, signal })
@@ -391,8 +395,14 @@ export class AttachLabForks {
   }
 }
 
-/** Never a standing refusal: no label lists an attached stack whole, so no proof may run on its live primary. */
-const noForkableDatabase = (): RefusedFinding =>
-  unsettled('db_discovery_incomplete', 'attached stack has no attested forkable database')
+/**
+ * Never a standing refusal: no label lists an attached stack whole, so no proof may run on its live primary. Settled only
+ * for an observed `stack`: one the engine did not list may still be starting.
+ */
+const noForkableDatabase = (stack: string | null): RefusedFinding =>
+  unsettled(
+    stack === null ? 'db_discovery_incomplete' : 'attach_databaseless_settled',
+    'attached stack has no attested forkable database',
+  )
 
 const UNREWRITABLE = { kind: 'refused', reason: 'db_env_unrewritable' } as const

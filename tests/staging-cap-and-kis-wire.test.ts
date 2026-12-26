@@ -23,11 +23,12 @@ import {
   hydrateIntraTenantRbacInput,
   type KernelInputSnapshotV1,
   sanitizeKernelInputSnapshot,
-  type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import type { KernelInputSnapshotRow } from '../src/server/store.ts'
+import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
+import type { KisReadBackStore } from '../src/server/verify/replay/kis-live-parity.ts'
 
 const GiB = 1024 * 1024 * 1024
 /** Twcrm's observed staged size in Gate B #4 (4 KB over the old 256 MiB default). */
@@ -67,16 +68,16 @@ function rbacEvaluation(): { readonly input: IntraTenantRbacInput; readonly verd
   return { input, verdict: createKernel().evaluateIntraTenantRbac(input) }
 }
 
-function memoryStore(): KisStoreLike & { rows: KernelInputSnapshotRow[] } {
+function memoryStore(): KisReadBackStore & { rows: KernelInputSnapshotRow[] } {
   const rows: KernelInputSnapshotRow[] = []
-  return {
+  return withKisReadBack({
     rows,
-    insertKernelInputSnapshot(r) {
+    insertKernelInputSnapshot(r: KernelInputSnapshotInsert) {
       const row = { ...r, id: `kis_${rows.length + 1}`, attemptIndex: rows.length, createdAt: '2026-12-04T00:00:00.000Z' }
       rows.push(row)
       return row
     },
-  }
+  })
 }
 const tapRbac = (sink: V11KisSink | undefined): void => {
   const { input, verdict } = rbacEvaluation()
@@ -99,7 +100,8 @@ test('intra_tenant_rbac_bfla: the live KIS tap persists one redacted, hydratable
   assert.equal(row.outcome, 'rejected')
   assert.equal(row.reasonCode, verdict.rejectedBy)
   assert.equal(row.opId, 'DELETE /api/members/:id')
-  assert.deepEqual(results, [{ saved: true, oracle: 'intra_tenant_rbac_bfla', snapshotId: row.id }])
+  assert.deepEqual(results, [{ saved: true, oracle: 'intra_tenant_rbac_bfla', snapshotId: row.id,
+    readBack: { probe: 'ex_rbac_probe', parity: { kind: 'match' } } }])
 
   // Secret-free: bearer credential fingerprinted, persona secrets never captured.
   assert.ok(!row.snapshotJson.includes(BEARER), 'bearer credential must not be persisted')
@@ -119,7 +121,9 @@ test('an absent KIS sink makes the live taps inert', () => {
 
 test('KIS persistence is best-effort: a throwing store or callback never throws out of the live tap', async () => {
   const results: V11KisPersistResult[] = []
-  const broken: KisStoreLike = { insertKernelInputSnapshot() { throw new TypeError('database is locked') } }
+  const broken: KisReadBackStore = {
+    insertKernelInputSnapshot() { throw new TypeError('database is locked') }, readKisExchange: () => null,
+  }
   assert.doesNotThrow(() => tapRbac({ store: broken, runId: 'run_x', onResult: r => results.push(r) }))
   assert.deepEqual(results, [{ saved: false, oracle: 'intra_tenant_rbac_bfla', reason: 'persist_failed', errorName: 'TypeError' }])
 

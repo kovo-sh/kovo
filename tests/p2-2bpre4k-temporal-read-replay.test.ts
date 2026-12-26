@@ -47,6 +47,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
+import { withKisReadBack } from './helpers/kis-read-back.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -471,7 +472,7 @@ function settleWithKis(request: TemporalRevocationCausalRequest) {
       return rows.at(-1)!
     },
   }
-  const taps = liveKernelKisTaps(() => liveKisSink(store, 'run-temporal'), new Map())
+  const taps = liveKernelKisTaps(() => liveKisSink(withKisReadBack(store), 'run-temporal'), new Map())
   const core = {
     kernel: createKernel(),
     kernelSnapshots: { kind: 'bound', ...taps },
