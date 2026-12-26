@@ -718,35 +718,49 @@ function bodyScan(r: Round, ex: WWE): BodyScan {
   const bytes = wholeBodyBytes(ex, custody.base64)
   return bytes === null ? UNOBSERVABLE : { kind: 'whole_bytes', bytes }
 }
-/** Every text a scanned body is searched in (`null`: unobservable). Bytes read as Latin-1 and as their own hex. */
-function scanTexts(scan: BodyScan): readonly [string, ...string[]] | null {
+/** The scanned body as text (`null`: unobservable). Bytes read as Latin-1. */
+function scanText(scan: BodyScan): string | null {
   switch (scan.kind) {
     case 'whole_text':
-      return [scan.text]
+      return scan.text
     case 'whole_bytes':
-      return [scan.bytes.toString('latin1'), scan.bytes.toString('hex')]
+      return scan.bytes.toString('latin1')
     case 'unobservable':
       return null
     default:
       return assertNever(scan)
   }
 }
+/** A byte of single-byte (ASCII / Latin-1) text: no C0 / C1 control but tab, LF, FF and CR. */
+const isTextByte = (b: number): boolean =>
+  (b >= 0x20 && b <= 0x7e) || b >= 0xa0 || b === 0x09 || b === 0x0a || b === 0x0c || b === 0x0d
+/**
+ * Every text a sentinel-free body must be free of it in, or `null` when no scan can show absence: bytes that are not
+ * plain single-byte text may be a coded container (ZIP, gzip, PDF, image) or another charset the scan cannot read
+ * through. NULs are dropped, so UTF-16 / UTF-32 text without a byte order mark reads as its characters.
+ */
+function absenceTexts(scan: BodyScan): readonly string[] | null {
+  const text = scanText(scan)
+  if (text === null) return null
+  if (scan.kind !== 'whole_bytes') return [text.replaceAll('\0', '')]
+  return scan.bytes.every(isTextByte) ? [text, scan.bytes.toString('hex')] : null
+}
 const assertNever = (x: never): never => {
   throw new TypeError(`unhandled file-boundary arm: ${JSON.stringify(x)}`)
 }
-/** A response body the round cannot show whole may hide the sentinel: it carries it (absence never credits). */
+/** A response body the round cannot read whole and through may hide the sentinel: it carries it (absence never credits). */
 const responseCarries = (r: Round, ex: WWE, forms: Forms): boolean => {
-  const texts = scanTexts(bodyScan(r, ex))
+  const texts = absenceTexts(bodyScan(r, ex))
   return (
     texts === null ||
     texts.some(t => carries(t, forms)) ||
     carries(headerText(ex.responseHeaders), forms)
   )
 }
-/** The whole response body discloses the sentinel: verbatim or an exact encoded form (never the hex view of its bytes). */
+/** The whole response body discloses the sentinel: verbatim or an exact encoded form. */
 const responseDiscloses = (r: Round, ex: WWE, sentinel: string): boolean => {
-  const texts = scanTexts(bodyScan(r, ex))
-  return texts !== null && variantCarriesSentinel(texts[0], sentinel)
+  const text = scanText(bodyScan(r, ex))
+  return text !== null && variantCarriesSentinel(text, sentinel)
 }
 /**
  * Echo absence is only provable over a fully recorded request: held by the round view, well-formed headers, and a body
@@ -790,8 +804,10 @@ const REASONS: Readonly<Record<FileBoundaryReasonCode, string>> = Object.freeze(
   sentinel_echoed_in_request: 'an arm request carries the read sentinel',
   response_unrecorded: 'a response body or header set was not recorded (or exceeds the cap)',
   baseline_not_2xx: 'the baseline request did not succeed',
-  sentinel_in_baseline: 'the baseline response already carries the sentinel',
-  benign_control_tripped_sentinel: 'the benign control also tripped the sentinel',
+  sentinel_in_baseline:
+    'the baseline response already carries the sentinel, or its binary body cannot be read through',
+  benign_control_tripped_sentinel:
+    'the benign control also tripped the sentinel, or its binary body cannot be read through',
   variant_not_2xx: 'the variant response is not 2xx',
   sentinel_absent_from_variant:
     'the variant response body does not carry the sentinel verbatim or base64-encoded',
