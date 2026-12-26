@@ -4,7 +4,7 @@
  *
  * 1. `--worker-concurrency <n>` (3 by default in `--topology multi_worker`) reaches every scan's argv, `--solo` pins 1,
  *    and contradictory flags are usage errors that spawn nothing.
- * 2. `report.md` / `report.json` carry each cell's Tier 1 / 2 / 3 counts; a clean twin's advisory rows never gate, and
+ * 2. `report.md` / `report.json` carry each cell's Tier 1 / 2 / 3 counts; a clean twin's Tier 3 rows never gate, and
  *    a summary without tier counts reads `?`, never 0.
  * 3. `--freeze-from` then `--mode smoke` passes on the WRITTEN file, also through a symlinked `--cases-dir` and for a
  *    route noun the shared SQLite substrate already uses as a table.
@@ -44,6 +44,9 @@ writeFileSync(join(out, 'argv.json'), JSON.stringify(process.argv))
 writeFileSync(sarifPath, JSON.stringify({ runs: [{ results }] }))
 const tierCounts = { tier1Proved: results.length, tier2LiveVerified: hit ? 2 : 0,
   tier3SourceEvidenced: hit ? 4 : 5, internalInvestigationLeads: 9 }
+const judged = { method: 'GET', pathTemplate: '/api/exports/contacts.csv' }
+writeFileSync(join(out, 'leads.json'), JSON.stringify({ schema: 'kovo.reviewed-leads/v2',
+  judgedAssessments: hit ? [judged, judged] : [], sourceEvidencedFindings: [] }))
 writeFileSync(join(out, 'summary.json'), JSON.stringify({ confirmedCount: results.length, findingsTotal: results.length,
   spentUsd: 0.01, stopReason: 'finished', sarifPath, ...(TIERS ? { tierCounts } : {}) }))
 process.exitCode = hit ? 2 : 0

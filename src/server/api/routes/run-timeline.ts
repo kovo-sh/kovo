@@ -36,12 +36,18 @@ import {
   type TranscriptRef,
 } from '../../observability/loop-timeline.ts'
 import {
+  buildPostLoopStepPage,
+  type PostLoopStepPage as RecordedPostLoopPage,
+} from '../../observability/post-loop-timeline.ts'
+import {
   buildRunTimeline,
   buildTimelineStepPage,
   RUN_TIMELINE_EVENT_KINDS,
   type RunTimeline as RecordedTimeline,
   type RunTimelineEvent,
+  type TimelineStepPage as Turn0StepPage,
 } from '../../observability/run-timeline-tracer.ts'
+import { TEXT_WITHHELD } from '../../observability/step-record.ts'
 import { redact, redactJsonValue, type NamedSecret } from '../../redact.ts'
 import {
   createSessionQuery,
@@ -52,7 +58,6 @@ import {
 import type { Store } from '../../store.ts'
 
 export type { LoopSpan, LoopStepRow } from '../../observability/loop-timeline.ts'
-export type { TimelineStepPage } from '../../observability/run-timeline-tracer.ts'
 
 /** What the saved transcript says about time. Null: not recorded. */
 interface SavedTimes {
@@ -82,6 +87,8 @@ export interface RunTimeline extends Omit<RecordedTimeline, 'phases'> {
     | LoopPhaseRow
   )[]
 }
+/** A post-loop step page names its run, so a proof attempt can link to its recorded request. */
+export type TimelineStepPage = Turn0StepPage | (RecordedPostLoopPage & { readonly runId: string })
 export interface LoopStepPage extends Omit<RecordedStepPage, 'row'> {
   readonly row: LoopStepRow | SavedStepRow
 }
@@ -142,11 +149,15 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
   const executing = run.status === 'running'
   const hasLoopRecords = events.some(({ kind }) => LOOP_EVENT_KINDS.includes(kind))
   const secretsOf = secretsReader(store, run)
+  const clean = (text: string): string => {
+    const secrets = secretsOf()
+    return secrets === null ? TEXT_WITHHELD : redact(text, secrets)
+  }
   const answer = (body: object | null, missing: string): Response =>
     body === null ? refuse(404, missing) : Response.json({ runId, ...body }, { headers: HEADERS })
   switch (query.kind) {
     case 'timeline': {
-      const timeline = buildRunTimeline(events, executing)
+      const timeline = buildRunTimeline(events, executing, clean)
       return answer(
         hasLoopRecords ? timeline : withSavedRoot(timeline, readSavedRoot(store, runId)),
         'Run not found.',
@@ -165,6 +176,7 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
     case 'step': {
       const page =
         buildTimelineStepPage(events, executing, query.stepId) ??
+        buildPostLoopStepPage(events, query.stepId, clean) ??
         (hasLoopRecords
           ? buildLoopStepPage(
               ...([events, executing, query.stepId] as const),

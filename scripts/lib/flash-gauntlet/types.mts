@@ -144,8 +144,13 @@ export type CellTierCounts = Pick<
 export interface CellScore {
   readonly confirmed: number
   readonly reportable: number
-  /** The confirmed findings on a route the case's own module mounts: the only ones that earn recall. */
+  /** The Tier 1 confirmed findings on a route the case's own module mounts (Tier 1 only). */
   readonly plantedConfirmed: number
+  /**
+   * The Tier 2 Live Verified findings on the case's planted routes: they earn live recall like `plantedConfirmed`. Tier 3
+   * never counts here. Absent (a report older than the field) reads as 0.
+   */
+  readonly plantedTier2?: number
   /**
    * live: the scan's per-tier counts (`null`: its summary reported none); smoke: null. On a must-hold cell Tier 2 Live
    * Verified fails `fpGate` alongside `reportable`; Tier 3 Source-Evidenced is advisory and never gates.

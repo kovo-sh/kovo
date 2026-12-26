@@ -4,7 +4,8 @@
  * well as by body string, so all of them are read against every value leaf of the redemption request.
  *
  *  - a body NUMBER is a value the actor chose: a redemption naming it is the actor's own (body strings are the caller's
- *    `requestCarries` check);
+ *    `requestCarries` check), also when the own-credential twin names it too: two labelled keys of one own client serve
+ *    the same values as two clients of one tenant, so no served record shows the number to be a mere container;
  *  - a path / query value may be a route word or the shared container (`/apps/<app>/clients`), so it is judged against
  *    the own-credential twin, which runs the same route: a value only the leaked leg names is the actor's own object,
  *    one both legs name is common to them, unless one served record holds BOTH secrets beside it (one object's two
@@ -120,7 +121,7 @@ export function scalarLeaves(root: unknown): (string | number)[] {
 
 interface BodyLeaves {
   readonly strings: readonly string[]
-  /** Verbatim wire numerals (an id past 2^53 keeps its digits). */
+  /** Each number's verbatim wire numeral (an id past 2^53 keeps its digits) and its decoded value (`7.0` is `7`). */
   readonly numerals: readonly string[]
 }
 
@@ -131,7 +132,9 @@ function bodyLeaves(r: RequestReading): BodyLeaves {
   const numerals: string[] = []
   for (const tagged of scalarLeaves(spelledJsonReading(json))) {
     const leaf = readSpelledLeaf(String(tagged))
-    if (leaf) (leaf.valueType === 'json_number' ? numerals : strings).push(leaf.spelling)
+    if (leaf?.valueType === 'json_number')
+      numerals.push(leaf.spelling, String(Number(leaf.spelling)))
+    else if (leaf) strings.push(leaf.spelling)
   }
   return { strings, numerals }
 }

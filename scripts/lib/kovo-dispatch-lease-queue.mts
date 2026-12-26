@@ -16,8 +16,9 @@
  *      after STALE_TIP_REAP_AFTER_SEC with no holder record; a live recorded holder is respected
  *      (queue-stale-tip-reap.mts);
  *   2. under `--wait-leases`, no OTHER live (alive-PID) `--dag` run holds an active node whose lease overlaps the
- *      requested files where either side is `exclusive` (OPTIMISTIC-GIT-CONCURRENCY: a plain overlap only logs
- *      SOFT_LEASE_OVERLAP_HINT and never parks). Dead-PID run descriptors are pruned on sight;
+ *      requested files where exactly one side is `exclusive` (two exclusive sides: the go-claim of 3 orders them;
+ *      OPTIMISTIC-GIT-CONCURRENCY: a plain overlap only logs SOFT_LEASE_OVERLAP_HINT and never parks). Dead-PID run
+ *      descriptors are pruned on sight;
  *   3. the wait then takes / checks an atomic go-claim (kovo-dispatch-queue-claim.mts): dispatch-wide waits publish
  *      a stream claim held until exit; an `exclusive` DAG node publishes a per-node claim released the instant the node
  *      terminates (`nodeExclusiveWaiter`); a non-exclusive leased node only checks for a colliding exclusive claim.
@@ -329,8 +330,10 @@ export interface LeaseRequest {
 }
 
 /**
- * Active nodes of OTHER live runs whose lease overlaps the request: `blocking` when either side is exclusive, else a
+ * Active nodes of OTHER live runs whose lease overlaps the request: `blocking` when one side is exclusive, else a
  * soft `hint` (OPTIMISTIC-GIT-CONCURRENCY). Pending nodes never block: once they start they see the exclusive claim.
+ * Two exclusive sides are ordered by their go-claims alone (tryQueueClaim, under one mutex): `active` also covers a
+ * node still parked before its claim, which holds nothing, so judging it here made two parked nodes block each other.
  */
 function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
   const blocking: ActiveLeaseConflict[] = []
@@ -339,6 +342,7 @@ function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
     if (isOwnRun(run, req.selfPid)) continue // intra-DAG order is the run's own leaseWait edges
     for (const n of run.nodes) {
       if (n.status !== 'active' || !n.lease) continue
+      if (req.exclusive && n.exclusive) continue // the claim step decides
       const lease = n.lease
       const overlappingFiles = req.files.filter(f => lease.some(g => leaseGlobsOverlap(f, g)))
       if (!overlappingFiles.length) continue
@@ -349,7 +353,7 @@ function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
   return { blocking, hints }
 }
 
-/** Active nodes of other live (alive-PID) `--dag` runs whose lease overlaps the request with an exclusive side. */
+/** Active nodes of other live (alive-PID) `--dag` runs whose lease overlaps the request with one exclusive side. */
 export async function findConflictingActiveLeases(
   req: LeaseRequest,
   stateDir: string,
@@ -725,9 +729,9 @@ export interface ExclusiveWaitNode {
 
 /**
  * Per-node exclusive gate (runDagDispatch `host.exclusiveWait`), run just before a leased job node starts. An
- * `exclusive` node parks until no other run's active node overlaps its lease and no colliding claim is live, then
- * publishes its per-node claim (`release` = the node's terminal transition). A non-exclusive leased node only checks,
- * silently unless blocked, that no live exclusive claim overlaps it.
+ * `exclusive` node parks until no other run's active non-exclusive node overlaps its lease and no colliding claim is
+ * live, then publishes its per-node claim (`release` = the node's terminal transition). A non-exclusive leased node
+ * only checks, silently unless blocked, that no live exclusive claim overlaps it.
  */
 export function nodeExclusiveWaiter(opts: QueueOpts, ctx: QueueCtx) {
   const base = waitWith(opts, ctx)

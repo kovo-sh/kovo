@@ -15,6 +15,10 @@
 import { WITNESS_REFS_EVIDENCE_KEY, witnessRefsOf, type VerificationLead } from '../../lead.ts'
 import { splitLeadOperationKey } from '../core/url/lead-operation-key.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
+import {
+  UNRECORDED_SETTLEMENT,
+  type LeadSettlementTimeline,
+} from '../observability/post-loop-timeline.ts'
 import type { Run } from '../store.ts'
 import type {
   ReconciledRunLeads,
@@ -156,14 +160,16 @@ export function priorConfirmedOperationsOf(
  * Pre-close settlement: reconcile `verification_leads` with what `evidence` selects. A persistence
  * failure is reported as one structured event, never thrown. An unreadable capsule may hide a refutation or an anonymous
  * 2xx on an operation, so it fails the selection closed: `selection_unreadable` (counted on the settled event). It refutes
- * nothing either, so the stored rows are left as they are.
+ * nothing either, so the stored rows are left as they are. `timeline` only observes.
  */
 export function settleRunSessionLeads(
   graph: Pick<LiveRunGraph, 'storage' | 'trace'>,
   run: Pick<Run, 'id'>,
   evidence: RunEvidence,
+  timeline: LeadSettlementTimeline = UNRECORDED_SETTLEMENT,
 ): RunSessionLeadSettlement {
-  const { selection, evaluated, unreadable, hostGaps } = evidence.sealed()
+  const { selection, evaluated, unreadable, hostGaps } = timeline.attempts(() => evidence.sealed())
+  const recordSaved = timeline.savingLeads()
   const explore = evidence.explore()
   if (unreadable > 0) graph.trace.count('seam.lead.unreadable', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
@@ -176,6 +182,8 @@ export function settleRunSessionLeads(
   let retracted = 0
   let malformedExisting: ReconciledRunLeads['malformedExisting'] = []
   let failed = 0
+  let fault: unknown = null
+  const before = timeline.peek(() => graph.storage.listVerificationLeadsForRun(run.id))
   if (unreadable > 0) {
     leadSet = { kind: 'selection_unreadable', unreadableSnapshots: unreadable }
   } else {
@@ -185,6 +193,7 @@ export function settleRunSessionLeads(
       malformedExisting = reconciled.malformedExisting
       leadSet = { kind: 'reconciled', leads: reconciled.leads }
     } catch (err) {
+      fault = err
       failed = admitted.length
       const errorName = err instanceof Error ? err.name : typeof err
       leadSet = { kind: 'persist_failed', admitted: failed, errorName }
@@ -194,6 +203,7 @@ export function settleRunSessionLeads(
       })
     }
   }
+  recordSaved(leadSet, before, fault)
   const persisted = admitted.length - failed
   graph.trace.count('seam.lead.persisted', persisted)
   graph.trace.count('seam.lead.retracted', retracted)

@@ -28,3 +28,39 @@ export function Facts({ rows }: { rows: readonly FactRow[] }) {
     </dl>
   )
 }
+
+export function Table({
+  head,
+  rows,
+}: {
+  head: readonly string[]
+  rows: readonly (readonly ReactNode[])[]
+}) {
+  const cell = 'border-0 border-b border-line px-2.5 py-1.5 text-left align-top'
+  return (
+    <div className="max-w-[900px] overflow-x-auto rounded-control border border-line">
+      <table className="w-full border-collapse text-[12.5px]">
+        <thead className="bg-sunk text-fg-muted">
+          <tr>
+            {head.map(name => (
+              <th key={name} className={cn(cell, 'font-medium')}>
+                {name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr key={index} className="last:[&>td]:border-b-0">
+              {row.map((value, column) => (
+                <td key={head[column]} className={cn(cell, 'text-fg [overflow-wrap:anywhere]')}>
+                  {value}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}

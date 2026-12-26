@@ -43,6 +43,8 @@ import {
 } from './run-session-judged.ts'
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
 import { RunAbortError } from '../run-context.ts'
+import { PostLoopStepAttempt } from '../observability/post-loop-timeline.ts'
+import { redact } from '../redact.ts'
 import { TIER2_JUDGED_DRAIN_HOLD_MS } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
 
@@ -404,8 +406,14 @@ export function closeRunSession(
   const { graph, run, assignment, secrets } = session
   const { storage } = graph
   const { guard, failed } = closeStepGuard(storage, run.id, assignment.id)
+  const timeline = new PostLoopStepAttempt(storage, run.id, graph.runtime, text =>
+    redact(text, secrets),
+  )
   guard('record_origin_coverage', () =>
-    recordV9OriginCoverage(graph, run, assignment, graph.originBudgetBreaker, secrets),
+    timeline.coverage(
+      () => recordV9OriginCoverage(graph, run, assignment, graph.originBudgetBreaker, secrets),
+      () => graph.originBudgetBreaker.originStats(),
+    ),
   )
   graph.trace.count(
     'seam.breaker.observed',
@@ -453,12 +461,23 @@ export function closeRunSession(
   const leadSet: ReviewLeadSet | null =
     standing === null
       ? null
-      : (guard(
-          'settle_review_leads',
-          () => settleRunSessionLeads(graph, run, evidence).leadSet,
-        ) ?? {
+      : (guard('settle_review_leads', () => {
+          try {
+            return settleRunSessionLeads(graph, run, evidence, timeline).leadSet
+          } catch (error) {
+            timeline.savingLeads()({ kind: 'settle_faulted' }, null, error)
+            throw error
+          }
+        }) ?? {
           kind: 'settle_faulted',
         })
+  if (leadSet !== null)
+    timeline.boardLeads(() => {
+      const leads = storage.listBoardLeads(run.id)
+      // Every post: a lead's own row names its agent. Read only when there is a lead to name.
+      const all = { limit: Number.MAX_SAFE_INTEGER }
+      return { leads, posts: leads.length ? storage.listBoardMessages(run.id, all) : [] }
+    })
   const releaseLiveTargets = (): Promise<void> => {
     guard('release_world_state', () => releaseV9RunWorldState(run.id, session.wireCatalog))
     guard('dispose_clones', disposeClones)

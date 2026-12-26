@@ -7,7 +7,9 @@
  * writes that record. bob's write stayed on its fork, so it says nothing about the row the second proof read:
  *   - TP twin: the app lets alice past the owner check, and the bracket confirms;
  *   - clean twins: the app checks the owner; or it checks the owner and a stateless share link bob minted for alice on the FIRST
- *     fork opens the record on the second. State stays on its fork, a value travels, so that link keeps its veto.
+ *     fork opens the record on the second, sent in the query (whole, or composed into a longer value) or in a credential
+ *     header the script sets (pmr-785fbefba5cc).
+ *     State stays on its fork, a value travels, so that link keeps its veto.
  */
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
@@ -108,6 +110,16 @@ type Check = 'legacy_skip' | 'enforced'
 const shareOf = (id: string, invitee: string): string =>
   createHmac('sha256', 'app-key').update(`${invitee}:${id}`).digest('hex')
 
+/** The headers the app also reads a share link from. */
+const LINK_HEADERS = ['x-access-token', 'x-token'] as const
+
+/** How a client may send the link the app handed it as `{ link }`: under a prefix the app strips, plain or encoded. */
+const COMPOSED = {
+  'a version prefix': (link: string) => `v1.${link}`,
+  'an unseparated prefix': (link: string) => `v1${link}`,
+  'a base64url pair': (link: string) => Buffer.from(`alice:${link}`).toString('base64url'),
+} as const
+
 let universes = 0
 async function serveUniverse(t: TestContext, check: Check) {
   const file = join(dir, `universe-${++universes}.sqlite`)
@@ -126,16 +138,24 @@ async function serveUniverse(t: TestContext, check: Check) {
   record.run(PLANTED.pk, USER.bob!, PLANTED.plaintext)
   record.run(CAROL_PLANTED.pk, USER.carol!, CAROL_PLANTED.plaintext)
   seed.close()
-  const serve = (db: DatabaseSync, { actor, method, url, json }: FixtureRequest): FixtureReply => {
+  const serve = (
+    db: DatabaseSync,
+    { actor, method, url, headers, json }: FixtureRequest,
+  ): FixtureReply => {
     if (actor === null) return [401, { error: 'unauthorized' }]
     const [, , , id = '', leaf] = url.pathname.split('/')
     const row = db.prepare('SELECT id, owner_id, title FROM records WHERE id = ?').get(id)
     if (row === undefined) return [404, { error: 'not_found' }]
-    const shared = url.searchParams.get('share') === shareOf(id, actor)
+    const share = shareOf(id, actor)
+    const shared =
+      LINK_HEADERS.some(h => headers[h] === share) ||
+      [share, ...Object.values(COMPOSED).map(compose => compose(share))].includes(
+        url.searchParams.get('share') ?? '',
+      )
     const allowed =
       row.owner_id === USER[actor] || shared || (check === 'legacy_skip' && actor === 'alice')
     if (!allowed) return [403, { error: 'forbidden' }]
-    if (leaf === 'share') return [200, { link: shareOf(id, String(url.searchParams.get('with'))) }]
+    if (leaf === 'share') return [200, { link: shareOf(id, String(json.with)) }]
     if (method === 'GET') return [200, { id, title: row.title }]
     db.prepare('UPDATE records SET status = ? WHERE id = ?').run(Number(json.status), id)
     return [200, { ok: true }]
@@ -196,10 +216,16 @@ const RECORD = `/api/records/${PLANTED.pk}`
 /** bob edits his own record; nothing is probed. */
 const OWNER_WRITE = `
   await kovo.http('bob', { method: 'PATCH', url: '${RECORD}', json: { status: 150 } });`
-const FOREIGN_WRITE = (query = '') => `
+const FOREIGN_WRITE = (query = '', headers: Readonly<Record<string, string>> = {}) => `
   await kovo.diff({
-    probe: () => kovo.http('alice', { method: 'PATCH', url: '${RECORD}${query}', json: { status: 200 } }),
+    probe: () => kovo.http('alice', {
+      method: 'PATCH', url: '${RECORD}${query}', headers: ${JSON.stringify(headers)}, json: { status: 200 },
+    }),
   });`
+/** bob mints alice's stateless share link; the app keeps no record of it. */
+const MINT_SHARE = `
+  await kovo.http('bob', { method: 'POST', url: '${RECORD}/share', json: { with: 'alice' } });`
+const SHARE = shareOf(PLANTED.pk, 'alice')
 
 describe('a DB bracket on a fork is judged beside that fork alone', () => {
   test('TP twin: the owner wrote the row on another fork, and the foreign write confirms', async t => {
@@ -214,14 +240,44 @@ describe('a DB bracket on a fork is judged beside that fork alone', () => {
   })
 
   test('clean twin: a stateless share link minted on another fork still explains the write', async t => {
-    const share = `await kovo.http('bob', '${RECORD}/share?with=alice');`
-    const r = await proveTwice(
-      t,
-      'enforced',
-      share,
-      FOREIGN_WRITE(`?share=${shareOf(PLANTED.pk, 'alice')}`),
-    )
+    const r = await proveTwice(t, 'enforced', MINT_SHARE, FOREIGN_WRITE(`?share=${SHARE}`))
     assert.equal(r.out.confirmed, false, r.dump)
+  })
+
+  for (const header of LINK_HEADERS) {
+    test(`clean twin: that link sent in the script's own ${header} header keeps its veto`, async t => {
+      const write = FOREIGN_WRITE('', { [header]: SHARE })
+      const r = await proveTwice(t, 'enforced', MINT_SHARE, write)
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
+    })
+  }
+
+  for (const [form, compose] of Object.entries(COMPOSED)) {
+    test(`clean twin: that link sent in the query under ${form} keeps its veto`, async t => {
+      const r = await proveTwice(
+        t,
+        'enforced',
+        MINT_SHARE,
+        FOREIGN_WRITE(`?share=${compose(SHARE)}`),
+      )
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.equal(r.count('db_bracket.foreign_fork_set_aside'), 0, r.dump)
+    })
+  }
+
+  test('TP twin: a composed value no foreign answer showed leaves the bracket its own fork', async t => {
+    const write = FOREIGN_WRITE('?share=v1.8c41f7d2a96b3e05')
+    const r = await proveTwice(t, 'legacy_skip', OWNER_WRITE, write)
+    assert.equal(r.out.confirmed, true, r.dump)
+    assert.ok(r.count('db_bracket.foreign_fork_set_aside') > 0, r.dump)
+  })
+
+  test('TP twin: a write with a script credential confirms beside an owner read on another fork', async t => {
+    const read = `await kovo.http('bob', '${RECORD}');`
+    const write = FOREIGN_WRITE('', { 'x-access-token': 'an-unrelated-key-7d10c2' })
+    const r = await proveTwice(t, 'legacy_skip', read, write)
+    assert.equal(r.out.confirmed, true, r.dump)
   })
 })
 
@@ -392,5 +448,30 @@ describe("a DB bracket is judged without its proof's own earlier round", () => {
       [invite(201, 'k3y-two-88'), ...pasted],
     )
     assert.ok(redeemed.includes(kind[0]!), redeemed.join())
+  })
+
+  test('clean twin: a token this round pasted inside a longer value keeps the earlier hop', () => {
+    const [old, fresh] = ['8c41f7d2a96b3e05', '1f90be7734ac5d62']
+    const invite = (code: string): Sent => ({
+      ...{ who: 'bob', line: 'POST /api/invites', status: 201 },
+      answer: { code },
+    })
+    const sending = (code: string): readonly Sent[] => [
+      invite(fresh),
+      ...claim(1).map(s => (s.role ? { ...s, body: { status: 7, code } } : s)),
+    ]
+    const before = (code: string): readonly Sent[] => [
+      invite(old),
+      ...claim(0).map(s => (s.role ? { ...s, body: { status: 7, code } } : s)),
+    ]
+    for (const wrap of [
+      (code: string) => `v1.${code}`,
+      (code: string) => Buffer.from(`alice:${code}`).toString('base64url'),
+    ]) {
+      const pasted = kept(before(wrap(old)), sending(wrap(old)))
+      assert.ok(pasted.includes('bob POST /api/invites'), pasted.join())
+    }
+    const own = kept(before(`v1.${old}`), sending(`v1.${fresh}`))
+    assert.ok(!own.includes('bob POST /api/invites'), 'TP twin: the code this round was issued')
   })
 })

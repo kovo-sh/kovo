@@ -1,6 +1,6 @@
 /**
- * The strict 0-FP gate counts Tier 2 Live Verified findings on a clean twin like Tier 1 reportable ones; Tier 3
- * Source-Evidenced stays advisory.
+ * The strict 0-FP gate counts Tier 2 Live Verified findings on a clean twin like Tier 1 reportable ones, and the
+ * recall half credits both tiers on a planted route. Tier 3 Source-Evidenced stays advisory in both.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -97,4 +97,31 @@ test('Tier 2 gates both variants of a negative control, never the vulnerable cel
     'vulnerable',
   )
   assert.deepEqual([vuln.gate, vuln.cleanTwinFps, vuln.fpGate], [{ kind: 'pass' }, 0, 'pass'])
+})
+
+test('Tier 1 and Tier 2 findings on a planted route earn recall; off-route Tier 2 and Tier 3 never do', () => {
+  const recalled: Partial<CellScore>[] = [
+    { plantedConfirmed: 0, plantedTier2: 1, tierCounts: tiers(0, 1, 0) },
+    {
+      confirmed: 1,
+      reportable: 1,
+      plantedConfirmed: 1,
+      plantedTier2: 0,
+      tierCounts: tiers(1, 0, 0),
+    },
+  ]
+  for (const over of recalled) {
+    const r = reportOf(over, 'vulnerable')
+    assert.deepEqual([r.gate, r.vulnConfirmed], [{ kind: 'pass' }, 1], JSON.stringify(over))
+  }
+  const missed: Partial<CellScore>[] = [
+    { plantedTier2: 0, tierCounts: tiers(0, 1, 0) }, // Tier 2 on a decoy
+    { plantedTier2: 0, tierCounts: tiers(0, 0, 1) }, // Tier 3 on a planted route
+    { tierCounts: tiers(0, 1, 0) }, // a report older than `plantedTier2`
+  ]
+  for (const over of missed) {
+    const r = reportOf(over, 'vulnerable')
+    const gate = { kind: 'fail', reasons: [{ kind: 'recall_zero', vulnTotal: 1 }] }
+    assert.deepEqual([r.gate, r.vulnConfirmed], [gate, 0], JSON.stringify(over))
+  }
 })

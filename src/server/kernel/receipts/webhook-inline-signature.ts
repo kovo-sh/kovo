@@ -3,11 +3,7 @@
  * the signature leaves behind, and which control answers refuse a signature. Pure: no I/O, clock or randomness.
  */
 import { createHmac } from 'node:crypto'
-import {
-  foldStatus,
-  outcomeIsAuthDenial,
-  outcomeIsMalformedRefusal,
-} from '../../protocol/wire-outcome.ts'
+import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
 import * as SC from '../invariants/impact-step-custody.ts'
 
 export interface InlineWebhookSignature {
@@ -22,12 +18,15 @@ export interface InlineWebhookSignature {
 }
 
 /**
- * c60-ceb3de985e: a control status that can refuse a signature: `401` / `403`, or the `400` receivers answer a bad
- * signature with. A conflict, throttle, routing or media-type `4xx` (404 / 405 / 409 / 415 / 429 ...) says nothing about it.
+ * c60-ceb3de985e: a control status that can refuse a signature: `401` / `403`, or the `400` / `422` validation refusal
+ * receivers answer a bad signature with. The caller binds every other request byte, so only the signature can explain it.
+ * A conflict, throttle, routing or media-type `4xx` (404 / 405 / 409 / 415 / 429 ...) says nothing about the signature.
  */
 export function refusesWebhookSignature(status: number | null): boolean {
   const outcome = foldStatus(status)
-  return outcomeIsAuthDenial(outcome) || outcomeIsMalformedRefusal(outcome)
+  return (
+    outcomeIsAuthDenial(outcome) || (outcome.kind === 'refused' && outcome.refusal === 'validation')
+  )
 }
 
 /** Recompute an inline-key webhook HMAC strictly from the host-recorded request body. */

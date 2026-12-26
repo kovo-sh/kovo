@@ -19,12 +19,10 @@ import { actorRequestKeyOf } from './prove-query-diff-arms.ts'
 import { custodiedCreatedLocation } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { remapCreatedIdUrl } from './prove-stored-created-id-remap.ts'
 
-/** The recorded trigger read the host re-sends, the store it followed, and its binding. */
+/** The recorded trigger read the host re-sends, and its binding. */
 export interface RecordedTrigger {
   readonly read: RecordedProveExchange
-  readonly store: RecordedProveExchange
   readonly binding: StoredTriggerBinding
 }
 
@@ -108,7 +106,29 @@ export function recordedTrigger(
     readKey === actorRequestKeyOf(afterFalse)
       ? { kind: 'fixed' }
       : createdObjectBinding([trueEx, afterTrue], [falseEx, afterFalse])
-  return binding === null ? null : { read: afterFalse, store: falseEx, binding }
+  return binding === null ? null : { read: afterFalse, binding }
+}
+
+/**
+ * `read`'s URL with only the leaf at `slot` (`targetLeaves` names) set to `id`. Every other leaf keeps its spelling, even
+ * one that equals the recorded id (a parent or tenant id).
+ */
+function urlWithSlot(read: RecordedProveExchange, slot: string, id: string): string {
+  const url = new URL(read.rawRequestUrl, read.origin)
+  const value = encodeURIComponent(id)
+  if (slot.startsWith('path:')) {
+    const segments = url.pathname.slice(1).split('/')
+    url.pathname = `/${segments.map((s, i) => (`path:${i}` === slot ? value : s)).join('/')}`
+    return url.href
+  }
+  const named = (part: string) =>
+    [...new URLSearchParams(part)].some(([k]) => `query:${k}` === slot)
+  url.search = url.search
+    .slice(1)
+    .split('&')
+    .map(part => (named(part) ? `${part.split('=', 1)[0]}=${value}` : part))
+    .join('&')
+  return url.href
 }
 
 /**
@@ -124,10 +144,8 @@ export function triggerAfter(
     case 'fixed':
       return read
     case 'created_object': {
-      const from = createdIdOf(binding.source, readingOf(trigger.store))
-      const to = createdIdOf(binding.source, readingOf(store))
-      if (from === null || to === null) return read
-      return { ...read, rawRequestUrl: remapCreatedIdUrl(read.rawRequestUrl, [[from, to]]) }
+      const id = createdIdOf(binding.source, readingOf(store))
+      return id === null ? read : { ...read, rawRequestUrl: urlWithSlot(read, binding.slot, id) }
     }
     default:
       return assertNever(binding, 'StoredTriggerBinding')

@@ -22,6 +22,7 @@ import {
 
 type Guard = 'raw_path' | 'decoded_path' | 'none'
 type Who = 'olga' | 'mia'
+type Listing = 'absent' | 'unavailable'
 interface Report {
   readonly id: string
   readonly owner: Who
@@ -34,8 +35,11 @@ const tokenOf = (who: Who): string =>
   `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: `usr_${who}_41c7` })}.${b64(`sig-${who}-9f1c`)}`
 const USERS = new Map((['olga', 'mia'] as const).map(who => [`Bearer ${tokenOf(who)}`, who]))
 
-/** One copy of the app over state of its own. `perOwner`: a report opens to its author only, else to the owner role. */
-async function serveCopy(guard: Guard, perOwner: boolean) {
+/**
+ * One copy of the app over state of its own. `perOwner`: a report opens to its author only, else to the owner role.
+ * `listing`: the app has no report listing (`404`), or its gateway answers every request for one `503`.
+ */
+async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
   const reports = new Map<string, Report>()
   const comments = new Map<string, string[]>()
   const roles = new Map<Who, string>([
@@ -55,6 +59,8 @@ async function serveCopy(guard: Guard, perOwner: boolean) {
       const [, , id] =
         decoded.split('/').filter(Boolean)[0] === 'api' ? decoded.split('/').filter(Boolean) : []
       const leaf = decoded.split('/')[4]
+      if (listing === 'unavailable' && req.method === 'GET' && decoded === '/api/reports')
+        return send(503, { error: 'unavailable' })
       if (req.method === 'POST' && leaf === undefined) {
         const made = { id: `rep_${randomUUID().slice(0, 13)}`, owner: who, note: '' }
         const note = String((JSON.parse(raw) as { note?: unknown }).note)
@@ -116,27 +122,24 @@ export interface AuthzLoopbackRound {
   readonly guard: Guard
   readonly tenants: Readonly<Record<Who, string>>
   readonly mode?: string
-  /** `live`: a target attested as never forkable, so the round runs on the one live copy. */
+  /** `live`: a target attested as never forkable, so the round runs on the one live copy (`forks` unless given). */
   readonly universe?: 'forks' | 'live'
+  /** `absent` unless given. */
+  readonly listing?: Listing
 }
 /** One proof through the production seam, with its counters and the capsules it sealed. */
-export async function proveOnForks({
-  oracle,
-  script,
-  guard,
-  tenants,
-  mode,
-  universe = 'forks',
-}: AuthzLoopbackRound) {
+export async function proveOnForks(round: AuthzLoopbackRound) {
+  const { oracle, script, guard, tenants, mode } = round
+  const { universe = 'forks', listing = 'absent' } = round
   const perOwner = tenants.olga !== tenants.mia
-  const live = await serveCopy(guard, perOwner)
+  const live = await serveCopy(guard, perOwner, listing)
   let forks = 0
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       forks += 1
-      const copy = await serveCopy(guard, perOwner)
+      const copy = await serveCopy(guard, perOwner, listing)
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
       const container = `kovo-lab-fork-${forkId}`
       const launched = {
@@ -187,6 +190,20 @@ export async function proveOnForks({
 
 export const ONE_WORKSPACE = { olga: 'org-a', mia: 'org-a' }
 export const TWO_WORKSPACES = { olga: 'org-a', mia: 'org-b' }
+
+/** Mia reads her own report in both spellings first, so only the address differs from her probe of Olga's. */
+export const crossScript = (refused: boolean): string => `
+const make = async (who, note) =>
+  (await (await kovo.http(who, '/api/reports', { method: 'POST', json: { note } })).json()).id
+const own = await make('mia', 'mine')
+await kovo.http('mia', '/api/reports/' + own)
+await kovo.http('mia', '/api/%72eports/' + own)
+const v = kovo.mint('victimCanary')
+const id = await make('olga', String(v))
+await kovo.http('olga', '/api/reports/' + id)
+${refused ? "await kovo.http('mia', '/api/reports/' + id)" : ''}
+await kovo.diff({ probe: () => kovo.http('mia', '/api/%72eports/' + id) })
+`
 
 /** The member is refused the report, then asks for it in another spelling. */
 export const readScript = (refused: boolean): string => `

@@ -40,7 +40,7 @@ import {
 } from '../merge-infra-verdict.mts'
 import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
 import { inspectMiss, type InspectMisses, shouldInspectMiss } from './inspect-misses.mts'
-import { countPlantedConfirmations } from './planted-surface.mts'
+import { countPlantedConfirmations, countPlantedTier2 } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
 import { parseTierCounts } from './tier-counts.mts'
 import {
@@ -262,6 +262,7 @@ async function runSmokeCell(
       confirmed: hit,
       reportable: hit,
       plantedConfirmed: hit, // the case's own probe only ever hits its planted route
+      plantedTier2: 0, // no Tier 2 pass ran
       tierCounts: null, // no scan ran
       stopReason: null,
       spentUsd: 0,
@@ -429,10 +430,12 @@ function spawnScan(
   })
 }
 
-/** A complete `summary.json`, before its confirmations are matched to the planted surface. */
+/** A complete `summary.json`, before its findings are matched to the planted surface. */
 interface LiveSummary {
-  readonly score: Omit<CellScore, 'plantedConfirmed'>
+  readonly score: Omit<CellScore, 'plantedConfirmed' | 'plantedTier2'>
   readonly sarifPath: string | null
+  /** The scan's `leads.json`; `null` when it reported no Tier 2 Live Verified finding to place. */
+  readonly leadsPath: string | null
   /** The run paused on its `--budget-usd` and exited 1 (nothing >= `--fail-on low`). */
   readonly budgetPaused: boolean
 }
@@ -460,13 +463,17 @@ export function readLiveSummary(summaryPath: string, code: number): LiveSummary 
   if (code === 1 && cleanStop === null) return null
   if (typeof s.confirmedCount !== 'number' || typeof s.findingsTotal !== 'number') return null
   const spent = typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
+  const tierCounts = parseTierCounts(s.tierCounts)
+  const leadsPath =
+    typeof s.leadsPath === 'string' ? s.leadsPath : join(dirname(summaryPath), 'leads.json')
   return {
     budgetPaused: cleanStop === 'budget',
     sarifPath: typeof s.sarifPath === 'string' ? s.sarifPath : null,
+    leadsPath: (tierCounts?.tier2LiveVerified ?? 0) > 0 ? leadsPath : null,
     score: {
       confirmed: s.confirmedCount,
       reportable: s.findingsTotal,
-      tierCounts: parseTierCounts(s.tierCounts),
+      tierCounts,
       stopReason: typeof s.stopReason === 'string' ? s.stopReason : null,
       spentUsd: spent,
       agentWireExchanges: typeof s.agentWireExchanges === 'number' ? s.agentWireExchanges : null,
@@ -569,7 +576,7 @@ async function runLiveCell(
     )
     const repo = statsOf(served)
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
-    const { score, sarifPath, budgetPaused } = summary.value
+    const { score, sarifPath, leadsPath, budgetPaused } = summary.value
     // Only silence is unproven: a finding made before the budget ran out still counts.
     if (budgetPaused && score.reportable === 0) {
       const detail = `${label}: spent its --budget-usd ${opts.budgetUsd} before it concluded (0 findings)`
@@ -578,15 +585,19 @@ async function runLiveCell(
         outcome: { kind: 'inconclusive', fault: 'budget', detail, spentUsd: score.spentUsd },
       }
     }
-    if (score.confirmed === 0)
-      return { repo, outcome: conclusive({ ...score, plantedConfirmed: 0 }) }
     try {
-      if (sarifPath === null) throw new Error('summary.json names no sarifPath')
-      const at = { gc, variant, repo: served.repo, sarifPath }
-      const plantedConfirmed = await countPlantedConfirmations(at)
-      return { repo, outcome: conclusive({ ...score, plantedConfirmed }) }
+      const at = { gc, variant, repo: served.repo }
+      let plantedConfirmed = 0
+      if (score.confirmed > 0) {
+        if (sarifPath === null) throw new Error('summary.json names no sarifPath')
+        plantedConfirmed = await countPlantedConfirmations({ ...at, sarifPath })
+      }
+      const expected = score.tierCounts?.tier2LiveVerified ?? 0
+      const plantedTier2 =
+        leadsPath === null ? 0 : await countPlantedTier2({ ...at, leadsPath, expected })
+      return { repo, outcome: conclusive({ ...score, plantedConfirmed, plantedTier2 }) }
     } catch (err) {
-      const why = `${label}: confirmed findings could not be placed on a route: ${errText(err)}`
+      const why = `${label}: Tier 1 / Tier 2 findings could not be placed on a route: ${errText(err)}`
       return { repo, outcome: inconclusive('no_verdict', why) }
     }
   } finally {

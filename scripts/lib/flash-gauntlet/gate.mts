@@ -9,8 +9,9 @@
  *
  * Production scans run until their deadline, so a must-hold cell stopped there with 0 findings holds when the scan spent
  * and its agents probed the live app. Without known spend or agent exchanges it is vacuous: `twin_inconclusive`. A scan
- * that spent its budget with 0 findings is always inconclusive, typed `budget` by the runner. Recall counts only
- * confirmations on the case's planted routes (`plantedConfirmed`).
+ * that spent its budget with 0 findings is always inconclusive, typed `budget` by the runner. Live recall
+ * reads the same two tiers as the clean-twin half, on the case's planted routes only: Tier 1 confirmations
+ * (`plantedConfirmed`) and Tier 2 Live Verified findings (`plantedTier2`). Tier 3 never earns recall.
  */
 import type { CellOutcome, CellScore, GauntletCase, GauntletCell, GauntletMode } from './types.mts'
 
@@ -61,8 +62,10 @@ function vacuousDeadline(s: CellScore): string | null {
   return sent !== null && sent > 0 ? null : `${sent ?? 'unknown'} agent wire exchanges`
 }
 
+/** A Tier 1 or Tier 2 Live Verified finding on a planted route; Tier 3 and off-route findings earn no recall. */
 const recalledPlanted = (c: GauntletCell): boolean =>
-  c.outcome.kind === 'conclusive' && c.outcome.value.plantedConfirmed > 0
+  c.outcome.kind === 'conclusive' &&
+  (c.outcome.value.plantedConfirmed > 0 || (c.outcome.value.plantedTier2 ?? 0) > 0)
 
 function holdReasons(
   mode: GauntletMode,
@@ -153,7 +156,7 @@ export interface GauntletReport {
   readonly runDir: string | null
   readonly wallMs: number
   readonly cells: readonly GauntletCell[]
-  /** Vulnerable `pair` cells with a confirmation on a planted route. */
+  /** Vulnerable `pair` cells with a Tier 1 or Tier 2 Live Verified finding on a planted route. */
   readonly vulnConfirmed: number
   /** Vulnerable cells of `pair` cases (negative controls never count). */
   readonly vulnTotal: number

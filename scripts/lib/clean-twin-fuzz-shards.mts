@@ -109,6 +109,12 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateProtocolStateOracle({ oracle: 'csrf_bypass', input })
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
     }
+    case 'forced_session_invalidation': {
+      type Req = Extract<ProtocolStateOracleRequest, { oracle: 'forced_session_invalidation' }>
+      const input = subject.input as Req['input']
+      const v = evaluateProtocolStateOracle({ oracle: 'forced_session_invalidation', input })
+      return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.rejectedBy }
+    }
     case 'browser_clickjacking': {
       const v = evaluateBrowserClickjacking(subject.input as BrowserClickjackingInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
@@ -280,6 +286,9 @@ interface ScopedLane {
  *   persona a wire-equal peer whose own create the strict reading may not credit);
  * - `wire-rbac`: the `wireRbacPins` TP rounds of the AuthZ wire RBAC core, rewritten only by the Family BI binding
  *   mutators (a refusal on a non-canonical spelling; a role write that names no member);
+ * - `forced-logout`: the `forced_session_invalidation` TP rounds, rewritten only by the Family BL public-root mutator (a
+ *   global expiry behind public data) and the Family BN mutators (the bystander read's anonymous replay denied by a
+ *   gate that is not the session: recorded before the bystander's first read, or dropping a gate cookie too);
  * - `browser-exec-peer-denied`: the app-frame `browser_exec` TPs whose control is the peer's denial, rewritten only by
  *   the Family AN unread-request mutators (an exchange whose request body the view never reads whole, interposed before
  *   a control re-presenting the peer's rendered token);
@@ -300,6 +309,12 @@ const BESIDE_ERROR_CATEGORIES: ReadonlySet<string> = new Set([
   'r305_be_anon_record_rendering',
 ])
 
+/** The mutator categories the scoped `forced-logout` lane replays. */
+const FORCED_LOGOUT_CATEGORIES: ReadonlySet<string> = new Set([
+  'r305_bl_partial_null_viewer',
+  'r305_bn_early_anonymous_denial',
+])
+
 export function fuzzScopedSeeds(
   corpus: Pick<
     CorpusSeeds,
@@ -317,6 +332,7 @@ export function fuzzScopedSeeds(
     | 'wireRbac'
     | 'clickjacking'
     | 'conservation'
+    | 'forcedLogout'
     | 'browserExecPeerDenied'
   >,
 ): FuzzReport {
@@ -441,6 +457,14 @@ export function fuzzScopedSeeds(
         ['r305_bl_transient_400_refusal', 'r305_bl_held_serial_throttle'].includes(
           mutatorCategoryOf(m.name),
         ),
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'forced-logout',
+      fixtures: corpus.forcedLogout,
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        FORCED_LOGOUT_CATEGORIES.has(mutatorCategoryOf(m.name)),
       ),
       evaluate: evaluateFuzzSubject,
     },

@@ -6,16 +6,17 @@
  * inside this round. Everything else of the earlier round stays for the kernel's own run vetoes:
  *  - a hop with no re-run here, or whose re-run this round's script sent only after its probe (the earlier one came before);
  *  - a hop that names, or was answered with, a value this round sends and never got for itself: state stays with the row it
- *    was written on, a value travels.
+ *    was written on, a value travels, whole or composed into a longer one. A request the host cannot read (a credential
+ *    the script set itself) may carry any, so a round that sent one sets nothing aside.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { isVolatileTransportHeader } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
-import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { canaryByteView, carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { carriesToken, isDecimalIntKey } from '../../kernel/support/carries-token.ts'
-import { answered, sentValues, type Fact } from './prove-fork-native-run.ts'
+import { answered, newTokenForms, sentBy, type Fact } from './prove-fork-native-run.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -148,9 +149,9 @@ function rerunHops(
     const fact = factOf(ex)
     return fact === undefined ? [] : [{ fact, inTime: i <= probeAt }]
   })
-  const sentNow = now.map(({ fact }) => sentValues(fact))
-  if (sentNow.includes(null)) return []
-  const values = new Set(sentNow.flatMap(sent => [...sent!]))
+  const sentNow = now.flatMap(({ fact }) => sentBy(fact) ?? [])
+  if (sentNow.length !== now.length) return []
+  const values = new Set(sentNow.flatMap(sent => [...sent.values]))
   const used = new Set<Fact>()
   return earlier.exchanges.flatMap(ex => {
     const was = factOf(ex)
@@ -166,13 +167,20 @@ function rerunHops(
     if (!was || !again) return []
     used.add(again.fact)
     learn(was, again.fact, renames)
-    const [sent, resent] = [sentValues(was), sentValues(again.fact)]
+    const [sent, resent] = [sentBy(was), sentBy(again.fact)]
     if (sent === null || resent === null) return []
     const [text, retold] = [answered(was), answered(again.fact)]
     const travelled = [...values].some(
-      v => (sent.has(v) && !resent.has(v)) || (!sent.has(v) && tells(text, v) && !tells(retold, v)),
+      v =>
+        (sent.values.has(v) && !resent.values.has(v)) ||
+        (!sent.values.has(v) && tells(text, v) && !tells(retold, v)),
     )
-    return travelled ? [] : [was]
+    // A value also travels inside a longer one (`v1.<link>`, a base64 pair).
+    const ownNow = canaryByteView(`${resent.raw}\n${retold}`)
+    const composed = newTokenForms(`${sent.raw}\n${text}`, ownNow).some(form =>
+      sentNow.some(({ view }) => view.includes(form)),
+    )
+    return travelled || composed ? [] : [was]
   })
 }
 

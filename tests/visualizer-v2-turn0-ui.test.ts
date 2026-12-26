@@ -153,16 +153,16 @@ function stepPage(events: Parameters<typeof buildRunTimeline>[0], name: string, 
   )
 }
 
-test('the first view is three collapsed rows, and phases that do not exist yet claim nothing', () => {
+test('the first view is three collapsed rows, and phases without records claim nothing', () => {
   const phases = phasesOf(failedSignIn())
   assert.deepEqual(says(phases, parseOpen(undefined)), [
     '1 Turn-0: has failure',
     '1 Continuous loop: not recorded for this run',
-    '1 Post-loop review: not built',
+    '1 Post-loop review: not recorded for this run',
   ])
   const html = table(phases, parseOpen(undefined))
   assert.equal(html.match(/data-row=/g)?.length, 3)
-  assert.equal(html.match(/aria-expanded="false"/g)?.length, 1)
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 2)
   assert.equal(html.includes('aria-expanded="true"'), false)
   assert.equal(html.match(/data-bar=/g)?.length, 1, 'only Turn-0 has a time')
 })
@@ -221,8 +221,11 @@ test('arrow keys walk and fold the tree; Enter opens a step', () => {
   assert.deepEqual([...open], ['turn0'])
   press('End')
   assert.equal(active, 'post_loop_review')
-  assert.equal(press('ArrowRight'), null, 'a phase that is not built has nothing to open')
   assert.equal(press('ArrowDown'), null)
+  assert.equal(press('ArrowRight'), 'set_open')
+  press('ArrowRight')
+  assert.equal(active, 'choose_leads')
+  assert.equal(press('ArrowRight'), null, 'a step without records has nothing to open')
   assert.equal(press('a'), null)
 })
 
@@ -354,7 +357,7 @@ test('an older run says so and shows no time, bar or success', () => {
   assert.equal(timeAxis(phases, START), null)
   const rows = timelineRows(phases, ALL)
   assert.equal(rows.length, 9)
-  for (const row of rows.slice(0, 8)) {
+  for (const row of rows) {
     assert.equal(row.status.label, 'not recorded for this run')
     assert.equal(durationOf(row.time, START), null)
   }

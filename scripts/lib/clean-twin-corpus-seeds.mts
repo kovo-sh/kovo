@@ -46,6 +46,10 @@ import {
   CONSERVATION_PIN_KEY,
   conservationSeedsOf,
 } from './clean-twin-corpus-conservation-seeds.mts'
+import {
+  FORCED_LOGOUT_PIN_KEY,
+  forcedLogoutSeedsOf,
+} from './clean-twin-corpus-forced-logout-seeds.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
 import {
   SQL_CONTAINMENT_PIN_KEY,
@@ -312,6 +316,8 @@ export interface CorpusSeeds {
   readonly clickjacking: FuzzFixture[]
   /** Every confirming TP `economic_conservation` `c23Pins` input (`clean-twin-corpus-conservation-seeds.mts`): Family BL's seeds. */
   readonly conservation: FuzzFixture[]
+  /** Every confirming TP `publicDataPins` input (`clean-twin-corpus-forced-logout-seeds.mts`): Families BL and BN's seeds. */
+  readonly forcedLogout: FuzzFixture[]
   /** Every confirming TP `write_field_mask` `c32Pins` input (`clean-twin-corpus-field-mask-seeds.mts`): Family X's seeds. */
   readonly fieldMask: FuzzFixture[]
   /** Every confirming TP capability-readback `bh83Pins` input (`clean-twin-corpus-owner-demotion-seeds.mts`): Family AF's seeds. */
@@ -374,6 +380,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const cswsh: FuzzFixture[] = []
   const clickjacking: FuzzFixture[] = []
   const conservation: FuzzFixture[] = []
+  const forcedLogout: FuzzFixture[] = []
   const fieldMask: FuzzFixture[] = []
   const ownerDemotion: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
@@ -407,6 +414,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       clickjacking.push(...clickjackingSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(CONSERVATION_PIN_KEY))
       conservation.push(...conservationSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(FORCED_LOGOUT_PIN_KEY))
+      forcedLogout.push(...forcedLogoutSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(FIELD_MASK_PIN_KEY))
       fieldMask.push(...fieldMaskSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(OWNER_DEMOTION_PIN_KEY))
@@ -467,6 +476,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     cswsh,
     clickjacking,
     conservation,
+    forcedLogout,
     fieldMask,
     ownerDemotion,
     sqlContainment,

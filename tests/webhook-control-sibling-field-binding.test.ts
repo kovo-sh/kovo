@@ -131,15 +131,15 @@ describe('webhook control: every body field around the signature is bound (c60-8
 })
 
 describe('webhook control: refusal status and host order (c60-ceb3de985e)', () => {
-  it('TP: 400, 401 and 403 refuse a signature', () => {
-    for (const status of [400, 401, 403]) {
+  it('TP: 400, 401, 403 and 422 refuse a signature', () => {
+    for (const status of [400, 401, 403, 422]) {
       const v = verdict({ status })
       assert.equal(v.confirmed, true, `${status}: ${v.reason}`)
     }
   })
 
   it('FP: a 4xx that never judges the signature rejects', () => {
-    for (const status of [402, 404, 405, 408, 409, 410, 412, 413, 415, 422, 423, 429, 451])
+    for (const status of [402, 404, 405, 408, 409, 410, 412, 413, 415, 423, 429, 451])
       rejects(verdict({ status }), /refused with 400, 401 or 403/, String(status))
   })
 

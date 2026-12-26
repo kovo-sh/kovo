@@ -111,7 +111,7 @@ function turn0(events: readonly RunTimelineEvent[], executing = false) {
   assert.ok(phase?.kind === 'built')
   assert.deepEqual(
     later.map(row => row.kind),
-    ['loop', 'not_built'],
+    ['loop', 'post_loop'],
   )
   const step = (key: string) => phase.steps.find(row => row.key === key)!
   return { timeline, phase, step }
