@@ -1,26 +1,26 @@
 /**
  * The explore-only warm reset of a cloned PostgreSQL server (`layer: runtime`, `lab-fork-pg-server.ts` sibling): every
- * database's rows and sequences go back to `S_0` under the running server, so the app's connections, its prepared
- * statements and every table's OID survive.
+ * database's rows and sequences go back to what the healthy app left before its first round, under the running server, so
+ * the app's connections, its prepared statements and every table's OID survive.
  *
- *   - Staged offline: the `S_0` init container, its restore server still up, writes per connectable database a
+ *   - Captured once from the running clone ({@link capturePgBaseline}): per connectable database a
  *     `TRUNCATE ... RESTART IDENTITY CASCADE`, its `pg_dump --data-only` (`COPY`, `setval` with `is_called`) and a
- *     refresh of its materialized views into `<data directory>/kovo-s0-reset/`. `S_0` itself gains no role, schema,
- *     function or `pg_hba.conf` line: a proof fork's server is the live one's copy. A database that cannot be staged
- *     leaves no staging at all, and every reset of such a clone is refused.
- *   - Replayed through the server's own attested login ({@link replayPgS0}), one transaction per database. An app
- *     transaction holding a table refuses it after the lock timeout, and a login that may not set
- *     `session_replication_role` (triggers and foreign keys stay quiet during the copy) refuses it at once.
+ *     refresh of its materialized views, in `<data directory>/kovo-post-boot-reset/` on the clone's own volume. `S_0`
+ *     holds nothing of it, and no role, schema, function or `pg_hba.conf` line is added to either. The directory gets
+ *     that name only once every database is in it, so a capture cut short leaves nothing to replay.
+ *   - Captured and replayed ({@link replayPgBaseline}) through the server's own attested login, one transaction per
+ *     replayed database. An app transaction holding a table refuses the replay after the lock timeout, and a login that
+ *     may not set `session_replication_role` (triggers and foreign keys stay quiet during the copy) refuses it at once.
  *   - What only DDL changes (a new table, policy or database) is not undone: the caller's digest sees it and the fork
  *     goes cold.
  */
-import type { DbPlantExecutor } from './db-plant.ts'
 import { passwordEnv } from './db-engine/stream.ts'
 import type { ClonedServerLive, ClonedServerSpec } from './lab-fork-cloned-server.ts'
+import type { ClonedServerResetInput } from './lab-fork-warm-reset.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
-/** The staged replays, under the data directory: `<n>.sql`, and `<n>.db` holding its database as a `dbname=` string. */
-const RESET_DIR = 'kovo-s0-reset'
+/** The captured replays, under the data directory: `<n>.sql`, and `<n>.db` holding its database as a `dbname=` string. */
+const RESET_DIR = 'kovo-post-boot-reset'
 
 /** A non-system namespace `n` whose relation `c` no extension owns (an extension's rows are never in a data dump). */
 const APP_RELATION =
@@ -58,61 +58,75 @@ const PREAMBLE = [
 /** A shell word holding `text` verbatim. */
 const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`
 
-/** Run by `sh -eu -c`: stages every database's replay from the offline restore server's `/tmp` socket. */
-export const PG_STAGE_RESET_SCRIPT = [
+/** `$0` the baseline dir, `$@` the login's client flags: captures every database's replay from the running server. */
+const CAPTURE_SCRIPT = [
+  'set -eu',
   'umask 077',
-  `dir="$KOVO_PGDATA/${RESET_DIR}"`,
-  'mkdir "$dir"',
-  'sql() { psql --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --host=/tmp ' +
-    '--port="$KOVO_PGPORT" --username="$KOVO_PGSU" --dbname="$1" --command="$2"; }',
-  `sql postgres ${quoted(DATABASES_SQL)} > "$dir/databases"`,
+  '[ ! -e "$0" ] || { echo "a post-boot baseline is already there" >&2; exit 65; }',
+  'part="$0.part"',
+  'mkdir "$part"',
+  'sql() { db=$1; text=$2; shift 2; psql --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 "$@" ' +
+    '--dbname="$db" --command="$text"; }',
+  `sql "$KOVO_PGDB" ${quoted(DATABASES_SQL)} "$@" > "$part/databases"`,
   'n=0',
-  'while IFS= read -r db; do',
+  'while IFS= read -r name; do',
   '  n=$((n + 1))',
-  '  printf "%s\\n" "$db" > "$dir/$n.db"',
+  '  printf "%s\\n" "$name" > "$part/$n.db"',
   '  {',
   `    printf "%s\\n" ${quoted(PREAMBLE)}`,
-  `    sql "$db" ${quoted(TRUNCATE_SQL)}`,
-  '    pg_dump --data-only --no-blobs --host=/tmp --port="$KOVO_PGPORT" --username="$KOVO_PGSU" --dbname="$db"',
+  `    sql "$name" ${quoted(TRUNCATE_SQL)} "$@"`,
+  '    pg_dump --data-only --no-blobs "$@" --dbname="$name"',
   `    printf "%s\\n" ${quoted(LOCK_TIMEOUT)}`,
-  `    sql "$db" ${quoted(REFRESH_SQL)}`,
-  '  } > "$dir/$n.sql"',
-  'done < "$dir/databases"',
+  `    sql "$name" ${quoted(REFRESH_SQL)} "$@"`,
+  '  } > "$part/$n.sql"',
+  'done < "$part/databases"',
   '[ "$n" -gt 0 ]',
-  'rm "$dir/databases"',
+  'rm "$part/databases"',
+  'mv "$part" "$0"',
 ].join('\n')
 
-/** The restore script's line running it: a failed staging leaves nothing to replay and never fails the freeze. */
-export const PG_STAGE_RESET_STEP = `sh -eu -c "$KOVO_PGRESET" || rm -rf "$KOVO_PGDATA/${RESET_DIR}"`
-
-/** `$0` the staged dir, `$@` the client: nothing is spliced in. A clone without staging is refused. */
+/** `$0` the baseline dir, `$@` the client: nothing is spliced in. A clone without a baseline is refused. */
 const REPLAY_SCRIPT = [
   'set -eu',
-  '[ -s "$0/1.sql" ] || { echo "S_0 staged no database to replay" >&2; exit 65; }',
+  '[ -s "$0/1.sql" ] || { echo "no post-boot baseline to replay" >&2; exit 65; }',
   'for replay in "$0"/*.sql; do',
   '  IFS= read -r db < "${replay%.sql}.db"',
   '  "$@" --dbname="$db" --file="$replay" >/dev/null',
   'done',
 ].join('\n')
 
-/** Replay the staged `S_0` rows of every database into the running clone `container`. */
-export async function replayPgS0(input: {
-  readonly exec: DbPlantExecutor
+type PgResetInput = Pick<
+  ClonedServerResetInput<ClonedServerLive & { readonly engine: 'postgres' }, object>,
+  'exec' | 'container' | 'signal'
+> & {
   readonly spec: Pick<
     ClonedServerSpec<ClonedServerLive & { readonly engine: 'postgres' }>,
     'live' | 'dataDirectory' | 'port'
   >
-  readonly container: string
-  readonly signal: AbortSignal
-}): Promise<void> {
-  const { exec, spec, container, signal } = input
+}
+
+/** Run `script` over the baseline dir in the running clone, `$@` being `client` and the attested login's flags. */
+async function runInClone(
+  { exec, spec, container, signal }: PgResetInput,
+  script: string,
+  client: readonly string[],
+): Promise<void> {
   const { live } = spec
   const argv = [
-    ...['exec', ...passwordEnv(live.auth, 'PGPASSWORD'), container],
-    ...['sh', '-c', REPLAY_SCRIPT, `${spec.dataDirectory}/${RESET_DIR}`],
-    ...['psql', '--no-psqlrc', '--quiet', '--no-password', '--set=ON_ERROR_STOP=1'],
-    ...['--single-transaction', `--port=${spec.port}`, `--username=${live.user}`],
+    ...['exec', ...passwordEnv(live.auth, 'PGPASSWORD'), '--env', `KOVO_PGDB=${live.database}`],
+    ...[container, 'sh', '-c', script, `${spec.dataDirectory}/${RESET_DIR}`, ...client],
+    ...['--no-password', `--port=${spec.port}`, `--username=${live.user}`],
   ]
   assertSandboxRuleArgv(argv, 'lab')
   await exec.run(argv, signal)
 }
+
+/** Capture the rows of every database of the running clone `container` into its own data directory. */
+export const capturePgBaseline = (input: PgResetInput): Promise<void> =>
+  runInClone(input, CAPTURE_SCRIPT, [])
+
+/** Replay the captured rows of every database into the running clone `container`. */
+export const replayPgBaseline = (input: PgResetInput): Promise<void> =>
+  runInClone(input, REPLAY_SCRIPT, [
+    ...['psql', '--no-psqlrc', '--quiet', '--set=ON_ERROR_STOP=1', '--single-transaction'],
+  ])

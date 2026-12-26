@@ -21,10 +21,10 @@
  *   - The `S_0` init container initialises a fresh data dir offline (`--network none`, `--skip-networking`, a `/tmp`
  *     socket), writable whatever the live server is (`S0_WRITABLE_ARGS`), restores the three files in order and stops the server with `SIGTERM` (a clean InnoDB shutdown,
  *     exit 0 required; no SQL `SHUTDOWN` privilege involved).
- *   - A warm reset replays that same dump under the live app: the init container leaves a copy in the data directory
- *     (`RESET_SQL`), so every clone holds it and nothing is dumped from a running fork. It drops and recreates every table,
- *     view, routine, trigger and event it holds, rows and `AUTO_INCREMENT` included, and never a database (an attested app
- *     login may not create one). A table a round created stays, and the caller's re-read digest then discards the fork.
+ *   - A warm reset replays the same kind of dump, taken once of the running clone when its app is healthy, into the clone's
+ *     own data directory (`RESET_SQL`; `S_0` never holds one). It drops and recreates every table, view, routine, trigger
+ *     and event it holds, rows and `AUTO_INCREMENT` included, and never a database (an attested app login may not create
+ *     one). A table a round created stays, and the caller's re-read digest then discards the fork.
  *   - Each clone is as read-only as the live server runs (its init file, `RUNNING_SQL`), but a member of no
  *     replication group (`STANDALONE_ARGS`). It serves `<server> --no-defaults <live flags> --init-file
  *     --datadir --port --bind-address=* --socket`, ready once the image's own admin tool answers `ping` over TCP.
@@ -65,6 +65,7 @@ import type {
   Run,
 } from './lab-fork-mysql-auth.ts'
 import type { WarmPodJournalPolicy } from './lab-fork-warm-pod.ts'
+import type { ClonedServerResetInput } from './lab-fork-warm-reset.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 export type { MysqlLiveConnection } from './lab-fork-mysql-auth.ts'
@@ -96,8 +97,8 @@ const DUMP_TARGET = '/kovo-my-dump.sql'
 const POST_GRANTS_TARGET = '/kovo-my-post-grants.sql'
 /** The clone's `--init-file`, in the `S_0` data dir: run after its plugins load and before it admits any client. */
 const RUNNING_SQL = 'kovo-running.sql'
-/** The `S_0` dump a warm reset replays, in the `S_0` data dir (a plain file there is no database to the server). */
-const RESET_SQL = 'kovo-s0-reset.sql'
+/** The post-boot dump a warm reset replays, in the clone's data dir (a plain file there is no database to the server). */
+const RESET_SQL = 'kovo-post-boot-reset.sql'
 
 /**
  * The init container's script (binaries, paths, flags ride `--env`, never spliced into the script; the live flags as
@@ -152,7 +153,6 @@ const S0_RESTORE_SCRIPT = [
   'kill -TERM "$PID"',
   'wait "$PID"',
   `printf '%s\\n' "$KOVO_MYRUNNING" > "$KOVO_MYDATA/${RUNNING_SQL}"`,
-  `cp ${DUMP_TARGET} "$KOVO_MYDATA/${RESET_SQL}"`,
 ].join('\n')
 
 /** PID 1 argv0 basenames that are the server itself (`lab-fork-live-primary.ts` refuses any other PID 1). */
@@ -505,19 +505,46 @@ const mysqlDumpArgs = (
 const REPLAY_SESSION = 'SET SESSION sql_log_off=1, SESSION lock_wait_timeout=1'
 
 /**
- * Feeds the staged dump (`$0`) to the client (`$@`): nothing is spliced into the script. A server frozen with no user
- * database staged an empty one, whose replay would restore nothing and still succeed: refused.
+ * Writes the dump (`$@`) to the baseline (`$0`), which gets that name only once the dump ended well and holds
+ * something: a capture cut short leaves nothing to replay, and a second one is refused.
+ */
+const CAPTURE_SCRIPT = [
+  'set -eu',
+  'umask 077',
+  '[ ! -e "$0" ] || { echo "a post-boot baseline is already there" >&2; exit 65; }',
+  '"$@" > "$0.part"',
+  '[ -s "$0.part" ] || { echo "the post-boot dump is empty" >&2; exit 65; }',
+  'mv "$0.part" "$0"',
+].join('\n')
+
+/**
+ * Feeds the captured dump (`$0`) to the client (`$@`): nothing is spliced into the script. The replay of an empty one
+ * would restore nothing and still succeed: refused.
  */
 const REPLAY_SCRIPT =
-  '[ -s "$0" ] || { echo "S_0 staged no database to replay" >&2; exit 65; }; exec "$@" < "$0"'
+  '[ -s "$0" ] || { echo "no post-boot baseline to replay" >&2; exit 65; }; exec "$@" < "$0"'
 
-/** Replay the staged `S_0` dump into the running clone `container` through the admin login. */
-async function replayMysqlS0(input: {
-  readonly exec: DbPlantExecutor
-  readonly spec: MysqlServerSpec
-  readonly container: string
-  readonly signal: AbortSignal
-}): Promise<void> {
+type MysqlResetInput = ClonedServerResetInput<MysqlLiveConnection, MysqlEngineFacts>
+
+/**
+ * Dump every user database the running clone `container` holds now (one the app created while booting included) into its
+ * own data directory, through the admin login. The dump runs before the round's first hop: its statements are in the
+ * clone's journal ahead of every cursor a round reads from.
+ */
+async function captureMysqlBaseline(input: MysqlResetInput): Promise<void> {
+  const { exec, spec, container, signal } = input
+  const databases = await userDatabases(exec, [{ ...spec.login, container }], signal)
+  const argv = [
+    ...['exec', ...passwordEnv(spec.login.auth, 'MYSQL_PWD'), container],
+    ...['sh', '-c', CAPTURE_SCRIPT, `${spec.dataDirectory}/${RESET_SQL}`],
+    ...mysqlDumpArgs(spec, databases),
+  ]
+  assertSandboxRuleArgv(argv, 'lab')
+  await exec.run(argv, signal)
+}
+
+/** Replay the captured dump into the running clone `container` through the admin login. */
+async function replayMysqlBaseline(input: MysqlResetInput): Promise<void> {
   const { exec, spec, container, signal } = input
   const argv = [
     ...['exec', ...passwordEnv(spec.login.auth, 'MYSQL_PWD'), container],
@@ -525,6 +552,7 @@ async function replayMysqlS0(input: {
     ...[spec.clientBin, `--user=${spec.login.user}`, '--batch'],
     `--init-command=${REPLAY_SESSION}`,
   ]
+  assertSandboxRuleArgv(argv, 'lab')
   await exec.run(argv, signal)
 }
 
@@ -643,7 +671,11 @@ function mysqlFamilyAdapter(
       ...['exec', container, spec.adminBin, 'ping', '--protocol=TCP'],
       ...['-h127.0.0.1', `-P${spec.port}`],
     ],
-    warmReset: { replay: replayMysqlS0, journalOf: mysqlJournalOf },
+    warmReset: {
+      captureBaseline: captureMysqlBaseline,
+      replayBaseline: replayMysqlBaseline,
+      journalOf: mysqlJournalOf,
+    },
   }
 }
 
