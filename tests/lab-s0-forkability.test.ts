@@ -1331,7 +1331,8 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
   test('LabRunner: a failed patch swap leaves the launch profile of the container that still serves', async t => {
     for (const readBefore of [true, false]) {
       const lab = labRunnerOf(t)
-      await lab.boot({ healthTimeoutMs: 1_000 })
+      // The healthy boot shares this window with the failing swap: 1s ran out on a loaded host.
+      await lab.boot({ healthTimeoutMs: 3_000 })
       const booted = lab.engine.containerOf('web').id
       const before = readBefore ? await lab.read() : null
       lab.engine.status = 503
