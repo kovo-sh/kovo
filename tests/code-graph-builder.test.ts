@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import { Worker } from 'node:worker_threads'
 import { LEAK_DETECTOR_PRELOAD_PATH } from '../scripts/runtime-profile.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { buildCodeGraph } from '../src/server/discovery/code-graph/index.ts'
 import type { ShardItem, ShardMessage } from '../src/server/discovery/code-graph/types.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
@@ -21,7 +22,7 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
     root = writeCodeGraphCorpus()
     dbPath = join(root, '..', `${root.split('/').pop()}.sqlite`)
     const t0 = performance.now()
-    const stats = await buildCodeGraph(root, dbPath, null)
+    const stats = await buildCodeGraph(root, dbPath, null, UNRECORDED_TURN0)
     buildMs = performance.now() - t0
     assert.equal(stats.files, Object.keys(CODE_GRAPH_CORPUS).length)
     assert.equal(stats.walkTruncated, false)

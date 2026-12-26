@@ -7,6 +7,7 @@
  *   - `verbs_sent` counts each answered send once, whether or not the hop tap saw it;
  *   - the scoring objective is unchanged and the Root's opening carries no stay-solo cue.
  */
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -70,6 +71,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
   const surface = createSeamSurface({
+    timeline: UNRECORDED_TURN0,
     runtime: liveHostRuntime,
     repoRoot,
     externalReport: null,
@@ -82,6 +84,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
     shellExec: async () => ({ exitCode: 0, stdout: '', stderr: '', truncated: false as const }),
   }
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     leaseMode: 'sticky_workspace',
     pool: { acquire: async () => ({ session, release: async () => undefined }) as never },
     bump,

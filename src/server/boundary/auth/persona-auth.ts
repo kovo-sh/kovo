@@ -50,6 +50,7 @@ import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-au
 import { jsonLoginStrategy } from './persona-auth-json.ts'
 import { importedLoginStrategy } from './persona-auth-imported.ts'
 import { PersonaSessionPool, normalizePoolRunId } from './persona-auth-pool.ts'
+import type { LoginRequestLog } from './login-request-log.ts'
 import { startPersonaRunRefreshers } from './persona-auth-refresh.ts'
 import type { PersonaRunRefresherHost } from './persona-auth-refresh.ts'
 import { JOINED_INDEPENDENT_SIGNAL_COUNTER, drainJoinedIndependentSignalCount } from './persona-refresh-flight.ts'
@@ -293,10 +294,11 @@ export class PersonaAuthManager {
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: { persist?: boolean; afterSignIn?: AfterSignIn },
+    options?: { persist?: boolean; afterSignIn?: AfterSignIn; requestLog?: LoginRequestLog },
   ): Promise<AuthenticateResult> {
     const persist = options?.persist !== false
     const afterSignIn = options?.afterSignIn ?? CLOSE_AFTER_SIGN_IN
+    const deps = options?.requestLog?.observing(this.strategyDeps) ?? this.strategyDeps
     const project = storage.project(projectId)
     const tenantId = project.tenantId ?? null
     this.killSwitch.assertAllowed(tenantId)
@@ -341,16 +343,16 @@ export class PersonaAuthManager {
         if (isBrowserSessionConfig(config)) {
           const verifyOrigin = preferredVerifyOrigin(persona, config) ?? targetOrigin
           return await this.authenticateBrowserSession(
-            storage, projectId, persona, config, verifyOrigin, signal, tenantId, runId, persist,
+            deps, storage, projectId, persona, config, verifyOrigin, signal, tenantId, runId, persist,
           )
         }
         const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
-        return await runSignInPair(this.strategyDeps, credentialRequest(), factorRun)
+        return await runSignInPair(deps, credentialRequest(), factorRun)
       }
       case 'json': {
         const { email, password } = credentialRequest()
         return await jsonLoginStrategy(
-          this.strategyDeps, persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist, runId,
+          deps, persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist, runId,
         )
       }
       case 'imported': {
@@ -364,7 +366,7 @@ export class PersonaAuthManager {
           return { secret, sessionPath: current.sessionPath }
         }
         return await importedLoginStrategy(
-          this.strategyDeps, persona, config, readCustody, targetOrigin, signal, tenantId, persist,
+          deps, persona, config, readCustody, targetOrigin, signal, tenantId, persist,
         )
       }
       default:
@@ -551,9 +553,10 @@ export class PersonaAuthManager {
   }
 
   protected async authenticateBrowserSession(
+    deps: PersonaAuthStrategyDeps,
     ...args: StrategyArgs<typeof browserSessionLoginStrategy>
   ): Promise<AuthenticateResult> {
-    return await browserSessionLoginStrategy(this.strategyDeps, ...args)
+    return await browserSessionLoginStrategy(deps, ...args)
   }
 }
 

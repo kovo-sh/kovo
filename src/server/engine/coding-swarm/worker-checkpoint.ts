@@ -26,6 +26,8 @@ import {
   resolveSwarmSessionBriefMaxBytes,
   SWARM_SESSION_BUDGET_BOUNDS,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
+import { PLAIN_STEP } from '../../observability/turn0-timeline.ts'
+import { redact } from '../../redact.ts'
 import * as role from './root-session.ts'
 import type { WorkerScratch } from './run-artifacts.ts'
 import { observedSurfaceLines, publishObservedSurface } from './shared-plane-surface.ts'
@@ -288,7 +290,7 @@ export class WorkerSession {
     await this.append({ role: 'system', content: this.d.systemPrompt })
     const meta =
       checkpointHeader === null ? undefined : { metadata: { checkpointReset: this.resets } }
-    const { head, assignment } = await this.opening(checkpointHeader)
+    const { head, assignment } = await this.recordedOpening(checkpointHeader)
     await this.append({ role: 'user', content: head })
     await this.append({ role: 'user', content: assignment }, meta)
   }
@@ -309,6 +311,21 @@ export class WorkerSession {
       timestampMs: this.d.now(),
       ...(extra?.toolName ? { toolName: extra.toolName } : {}),
       metadata: { workerId, area, ...(extra?.metadata ?? {}) },
+    })
+  }
+
+  /** `opening`; the Root's first one is a Turn-0 step, recorded as the text it receives. */
+  private recordedOpening(checkpointHeader: string | null): ReturnType<WorkerSession['opening']> {
+    const { rt, role: session } = this.d.o
+    if (session.kind !== 'root' || checkpointHeader !== null) return this.opening(checkpointHeader)
+    return rt.timeline.rootBrief.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'opening_message_assembled' },
+      run: () => this.opening(null),
+      succeeded: ({ head, assignment }) => ({
+        kind: 'opening_message_assembled',
+        text: redact([head, assignment].filter(Boolean).join('\n\n'), rt.vaultSecrets()),
+      }),
     })
   }
 

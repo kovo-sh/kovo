@@ -4,6 +4,7 @@
  *   F2: a spec Phase-0 fetched at the root reaches `openapi-routes.jsonl` with its param slots and guards;
  *   F9: each explicit mount is probed on its own, while plain root resources never become mounts.
  */
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -215,6 +216,7 @@ describe('F2: a Phase-0 served spec reaches openapi-routes.jsonl', () => {
     const rows = phase0ServedSpecsOf(storage, runId, [h.origin]).rows
     const plane = tmp(t)
     const surface = createSeamSurface({
+      timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: null,
       externalReport: null,

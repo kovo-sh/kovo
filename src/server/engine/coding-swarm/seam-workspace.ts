@@ -70,7 +70,9 @@ import {
 } from '../../verify/coding-prove/prove-sdk-docs.ts'
 import { KOVO_SDK_DOCS, KOVO_SDK_DTS_FILE } from './kovo-run-render.ts'
 import { renderSlimKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
-import { writeSharedPlaneReadme } from './shared-plane-readme.ts'
+import { SHARED_PLANE_README_FILE, writeSharedPlaneReadme } from './shared-plane-readme.ts'
+import { SWARM_COORDINATOR_CONVERSATION_ID } from './types.ts'
+import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import { type CodingSwarmToolHandlers, dispatchCodingSwarmBuiltin } from './tool-surface.ts'
 import type { WorkerShellLease, WorkerShellMounts } from '../worker-shell-pool.ts'
 import type { RunSharedPlane, SwarmWorkspace, WorkspaceLeaseMode } from './run-artifacts.ts'
@@ -105,6 +107,7 @@ export interface SeamSandboxDeps {
   readonly seedSharedPlane: (sharedDir: string, signal: AbortSignal) => Promise<void> | void
   /** The run's persistent scratch root (`resolveRunScratchRoot`); absent/null => ephemeral per-workspace scratch. */
   readonly runScratchDir?: string | null
+  readonly timeline: Turn0Timeline
 }
 
 export interface SeamSandbox {
@@ -270,8 +273,47 @@ function createLazyWorkspace(o: LazyWorkspacePorts): RuntimeSandboxPort {
 
 const shellQuote = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`
 
+/** The slim type index, the topic docs, then `README.md` (every plane file + schema + jq one-liner). */
+function publishManuals(sharedDir: string, timeline: Turn0Timeline): void {
+  timeline.surface.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'type_index_published' },
+    run: () =>
+      writeFileAtomic(join(sharedDir, KOVO_SDK_DTS_FILE), renderSlimKovoSdkDts(), SHARED_FILE_MODE),
+    succeeded: () => ({
+      kind: 'type_index_published',
+      files: timeline.files(sharedDir, [KOVO_SDK_DTS_FILE]),
+    }),
+  })
+  const docsDir = join(sharedDir, PROVE_SDK_DOCS_DIRNAME)
+  timeline.surface.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'manual_pages_published' },
+    run: () => {
+      mkdirShared(docsDir)
+      const docs = renderProveSdkDocs()
+      for (const doc of docs)
+        writeFileAtomic(join(docsDir, doc.file), doc.markdown, SHARED_FILE_MODE)
+      return docs.map(doc => doc.file)
+    },
+    succeeded: names => ({
+      kind: 'manual_pages_published',
+      files: timeline.files(docsDir, names),
+    }),
+  })
+  timeline.surface.trace({
+    ...PLAIN_STEP,
+    atom: { kind: 'readme_published' },
+    run: () => writeSharedPlaneReadme(sharedDir),
+    succeeded: () => ({
+      kind: 'readme_published',
+      files: timeline.files(sharedDir, [SHARED_PLANE_README_FILE]),
+    }),
+  })
+}
+
 export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
-  const { pool, runSignal, bump } = deps
+  const { pool, runSignal, bump, timeline } = deps
   // `AbortSignal.any` is born aborted when the run signal already is, so a pre-aborted run never opens a lease or
   // scratch dir; no listener is attached, so nothing leaks past `dispose()`.
   const controller = new AbortController()
@@ -290,31 +332,37 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     }))
   const prepareSharedPlane = async (): Promise<RunSharedPlane> => {
     if (shared) return shared.plane
-    const dir = prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined)
+    const dir = timeline.workspace.trace({
+      ...PLAIN_STEP,
+      atom: { kind: 'shared_folder_created' },
+      run: () => prepareRunSharedDir(runtimeConfigEnv(), deps.runScratchDir ?? undefined),
+      succeeded: () => ({ kind: 'shared_folder_created' }),
+    })
     try {
       // Read-only proof-script SDK (`kovo.d.ts`, `oracles/*.md`, `examples/*`) at `/kovo-sdk` and
       // `/kovo-shared/kovo-sdk`; nested doc dirs (`examples/`) are created shared-mode like the SDK dir itself.
       const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)
-      mkdirShared(sdkDir)
-      for (const [file, render] of Object.entries(KOVO_SDK_DOCS)) {
-        const path = join(sdkDir, file)
-        mkdirShared(dirname(path))
-        writeFileAtomic(path, render(), SHARED_FILE_MODE)
-      }
+      timeline.workspace.trace({
+        ...PLAIN_STEP,
+        atom: { kind: 'sdk_docs_written' },
+        run: () => {
+          mkdirShared(sdkDir)
+          for (const [file, render] of Object.entries(KOVO_SDK_DOCS)) {
+            const path = join(sdkDir, file)
+            mkdirShared(dirname(path))
+            writeFileAtomic(path, render(), SHARED_FILE_MODE)
+          }
+        },
+        succeeded: () => ({
+          kind: 'sdk_docs_written',
+          files: timeline.files(sdkDir, Object.keys(KOVO_SDK_DOCS)),
+        }),
+      })
       // After the static docs: the run's seeding binds `kovo-sdk/kovo.d.ts` to its own personas (`publishPlanePersonas`).
       await deps.seedSharedPlane(dir.sharedDir, closed)
       // SDK v2 entry points: `/kovo-shared/kovo.d.ts` (compact member index over `kovo-sdk/kovo.d.ts`) + the topic
       // docs `/kovo-shared/docs/*.md`.
-      writeFileAtomic(
-        join(dir.sharedDir, KOVO_SDK_DTS_FILE),
-        renderSlimKovoSdkDts(),
-        SHARED_FILE_MODE,
-      )
-      const docsDir = join(dir.sharedDir, PROVE_SDK_DOCS_DIRNAME)
-      mkdirShared(docsDir)
-      for (const doc of renderProveSdkDocs())
-        writeFileAtomic(join(docsDir, doc.file), doc.markdown, SHARED_FILE_MODE)
-      writeSharedPlaneReadme(dir.sharedDir) // `/kovo-shared/README.md`: every plane file + schema + jq one-liner
+      publishManuals(dir.sharedDir, timeline)
     } catch (err) {
       dir.cleanup()
       throw err
@@ -357,7 +405,16 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const laneSignal = AbortSignal.any([signal, closed])
     assertOpen(laneSignal)
     const runScratchDir = deps.runScratchDir ?? undefined
-    const scratch = prepareStickyScratchDir(runtimeConfigEnv(), runScratchDir)
+    const prepare = () => prepareStickyScratchDir(runtimeConfigEnv(), runScratchDir)
+    const scratch =
+      workerId === SWARM_COORDINATOR_CONVERSATION_ID
+        ? timeline.workspace.trace({
+            ...PLAIN_STEP,
+            atom: { kind: 'root_folder_created' },
+            run: prepare,
+            succeeded: () => ({ kind: 'root_folder_created' }),
+          })
+        : prepare()
     if (runScratchDir !== undefined && !scratch.persistent)
       bump('workspace.run_scratch_unmountable')
     let plane: RunSharedPlane

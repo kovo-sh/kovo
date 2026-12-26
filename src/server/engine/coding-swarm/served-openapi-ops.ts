@@ -28,7 +28,7 @@ import type { RouteGuardIRRecord, RouteIRTruncation } from '../../discovery/rout
 import type { ProjectSpec } from '../../storage/store-session-types.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
-import { openapiRouteRow, type OpenapiRouteRow } from './seam-surface.ts'
+import { openapiRouteRow, PROJECT_SPEC_SOURCE_DIR, type OpenapiRouteRow } from './seam-surface.ts'
 
 /** The `openapi-routes.jsonl` row of `r` deployed at `pathTemplate` (origin-qualified off the primary origin). */
 const routeRowAt = (r: RouteGuardIRRecord, pathTemplate: string): OpenapiRouteRow => ({
@@ -225,7 +225,7 @@ export function projectSpecOpenapiRowsOf(
     const ir = extractDeclaredRouteIR({
       source: {
         kind: 'files',
-        files: [{ path: `project-spec/${spec.id}.json`, content: spec.content }],
+        files: [{ path: `${PROJECT_SPEC_SOURCE_DIR}${spec.id}.json`, content: spec.content }],
       },
       signal: null,
     })

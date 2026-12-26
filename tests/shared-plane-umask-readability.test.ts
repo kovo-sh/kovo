@@ -26,6 +26,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test } from 'node:test'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { openBrowserScratchVisit } from '../src/server/boundary/browser/har-scratch-sink.ts'
 import {
@@ -71,6 +72,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
 
     assert.equal(publishRepoTree(plane, '# canary tree\n'), '/kovo-shared/repo-tree.md')
     await createSeamSurface({
+      timeline: UNRECORDED_TURN0,
       runtime: liveHostRuntime,
       repoRoot: repo,
       externalReport: null,

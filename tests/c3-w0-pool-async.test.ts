@@ -14,6 +14,7 @@ import {
   resolveSwarmAgentHostCeiling,
   SWARM_AGENT_HOST_MEMORY_BOUNDS,
 } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { runKovoGraphBuiltin } from '../src/server/engine/coding-swarm/code-graph-plane.ts'
 import type { WorkspaceLeaseMode } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
@@ -109,6 +110,7 @@ function lab(leaseMode: WorkspaceLeaseMode, capacity: number) {
     },
   })
   const sandbox = createSeamSandbox({
+    timeline: UNRECORDED_TURN0,
     pool,
     leaseMode,
     bump,

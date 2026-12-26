@@ -26,6 +26,7 @@ import {
   disposeSeamWorkspace,
   seamWorkspaceFields,
 } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { countWorkerModes, type WorkerMode } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { createWorkerShellPool } from '../src/server/engine/worker-shell-pool.ts'
@@ -64,6 +65,7 @@ function providerOver(t: TestContext, repo: boolean) {
     { seam: repo ? { signal: never, v9RepoDir: dir } : { signal: never }, bump: () => undefined },
     { kind: 'docker_pool', pool, runScratchDir: join(dir, 'scratch') },
     () => {},
+    UNRECORDED_TURN0,
   )
   t.after(async () => {
     await disposeSeamWorkspace(binding)
