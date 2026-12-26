@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
-  "include": ["*.ts", "*.mts", "server", "ui"],
+  "include": ["*.ts", "*.mts", "collect", "server", "ui"],
   "exclude": ["dist"]
 }

@@ -710,6 +710,37 @@ test('text that only resembles a credential shape is kept byte for byte', () => 
     assert.equal(cleanFileText(text, NO_LOGINS), text)
 })
 
+test('every header the shared redactor calls sensitive is cleaned in pairs and lists', () => {
+  const clean = (text: string) => cleanFileText(text, NO_LOGINS)
+  for (const name of ['X-Auth-Token', 'X-CSRF-Token', 'x-session-id', 'X-Webhook-Secret']) {
+    const pair = { name, value: EDGE }
+    const flipped = { value: EDGE, name }
+    const list = { [name]: [EDGE], n: ['kept'] }
+    for (const json of [pair, flipped, list].map(value => JSON.stringify(value))) {
+      const kept = json.replace(EDGE, '[redacted]')
+      assert.equal(clean(json), kept)
+      assert.equal(clean(`got ${json} ok`), `got ${kept} ok`)
+      for (const text of writtenForms(json)) assertEdgeClean(clean(text))
+    }
+    // Escaped as in a shell script, over several lines, and cut before the value ends.
+    const escaped = JSON.stringify(JSON.stringify(pair, null, 2))
+    assert.equal(clean(`got ${escaped} ok`), `got ${escaped.replace(EDGE, '[redacted]')} ok`)
+    assertEdgeClean(clean(`got ${escaped.slice(0, escaped.indexOf(EDGE) + EDGE.length)}`))
+    // Inside the value of a harmless pair.
+    const outer = JSON.stringify({ name: 'body', value: JSON.stringify(pair) })
+    assert.equal(clean(`got ${outer} ok`), `got ${outer.replace(EDGE, '[redacted]')} ok`)
+  }
+})
+
+test('shapes the shared redactor owns are cleaned under a repeated key too', () => {
+  const clean = (text: string) => cleanFileText(text, NO_LOGINS)
+  // The parser keeps only the last of two equal keys, so the first shows in the original text alone.
+  for (const text of [`postgres://svc:${PASSWORD}@h/a`, `x\\n${PROVIDER_KEY}`, 'k ' + CUT_KEY])
+    assertClean(clean(`{"a":${JSON.stringify(text)},"a":"x"}`))
+  assert.equal(clean(`curl -H "Cookie: a=${EDGE}" /x`), 'curl -H "[redacted]" /x')
+  assert.equal(clean('key sk-team-a1b2c3d4-e5f6g7h8i9 used'), 'key [redacted] used')
+})
+
 test('a login that is JSON itself is replaced inside a saved text', () => {
   const login = '{"id":"planted-json","pin":"73915"}'
   const cleaner = { ...NO_LOGINS, secrets: [{ value: login, placeholder: '[login]' }] }

@@ -31,6 +31,7 @@ import { type NamedSecret, redact, redactExactValues } from '../../../src/server
 import { openReadOnlySqlite } from '../../../src/server/storage/sqlite-read-only.ts'
 import { Store } from '../../../src/server/store.ts'
 import { isTerminalRunStatus } from '../../../src/shared/run-status.ts'
+import { isCurrentFormat } from '../server/run-index.ts'
 import {
   CollectionBusyError,
   type ManifestEntry,
@@ -120,6 +121,12 @@ const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
 class Refusal extends Error {}
+
+/** Whether a run in `source` is over: a paused one is once its benchmark has written the summary. */
+export const hasEnded = (source: string, status: string): boolean =>
+  isTerminalRunStatus(status) ||
+  (status !== 'running' && isPlain(join(source, RUN_ENDED_FILE), 'file'))
+
 /** A failure whose `reason` is safe to list: no path, no saved text. */
 class NotCopied extends Error {
   readonly reason: string
@@ -138,13 +145,13 @@ function attemptOr<T>(reason: string, fn: () => T): T {
   }
 }
 
-function isInside(parent: string, path: string): boolean {
+export function isInside(parent: string, path: string): boolean {
   const rel = relative(parent, path)
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }
 
 /** `path` with its existing part resolved through symlinks. */
-function realTarget(path: string): string {
+export function realTarget(path: string): string {
   const full = resolve(path)
   return existsSync(full) || dirname(full) === full
     ? realpathSync(full)
@@ -178,6 +185,8 @@ interface RunFacts {
 function readRunFacts(dbPath: string, wanted: string | null): RunFacts {
   const db = openReadOnlySqlite(dbPath)
   try {
+    if (!isCurrentFormat(db))
+      throw new NotCopied('older format', 'the run database lacks columns the viewer needs')
     // `*`: a column this run's Kovo did not have yet reads as not recorded.
     const rows = db.prepare('SELECT * FROM runs').all()
     if (wanted === null && rows.length !== 1)
@@ -317,7 +326,7 @@ function* walk(dir: string): Generator<{ path: string; name: string; kind: 'dir'
   }
 }
 
-function verifyCopy(dir: string, runId: string): void {
+export function verifyCopy(dir: string, runId: string): void {
   if (!isPlain(join(dir, CLEANED_MARKER), 'file')) throw new Error('the copy is not marked cleaned')
   for (const { path, name, kind } of walk(dir)) {
     const denied =
@@ -468,10 +477,8 @@ function collectInto(dest: string, source: string, request: CollectRequest, work
       snapshotSqlite(join(dataDir, RUN_DB), workDb)
       return readRunFacts(workDb, request.runId)
     })
-    const ended =
-      isTerminalRunStatus(run.status) ||
-      (run.status !== 'running' && isPlain(join(source, RUN_ENDED_FILE), 'file'))
-    if (!ended) return refusal(run.runId, `the run is not finished (${run.status})`)
+    if (!hasEnded(source, run.status))
+      return refusal(run.runId, `the run is not finished (${run.status})`)
     return withCollectionLock(dest, () => {
       if (existsSync(join(dest, 'runs', run.runId))) return alreadyCollected(dest, request, run)
       try {

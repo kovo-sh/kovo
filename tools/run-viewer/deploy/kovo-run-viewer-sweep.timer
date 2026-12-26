@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect finished benchmark runs every 30 minutes
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target

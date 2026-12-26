@@ -39,11 +39,13 @@ export interface RunSearch {
   file?: string
 }
 
-function stepHrefOf(runId: string, stepId: string, search: RunSearch): string {
+function hrefOf(path: string, search: RunSearch): string {
   const given = Object.entries(search).filter(([, value]) => value !== undefined)
   const query = new URLSearchParams(given.map(([name, value]) => [name, String(value)]))
-  return `/runs/${runId}/steps/${encodeURIComponent(stepId)}${query.size ? `?${query}` : ''}`
+  return `${path}${query.size ? `?${query}` : ''}`
 }
+const stepHrefOf = (runId: string, stepId: string, search: RunSearch): string =>
+  hrefOf(`/runs/${runId}/steps/${encodeURIComponent(stepId)}`, search)
 
 const Slash = () => <span className="flex-none text-fg-faint">/</span>
 const PLAIN_LINK = 'flex-none text-fg-subtle hover:text-fg'
@@ -178,6 +180,16 @@ function LoadedTimeline({
     },
     [onActivate, onSearch, onOpenStep],
   )
+  const chatHref = useCallback(
+    (agentId: string) => hrefOf(`/runs/${runId}`, { open: openRows, agent: agentId }),
+    [runId, openRows],
+  )
+  const openChat = useCallback(
+    (agentId: string) => {
+      if (agentId !== agent) void onSearch({ agent: agentId, turn: undefined })
+    },
+    [agent, onSearch],
+  )
   const closeChat = useCallback(
     () => void onSearch({ agent: undefined, turn: undefined }),
     [onSearch],
@@ -203,9 +215,7 @@ function LoadedTimeline({
           stepHref={stepId => stepHrefOf(runId, stepId, search)}
           onOpenChange={next => void onSearch({ open: serializeOpen(next) })}
           onOpenStep={stepId => void onOpenStep(stepId, {})}
-          onOpenChat={agentId => {
-            if (agentId !== agent) void onSearch({ agent: agentId, turn: undefined })
-          }}
+          onOpenChat={openChat}
         />
         {agent !== undefined && text.kind === 'shown' && (
           <AgentChat
@@ -219,6 +229,8 @@ function LoadedTimeline({
             focusStepId={activeId}
             stepHref={chatStepHref}
             onOpenStep={openChatStep}
+            agentHref={chatHref}
+            onOpenAgent={openChat}
             onTurnChange={showTurn}
             onClose={closeChat}
           />
