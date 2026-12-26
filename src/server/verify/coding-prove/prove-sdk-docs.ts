@@ -4,7 +4,9 @@
  * reads with `cat` / `rg` instead of a `--docs` flag; every signature is the generated `kovo.d.ts` (the single typed
  * source), and the mint kinds are rendered from the host mint catalog, never a hand-kept list.
  */
+import { PROVE_TWIN_KINDS } from './prove-sealed-round-facts.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
+import type { SdkMemberSpec, SdkMintSpec } from './sdk-surface-types.ts'
 
 /** The topic docs' directory under the run-shared plane (`/kovo-shared/docs`). */
 export const PROVE_SDK_DOCS_DIRNAME = 'docs'
@@ -33,6 +35,27 @@ const page = (title: string, ...lines: readonly string[]): string =>
   [`# ${title}`, '', ...lines, ''].join('\n')
 
 const fence = (...code: readonly string[]): readonly string[] => ['```ts', ...code, '```']
+
+/** The spec of one `kovo.<name>` member; a page naming a member the spec dropped throws instead of rendering a gap. */
+const memberOf = (name: string): SdkMemberSpec => {
+  const spec = SDK_SURFACE_SPEC.members[name]
+  if (spec === undefined) throw new Error(`SDK_SURFACE_SPEC has no member kovo.${name}`)
+  return spec
+}
+
+const mintOptsOf = ({ opts, optsRequired }: SdkMintSpec): string =>
+  opts === 'Record<string, never>' ? '' : `, opts${optsRequired ? '' : '?'}: ${opts}`
+
+/** One mint kind's entry: its call shape, its return type and the spec's own doc text. */
+const mintEntry = ([kind, spec]: readonly [string, SdkMintSpec]): readonly string[] => [
+  `### \`${kind}\``,
+  '',
+  `- Call: \`kovo.mint('${kind}'${mintOptsOf(spec)})\``,
+  `- Returns: \`${spec.returns}\``,
+  '',
+  spec.doc,
+  '',
+]
 
 const quickstart = (): string =>
   page(
@@ -135,14 +158,15 @@ const mintAndHandles = (): string =>
       "kovo.bind({ victimSetup: await owner.fetch('/api/teams', { method: 'POST', json: { slug } }) })",
     ),
     '',
-    `Kinds (options and results: \`KovoMintCatalog\` in \`kovo.d.ts\`): ${Object.keys(
-      SDK_SURFACE_SPEC.mints,
-    )
-      .map(k => `\`${k}\``)
-      .join(', ')}.`,
     "The set is closed: for a value in any domain field mint `kovo.mint('victimCanary')` or",
     "`kovo.mint('mutationCanary')` and put it in the field you need. Unknown kinds or option keys fail closed as",
     '`sandbox_api_misuse`. Never hard-code ids: read them from a response.',
+    '',
+    '## Kinds',
+    '',
+    'Each entry is the call shape and what it returns. Worked scripts: `/kovo-sdk/oracles/<oracle>.md`.',
+    '',
+    ...Object.entries(SDK_SURFACE_SPEC.mints).flatMap(mintEntry),
   )
 
 const domAndForms = (): string =>
@@ -217,6 +241,16 @@ const syncAndConcurrency = (): string =>
       "  after: c => owner.fetch('/api/coupons/' + c.code),",
       '})',
     ),
+    '',
+    `Phase rules of \`twins\` (${PROVE_TWIN_KINDS.map(k => `\`'${k}'\``).join(', ')}), checked before any request is sent;`,
+    'a breach throws `sandbox_api_misuse`:',
+    '',
+    '- Every phase is a thunk, never a recorded response: each twin runs it again.',
+    '- `setup` and `probe` are required.',
+    '- The state reads are required: pass both `before` and `after`, or one `observe` thunk that serves as both.',
+    '  `observe` together with `before` or `after` is refused.',
+    "- `twins: 'prerequisite'` also requires `control` (the terminal request) and `prerequisite` (the step it needs).",
+    '- Every other kind refuses `control` and `prerequisite`: its serial twin is the control.',
   )
 
 const cleanupAfterEach = (): string =>
@@ -351,6 +385,30 @@ const browserPlaywright = (): string =>
     'url, steps)`. `browser_exec`: a page opened after `kovo.mint("browserExecNonce")` is auto-armed (the host',
     "binding counts the payload executing on the viewer's clean `goto`; a `route`, or the nonce in its URL or typed",
     'values, voids the witness); an attested visit also works. A run without a browser rejects with `browser_unavailable`.',
+    '',
+    '## Cross-site pages (`kovo.crossSite`)',
+    '',
+    ...memberOf('crossSite').doc,
+    '',
+    `Type: \`${memberOf('crossSite').type}\``,
+    '',
+    "`routes` maps a path to HTML (or `{ status, headers, body, contentType }`). `xs.newPage(user)` carries that user's",
+    'own cookies, `xs.newPage(anon)` none; `xs.waitForRequest(matcher)` also returns a request captured earlier.',
+    'With `owner` bound as above, the cross-site page submits a form as the anonymous twin, then as the owner:',
+    '',
+    ...fence(
+      'const { anon } = kovo.users',
+      "const name = kovo.mint('mutationCanary')",
+      'const xs = await kovo.crossSite({',
+      '  \'/\': `<form method="POST" action="${kovo.origin}/settings"><input name="display_name" value="${name}"></form>',
+      '    <script>document.forms[0].submit()</script>`,',
+      '})',
+      'const visit = (user: KovoUser) => async () => {',
+      '  const page = await xs.newPage(user)',
+      '  await page.goto(xs.origin)',
+      '}',
+      "await kovo.diff({ observe: () => owner.fetch('/api/me'), control: visit(anon), probe: visit(owner) })",
+    ),
   )
 
 const websockets = (): string =>
