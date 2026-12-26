@@ -38,6 +38,7 @@ import {
   cloneForkAppMounts,
   reapForkClones,
 } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { fromTest } from './helpers/disposable.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -186,6 +187,7 @@ async function forkMountRoundTrip(t: TestContext): Promise<void> {
       ...{ runId, mounts: [bind, file, volume, rooted, roBind, secret], forkUser: '1000:1000' },
       primary: { name: 'app-a-web-1', id: 'a'.repeat(64) },
       bindImage: image,
+      mountCache: new LabForkMountCache(),
     },
     clones,
     signal,

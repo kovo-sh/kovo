@@ -217,13 +217,16 @@ describe('origin restart grace', { concurrency: true }, () => {
         assert.equal(down.kind, 'unrecovered')
         assert.ok(down.kind === 'unrecovered' && down.attempts >= 1)
         await assert.rejects(
-          waitForHealthCheck(o.origin, 'health', 200, Date.now()),
+          waitForHealthCheck(o.origin, 'health', 200, { kind: 'target', startedAtMs: Date.now() }),
           /health check timed out after 200ms/,
         )
         await o.up()
         const up = await awaitOriginRecovery(`${o.origin}/`, 1_000)
         assert.deepEqual(up.kind === 'recovered' && up.status, 404)
-        await waitForHealthCheck(o.origin, '/health', 1_000, Date.now())
+        await waitForHealthCheck(o.origin, '/health', 1_000, {
+          kind: 'target',
+          startedAtMs: Date.now(),
+        })
         const edge = await restartingOrigin(502)
         t.after(() => edge.close())
         await edge.up()
@@ -280,7 +283,7 @@ describe('origin restart grace', { concurrency: true }, () => {
           healthPath: '/',
           retarget: () => {},
           probe: (path, timeoutMs, startedAtMs) =>
-            waitForHealthCheck(o.origin, path, timeoutMs, startedAtMs),
+            waitForHealthCheck(o.origin, path, timeoutMs, { kind: 'target', startedAtMs }),
           timeoutMs: 4_000,
         })
         assert.ok(endpoint.attempts >= 2, 'the boot outlasted the first 1s probe slice')

@@ -448,9 +448,13 @@ export async function waitForForkHealthOrExit(
   const { origin, healthPath, timeoutMs, containerName } = input
   const race = new AbortController()
   const raced = AbortSignal.any([signal, race.signal])
-  const health = waitForHealthCheck(origin, healthPath, timeoutMs, Date.now(), raced).then(
-    () => ({ kind: 'healthy' }) as const,
-  )
+  const health = waitForHealthCheck(
+    origin,
+    healthPath,
+    timeoutMs,
+    { kind: 'ephemeral_fork' },
+    raced,
+  ).then(() => ({ kind: 'healthy' }) as const)
   const exit = watchForkExit(docker, containerName, raced)
   const first = await Promise.race([health, exit]).then(
     outcome => ({ kind: 'settled', outcome }) as const,

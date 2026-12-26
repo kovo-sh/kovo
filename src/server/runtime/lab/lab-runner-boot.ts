@@ -145,7 +145,13 @@ export async function proveLabRuntime(
     healthPath: input.explicitHealthPath || LAB_HEALTH_PATH_DEFAULT,
     retarget: port => writeLabProxyTarget(input.proxyDir, input.primary.containerName, port),
     probe: (path, timeoutMs, startedAtMs) =>
-      waitForHealthCheck(input.origin, path, timeoutMs, startedAtMs, params.signal),
+      waitForHealthCheck(
+        input.origin,
+        path,
+        timeoutMs,
+        { kind: 'target', startedAtMs },
+        params.signal,
+      ),
     timeoutMs: input.healthTimeoutMs,
     signal: params.signal,
   }).catch(async (err: unknown) => {

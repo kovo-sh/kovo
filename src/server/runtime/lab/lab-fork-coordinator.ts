@@ -45,6 +45,7 @@ import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
 import { forkBoundExecutor, openForkLifetime, readForkVitality } from './lab-fork-lifetime.ts'
 import { LabForkRssLedger, measureForkSetRss } from './lab-fork-memory.ts'
+import { LabForkMountCache } from './lab-fork-mount-cache.ts'
 import { readHostAvailMemBytes } from '../sandbox/worker-backend-docker.ts'
 import type { ForkOriginBase } from './lab-fork-origin.ts'
 import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
@@ -322,6 +323,8 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
   readonly #pool: LabForkPool<ReadyStart<Facts>, K, LaunchedForkUniverse>
   /** Measured fork-set memory per run: sizes the standby depth. */
   readonly #rss = new LabForkRssLedger()
+  /** What `deps.exec`'s engine never changes about its containers: every admission and mount clone reads it. */
+  readonly #mountCache = new LabForkMountCache()
   /** Failed launches whose teardown left something behind, by run: the pool never owned them. */
   readonly #stranded = new Map<string, Set<ForkLifetimeScope>>()
   /** Runs whose drop has not succeeded yet, with the frozen servers still to remove: a later `disposeRun` retries. */
@@ -497,6 +500,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
     const sentinel = this.#deps.fsSentinelFor(runId)
     return {
       ...{ runId, networkName, otherNetworks, primary, externalBridgePeerIds, servers, signal },
+      mountCache: this.#mountCache,
       ...admissionMounts(target.mounts, { cloned, sentinel }),
     }
   }
@@ -593,6 +597,7 @@ export class LabForkCoordinator<Facts, K extends ForkTemplateKey> {
       mounts: admitted.primaryMounts,
       forkUser: target.forkUser,
       bindImage: relayImageOf(this.#deps.relayImage),
+      mountCache: this.#mountCache,
     }
     const ownMounts = await cloneForkAppMounts(this.#deps, app, clones, signal)
     const { sentinelDir } = build
