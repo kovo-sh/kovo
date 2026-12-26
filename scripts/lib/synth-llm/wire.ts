@@ -62,7 +62,11 @@ export interface WireSink {
   reset(): void
 }
 
-export function serverResponseSink(res: ServerResponse): WireSink {
+/** `override` headers replace the handler's own on every response (e.g. `connection: close`). */
+export function serverResponseSink(
+  res: ServerResponse,
+  override: Readonly<Record<string, string>> = {},
+): WireSink {
   return {
     get headersSent() {
       return res.headersSent
@@ -70,7 +74,7 @@ export function serverResponseSink(res: ServerResponse): WireSink {
     get destroyed() {
       return res.destroyed
     },
-    writeHead: (status, headers) => void res.writeHead(status, headers),
+    writeHead: (status, headers) => void res.writeHead(status, { ...headers, ...override }),
     write: chunk => void res.write(chunk),
     end: chunk => void res.end(chunk),
     reset: () => void res.destroy(),

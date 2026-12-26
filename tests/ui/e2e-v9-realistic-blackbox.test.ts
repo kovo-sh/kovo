@@ -47,7 +47,8 @@ import { readWorkerSession } from '../../src/server/worker-session-reader.ts'
 import { createApp } from '../app.ts'
 import { coordinatorScriptReply } from '../helpers/option7-live-harness.ts'
 import { createStubWorkerBackend } from '../sim/flight-sim.ts'
-import { createMockResponsesServer } from '../sim/mock-provider.ts'
+import { promptAwarePolicy } from '../../scripts/lib/synth-llm/policies.ts'
+import { createSynthLlmServer, DEFAULT_SYNTH_SESSION } from '../../scripts/lib/synth-llm/server.ts'
 import { setupApprovedRun, stopExecution } from '../v4-tier-helpers.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
 
@@ -190,16 +191,16 @@ const kovoRunProve = (url: string): MockTurn['calls'][number] => ({
 interface MockModel { baseUrl: string; calls: () => number; close(): Promise<void> }
 
 /**
- * Per-conversation scripted turns over the shared prompt-aware adapter (Synth-LLM wire serializer; no inline SSE).
+ * Per-conversation scripted turns over the Synth-LLM prompt-aware policy.
  * The promoted Coordinator session (spawn_worker / wait_for_workers / finish_scan; narration never finishes it) is
  * driven by the shared `coordinatorScriptReply` (ONE worker); `script` drives that worker's `bash` turns.
  */
 async function startMockModel(script: (step: number) => MockTurn): Promise<MockModel> {
-  const mock = await createMockResponsesServer({
-    model: 'kovo-l1-mock', usage: { input: 200, output: 60 },
-    strategy: ctx => coordinatorScriptReply(ctx) ?? { kind: 'tool_calls', ...script(ctx.sessionStep) },
-  })
-  return { baseUrl: mock.baseUrl, calls: () => mock.telemetry.requests.length, close: () => mock.close() }
+  const policy = promptAwarePolicy(ctx =>
+    coordinatorScriptReply(ctx) ?? { kind: 'tool_calls', ...script(ctx.sessionStep) })
+  const server = await createSynthLlmServer({ policy, seed: 'l1-blackbox', usage: { input: 200, output: 60 } })
+  const baseUrl = server.baseUrlFor(DEFAULT_SYNTH_SESSION)
+  return { baseUrl, calls: () => policy.requests.length, close: () => server.close() }
 }
 
 // ---------------------------------------------------------------------------------------------

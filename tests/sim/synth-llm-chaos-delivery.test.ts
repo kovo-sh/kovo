@@ -110,7 +110,8 @@ function planFaults(
 ) {
   const policy = chaosFuzzerPolicy(probePolicy(), { retryHop, rate: 1 })
   const tape = new ChoiceTape(String(seed)).forTurn(view.sessionKey, view.conversationTurn, attempt)
-  return policy.plan(view, tape, { coverage: newCoverageLedger(), attempt }).faults ?? {}
+  const ctx = { coverage: newCoverageLedger(), wire: { body: {}, headers: {} }, attempt }
+  return policy.plan(view, tape, ctx).faults ?? {}
 }
 
 test('pre-verdict retry: a non-verdict turn before the first verdict is transport-delivered (seed 20 class)', () => {
