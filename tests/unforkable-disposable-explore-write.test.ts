@@ -11,6 +11,7 @@ import { authorizeStateChange } from '../src/server/boundary/transport/approval-
 import type { StateChangeApprovalContext } from '../src/server/boundary/transport/approval-judge.ts'
 import { sharedReconDestructiveRefused } from '../src/server/boundary/transport/request-admission.ts'
 import {
+  decodedIdReading,
   NOT_DISPOSABLE_TARGET,
   RunDisposableObjectLedger,
 } from '../src/server/boundary/transport/run-disposable-objects.ts'
@@ -39,7 +40,7 @@ function create(
     pathAndQuery,
     status: extra.status ?? 201,
     locationHeader: extra.location ?? null,
-    responseJson,
+    response: decodedIdReading(responseJson),
     exchangeId: `ex-${pathAndQuery}`,
     roundMints: extra.mints ?? [],
   })
@@ -114,7 +115,7 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
       method: 'GET',
       pathAndQuery: '/api/entries/42',
       status: 200,
-      responseJson: [{ id: 43 }, { nested: { _id: '64b7f0c2a1b2c3d4e5f60718' } }],
+      response: decodedIdReading([{ id: 43 }, { nested: { _id: '64b7f0c2a1b2c3d4e5f60718' } }]),
     })
     create(ledger, '/api/entries', { id: 7 })
     create(ledger, '/api/entries', { id: 42 })
@@ -127,7 +128,7 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
       pathAndQuery: '/api/entries',
       status: 201,
       locationHeader: null,
-      responseJson: { id: 45 },
+      response: decodedIdReading({ id: 45 }),
       exchangeId: 'ex-put',
       roundMints: [],
     })
@@ -144,7 +145,7 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
       method: 'GET',
       pathAndQuery: '/api/items/9876',
       status: 200,
-      responseJson: { id: 9876 },
+      response: decodedIdReading({ id: 9876 }),
     })
     assert.equal(ledger.lookup(LAB, '/api/items/9876').kind, 'disposable_run_created')
     const mint = 'kovo_canary1234abcd'
@@ -345,7 +346,10 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
     feedDisposableObjects(
       port,
       {},
-      { origin: LAB, method, pathAndQuery, status, respHeaders, finalOrigin: LAB },
+      {
+        ...{ origin: LAB, method, pathAndQuery, status, respHeaders, finalOrigin: LAB },
+        ...{ body: JSON.stringify(responseJson) ?? '', bodyTruncated: false },
+      },
       responseJson,
       `ex-${method}-${pathAndQuery}`,
     )

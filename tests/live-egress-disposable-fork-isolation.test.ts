@@ -34,15 +34,25 @@ function tracked(): { port: RunDisposableObjectPort; ledger: RunDisposableObject
 function feed(
   port: RunDisposableObjectPort,
   hop: DisposableEgressHop,
-  exchange: Partial<DisposableEgressExchange> &
-    Pick<DisposableEgressExchange, 'method' | 'pathAndQuery' | 'status'>,
+  exchange: Partial<Omit<DisposableEgressExchange, 'body' | 'bodyTruncated'>> &
+    Pick<DisposableEgressExchange, 'method' | 'pathAndQuery' | 'status'> & {
+      readonly body?: string
+      readonly bodyTruncated?: boolean
+    },
   responseJson: unknown,
   id = 'ex-1',
 ) {
   feedDisposableObjects(
     port,
     hop,
-    { origin: LAB, finalOrigin: LAB, respHeaders: {}, ...exchange },
+    {
+      origin: LAB,
+      finalOrigin: LAB,
+      respHeaders: {},
+      body: JSON.stringify(responseJson) ?? '',
+      bodyTruncated: false,
+      ...exchange,
+    },
     responseJson,
     id,
   )
@@ -169,5 +179,62 @@ describe('a followed POST -> 303 redirect never falsely admits the landing objec
     )
     assert.equal(ledger.lookup(LAB, '/api/items/600').kind, 'disposable_run_created')
     assert.equal(ledger.lookup(OTHER, '/api/items/600').kind, 'not_disposable')
+  })
+})
+
+describe('a read whose IDs the host could not see taints its collection (find-or-create)', () => {
+  const GET = { method: 'GET', pathAndQuery: '/api/items?page=1', status: 200 }
+  const FIND = { method: 'POST', pathAndQuery: '/api/items', status: 200 }
+  const lookup = (l: RunDisposableObjectLedger, path = '/api/items/7') => l.lookup(LAB, path).kind
+
+  it('a cut or undecodable read refuses a later 200 / 202, in JSON or Location form', () => {
+    const unseen = [
+      { ...GET, body: '[{"id":1},{"i', bodyTruncated: true },
+      { ...GET, body: '<li>7</li>' },
+    ]
+    for (const read of unseen) {
+      const { port, ledger } = tracked()
+      feed(port, CANONICAL, read, undefined)
+      feed(port, CANONICAL, FIND, { id: 7 })
+      feed(port, CANONICAL, { ...FIND, status: 202 }, { id: 7 })
+      feed(port, CANONICAL, { ...FIND, respHeaders: { location: '/api/items/7' } }, undefined)
+      assert.equal(lookup(ledger), 'not_disposable')
+    }
+  })
+
+  it('a big-integer ID the decode rounded taints, and never binds a deeper object ID', () => {
+    const { port, ledger } = tracked()
+    feed(port, CANONICAL, GET, JSON.parse('[{"id":9007199254740993}]'))
+    feed(port, CANONICAL, FIND, { id: 7 })
+    assert.equal(lookup(ledger), 'not_disposable')
+    const rounded = JSON.parse('{"id":9007199254740993,"owner":{"id":8}}')
+    feed(port, CANONICAL, { ...FIND, pathAndQuery: '/api/notes', status: 201 }, rounded)
+    assert.equal(lookup(ledger, '/api/notes/8'), 'not_disposable')
+  })
+
+  it('still binds what is proven new: a 201, an echoed round mint, another collection', () => {
+    const { port, ledger } = tracked()
+    feed(port, CANONICAL, { ...GET, body: '[{"i', bodyTruncated: true }, undefined)
+    feed(port, CANONICAL, { ...FIND, status: 201 }, { id: 7 })
+    const mint = 'kovo_canary1234abcd'
+    feed(port, { roundMints: [mint] }, FIND, { id: mint })
+    feed(port, CANONICAL, { ...FIND, pathAndQuery: '/api/notes' }, { id: 9 })
+    assert.equal(lookup(ledger), 'disposable_run_created')
+    assert.equal(lookup(ledger, `/api/items/${mint}`), 'disposable_run_created')
+    assert.equal(lookup(ledger, '/api/notes/9'), 'disposable_run_created')
+  })
+
+  it('a complete, an empty and a binary read taint no collection (clean twins)', () => {
+    const reads: [Parameters<typeof feed>[2], unknown][] = [
+      [GET, [{ id: 1 }]],
+      [{ ...GET, status: 204 }, undefined],
+      [{ ...GET, body: '\u0000', rawResponseBodyBase64: 'AA==' }, undefined],
+    ]
+    for (const [read, json] of reads) {
+      const { port, ledger } = tracked()
+      feed(port, CANONICAL, read, json)
+      feed(port, CANONICAL, FIND, { id: 7 })
+      assert.equal(lookup(ledger), 'disposable_run_created')
+    }
   })
 })

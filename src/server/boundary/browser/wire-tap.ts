@@ -20,7 +20,7 @@ import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { randomUUID } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
-import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
+import type { OperationBoundaryOutcome } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
 import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
@@ -31,10 +31,8 @@ import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES, BROWSER_FULFILL_BODY_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
-import { classifyBrokerFailure } from '../transport/broker-denial.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import { classifyHostLiteral } from '../egress/gateway-address.ts'
-import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
 import { responseBodyCeilingCut, type CapturedResponseBody } from '../transport/broker-response-custody.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
@@ -49,8 +47,9 @@ import {
   variesOnCredentials, type TappedBody, type TappedBodySource,
 } from './wire-tap-resource-types.ts'
 import {
-  admitCutResponse, admitVisitSecrets, BrowserResponseTruncated, pageResponseOf, type PageResponse, type RawUpstreamResponse,
+  admitCutResponse, admitVisitSecrets, pageResponseOf, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
+import { hopFailureOf } from './wire-tap-hop-failure.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
   bindDocumentNavigation, jarMirrorSecrets, mirrorJarDelta, tappedNavigationOf,
@@ -492,47 +491,6 @@ async function serveCachedStaticChunk(
   return true
 }
 
-type FailureDisposition = { disposition: OperationDisposition; reason: string }
-
-/** The denial's closed-enum budget/throttle admission code, or `null` when it is a policy refusal (or uncoded). */
-function admissionBudgetCode(reasonCode: string | undefined): AdmissionBudgetReasonCode | null {
-  switch (reasonCode) {
-    case 'budget_exhausted':
-    case 'rate_limited':
-      return reasonCode
-    default:
-      return null
-  }
-}
-
-/** Classified by the denial's structured `reasonCode` only — never by its (human-facing) message text. */
-function failureDisposition(err: unknown): FailureDisposition {
-  if (err instanceof BrowserResponseTruncated) return { disposition: 'failed_network', reason: 'response_body_ceiling' }
-  const failure = classifyBrokerFailure(err)
-  switch (failure.kind) {
-    case 'circuit_open':
-      return { disposition: 'quarantined', reason: 'circuit_open' }
-    case 'other':
-      return { disposition: 'failed_network', reason: 'network_error' }
-    case 'denied':
-      return denialDisposition(failure.denial.reasonCode)
-    default:
-      return assertNever(failure, 'BrokerFailure')
-  }
-}
-
-function denialDisposition(reasonCode: string | undefined): FailureDisposition {
-  const budget = admissionBudgetCode(reasonCode)
-  if (budget === null) return { disposition: 'denied_policy', reason: 'broker_denied' }
-  switch (budget) {
-    case 'budget_exhausted':
-    case 'rate_limited':
-      return { disposition: 'budget_exhausted', reason: 'broker_budget' }
-    default:
-      return assertNever(budget, 'wire-tap broker budget denial code')
-  }
-}
-
 interface TappedRequest {
   readonly url: URL
   readonly method: string
@@ -546,7 +504,7 @@ interface TappedRequest {
   readonly navigation: TappedNavigation
 }
 
-type LedgerTap = (disposition: OperationDisposition, persona: string | undefined, denyReason?: string | null) => void
+type LedgerTap = (outcome: OperationBoundaryOutcome, persona: string | undefined) => void
 
 /** Decode the intent BEFORE policy evaluation; returns the row recorder (null when unscoped to a run / passive). */
 function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null {
@@ -554,13 +512,12 @@ function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null 
   if (!runId || isStaticResourceType(req.resourceType)) return null
   const intent = decodeOperationIntent({ url: req.url, method: req.method, headers: req.headers, body: req.body, secrets: site.secrets })
   const ledger = operationLedgerForRun(runId)
-  return (disposition, persona, denyReason) => {
+  return (outcome, persona) => {
     ledger.record(intent, {
       persona: persona ?? null,
       stateId: affordanceFingerprint(requestStateParts(req, persona)),
-      disposition,
-      ...(denyReason ? { denyReason } : {}),
-      source: disposition === 'denied_policy' ? 'denied_intent' : 'wire',
+      ...outcome,
+      source: outcome.disposition === 'denied_policy' ? 'denied_intent' : 'wire',
     })
   }
 }
@@ -669,8 +626,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       admitCutResponse(req.resourceType, requireCanonicalOrigin(req.url.origin), exchange, capture.raw)
     }
     const refused = refusedSubresourceRedirect(resourceType, exchange)
-    if (refused === null) tap?.('sent', persona)
-    else tap?.('denied_policy', persona, 'broker_denied')
+    if (refused === null) tap?.({ disposition: 'sent', delivery: 'fulfilled' }, persona)
+    else tap?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, persona)
     const page = pageResponseOf(exchange, capture.raw)
     admitVisitSecrets(site.secrets, page.secrets)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
@@ -713,9 +670,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       body: page.body,
     }).catch(onFulfillFailed)
   } catch (err) {
-    const failure = failureDisposition(err)
-    tap?.(failure.disposition, persona, failure.reason)
-    site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.reason }))
+    const failure = hopFailureOf(err)
+    tap?.(failure.outcome, persona)
+    site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
       url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },
     }, null)
@@ -760,7 +717,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
     method: req.method, pathAndQuery: url.pathname + url.search, body: req.body, tier: site.tier,
   })
   if (apq.kind === 'negotiate' && grant.canRead(url.origin)) {
-    tap?.('negotiated', site.persona, 'apq_persisted_query_not_found')
+    tap?.({ disposition: 'negotiated', denyReason: 'apq_persisted_query_not_found' }, site.persona)
     deny({ kind: 'apq_negotiated' })
     await route.fulfill({ status: 200, contentType: 'application/json', body: APQ_NOT_FOUND_BODY }).catch(onFulfillFailed)
     return
@@ -789,13 +746,13 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   if (denyReason) {
     deny({ kind: 'policy', code: denyReason, offGrant: !grant.canRead(url.origin) })
     grant.audit('denied', url.origin)
-    tap?.('denied_policy', persona ?? site.persona, denyReason)
+    tap?.({ disposition: 'denied_policy', denyReason }, persona ?? site.persona)
     await route.abort('blockedbyclient').catch(onAbortFailed)
     return
   }
   // Pre-send: a guarded visit's refused request never reaches the broker (nor the target).
   if (await wireGuardRefuses(site.requestGuard, { method: req.method, url: url.href })) {
-    tap?.('denied_policy', persona ?? site.persona, 'request_guard_refused')
+    tap?.({ disposition: 'denied_policy', denyReason: 'request_guard_refused' }, persona ?? site.persona)
     deny({ kind: 'request_guard', code: 'request_guard_refused' })
     await route.abort('blockedbyclient').catch(onAbortFailed)
     return

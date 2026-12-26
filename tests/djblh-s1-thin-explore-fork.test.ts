@@ -17,6 +17,7 @@
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
+  decodedIdReading,
   RunDisposableObjectLedger,
   UNTRACKED_DISPOSABLE_OBJECTS,
   type RunDisposableObjectPort,
@@ -209,7 +210,11 @@ function labOf(mode: ForkMode, grant: readonly ResolvedPersona[] = GRANT) {
         status: 201,
         locationHeader: null,
       },
-      ...{ responseJson, exchangeId: `ex-${sent.length}`, roundMints: [] },
+      ...{
+        response: decodedIdReading(responseJson),
+        exchangeId: `ex-${sent.length}`,
+        roundMints: [],
+      },
     })
     return { status: 201, headers: {}, body: JSON.stringify(responseJson) }
   }

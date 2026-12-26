@@ -6,11 +6,15 @@
  * ledger records, per normalized origin:
  * - baseline IDs (monotone taint): seeded PKs / markers and every ID observed by a `GET`/`HEAD` `2xx` read before the
  *   run created it. A baseline ID is never disposable, even if a later create response echoes it;
+ * - tainted collections: a read whose IDs the host could not see (a cut or undecodable body, a rounded big-integer ID)
+ *   may have shown any row of its path, so a `200` / `202` there may name an existing row (find-or-create) and binds only
+ *   an echoed round mint;
  * - created objects: `<collectionPath>/<resourceId>` bound only from a host-recorded create exchange.
  *
  * `lookup` fails closed (`not_disposable`) on any ambiguity: non-canonical paths, worker globs, nested concrete IDs
  * below the created object, and any baseline-tainted target ID.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { isConcreteApprovalIdSegment } from '../../../domain.ts'
 import { normalizeOriginKey } from '../../approval-pattern.ts'
 import { canonicalPathAndQuery } from '../../core/scope/policy.ts'
@@ -38,12 +42,22 @@ export const UNTRACKED_DISPOSABLE_OBJECTS: RunDisposableObjectPort = Object.free
   kind: 'untracked',
 })
 
+/**
+ * What the host could read of one response's object IDs. `inexactIds` = a self-ID number beyond the exact integer range
+ * (its decoded value may name another row).
+ */
+export type ResponseIdReading =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'decoded'; readonly json: unknown; readonly inexactIds: boolean }
+  | { readonly kind: 'opaque_binary' }
+  | { readonly kind: 'unobserved'; readonly why: 'truncated' | 'undecodable' }
+
 export interface DisposableReadExchange {
   readonly origin: string
   readonly method: string
   readonly pathAndQuery: string
   readonly status: number
-  readonly responseJson: unknown
+  readonly response: ResponseIdReading
 }
 
 export interface DisposableCreateExchange {
@@ -52,7 +66,7 @@ export interface DisposableCreateExchange {
   readonly pathAndQuery: string
   readonly status: number
   readonly locationHeader: string | null
-  readonly responseJson: unknown
+  readonly response: ResponseIdReading
   readonly exchangeId: string
   /** Host-minted canary values of the sending round (`victimCanary`). */
   readonly roundMints: readonly string[]
@@ -66,6 +80,8 @@ interface CreatedObject {
 
 interface OriginCustody {
   readonly baselineIds: Set<string>
+  /** Collection paths read without seeing every ID (monotone). */
+  readonly taintedCollections: Set<string>
   /** Keyed by `<collectionPath>/<resourceId>`. */
   readonly created: Map<string, CreatedObject>
 }
@@ -139,6 +155,34 @@ function allSelfIds(root: unknown): string[] {
   return objectLayers(root).flatMap(layer => layer.flatMap(ownSelfIds))
 }
 
+/** The reading of a decoded response body, noting any self-ID number the JSON decode may have rounded. */
+export function decodedIdReading(json: unknown): ResponseIdReading {
+  const inexactIds = objectLayers(json).some(layer =>
+    layer.some(obj =>
+      Object.entries(obj).some(
+        ([key, v]) =>
+          isSelfIdKey(key) && typeof v === 'number' && Math.abs(v) > Number.MAX_SAFE_INTEGER,
+      ),
+    ),
+  )
+  return { kind: 'decoded', json, inexactIds }
+}
+
+/** The self-IDs a reading shows, and whether it may have shown others the host cannot name. */
+function observedIds(response: ResponseIdReading): { ids: string[]; complete: boolean } {
+  switch (response.kind) {
+    case 'decoded':
+      return { ids: allSelfIds(response.json), complete: !response.inexactIds }
+    case 'empty':
+    case 'opaque_binary':
+      return { ids: [], complete: true }
+    case 'unobserved':
+      return { ids: [], complete: false }
+    default:
+      return assertNever(response, 'ResponseIdReading')
+  }
+}
+
 /**
  * The created object's ID: the self-IDs at the SHALLOWEST object depth holding any; the walk stops there. Fails closed
  * (`null`) unless that depth holds exactly one distinct ID (`{ item: {id}, owner: {id} }` is ambiguous).
@@ -173,6 +217,11 @@ function isJsonCreateStatus(status: number): boolean {
   return status === 200 || status === 201 || status === 202
 }
 
+/** `200` / `202` never say a row was created: a find-or-create answers them with an existing one. */
+function mayNameExistingRow(status: number): boolean {
+  return status === 200 || status === 202
+}
+
 function isRedirectCreateStatus(status: number): boolean {
   return status === 302 || status === 303
 }
@@ -185,7 +234,7 @@ export class RunDisposableObjectLedger {
     const key = normalizeOriginKey(origin)
     let custody = this.#origins.get(key)
     if (!custody) {
-      custody = { baselineIds: new Set(), created: new Map() }
+      custody = { baselineIds: new Set(), taintedCollections: new Set(), created: new Map() }
       this.#origins.set(key, custody)
     }
     return custody
@@ -202,16 +251,17 @@ export class RunDisposableObjectLedger {
 
   /**
    * A `GET`/`HEAD` `2xx` read taints every concrete path ID segment and every self-ID in the response as baseline,
-   * except IDs the run already created on this origin (reading back a created object keeps it disposable).
+   * except IDs the run already created on this origin (reading back a created object keeps it disposable). A response
+   * whose IDs the host could not all see taints the read path as a collection.
    */
   recordReadExchange(exchange: DisposableReadExchange): void {
     if (!isSuccessfulRead(exchange.method, exchange.status)) return
     const custody = this.#custody(exchange.origin)
     const createdIds = new Set([...custody.created.values()].map(c => c.resourceId))
-    const pathIds = (pathnameSegments(exchange.pathAndQuery) ?? []).filter(
-      isConcreteApprovalIdSegment,
-    )
-    for (const id of [...pathIds, ...allSelfIds(exchange.responseJson)]) {
+    const segments = pathnameSegments(exchange.pathAndQuery) ?? []
+    const observed = observedIds(exchange.response)
+    if (!observed.complete) custody.taintedCollections.add(joinPath(segments))
+    for (const id of [...segments.filter(isConcreteApprovalIdSegment), ...observed.ids]) {
       if (!createdIds.has(id)) custody.baselineIds.add(id)
     }
   }
@@ -219,7 +269,7 @@ export class RunDisposableObjectLedger {
   /**
    * Binds the object a `POST` created: a same-origin `Location` `<collection>/<id>` under the `POST` path, the
    * shallowest unambiguous response self-ID, and any round mint echoed as a response self-ID. Never binds a
-   * baseline-tainted ID.
+   * baseline-tainted ID, nor (round mints aside) a `200` / `202` answer in a tainted collection.
    */
   recordCreateExchange(exchange: DisposableCreateExchange): void {
     if (exchange.method.toUpperCase() !== 'POST') return
@@ -232,6 +282,9 @@ export class RunDisposableObjectLedger {
       // A parent ID named by the POST route itself (`POST /api/items/7/archive`) is never the created object.
       if (custody.baselineIds.has(resourceId) || postSegments.includes(resourceId)) return
       const collectionPath = joinPath(collectionSegments)
+      const unseen =
+        mayNameExistingRow(exchange.status) && custody.taintedCollections.has(collectionPath)
+      if (unseen && !exchange.roundMints.includes(resourceId)) return
       custody.created.set(`${collectionPath}/${resourceId}`, {
         collectionPath,
         resourceId,
@@ -240,11 +293,13 @@ export class RunDisposableObjectLedger {
     }
     const located = this.#locatedObject(exchange, postSegments)
     if (located) bind(located.collection, located.resourceId)
-    if (!jsonStatus) return
-    const selfId = shallowestSelfId(exchange.responseJson)
+    if (!jsonStatus || exchange.response.kind !== 'decoded') return
+    const { json, inexactIds } = exchange.response
+    // A rounded ID is skipped by the walk, which would then bind a deeper (foreign) object's ID.
+    const selfId = inexactIds ? null : shallowestSelfId(json)
     if (selfId !== null) bind(postSegments, selfId)
     if (exchange.roundMints.length === 0) return
-    const echoed = new Set(allSelfIds(exchange.responseJson))
+    const echoed = new Set(allSelfIds(json))
     for (const mint of exchange.roundMints) {
       if (echoed.has(mint) && isConcreteApprovalIdSegment(mint)) bind(postSegments, mint)
     }

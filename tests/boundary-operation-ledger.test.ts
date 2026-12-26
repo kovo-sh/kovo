@@ -299,18 +299,21 @@ describe('boundary WireTap -> Operation Ledger', () => {
 
   test('byte-bounded ledger reports ledger_truncated telemetry and is disposed with its run', () => {
     const intent: OperationIntent = { origin: API, method: 'GET', routeTemplate: '/a', opKey: 'GET /a', transport: 'rest', isReadOperation: true, bodyShape: [], headerNames: [] }
+    const sent = { persona: null, stateId: '0', disposition: 'sent', delivery: 'fulfilled', source: 'wire' } as const
     const small = new OperationLedger('run-cap', 400)
     const warn = console.warn
     console.warn = () => undefined
     try {
-      for (let i = 0; i < 5; i += 1) small.record({ ...intent, opKey: `GET /a/${i}`, routeTemplate: `/a/${i}` }, { persona: null, stateId: '0', disposition: 'sent', source: 'wire' })
+      for (let i = 0; i < 5; i += 1) {
+        small.record({ ...intent, opKey: `GET /a/${i}`, routeTemplate: `/a/${i}` }, sent)
+      }
     } finally { console.warn = warn }
     const snap = small.snapshot()
     assert.ok(snap.rows.length >= 1 && snap.rows.length < 5)
     assert.deepEqual(snap.truncation, { code: 'ledger_truncated', droppedRows: 5 - snap.rows.length, capBytes: 400 })
 
     const runId = `run-${randomUUID()}`
-    operationLedgerForRun(runId).record(intent, { persona: null, stateId: '0', disposition: 'sent', source: 'wire' })
+    operationLedgerForRun(runId).record(intent, sent)
     assert.equal(operationLedgerForRun(runId).snapshot().rows.length, 1)
     runAllRunDisposers(runId)
     assert.equal(operationLedgerForRun(runId).snapshot().rows.length, 0)

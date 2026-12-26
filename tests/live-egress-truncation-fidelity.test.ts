@@ -9,7 +9,10 @@
  * only shim lowers the per-exchange body ceiling so a tiny body crosses it. Defensive QA verification only.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
+import {
+  RunDisposableObjectLedger,
+  UNTRACKED_DISPOSABLE_OBJECTS,
+} from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -35,9 +38,12 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const BODY = `[1,2,3]${' '.repeat(24)}`
 const CUT_CAP_BYTES = 8
 
-const server = createServer((_req, res) => {
+/** A find-or-create answer that fits `CUT_CAP_BYTES` whole. */
+const FOUND = '{"id":7}'
+
+const server = createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'application/json' })
-  res.end(BODY)
+  res.end(req.method === 'POST' ? FOUND : BODY)
 })
 let origin = ''
 
@@ -153,4 +159,31 @@ test('clean twin: a whole body carries no truncation mark and seals as complete'
   assert.equal(Object.hasOwn(recorded.responseHeaders ?? {}, 'x-kovo-truncated'), false)
   assert.deepEqual(recorded.responseJson, [1, 2, 3])
   assert.equal(sealedText, BODY)
+})
+
+test('a cut list read stops a later 200 find-or-create from binding a row as run-created', async () => {
+  const attest = async (maxBodyBytes: number | null) => {
+    const ledger = new RunDisposableObjectLedger()
+    const send = createV9BrokerTransport({
+      ...egressCtx(maxBodyBytes, new HostFactLog()),
+      disposableObjects: { kind: 'tracked', ledger },
+    })
+    const hop = {
+      round: { kind: 'no_round', reason: 'test' },
+      hopCustody: 'isolated_prove',
+      origin,
+      path: '/items',
+    } as const
+    await send({ ...hop, method: 'GET', headers: {} })
+    const headers = { 'content-type': 'application/json' }
+    const found = await send({ ...hop, method: 'POST', headers, body: '{}' })
+    assert.deepEqual([found.status, found.bodyTruncated ?? false], [200, false])
+    return ledger.lookup(origin, '/items/7').kind
+  }
+  assert.equal(await attest(CUT_CAP_BYTES), 'not_disposable')
+  assert.equal(
+    await attest(null),
+    'disposable_run_created',
+    'a whole read (clean twin) still binds',
+  )
 })

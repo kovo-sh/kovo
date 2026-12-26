@@ -11,6 +11,7 @@
  * - Swagger UI configuration JSON (`{ "url", "configUrl", "urls": [{ "url" }] }`), the document a served OpenAPI stub
  *   with zero `paths` defers to at `<pathname>/swagger-config`: pure JSON fields, never HTML / JS scraping.
  */
+import { assertNever } from '../../run-status.ts'
 
 /** One web link: the raw target reference (unresolved) and its relation types (lowercased). */
 export interface WebLink {
@@ -60,60 +61,126 @@ function relTypesOf(value: string): string[] {
 }
 
 /**
- * The links of an RFC 8288 `Link` field value (several field lines arrive comma-joined), in order. `null` when the
- * value is malformed anywhere (fail closed: a value that is not link syntax, such as an HTML body, names no link). A
- * link without a `rel` parameter carries no relation types. Parameter values are quoted strings (backslash escapes) or
- * bare runs up to the next `;`, `,` or whitespace.
+ * What one RFC 8288 `Link` field value names. `partial` = some elements are links and `malformedCount` others are not;
+ * `not_link_syntax` = the value has elements and none is a link (an HTML body): it names nothing (fail closed).
  */
-export function parseLinkHeader(value: string): readonly WebLink[] | null {
-  const out: WebLink[] = []
-  let i = 0
+export type LinkFieldRead =
+  | { readonly kind: 'links'; readonly links: readonly WebLink[] }
+  | {
+      readonly kind: 'partial'
+      readonly links: readonly [WebLink, ...WebLink[]]
+      readonly malformedCount: number
+    }
+  | { readonly kind: 'not_link_syntax' }
+
+/** One link element read at an offset; `end` is where reading stopped (at a malformed element's offending character). */
+type LinkElementRead =
+  | { readonly kind: 'link'; readonly link: WebLink; readonly end: number }
+  | { readonly kind: 'malformed'; readonly end: number }
+
+/** Offset of the next `,` outside a quoted string at or after `from` (the value's end when there is none). */
+function nextUnquotedComma(value: string, from: number): number {
+  let quoted = false
+  for (let i = from; i < value.length; i += 1) {
+    const ch = value[i]
+    if (quoted && ch === '\\') i += 1
+    else if (ch === '"') quoted = !quoted
+    else if (ch === ',' && !quoted) return i
+  }
+  return value.length
+}
+
+/**
+ * The link element starting at `start`. A link without a `rel` parameter carries no relation types. Parameter values
+ * are quoted strings (backslash escapes) or bare runs up to the next `;`, `,` or whitespace; an empty parameter (a
+ * trailing or doubled `;`) is skipped (RFC 8288 Appendix B.3).
+ */
+function readLinkElement(value: string, start: number): LinkElementRead {
+  let i = start
+  const malformed = (): LinkElementRead => ({ kind: 'malformed', end: i })
   const skipSpace = (): void => {
     while (isSpace(value[i])) i += 1
   }
+  if (value[i] !== '<') return malformed()
+  const close = value.indexOf('>', i + 1)
+  if (close === -1) return malformed()
+  const href = value.slice(i + 1, close).trim()
+  if (href.includes('<')) return malformed() // no URI holds `<`: this element never closed, the `>` is a later link's
+  i = close + 1
+  let rel: string | null = null
   for (;;) {
-    while (isSpace(value[i]) || value[i] === ',') i += 1
-    if (i >= value.length) return out
-    if (value[i] !== '<') return null
-    const close = value.indexOf('>', i + 1)
-    if (close === -1) return null
-    const href = value.slice(i + 1, close).trim()
-    i = close + 1
-    let rel: string | null = null
-    for (;;) {
-      skipSpace()
-      if (i >= value.length || value[i] === ',') break
-      if (value[i] !== ';') return null
+    skipSpace()
+    if (i >= value.length || value[i] === ',') break
+    if (value[i] !== ';') return malformed()
+    i += 1
+    skipSpace()
+    if (i >= value.length || value[i] === ',' || value[i] === ';') continue
+    const nameStart = i
+    while (isTokenChar(value[i])) i += 1
+    if (i === nameStart) return malformed()
+    const name = value.slice(nameStart, i).toLowerCase()
+    skipSpace()
+    let param = ''
+    if (value[i] === '=') {
       i += 1
       skipSpace()
-      const nameStart = i
-      while (isTokenChar(value[i])) i += 1
-      if (i === nameStart) return null
-      const name = value.slice(nameStart, i).toLowerCase()
-      skipSpace()
-      let param = ''
-      if (value[i] === '=') {
+      if (value[i] === '"') {
         i += 1
-        skipSpace()
-        if (value[i] === '"') {
-          i += 1
-          for (; i < value.length && value[i] !== '"'; i += 1) {
-            if (value[i] === '\\') i += 1
-            param += value[i] ?? ''
-          }
-          if (value[i] !== '"') return null
-          i += 1
-        } else {
-          const start = i
-          while (i < value.length && value[i] !== ';' && value[i] !== ',' && !isSpace(value[i]))
-            i += 1
-          if (i === start) return null
-          param = value.slice(start, i)
+        for (; i < value.length && value[i] !== '"'; i += 1) {
+          if (value[i] === '\\') i += 1
+          param += value[i] ?? ''
         }
+        if (value[i] !== '"') return malformed()
+        i += 1
+      } else {
+        const bare = i
+        while (i < value.length && value[i] !== ';' && value[i] !== ',' && !isSpace(value[i]))
+          i += 1
+        if (i === bare) return malformed()
+        param = value.slice(bare, i)
       }
-      if (name === 'rel' && rel === null) rel = param // §3.3: only the first `rel` parameter counts
     }
-    out.push({ href, rels: rel === null ? [] : relTypesOf(rel) })
+    if (name === 'rel' && rel === null) rel = param // §3.3: only the first `rel` parameter counts
+  }
+  return { kind: 'link', link: { href, rels: rel === null ? [] : relTypesOf(rel) }, end: i }
+}
+
+/**
+ * The links of an RFC 8288 `Link` field value (several field lines arrive comma-joined), in order. A malformed element
+ * is counted and reading resumes after the next unquoted `,`, so one broken `preload` never hides a `service-desc`.
+ */
+export function parseLinkHeader(value: string): LinkFieldRead {
+  const links: WebLink[] = []
+  let malformedCount = 0
+  let i = 0
+  for (;;) {
+    while (isSpace(value[i]) || value[i] === ',') i += 1
+    if (i >= value.length) break
+    const read = readLinkElement(value, i)
+    if (read.kind === 'link') {
+      links.push(read.link)
+      i = read.end
+    } else {
+      malformedCount += 1
+      i = nextUnquotedComma(value, read.end)
+    }
+  }
+  if (malformedCount === 0) return { kind: 'links', links }
+  const [first, ...rest] = links
+  if (first === undefined) return { kind: 'not_link_syntax' }
+  return { kind: 'partial', links: [first, ...rest], malformedCount }
+}
+
+/** The links a field value names: every well-formed element, none when the value is not link syntax. */
+function namedLinks(read: LinkFieldRead): readonly WebLink[] {
+  switch (read.kind) {
+    case 'links':
+    case 'partial':
+      return read.links
+    case 'not_link_syntax':
+      return []
+    default:
+      return assertNever(read, 'LinkFieldRead')
   }
 }
 
@@ -172,10 +239,10 @@ function sameOriginTargets(
 
 /**
  * Same-origin served API description locations a response's `Link` field value names (`rel="service-desc"` /
- * `rel="api-catalog"`), resolved against the response URL `base`. A malformed value names none.
+ * `rel="api-catalog"`), resolved against the response URL `base`. A malformed element names none.
  */
 export function serviceDescTargets(linkHeader: string, base: URL): string[] {
-  return sameOriginTargets(parseLinkHeader(linkHeader) ?? [], SPEC_LINK_RELS, base)
+  return sameOriginTargets(namedLinks(parseLinkHeader(linkHeader)), SPEC_LINK_RELS, base)
 }
 
 /**
@@ -184,7 +251,7 @@ export function serviceDescTargets(linkHeader: string, base: URL): string[] {
  * soft-404) names none.
  */
 export function apiCatalogTargets(body: string, base: URL): string[] {
-  const links = parseLinksetJson(body) ?? parseLinkHeader(body) ?? []
+  const links = parseLinksetJson(body) ?? namedLinks(parseLinkHeader(body))
   return sameOriginTargets(links, CATALOG_LINK_RELS, base)
 }
 
