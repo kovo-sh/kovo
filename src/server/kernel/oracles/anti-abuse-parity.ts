@@ -12,6 +12,7 @@
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import {
   attestPrincipalValue,
+  type AuthCustodyRoute,
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { unicodeTokens } from '../../core/text/unicode-tokens.ts'
@@ -40,13 +41,13 @@ import {
   typedEnvelopeDenial,
 } from '../support/anti-abuse-envelope.ts'
 import {
-  burstAnswerOf,
   controlRedirectAdmitted,
   redirectLocation,
   type ControlLivenessProof,
-} from '../support/anti-abuse-burst-answer.ts'
+} from '../support/anti-abuse-readback-control.ts'
 import {
   evaluateWireParityGate,
+  isAuthFailureClass,
   isGraphqlFailure,
   type AntiAbuseWireParityFacts,
 } from '../support/anti-abuse-wire-parity.ts'
@@ -483,6 +484,28 @@ function detectMitigation(ex: AntiAbuseExchange) {
   if (!retry.ok || retry.value !== null)
     return mit('retry_after_present', 'zero_retry_after_headers', `${id} emitted Retry-After.`)
   return null
+}
+/**
+ * One guess's answer: an auth-denial status, a `2xx` page (the form re-rendered) or a same-origin redirect. Only the first
+ * is a failed guess on its own; the others need the wire-parity gate. The host drive shares this one reading.
+ */
+export type BurstAnswer =
+  | { readonly kind: 'auth_denied' }
+  | { readonly kind: 'page_2xx' }
+  /** `location`: the resolved `origin + pathname + search`. */
+  | { readonly kind: 'login_redirect'; readonly location: string }
+
+/** The answer class of one guess (`null`: none of them, never a failed guess). */
+export function burstAnswerOf(
+  status: number | null,
+  location: string | null,
+  request: Pick<AuthCustodyRoute, 'origin' | 'path'>,
+): BurstAnswer | null {
+  const wire = foldStatus(status)
+  if (isAuthFailureClass(wire)) return { kind: 'auth_denied' }
+  if (outcomeIsOk(wire)) return { kind: 'page_2xx' }
+  const target = redirectLocation(status, location, request)
+  return target === null ? null : { kind: 'login_redirect', location: target }
 }
 const locationOf = (ex: AntiAbuseExchange): string | null =>
   getUniqueHeaderCI(ex.responseHeaders, 'location').value

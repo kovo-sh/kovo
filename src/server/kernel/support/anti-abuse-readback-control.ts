@@ -245,3 +245,59 @@ export function negativeControlRefuses(
 /** The liveness replay resends the readback byte-identical (real token included); its answer is judged by the caller. */
 export const livenessReplaysReadback = (view: EvidenceView, bracket: ReadbackBracket): boolean =>
   sameRequest(view, bracket.readback, bracket.livenessReplay, null)
+
+/**
+ * What backs the valid control's redirect. A query or fragment on it may spell an error (`/dashboard?error=locked`), so it
+ * is admitted only when the wire-parity gate pinned both controls to one identical redirect target and proved both minted
+ * sessions live by ablation.
+ */
+export type ControlLivenessProof =
+  | { readonly kind: 'wire_parity_ablated'; readonly carrier: string }
+  /** `bodyTokenLive`: the C107 body-token bracket, the one stand-in for a minted custody carrier. */
+  | { readonly kind: 'redirect_without_ablation'; readonly bodyTokenLive: boolean }
+
+/** The resolved `origin + pathname + search` of a same-origin redirect answer (`null`: no such answer). */
+export function redirectLocation(
+  status: number | null,
+  location: string | null,
+  request: Pick<AuthCustodyRoute, 'origin' | 'path'>,
+): string | null {
+  const url = sameOriginRedirect(status, location, { route: request, target: request.path })
+  return url && `${url.origin}${url.pathname}${url.search}`
+}
+
+/** The proof lets the control's redirect carry a query or a fragment. */
+function admitsQueryOrHash(proof: ControlLivenessProof): boolean {
+  switch (proof.kind) {
+    case 'wire_parity_ablated':
+      return true
+    case 'redirect_without_ablation':
+      return false
+    default:
+      throw new TypeError(`unhandled control liveness proof: ${String(proof satisfies never)}`)
+  }
+}
+
+/**
+ * The control's redirect lands on its own origin, off the login routes (`target`, itself a verified login, included) and
+ * the public ones ({@link ControlLivenessProof}).
+ */
+export function controlRedirectAdmitted(
+  status: number | null,
+  location: string | null,
+  target: AuthCustodyRoute,
+  custody: ObservedAuthCustodyFacts,
+  proof: ControlLivenessProof,
+): boolean {
+  const raw = location?.trim()
+  if (!raw || (!raw.startsWith('/') && !URL.canParse(raw))) return false
+  const loc = sameOriginRedirect(status, raw, { route: target, target: target.path })
+  return (
+    loc !== null &&
+    ((!loc.search && !loc.hash) || admitsQueryOrHash(proof)) &&
+    !custodyLists([...custody.verifiedLoginTargets, ...custody.publicRoutes], {
+      origin: loc.origin,
+      path: loc.pathname,
+    })
+  )
+}

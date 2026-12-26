@@ -9,11 +9,11 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { freezeObservedAuthCustodyFacts } from '../src/server/core/http/auth-custody-facts.ts'
 import {
+  burstAnswerOf,
   evaluateAntiAbuseParity,
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
-import { burstAnswerOf } from '../src/server/kernel/support/anti-abuse-burst-answer.ts'
 import {
   AFL_LOGIN,
   AFL_ORIGIN,

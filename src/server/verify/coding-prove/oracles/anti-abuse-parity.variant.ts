@@ -31,7 +31,7 @@ import {
   type AntiAbuseExchange,
   type AntiAbuseParityInput,
 } from '../../../kernel/index.ts'
-import { burstAnswerOf } from '../../../kernel/support/anti-abuse-burst-answer.ts'
+import { burstAnswerOf } from '../../../kernel/oracles/anti-abuse-parity.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../../kernel/support/host-order.ts'
 import { assertNever } from '../../../run-status.ts'
 import type { RouteSettlementContext } from '../oracle-module-contract.ts'
