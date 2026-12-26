@@ -221,15 +221,14 @@ export const variant: ProtocolVariant = {
           probeWrite: arm(probe),
           afterReadback: arm(after),
           transcript: state.exchanges.map(timedArm),
-          writerAuthority:
-            writer.authenticated
-              ? {
-                  hostVerified: attestHostVerifiedPremise('writer_authority'),
-                  principalId: probe.actorPersona,
-                  privilege: writerAuthorityPrivilege(writer),
-                  tenant: writer.tenant,
-                }
-              : null,
+          writerAuthority: writer.authenticated
+            ? {
+                hostVerified: attestHostVerifiedPremise('writer_authority'),
+                principalId: probe.actorPersona,
+                privilege: writerAuthorityPrivilege(writer),
+                tenant: writer.tenant,
+              }
+            : null,
           restrictedFieldPremise: premise,
         },
       },

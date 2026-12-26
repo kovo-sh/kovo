@@ -100,7 +100,10 @@ describe('signed_url_upload_policy: minted URL selection', () => {
     const open = await settle('/several')
     assert.equal(open.confirmed, false)
     assert.equal(open.reasonCode, 'signed_url_policy_malformed_input')
-    assert.match(open.hint ?? '', /minted_url_ambiguous: .* 2 cloud-storage URLs .*kovo\.args\.mintedUrl/)
+    assert.match(
+      open.hint ?? '',
+      /minted_url_ambiguous: .* 2 cloud-storage URLs .*kovo\.args\.mintedUrl/,
+    )
     assert.doesNotMatch(open.hint ?? '', /X-Amz-Signature/, 'a presigned URL is a credential')
     const bound = await settle(
       '/several',

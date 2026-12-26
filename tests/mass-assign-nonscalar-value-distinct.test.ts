@@ -64,7 +64,9 @@ before(async () => {
         const body = JSON.parse(raw) as Record<string, unknown>
         if (typeof body.bio === 'string') account.bio = body.bio
         // The vulnerable build merges reserved keys into the object every read inherits from.
-        const proto = Object.getOwnPropertyDescriptor(body, '__proto__')?.value as object | undefined
+        const proto = Object.getOwnPropertyDescriptor(body, '__proto__')?.value as
+          | object
+          | undefined
         if (variant === 'vuln' && proto) Object.assign(account, proto)
       }
       accounts.set(variant, account)
@@ -140,9 +142,18 @@ describe('authority_twin_mass_assign settlement params', () => {
   })
 
   it('a composite, null, absent or unset field is a named param gap', async () => {
-    const roles = { restrictedWritePath: 'roles', restrictedReadPath: 'roles', benignFieldPath: 'bio' }
+    const roles = {
+      restrictedWritePath: 'roles',
+      restrictedReadPath: 'roles',
+      benignFieldPath: 'bio',
+    }
     const cases = [
-      [roles, '{"roles":["admin"]}', '{"bio":"b"}', /restrictedWritePath .*use one of \["roles","0"\]/],
+      [
+        roles,
+        '{"roles":["admin"]}',
+        '{"bio":"b"}',
+        /restrictedWritePath .*use one of \["roles","0"\]/,
+      ],
       [roles, '{"roles":[]}', '{"bio":"b"}', /restrictedWritePath .*holds no scalar leaf/],
       [roles, '{"roles":null}', '{"bio":"b"}', /restrictedWritePath names no scalar/],
       [roles, '{"role":"admin"}', '{"bio":"b"}', /restrictedWritePath names nothing/],
