@@ -1,10 +1,6 @@
 /** What the intake decided for every lead and board post of one review pass, as the run timeline records it. */
 import { assertNever } from '../../../shared/run-status.ts'
-import type {
-  PlannedLead,
-  ReviewPacket,
-  ReviewPlan,
-} from '../../observability/post-loop-review.ts'
+import type { PlannedLead, ReviewPacket, ReviewPlan } from '../../observability/post-loop-review.ts'
 import type { StoredVerificationLead } from '../../storage/repos/verification-leads.ts'
 import type { AbsorbedPost, BoardLeadPost, ReviewIntake } from './unified-intake.ts'
 

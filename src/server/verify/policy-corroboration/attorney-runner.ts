@@ -308,16 +308,16 @@ type BriefedCase = ReviewPacket & {
   /** What the span-claim check compares a conviction with (never part of the brief itself). */
   readonly review: SpanClaimReview
 } & (
-  | {
-      readonly kind: 'sealed_effect'
-      readonly lead: StoredVerificationLead
-      readonly question: ReviewQuestion
-      readonly shownDenials: readonly string[]
-      readonly effect: SealedEffectCase['effect']
-      readonly bearing: SealedEffectCase['bearing']
-    }
-  | { readonly kind: 'source_only'; readonly case: SourceOnlyCase }
-)
+    | {
+        readonly kind: 'sealed_effect'
+        readonly lead: StoredVerificationLead
+        readonly question: ReviewQuestion
+        readonly shownDenials: readonly string[]
+        readonly effect: SealedEffectCase['effect']
+        readonly bearing: SealedEffectCase['bearing']
+      }
+    | { readonly kind: 'source_only'; readonly case: SourceOnlyCase }
+  )
 type SealedBrief = Extract<BriefedCase, { kind: 'sealed_effect' }>
 type SourceBrief = Extract<BriefedCase, { kind: 'source_only' }>
 

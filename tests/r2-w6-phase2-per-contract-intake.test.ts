@@ -244,7 +244,7 @@ test('the live run threads the class from the sink and the store into the review
   const review = startPostLoopReview(
     session,
     {
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       leadSet: {
         kind: 'reconciled',
         leads: storage

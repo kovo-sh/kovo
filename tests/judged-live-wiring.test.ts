@@ -614,7 +614,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
   const { session, events } = await fixture(t)
   const withBackend = { ...session, graph: { ...session.graph, backend: {} as never } }
   const stale = bindLiveAttorney({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     session: withBackend,
     config: { kind: 'profile', profileId: 'stale-uuid' },
     repo: await pinnedRepoOf(session),

@@ -133,7 +133,7 @@ test('the review pass briefs each case with the prompt of its own evidence', asy
   ])
   const briefs = new Map<string, AttorneyBrief>()
   await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     // No verdict is submitted, so no citation is ever resolved against it.
     repo: { intakeHeadSha: 'a'.repeat(40) } as PinnedRepo,
     leads: [...snapshots.keys()].map(id => leadOf(id, 'missing_authentication')),

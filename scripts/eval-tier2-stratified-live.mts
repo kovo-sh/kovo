@@ -839,7 +839,7 @@ async function runLive(opts: LiveOptions): Promise<StratifiedReport> {
         if (bound.has(appKey(c))) continue
         const repo = await stageAppRepo(c.item.app, work, c.root)
         const reviewer = bindPinnedRepoReviewer({
-timeline: UNRECORDED_REVIEW,
+          timeline: UNRECORDED_REVIEW,
           session,
           config: readTier2AttorneyConfig(),
           repo,

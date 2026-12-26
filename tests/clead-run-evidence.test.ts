@@ -343,7 +343,7 @@ test('4. two source-only cases of one operation and question are argued once', a
   const repo = await stageAppRepo(item.app, dir)
   const argue = async (classes: readonly string[], label: string, lanes: number) => {
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo,
       leads: classes.map((vulnClass, i) => ({ ...base, id: `lead-${i}`, vulnClass })),

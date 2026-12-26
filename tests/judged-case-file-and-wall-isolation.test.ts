@@ -173,7 +173,7 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
       brief.leadId === 'hang' ? new Promise(() => undefined) : Promise.resolve(violation),
   }
   const pass = runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,
@@ -291,7 +291,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.
   const live = bindLiveAttorney({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     session,
     config: { kind: 'run_pool' },
     repo,

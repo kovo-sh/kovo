@@ -73,7 +73,7 @@ async function closerOf(t: TestContext, snapshot: KernelInputSnapshotV1) {
       ...{ requestBody: null, responseBody: '{}', responseHeaders: {}, forkId: null },
     }))
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo,
       leads: [lead],

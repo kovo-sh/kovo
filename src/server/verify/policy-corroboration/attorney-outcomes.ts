@@ -103,9 +103,26 @@ function abstainedReviewOf(reason: ReviewAbstainReason, detail: string): Settled
     case 'attorney_failed':
     case 'malformed_reply':
       return { kind: 'failed_unusable_reply', reason, detail }
-    // Every other reason withholds a conviction the reviewer did submit.
-    default:
+    // The reviewer submitted a conviction, and the host withheld it.
+    case 'empty_steelman':
+    case 'no_citation':
+    case 'span_unverified':
+    case 'blank_argument':
+    case 'fact_rejected':
+    case 'no_restriction_span':
+    case 'span_claim_mismatch':
+    case 'span_claim_check_failed':
+    case 'effect_served_only':
+    case 'probe_unrecorded':
+    case 'probe_not_served':
+    case 'intervening_state_pollution':
+    case 'anonymous_public_object':
+    case 'own_object_disclosed':
+    case 'wire_read_lacks_counterparty_data':
+    case 'db_sensor_confirmed_noop':
       return { kind: 'verdict_dropped', reason, detail }
+    default:
+      return assertNever(reason, 'ReviewAbstainReason')
   }
 }
 

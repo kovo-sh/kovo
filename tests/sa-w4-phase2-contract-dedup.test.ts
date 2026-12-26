@@ -114,7 +114,7 @@ async function siblingRun(
   const route = `${sealed.method} ${sealed.pathTemplate}`
   const argued: string[] = []
   const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     repo: await stageAppRepo(item.app, dir),
     leads: [sibling, sealed],
@@ -222,7 +222,7 @@ test('the attorney pass reviews and stores the served alternate of a refused own
     const [own, ...alternates] = Object.keys(snapshots)
     const recorded: (string | null)[] = []
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
       leads: [
@@ -459,7 +459,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   const review = startPostLoopReview(
     session,
     {
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
       evidence: evidenceOf(session.graph, session.run.id),
     },

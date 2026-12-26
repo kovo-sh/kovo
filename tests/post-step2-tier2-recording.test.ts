@@ -407,7 +407,16 @@ const backendOf = (shell: () => string) =>
   stubWorkerBackend({
     openSession: async () =>
       stubWorkerSession({
-        shellExec: async () => ({ exitCode: 0, signal: null, timedOut: false, durationMs: 1, totalBytes: 0, truncated: false, stdout: shell(), stderr: '' }),
+        shellExec: async () => ({
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          durationMs: 1,
+          totalBytes: 0,
+          truncated: false,
+          stdout: shell(),
+          stderr: '',
+        }),
       }),
   })
 

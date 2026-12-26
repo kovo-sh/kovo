@@ -191,7 +191,7 @@ describe('pulse replay a: POST aggregate query, authenticated-open wire, unrelat
     let briefs = 0
     const recorded: string[] = []
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       authority: NO_RUN_AUTHORITY,

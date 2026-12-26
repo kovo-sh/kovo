@@ -587,7 +587,7 @@ function passOver(
 ) {
   const recorded: string[] = []
   const summary = runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo,

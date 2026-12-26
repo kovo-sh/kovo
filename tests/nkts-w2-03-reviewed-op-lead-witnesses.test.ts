@@ -218,7 +218,7 @@ describe('LeadWitnesses', () => {
     const repo = await stageAppRepo(ITEM.app, dir)
     const passOf = async (alternate: KernelInputSnapshotV1 | null) => {
       const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+        timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         source: NO_SOURCE_FACTS,
         authority: NO_RUN_AUTHORITY,

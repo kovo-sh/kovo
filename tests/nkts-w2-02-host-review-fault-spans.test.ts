@@ -97,7 +97,7 @@ async function passOf(
   const abstained: string[] = []
   const { leads, snapshotOf, source } = caseOf(evidence)
   const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     ...{ repo, leads, snapshotOf, signal, secrets: [], lanes: 1 },
     source: { ...source, record: () => void persisted.push('source_evidenced') },
     observedDenialsOf: () => [],

@@ -1261,7 +1261,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
     for (const app of new Set(items.map(x => x.c.app))) {
       const mine = items.filter(x => x.c.app === app)
       const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+        timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         repo: await stageAppRepo(app, dir),
         leads: [],
@@ -1326,7 +1326,7 @@ timeline: UNRECORDED_REVIEW,
     const seed = 7
     const [real] = item.truthCitations
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: await stageAppRepo(item.app, dir),
       leads: [lead],
@@ -1393,7 +1393,7 @@ timeline: UNRECORDED_REVIEW,
     const run = async (label: string) => {
       const argued: string[] = []
       const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+        timeline: UNRECORDED_REVIEW,
         onAbstain: () => undefined,
         repo: await stageAppRepo(item.app, mkdtempSync(join(dir, 'app-'))),
         // The sibling comes first: queue order, not lead order, decides who waits.

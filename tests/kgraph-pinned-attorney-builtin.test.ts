@@ -176,7 +176,7 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
   const mounts: WorkerSessionOptions[] = []
   const modes: number[] = []
   const bound = bindPinnedRepoReviewer({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     session: {
       run: storage.run(runId),
       assignment: { id: 'w-kgraph' } as never,

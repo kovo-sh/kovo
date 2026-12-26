@@ -29,16 +29,15 @@ const failed = z.strictObject({ kind: z.literal('failed'), error: stepErrorSchem
 const bare = <K extends string>(kind: K) => z.strictObject({ kind: z.literal(kind) })
 
 /** In the order the close runs them. */
-const DISCONNECT_STEPS = {
-  release_world_state: "release the run's sessions",
-  dispose_clones: 'close the persona copies',
-  stop_refreshers: 'stop the login refreshers',
-  release_forks: 'close the copies of the target',
-} as const
-export type DisconnectStep = keyof typeof DISCONNECT_STEPS
-const DISCONNECT_KEYS = Object.keys(DISCONNECT_STEPS) as [DisconnectStep, ...DisconnectStep[]]
+const DISCONNECT_STEPS = [
+  { key: 'release_world_state', name: "release the run's sessions" },
+  { key: 'dispose_clones', name: 'close the persona copies' },
+  { key: 'stop_refreshers', name: 'stop the login refreshers' },
+  { key: 'release_forks', name: 'close the copies of the target' },
+] as const
+export type DisconnectStep = (typeof DISCONNECT_STEPS)[number]['key']
 export const isDisconnectStep = (step: string): step is DisconnectStep =>
-  Object.hasOwn(DISCONNECT_STEPS, step)
+  DISCONNECT_STEPS.some(({ key }) => key === step)
 
 const reasoned = <K extends string>(kind: K) =>
   z.strictObject({ kind: z.literal(kind), reason: z.string(), detail: z.string().nullable() })
@@ -177,7 +176,7 @@ const skipFacts = z.record(
 const bodySchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('disconnect_step'),
-    step: z.enum(DISCONNECT_KEYS),
+    step: z.enum(DISCONNECT_STEPS.map(({ key }) => key)),
     ...timed,
     outcome: z.discriminatedUnion('kind', [
       bare('succeeded'),
@@ -205,7 +204,11 @@ const bodySchema = z.discriminatedUnion('kind', [
     reason: z.string(),
     facts: skipFacts,
   }),
-  z.strictObject({ kind: z.literal('reviewers_ready'), at: z.number(), reviewers: reviewersSchema }),
+  z.strictObject({
+    kind: z.literal('reviewers_ready'),
+    at: z.number(),
+    reviewers: reviewersSchema,
+  }),
   z.strictObject({ kind: z.literal('code_graph'), ...timed, outcome: graphSchema }),
   z.strictObject({ kind: z.literal('leads_planned'), ...timed, leads: z.array(plannedLeadSchema) }),
   z.strictObject({
@@ -624,9 +627,11 @@ const allOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K>
 const lastOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K> | undefined =>
   allOf(bodies, kind).at(-1)
 
-function disconnectRow(bodies: Bodies, step: DisconnectStep): PassStep {
-  const name = DISCONNECT_STEPS[step]
-  const body = allOf(bodies, 'disconnect_step').findLast(candidate => candidate.step === step)
+function disconnectRow(
+  bodies: Bodies,
+  { key, name }: (typeof DISCONNECT_STEPS)[number],
+): PassStep {
+  const body = allOf(bodies, 'disconnect_step').findLast(candidate => candidate.step === key)
   if (!body) return unreached(name)
   const { outcome } = body
   const state: StepState =
@@ -741,7 +746,7 @@ export function buildPostLoopPasses(
     const skipped = lastOf(bodies, 'review_skipped')
     const pass: PostLoopPass = {
       attemptId,
-      disconnect: DISCONNECT_KEYS.map(step => disconnectRow(bodies, step)),
+      disconnect: DISCONNECT_STEPS.map(step => disconnectRow(bodies, step)),
       prepare: prepareRows(bodies),
       skipped: skipped ? { reason: skipped.reason, facts: skipped.facts } : null,
       reviewers: lastOf(bodies, 'reviewers_ready')?.reviewers ?? null,

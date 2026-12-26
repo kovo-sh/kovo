@@ -32,7 +32,7 @@ export const runJudgedPass = (
       confirmedOperations: createConfirmedOperationLedger(),
     },
     {
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       leadSet: {
         kind: 'reconciled',
         leads: session.graph.storage

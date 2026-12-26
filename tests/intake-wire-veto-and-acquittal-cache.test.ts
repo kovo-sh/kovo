@@ -197,7 +197,7 @@ test('a sealed acquittal is keyed on its evidence, never on the draw', async t =
   ) => {
     const packets: AttorneyBrief[] = []
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: { ...repo, intakeHeadSha: opts.sha ?? repo.intakeHeadSha },
       leads: [{ ...lead, ...opts.lead }],
@@ -301,7 +301,7 @@ async function liveRun(t: TestContext) {
     const review = startPostLoopReview(
       session,
       {
-timeline: UNRECORDED_REVIEW,
+        timeline: UNRECORDED_REVIEW,
         leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
         evidence: evidenceOf(session.graph, runId),
       },

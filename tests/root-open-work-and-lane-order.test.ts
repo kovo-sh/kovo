@@ -176,7 +176,7 @@ describe('(d) review lane order', () => {
     const independentArgued = Promise.withResolvers<void>()
     const wall = AbortSignal.timeout(4_000)
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       repo: await stageAppRepo(own.app, scratch),
       leads,

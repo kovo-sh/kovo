@@ -516,7 +516,12 @@ export function closeRunSession(
     mandate === null || leadSet === null
       ? null
       : (guard('start_post_loop_review', () =>
-          startReview(session, { leadSet, evidence, timeline: reviewTimeline }, mandate.signal, targetsReleased),
+          startReview(
+            session,
+            { leadSet, evidence, timeline: reviewTimeline },
+            mandate.signal,
+            targetsReleased,
+          ),
         ) ?? null)
   const releaseReview = (): void => {
     evidence.release()

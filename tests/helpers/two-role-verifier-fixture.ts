@@ -604,7 +604,12 @@ export async function openTwoRoleRun(
         },
       }
       const pass = reviewWith(reviewer, briefs, () => undefined, spanClaims)
-      await startPostLoopReview(session, { leadSet, evidence, timeline: UNRECORDED_REVIEW }, pass, livePhase2Signal())
+      await startPostLoopReview(
+        session,
+        { leadSet, evidence, timeline: UNRECORDED_REVIEW },
+        pass,
+        livePhase2Signal(),
+      )
       return briefs
     },
     /**

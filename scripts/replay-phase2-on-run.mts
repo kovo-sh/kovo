@@ -511,7 +511,7 @@ export async function runPhase2Replay(
   await startPostLoopReview(
     session,
     {
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       leadSet: {
         kind: 'reconciled',
         leads: storage

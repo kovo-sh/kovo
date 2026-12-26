@@ -475,7 +475,7 @@ async function judgeRun(
   m: ReplayMetrics,
 ): Promise<void> {
   const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     repo: judge.repo,

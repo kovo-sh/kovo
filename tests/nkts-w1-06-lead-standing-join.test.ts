@@ -340,7 +340,7 @@ test('the live review: only a standing row settles its question; a retracted one
   const review = startPostLoopReview(
     session,
     {
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       leadSet: { kind: 'reconciled', leads: [] },
       evidence: readRunEvidence(session.graph, runId, session.confirmedOperations),
     },

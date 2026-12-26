@@ -1058,7 +1058,12 @@ export async function reviewProtocolRow(
         close: async () => undefined,
         spendUsd: () => 0,
       }))
-    await startPostLoopReview(session, { leadSet, evidence, timeline: UNRECORDED_REVIEW }, pass, livePhase2Signal())
+    await startPostLoopReview(
+      session,
+      { leadSet, evidence, timeline: UNRECORDED_REVIEW },
+      pass,
+      livePhase2Signal(),
+    )
     return {
       ...ledger(),
       label: `review ${twin} ${labelOf(row)}`,

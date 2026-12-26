@@ -244,7 +244,7 @@ async function reviewerOver(t: TestContext, answer: Answer) {
   const backend = stubWorkerBackend({ openSession: async () => stubWorkerSession() })
   const profile = synthProfile({ baseUrlFor: () => baseUrl } as never, 's', 'synth', 100)
   const bound = bindPinnedRepoReviewer({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     session: {
       run: storage.run(runId),
       assignment: { id: 'w-sa-w1' } as never,

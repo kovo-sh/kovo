@@ -262,7 +262,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     const repo = input.repos.get(app)
     if (repo === undefined) throw new G4FixtureError(`${app}: no staged repo`)
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       onAbstain: () => undefined,
       source: NO_SOURCE_FACTS,
       repo,

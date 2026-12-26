@@ -156,7 +156,7 @@ async function pass(
     [RESTRICTED_ROW.id, RESTRICTED_ROW.snapshot],
   ])
   const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+    timeline: UNRECORDED_REVIEW,
     onAbstain: () => undefined,
     source: NO_SOURCE_FACTS,
     authority: NO_RUN_AUTHORITY,

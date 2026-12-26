@@ -187,7 +187,7 @@ export function nonAuthzTwinHarness(pairs: readonly TwinPair[]) {
     const judged: string[] = []
     const sourceEvidenced: string[] = []
     const summary = await runTier2JudgedPass({
-timeline: UNRECORDED_REVIEW,
+      timeline: UNRECORDED_REVIEW,
       repo,
       leads: [leadOf(pair)],
       snapshotOf: () => capsule(pair.oracle, answer, pair.method),
