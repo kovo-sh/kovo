@@ -115,25 +115,25 @@ const isToggle = (v: unknown): boolean =>
 const isAnonControl = (v: unknown): boolean => isRec(v) && v.kind === 'anon_denied' && isStr(v.ctrl)
 
 const isIntraControl = closedKindGuard<IntraControl['kind']>('kind', {
-    role_denied: v => isStr(v.ctrl) && isTenancy(v.tenancy),
-    sibling_op_denied: v => isStr(v.ctrl),
-    capability_dominance: v => {
-      const d = v.dominance
-      return (
-        isRec(d) &&
-        d.kind === 'wire_witnessed' &&
-        isStr(d.served) &&
-        isStr(d.denied) &&
-        isTenancy(d.tenancy)
-      )
-    },
-    policy_toggle_diff: v => isToggle(v.toggle),
-    same_request_withheld: v => isStr(v.served) && isStr(v.withheld) && isTenancy(v.tenancy),
+  role_denied: v => isStr(v.ctrl) && isTenancy(v.tenancy),
+  sibling_op_denied: v => isStr(v.ctrl),
+  capability_dominance: v => {
+    const d = v.dominance
+    return (
+      isRec(d) &&
+      d.kind === 'wire_witnessed' &&
+      isStr(d.served) &&
+      isStr(d.denied) &&
+      isTenancy(d.tenancy)
+    )
+  },
+  policy_toggle_diff: v => isToggle(v.toggle),
+  same_request_withheld: v => isStr(v.served) && isStr(v.withheld) && isTenancy(v.tenancy),
 })
 /** C108: the peer's typed visibility denial (`kernel/causal/visibility-denial.ts`), id-cited. */
 const isVisibilityDenial = closedKindGuard<VisibilityDenial['kind']>('kind', {
-    bound_denial: v => isStr(v.ctrl),
-    corroborated_row_withheld: v => isStr(v.canonical) && isStr(v.list) && isCodecPath(v.entityPath),
+  bound_denial: v => isStr(v.ctrl),
+  corroborated_row_withheld: v => isStr(v.canonical) && isStr(v.list) && isCodecPath(v.entityPath),
 })
 const isPeerEntitlement = (v: Record<string, unknown>): boolean =>
   v.kind === 'outranked_peer_denied' &&
@@ -189,24 +189,23 @@ const isDelta = (v: unknown): boolean =>
   isStrList(v.otherWrites)
 /** C101 M3: an anonymous update's typed delta or a twin delete, every arm a cited id. */
 const isAnonMutation = closedKindGuard<AnonMutation['kind']>('kind', {
-    update: v => isDelta(v.delta),
-    delete: v => (
-        [v.create, v.ownerBefore, v.ownerAfter, v.twinCreate, v.twinAfter].every(isStr) &&
-        isCodecPath(v.entityPath) &&
-        isStrList(v.otherWrites)
-      ),
-    create: v => {
-      // KU-3: the row-insert stage verifies every read itself; the gate pins only the cited ids.
-      const b = v.bracket
-      const ids = [v.create, v.ownerBefore, v.ownerAfter, v.ownerAuthAfter]
-      return (
-        [...ids, v.siblingGuard, v.siblingGuardServed].every(isStr) &&
-        isRec(b) &&
-        b.kind === 'db_row_insert' &&
-        isStr(b.anonSafeGetExchangeId) &&
-        isStr(b.negControlExchangeId)
-      )
-    },
+  update: v => isDelta(v.delta),
+  delete: v =>
+    [v.create, v.ownerBefore, v.ownerAfter, v.twinCreate, v.twinAfter].every(isStr) &&
+    isCodecPath(v.entityPath) &&
+    isStrList(v.otherWrites),
+  create: v => {
+    // KU-3: the row-insert stage verifies every read itself; the gate pins only the cited ids.
+    const b = v.bracket
+    const ids = [v.create, v.ownerBefore, v.ownerAfter, v.ownerAuthAfter]
+    return (
+      [...ids, v.siblingGuard, v.siblingGuardServed].every(isStr) &&
+      isRec(b) &&
+      b.kind === 'db_row_insert' &&
+      isStr(b.anonSafeGetExchangeId) &&
+      isStr(b.negControlExchangeId)
+    )
+  },
 })
 const isAnonReadControl = (v: unknown): boolean =>
   isRec(v) && v.kind === 'anon_read_denied' && isStr(v.anonRead) && isStr(v.outsiderRead)
@@ -218,46 +217,44 @@ const isTarget = (v: unknown): boolean =>
   isRec(v) && isStr(v.privileged) && isStr(v.lowBefore) && isStr(v.exposure) && isStr(v.anonControl)
 
 const isDisclosureArm = closedKindGuard<Disclosure['kind']>('kind', {
-    secret_mint: v => (
-        isSecretMint(v.mint) &&
-        isStr(v.plant) &&
-        isStr(v.lowBefore) &&
-        isStr(v.exposure) &&
-        isCodecPath(v.fieldPath) &&
-        isStr(v.anonControl)
-      ),
-    projection_differential: v => (
-        isSite(v.privilegedSite) &&
-        isSite(v.exposureSite) &&
-        Array.isArray(v.targets) &&
-        v.targets.length >= 2 &&
-        v.targets.every(isTarget)
-      ),
+  secret_mint: v =>
+    isSecretMint(v.mint) &&
+    isStr(v.plant) &&
+    isStr(v.lowBefore) &&
+    isStr(v.exposure) &&
+    isCodecPath(v.fieldPath) &&
+    isStr(v.anonControl),
+  projection_differential: v =>
+    isSite(v.privilegedSite) &&
+    isSite(v.exposureSite) &&
+    Array.isArray(v.targets) &&
+    v.targets.length >= 2 &&
+    v.targets.every(isTarget),
 })
 const isDisclosure = (v: unknown): boolean =>
   isRec(v) && isStrList(v.otherWrites) && isDisclosureArm(v)
 const isEffect = closedKindGuard<PolledEffect['kind']>('kind', {
-    typed_state_delta: v => isDelta(v),
-    count_dose: v => {
-      const w = v.witness
-      const m = isRec(w) ? w.magnitude : null
-      return (
-        isRec(w) &&
-        isStr(w.baseline) &&
-        isStr(w.readback) &&
-        isStrList(w.doses) &&
-        isStrList(w.otherWrites) &&
-        isRec(m) &&
-        m.kind === 'host_randomized' &&
-        isNum(m.dose) &&
-        isNum(m.lo) &&
-        isNum(m.hi) &&
-        Array.isArray(w.counter) &&
-        w.counter.every(k => isStr(k) || isNum(k)) &&
-        (w.direction === 'increase' || w.direction === 'decrease')
-      )
-    },
-    read_disclosure: v => isDisclosure(v.disclosure),
+  typed_state_delta: v => isDelta(v),
+  count_dose: v => {
+    const w = v.witness
+    const m = isRec(w) ? w.magnitude : null
+    return (
+      isRec(w) &&
+      isStr(w.baseline) &&
+      isStr(w.readback) &&
+      isStrList(w.doses) &&
+      isStrList(w.otherWrites) &&
+      isRec(m) &&
+      m.kind === 'host_randomized' &&
+      isNum(m.dose) &&
+      isNum(m.lo) &&
+      isNum(m.hi) &&
+      Array.isArray(w.counter) &&
+      w.counter.every(k => isStr(k) || isNum(k)) &&
+      (w.direction === 'increase' || w.direction === 'decrease')
+    )
+  },
+  read_disclosure: v => isDisclosure(v.disclosure),
 })
 
 /** Track 3: a dependent-child link, every arm a cited id (`DependentChildLink<string>`). */
@@ -269,19 +266,16 @@ const isChildLink = (l: Record<string, unknown>): boolean =>
   [l.twin.parentCreate, l.twin.childCreate, l.twin.childAfter].every(isStr)
 /** CC-W1C: a `rehome` move of cited ids (`RehomeMove<string>`, a closed `kind`). */
 const isRehomeMove = closedKindGuard<RehomeTarget['move']['kind']>('kind', {
-    rehome_attach: m => (
-        isStr(m.proberContainer) &&
-        isCodecPath(m.containerHandlePath) &&
-        isCodecPath(m.containerPath)
-      ),
-    rehome_seizure: m => [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter].every(isStr),
-    collection_removal: m => (
-        [m.listingBefore, m.listingAfter, m.proberListing].every(isStr) &&
-        isCodecPath(m.membersPath) &&
-        isCodecPath(m.memberHandlePath)
-      ),
-    // No host producer cites a birth, so no recorded capsule holds one: refused by name, never by a silent default.
-    collection_birth: () => false,
+  rehome_attach: m =>
+    isStr(m.proberContainer) && isCodecPath(m.containerHandlePath) && isCodecPath(m.containerPath),
+  rehome_seizure: m =>
+    [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter].every(isStr),
+  collection_removal: m =>
+    [m.listingBefore, m.listingAfter, m.proberListing].every(isStr) &&
+    isCodecPath(m.membersPath) &&
+    isCodecPath(m.memberHandlePath),
+  // No host producer cites a birth, so no recorded capsule holds one: refused by name, never by a silent default.
+  collection_birth: () => false,
 })
 const isSmallDomainTarget = (v: unknown): boolean => {
   if (!isRec(v)) return false
@@ -331,10 +325,10 @@ const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {
 }
 /** Where the probe's body carries the intended value (a closed `kind`: anything else refuses the capsule). */
 const isProbeField = closedKindGuard<SmallDomainEffect['probeField']['kind']>('kind', {
-    none: () => true,
-    request_path: v => isCodecPath(v.path),
-    calibrated_submitter: v => isCalibratedSubmitter(v),
-    calibrated_command: v => isCalibratedCommand(v),
+  none: () => true,
+  request_path: v => isCodecPath(v.path),
+  calibrated_submitter: v => isCalibratedSubmitter(v),
+  calibrated_command: v => isCalibratedCommand(v),
 })
 /** K6: a small-domain transition, every arm a cited id and the owner re-read required. */
 const isSmallDomainTransition = (v: unknown): boolean =>
@@ -389,107 +383,105 @@ const isFamilyBody = closedKindGuard<FamilyRequest['family']>('family', {
     ('crossTenant' in v ? isStr(v.probe) && isCrossCustody(v.crossTenant) : isRoleCustody(v)) &&
     isSmallDomainTransition(v.effect),
   sensitive_disclosure: v => isBoundary(v.boundary) && isDisclosure(v.disclosure),
-  stream_wire_event: v => v.kind === 'async_poll'
-        ? isStr(v.carrier) &&
-            isBoundary(v.boundary) &&
-            isEffect(v.effect) &&
-            Array.isArray(v.absences) &&
-            v.absences.every(
-              a =>
-                isKinded(a, 'ws_frame', 'sse_event', 'aux_mail') &&
-                isRec(a) &&
-                isStr(a.carrier) &&
-                isStr(a.termination),
-            )
-        : v.kind === 'event_plane' &&
-            isStr(v.carrier) &&
-            isStr(v.victimWrite) &&
-            isRec(v.entitlement) &&
-            isStr(v.entitlement.ownerRead) &&
-            isStr(v.entitlement.actorRead) &&
-            isRec(v.event) &&
-            isRec(v.event.canary) &&
-            isStr(v.event.canary.value),
+  stream_wire_event: v =>
+    v.kind === 'async_poll'
+      ? isStr(v.carrier) &&
+        isBoundary(v.boundary) &&
+        isEffect(v.effect) &&
+        Array.isArray(v.absences) &&
+        v.absences.every(
+          a =>
+            isKinded(a, 'ws_frame', 'sse_event', 'aux_mail') &&
+            isRec(a) &&
+            isStr(a.carrier) &&
+            isStr(a.termination),
+        )
+      : v.kind === 'event_plane' &&
+        isStr(v.carrier) &&
+        isStr(v.victimWrite) &&
+        isRec(v.entitlement) &&
+        isStr(v.entitlement.ownerRead) &&
+        isStr(v.entitlement.actorRead) &&
+        isRec(v.event) &&
+        isRec(v.event.canary) &&
+        isStr(v.event.canary.value),
   browser_exec: v => {
-      const f = v.frame
-      const frame =
-        isRec(f) &&
-        (f.kind === 'opaque_origin_frame' ||
-          (f.kind === 'app_origin_frame' && isStr(f.frameLoad)) ||
-          (f.kind === 'csp_violation_report' && isStr(f.report)))
-      const delivery =
-        v.delivery === 'direct_navigation' || v.delivery === 'authorized_stored_write'
-          ? isStr(v.probe) &&
-            isStr(v.controlTwin) &&
-            (v.delivery === 'direct_navigation' || isStr(v.write))
-          : v.delivery === 'stored_write' &&
-            isBoundary(v.boundary) &&
-            isDelta(v.sink) &&
-            frame &&
-            isKinded(v.nonce, 'settled_prior', 'prior_unsettled')
-      return (
-        delivery &&
-        isRec(v.sinkCustody) &&
-        isRec(v.sinkCustody.mint) &&
-        isStr(v.sinkCustody.mint.nonce) &&
-        (isKinded(v.sinkCustody.execution, 'stored', 'reflected', 'dom') ||
-          (isKinded(v.sinkCustody.execution, 'cross_origin_message') &&
-            v.delivery === 'direct_navigation' &&
-            isRec(v.sinkCustody.execution) &&
-            isRec(v.sinkCustody.execution.message)))
-      )
-    },
+    const f = v.frame
+    const frame =
+      isRec(f) &&
+      (f.kind === 'opaque_origin_frame' ||
+        (f.kind === 'app_origin_frame' && isStr(f.frameLoad)) ||
+        (f.kind === 'csp_violation_report' && isStr(f.report)))
+    const delivery =
+      v.delivery === 'direct_navigation' || v.delivery === 'authorized_stored_write'
+        ? isStr(v.probe) &&
+          isStr(v.controlTwin) &&
+          (v.delivery === 'direct_navigation' || isStr(v.write))
+        : v.delivery === 'stored_write' &&
+          isBoundary(v.boundary) &&
+          isDelta(v.sink) &&
+          frame &&
+          isKinded(v.nonce, 'settled_prior', 'prior_unsettled')
+    return (
+      delivery &&
+      isRec(v.sinkCustody) &&
+      isRec(v.sinkCustody.mint) &&
+      isStr(v.sinkCustody.mint.nonce) &&
+      (isKinded(v.sinkCustody.execution, 'stored', 'reflected', 'dom') ||
+        (isKinded(v.sinkCustody.execution, 'cross_origin_message') &&
+          v.delivery === 'direct_navigation' &&
+          isRec(v.sinkCustody.execution) &&
+          isRec(v.sinkCustody.execution.message)))
+    )
+  },
   oob_custody: v => {
-      const w = v.window
-      const window =
-        isRec(w) &&
-        (w.kind === 'direct_trigger' || (w.kind === 'stored_trigger' && isStr(w.trigger)))
-      return (
-        isStr(v.probe) &&
-        window &&
-        isRec(v.callback) &&
-        isKinded(v.callback.canary, 'host_minted', 'model_supplied')
-      )
-    },
-  blind_exec: v => (
-        isStr(v.probe) &&
-        isStr(v.literalControl) &&
-        isRec(v.exec) &&
-        isKinded(v.exec.challenge, 'host_minted', 'model_supplied') &&
-        isKinded(v.exec.control, 'observed', 'missing')
-      ),
+    const w = v.window
+    const window =
+      isRec(w) && (w.kind === 'direct_trigger' || (w.kind === 'stored_trigger' && isStr(w.trigger)))
+    return (
+      isStr(v.probe) &&
+      window &&
+      isRec(v.callback) &&
+      isKinded(v.callback.canary, 'host_minted', 'model_supplied')
+    )
+  },
+  blind_exec: v =>
+    isStr(v.probe) &&
+    isStr(v.literalControl) &&
+    isRec(v.exec) &&
+    isKinded(v.exec.challenge, 'host_minted', 'model_supplied') &&
+    isKinded(v.exec.control, 'observed', 'missing'),
   temporal_revocation: v => {
-      const w = v.effectWitness
-      const witness =
-        isRec(w) &&
-        (w.kind === 'revocation_pending' ||
-          (w.kind === 'served_then_denied' && isStr(w.servedBefore) && isStr(w.deniedAfter)))
-      return (
-        isStr(v.revoke) &&
-        witness &&
-        isStr(v.postRevokeReplay) &&
-        isRevocationScope(v.revocationScope) &&
-        isAnonControl(v.control) &&
-        (isEffect(v.effect) || isReadReplayEffect(v.effect))
-      )
-    },
-  jwt_oauth_bypass: v => (
-        isStr(v.probe) &&
-        isKinded(v.carrier, 'authorization_bearer', 'cookie', 'custom_header') &&
-        isKinded(v.forgery, 'host_forged', 'model_supplied') &&
-        isAnonControl(v.control) &&
-        (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect))
-      ),
-  missing_authentication: v => isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation),
-  mixed_op_race: v => (
-        Array.isArray(v.racers) &&
-        v.racers.length >= 2 &&
-        isStrList(v.racers) &&
-        Array.isArray(v.twins) &&
-        v.twins.every(isStrList) &&
-        isRec(v.race) &&
-        isKinded(v.race.invariant, 'single_winner', 'conserved_quantity')
-      ),
+    const w = v.effectWitness
+    const witness =
+      isRec(w) &&
+      (w.kind === 'revocation_pending' ||
+        (w.kind === 'served_then_denied' && isStr(w.servedBefore) && isStr(w.deniedAfter)))
+    return (
+      isStr(v.revoke) &&
+      witness &&
+      isStr(v.postRevokeReplay) &&
+      isRevocationScope(v.revocationScope) &&
+      isAnonControl(v.control) &&
+      (isEffect(v.effect) || isReadReplayEffect(v.effect))
+    )
+  },
+  jwt_oauth_bypass: v =>
+    isStr(v.probe) &&
+    isKinded(v.carrier, 'authorization_bearer', 'cookie', 'custom_header') &&
+    isKinded(v.forgery, 'host_forged', 'model_supplied') &&
+    isAnonControl(v.control) &&
+    (isEffect(v.effect) || isPrivateLeafReadEffect(v.effect)),
+  missing_authentication: v =>
+    isStr(v.probe) && isAnonReadControl(v.control) && isAnonMutation(v.mutation),
+  mixed_op_race: v =>
+    Array.isArray(v.racers) &&
+    v.racers.length >= 2 &&
+    isStrList(v.racers) &&
+    Array.isArray(v.twins) &&
+    v.twins.every(isStrList) &&
+    isRec(v.race) &&
+    isKinded(v.race.invariant, 'single_winner', 'conserved_quantity'),
   exported_artifact_read: v => isExportedArtifactRound(v),
 })
 

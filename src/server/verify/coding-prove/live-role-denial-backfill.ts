@@ -168,10 +168,20 @@ function bindFrame(
   // An `anon` fingerprint is the broker's attestation that no principal credential rode the hop.
   if (!fingerprint || fingerprint === ANON_FINGERPRINT) return droppedAs('fingerprint_unattested')
   const gen = att.authGeneration
-  if (gen === null || !Number.isSafeInteger(gen) || gen < 0) return droppedAs('auth_generation_unattested')
+  if (gen === null || !Number.isSafeInteger(gen) || gen < 0)
+    return droppedAs('auth_generation_unattested')
   const seq = att.wireSeq
-  if (seq === null || !Number.isSafeInteger(seq) || seq <= 0) return droppedAs('wire_seq_unattested')
-  const bound = { frame, exchangeId, credKey, tenant, fingerprint, authGeneration: gen, wireSeq: seq }
+  if (seq === null || !Number.isSafeInteger(seq) || seq <= 0)
+    return droppedAs('wire_seq_unattested')
+  const bound = {
+    frame,
+    exchangeId,
+    credKey,
+    tenant,
+    fingerprint,
+    authGeneration: gen,
+    wireSeq: seq,
+  }
   return { kind: 'bound', bound }
 }
 

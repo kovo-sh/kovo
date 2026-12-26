@@ -234,7 +234,10 @@ async function roleRound(t: TestContext, twin: RoleTwin, shadow = false) {
       responseHeaders: JSON_HDR,
       responseBody: ex.responseBody ?? '',
       attestedAuthHeaders: ['cookie'],
-      ...custodyStamps({ sessionGeneration: `gen-${ex.persona}`, factLogSeq: w.seqOf.get(ex.exchangeId) ?? 0 }),
+      ...custodyStamps({
+        sessionGeneration: `gen-${ex.persona}`,
+        factLogSeq: w.seqOf.get(ex.exchangeId) ?? 0,
+      }),
     })
   const roleWitnesses = createRoleWitnessPort(ledger)
   // The settlement's own host-brokered witness reads ride the same loopback wire and are ledgered.

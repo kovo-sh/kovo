@@ -435,7 +435,8 @@ export class LiveRoleDenialLedger {
     // C68: a batched GraphQL / RPC exchange is never one operation's witness (nor a self read).
     if (operationIsBatch(dReq)) return null
     this.identities.notePlane(credKey, ex.pathAndQuery, ex.requestHeaders, ex.requestBody)
-    const read = method === 'GET' && ex.status >= 200 && ex.status < 300 && ex.session.kind !== 'expired'
+    const read =
+      method === 'GET' && ex.status >= 200 && ex.status < 300 && ex.session.kind !== 'expired'
     const json = read ? parseJsonSafe(ex.responseBody ?? undefined) : null
     const event: AliveEvent = { seq, sentAfter, exchangeId: ex.exchangeId, snapshot, generation }
     if (json?.ok) {

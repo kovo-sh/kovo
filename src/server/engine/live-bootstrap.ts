@@ -9,7 +9,6 @@ import {
   declaredParentTenantOf,
   httpMethods,
   type HttpMethod,
-  type PersonaPrivilege,
 } from '../../domain.ts'
 import type { PersonaAuthManager } from '../boundary/auth/persona-auth.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
@@ -23,6 +22,7 @@ import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
+import { assertNever } from '../run-status.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
@@ -274,15 +274,6 @@ export function bootstrapV9Routes(storage: Store, run: Run): GridRoute[] {
   return routes
 }
 
-/** Declared vault privileges of the `high` grid tier (exhaustive: a new privilege must pick a tier). */
-const ELEVATED_PRIVILEGE: Readonly<Record<PersonaPrivilege, boolean>> = {
-  viewer: false,
-  member: false,
-  editor: false,
-  admin: true,
-  owner: true,
-}
-
 function mapPrivilegeTier(
   p: ResolvedPersona,
   elevated: boolean,
@@ -290,7 +281,20 @@ function mapPrivilegeTier(
 ): GridPrincipal['privilegeTier'] {
   if (isUnauthenticatedPersonaId(p.handle)) return 'anon'
   if (multiTenant && !elevated) return 'low'
-  return elevated || (p.privilege && ELEVATED_PRIVILEGE[p.privilege]) ? 'high' : 'low'
+  if (elevated) return 'high'
+  switch (p.privilege) {
+    case 'admin':
+    case 'owner':
+      return 'high'
+    case 'viewer':
+    case 'member':
+    case 'editor':
+    case null:
+    case undefined:
+      return 'low'
+    default:
+      return assertNever(p.privilege, 'PersonaPrivilege')
+  }
 }
 
 /** The persona's vault-attested parent tenant as a grid field; omitted when none is declared. */

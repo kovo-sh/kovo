@@ -248,11 +248,7 @@ export interface ClassifyInput {
  * reads the status alone; `outcome` adds the protocol envelope, where a refusal member beside a served record is no
  * denial (it folds to `error`), so the exchange stays `soft_2xx`.
  */
-function sideOf(
-  ex: LiveRoleDenialExchange,
-  method: string,
-  dReq: DecodedRequest,
-): ClassifiedSide {
+function sideOf(ex: LiveRoleDenialExchange, method: string, dReq: DecodedRequest): ClassifiedSide {
   const body = ex.responseBody ?? ''
   const wire = foldStatus(ex.status)
   const outcome = foldOutcome({ ...ex, responseBody: body }, { decodedRequest: dReq })

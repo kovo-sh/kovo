@@ -20,9 +20,7 @@ export const custodyStamps = (
   c: CustodyShorthand,
 ): Pick<LiveRoleDenialExchange, 'hostOrder' | 'session'> => ({
   hostOrder:
-    c.factLogSeq === undefined
-      ? { kind: 'unsequenced' }
-      : { kind: 'fact_log', seq: c.factLogSeq },
+    c.factLogSeq === undefined ? { kind: 'unsequenced' } : { kind: 'fact_log', seq: c.factLogSeq },
   session: sessionReadingOf(c.sessionExpired ?? false, c.sessionGeneration ?? null),
 })
 

@@ -108,7 +108,9 @@ function typeRefOf(type: ts.TypeNode): TypeRef | null {
   if (ts.isIndexedAccessTypeNode(type)) {
     const base = typeRefOf(type.objectType)
     const [member] = literalTags(type.indexType) ?? []
-    return base === null || base.member !== null || member === undefined ? null : { ...base, member }
+    return base === null || base.member !== null || member === undefined
+      ? null
+      : { ...base, member }
   }
   if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return null
   const [inner] = type.typeArguments ?? []
@@ -134,7 +136,11 @@ function declaredType(id: ts.Identifier): ts.TypeNode | null {
     const lists: ts.VariableDeclarationList[] = []
     if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseOrDefaultClause(scope)) {
       for (const s of scope.statements) if (ts.isVariableStatement(s)) lists.push(s.declarationList)
-    } else if (ts.isForStatement(scope) || ts.isForOfStatement(scope) || ts.isForInStatement(scope)) {
+    } else if (
+      ts.isForStatement(scope) ||
+      ts.isForOfStatement(scope) ||
+      ts.isForInStatement(scope)
+    ) {
       if (scope.initializer && ts.isVariableDeclarationList(scope.initializer))
         lists.push(scope.initializer)
     }
@@ -273,8 +279,7 @@ const UNIONS = {
   [CLASSIFIER]:
     "import { BrokerDenied } from './broker-types.ts'\n" +
     'export const isBrokerDenied = (e: unknown) => e instanceof BrokerDenied\n',
-  'src/server/boundary/transport/broker-types.ts':
-    'export class BrokerDenied extends Error {}\n',
+  'src/server/boundary/transport/broker-types.ts': 'export class BrokerDenied extends Error {}\n',
 }
 
 export const invariant: RepoInvariant = {
