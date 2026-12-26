@@ -38,7 +38,8 @@
  *     `reject-notes.ts` files;
  *   - a route row declares exactly one top-level `export const spec` initialized by an object literal whose
  *     `menuRank` is a non-negative integer literal, unique across route rows (its canonical name is checked at load),
- *     and exactly one top-level `export const canSettle` (its universal set-settlement candidate predicate);
+ *     and exactly one top-level `export const canSettle` (its universal set-settlement candidate predicate); the row of a
+ *     kernel v8 family also exports the family's `roleSlots`;
  *   - a v8 family candidate `<family>.candidate.ts` (`[a-z][a-z0-9_]*`, never a route row's name) declares exactly one
  *     top-level `export const canSettle` and one `export const roleSlots` (its family is checked at load);
  * `GENERATED_ARM_SETTLEMENTS` types the builders as the exhaustive `ArmSettlementTable`: an arm none claims is a tsc error.
@@ -93,6 +94,8 @@ const GENERATED_HEADER = [
 export interface DiscoveredRouteSpec {
   readonly id: string
   readonly menuRank: number
+  /** The row is a kernel v8 family's own: it exports the family's `roleSlots`. */
+  readonly roleSlots: boolean
 }
 
 /** One settlement, preparation or choreography module, keyed by its snake_case name. */
@@ -181,8 +184,11 @@ function scanCandidate(rel: string, text: string): string[] {
   })
 }
 
-/** The `menuRank` of one route row `oracles/<id>.route.ts` (or the fail-closed reasons it cannot be discovered). */
-function scanRouteSpec(rel: string, text: string): number | { errors: string[] } {
+/** The rank and role-slot export of one route row `oracles/<id>.route.ts` (or why it cannot be discovered). */
+function scanRouteSpec(
+  rel: string,
+  text: string,
+): Omit<DiscoveredRouteSpec, 'id'> | { errors: string[] } {
   const sf = parse(rel, text)
   const predicates = exportedConsts(sf, 'canSettle').length
   if (predicates !== 1)
@@ -207,7 +213,14 @@ function scanRouteSpec(rel: string, text: string): number | { errors: string[] }
   const value = rank !== null && ts.isNumericLiteral(rank) ? Number(rank.text) : null
   if (value === null || !Number.isSafeInteger(value) || value < 0)
     return { errors: [`${rel}: \`menuRank\` must be a non-negative integer literal`] }
-  return value
+  const slots = exportedConsts(sf, 'roleSlots').length
+  if (slots > 1)
+    return {
+      errors: [
+        `${rel}: expected at most one top-level \`export const roleSlots\`, found ${slots}`,
+      ],
+    }
+  return { menuRank: value, roleSlots: slots === 1 }
 }
 
 /** A flat file `<dirRel>/<name><suffix>` whose `<name>` is a settlement module name (or the reason it is not). */
@@ -361,9 +374,9 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
         )
         continue
       }
-      const rank = scanRouteSpec(rel, readFileSync(join(oraclesDir, entry), 'utf8'))
-      if (typeof rank === 'number') routes.push({ id, menuRank: rank })
-      else errors.push(...rank.errors)
+      const row = scanRouteSpec(rel, readFileSync(join(oraclesDir, entry), 'utf8'))
+      if ('errors' in row) errors.push(...row.errors)
+      else routes.push({ id, ...row })
       continue
     }
     if (entry.endsWith(CANDIDATE_SUFFIX)) {
@@ -473,6 +486,7 @@ function satisfiesLiteral(name: string, entries: readonly string[], type: string
 
 /** The generated spec index source for a discovered route set (pure; byte-stable for the same set). */
 export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex): string {
+  const slotted = [...routes.filter(r => r.roleSlots).map(r => r.id), ...candidates]
   return [
     ...GENERATED_HEADER,
     '/**',
@@ -484,7 +498,11 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     importLine('RouteRow', ROW_HELPERS_IMPORT, true),
     ...routes.flatMap(r =>
       importLines(
-        [`canSettle as ${r.id}_can_settle`, `spec as ${r.id}_route`],
+        [
+          `canSettle as ${r.id}_can_settle`,
+          ...(r.roleSlots ? [`roleSlots as ${r.id}_role_slots`] : []),
+          `spec as ${r.id}_route`,
+        ],
         `./${r.id}${ROUTE_SPEC_SUFFIX}`,
       ),
     ),
@@ -516,10 +534,10 @@ export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex):
     '',
     ...objectLiteral(
       'CANDIDATE_ROLE_SLOTS',
-      candidates.flatMap(id => entryLines(id, `${id}_role_slots`)),
+      slotted.flatMap(id => entryLines(id, `${id}_role_slots`)),
     ),
     '',
-    "/** Every kernel v8 family candidate's marked-arm -> kernel role-field map, keyed by family name. */",
+    "/** Every kernel v8 family's marked-arm -> kernel role-field map (route rows, then candidates), by family name. */",
     'export const GENERATED_CANDIDATE_ROLE_SLOTS: CandidateRoleSlotsIndex =',
     '  Object.freeze(CANDIDATE_ROLE_SLOTS)',
     '',

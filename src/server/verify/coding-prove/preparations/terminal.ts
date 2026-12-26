@@ -6,7 +6,7 @@
  *   - a cross-site browser route: its open pages drain (`prove-cross-site-settlement.ts`);
  *   - live `economic_conservation` race twins: nothing;
  *   - every other round: the host's OOB custody attestation (with host arms), then the auth-contract causal ablation
- *     replays the kernel's R4-H-7 ablation and value-gated stages read (never after a refused attestation).
+ *     replays the kernel's R4-H-7 ablation and value-gated stages read (only for a round no OOB attestation settles).
  */
 import { SECRET_READBACK_REPLY } from '../../../boundary/transport/canary-broker-readback-reply.ts'
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
@@ -119,7 +119,7 @@ export async function prepareTerminalRound({
     vulnClass !== null && isOobReceiptClass(vulnClass)
       ? await attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
       : NO_OOB_ATTESTATION
-  if (attestation.kind === 'none' || attestation.kind === 'attested')
+  if (attestation.kind === 'none')
     await ensureAuthContractCausalArms(core, state, input)
   return { kind: 'oob_attestation', attestation }
 }

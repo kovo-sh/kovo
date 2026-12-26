@@ -61,7 +61,6 @@ import type {
 import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import {
-  isUnroutedNearMiss,
   resolveKernelVulnClass,
   type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
@@ -377,8 +376,8 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
 }
 
 /**
- * True when `oracle` settles via the route table, a registered v8 family, or a kernel single-hop spec whose terminal
- * rule its receipt can satisfy; a near miss no single live route owns is refused (never the terminal fallback).
+ * True when `oracle` settles via the route table (a near miss through the one route owning its class) or a registered v8
+ * family; every other name is refused, so none reaches the terminal fallback without a mode contract.
  * Reads only the bound kernel, so an offline grader (`flash-dx-eval`) makes the exact preflight decision a host does.
  */
 export function isRoutableOracle(
@@ -387,9 +386,7 @@ export function isRoutableOracle(
   route: ProveOracleRoute | null,
 ): boolean {
   if (route || isUniversalProveOracle(oracle)) return true
-  if (core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)) return true
-  if (isUnroutedNearMiss(oracle)) return false
-  return kernelVulnClassOf(core, oracle) !== null
+  return core.kernel.terminalOracles.listRegisteredV8Families().some(f => f === oracle)
 }
 
 export function kernelVulnClassOf(

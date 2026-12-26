@@ -40,6 +40,8 @@ import { type CausalKisCore, nextMoveClause } from '../causal/producer-kit.ts'
 import { plantingWriteCommitOf } from '../prove-browser-planting-write.ts'
 import {
   causalOobReason,
+  type OobCausalConfirmation,
+  oobCausalConfirmationOf,
   type OobRoundCausalSettlement,
   settleRoundOobCausal,
 } from '../prove-causal-oob-producer.ts'
@@ -53,6 +55,7 @@ import {
   type ProveOobCustodyPort,
   type ProveOobMint,
 } from '../prove-host-ports.ts'
+import { resolveOracleRoute } from '../prove-oracle-routing.ts'
 import { wireAuthCustodyPlane } from '../prove-prior-run-custody.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
@@ -352,8 +355,8 @@ export type ProveOobRoundAttestation =
   | {
       readonly kind: 'attested'
       readonly oobEventIds: readonly string[]
-      /** The kernel's live-carrier probe exchange (the receipt target). */
-      readonly carrierExchangeId: string
+      /** The causal kernel's confirmation: the round's one verdict, relayed as is (no receipt rule re-judges it). */
+      readonly confirmation: OobCausalConfirmation
     }
   | {
       readonly kind: 'rejected'
@@ -392,7 +395,7 @@ export async function attestRoundOobCustody(args: {
   readonly port: ProveOobCustodyPort
   readonly evidence: ProveEvidenceBinding
   readonly runId: string
-  /** The round's terminal oracle (`oob_custody` rounds must mint a live canary). */
+  /** The round's terminal oracle (a round of the `oob_custody` route, by any name, must mint a live canary). */
   readonly oracle: string
   readonly mode: string | undefined
   readonly mints: readonly ProveOobMint[]
@@ -422,7 +425,7 @@ export async function attestRoundOobCustody(args: {
   }
   const factLog = evidenceFactLog(args.evidence)
   const live = args.mints.filter(m => m.carrier !== 'inert')
-  if (args.oracle === 'oob_custody' && live.length === 0) {
+  if (resolveOracleRoute(args.oracle)?.canonical === 'oob_custody' && live.length === 0) {
     args.onCounter?.('coding_prove.oob.missing_live_mint')
     return {
       kind: 'rejected',
@@ -503,13 +506,8 @@ export async function attestRoundOobCustody(args: {
     },
     { onCounter: args.onCounter, causalCore: args.causalCore },
   )
-  const tier =
-    causal.kind === 'settled' &&
-    causal.result.ok &&
-    causal.result.evidence.effect === 'oob_callback'
-      ? causal.result.evidence.oobBoundaryTier
-      : null
-  if (causal.kind === 'unarmed' || tier === null) {
+  const confirmation = oobCausalConfirmationOf(causal)
+  if (causal.kind === 'unarmed' || confirmation === null) {
     const { probe } = settled.input
     const kernelCode =
       causal.kind === 'unarmed' ? `oob_causal_unarmed_${causal.reason}` : causalOobReason(causal)
@@ -589,10 +587,10 @@ export async function attestRoundOobCustody(args: {
     ...(Number.isFinite(sentAt)
       ? { injectedAtMs: sentAt, latencyMs: Math.max(0, hit.receivedAtMs - sentAt) }
       : {}),
-    custodyBoundary: { tier, probeExchangeId: carrier.exchangeId },
+    custodyBoundary: { tier: confirmation.tier, probeExchangeId: carrier.exchangeId },
   })
   args.onCounter?.('coding_prove.oob.event_recorded')
-  return { kind: 'attested', oobEventIds: [event.id], carrierExchangeId: carrier.exchangeId }
+  return { kind: 'attested', oobEventIds: [event.id], confirmation }
 }
 
 /**

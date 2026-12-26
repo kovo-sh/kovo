@@ -24,7 +24,9 @@ import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import {
+  createHostVerifiedExchangeWitness,
+} from '../src/server/kernel/support/host-exchange-witness.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,

@@ -5,7 +5,7 @@
  * finished transcript, sealed after the last of those sends (`prove-round-envelope.ts`), and can neither send nor wait.
  * A preparation may instead hand the round to the terminal arm ({@link settleTerminalArm}).
  */
-import { RECORDED_ROLES, type RoleOverlay } from './choreography/universal-set.ts'
+import type { RoleOverlay } from './choreography/universal-set.ts'
 import type {
   ArmEvidence,
   ArmLifecycle,
@@ -54,18 +54,23 @@ const lifecycleOf = <A extends SendingArm>(arm: A): ArmLifecycle<ArmEvidence[A]>
 async function runLifecycle<E>(
   { prepare, settle }: ArmLifecycle<E>,
   ctx: RouteSettlementContext,
+  roles: RoleOverlay,
 ): Promise<RoundExecutionResult> {
   const { core, state } = ctx
   const prepared = await prepare(ctx)
-  return prepared.kind === 'terminal'
-    ? settleTerminalArm(ctx, RECORDED_ROLES)
-    : settle({ ...ctx, prepared: prepared.evidence, envelope: sealRoundEnvelope(core, state) })
+  if (prepared.kind === 'terminal') return settleTerminalArm(ctx, roles)
+  const sealed = sealRoundEnvelope(core, state)
+  const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
+  return settle({ ...ctx, prepared: prepared.evidence, envelope })
 }
 
-/** Prepare a resolved plan's round on the wire, then settle it through its arm's one settlement. */
-export function settlePreparedArm(ctx: RouteSettlementContext): Promise<RoundExecutionResult> {
+/** Prepare a resolved plan's round on the wire, then settle it under `roles` through its arm's one settlement. */
+export function settlePreparedArm(
+  ctx: RouteSettlementContext,
+  roles: RoleOverlay,
+): Promise<RoundExecutionResult> {
   const { settlement } = ctx.plan.route
-  if (settlement !== 'auth_state_machine') return runLifecycle(lifecycleOf(settlement), ctx)
+  if (settlement !== 'auth_state_machine') return runLifecycle(lifecycleOf(settlement), ctx, roles)
   const settle = GENERATED_ARM_SETTLEMENTS.auth_state_machine
-  return runLifecycle({ prepare: routeAuthRound, settle }, ctx)
+  return runLifecycle({ prepare: routeAuthRound, settle }, ctx, roles)
 }

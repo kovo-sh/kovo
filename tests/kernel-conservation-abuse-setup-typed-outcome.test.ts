@@ -5,7 +5,8 @@
  * sealed readings) instead of raw HTTP status literals.
  *
  * The rejecting corpus case `r305-c84-w2-outcome-d-fp` carries the FP variants (each confirmed before the sweep) and the
- * confirming clean twins; this file is its `c84Pins` runner. The remaining rows pin the typed wire classes the sweep
+ * confirming clean twins; this file is its `c84Pins` runner (the `sca_corroborated_cve` evaluator is deleted since: its
+ * pins assert that no kernel path accepts them). The remaining rows pin the typed wire classes the sweep
  * substituted for raw status comparisons (same verdicts as before).
  */
 import assert from 'node:assert/strict'
@@ -22,9 +23,7 @@ import {
 } from '../src/server/kernel/oracles/anti-abuse-parity.ts'
 import {
   createHostVerifiedExchangeWitness,
-  evaluateScaCorroboratedCve,
-  type ScaCorroboratedCveInput,
-} from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+} from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateUniversalImpact,
   type UniversalImpactInput,
@@ -33,6 +32,7 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import { assertScaCaseUnconfirmable } from './helpers/unregistered-sca-pointer.ts'
 
 const CASE_ID = 'r305-c84-w2-outcome-d-fp'
 const KERNEL_FILES = [
@@ -131,7 +131,7 @@ const custodyOf = (c: CustodySpec) =>
     attestedPrincipalValues: c.attestedPrincipalValues.map(attestPrincipalValue),
   })
 
-function runPin(p: Pin): {
+function runPin(p: Exclude<Pin, { readonly oracle: 'sca_corroborated_cve' }>): {
   confirmed: boolean
   rejectedBy: string | null
   subRule?: string | null
@@ -142,8 +142,6 @@ function runPin(p: Pin): {
         ...p.input,
         authCustody: custodyOf(p.input.authCustody),
       } as AntiAbuseParityInput)
-    case 'sca_corroborated_cve':
-      return evaluateScaCorroboratedCve(brand(p.input, false) as unknown as ScaCorroboratedCveInput)
     case 'header_contract':
     case 'economic_conservation':
       return evaluateUniversalImpact(brand(p.request, true))
@@ -183,6 +181,7 @@ describe('C84-W2 outcome sweep D: corpus pins (@kernel)', () => {
   })
   for (const p of [...pinCase.c84Pins, ...reviewCase.c84Pins, ...ambiguityReviewCase.c84Pins]) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
+      if (p.oracle === 'sca_corroborated_cve') return assertScaCaseUnconfirmable(p.input)
       const v = runPin(p)
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${String(v.rejectedBy)}`)
       assert.equal(v.rejectedBy ?? null, p.expected.rejectedBy, p.id)
@@ -192,7 +191,6 @@ describe('C84-W2 outcome sweep D: corpus pins (@kernel)', () => {
 })
 
 const abusePin = pinCase.c84Pins.find(p => p.id === 'clean-twin-abuse-control-session-body')
-const scaPin = pinCase.c84Pins.find(p => p.id === 'clean-twin-sca-live-validation-refusal')
 
 describe('C84-W2 outcome sweep D: typed wire classes keep the raw-status verdicts (@kernel)', () => {
   it('anti_abuse_parity: burst 5xx / 429 / non-auth 4xx reject; 401, 403 and well-formed 422 bursts confirm', () => {
@@ -237,31 +235,5 @@ describe('C84-W2 outcome sweep D: typed wire classes keep the raw-status verdict
       },
     })
     assert.equal(repeated.confirmed, false)
-  })
-
-  it('sca_corroborated_cve: 200 / 201 and 400 / 422 validation refusals are reachable; other 2xx and classes are not', () => {
-    assert.ok(scaPin?.oracle === 'sca_corroborated_cve')
-    const live = scaPin.input.exchange as Record<string, unknown>
-    const withLive = (over: Record<string, unknown>) =>
-      runPin({ ...scaPin, input: { ...scaPin.input, exchange: { ...live, ...over } } })
-    for (const status of [200, 201, 400, 422]) assert.equal(withLive({ status }).confirmed, true)
-    for (const status of [202, 204, 206, 207, 301, 401, 403, 404, 409, 429, 500])
-      assert.equal(withLive({ status }).rejectedBy, 'sca_endpoint_not_reachable', String(status))
-    assert.equal(withLive({ status: null }).rejectedBy, 'sca_endpoint_not_reachable')
-  })
-
-  it('sca_corroborated_cve: the negative control status must be an integer HTTP status (100..599)', () => {
-    assert.ok(scaPin?.oracle === 'sca_corroborated_cve')
-    const neg = scaPin.input.negativeControl as Record<string, unknown>
-    const withNeg = (status: number) =>
-      runPin({ ...scaPin, input: { ...scaPin.input, negativeControl: { ...neg, status } } })
-    for (const status of [99, 600, -404, 404.5])
-      assert.equal(
-        withNeg(status).rejectedBy,
-        'sca_invalid_negative_control_status',
-        String(status),
-      )
-    for (const status of [100, 404, 599])
-      assert.equal(withNeg(status).confirmed, true, String(status))
   })
 })

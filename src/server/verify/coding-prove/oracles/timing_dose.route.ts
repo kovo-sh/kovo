@@ -12,6 +12,7 @@ export const spec: RouteRow = {
   menuRank: 210,
   personas: 'any',
   route: ['timing_dose', 'timing_dose', 'sqli_time'],
+  aliases: ['timing', 'blind_sqli', 'blind_time_sqli', 'sqli_time', 'sql_time'],
   summary: 'Latency tracks a host-scheduled 0 / u / 2u delay dose.',
   note:
     "mode = delay mechanism; send the kovo.mint('timingDose', { unitSeconds }) handle in ONE request (dose 0); " +

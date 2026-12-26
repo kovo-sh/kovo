@@ -35,7 +35,6 @@ import {
   extractContentTypeMime,
   isSafeRepoRelativePath,
   rejectModernSaasVerdict,
-  type ModernSaasOracleId,
   type ModernSaasOracleVerdict,
 } from '../support/modern-saas-custody-bind.ts'
 
@@ -54,6 +53,7 @@ export type SignedUrlRejectCode =
   | 'excessive_expiry'
   | 'expired'
   | 'future_dated'
+  | 'host_fact_log_json_duplicate_key'
   | 'invalid_gcs_algorithm'
   | 'invalid_handler_file'
   | 'invalid_minted_method'
@@ -93,15 +93,6 @@ export type SignedUrlRejectCode =
   | 'unsafe_url_components'
   | 'unverified_exchange'
 
-export {
-  createHostVerifiedExchangeWitness,
-  isHostVerifiedExchangeWitness,
-} from '../support/host-exchange-witness.ts'
-export type { HostVerifiedExchangeWitness } from '../support/host-exchange-witness.ts'
-export type {
-  ModernSaasOracleId,
-  ModernSaasOracleVerdict,
-} from '../support/modern-saas-custody-bind.ts'
 
 export type SignedUrlPersonaPrivilege = 'anon' | 'unprivileged' | 'privileged'
 export interface SignedUrlHandlerWitness {
@@ -127,7 +118,8 @@ export interface SignedUrlPolicyBrokerExchange {
   readonly pathAndQuery?: string | null
   readonly contentType?: string | null
   readonly responseHeaders?: Readonly<Record<string, string>> | null
-  readonly responseJson: Readonly<Record<string, unknown>>
+  /** The recorded mint body verbatim (`null`: none recorded); only this oracle decodes it. */
+  readonly rawResponseBody: string | null
   readonly mintedUrl: string
   readonly mintedMethod?: string | null
   readonly mintedHeaders?: Readonly<Record<string, string>> | null
@@ -323,8 +315,7 @@ function decodeBase64Strict(raw: string): string | null {
 }
 
 function parsePolicyDocument(raw: unknown): Record<string, unknown> | null {
-  // An object-valued policy is already decoded: its key uniqueness is the decoder's (the registry's custody projection
-  // reads the recorded mint body with the strict wire decoder and refuses a repeated key at any depth).
+  // An object-valued policy is already decoded: the evaluator refuses a mint body repeating a key at any depth.
   if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
     const proto = Object.getPrototypeOf(raw)
     return proto === Object.prototype || proto === null ? (raw as Record<string, unknown>) : null
@@ -888,13 +879,22 @@ export function evaluateSignedUrlUploadPolicy(
       `Content-Type "${mime ?? 'none'}" must be JSON.`,
     )
   }
-  if (!ex.responseJson || typeof ex.responseJson !== 'object' || Array.isArray(ex.responseJson)) {
+  // The strict wire decoder, never `JSON.parse`: a repeated key (even escape-spelled) has no single reading.
+  const wire = parseWireJsonText(typeof ex.rawResponseBody === 'string' ? ex.rawResponseBody : '')
+  if (wire.kind === 'duplicate_key')
+    return rejectModernSaasVerdict(
+      'signed_url_upload_policy',
+      'host_fact_log_json_duplicate_key',
+      ['single_reading_mint_response'],
+      `Mint response repeats a JSON key at ${wire.duplicatePaths.join(', ')}.`,
+    )
+  const responseJson = wire.kind === 'unique' ? wire.value : null
+  if (!responseJson || typeof responseJson !== 'object' || Array.isArray(responseJson))
     return rej(
       'missing_response_json',
       'parsed_response_json_object',
-      'Requires parsed responseJson object.',
+      'Requires a complete JSON object mint response.',
     )
-  }
 
   const mintedMethod =
     typeof ex.mintedMethod === 'string' && ex.mintedMethod.trim()
@@ -922,7 +922,7 @@ export function evaluateSignedUrlUploadPolicy(
     foundTargetUrl: false,
     responseMethod: null,
   }
-  const respScan = deepScanResponseJson(ex.responseJson, 0, new WeakSet(), scanAcc)
+  const respScan = deepScanResponseJson(responseJson, 0, new WeakSet(), scanAcc)
   if (!respScan.ok)
     return rej(
       'unparseable_response_json',

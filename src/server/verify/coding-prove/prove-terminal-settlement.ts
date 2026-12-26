@@ -1,7 +1,7 @@
 /**
  * Terminal / OOB settlement (`layer: verify`, synchronous, zero sends; the fallback of
  * `projector/builders/terminal.ts`): a round no richer arm owns settles through the kernel's terminal oracle, after the
- * host's OOB custody attestation (with host arms) and the auth-contract causal ablation replays its preparation sent
+ * host's OOB custody attestation (with host arms; a confirmed one is the causal kernel's verdict, relayed as is) and the auth-contract causal ablation replays its preparation sent
  * (`preparations/terminal.ts`). The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
@@ -14,8 +14,10 @@ import { type ProveOobRoundAttestation } from './oob/custody-session.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
+import { withSettledProbe } from './prove-receipt-probe.ts'
 import type { ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
+import { confirmedSettlement } from './settlement-result.ts'
 import { machineCode, rejectedSettlement, settleTerminalOracle } from './prove-terminal-evidence.ts'
 
 /**
@@ -36,6 +38,24 @@ export function oobCustodyRejection(
     : rejection
 }
 
+/** The causal kernel's OOB confirmation as the round's settlement, citing the exchanges and broker events it rests on. */
+function oobConfirmation(
+  pathTemplate: string | undefined,
+  oracle: string,
+  round: Pick<ProofRoundEnvelope, 'exchanges'>,
+  { confirmation, oobEventIds }: Extract<ProveOobRoundAttestation, { readonly kind: 'attested' }>,
+): RoundExecutionResult {
+  const { witness, judgedExchangeIds, probeExchangeId } = confirmation
+  const exchangeIds = round.exchanges
+    .map(e => e.exchangeId)
+    .filter(id => judgedExchangeIds.has(id))
+  const receipt = { oracle, exchangeIds, oobEventIds: [...oobEventIds] }
+  return withSettledProbe(
+    confirmedSettlement(witness, pathTemplate, 'confirmed', receipt),
+    probeExchangeId,
+  )
+}
+
 /** Settle a sealed terminal round over its prepared OOB attestation; `evaluate` is the `terminal` projector's kernel call. */
 export function settleTerminalFallback(
   core: ProveHostCore,
@@ -51,14 +71,17 @@ export function settleTerminalFallback(
     return rejectedSettlement(pathTemplate, reasonCode, `${hint} ${OOB_MINT_USAGE}`, 'oob_custody')
   }
   if (oob.kind === 'rejected') return oobCustodyRejection(pathTemplate, oob)
+  if (oob.kind === 'attested') {
+    core.onCounter?.('coding_prove.oob.causal_direct_settled')
+    return oobConfirmation(pathTemplate, input.oracle, round, oob)
+  }
   const deps = {
     kernel: { ...core.kernel, evaluateTerminalOracle: evaluate },
     evidence: core.evidence,
     runId: core.runId,
     kernelVulnClassOf: (oracle: string) => kernelVulnClassOf(core, oracle),
   }
-  const cited = oob.kind === 'attested' ? oob : null
-  const settled = settleTerminalOracle(deps, input, round.exchanges, pathTemplate, cited)
+  const settled = settleTerminalOracle(deps, input, round.exchanges, pathTemplate)
   const modes = oracleModeContractsOf(input.oracle, input.mode)
   return withRejectFacts(
     settled,

@@ -10,9 +10,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import {
-  computeHostExchangeContentDigest,
   createHostVerifiedExchangeWitness,
-} from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+} from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateSignedUrlUploadPolicy,
   type SignedUrlUploadPolicyInput,
@@ -23,7 +22,7 @@ import {
   readSignedCloudUrl,
   repeatedQueryKey,
 } from '../src/server/kernel/support/signed-url-parse.ts'
-import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 
 const S3_SIG = '9f3a7c1e5b2d8046af1c93e7b5d20864ce1fa37b9d5026e48c3f1a7b5e9d2c60'
 const SAS_SIG = 'Vt3pQ8nZr1LkYw6XcB0mJ4hGsD9aE2uF7iTo5NqRyHb'
@@ -144,7 +143,7 @@ describe('signed-URL repeated query key fold (c60-32d8cc7692)', () => {
         requestBody: '{"filename":"report.pdf"}',
         requestHeaders: { 'content-type': 'application/json' },
         contentType: 'application/json',
-        responseJson: { uploadUrl: mintedUrl },
+        rawResponseBody: JSON.stringify({ uploadUrl: mintedUrl }),
         mintedMethod: 'PUT',
         mintedUrl,
       },
@@ -160,7 +159,7 @@ describe('signed-URL repeated query key fold (c60-32d8cc7692)', () => {
 })
 
 /**
- * Proof (P1 candidate 2): the signed_url_upload_policy custody projection must not fold a repeated response key
+ * Proof (P1 candidate 2): the signed_url_upload_policy kernel oracle must not fold a repeated response key
  * last-wins. A recorded mint body that repeats `method` (GET then PUT) or `x-amz-content-sha256` (a real hash then
  * UNSIGNED-PAYLOAD) is ambiguous wire evidence, so the verdict must fail closed. The clean twin (unique keys) confirms.
  */
@@ -185,7 +184,7 @@ const MEMBER_WIRE: WireCredentialProvenance = {
   authMutated: false,
 }
 
-/** Honest pointer: cites the recorded mint and carries the same JSON.parse reading of the body custody projects. */
+/** The production call: the kernel decodes the recorded mint bytes itself. */
 function evaluateMint(recordedBody: string) {
   const log = new HostFactLog()
   const requestHeaders = { 'content-type': 'application/json' }
@@ -214,11 +213,7 @@ function evaluateMint(recordedBody: string) {
       allowedBuckets: ['demo-uploads'],
     },
     exchange: {
-      hostWitness: createHostVerifiedExchangeWitness(
-        'mint',
-        'broker_transcript',
-        computeHostExchangeContentDigest(log.getExchange('mint')!),
-      ),
+      hostWitness: createHostVerifiedExchangeWitness('mint', 'broker_transcript'),
       status: 200,
       persona: 'member',
       personaPrivilege: 'unprivileged',
@@ -228,16 +223,12 @@ function evaluateMint(recordedBody: string) {
       pathAndQuery: '/api/uploads/presign',
       contentType: 'application/json',
       responseHeaders,
-      responseJson: JSON.parse(recordedBody) as Record<string, unknown>,
+      rawResponseBody: log.getExchange('mint')!.rawResponseBody ?? null,
       mintedMethod: 'PUT',
       mintedUrl: MINTED_URL,
     },
   }
-  return defaultTerminalOracleRegistry.evaluate(log, {
-    kind: 'modern_saas',
-    oracle: 'signed_url_upload_policy',
-    input,
-  })
+  return createKernel().evaluateSignedUrlUploadPolicy(input)
 }
 
 describe('signed_url_upload_policy custody: repeated response keys never fold last-wins (@kernel)', () => {
@@ -265,19 +256,19 @@ describe('signed_url_upload_policy custody: repeated response keys never fold la
 })
 
 describe('signed_url_upload_policy repeated JSON keys: typed refusal and strict policy decoding (c60-17db9e4201)', () => {
-  it('custody names the repeated-key refusal, including an escape-spelled repeat', () => {
+  it('the kernel names the repeated-key refusal, including an escape-spelled repeat', () => {
     const plain = evaluateMint(`{"uploadUrl":${URL_JSON},"method":"GET","method":"PUT"}`)
-    assert.equal(plain.modernSaasVerdict?.rejectedBy, 'host_fact_log_json_duplicate_key')
+    assert.equal(plain.rejectedBy, 'host_fact_log_json_duplicate_key')
     const escaped = evaluateMint(`{"uploadUrl":${URL_JSON},"method":"GET","\\u006dethod":"PUT"}`)
     assert.equal(escaped.confirmed, false)
-    assert.equal(escaped.modernSaasVerdict?.rejectedBy, 'host_fact_log_json_duplicate_key')
+    assert.equal(escaped.rejectedBy, 'host_fact_log_json_duplicate_key')
   })
 
-  it('a nested repeat inside an object-valued response policy refuses custody', () => {
+  it('a nested repeat inside an object-valued response policy is refused', () => {
     const res = evaluateMint(
       `{"uploadUrl":${URL_JSON},"method":"PUT","policy":{"conditions":[],"conditions":[]}}`,
     )
     assert.equal(res.confirmed, false)
-    assert.equal(res.modernSaasVerdict?.rejectedBy, 'host_fact_log_json_duplicate_key')
+    assert.equal(res.rejectedBy, 'host_fact_log_json_duplicate_key')
   })
 })

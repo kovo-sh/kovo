@@ -127,7 +127,8 @@ export type RouteCanSettleIndex = Readonly<Record<string, RouteCanSettle>>
  * `export const roleSlots: UniversalRoleSlots`): a family no route row claims that a universal round still settles,
  * through its own declared terminal path, once the arms its ONE `kovo.prove` call marked carry the family's kernel role
  * fields (`roleSlots`: marked arm -> kernel role field). The generator lists its `canSettle` in
- * `GENERATED_ROUTE_CAN_SETTLE` after every route row and its `roleSlots` in `GENERATED_CANDIDATE_ROLE_SLOTS`.
+ * `GENERATED_ROUTE_CAN_SETTLE` after every route row and its `roleSlots` in `GENERATED_CANDIDATE_ROLE_SLOTS`. A family
+ * with its own route row (`economic_conservation.route.ts`) exports `roleSlots` there instead.
  */
 export type UniversalRoleSlots = Readonly<Record<'setup' | 'control' | 'probe', string>>
 

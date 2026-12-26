@@ -27,8 +27,12 @@ import {
   evaluateFileBoundaryOracle,
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import type { SerialTwinRaceInput } from '../src/server/kernel/oracles/protocol-state.ts'
-import { createHostVerifiedExchangeWitness as witness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import { evaluateSignedUrlUploadPolicy } from '../src/server/kernel/oracles/signed-url-upload-policy.ts'
+import {
+  createHostVerifiedExchangeWitness as witness,
+} from '../src/server/kernel/support/host-exchange-witness.ts'
+import {
+  evaluateSignedUrlUploadPolicy,
+} from '../src/server/kernel/oracles/signed-url-upload-policy.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
@@ -955,7 +959,7 @@ function mintUpload(w: RWorld, ctx: StepContext): void {
         pathAndQuery: rx.pathAndQuery,
         contentType: JSON_CT,
         responseHeaders: rx.responseHeaders,
-        responseJson: json,
+        rawResponseBody: JSON.stringify(json),
         mintedUrl: typeof json.uploadUrl === 'string' ? json.uploadUrl : '',
         mintedMethod: 'PUT',
       },

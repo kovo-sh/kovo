@@ -16,7 +16,9 @@ import {
   evaluateFileBoundaryOracle,
   type FileBoundaryInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
+import {
+  createHostVerifiedExchangeWitness,
+} from '../src/server/kernel/support/host-exchange-witness.ts'
 import {
   evaluateSignedUrlUploadPolicy,
   type SignedUrlUploadPolicyInput,
@@ -188,7 +190,7 @@ const signedUrlInput = (
     requestBody: '{"filename":"report.pdf"}',
     requestHeaders: { 'content-type': 'application/json' },
     contentType: 'application/json',
-    responseJson: { uploadUrl: MINTED },
+    rawResponseBody: JSON.stringify({ uploadUrl: MINTED }),
     mintedMethod: 'PUT',
     mintedUrl: MINTED,
     ...exchange,
