@@ -571,7 +571,7 @@ export function buildRunTimeline(
   return {
     phases: [
       { kind: 'built', key: 'turn0', name: 'Turn-0', state, steps },
-      loop.phase(),
+      loop.phase(clean),
       postLoop.phase,
     ],
     lostWrites: lostWrites + loop.lostWrites + postLoop.lostWrites,

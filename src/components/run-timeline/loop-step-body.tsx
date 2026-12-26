@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { LoopStepPage } from '../../actions/run-timeline.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { fmtN, plural } from '../run/format.ts'
-import { deathOf, leadsText, posterText, receiptsText, startText } from './agent-life.ts'
+import { deathOf, leadsText, posterText, receiptsText, RESTARTS, startText } from './agent-life.ts'
 import { CallBody } from './call-body.tsx'
 import { Block, Facts, NOTE, Text } from './detail-parts.tsx'
 
@@ -59,6 +59,15 @@ export function LoopStepBody({
         </>
       )
     }
+    case 'context_restarted':
+      return (
+        <>
+          <Facts rows={[['Why', RESTARTS[detail.reason]]]} />
+          {detail.carriedOver !== null && (
+            <Text title="Carried over into the fresh conversation" text={detail.carriedOver} />
+          )}
+        </>
+      )
     case 'tool_called':
     case 'relayed_tool_called':
       return <CallBody page={page} detail={detail} renderFile={renderFile} />

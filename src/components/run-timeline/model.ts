@@ -13,6 +13,8 @@ import { plural } from '../run/format.ts'
 type Phase = RunTimeline['phases'][number]
 type Atom = TimelineStepPage['row']
 type LoopPhase = Extract<Phase, { kind: 'loop' }>
+type LoopEnd = LoopPhase['ends'][number]
+type LoopEndResult = NonNullable<LoopEnd['steps'][number]['result']>
 /** Turn-0 and the post-loop review: phase, step, atomic step. */
 type StepPhase = Exclude<Phase, LoopPhase>
 type Step = StepPhase['steps'][number]
@@ -154,9 +156,60 @@ export const reasonOf = (result: StepResult | null): string | null =>
 const NO_RESULT = '—'
 const confirmedText = (count: number | null): string[] => (count ? [`${count} confirmed`] : [])
 
-function agentResult({ confirmed, stop, finished }: LoopPhase['agents'][number]): string {
+export function agentResult({ confirmed, stop, finished }: LoopPhase['agents'][number]): string {
   const ending = stop === null ? (finished ? ['finished'] : []) : [ENDINGS[stop]]
   return [...confirmedText(confirmed), ...ending].join(', ') || NO_RESULT
+}
+
+/** Why the loop stopped. */
+const LOOP_STOPS: Record<
+  Extract<LoopEndResult, { kind: 'stop_reason_recorded' }>['reason'],
+  string
+> = {
+  finished: 'finished',
+  deadline: 'deadline',
+  budget: 'budget',
+  target_unreachable: 'target unreachable',
+  run_stopped: 'run stopped',
+  empty_replies: 'empty replies',
+  error: 'error',
+}
+
+/** What came of one step of "End the loop"; null until it ended. */
+export function endResultLabel(result: LoopEndResult | null): string | null {
+  switch (result?.kind) {
+    case undefined:
+      return null
+    case 'stop_reason_recorded':
+      return LOOP_STOPS[result.reason]
+    case 'remaining_agents_stopped':
+      return result.agents ? plural(result.agents, 'agent') : 'none left'
+    case 'open_proofs_settled': {
+      const { confirmed, rejected, failed } = result
+      const counts = [
+        [confirmed, 'confirmed'],
+        [rejected, 'rejected'],
+        [failed, 'without a verdict'],
+      ] as const
+      const some = counts.filter(([count]) => count > 0)
+      return some.map(([count, what]) => `${count} ${what}`).join(', ') || 'none open'
+    }
+    case 'results_saved': {
+      const { untested, unsettled } = result
+      const counts = [
+        ...(untested === null ? [] : [`${untested} untested`]),
+        ...(unsettled === null ? [] : [plural(unsettled, 'open lead')]),
+      ]
+      return counts.join(', ') || NO_RESULT
+    }
+    default:
+      return assertNever(result)
+  }
+}
+
+function endResult({ steps }: LoopEnd): string {
+  const why = steps.find(({ kind }) => kind === 'stop_reason_recorded')
+  return endResultLabel(why?.result ?? null) ?? NO_RESULT
 }
 
 /** The confirmations of every agent. */
@@ -171,7 +224,7 @@ const SAVED_OUTCOMES = {
   no_result: { tone: 'none', label: 'no result saved' },
 } as const
 
-function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): RowStatus {
+export function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): RowStatus {
   if (state.kind !== 'recorded') return { tone: 'none', label: state.label }
   const { outcome } = state
   switch (outcome) {
@@ -259,13 +312,16 @@ const spanTime = (state: LoopPhase['state']): RowTime =>
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
-/** The loop's phase and one row per agent. An agent does not expand: its turns are a chat beside the table. */
+/**
+ * The loop's phase, one row per agent, and its end. An agent does not expand: its turns are a chat beside the table. The
+ * end has no turns, so it opens into its steps, as a Turn-0 step does.
+ */
 function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
-  const { key, name, state, agents } = phase
+  const { key, name, state, agents, ends } = phase
   const phaseRow: TimelineRow = {
     ...{ id: key, level: 1, parentId: null, name },
     ...{ status: groupStatus(state), result: phaseResult(agents), time: spanTime(state) },
-    action: toggleOf(key, agents.length, open),
+    action: toggleOf(key, agents.length + ends.length, open),
   }
   if (!open.has(key)) return [phaseRow]
   const agentRows = agents.map((agent): TimelineRow => ({
@@ -274,7 +330,22 @@ function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
     time: spanTime(agent.state),
     action: { kind: 'open_chat', agentId: agent.id },
   }))
-  return [phaseRow, ...agentRows]
+  const endRows = ends.flatMap((end): TimelineRow[] => [
+    {
+      ...{ id: end.key, level: 2, parentId: key, name: end.name },
+      ...{ status: groupStatus(end.state), result: endResult(end), time: spanTime(end.state) },
+      action: toggleOf(end.key, end.steps.length, open),
+    },
+    ...(open.has(end.key)
+      ? end.steps.map((step): TimelineRow => ({
+          ...{ id: step.stepId, level: 3, parentId: end.key, name: step.name },
+          ...{ status: atomStatus(step), result: endResultLabel(step.result) ?? NO_RESULT },
+          time: atomTime(step),
+          action: { kind: 'open_step', stepId: step.stepId },
+        }))
+      : []),
+  ])
+  return [phaseRow, ...agentRows, ...endRows]
 }
 
 /** The visible rows, top to bottom. */
@@ -414,6 +485,7 @@ export type ChatBlock =
   | { readonly kind: 'updates_not_recorded' }
   | ({ readonly kind: 'updates' } & StepOf<'updates_read'>)
   | ({ readonly kind: 'model' } & StepOf<'model_asked'>)
+  | ({ readonly kind: 'restart' } & StepOf<'context_restarted'>)
   | { readonly kind: 'tools'; readonly calls: readonly ToolCallCard[] }
 /** A relayed call has a card of its own only when nothing says which shell command it ran in. */
 export interface ToolCallCard {
@@ -448,6 +520,9 @@ export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
         break
       case 'model_asked':
         blocks.push({ kind: 'model', row, detail })
+        break
+      case 'context_restarted':
+        blocks.push({ kind: 'restart', row, detail })
         break
       case 'relayed_tool_called':
       case 'tool_called': {

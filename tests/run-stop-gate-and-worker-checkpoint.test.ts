@@ -183,6 +183,7 @@ describe('WorkerSession: proactive checkpoint + proportional opening brief', () 
       counter: (n, d) => count(`coding_swarm_minimal.${n}`, d),
       swarmCounter: (n, d) => count(`coding_swarm.${n}`, d),
       stats: () => ({ turns: 4, toolCalls: 2, spills: 0 }),
+      observeRestart: (_reason, restart) => restart(),
     })
     return { s, board, counters, scratchDir, scratch }
   }

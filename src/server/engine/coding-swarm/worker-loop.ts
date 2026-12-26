@@ -254,6 +254,7 @@ class MinimalCodingWorker {
         toolCalls: this.toolCalls,
         spills: this.shellExec.spills,
       }),
+      observeRestart: (reason, restart) => this.recorder.restart(reason, restart),
     })
     this.progress = createTurnProgress({
       spendUsd: () => o.rt.telemetry.spendUsd(),
@@ -318,7 +319,7 @@ class MinimalCodingWorker {
           // (e.g. parallel tool outputs landed between estimates) -> the same checkpoint + fresh session, never a
           // rewrite of the rejected history. A fresh session (0 turns) that still overflows has nothing to shed.
           this.counter('checkpoint_reset.reactive_context_overflow')
-          await session.checkpointAndReset()
+          await session.checkpointAndReset('context_overflow')
           continue
         } else throw err
         break
@@ -420,7 +421,7 @@ class MinimalCodingWorker {
     if (this.emptyResets >= SWARM_ROOT_EMPTY_RESPONSE_RESETS) return false
     this.emptyResets += 1
     this.counter('checkpoint_reset.root_empty_response')
-    await session.checkpointAndReset()
+    await session.checkpointAndReset('empty_response_retries')
     return true
   }
 

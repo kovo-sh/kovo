@@ -14,6 +14,7 @@ import { attestWireCustody } from '../../../../boundary/transport/broker-wire-cu
 import { jwsIn, requestSlotJws } from '../../../../kernel/support/jwt-wire-carrier.ts'
 import {
   type JwtCausalCustody,
+  type JwtCausalUnarmedReason,
   type JwtForgeTechnique,
   probeJwsSha256Of,
   settleJwtOauthBypassCausal,
@@ -159,6 +160,13 @@ const forgedGap = (subGap: ResolvedProtocolCustodySubGap) => ({
   subGap,
 })
 
+/** What the script changes to settle an unarmed round (`''`: the reason names it already). */
+const remedyOf = (reason: JwtCausalUnarmedReason): string =>
+  reason === 'second_jws_in_request'
+    ? ': the probe carries another JWS beside the forged one, and the server may have authenticated that one. ' +
+      'Send all four arms again without the other JWS, or with the same non-JWS value in its place in every arm'
+    : ''
+
 export const variant: ProtocolVariant = {
   shape: (core, state) => {
     const roles = rolesOf(state)
@@ -192,7 +200,7 @@ export const variant: ProtocolVariant = {
     const arms = { baseline, invalidControl: control, unauthControl, probe }
     const settled = settleJwtOauthBypassCausal(core, state, arms, custody, tamperKind)
     if (settled.kind === 'unarmed') {
-      const gap = `the causal jwt_oauth_bypass request is unarmed (${settled.reason})`
+      const gap = `the causal jwt_oauth_bypass request is unarmed (${settled.reason})${remedyOf(settled.reason)}`
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     }
     const cited = [baseline, control, unauthControl, probe]

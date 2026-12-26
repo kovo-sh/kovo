@@ -14,7 +14,7 @@ import {
   WF_NONE,
   WF_SPIN,
 } from '../run/views/workflow-inspector-parts.tsx'
-import { AgentLifeLine, PageLink, type AgentLinks } from './agent-life-line.tsx'
+import { AgentLifeLine, PageLink, RestartLine, type AgentLinks } from './agent-life-line.tsx'
 import { unloadedTurns } from './chat-feed.ts'
 import {
   argumentsPreview,
@@ -412,6 +412,16 @@ function Block({
       )
     case 'model':
       return <Reply block={block} speaker={speaker} />
+    case 'restart': {
+      const { row, detail } = block
+      return (
+        <RestartLine
+          {...{ row, detail, now }}
+          href={links.stepHref(row.stepId, turn)}
+          onOpen={() => links.onOpenStep(row.stepId, turn)}
+        />
+      )
+    }
     case 'tools': {
       const cards = block.calls.map(card => (
         <ToolCard key={card.call.row.stepId} card={card} turn={turn} now={now} {...links} />

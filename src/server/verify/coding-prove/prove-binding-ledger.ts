@@ -226,7 +226,7 @@ const bodyCarries = (e: RecordedProveExchange, value: string): boolean =>
     carriesCanaryBytes(proveWireBodyScanText(e.wireRequestBody), value))
 
 /** The request planes of `e` that carry `value` in any recognised encoding. */
-function requestPlanes(e: RecordedProveExchange, value: string): LineagePlane[] {
+export function requestPlanes(e: RecordedProveExchange, value: string): LineagePlane[] {
   const planes: LineagePlane[] = []
   if (carriesCanaryBytes(e.pathAndQuery, value)) planes.push('target')
   if (bodyCarries(e, value)) planes.push('body')

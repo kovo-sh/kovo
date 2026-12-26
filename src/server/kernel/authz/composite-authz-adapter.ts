@@ -6,8 +6,8 @@
  *    closed terminal, proven by wire provenance alone.
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
- * opaque id, is not told from content; so is an object its owner's one read before a `DELETE` already used up. A noisier
- * chain and a `404` control are refused here.
+ * opaque id, is not told from content; so is an object its owner's one read before a `DELETE` already used up. A chain
+ * with other reads and a `404` control are not claimed here.
  */
 import {
   decodeRequestArgsMeta,
@@ -16,7 +16,9 @@ import {
   type DecodedOperation,
 } from '../../protocol/operation-ir.ts'
 import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
+import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import {
+  detectShareOrGrantSignals,
   hasShareOrGrantInput,
   isHttp2xx,
   isHttpAuthDenied,
@@ -488,7 +490,11 @@ function answersGone(rb: Entry): boolean {
   return isGone && classifySessionBoundary(session) !== 'boundary'
 }
 
-/** The effect a composite receipt's terminal proves on an owner-planted object, or why it does not. */
+/**
+ * The effect a composite receipt's terminal proves on an owner-planted object. `refused` names evidence against the
+ * claim and is final for the receipt: no other arm may qualify the chain. `not_claimed` is a chain this core does not
+ * read as planting an object, or whose effect it lacks the evidence to judge.
+ */
 export type CompositeAuthzTerminal<E extends Entry> =
   | { readonly kind: 'not_claimed' }
   | { readonly kind: 'refused'; readonly reason: string }
@@ -500,6 +506,118 @@ export type CompositeAuthzTerminal<E extends Entry> =
     })
 
 const refused = (reason: string) => ({ kind: 'refused', reason }) as const
+
+/** Which served writes may be the grant when the prober was never refused this very object. */
+type UnrefusedWrites =
+  | { readonly kind: 'any' }
+  | {
+      readonly kind: 'naming_prober'
+      readonly handles: readonly string[]
+      /** Whether a value names one object, never a static route or a named setting. */
+      readonly isObjectId: (value: string) => boolean
+    }
+
+interface PlantedClaim<E extends Entry> {
+  /** Every exchange but the claim's own arms (the create and the terminal are skipped here). */
+  readonly entries: readonly E[]
+  readonly setup: E
+  readonly term: E
+  /** The claim's denied control. The prober's own, on this very object: a write served before both arms granted nothing. */
+  readonly control: E | undefined
+  readonly unrefusedWrites: UnrefusedWrites
+  readonly secrets: readonly string[]
+  readonly before: (a: E, b: E) => boolean
+  readonly isCredentialless: (e: E) => boolean
+}
+
+/** Whether the write's route or operation shares or grants (the fact graph's own reading): its member may be an opaque id. */
+function isShareOrGrantCall(e: Entry): boolean {
+  const { path: pathAndQuery, body: requestJson } = toEntryReqInput(e)
+  const { body: responseBody = null, json: responseJson } = toEntryResInput(e)
+  const { requestHeaders = null, responseHeaders = null, method, status } = e.step
+  const requestBody = typeof requestJson === 'string' ? requestJson : null
+  const req = { pathAndQuery, requestHeaders, requestJson, requestBody, origin: e.origin ?? null }
+  const res = { exchangeId: e.exchangeId, seq: 0, method, status, responseHeaders, responseBody }
+  const { exchanges } = buildEvidenceFactGraph({ exchanges: [{ ...req, ...res, responseJson }] })
+  return exchanges.length === 0 || exchanges.some(f => detectShareOrGrantSignals(f).length > 0)
+}
+
+/** The type tag a prefixed object id carries (`null`: a number, a UUID, a plain word). */
+const idTypeTag = (v: string, isObjectId: (value: string) => boolean): string | null =>
+  v.indexOf('_') > 0 && isObjectId(v) ? v.slice(0, v.indexOf('_')) : null
+
+/**
+ * Whether the write sends nothing but ids of other objects of the terminal's own type, none of which the create shows. It
+ * shares those objects: it names no member, and no container of this one. Any untyped or unread value leaves it suspect.
+ */
+function namesOnlySiblings(
+  e: Entry,
+  setup: Entry,
+  term: Entry,
+  isObjectId: (value: string) => boolean,
+): boolean {
+  const [asked, probed, planted] = [askedBy(e), askedBy(term), askedBy(setup)]
+  const answered = responseLeaves(setup)
+  if (!asked || !probed || !planted || !answered || entryRawPath(e).includes('?')) return false
+  const own = new Set(targetsOf(probed, [...answered]).flatMap(v => idTypeTag(v, isObjectId) ?? []))
+  const shown = [...answered, ...planted.args, ...planted.address]
+  const isSibling = (v: string): boolean => {
+    const tag = idTypeTag(v, isObjectId)
+    return tag !== null && own.has(tag) && !shown.some(x => x.includes(v))
+  }
+  return asked.args.length > 0 && asked.args.every(isSibling)
+}
+
+/**
+ * The evidence against an owner-planted claim, for every arm that may qualify one: a write served between the create and
+ * the terminal may be the grant, and a credential-free answer that shows a secret makes the object public. Once the prober
+ * was refused this very object, any write between its two answers may be what changed them. A refusal that follows the
+ * success clears no earlier write (it may be the grant) and no later one (it may be the revocation).
+ */
+export function evidenceAgainstPlantedClaim<E extends Entry>(
+  claim: PlantedClaim<E>,
+): 'owner_planted_chain_unlisted_hop' | 'owner_planted_object_public' | null {
+  const { setup, term, control, secrets, before, isCredentialless } = claim
+  const others = claim.entries.filter(e => e !== setup && e !== term && e !== control)
+  const isOwnRefusal =
+    control !== undefined &&
+    !isCredentialless(control) &&
+    controlScope(control, term, [], () => false) === 'same'
+  const isRefusedFirst = isOwnRefusal && before(control, term)
+  const last = isOwnRefusal && before(term, control) ? control : term
+  const isSuspect = (e: E): boolean => {
+    const { unrefusedWrites: writes } = claim
+    if (isOwnRefusal || writes.kind === 'any') return true
+    const { body } = requestOf(e)
+    const names = hasShareOrGrantInput({
+      pathAndQuery: entryRawPath(e),
+      requestJson: entryRequestJson(e)?.json,
+      requestBody: typeof body === 'string' ? body : null,
+      extraBlockedTokens: writes.handles,
+    })
+    return names || (isShareOrGrantCall(e) && !namesOnlySiblings(e, setup, term, writes.isObjectId))
+  }
+  const mayGrant = (e: E): boolean =>
+    isMutationPossiblyLanded(e) &&
+    isSuspect(e) &&
+    !before(e, setup) &&
+    !before(last, e) &&
+    !(isRefusedFirst && before(e, control))
+  if (others.some(mayGrant)) return 'owner_planted_chain_unlisted_hop'
+  const sought = secrets.map(v => v.toLowerCase())
+  // The decoded leaves too: a JSON encoder may escape what the owner wrote.
+  const isShown = (e: E): boolean =>
+    isHttp2xx(e.step.status) &&
+    [e.step.body ?? '', ...(responseLeaves(e) ?? [])].some(shown =>
+      sought.some(v => shown.toLowerCase().includes(v)),
+    )
+  return others.some(e => isCredentialless(e) && isShown(e)) ? 'owner_planted_object_public' : null
+}
+
+/** The prose and minted-id values the owner's create sent (never a flag, an enum or a short name). */
+export const plantedContentOf = (setup: Entry): readonly string[] => [
+  ...contentOf(askedBy(setup)?.args ?? []),
+]
 
 /**
  * Whether the chain proves the prober's effect on an object its owner planted (module doc). The chain is closed: beside
@@ -522,7 +640,7 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   if (!claimed || (chain.explicitOracleFamily ?? 'dual_tenant_abac') !== 'dual_tenant_abac')
     return { kind: 'not_claimed' }
   const sealed = sealChain(chain)
-  if (sealed === null) return refused('owner_planted_chain_unordered')
+  if (sealed === null) return { kind: 'not_claimed' }
   const planted = findOwnerPlantedObject(chain, sealed)
   if (planted === null || !term) return { kind: 'not_claimed' }
   const { setupEx: setup, atoms } = planted
@@ -545,7 +663,6 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     const isAction = decodeEntryRequest(term).transport === 'next-action'
     return h.sameAccount(c, term) && (isAction || effectiveProtocolControlStatus(c) !== 401)
   })
-  if (control === undefined) return refused('owner_planted_object_missing_denied_control')
 
   const planned = askedBy(setup)?.args ?? []
   const authored = contentOf(planned)
@@ -562,20 +679,26 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     responseLeaves(e) !== null &&
     namesObject(e)
   const showsObject = (e: E): boolean => recordsNaming(e, atoms).length > 0
+  const ownerReadbacks = isEntryReadOperation(term)
+    ? []
+    : cited(post ?? []).filter(rb => isOwnerRead(rb) && before(term, rb))
+  const shown = ownerReadbacks.find(showsObject)
+  // An owner read that still shows the object, or leaves it unobserved, outranks any that answers not-found.
   const isDelete =
     decodeEntryRequest(term).transport === 'rest' && requestOf(term).method === 'DELETE'
-  const isGone = (rb: E): boolean =>
-    isDelete &&
-    isPlainMember(h, rb) &&
-    h.sameAccount(rb, setup) &&
-    isEntryReadOperation(rb) &&
-    entryRawPath(rb) === entryRawPath(term) &&
-    answersGone(rb)
-  const readback = isEntryReadOperation(term)
-    ? undefined
-    : cited(post ?? []).find(
-        rb => ((isOwnerRead(rb) && showsObject(rb)) || isGone(rb)) && before(term, rb),
-      )
+  const gone =
+    isDelete && ownerReadbacks.length === 0
+      ? cited(post ?? []).find(
+          rb =>
+            isPlainMember(h, rb) &&
+            h.sameAccount(rb, setup) &&
+            isEntryReadOperation(rb) &&
+            entryRawPath(rb) === entryRawPath(term) &&
+            answersGone(rb) &&
+            before(term, rb),
+        )
+      : undefined
+  const readback = shown ?? gone
   const baseline =
     readback &&
     sealed.rows.find(({ e }) => {
@@ -587,9 +710,32 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     h.isCredentialless(e)
       ? isMutationPossiblyLanded(e)
       : !isHttpAuthDenied(e.step.status) || isMutationPossiblyLanded(e)
-  if (strays.some(isStray)) return refused('owner_planted_chain_unlisted_hop')
-  if (strays.some(e => h.isCredentialless(e) && isPublicSighting(e, term, secrets)))
-    return refused('owner_planted_object_public')
+  // Evidence against the claim comes first, so no missing arm below hands such a chain to another prover.
+  const against = evidenceAgainstPlantedClaim({
+    entries: strays,
+    setup,
+    term,
+    control,
+    unrefusedWrites: { kind: 'any' },
+    secrets,
+    before,
+    isCredentialless: h.isCredentialless,
+  })
+  if (against !== null) return refused(against)
+  const anonymous = strays.filter(e => h.isCredentialless(e))
+  // The owner's own reads leave the object unobserved: none after the write shows it, or the one before it does not decode.
+  const isUnreadBaseline = (e: E): boolean =>
+    shown !== undefined &&
+    h.sameAccount(e, setup) &&
+    isHttp2xx(e.step.status) &&
+    responseLeaves(e) === null &&
+    before(setup, e) &&
+    before(e, term) &&
+    sameWireRequest(e, shown)
+  const isUnshown = shown === undefined && ownerReadbacks.length > 0
+  if (isUnshown || strays.some(isUnreadBaseline)) return refused('owner_planted_object_unobserved')
+  if (control === undefined || strays.some(isStray)) return { kind: 'not_claimed' }
+  if (anonymous.some(e => isPublicSighting(e, term, secrets))) return { kind: 'not_claimed' }
 
   const qualified: CompositeAuthzTerminal<E> = {
     kind: 'qualified',
@@ -600,20 +746,20 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const isSent = (v: string): boolean =>
     [target, typeof body === 'string' ? body : ''].some(plane => carriesCanaryBytes(plane, v))
   if (isEntryReadOperation(term)) {
-    const shown = [...(responseLeaves(term) ?? [])]
-    const leaks = shown.some(v => authored.has(v.trim().toLowerCase()) && !isSent(v))
-    return leaks ? qualified : refused('owner_planted_content_not_disclosed')
-  }
-  if (readback === undefined) return refused('owner_planted_object_missing_readback')
-  if (isGone(readback)) {
-    const target404 = (e: E): boolean =>
-      entryRawPath(e) === target && before(e, term) && answersGone(e)
-    const lostSession = strays.some(e =>
-      h.isCredentialless(e) ? target404(e) : h.sameAccount(e, setup),
+    const leaks = [...(responseLeaves(term) ?? [])].some(
+      v => authored.has(v.trim().toLowerCase()) && !isSent(v),
     )
-    const served = baseline !== undefined && showsObject(baseline)
-    return served && !lostSession ? qualified : refused('owner_planted_object_not_deleted')
+    return leaks ? qualified : { kind: 'not_claimed' }
   }
+  if (gone !== undefined) {
+    const isLostSession = (e: E): boolean =>
+      h.isCredentialless(e)
+        ? entryRawPath(e) === target && before(e, term) && answersGone(e)
+        : h.sameAccount(e, setup)
+    const served = baseline !== undefined && showsObject(baseline)
+    return served && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
+  }
+  if (readback === undefined) return { kind: 'not_claimed' }
   const wrote = (askedBy(term)?.args ?? []).filter(v => contentOf([v]).size > 0)
   const record = entryRequestJson(term)?.json
   const sent = typeof record === 'object' ? (record as Record<string, unknown> | null) : null

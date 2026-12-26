@@ -20,12 +20,16 @@ import { loadRunPersonaKeyring } from '../../boundary/custody/vault.ts'
 import { isRunTimelineEnabled } from '../../core/config/index.ts'
 import { parseSessionId } from '../../core/ids/custody-ids.ts'
 import { requireRedactionKeyring } from '../../core/result/stage-result.ts'
+import {
+  readSurfaceCheckpoint,
+  untestedIn,
+} from '../../engine/coding-swarm/seam-surface-checkpoint.ts'
 import { isRootConversationId } from '../../engine/coding-swarm/types.ts'
 import {
   LoopReader,
   SHARED_CALL_ID,
   type AgentLifeStep,
-  type AgentRef,
+  type LoopEndPage as RecordedEndPage,
   type LoopPhase,
   type LoopStepPage as RecordedStepPage,
   type LoopStepRow,
@@ -40,6 +44,7 @@ import {
   type ServedModelCall,
   type TranscriptRef,
 } from '../../observability/loop-timeline.ts'
+import type { AgentRef } from '../../observability/loop-span.ts'
 import {
   buildPostLoopStepPage,
   type PostLoopStepPage as RecordedPostLoopPage,
@@ -62,11 +67,8 @@ import {
 } from '../../session-query/index.ts'
 import type { Store } from '../../store.ts'
 
-export type {
-  AgentLifeStep,
-  LoopSpan,
-  LoopStepRow,
-} from '../../observability/loop-timeline-reader.ts'
+export type { LoopSpan } from '../../observability/loop-span.ts'
+export type { AgentLifeStep, LoopStepRow } from '../../observability/loop-timeline-reader.ts'
 
 /** What the saved transcript says about time. Null: not recorded. */
 interface SavedTimes {
@@ -97,8 +99,22 @@ export interface RunTimeline extends Omit<RecordedTimeline, 'phases'> {
     | LoopPhaseRow
   )[]
 }
+type EndDetail = NonNullable<RecordedEndPage['detail']>
+type SavedEnd = Extract<EndDetail, { kind: 'results_saved' }>
+/** One atomic step of "End the loop", with the endpoints it left untested. */
+export interface LoopEndPage extends Omit<RecordedEndPage, 'detail'> {
+  readonly detail:
+    | Exclude<EndDetail, SavedEnd>
+    | (Pick<SavedEnd, 'kind' | 'unsettled'> & {
+        readonly untested: SavedTranscript<readonly string[]>
+      })
+    | null
+}
 /** A post-loop step page names its run, so a proof attempt can link to its recorded request. */
-export type TimelineStepPage = Turn0StepPage | (RecordedPostLoopPage & { readonly runId: string })
+export type TimelineStepPage =
+  | Turn0StepPage
+  | LoopEndPage
+  | (RecordedPostLoopPage & { readonly runId: string })
 export interface LoopStepPage extends Omit<RecordedStepPage, 'row'> {
   readonly row: LoopStepRow | SavedStepRow
   /** How long each request of the step took, in milliseconds, by exchange ID; none for one no longer saved. */
@@ -199,6 +215,7 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
       const page =
         buildTimelineStepPage(events, executing, query.stepId) ??
         buildPostLoopStepPage(events, query.stepId, clean) ??
+        loopEndPage(store, runId, new LoopReader(events, executing), query.stepId, clean) ??
         (hasLoopRecords
           ? recordedStepPage(
               store,
@@ -237,9 +254,14 @@ const cleanRow = (row: LoopStepRow, clean: Clean): LoopStepRow => ({
       : row.state,
 })
 
-/** `page` with the facts of its call cleaned; any other step has none. */
+/** `page` with the facts of its call, or what its restart carried over, cleaned; any other step has none. */
 function cleanPage(page: RecordedStepPage, clean: Clean): RecordedStepPage {
   const { row, detail } = page
+  if (detail.kind === 'context_restarted') {
+    const { carriedOver } = detail
+    const text = carriedOver === null ? null : clean(carriedOver)
+    return { ...page, row: cleanRow(row, clean), detail: { ...detail, carriedOver: text } }
+  }
   return detail.kind === 'tool_called' || detail.kind === 'relayed_tool_called'
     ? { ...page, row: cleanRow(row, clean), detail: cleanCall(detail, clean) }
     : page
@@ -255,6 +277,40 @@ function recordedStepPage(
   const page = cleanPage(recorded, clean)
   const facts = 'facts' in page.detail ? page.detail.facts : null
   return { ...page, requestMs: requestMsOf(store, runId, facts) }
+}
+
+function loopEndPage(
+  store: Store,
+  runId: string,
+  loop: LoopReader,
+  stepId: string,
+  clean: Clean,
+): LoopEndPage | null {
+  const page = loop.endPage(stepId, clean)
+  if (!page) return null
+  const { detail } = page
+  if (detail?.kind !== 'results_saved') return { ...page, detail }
+  const { kind, unsettled } = detail
+  return { ...page, detail: { kind, unsettled, untested: untestedOf(store, runId, detail, clean) } }
+}
+
+/** The endpoints nothing was ever sent to, from the surface the run saved. */
+function untestedOf(
+  store: Store,
+  runId: string,
+  { untestedCount, replaced }: SavedEnd,
+  clean: Clean,
+): SavedTranscript<readonly string[]> {
+  if (untestedCount === null) return unavailable('The run’s list of endpoints was not saved.')
+  const counted = `${untestedCount} when the loop ended`
+  if (replaced)
+    return unavailable(`${counted}. A later attempt of this run has saved its own list since.`)
+  const read = readSurfaceCheckpoint({ db: store.client, runId })
+  if (read.kind !== 'loaded') return unavailable(`${counted}. The saved list could not be read.`)
+  const endpoints = untestedIn(read.surface).map(({ identity: { origin, operation } }) =>
+    clean(`${operation.key} on ${origin}`),
+  )
+  return available(endpoints)
 }
 
 type CallStepDetail = Extract<TurnStepDetail, { kind: 'tool_called' | 'relayed_tool_called' }>
@@ -317,6 +373,7 @@ function isTurnStep(detail: RecordedStepPage['detail']): detail is TurnStepDetai
   switch (detail.kind) {
     case 'updates_read':
     case 'model_asked':
+    case 'context_restarted':
     case 'tool_called':
     case 'relayed_tool_called':
       return true

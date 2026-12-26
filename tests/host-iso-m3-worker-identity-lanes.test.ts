@@ -245,6 +245,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
       counter: () => {},
       swarmCounter: () => {},
       stats: () => ({ turns: 4, toolCalls: 2, spills: 0 }),
+      observeRestart: (_reason, restart) => restart(),
     })
     await s.open()
     assert.match(s.snapshot()[2]!.content ?? '', /^verify owners$/m)

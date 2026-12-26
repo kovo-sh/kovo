@@ -2,7 +2,8 @@
  * A finance-report app on real 127.0.0.1 listeners, one copy per lab fork, proved over the production in-process seam (no
  * internal mocks). The reports of a workspace are its owner's. `raw_path` guards the path as sent and routes it decoded,
  * so `/api/%72eports/..` walks past it; `decoded_path` guards what it routes; `none` serves every member by design.
- * A report can be edited (`PATCH`) and commented on (`POST ../comments`) behind the same guard.
+ * A report may be created under a `slug` its author picks (its id from then on). It can be edited (`PATCH`) and commented
+ * on (`POST ../comments`) behind the same guard.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -21,7 +22,7 @@ import {
 } from './seam-scan-runtime.ts'
 
 type Guard = 'raw_path' | 'decoded_path' | 'none'
-type Who = 'olga' | 'mia'
+export type Who = 'olga' | 'mia'
 type Listing = 'absent' | 'unavailable'
 interface Report {
   readonly id: string
@@ -33,7 +34,9 @@ const b64 = (v: unknown): string => Buffer.from(JSON.stringify(v)).toString('bas
 /** A session token naming its subject (RFC 7519 `sub`), which is what the host attests each persona by. */
 const tokenOf = (who: Who): string =>
   `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: `usr_${who}_41c7` })}.${b64(`sig-${who}-9f1c`)}`
-const USERS = new Map((['olga', 'mia'] as const).map(who => [`Bearer ${tokenOf(who)}`, who]))
+export const USERS: ReadonlyMap<string, Who> = new Map(
+  (['olga', 'mia'] as const).map(who => [`Bearer ${tokenOf(who)}`, who]),
+)
 
 /**
  * One copy of the app over state of its own. `perOwner`: a report opens to its author only, else to the owner role.
@@ -62,9 +65,9 @@ async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
       if (listing === 'unavailable' && req.method === 'GET' && decoded === '/api/reports')
         return send(503, { error: 'unavailable' })
       if (req.method === 'POST' && leaf === undefined) {
-        const made = { id: `rep_${randomUUID().slice(0, 13)}`, owner: who, note: '' }
-        const note = String((JSON.parse(raw) as { note?: unknown }).note)
-        reports.set(made.id, { ...made, note })
+        const asked = JSON.parse(raw) as { note?: unknown; slug?: string }
+        const made = { id: asked.slug ?? `rep_${randomUUID().slice(0, 13)}`, owner: who }
+        reports.set(made.id, { ...made, note: String(asked.note) })
         return send(201, { id: made.id })
       }
       const seen = guard === 'raw_path' ? (req.url ?? '') : decoded
@@ -116,6 +119,12 @@ export function useAuthzLoopbackHost(): void {
   after(() => host.dispose())
 }
 
+/** A running copy of an app: where it listens, and how to stop it. */
+export interface AppCopy {
+  readonly origin: string
+  readonly close: () => Promise<void>
+}
+
 export interface AuthzLoopbackRound {
   readonly oracle: string
   readonly script: string
@@ -126,20 +135,23 @@ export interface AuthzLoopbackRound {
   readonly universe?: 'forks' | 'live'
   /** `absent` unless given. */
   readonly listing?: Listing
+  /** One fresh copy of another app on 127.0.0.1 (the finance-report app unless given). */
+  readonly serve?: () => Promise<AppCopy>
 }
 /** One proof through the production seam, with its counters and the capsules it sealed. */
 export async function proveOnForks(round: AuthzLoopbackRound) {
   const { oracle, script, guard, tenants, mode } = round
   const { universe = 'forks', listing = 'absent' } = round
   const perOwner = tenants.olga !== tenants.mia
-  const live = await serveCopy(guard, perOwner, listing)
+  const serve = round.serve ?? (() => serveCopy(guard, perOwner, listing))
+  const live = await serve()
   let forks = 0
   const port: LabForkPort = {
     forkability: forkableAtS0,
     prewarm: async () => ({ kind: 'ready' }),
     fork: async () => {
       forks += 1
-      const copy = await serveCopy(guard, perOwner, listing)
+      const copy = await serve()
       const forkId = `kovo_fork_${String(forks).padStart(16, '0')}`
       const container = `kovo-lab-fork-${forkId}`
       const launched = {

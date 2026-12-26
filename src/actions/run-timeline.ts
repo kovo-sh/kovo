@@ -4,6 +4,7 @@ export type {
   AgentLifeStep,
   ChatStep,
   ChatTurn,
+  LoopEndPage,
   LoopSpan,
   LoopStepPage,
   LoopStepRow,

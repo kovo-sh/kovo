@@ -387,6 +387,25 @@ function rotationIn(
     )
   )
 }
+/** recall-ee9d729d9c: F and R share a cookie value (an ambient or CSRF cookie), so parity alone proves no rotation. The
+ * persona vault says which of F's cookies is the principal's: R must drop every vault value F sent and carry a value F
+ * never sent in each of those slots (`rotationIn` still holds each fresh value to F's own mint). A CSRF cookie re-minted beside a
+ * kept session, or a jar-only session no vault atom names, stays unproven. */
+function vaultSessionReplaced(f: FactExchange, r: FactExchange): boolean {
+  const sent = f.wireAuthCustody,
+    carried = r.wireAuthCustody?.wireCredentialAtoms ?? []
+  if (sent === null || sent.hostPersonaBinding.kind !== 'persona') return false
+  const vault = new Set<string>(sent.hostPersonaBinding.atomHmacs),
+    held = new Set<string>(sent.wireCredentialAtoms.map(a => a.valueHmac)),
+    slots = sent.wireCredentialAtoms.filter(a => vault.has(a.valueHmac))
+  return (
+    slots.length > 0 &&
+    !carried.some(a => vault.has(a.valueHmac)) &&
+    slots.every(s =>
+      carried.some(a => a.carrier === s.carrier && a.name === s.name && !held.has(a.valueHmac)),
+    )
+  )
+}
 /** C55-K2 structural replacement of the consent / recon wordlists: an argument-free (`argumentViolation` null),
  * non-redirecting read names no target, so it can neither approve, accept nor grant anything. A correlation header
  * (`correlationHeader`) is no argument. */
@@ -794,7 +813,7 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     return reject('actor_not_attacker', 'F/R not attacker', ctx)
   const plane = credentialPlaneOf(r),
     relation = credentialRelation(f, r),
-    rotated = relation === 'distinct'
+    rotated = relation === 'distinct' || vaultSessionReplaced(f, r)
   const own = graph.exchanges.filter(x => x.canonicalActor === attacker)
   if (!holdsStrongCredential(plane, own, rotated))
     return reject('credential_weak', 'R lacks strong C', ctx)

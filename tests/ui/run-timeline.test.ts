@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
+import { writeSurfaceCheckpoint } from '../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import {
   failedWith,
@@ -22,9 +24,11 @@ import {
   type LoopAgentLife,
   type StartedAgent,
 } from '../../src/server/observability/loop-timeline.ts'
+import type { ProofVerdict } from '../../src/server/observability/loop-end.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
+import { recordSyntheticLoop } from '../helpers/synthetic-loop-run.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
@@ -411,6 +415,80 @@ async function recordResults(
   await transcript.close()
 }
 
+/** A loop the deadline ended: a finder and a prover at work, a proof in flight, and a Root that had restarted. */
+async function recordEnding(store: Store, runId: string) {
+  let now = Date.now()
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const file = randomUUID()
+  const loop = openLoopTimeline(store, runId, file, clock)
+  const transcript = createV9DurableTranscriptWriter({
+    directory: store.directory,
+    sessionId: file,
+  })
+  const { signal } = new AbortController()
+  const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
+  const usage = { inputTokens: 900, cachedInputTokens: 0, outputTokens: 80, costUsd: 0.001 }
+  for (const turn of [1, 2]) {
+    root.beginTurn(turn)
+    if (turn === 2)
+      await root.restart('context_overflow', async () => {
+        now += 30
+        return '# Resuming from checkpoint 1\ncheckpoint ledger: /kovo-scratch/checkpoints/r1.md'
+      })
+    await root.ask(turn, async () => {
+      now += 700
+      return { model: 'mock-model', finishReason: 'stop', toolCalls: [], usage }
+    })
+    transcript.recordTurn({
+      ...{ assetId: 'root', branchId: 'root', turn, turnsExecuted: turn, entries: [] },
+      text: `The Root in turn ${turn}`,
+    })
+  }
+  const route = 'POST /api/orgs/:id/members/:id/roles'
+  const agent = (agentId: string, more: Pick<StartedAgent, 'role' | 'route' | 'lead'>) =>
+    loop.startAgent({
+      ...{ agentId, sessionId: agentId, signal, area: 'src/items', scrub: String, brief: 'Go' },
+      ...{ start: { by: 'kovo' }, cutOffBy: () => 'deadline_passed', ...more },
+      savePrompt: () => assert.fail('no session opened'),
+    })
+  const lives = [
+    agent('w1', { role: 'finder', route: null, lead: null }),
+    agent('w2', { role: 'prover', route, lead: { seq: 12, postedBy: 'w1' } }),
+  ]
+  const { promise, resolve: settle } = Promise.withResolvers<{
+    target: string
+    verdict: ProofVerdict
+  }>()
+  loop.end.began({
+    scrub: String,
+    openProofs: () => [{ agentId: 'w2', oracle: 'bola', target: route, settled: promise }],
+  })
+  now += 400
+  const witness = { kind: 'none', round: 1, stage: 'settlement' } as const
+  const reasonCode = 'missing_host_victim_canary'
+  settle({ target: route, verdict: { kind: 'rejected', reasonCode, witness } })
+  await promise
+  await new Promise(setImmediate)
+  now += 200
+  for (const life of lives)
+    life.stopped(() => ({
+      ...{ cause: { kind: 'run_stopped', status: 'aborted' }, report: '', confirmed: [] },
+      unsettled: [],
+    }))
+  loop.end.stopReason({
+    ...{ reason: 'deadline', failure: null, unsettled: () => [{ seq: 12, route }] },
+  })
+  const ledger = new RunSurfaceLedger()
+  for (const path of ['/api/items/{id}', '/api/keys/{id}/rotate'])
+    ledger.recordDiscovery({ origin: ORIGIN, method: 'POST', path, source: 'declared_spec' })
+  loop.end.results(() => {
+    now += 5
+    writeSurfaceCheckpoint({ db: store.client, runId }, ledger.snapshot())
+    return { kind: 'saved', untestedCount: 2 }
+  })
+  await transcript.close()
+}
+
 /** The Root's and one sub-agent's transcript of a run older than the loop's records. */
 async function saveOldTranscript(store: Store, runId: string) {
   const { sessionId } = store.makeWorker(
@@ -539,6 +617,10 @@ test('run timeline page', async t => {
   await recordAgents(store, dataDir, agentsRunId)
   const resultsRunId = createRun(store, projectId, 'A run with results')
   await recordResults(store, dataDir, resultsRunId)
+  const endedRunId = createRun(store, projectId, 'A run the deadline ended')
+  await recordEnding(store, endedRunId)
+  const syntheticRunId = createRun(store, projectId, 'A synthetic run of 1,000 turns')
+  await recordSyntheticLoop(store, syntheticRunId, 1_000)
   store.close() // the server takes the data directory's lock
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
@@ -998,6 +1080,104 @@ test('run timeline page', async t => {
     await turn(1).waitFor()
     assert.equal(inUrl()[0], 'root')
   })
+
+  await t.test('the end of the loop opens to its four steps, each with its page', async () => {
+    await page.goto(`${server.origin}/runs/${endedRunId}/timeline?open=continuous_loop`)
+    const end = row('End the loop')
+    await end.waitFor()
+    assert.match(await end.innerText(), /ok\s+deadline/)
+    assert.equal(
+      await page.locator('[data-row][aria-level="2"]').last().innerText(),
+      await end.innerText(),
+    )
+    assert.equal(await end.getAttribute('aria-expanded'), 'false')
+    await end.click()
+    const steps = page.locator('[data-row][aria-level="3"]')
+    await steps.first().waitFor()
+    const names = steps.locator('[role=gridcell]:first-child')
+    assert.deepEqual(await names.allTextContents(), [
+      'record why it stopped',
+      'stop the remaining agents',
+      'settle open proof attempts',
+      'save the results',
+    ])
+    assert.deepEqual(await steps.locator('[data-result]').allTextContents(), [
+      ...['deadline', '2 agents', '1 rejected', '2 untested, 1 open lead'],
+    ])
+    await checkLayout('end-the-loop')
+    const opened = async (name: string) => {
+      await row(name).click()
+      await page.getByRole('heading', { name }).waitFor()
+      await checkLayout(`end-${name.replaceAll(' ', '-')}`)
+      const text = await page.getByTestId('timeline-step').innerText()
+      await page.goBack()
+      await row(name).waitFor()
+      return text
+    }
+    assert.match(await opened('record why it stopped'), /The run’s deadline passed\./)
+    const agents = await opened('stop the remaining agents')
+    assert.match(agents, /w1\s+finder: src\/items\s+stopped\s+deadline/)
+    assert.match(agents, /w2\s+prover: lead #12 POST \/api\/orgs/)
+    assert.match(
+      await opened('settle open proof attempts'),
+      /rejected in round 1: missing_host_victim_canary/,
+    )
+    const results = await opened('save the results')
+    assert.match(
+      results,
+      /Endpoints never tested, 2[^]*POST \/api\/items[^]*Leads no agent settled, 1/,
+    )
+  })
+
+  await t.test('a fresh-context restart is a system line at its place in the chat', async () => {
+    await row('Root (2 turns)').click()
+    const line = turn(2).locator('[data-system=context_restarted]')
+    await line.getByText('The conversation got too long for the model.').waitFor()
+    const reply = turn(2).locator('[data-from=agent]')
+    assert.ok((await line.boundingBox())!.y < (await reply.boundingBox())!.y)
+    await line.getByRole('button', { name: 'Carried over' }).click()
+    await line.getByText('checkpoint ledger: /kovo-scratch/checkpoints/r1.md').waitFor()
+    await checkLayout('chat-restart')
+    await line.getByRole('link', { name: 'restart with a fresh context' }).click()
+    await page.getByRole('heading', { name: 'restart with a fresh context' }).waitFor()
+    await checkLayout('restart-page')
+  })
+
+  await t.test(
+    'SYNTHETIC run of 1,000 turns: open the page and scroll its longest chat',
+    async () => {
+      const timed = async (what: string, run: () => Promise<void>) => {
+        const from = performance.now()
+        await run()
+        t.diagnostic(`SYNTHETIC, in Chromium, ${what}: ${Math.round(performance.now() - from)} ms`)
+      }
+      await timed('page load', async () => {
+        await page.goto(`${server.origin}/runs/${syntheticRunId}/timeline?open=continuous_loop`)
+        await row('Root (1000 turns)').waitFor()
+      })
+      await timed('open the longest chat', async () => {
+        await row('Root (1000 turns)').click()
+        await turn(1_000).waitFor()
+      })
+      const earlier = page.getByTestId('agent-chat-earlier')
+      const toTop = async () => {
+        const [first] = await turns
+          .locator('[data-turn]')
+          .evaluateAll(all => [Number((all[0] as HTMLElement).dataset.turn)])
+        await turns.evaluate(el => void (el.scrollTop = 0))
+        await turn(first! - 1).waitFor({ state: 'attached' })
+      }
+      await timed('scroll up past the first 20 turns', toTop)
+      await timed('scroll on to its first turn', async () => {
+        while (await earlier.count()) await toTop()
+      })
+      assert.equal(await turns.locator('[data-turn]').count(), 1_000)
+      await timed('jump back to its newest turn', async () => {
+        await turns.evaluate(el => void (el.scrollTop = el.scrollHeight))
+        await untilTurnInUrl(1_000)
+      })
+    },
+  )
 
   await t.test('the post-loop review opens to how the leads were chosen', async () => {
     await page.goto(`${server.origin}/runs/${reviewedRunId}/timeline`)

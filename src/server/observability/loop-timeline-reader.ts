@@ -14,15 +14,38 @@ import {
   type AgentStart,
   type AgentStop,
   type EndedRecord,
+  type RestartReason,
   type LoopStep,
   type ServedModelCall,
   type StartedRecord,
   type StopReason,
   type TranscriptRef,
 } from './loop-timeline.ts'
-import type { CallDetail, LeadMove, LoopStepResult, SavedFile } from './loop-call-facts.ts'
+import { redact } from '../redact.ts'
+import type {
+  CallDetail,
+  HeldLead,
+  LeadMove,
+  LoopStepResult,
+  SavedFile,
+} from './loop-call-facts.ts'
 import {
-  NOT_RECORDED,
+  endDetailOf,
+  endRows,
+  type LoopEndRow,
+  type LoopEndStepRow,
+  type StoredEndStep,
+} from './loop-end-reader.ts'
+import {
+  END_ENDED_EVENT,
+  END_STARTED_EVENT,
+  endEndedSchema,
+  endStartedSchema,
+  type LoopEndDetail,
+} from './loop-end.ts'
+import { phaseSpanOf, spanOf, type AgentRef, type LoopSpan } from './loop-span.ts'
+import {
+  cleanTexts,
   type AtomicState,
   type NotRecorded,
   type RunTimelineEvent,
@@ -43,27 +66,10 @@ export interface LoopStepRow {
   readonly result: LoopStepResult | null
 }
 
-/** The time a group of steps covers. `unknown`: a step in it never finished, so it has no end. */
-export interface LoopSpan {
-  readonly kind: 'recorded'
-  readonly outcome: 'running' | 'succeeded' | 'failed' | 'stopped'
-  readonly startedAt: number
-  readonly end:
-    | { readonly kind: 'at'; readonly at: number }
-    | { readonly kind: 'running' }
-    | { readonly kind: 'unknown'; readonly lastSeenAt: number }
-}
-
 export interface LoopTurnRow {
   readonly id: string
   readonly name: string
   readonly state: LoopSpan
-}
-
-/** An agent as other rows name it. `id` tells the same-named sub-workers of a resumed run apart. */
-export interface AgentRef {
-  readonly id: string
-  readonly name: string
 }
 
 /** One agent's summary. Its turns, and their steps, are read on their own. */
@@ -84,6 +90,42 @@ export interface LoopPhase {
   readonly state: LoopSpan | NotRecorded
   /** The Root, then every sub-worker by start time. */
   readonly agents: readonly LoopAgentRow[]
+  /** "End the loop", one per attempt that recorded its end. */
+  readonly ends: readonly LoopEndRow[]
+}
+
+type DetailOf<K extends LoopEndDetail['kind']> = Extract<LoopEndDetail, { kind: K }>
+type Proof = DetailOf<'open_proofs_settled'>['proofs'][number]
+/** An agent that was still working when the loop stopped. The rest is null when its start was not recorded. */
+interface RemainingAgent {
+  readonly agentId: string
+  readonly row: LoopAgentRow | null
+  readonly work: Pick<AgentStart, 'role' | 'area' | 'route' | 'lead'> | null
+}
+/** One atomic step of "End the loop". */
+export interface LoopEndPage {
+  readonly phase: 'end_the_loop'
+  readonly row: LoopEndStepRow
+  readonly parent: Pick<LoopEndRow, 'key' | 'name'>
+  /** Null until it ended. */
+  readonly detail:
+    | DetailOf<'stop_reason_recorded'>
+    | {
+        readonly kind: 'remaining_agents_stopped'
+        readonly agents: readonly RemainingAgent[]
+      }
+    | {
+        readonly kind: 'open_proofs_settled'
+        readonly proofs: readonly (Omit<Proof, 'agentId'> & { readonly agent: string })[]
+      }
+    | {
+        readonly kind: 'results_saved'
+        readonly unsettled: readonly HeldLead[] | null
+        readonly untestedCount: number | null
+        /** A later attempt of the run saved its own list over this one's. */
+        readonly replaced: boolean
+      }
+    | null
 }
 
 /** A part of the durable transcript a step points to, or why it cannot be shown. */
@@ -129,6 +171,12 @@ export type TurnStepDetail =
       /** Null when the call returned no response. */
       readonly served: ServedModelCall | null
       readonly saved: SavedTranscript<Pick<SavedTurn, 'reasoning' | 'reply'>>
+    }
+  | {
+      readonly kind: 'context_restarted'
+      readonly reason: RestartReason
+      /** Null when the restart did not succeed. */
+      readonly carriedOver: string | null
     }
   | (CallPage & {
       readonly kind: 'tool_called'
@@ -203,10 +251,16 @@ interface ReadAgent {
   readonly steps: readonly ReadStep[]
 }
 
+type Clean = (text: string) => string
+
 function readRecords(events: readonly RunTimelineEvent[]) {
   const steps = new Map<string, StoredStep>()
   const systemPrompts = new Map<string, SavedFile>()
+  const ends = new Map<string, StoredEndStep>()
+  const attempts = new Set<string>()
   const lostByAttempt = new Map<string, number>()
+  const noteEnded = ({ attemptId, lostWrites }: { attemptId: string; lostWrites: number }) =>
+    lostByAttempt.set(attemptId, Math.max(lostByAttempt.get(attemptId) ?? 0, lostWrites))
   let unreadableRecords = 0
   for (const event of events) {
     if (event.kind === ENDED_EVENT) {
@@ -217,20 +271,38 @@ function readRecords(events: readonly RunTimelineEvent[]) {
       }
       const record = parsed.data
       steps.set(record.stepId, { kind: 'ended', record })
-      const lost = Math.max(lostByAttempt.get(record.attemptId) ?? 0, record.lostWrites)
-      lostByAttempt.set(record.attemptId, lost)
+      attempts.add(record.attemptId)
+      noteEnded(record)
     } else if (event.kind === STARTED_EVENT) {
       const parsed = startedSchema.safeParse(event.detail)
-      if (parsed.success) steps.set(parsed.data.stepId, { kind: 'open', record: parsed.data })
-      else unreadableRecords += 1
+      if (parsed.success) {
+        steps.set(parsed.data.stepId, { kind: 'open', record: parsed.data })
+        attempts.add(parsed.data.attemptId)
+      } else unreadableRecords += 1
     } else if (event.kind === SYSTEM_PROMPT_EVENT) {
       const parsed = systemPromptSchema.safeParse(event.detail)
       if (parsed.success) systemPrompts.set(parsed.data.systemPromptId, parsed.data.file)
       else unreadableRecords += 1
+    } else if (event.kind === END_ENDED_EVENT) {
+      const { data: record } = endEndedSchema.safeParse(event.detail)
+      if (record) {
+        ends.set(record.stepId, { kind: 'ended', record })
+        attempts.add(record.attemptId)
+        noteEnded(record)
+      } else unreadableRecords += 1
+    } else if (event.kind === END_STARTED_EVENT) {
+      const { data: record } = endStartedSchema.safeParse(event.detail)
+      if (record) {
+        ends.set(record.stepId, { kind: 'open', record })
+        attempts.add(record.attemptId)
+      } else unreadableRecords += 1
     }
   }
   const lostWrites = [...lostByAttempt.values()].reduce((sum, lost) => sum + lost, 0)
-  return { steps: [...steps.values()], systemPrompts, lostWrites, unreadableRecords }
+  return {
+    ...{ steps: [...steps.values()], ends: [...ends.values()], attempts: [...attempts] },
+    ...{ systemPrompts, lostWrites, unreadableRecords },
+  }
 }
 
 /** The Root is one agent through every attempt; a sub-worker belongs to the attempt that started it. */
@@ -251,6 +323,7 @@ export class LoopReader {
   private readonly runIsExecuting: boolean
   private readonly systemPrompts: ReadonlyMap<string, SavedFile>
   private readonly attempts: readonly string[]
+  private readonly ends: readonly StoredEndStep[]
   /** By `agentKeyOf`. */
   private readonly agents: ReadonlyMap<string, ReadAgent>
   private readonly steps = new Map<string, ReadStep>()
@@ -267,12 +340,14 @@ export class LoopReader {
 
   /** Only an executing run, in its latest attempt, can have a running step. */
   constructor(events: readonly RunTimelineEvent[], runIsExecuting: boolean) {
-    const { steps, systemPrompts, lostWrites, unreadableRecords } = readRecords(events)
+    const { steps, ends, attempts, ...read } = readRecords(events)
+    const { systemPrompts, lostWrites, unreadableRecords } = read
     this.lostWrites = lostWrites
     this.unreadableRecords = unreadableRecords
     this.runIsExecuting = runIsExecuting
     this.systemPrompts = systemPrompts
-    this.attempts = [...new Set(steps.map(({ record }) => record.attemptId))]
+    this.attempts = attempts
+    this.ends = ends
     const byAgent = Map.groupBy(steps, ({ record }) => agentKeyOf(record.attemptId, record.agentId))
     this.agents = new Map([...byAgent].map(([key, own]) => [key, this.readAgent(own)]))
     for (const { row, steps: own } of this.agents.values())
@@ -319,13 +394,68 @@ export class LoopReader {
     })
   }
 
-  /** The phase with its agents' summaries: no turn and no step. */
-  phase(): LoopPhase {
+  /** The phase with its agents' summaries: no turn, and no step but the end's. */
+  phase(clean: Clean = text => redact(text)): LoopPhase {
     const agents = [...this.agents.values()]
       .map(({ row }) => row)
       .sort((a, b) => rootFirst(a, b) || a.state.startedAt - b.state.startedAt)
     const head = { kind: 'loop', key: 'continuous_loop', name: 'Continuous loop' } as const
-    return { ...head, state: phaseSpanOf(agents.map(({ state }) => state)), agents }
+    const ends = endRows(this.ends, this.attempts, this.runIsExecuting, clean)
+    return {
+      ...head,
+      state: phaseSpanOf([...agents, ...ends].map(({ state }) => state)),
+      agents,
+      ends,
+    }
+  }
+
+  /** One step of "End the loop", or null when the loop recorded no such step. */
+  endPage(stepId: string, clean: Clean): LoopEndPage | null {
+    const step = this.ends.find(({ record }) => record.stepId === stepId)
+    if (!step) return null
+    const { attemptId } = step.record
+    for (const { key, name, steps } of endRows(
+      ...([this.ends, this.attempts, this.runIsExecuting, clean] as const),
+    )) {
+      const row = steps.find(candidate => candidate.stepId === stepId)
+      if (!row) continue
+      const detail = this.endDetailIn(attemptId, endDetailOf(step, clean), clean)
+      return { phase: 'end_the_loop', row, parent: { key, name }, detail }
+    }
+    return null
+  }
+
+  private endDetailIn(
+    attemptId: string,
+    detail: LoopEndDetail | null,
+    clean: Clean,
+  ): LoopEndPage['detail'] {
+    switch (detail?.kind) {
+      case undefined:
+        return null
+      case 'stop_reason_recorded':
+        return detail
+      case 'remaining_agents_stopped': {
+        const agents = detail.agentIds.map((agentId): RemainingAgent => {
+          const agent = this.agents.get(agentKeyOf(attemptId, agentId))
+          const start = agent?.steps.find(({ row }) => row.kind === 'agent_started')
+          const step = start?.stored.record.step
+          if (!agent || step?.kind !== 'agent_started')
+            return { agentId, row: agent?.row ?? null, work: null }
+          const { role, area, route, lead } = step
+          return { agentId, row: agent.row, work: cleanTexts({ role, area, route, lead }, clean) }
+        })
+        return { kind: detail.kind, agents }
+      }
+      case 'open_proofs_settled': {
+        const proofs = detail.proofs.map(({ agentId, ...proof }) => ({
+          ...{ ...proof, agent: this.refIn(attemptId, agentId)?.name ?? agentId },
+        }))
+        return { kind: detail.kind, proofs }
+      }
+      case 'results_saved':
+        return { ...detail, replaced: this.savedAfter(attemptId) }
+    }
   }
 
   /** One agent's turns, and its steps before and after them; null when the run recorded no such agent. */
@@ -338,7 +468,7 @@ export class LoopReader {
       ([id, steps]): LoopTurn => ({
         id,
         name: this.turnNameOf(steps[0]!.stored.record),
-        state: spanOf(steps),
+        state: spanOf(steps.map(({ row }) => row)),
         stepIds: steps.map(({ row }) => row.stepId),
       }),
     )
@@ -371,6 +501,16 @@ export class LoopReader {
     }
   }
 
+  private savedAfter(attemptId: string): boolean {
+    const later = this.attempts.slice(this.attempts.indexOf(attemptId) + 1)
+    return this.ends.some(
+      step =>
+        step.kind === 'ended' &&
+        step.record.detail.kind === 'results_saved' &&
+        later.includes(step.record.attemptId),
+    )
+  }
+
   private promptOf(id: string): SavedPrompt {
     const file = this.systemPrompts.get(id)
     return file === undefined
@@ -386,9 +526,11 @@ export class LoopReader {
     const steps = own
       .map(stored => ({ stored, row: this.rowOf(stored, stop) }))
       .sort((a, b) => a.row.startedAt - b.row.startedAt)
-    const span = spanOf(steps)
+    const span = spanOf(steps.map(({ row }) => row))
     if (agentId === ROOT_AGENT_ID) {
-      const turns = new Set(own.map(({ record }) => turnIdOf(record))).size
+      // A turn the run stopped in right after a restart never reached the model.
+      const inTurns = own.filter(({ record }) => record.step.kind !== 'context_restarted')
+      const turns = new Set(inTurns.map(({ record }) => turnIdOf(record))).size
       const name = `Root (${turns} ${turns === 1 ? 'turn' : 'turns'})`
       const finished = steps.some(({ row }) => row.result?.kind === 'accepted')
       const ending = { stop: cutOffOf(span, steps), finished, confirmed: confirmedIn(steps) }
@@ -474,6 +616,7 @@ export class LoopReader {
         return step
       case 'updates_read':
       case 'model_asked':
+      case 'context_restarted':
       case 'tool_called':
       case 'relayed_tool_called':
         return null
@@ -509,6 +652,10 @@ export class LoopReader {
             ? SHARED_CALL_ID
             : savedCall(readTurn(step.turn), toolCallId),
         }
+      }
+      case 'context_restarted': {
+        const carriedOver = result?.kind === step.kind ? result.carriedOver : null
+        return { kind: step.kind, reason: step.reason, carriedOver }
       }
       case 'relayed_tool_called': {
         const { kind, toolName, argv } = step
@@ -614,55 +761,6 @@ function unstopped(span: LoopSpan, live: boolean): LoopSpan {
   const lastSeenAt =
     end.kind === 'at' ? end.at : 'lastSeenAt' in end ? end.lastSeenAt : span.startedAt
   return { ...span, outcome: 'failed', end: { kind: 'unknown', lastSeenAt } }
-}
-
-/** `steps` has at least one. */
-function spanOf(steps: readonly ReadStep[]): LoopSpan {
-  let startedAt = Infinity
-  let lastSeenAt = -Infinity
-  const seen = new Set<LoopStepState['kind']>()
-  for (const { row } of steps) {
-    seen.add(row.state.kind)
-    startedAt = Math.min(startedAt, row.startedAt)
-    const took = 'durationMs' in row.state ? row.state.durationMs : 0
-    lastSeenAt = Math.max(lastSeenAt, row.startedAt + took)
-  }
-  const outcome =
-    seen.has('failed') || seen.has('did_not_finish')
-      ? 'failed'
-      : seen.has('running')
-        ? 'running'
-        : seen.has('stopped')
-          ? 'stopped'
-          : 'succeeded'
-  const end = seen.has('running')
-    ? ({ kind: 'running' } as const)
-    : seen.has('did_not_finish')
-      ? ({ kind: 'unknown', lastSeenAt } as const)
-      : ({ kind: 'at', at: lastSeenAt } as const)
-  return { kind: 'recorded', outcome, startedAt, end }
-}
-
-/** A failure anywhere marks the phase; a sub-worker that was only cut off does not, so the first agent's end decides. */
-function phaseSpanOf(agents: readonly LoopSpan[]): LoopSpan | NotRecorded {
-  const first = agents[0]
-  if (!first) return NOT_RECORDED
-  const has = (outcome: LoopSpan['outcome']) => agents.some(agent => agent.outcome === outcome)
-  const outcome = has('failed') ? 'failed' : has('running') ? 'running' : first.outcome
-  const running = agents.find(({ end }) => end.kind === 'running')
-  const ends = agents.map(({ end, startedAt }) =>
-    end.kind === 'at' ? end.at : end.kind === 'unknown' ? end.lastSeenAt : startedAt,
-  )
-  const last = Math.max(...ends)
-  return {
-    ...{ kind: 'recorded', outcome },
-    startedAt: Math.min(...agents.map(({ startedAt }) => startedAt)),
-    end: running
-      ? running.end
-      : agents.some(({ end }) => end.kind === 'unknown')
-        ? { kind: 'unknown', lastSeenAt: last }
-        : { kind: 'at', at: last },
-  }
 }
 
 const NO_REPLY = { kind: 'unavailable', reason: 'The model returned no reply.' } as const

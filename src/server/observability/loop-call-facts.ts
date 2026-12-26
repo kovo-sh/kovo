@@ -11,21 +11,23 @@ const count = z.number().int().nonnegative()
 export const savedFileSchema = z.strictObject({ path: z.string(), bytes: count })
 export type SavedFile = z.infer<typeof savedFileSchema>
 
+/** The host's or the kernel's own reason code, and what the verdict rests on. */
+export const rejectedSchema = z.strictObject({
+  kind: z.literal('rejected'),
+  reasonCode: z.string(),
+  witness: z.strictObject({
+    /** The host's structured witness; `none` when it attached none. */
+    kind: z.string(),
+    round: z.union([z.literal(1), z.literal(2)]),
+    /** The settlement stage that rejected it. */
+    stage: z.string().nullable(),
+  }),
+})
+
 export const callResultSchema = z.discriminatedUnion('kind', [
   /** `scored` is false when the board already held a confirmation on the same evidence. */
   z.strictObject({ kind: z.literal('confirmed'), receiptId: z.string(), scored: z.boolean() }),
-  /** The host's or the kernel's own reason code, and what the verdict rests on. */
-  z.strictObject({
-    kind: z.literal('rejected'),
-    reasonCode: z.string(),
-    witness: z.strictObject({
-      /** The host's structured witness; `none` when it attached none. */
-      kind: z.string(),
-      round: z.union([z.literal(1), z.literal(2)]),
-      /** The settlement stage that rejected it. */
-      stage: z.string().nullable(),
-    }),
-  }),
+  rejectedSchema,
   z.strictObject({ kind: z.literal('refused'), reason: z.string() }),
   z.strictObject({ kind: z.literal('held_back'), reason: z.string() }),
   z.strictObject({ kind: z.literal('exit'), code: z.number().int() }),
@@ -70,6 +72,10 @@ const leadMoveSchema = z.strictObject({
 })
 /** What a call did to one lead of the board. */
 export type LeadMove = z.infer<typeof leadMoveSchema>
+
+export const heldLeadSchema = z.strictObject({ seq: count, route: z.string().nullable() })
+/** A board lead left unsettled: by the agent that held it, or by the whole loop. */
+export type HeldLead = z.infer<typeof heldLeadSchema>
 
 const callDetailSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('shell') }),

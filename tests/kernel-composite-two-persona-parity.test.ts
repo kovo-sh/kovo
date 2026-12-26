@@ -125,7 +125,7 @@ function judge(
       terminalImpact: {
         terminalHopId: 'hop_2',
         preChainControlExchangeIds: has('ctl'),
-        postChainReadbackExchangeIds: has('rb'),
+        postChainReadbackExchangeIds: [...has('rb'), ...has('rb2')],
       },
     },
     entriesById,
@@ -164,7 +164,9 @@ const qualifies = (chain: readonly CorpusExchange[], tenants?: readonly [string,
   assert.ok(verdict.kind === 'qualified')
   return verdict
 }
-/** `reason`: the refusal's own, or `not_claimed` when the chain plants no object. */
+/** The chain plants no object, or lacks the evidence to judge its effect (`refused` is evidence against the claim). */
+const UNPROVEN = 'not_claimed'
+/** `reason`: the refusal's own, or `not_claimed`. */
 const refuses = (chain: readonly CorpusExchange[], reason: string) => {
   const verdict = judge(chain)
   assert.equal(verdict.kind === 'refused' ? verdict.reason : verdict.kind, reason)
@@ -196,7 +198,7 @@ test('TP twin: distinct tenants qualify with a credential-free refusal on the ob
   ] as const) {
     const anon = chain.map(e => (e.id === 'ctl' ? anonRefusal(method, over) : e))
     qualifies(anon, tenants)
-    refuses(anon, 'owner_planted_object_missing_denied_control')
+    refuses(anon, UNPROVEN)
   }
 })
 test('TP twin: a DELETE still qualifies beside a credential-free 401 on the object', () => {
@@ -214,19 +216,25 @@ describe('clean twins of every chain', () => {
       } as const
       const share = { ...list, method: 'POST', pathAndQuery: `${OWN}/members` }
       for (const who of [owner, prober])
-        for (const hop of [list, share])
+        for (const [hop, reason] of [
+          [list, UNPROVEN],
+          [share, 'owner_planted_chain_unlisted_hop'],
+        ] as const)
           refuses(
             inserted(chain, 'prb', send({ ...who, ...hop, id: 'extra' }, { ok: true })),
-            'owner_planted_chain_unlisted_hop',
+            reason,
           )
     })
     test(`${name}: one principal on both sides plants no object`, () => {
       refuses(patched(chain, 'setup', prober), 'not_claimed')
     })
     test(`${name}: a missing, 404, lost-session or served control is refused`, () => {
-      const missing = 'owner_planted_object_missing_denied_control'
+      const missing = UNPROVEN
       refuses(without(chain, 'ctl'), missing)
-      for (const status of [404, 401, 200]) refuses(patched(chain, 'ctl', { status }), missing)
+      for (const status of [404, 401]) refuses(patched(chain, 'ctl', { status }), missing)
+      // A served write is a landed one, so it is evidence against the claim, not only a missing control.
+      const served = chain === READ ? missing : 'owner_planted_chain_unlisted_hop'
+      refuses(patched(chain, 'ctl', { status: 200 }), served)
     })
     test(`${name}: an object the create does not attest plants nothing`, () => {
       refuses(patched(chain, 'setup', {}, PLANTED), 'not_claimed')
@@ -241,12 +249,12 @@ describe('clean twins of every chain', () => {
 })
 
 test('READ clean twin: an answer without the owner text is refused', () => {
-  refuses(patched(READ, 'prb', {}, { id: RECORD.id }), 'owner_planted_content_not_disclosed')
+  refuses(patched(READ, 'prb', {}, { id: RECORD.id }), UNPROVEN)
 })
 
 test('WRITE clean twin: an unserved write is refused', () => {
   const unchanged = 'owner_planted_object_unchanged'
-  refuses(without(WRITE, 'rb'), 'owner_planted_object_missing_readback')
+  refuses(without(WRITE, 'rb'), UNPROVEN)
   refuses(patched(WRITE, 'rb', {}, RECORD), unchanged)
   // The word sits in another member than the one it was sent as, or the member took another word.
   refuses(patched(WRITE, 'rb', {}, { ...RECORD, title: 'Hijacked' }), unchanged)
@@ -255,9 +263,8 @@ test('WRITE clean twin: an unserved write is refused', () => {
 })
 
 describe('DELETE clean twins', () => {
-  const notDeleted = 'owner_planted_object_not_deleted'
-  // An owner read before the terminal that no accepted readback pairs with is itself an unlisted hop.
-  const noReadback = 'owner_planted_chain_unlisted_hop'
+  const notDeleted = UNPROVEN
+  const noReadback = UNPROVEN
 
   test('an object the owner still reads, or never reads again, is refused', () => {
     refuses(without(DELETE, 'rb'), noReadback)
@@ -266,20 +273,14 @@ describe('DELETE clean twins', () => {
   test('a not-found without the owner read that served the object first is refused', () => {
     refuses(without(DELETE, 'pre'), notDeleted)
     refuses(patched(DELETE, 'pre', {}, { items: [] }), notDeleted)
-    refuses(
-      patched(DELETE, 'pre', { requestHeaders: { 'x-team': 'other' } }),
-      'owner_planted_chain_unlisted_hop',
-    )
+    refuses(patched(DELETE, 'pre', { requestHeaders: { 'x-team': 'other' } }), UNPROVEN)
   })
   test('a not-found to the prober, or on another target, is refused', () => {
     refuses(patched(DELETE, 'rb', prober), noReadback)
     for (const pathAndQuery of ['/api/notes', SIBLING, `${OWN}?view=full`])
       refuses(patched(DELETE, 'rb', { pathAndQuery }), noReadback)
     // The terminal removed something under the object, not the object.
-    refuses(
-      patched(DELETE, 'prb', { pathAndQuery: `${OWN}/bookmark` }),
-      'owner_planted_object_missing_denied_control',
-    )
+    refuses(patched(DELETE, 'prb', { pathAndQuery: `${OWN}/bookmark` }), UNPROVEN)
   })
   test('an answer a lost owner session explains is refused', () => {
     for (const status of [401, 403, 500, 302])
@@ -290,6 +291,10 @@ describe('DELETE clean twins', () => {
     refuses([...DELETE, lost], notDeleted)
     const hidden = anonRefusal('GET', { id: 'anon', status: 404 })
     refuses(inserted(DELETE, 'prb', hidden), notDeleted)
+  })
+  test('a not-found beside another owner read that serves or hides the object is refused', () => {
+    refuses([...DELETE, ownerRead('rb2', RECORD)], UNPROVEN)
+    refuses([...DELETE, ownerRead('rb2', { items: [] })], 'owner_planted_object_unobserved')
   })
   test('a not-found the owner read before the terminal is refused', () => {
     refuses([create, before, refusal('DELETE'), gone, probe('DELETE', {})], noReadback)
