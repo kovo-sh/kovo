@@ -86,6 +86,7 @@ describe('a sealed round beside the reads of its run', () => {
         return row === undefined ? null : { ...factOf([...row, { n: 3 }], 0), exchangeId: id }
       },
       isFlipped: () => isFlipped,
+      readAlone: () => assert.fail('an unattested read is never of a foreign fork'),
     })
 
   test('TP: reads elsewhere in the run rank the refused peer, and no reviewer sees them', () => {

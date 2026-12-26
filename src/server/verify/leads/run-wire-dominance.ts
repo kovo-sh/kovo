@@ -4,10 +4,13 @@
  * above the probe actor; beside a read probe, for a configured equal that no pair ranks, the actor's own refusal
  * (`isRestrictedOnWire`) and whatever withholds that peer (a shared-out route, a wire rank of the actor above it). All of
  * it rides as uncited run-wide exchanges (`claims.priorRunGrants`): it is no control of the round, and a reviewer's case file never lists it.
+ * Every lab fork copies one start state, so a rank read on another fork than the probe's holds for the probe too, unless an
+ * earlier write of that fork may have changed it (`RunWireView.readAlone`).
  * Pure over the decoded run rows; the caller reads whole exchanges.
  */
 import { leadOperationKeyCovers } from '../../core/url/lead-operation-key.ts'
 import { foldStatus } from '../../protocol/wire-outcome.ts'
+import { ranOnForeignFork } from '../policy-corroboration/fork-universe-scope.ts'
 import { NO_RUN_AUTHORITY, statePollutionOf } from '../policy-corroboration/state-pollution.ts'
 import {
   decodedRequestOf,
@@ -27,13 +30,15 @@ export interface RunWireView {
   readonly readExchange: (id: string) => KisFact | null
   /** A served write of the run changed what one of these principals may read there: the pair ranks nobody. */
   readonly isFlipped: (facts: readonly KisFact[]) => boolean
+  /** One recorded read as a capsule of its own, beside the earlier writes that may have changed it; `null`: unreadable. */
+  readonly readAlone: (read: KisFact) => KernelInputSnapshotV1 | null
 }
 
 const isPolicyRefusal = (r: RunWireSummary): boolean =>
   r.reading === 'refused_document' ||
   (r.reading === 'refused' && foldStatus(r.status).kind === 'forbidden')
 
-/** The run's object-free reads that served `peer` and refused `actor`, never the reverse, one pair per operation. */
+/** The run's object-free reads that served `peer` and refused `actor`, never the reverse: per operation, the first pair of each two universes. */
 function rankingPairsOf(
   rows: readonly RunWireSummary[],
   origin: string,
@@ -51,13 +56,16 @@ function rankingPairsOf(
     const { operationKey, target } = refused
     const onOperation = (r: RunWireSummary): boolean => r.operationKey === operationKey
     if (actorServed.some(onOperation) && peerRefused.some(onOperation)) continue
-    const win = peerServed.find(r => onOperation(r) && r.target.document === target.document)
-    if (win !== undefined && !pairs.has(operationKey)) pairs.set(operationKey, [win.id, refused.id])
+    for (const win of peerServed) {
+      if (!onOperation(win) || win.target.document !== target.document) continue
+      const key = JSON.stringify([operationKey, win.forkId, refused.forkId])
+      if (!pairs.has(key)) pairs.set(key, [win.id, refused.id])
+    }
   }
   return [...pairs.values()]
 }
 
-/** The actor's refusals on object-free reads the run never served it, one per operation. */
+/** The actor's refusals on object-free reads the run never served it: the first of each operation and universe. */
 function ownRefusalsOf(
   rows: readonly RunWireSummary[],
   origin: string,
@@ -67,11 +75,12 @@ function ownRefusalsOf(
     r => r.origin === origin && r.personaHandle === actor && r.isReadOperation && r.namesNoObject,
   )
   const served = new Set(own.flatMap(r => (r.reading === 'served' ? [r.operationKey] : [])))
-  const refused = new Map(
-    own.flatMap(r =>
-      isPolicyRefusal(r) && !served.has(r.operationKey) ? [[r.operationKey, r.id] as const] : [],
-    ),
-  )
+  const refused = new Map<string, string>()
+  for (const r of own) {
+    const key = JSON.stringify([r.operationKey, r.forkId])
+    if (isPolicyRefusal(r) && !served.has(r.operationKey) && !refused.has(key))
+      refused.set(key, r.id)
+  }
   return [...refused.values()]
 }
 
@@ -119,7 +128,7 @@ function withRunWideFacts(
 /** `snapshot` beside the run's own evidence of who outranks its probe actor (unchanged when the run recorded none). */
 export function withRunDominance(
   snapshot: KernelInputSnapshotV1,
-  { rows, readExchange, isFlipped }: RunWireView,
+  { rows, readExchange, isFlipped, readAlone }: RunWireView,
 ): KernelInputSnapshotV1 {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   const actor = probe?.actorPersona
@@ -138,7 +147,20 @@ export function withRunDominance(
   const pollution = pollutionOf(snapshot)
   const read = (ids: readonly string[]): readonly KisFact[] =>
     ids.flatMap(id => readExchange(id) ?? [])
-  /** The first of `evidence` that makes `holds` true, left out where it was flipped or costs the capsule its verdict. */
+  /**
+   * An earlier write on the read's own fork, which never reached the probe, may have changed what it was answered. A write
+   * of any other universe may have reached the probe itself, so the capsule already answers for it.
+   */
+  const movedOnItsFork = (read: KisFact): boolean => {
+    if (!ranOnForeignFork(read, [probe])) return false
+    const alone = readAlone(read)
+    if (alone === null) return true
+    const facts = alone.facts.filter(
+      f => f.exchangeId === alone.claims.probe || ranOnForeignFork(f, [probe]),
+    )
+    return pollutionOf({ ...alone, facts }) !== null
+  }
+  /** The first of `evidence` that makes `holds` true, left out where it was flipped, moved or costs the capsule its verdict. */
   const withFirst = (
     base: KernelInputSnapshotV1,
     evidence: readonly (readonly string[])[],
@@ -147,7 +169,7 @@ export function withRunDominance(
     if (holds(base)) return base
     for (const ids of evidence) {
       const facts = read(ids)
-      if (facts.length < ids.length || isFlipped(facts)) continue
+      if (facts.length < ids.length || isFlipped(facts) || facts.some(movedOnItsFork)) continue
       const next = withRunWideFacts(base, facts)
       if (pollutionOf(next) === pollution && holds(next)) return next
     }
