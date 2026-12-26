@@ -85,12 +85,13 @@ const sanitizeField = (k: string, v: string, shield: ValueShield): string =>
 const isCredentialNumber = (k: string, v: unknown): v is number =>
   typeof v === 'number' && isKisCredentialKey(k) && !isShortCredentialKey(k)
 
-/** Headers whose value is a URL reference: their query pairs keep their names. */
-const URL_HEADERS: ReadonlySet<string> = new Set(['location', 'content-location', 'referer'])
+/** Whether a header's value is one URL reference (RFC 9110 §8.7, §10.1.3, §10.2.2): its query pairs keep their names. */
+const isUrlField = (name: string): boolean =>
+  name === 'referer' || name === 'location' || name === 'content-location'
 
 /** One non-credential header value. */
 const sanitizePlainHeader = (name: string, v: string, shield: ValueShield): string =>
-  URL_HEADERS.has(name.toLowerCase()) ? redactUrlText(v, shield) : sanitizeText(v, shield)
+  isUrlField(name.toLowerCase()) ? redactUrlText(v, shield) : sanitizeText(v, shield)
 
 /** Sanitizes every depth. `path` holds only the ancestors of `v`, so a shared (acyclic) reference is still sanitized. */
 function sanitizeValue(
@@ -342,22 +343,6 @@ interface ExchangePlanes {
   readonly credentialFingerprint?: string | null | undefined
 }
 
-const SANITIZED_PLANES: ReadonlySet<string> = new Set([
-  'path',
-  'pathAndQuery',
-  'query',
-  'queryPairs',
-  'requestHeaders',
-  'requestBody',
-  'requestJson',
-  'responseHeaders',
-  'responseBody',
-  'responseJson',
-  'responseBinary',
-  'responseBodyBase64',
-  'credentialFingerprint',
-] satisfies readonly (keyof ExchangePlanes)[])
-
 /** The recorded `Content-Type` alone, as a single-value header bag (a repeated one is its RFC 9110 combination). */
 const contentTypeOf = (h: WireHeadersLike | null | undefined): NonNullable<HeaderBag> =>
   Object.fromEntries(
@@ -375,7 +360,11 @@ function isFormBody(declared: NonNullable<HeaderBag>, text: string): boolean {
 }
 
 /** One recorded text body with its named credential fields sealed in place, before any free-text scrub. */
-function sealBodyFields(text: string, declared: NonNullable<HeaderBag>, shield: ValueShield): string {
+function sealBodyFields(
+  text: string,
+  declared: NonNullable<HeaderBag>,
+  shield: ValueShield,
+): string {
   const { sealSlot, sealText } = shield
   if (isJsonText(text))
     return sealBodyTextFields(text, 'opaque', {
@@ -393,7 +382,11 @@ function sealBodyFields(text: string, declared: NonNullable<HeaderBag>, shield: 
   const multipart = sealMultipartBody(text, declared, part =>
     part.name !== null && isKisCredentialKey(part.name)
       ? sealSlot(part.rawBody)
-      : sealBodyFields(part.rawBody, { 'content-type': part.partContentType ?? 'text/plain' }, shield),
+      : sealBodyFields(
+          part.rawBody,
+          { 'content-type': part.partContentType ?? 'text/plain' },
+          shield,
+        ),
   )
   switch (multipart.kind) {
     case 'sealed':
@@ -438,6 +431,27 @@ function sealShortCredentials(
   })
 }
 
+/** An arm without the planes {@link sanitizeExchangePlanes} rewrites: its ids, actors, order stamps and custody. */
+function ownFieldsOf(arm: ExchangePlanes): object {
+  const {
+    path: _path,
+    pathAndQuery: _pathAndQuery,
+    query: _query,
+    queryPairs: _queryPairs,
+    requestHeaders: _requestHeaders,
+    requestBody: _requestBody,
+    requestJson: _requestJson,
+    responseHeaders: _responseHeaders,
+    responseBody: _responseBody,
+    responseJson: _responseJson,
+    responseBinary: _responseBinary,
+    responseBodyBase64: _responseBodyBase64,
+    credentialFingerprint: _credentialFingerprint,
+    ...own
+  } = arm
+  return own
+}
+
 /**
  * Every host record kept as it is beside the sanitized wire planes: claims, personas, canaries, each arm's own fields and
  * the signed database reads of the ledger. A value one of them holds is never sealed on the wire alone.
@@ -456,8 +470,7 @@ function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
       add(x)
   }
   add(kept)
-  for (const arm of arms)
-    for (const [name, v] of Object.entries(arm)) if (!SANITIZED_PLANES.has(name)) add(v)
+  for (const arm of arms) add(ownFieldsOf(arm))
   for (const { observation: o } of bindingLedger?.entries ?? [])
     if (o.kind === 'db_create_span') add(o.span)
   for (const { claim } of bindingLedger?.refusals ?? [])
@@ -469,9 +482,10 @@ function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
 function collectingShield(canaries: readonly string[], out: Set<string>): ValueShield {
   const keep = (v: string): string => (out.add(v), v)
   const scan = (text: string): string => {
-    for (const shape of [JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE])
-      // @syntactic-regex: redaction `JWT_RE` / `KNOWN_CREDENTIAL_TOKEN_RE` — the shapes `redact()` scrubs
-      for (const [token] of text.matchAll(shape)) out.add(token)
+    // @syntactic-regex: redaction `JWT_RE` — a shape `redact()` scrubs
+    for (const [token] of text.matchAll(JWT_RE)) out.add(token)
+    // @syntactic-regex: redaction `KNOWN_CREDENTIAL_TOKEN_RE` — a shape `redact()` scrubs
+    for (const [token] of text.matchAll(KNOWN_CREDENTIAL_TOKEN_RE)) out.add(token)
     return text
   }
   return { canaries, sealSlot: keep, sealText: scan, redact: v => v }

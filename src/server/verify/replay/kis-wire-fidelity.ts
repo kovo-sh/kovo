@@ -28,10 +28,8 @@ const PLACEHOLDER = '[redacted]'
 /** The one minted fingerprint spelling: every char is unreserved, so a value reads the same in a JSON string, a header, a
  * cookie, a multipart part and a (percent-encoded) URL or form. */
 const FINGERPRINT_PREFIX = 'kis-fp-'
-// @syntactic-regex: canary `fingerprintOf()` grammar (its `kis-fp:` spelling is read from older capsules, never minted)
-const FINGERPRINT_RE = /^kis-fp[-:](?:[0-9a-f]{16}|[g-v]{16})$/
-// @syntactic-regex: canary `fingerprintOf()` grammar plus the broker's named scrub placeholders `[redacted:<slot>]`
-const SEALED_RUN_RE = /kis-fp[-:](?:[0-9a-f]{16}(?![0-9a-f])|[g-v]{16}(?![g-v]))|\[redacted:[^\]\s"'&;]+\]/g
+// @syntactic-regex: canary `fingerprintOf()` grammar (`kis-fp:` is read from older capsules) plus the broker's `[redacted:<slot>]`
+const SEALED_RE = /kis-fp[-:](?:[0-9a-f]{16}|[g-v]{16})|\[redacted:[^\]\s"'&;]+\]/g
 
 /** The digest spelled in letters alone (`g`..`v`, disjoint from hex). */
 const inLetters = (hex: string): string =>
@@ -43,7 +41,7 @@ const inLetters = (hex: string): string =>
  * word-like credential never turns into a handle on replay.
  */
 export function fingerprintOf(value: string): string {
-  if (value === '' || FINGERPRINT_RE.test(value)) return value
+  if (value === '' || isSealedWhole(value)) return value
   const hex = createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16)
   // @syntactic-regex: rfc RFC 5234 DIGIT / upper-case ALPHA
   return `${FINGERPRINT_PREFIX}${/[0-9A-Z]/.test(value) ? hex : inLetters(hex)}`
@@ -51,13 +49,16 @@ export function fingerprintOf(value: string): string {
 
 /** `[start, end)` of every sealed value in `text`: fingerprints and named scrub placeholders, which hold no secret. */
 export const sealedSpansOf = (text: string): readonly (readonly [number, number])[] =>
-  // @syntactic-regex: canary `SEALED_RUN_RE`
-  [...text.matchAll(SEALED_RUN_RE)].map(m => [m.index, m.index + m[0].length] as const)
+  // @syntactic-regex: canary `SEALED_RE`
+  [...text.matchAll(SEALED_RE)].map(m => [m.index, m.index + m[0].length] as const)
+
+/** Whether `value` is one sealed value and nothing else. */
+const isSealedWhole = (value: string): boolean =>
+  sealedSpansOf(value).some(([start, end]) => start === 0 && end === value.length)
 
 /** Whether the whole value is a scrub placeholder (a hidden value equals nothing: it is never fingerprinted). */
 export const isScrubPlaceholder = (value: string): boolean =>
-  value === PLACEHOLDER ||
-  (value.startsWith('[redacted:') && sealedSpansOf(value).some(([, end]) => end === value.length))
+  value === PLACEHOLDER || (value.startsWith('[') && isSealedWhole(value))
 
 const shieldToken = (i: number): string => `KISCANARYSHIELD${i}X`
 // @syntactic-regex: canary `shieldToken()` — host-minted shield-token grammar (its exact inverse), not semantic
@@ -274,7 +275,11 @@ export const isJsonText = (text: string): boolean => tryParseJson(text) !== unde
  * A recorded text body with each field `seal` rewrites replaced in place, every other byte verbatim: a whole JSON
  * document's strings and named numbers (never a member name), or a urlencoded form's pairs.
  */
-export function sealBodyTextFields(text: string, shape: BodyFieldShape, seal: BodyTextSeal): string {
+export function sealBodyTextFields(
+  text: string,
+  shape: BodyFieldShape,
+  seal: BodyTextSeal,
+): string {
   if (isJsonText(text)) {
     const decoded = (raw: string): string => JSON.parse(`"${raw}"`) as string
     const leaf = (raw: string): string => {

@@ -108,9 +108,7 @@ test('the facade binds the kernel masked-credential predicate into the one kis-s
     never,
     'no unmasked credential: identical projection',
   )
-  const masked = snapshot([
-    fact({ exchangeId: 'm1', requestHeaders: { authorization: '***' } }),
-  ])
+  const masked = snapshot([fact({ exchangeId: 'm1', requestHeaders: { authorization: '***' } })])
   assert.equal(sanitizeKernelInputSnapshot(masked).facts[0]!.requestHeaders!.authorization, '***')
   const raw = sanitizeKernelInputSnapshotWith(() => false, masked).facts[0]!.requestHeaders!
     .authorization!

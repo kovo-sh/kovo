@@ -306,7 +306,15 @@ test('an empty credential stays empty and a scrub placeholder stays hidden', () 
 
 test('a repeated query name survives capture -> sanitize -> JSON -> hydrate; a unique one stays a record', () => {
   const at = (exchangeId: string, seq: number, path: string, query: Record<string, string>) => ({
-    ...{ exchangeId, seq, path, query, origin: 'http://127.0.0.1:4000', method: 'GET', status: 200 },
+    ...{
+      exchangeId,
+      seq,
+      path,
+      query,
+      origin: 'http://127.0.0.1:4000',
+      method: 'GET',
+      status: 200,
+    },
     ...{ actorPersona: 'alice', actorTenant: 't-a', responseBody: '{}' },
   })
   const repeated = at('x2', 2, '/api/items?tag=a%2Db&tag=b&pwd=s3cr3t-a', {
