@@ -6,7 +6,8 @@
  *    closed terminal, proven by wire provenance alone.
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
- * opaque id, is not told from content. A chain with other reads and a `404` control are not claimed here.
+ * opaque id, is not told from content; nor is an object that vanishes on its own before the owner's last read (a lifetime
+ * that ran out, a read limit no answer counts down). A chain with other reads and a `404` control are not claimed here.
  */
 import {
   decodeRequestArgsMeta,
@@ -223,6 +224,30 @@ function answersAsObjectId(e: Entry, id: string): boolean {
   }
   const whole = reading.kind === 'parsed' && walkJson(reading.value, add) === 'complete'
   return whole && readings.length > 0 && readings.every(Boolean)
+}
+/** An ISO 8601 date or date-time. */
+const isIsoInstant = (v: string): boolean => {
+  const at = new Date(v)
+  return (
+    v.length >= 10 && !Number.isNaN(at.getTime()) && at.toISOString().startsWith(v.slice(0, 10))
+  )
+}
+/**
+ * Whether two successive answers are one, member by member: only an instant may move, and only forward. No key name excuses
+ * a change: a read counter, a used flag or a shortened lifetime shows that reading uses the object up.
+ */
+function answersAlike(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a === 'string' && typeof b === 'string')
+    return isIsoInstant(a) && isIsoInstant(b) && Date.parse(a) < Date.parse(b)
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const members = new Map<string, unknown>(Object.entries(b))
+  const was = Object.entries(a)
+  return (
+    Array.isArray(a) === Array.isArray(b) &&
+    was.length === members.size &&
+    was.every(([k, v]) => members.has(k) && answersAlike(v, members.get(k)))
+  )
 }
 /** The members of `values` that can only be content or an id: prose, or a minted-id shape, never a flag or an enum. */
 const contentOf = (values: readonly string[]): ReadonlySet<string> =>
@@ -628,7 +653,8 @@ export const plantedContentOf = (setup: Entry): readonly string[] => [
  *    An answer that does not show the object is unobserved state, never a change;
  *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
  *    the same wire request answered not-found after it. One served read may itself use the object up (a credential shown
- *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state.
+ *    once), so the owner reads it at least twice before the terminal, one after the other, and every answer holds one state
+ *    (`answersAlike`).
  *    No sign of a lost session may explain the not-found: no refusal of the owner, and no earlier not-found to a
  *    credential-free caller of the same target.
  */
@@ -713,7 +739,11 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     last !== undefined &&
     before(baseline, last) &&
     baselines.every(showsObject) &&
-    new Set(baselines.map(e => readbackStateFingerprint(e.step))).size === 1
+    new Set(baselines.map(e => readbackStateFingerprint(e.step))).size === 1 &&
+    baselines.every((e, i) => {
+      const [was, now] = [readResponseJson(baselines[i - 1] ?? e), readResponseJson(e)]
+      return was.kind === 'parsed' && now.kind === 'parsed' && answersAlike(was.value, now.value)
+    })
   const listed = [setup, term, control, readback, ...(isReread ? baselines : [baseline])]
   const strays = sealed.rows.map(r => r.e).filter(e => !listed.includes(e))
   const isStray = (e: E): boolean =>

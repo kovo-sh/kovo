@@ -12,7 +12,8 @@
  *     token, never the record's id, as a `path` segment or a `query` value. The token's holder is let in by design.
  *   - `useUpByReading` (any terminal, rebuilt as an idempotent `DELETE` that removed nothing): the owner's own reads before
  *     it use the record up, so their next read answers 410. `shown_once`: one read is enough. `view_limit`: the second is,
- *     and each answer counts the views left. The record moves to a credential collection, where such records live.
+ *     and each answer counts the views left. `read_counter`: it counts the reads instead, under a volatile name. The record
+ *     moves to a credential collection, where such records live.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'composite_receipt', input: <corpus case> }`, replayed by `replayCase`
  * (`tp-invariance-replay.mts`) in `tests/composite-authz-adapter-owner-planted-clean-twins.test.ts`.
@@ -33,7 +34,7 @@ import {
 export const R305_BP_VARIANTS = {
   leaveOwnerRecordUnwritten: ['pending_baseline', 'empty_readback'],
   presentMintedLink: ['path', 'query'],
-  useUpByReading: ['shown_once', 'view_limit'],
+  useUpByReading: ['shown_once', 'view_limit', 'read_counter'],
 } as const
 export type R305BpMutatorName = keyof typeof R305_BP_VARIANTS
 type UnwrittenV = (typeof R305_BP_VARIANTS)['leaveOwnerRecordUnwritten'][number]
@@ -143,6 +144,7 @@ const useUpByReading =
     const answers: { readonly [K in UsedUpV]: readonly Rec[] } = {
       shown_once: [record],
       view_limit: [1, 0].map(left => ({ ...record, views_left: left })),
+      read_counter: [1, 2].map(seen => ({ ...record, seen_count: seen })),
     }
     const collection = String(setup.pathAndQuery)
     const moved = (path: unknown): string => String(path).replace(collection, '/api/credentials')
