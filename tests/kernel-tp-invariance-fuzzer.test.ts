@@ -1,6 +1,7 @@
 /**
  * TP-invariance + mirror-decoy fuzzer (`scripts/kernel-tp-invariance-fuzzer.mts`; transforms in
- * `scripts/lib/tp-invariance-transforms.mts`, engine + shrink-only baseline in `scripts/lib/tp-invariance-engine.mts`).
+ * `scripts/lib/tp-invariance-transforms.mts`, engine in `scripts/lib/tp-invariance-engine.mts`,
+ * shrink-only baseline in `scripts/lib/tp-invariance-baseline.mts`).
  *
  * - Registry: >= 40 single transforms over all 6 axes + the 26 empirical `T01`-`T26`, unique ids, a deterministic
  *   cross-axis pairwise matrix and the top-10 empirical stacks.
@@ -27,20 +28,22 @@ import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.
 import {
   applyStack,
   applyToFixture,
-  BASELINE_SCHEMA,
-  diffBaseline,
   discoverFixtures,
-  GATE_SEED,
   kernelEvaluate,
-  nextBaseline,
-  parseBaseline,
   runFuzz,
-  SAMPLER,
   type Evaluate,
   type Fixture,
   type FuzzRun,
-  type TpInvarianceBaseline,
 } from '../scripts/lib/tp-invariance-engine.mts'
+import {
+  BASELINE_SCHEMA,
+  diffBaseline,
+  GATE_SEED,
+  nextBaseline,
+  parseBaseline,
+  SAMPLER,
+  type TpInvarianceBaseline,
+} from '../scripts/lib/tp-invariance-baseline.mts'
 import {
   buildReport,
   renderDeathMap,

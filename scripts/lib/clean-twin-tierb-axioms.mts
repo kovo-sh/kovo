@@ -19,7 +19,7 @@
  * `unrealizedAxioms`, so a vacuous pass is visible. Bound: anchors x edits, both finite per seed (no sampling).
  */
 import { cutResponseBodies, type FuzzVerdict } from './clean-twin-mutator.mts'
-import type { CleanTwinPool } from './clean-twin-worker-pool.mts'
+import type { CleanTwinPool, TierBJob } from './clean-twin-worker-pool.mts'
 import {
   baselineCellOf,
   MODEL_AXES,
@@ -326,13 +326,17 @@ export function mergeTierBReports(shards: readonly TierBReport[]): TierBReport {
   }
 }
 
-/** `tierBCheck(seeds, MODEL_EVALUATORS)` on `pool`, one job per seed, all submitted before this call returns. */
+/**
+ * `tierBCheck` on `pool`, one job per seed, all submitted before this call returns: over `MODEL_EVALUATORS` when
+ * `persisted` is `full`, else over the in-memory ones.
+ */
 export async function runTierBShards(
   pool: CleanTwinPool,
   seeds: readonly ModelSeed[],
+  persisted: TierBJob['persisted'],
 ): Promise<TierBReport> {
   const groups = seeds.length === 0 ? [[]] : seeds.map(s => [s])
   return mergeTierBReports(
-    await Promise.all(groups.map(g => pool.submit({ kind: 'tierb', seeds: g }))),
+    await Promise.all(groups.map(g => pool.submit({ kind: 'tierb', seeds: g, persisted }))),
   )
 }

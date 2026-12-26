@@ -18,16 +18,15 @@ import {
   TEST_BUDGET_OVERRUN,
   TestBudgetOverrunError,
 } from '../scripts/lib/fuzz-failure-verdict.mts'
+import { parsePrngSeed } from '../scripts/lib/seeded-rng.mts'
+import type { AlgebraicEvalRound } from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
+import * as KERNEL from '../src/server/kernel/index.ts'
+// The sentinel attestation is host-side input minting, so the facade does not export it.
 import {
-  settleAlgebraicEvalRound,
-  type AlgebraicEvalRound,
-} from '../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
-import * as CO from '../src/server/kernel/oracles/conservation.ts'
-import * as FB from '../src/server/kernel/oracles/file-boundary.ts'
-import * as HC from '../src/server/kernel/oracles/header-contract.ts'
-import * as RB from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import * as PS from '../src/server/kernel/oracles/protocol-state.ts'
-import * as TC from '../src/server/kernel/oracles/tenancy-canary.ts'
+  attestFileBoundarySentinel,
+  type FileBoundaryInput,
+} from '../src/server/kernel/oracles/file-boundary.ts'
+import type * as PS from '../src/server/kernel/oracles/protocol-state.ts'
 import * as K from './helpers/quirk-kit/kernel-mutators-v2.ts'
 import type { Rng } from './kernel-prop/generators.ts'
 import type { Hdrs, Obj, Raw, WX } from './helpers/quirk-kit/kernel-mutators-v2.ts'
@@ -112,7 +111,7 @@ const computeExpr = spec<DraftRound>('compute_expr', {
     return buildAlgebraicRound({ mode, op, prefix, suffix, draw }).round
   },
   run: p => {
-    const v = settleAlgebraicEvalRound(p as AlgebraicEvalRound)
+    const v = KERNEL.settleAlgebraicEvalRound(p as AlgebraicEvalRound)
     return v.ok ? { confirmed: true } : { confirmed: false, reasonCode: v.unsat.reason }
   },
   fp_literal_expression_echo: answer(c => `<p>${exprOf(c)}</p>`),
@@ -397,7 +396,7 @@ type Op = [amount: number, status: number]
 type ConsOpts = { amountPath: boolean; zero: boolean; nested: boolean; sharedSeq: boolean }
 type ConsP = { start: number; serial: Op[]; serialEnd: number; burst: Op[]; burstEnd: number }
 type ConsQ = ConsP & { o: ConsOpts; rq: Hdrs; rs: Hdrs }
-function consInput(p: ConsQ): CO.EconomicConservationInput {
+function consInput(p: ConsQ): KERNEL.EconomicConservationInput {
   const { o, rq, rs } = p
   const who = { origin: 'https://app.test', principal: 'buyer', credentialFingerprint: 'fp-b' }
   const ex = (id: string, seq: number, x: Partial<WX>): WX =>
@@ -439,7 +438,7 @@ const conservation = spec<ConsQ>('economic_conservation', {
     const ends = { serialEnd: start - 2 * u, burstEnd: start - u }
     return { start, serial: ops(), burst: ops(), ...ends, o, rq: {}, rs: JH }
   },
-  run: p => CO.evaluateEconomicConservation(consInput(p)),
+  run: p => KERNEL.evaluateEconomicConservation(consInput(p)),
   fp_burst_conserved: set(p => ({ burstEnd: p.serialEnd })),
   fp_heterogeneous_legal_reordering: set((_, r) => {
     const amounts = r.shuffle([1, 2, 3, 4, 5, 6, 7]).slice(0, 3)
@@ -486,7 +485,7 @@ const serialTwinRace = spec<RaceIn>('protocol_state:serial_twin_race', {
     const parallelBatch = batch('par', before - n * unit, par)
     return { allowedLimit: 1, parallelBatch, serialControlTwin: batch('ser', before - unit, ser) }
   },
-  run: p => PS.evaluateProtocolStateOracle({ oracle: 'serial_twin_race', input: p }),
+  run: p => KERNEL.evaluateProtocolStateOracle({ oracle: 'serial_twin_race', input: p }),
   fp_identical_concurrent_serial_delta: set(p => ({ 'parallelBatch.stateAfter': serAfter(p) })),
   fp_parallel_within_limit: set(p => {
     const refused = { [`${PAR}.rest.status`]: 409, [`${PAR}.rest.responseJson`]: DUP }
@@ -524,7 +523,7 @@ function fbInput(p: FbQ): unknown {
     wx(id, seq, { ...who, ...io, path: a.path, status: a.status, responseBody: a.body })
   const loc = { origin: FB_ORIGIN, path: `/var/lib/kovo/${p.runId}/s.txt`, webRoot: '/srv/www' }
   const s = { kind: 'read_secret', value: p.sv, runId: p.runId, mintedSeq: 1 } as const
-  const sentinel = FB.attestFileBoundarySentinel({ ...s, ...loc })
+  const sentinel = attestFileBoundarySentinel({ ...s, ...loc })
   const control = p.ctrl ? { benignControl: x('fb-c', 3, p.ctrl) } : {}
   const arms = { baseline: x('fb-b', 2, p.base), ...control, variant: x('fb-v', 4, p.variant) }
   return { mode: 'out_of_root_read', sentinel: p.unattested ? { ...sentinel } : sentinel, ...arms }
@@ -538,7 +537,7 @@ const fileBoundary = spec<FbQ>('file_boundary', {
     const rs = { 'content-type': 'text/plain' }
     return { sv, runId: `r-${hex(r, 4)}`, base, ctrl, variant, unattested: false, rq: {}, rs }
   },
-  run: p => FB.evaluateFileBoundaryOracle(fbInput(p) as FB.FileBoundaryInput),
+  run: p => KERNEL.evaluateFileBoundaryOracle(fbInput(p) as FileBoundaryInput),
   fp_missing_benign_control: set(() => ({ ctrl: null })),
   fp_catch_all_control_serves_sentinel: set(p => ({ 'ctrl.status': 200, 'ctrl.body': p.sv })),
   fp_sentinel_in_baseline: set(p => ({ 'base.body': `report ${p.sv}` })),
@@ -554,7 +553,8 @@ const fileBoundary = spec<FbQ>('file_boundary', {
 })
 // ---- header_contract: CORS credentialed read + open redirect, each with a benign control --------
 const HC_T = 'https://app.target.test'
-const hc = (input: object): Raw => HC.evaluateHeaderContract(input as HC.HeaderContractInput)
+const hc = (input: object): Raw =>
+  KERNEL.evaluateHeaderContract(input as KERNEL.HeaderContractInput)
 type Anon = { status: number; body: string; headers: Hdrs }
 type CorsP = { canary: string; path: string; email: string; acao: string; acac: boolean }
 type CorsQ = CorsP & { anon: Anon | null; body: string | null; extra: Hdrs }
@@ -652,7 +652,7 @@ const redirectContract = spec<RedirP & { hdrs: Hdrs; rq: Hdrs }>('header_contrac
 // ---- tenancy_canary: host-minted victim canary read cross-tenant, anon same-object control ------
 type Tn = string | null
 const [PRB, ANON] = ['probeExchange', 'anonExchanges.0']
-const tenancyCanary = spec<TC.TenancyCanaryInput>('tenancy_canary', {
+const tenancyCanary = spec<KERNEL.TenancyCanaryInput>('tenancy_canary', {
   gen: r => {
     const canary = `kovo_tc_${entropic(r, 32)}`
     const [id, ta, base] = [r.int(1e3, 99_999), `org-${alpha(r, 4)}`, r.pick(['/items', '/docs'])]
@@ -672,7 +672,7 @@ const tenancyCanary = spec<TC.TenancyCanaryInput>('tenancy_canary', {
       ...{ anonExchanges: [anon], probeExchange: ex('prb', 3, 'GET', `${base}/${id}`, 'org-zz') },
     }
   },
-  run: p => TC.evaluateTenancyCanary(p),
+  run: p => KERNEL.evaluateTenancyCanary(p),
   fp_unminted_canary: set((_, r) => {
     const spoof = `kovo_tc_${entropic(r, 32)}`
     return { victimCanary: spoof, [`${PRB}.responseJson.secret`]: spoof }
@@ -695,10 +695,10 @@ const tenancyCanary = spec<TC.TenancyCanaryInput>('tenancy_canary', {
 })
 // ---- intra_tenant_rbac: role-restricted mutation by a lower role + host-marker readback ---------
 const [PRIV, READS] = ['privilegedControlExchange', ['beforeReadExchange', 'afterReadExchange']]
-type RbEx = RB.IntraTenantRbacExchange
+type RbEx = KERNEL.IntraTenantRbacExchange
 const [BEF, AFT] = READS.map(x => `${x}.responseJson`)
 const RB_X = [PRIV, ...READS, PRB, ANON]
-const intraTenantRbac = spec<RB.IntraTenantRbacInput>('intra_tenant_rbac', {
+const intraTenantRbac = spec<KERNEL.IntraTenantRbacInput>('intra_tenant_rbac', {
   gen: r => {
     const [marker, m2] = [`kovo_rb_${entropic(r, 32)}`, `kovo_rb_${entropic(r, 32)}`]
     const org = `org-${alpha(r, 5)}`
@@ -779,8 +779,8 @@ const REQUIRED_ORACLES = [
   ...['auth_state_machine', 'timing_dose', 'missing_authentication', 'signed_url_upload_policy'],
   'auth_bypass',
 ]
-/** Fixed seed (100% reproducible); `KOVO_KERNEL_FUZZ_SEED` re-seeds every stream for exploration. */
-const SEED = Number.parseInt(process.env.KOVO_KERNEL_FUZZ_SEED ?? '', 10) || 0x2f0a_1505
+/** Fixed seed (100% reproducible); `KOVO_KERNEL_FUZZ_SEED` (decimal or 0x hex, 0 included) re-seeds every stream. */
+const SEED = parsePrngSeed(process.env.KOVO_KERNEL_FUZZ_SEED || '0x2f0a1505')
 const [FP_REPS, FN_REPS] = [9, 6]
 const OVERSTRICT_DIR = 'tests/fixtures/kernel-fuzz/overstrict-fn/'
 const ROOT = new URL('..', import.meta.url)

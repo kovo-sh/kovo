@@ -40,16 +40,15 @@ import type { TierBRecallFlip } from '../scripts/lib/clean-twin-tierb-axioms.mts
 import { cassetteFixtures } from '../scripts/lib/tp-invariance-cassettes.mts'
 import { parseProofGtCassette } from '../scripts/lib/proof-gt-cassette.mts'
 import {
+  BASELINE_SCHEMA,
   diffBaseline,
   GATE_SEED,
   nextBaseline,
-  runFuzz,
-  runNoiseLane,
   SAMPLER,
-  BASELINE_SCHEMA,
-  type NoiseSeed,
-} from '../scripts/lib/tp-invariance-engine.mts'
-import { kisSeedsOf, loadCorpus } from '../scripts/lib/tp-invariance-replay.mts'
+} from '../scripts/lib/tp-invariance-baseline.mts'
+import { kisSeedsOf, type NoiseSeed, runNoiseLane } from '../scripts/lib/clean-twin-noise-lane.mts'
+import { runFuzz } from '../scripts/lib/tp-invariance-engine.mts'
+import { loadCorpus } from '../scripts/lib/tp-invariance-replay.mts'
 import type { TpInvarianceReport } from '../scripts/lib/tp-invariance-report.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -165,6 +164,9 @@ test('Tier-B: only unexpected recall flips fail closed, with exit 2', () => {
           counterexamples: [],
         },
         bmc: null,
+        persisted: { capsules: 1, mutants: 1, uncapturable: [], drift: [], counterexamples: [] },
+        noise: null,
+        repro: ['--fast'],
         allowSealedKnownLive: false,
         scenarioSeeds: null,
         elapsedMs: 1,
