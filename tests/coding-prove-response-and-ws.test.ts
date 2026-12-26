@@ -3,6 +3,7 @@
  * brokered byte transport, and `kovo.ws(persona, urlOrReq)` / `kovo.ws({ ... })` call-shape symmetry with `messages[]`.
  * Hermetic and pure: no sockets; the byte path is checked through the broker's own body staging.
  */
+import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -39,7 +40,7 @@ test('multipartParts carry non-UTF-8 PNG bytes byte-exact through the broker byt
   assert.deepEqual(parts[1], { name: 'note', value: 'alias text' })
   assert.equal(parts[2]!.contentType, 'image/png')
   assert.equal(parts[3]!.contentType, 'application/octet-stream')
-  const headers: Record<string, string> = {}
+  const headers = stageOutboundHeaders({})
   const staged = sealWireRequestBody(brokerBodyFields({ multipartParts: parts }), null, headers)
   assert.ok(staged.kind === 'bytes', 'binary parts seal as raw bytes')
   assert.ok(staged.wireBytes.includes(PNG), 'PNG magic + high bytes arrive unmodified')

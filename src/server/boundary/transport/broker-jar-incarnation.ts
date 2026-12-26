@@ -407,7 +407,7 @@ function crossOriginPart(value: string, requestOrigin: string): string | null {
  * when cross-origin. Tenant, org and impersonation selectors are digested like any other header.
  */
 export function computeNonCookieContextHeaderDigest(params: {
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: Iterable<readonly [name: string, value: string]>
   readonly requestOrigin: string
   readonly browserOriginated: boolean
   readonly injectedCsrfHeaderName: string | undefined
@@ -415,7 +415,7 @@ export function computeNonCookieContextHeaderDigest(params: {
 }): WireBindingHmac {
   const injected = params.injectedCsrfHeaderName?.trim().toLowerCase()
   const pairs: [string, string][] = []
-  for (const [raw, value] of Object.entries(params.headers)) {
+  for (const [raw, value] of params.headers) {
     const name = raw.trim().toLowerCase()
     if (FRAMING_HEADERS.has(name) || PRECONDITION_HEADERS.has(name) || name === 'cookie') continue
     if (name.startsWith('x-kovo-') || ANTI_FORGERY.has(name) || name === injected) continue

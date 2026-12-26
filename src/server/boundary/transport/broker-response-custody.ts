@@ -20,7 +20,7 @@ import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { REDACTION_SENTINEL_RE } from '../custody/derived.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
-import type { BrokerExchangeResult, RawHttpResponse } from './broker-types.ts'
+import type { BrokerBodyCaptureState, RawHttpResponse } from './broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
@@ -304,7 +304,7 @@ export function projectResponseBodyCustody(
 export function responseBodyCaptureProjection(
   custody: ResponseBodyCustody,
   ceilingCut: boolean,
-): Pick<BrokerExchangeResult, 'bodyTruncated' | 'secretScrubbedBody'> {
+): BrokerBodyCaptureState {
   switch (custody.outcome) {
     case 'utf8':
     case 'preserved':
@@ -320,9 +320,7 @@ export function responseBodyCaptureProjection(
  * Whether the broker's response-body ceiling cut this exchange's body: a `secret_scrubbed` capture reports its own
  * ceiling bit; any other exchange's `bodyTruncated` IS the ceiling cut (absent split = fail closed on `bodyTruncated`).
  */
-export function responseBodyCeilingCut(
-  exchange: Pick<BrokerExchangeResult, 'bodyTruncated' | 'secretScrubbedBody'>,
-): boolean {
+export function responseBodyCeilingCut(exchange: BrokerBodyCaptureState): boolean {
   return exchange.secretScrubbedBody?.ceilingCut ?? exchange.bodyTruncated
 }
 

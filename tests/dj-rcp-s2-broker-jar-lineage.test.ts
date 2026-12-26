@@ -589,7 +589,7 @@ describe('DJ-RCP S2 pure lineage rules', () => {
       injected?: string,
     ) =>
       computeNonCookieContextHeaderDigest({
-        headers,
+        headers: Object.entries(headers),
         requestOrigin: origin,
         browserOriginated,
         injectedCsrfHeaderName: injected,

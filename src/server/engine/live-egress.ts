@@ -18,6 +18,7 @@ import {
   type BrokerWebsocketResult,
   type Grant,
 } from '../boundary/transport/broker.ts'
+import { brokerHeaderFields } from '../boundary/transport/broker-types.ts'
 import {
   HostQuarantinedError,
   sendThroughHostBreaker,
@@ -501,7 +502,7 @@ function recordV9Exchange(
   const { credentialFingerprint: _unvalidated, ...wireRest } = wire
   const res: BrokerExchangeResult = {
     ...wireRest,
-    reqHeaders: { ...plane.headers },
+    reqHeaders: brokerHeaderFields(plane.headers),
     ...(plane.credentialFingerprint !== null
       ? { credentialFingerprint: plane.credentialFingerprint }
       : {}),
