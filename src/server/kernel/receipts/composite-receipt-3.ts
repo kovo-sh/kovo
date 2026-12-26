@@ -7,6 +7,7 @@ import {
   serializeBodyText,
 } from '../../composite-terminal.ts'
 import { isCrossTenantClass } from '../support/conversion-guards.ts'
+import type { CustodyOf } from '../support/session-custody.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
 import {
   verifyDerivedCryptoBindingWitness,
@@ -247,6 +248,7 @@ export function verifyCausalEdge(
   capIdx: CapOriginIndex,
   receipt: CompositeProofReceipt,
   alias: AliasResolver,
+  custodyOf: CustodyOf,
   signingKey?: string,
 ): VerifiedEdgeResult {
   const isTermTo = toHop.hopId === receipt.terminalImpact.terminalHopId
@@ -277,6 +279,7 @@ export function verifyCausalEdge(
       sameCredIdentity: (a, b) => sameCredIdentity(a, b, capIdx),
       sameAccount: (a, b) => alias.sameAccount(a, b, capIdx),
       normRouteFam,
+      custodyOf,
     })
     return w.ok ? edgeOk(base, w.reason, w.evidence) : edgeFail(base, w.reason)
   }
@@ -293,6 +296,7 @@ export function buildReceiptCtx(
   capIdx: CapOriginIndex,
   alias: AliasResolver,
   ves: VerifiedEdgeResult[],
+  custodyOf: CustodyOf,
 ) {
   const ti = r.terminalImpact,
     cls = normalizeTerminalVulnClass(r.terminalVulnClass),
@@ -344,6 +348,7 @@ export function buildReceiptCtx(
     capIdx,
     alias,
     ves,
+    custodyOf,
     asyncEdges,
     asyncHopIds: new Set(asyncEdges.map(e => e.toHopId)),
     cls,

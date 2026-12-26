@@ -12,6 +12,7 @@ import type { RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerWireCustody } from './broker-wire-custody.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import type { WireFraming } from '../../core/ports/session-custody-port.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeForkDial,
@@ -360,6 +361,8 @@ export interface BrokerExchangeResult extends Partial<BrokerWireCustody> {
   sseCapture?: SseCaptureSummary
   /** DJ-RCP S2: the broker's session-jar lineage of this exchange (`mintJarLineage`); absent on WS / replayed results. */
   readonly jarLineage?: JarLineage
+  /** L9-05 K1: the final hop's pre-redaction framing lines (`projectWireFraming`); absent = no H1/H2 projection. */
+  readonly wireFraming?: Readonly<WireFraming>
   /** The jar entries this persona read presented, behind an opaque handle; absent = not a snapshotted hop. */
   readonly jarSnapshot?: RuntimeJarSnapshotHandle
   /** DJ-RCP S2 (CE-21): some hop's raw response `Set-Cookie` line exceeded the per-line header ceiling (`true` only). */

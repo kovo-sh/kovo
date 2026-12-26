@@ -9,6 +9,7 @@ import {
   bindsSignedDownloadEphemeralControl,
   isCredentialIssuanceSegments,
 } from '../support/conversion-guards.ts'
+import { type CustodyOf, creditsClean } from '../support/session-custody.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import { isVolatileTransportHeader } from '../support/request-credentials.ts'
@@ -530,11 +531,12 @@ export const isBoundModeAReplay = (
   anchors: readonly (Entry | undefined)[],
   sameActor: (a: Entry, b: Entry) => boolean,
   after: HostAfter,
+  custodyOf: CustodyOf,
 ): boolean => {
   const as = anchors.filter((a): a is Entry => Boolean(a) && a!.exchangeId !== f.exchangeId)
   return (
     f.replayAttempt === 'mode_a' &&
-    f.cleanSession === true &&
+    creditsClean(f, custodyOf) &&
     as.length > 0 &&
     as.every(
       a =>

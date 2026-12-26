@@ -8,6 +8,7 @@ import {
   matchesNormalizedCtrlPath,
 } from '../../composite-terminal.ts'
 import { HostFactLog } from '../../host-fact-log.ts'
+import type { SessionCustodyCarrier } from '../../core/ports/session-custody-port.ts'
 import { isHtmlDocumentEntry as ht } from '../invariants/index.ts'
 import {
   decodeEntryRequest,
@@ -214,7 +215,8 @@ export interface HostCryptoAttestation {
   artifactDigest: string
   timestampMs: number
 }
-export interface HostTranscriptEntry extends ReceiptTranscriptEntry, HostSignedBase {
+export interface HostTranscriptEntry
+  extends ReceiptTranscriptEntry, HostSignedBase, SessionCustodyCarrier {
   timestampMs?: number
   actorPersona?: StrOpt
   actorRoleLabel?: StrOpt
@@ -225,7 +227,6 @@ export interface HostTranscriptEntry extends ReceiptTranscriptEntry, HostSignedB
   injectedRequestDigests?: StrArr
   cryptoAttestations?: readonly HostCryptoAttestation[]
   entityId?: string
-  cleanSession?: boolean
   replayAttempt?: 'mode_a' | 'ablation_control' | 'primary'
   raceTransport?: 'h2-single-packet' | 'http1-fallback'
 }

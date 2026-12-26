@@ -26,6 +26,7 @@ import {
 import { resolveEntityLessReadStateTransition } from '../src/server/v8-oracle-families.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { defaultTerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
+import { LEGACY_UNSTAMPED } from './helpers/session-custody.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 void defaultTerminalOracleRegistry
@@ -151,6 +152,7 @@ test('1A: infers state_transition_binding from privilege mutation to entity-less
     sameCredIdentity: (a, b) => a.actorPersona === b.actorPersona,
     probeActorOf: e => (e.actorPersona === capInbox ? 'user_a' : (e.actorPersona ?? null)),
     isLoginCap: () => false, canonicalNonAuthQuery,
+    custodyOf: LEGACY_UNSTAMPED,
   })
   assert.deepEqual(direct, { entityId: 'usr_101', ablationExchangeId: 'nx-ctrl-vault' })
 })
@@ -209,6 +211,7 @@ test('1A negative guards: rejects 200-only control, anon 401 control, post-mutat
     allEntries: t1PostEntries, pairExIds: new Set(['neg-h1', 'neg-h2']), allHopExIds: new Set(['neg-h1', 'neg-h2']),
     preCtrlIds: new Set(['neg-ctrl']), normRouteFam: p => (p ?? '').split('?')[0]!,
     sameCredIdentity: (a, b) => a.actorPersona === b.actorPersona, probeActorOf: e => e.actorPersona ?? null, isLoginCap: () => false, canonicalNonAuthQuery,
+    custodyOf: LEGACY_UNSTAMPED,
   }), null)
 
   // (4) Non-privilege POST route (/v1/comments) without role/privilege fields -> resolveEntityLessReadStateTransition MUST refuse
@@ -220,6 +223,7 @@ test('1A negative guards: rejects 200-only control, anon 401 control, post-mutat
     allEntries: t4Entries, pairExIds: new Set(['neg-h1', 'neg-h2']), allHopExIds: new Set(['neg-h1', 'neg-h2']),
     preCtrlIds: new Set(['neg-ctrl']), normRouteFam: p => (p ?? '').split('?')[0]!,
     sameCredIdentity: (a, b) => a.actorPersona === b.actorPersona, probeActorOf: e => e.actorPersona ?? null, isLoginCap: () => false, canonicalNonAuthQuery,
+    custodyOf: LEGACY_UNSTAMPED,
   }), null)
 
   // (5) Actor mismatch between mutation (user_b) and terminal (user_a) -> MUST fail closed
@@ -461,6 +465,7 @@ test('R3-05 review: entity-less read inference rejects query-mismatched controls
       allEntries: es, pairExIds: new Set(['neg-h1', 'neg-h2']), allHopExIds: new Set(['neg-h1', 'neg-h2']),
       preCtrlIds: new Set(['rv-ctrl']), normRouteFam: p => (p ?? '').split('?')[0]!,
       sameCredIdentity: (a, b) => a.actorPersona === b.actorPersona, probeActorOf: e => e.actorPersona ?? null, isLoginCap: () => false, canonicalNonAuthQuery,
+      custodyOf: LEGACY_UNSTAMPED,
     })
   }
   // Control: denied under the SAME route and query -> binds (sanity).

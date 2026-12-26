@@ -49,6 +49,8 @@ import {
   isReadbackOfNewlyCreatedEntity,
   preProbeBaselineFingerprints,
 } from './crypto-forgery.ts'
+import { creditsCleanAblation } from '../support/hydrated-entry-primitives.ts'
+import { ablationCustodyOf, creditsClean, type CustodyOf } from '../support/session-custody.ts'
 import { readbackPlanesBind } from '../support/evidence-binding.ts'
 import { decodeEntryRequest, protocolOperationsAgree } from './victim-setup-idor.ts'
 import { sameImpactTarget } from './impact-step-binding.ts'
@@ -217,6 +219,8 @@ export interface StateTransitionWitnessParams {
   readonly sameCredIdentity: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean
   readonly sameAccount: (a: HostTranscriptEntry, b: HostTranscriptEntry) => boolean
   readonly normRouteFam: (p: string | null | undefined, eid?: string) => string
+  /** L9-05 K1: verified session custody of an exchange. */
+  readonly custodyOf: CustodyOf
 }
 export type StateTransitionWitness =
   | { readonly ok: true; readonly reason: string; readonly evidence: Record<string, unknown> }
@@ -249,6 +253,7 @@ export function verifyStateTransitionWitness(
     sameCredIdentity,
     sameAccount,
     normRouteFam,
+    custodyOf,
   } = p
   const hopEntries = (hop: StateTransitionHopView) =>
     hop.exchangeIds.map(id => entriesById.get(id)!)
@@ -350,6 +355,10 @@ export function verifyStateTransitionWitness(
       return witnessFail(
         `Ablation exchange "${abId}" had cleanSession=false (session/entity already mutated); run the ablation control BEFORE Hop "${fromHop.hopId}" or on a fresh untouched sibling entity (pass entityId).`,
       )
+    if (ablationCustodyOf(ab, pair.to, custodyOf) === 'poisoned')
+      return witnessFail(
+        `Ablation exchange "${abId}" or its toHop ran on a host-attested poisoned session [session_poisoned].`,
+      )
     if (typeof st === 'number' && st >= 500)
       return witnessFail(`Ablation exchange "${abId}" returned server error ${st} [status=5xx].`)
     if (is2xx(st)) {
@@ -370,6 +379,7 @@ export function verifyStateTransitionWitness(
           sameCredIdentity,
           isLoginCap,
           canonicalNonAuthQuery,
+          custodyOf,
         })) &&
         (opMismatch(pre) || principalErr(pre))
       )
@@ -382,9 +392,9 @@ export function verifyStateTransitionWitness(
         `Ablation control "${abId}" succeeded (${st}) [status=2xx]; Hop j is not dependent on Hop i.`,
       )
     }
+    const credited = creditsCleanAblation(ab, pair.to, custodyOf)
     const labeled =
-      ab.cleanSession === true &&
-      (ab.step.arm === 'control' || ab.replayAttempt === 'ablation_control')
+      credited && (ab.step.arm === 'control' || ab.replayAttempt === 'ablation_control')
     const sameRouteFam =
       Boolean(toFam) &&
       normRouteFam(ab.step.route ?? ab.step.pathAndQuery, ab.entityId ?? edge.entityId) === toFam
@@ -410,7 +420,7 @@ export function verifyStateTransitionWitness(
         ab.entityId.trim().toLowerCase() !== edge.entityId.trim().toLowerCase() &&
         !touchedBefore(ab.entityId, ab),
       )
-      if (ab.cleanSession !== true || !denied || !(before || sibling)) {
+      if (!credited || !denied || !(before || sibling)) {
         diags.push(
           `${abId}: unlabeled_control (cleanSession=${ab.cleanSession ?? 'unset'}, status=${st ?? 'null'}, beforeFromHop=${before}, untouchedSibling=${sibling}; pass role: "control")`,
         )
@@ -461,7 +471,7 @@ export function verifyStateTransitionWitness(
         [...entriesById.values()]
           .filter(
             e =>
-              e.cleanSession === true &&
+              creditsClean(e, custodyOf) &&
               sameCredIdentity(e, pair.from) &&
               hostBefore(e, pair.from) &&
               (cleanExactPath(e.step.pathAndQuery ?? e.step.route ?? '') === fromPath ||

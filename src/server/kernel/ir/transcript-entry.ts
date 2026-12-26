@@ -5,7 +5,7 @@ import type {
   WireCsrfBinding,
 } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
-import type { SessionCustody, WireFraming } from '../../core/ports/session-custody-port.ts'
+import type { SessionCustodyCarrier, WireFraming } from '../../core/ports/session-custody-port.ts'
 
 type TranscriptPrivilege = 'viewer' | 'member' | 'admin' | 'owner'
 
@@ -120,11 +120,9 @@ export type HostTranscriptEntry<ReceiptEntry, CryptoAttestation> = ReceiptEntry 
     | 'entityId'
     | 'correlationIds'
     | 'hostSignature'
-  > & {
+  > &
+  SessionCustodyCarrier & {
     cryptoAttestations?: readonly CryptoAttestation[]
-    cleanSession?: boolean
-    /** L9-05 K1: host-derived session custody. The raw field is a claim: credit it only through the verified fact log. */
-    sessionCustody?: Readonly<SessionCustody>
     replayAttempt?: 'mode_a' | 'ablation_control' | 'primary'
     raceTransport?: 'h2-single-packet' | 'http1-fallback'
   }
