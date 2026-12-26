@@ -484,7 +484,8 @@ function plainCopy(r: RuntimeBrowserVisitResult): RuntimeBrowserVisitResult {
     const value = copy(r[key])
     if (value !== undefined) out.set(key, value)
   }
-  return Object.freeze(Object.fromEntries(out)) as unknown as RuntimeBrowserVisitResult
+  const fields: Partial<Record<VisitField, unknown>> = Object.fromEntries(out)
+  return Object.freeze(fields) as RuntimeBrowserVisitResult
 }
 
 /**
