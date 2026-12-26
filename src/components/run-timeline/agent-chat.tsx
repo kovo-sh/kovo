@@ -330,11 +330,7 @@ const Turn = memo(function Turn({
         {dividerText(turn, now)}
       </h3>
       {turnBlocks(turn).map((block, index) => (
-        <Block
-          key={index}
-          {...{ block, now, speaker, ...links }}
-          turn={turn.position}
-        />
+        <Block key={index} {...{ block, now, speaker, ...links }} turn={turn.position} />
       ))}
     </section>
   )
@@ -357,9 +353,7 @@ function Message({
         from === 'kovo' ? 'self-start bg-sunk' : 'self-end border border-line-2 bg-panel',
       )}
     >
-      <span className="text-[11px] font-medium leading-none text-fg-subtle">
-        {speaker}
-      </span>
+      <span className="text-[11px] font-medium leading-none text-fg-subtle">{speaker}</span>
       {children}
     </div>
   )
@@ -573,10 +567,7 @@ function ToolCard({
       {card}
       <span className="min-w-0 pl-2.5 text-[12px] leading-[17px] text-fg-muted [overflow-wrap:anywhere]">
         Started{' '}
-        <PageLink
-          href={agentHref(startedAgent.id)}
-          onOpen={() => onOpenAgent(startedAgent.id)}
-        >
+        <PageLink href={agentHref(startedAgent.id)} onOpen={() => onOpenAgent(startedAgent.id)}>
           {startedAgent.name}
         </PageLink>
       </span>

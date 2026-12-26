@@ -146,7 +146,14 @@ async function runAgents(
   const chat = (agentId: string) =>
     get<AgentChat>({ kind: 'agent', runId, agentId, start: null, end: null })
   const page = (stepId: string) => get<LoopStepPage>({ kind: 'step', runId, stepId })
-  return { store, runId, seen, chat, page, timeline: () => get<RunTimeline>({ kind: 'timeline', runId }) }
+  return {
+    store,
+    runId,
+    seen,
+    chat,
+    page,
+    timeline: () => get<RunTimeline>({ kind: 'timeline', runId }),
+  }
 }
 
 const loopOf = ({ phases }: RunTimeline) => {
@@ -155,7 +162,10 @@ const loopOf = ({ phases }: RunTimeline) => {
   return phase
 }
 /** The one step of a kind among a chat's system lines. */
-function lifeOf<K extends AgentChat['opening'][number]['detail']['kind']>(chat: AgentChat, kind: K) {
+function lifeOf<K extends AgentChat['opening'][number]['detail']['kind']>(
+  chat: AgentChat,
+  kind: K,
+) {
   const found = [...chat.opening, ...chat.closing].filter(step => step.detail.kind === kind)
   assert.equal(found.length, 1, kind)
   const { row, detail } = found[0]!
@@ -229,7 +239,10 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
   )
   assert.deepEqual(Object.keys(phase.agents[1]!).sort(), ['id', 'name', 'state', 'stop'])
   const starts = phase.agents.map(({ state }) => state.startedAt)
-  assert.deepEqual(starts, starts.toSorted((a, b) => a - b))
+  assert.deepEqual(
+    starts,
+    starts.toSorted((a, b) => a - b),
+  )
   const axis = timeAxis(timeline.phases, 0)!
   const bars = new Map(
     rows.map(({ id, time }) => {
@@ -306,7 +319,12 @@ test('finders and provers run beside the Root: rows, system lines, links, stop c
 
   const events = run.store.eventsOfKinds(run.runId, LOOP_EVENT_KINDS)
   assert.equal(events.filter(({ kind }) => kind === SYSTEM_PROMPT_EVENT).length, 1)
-  const texts = { events: run.store.eventsAfter(run.runId, 0, 10_000), timeline, chats: [...chats], pages }
+  const texts = {
+    events: run.store.eventsAfter(run.runId, 0, 10_000),
+    timeline,
+    chats: [...chats],
+    pages,
+  }
   for (const [where, value] of Object.entries(texts))
     assert.equal(JSON.stringify(value).includes(SECRET), false, where)
 
@@ -418,7 +436,11 @@ test('an agent abandoned at the stop is cut off with its open call, and only its
   child.beginTurn(1)
   void child.ask(3, () => new Promise<SwarmLlmResponse>(() => {}))
   assert.equal(new LoopReader(events, true).phase().agents[0]!.state.outcome, 'running')
-  assert.equal(new LoopReader(events, false).phase().agents[0]!.state.outcome, 'failed', 'host lost')
+  assert.equal(
+    new LoopReader(events, false).phase().agents[0]!.state.outcome,
+    'failed',
+    'host lost',
+  )
   at.now += 50
   life.stopped(() => ({ ...FINISHED, cause: { kind: 'run_stopped', status: 'aborted' } }))
   const count = events.length

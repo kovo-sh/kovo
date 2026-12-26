@@ -25,7 +25,9 @@ interface WorkerTimelineRun {
 
 export interface WorkerTimeline {
   /** Runs `open` at once and returns its own promise. */
-  openWorkspace(open: () => Promise<SwarmWorkspace | undefined>): Promise<SwarmWorkspace | undefined>
+  openWorkspace(
+    open: () => Promise<SwarmWorkspace | undefined>,
+  ): Promise<SwarmWorkspace | undefined>
   /** The leads it holds a claim on. Read before its stop reaches the board, which gives the claims back. */
   heldLeads(): readonly HeldLead[]
   /** Only the first stop counts: an abandoned sub-worker may still settle later. */
@@ -80,11 +82,13 @@ export function startWorkerTimeline(
     openWorkspace: open =>
       life.workspace(open, opened => opened?.scratchDir ?? join(scratchRoot, workerId)),
     heldLeads: () =>
-      board.leads.rows().flatMap(({ lead: held, state }) =>
-        state.kind === 'claimed' && state.workerId === workerId
-          ? [{ seq: held.seq, route: held.route }]
-          : [],
-      ),
+      board.leads
+        .rows()
+        .flatMap(({ lead: held, state }) =>
+          state.kind === 'claimed' && state.workerId === workerId
+            ? [{ seq: held.seq, route: held.route }]
+            : [],
+        ),
     stopped: (cause, report, unsettled) =>
       life.stopped(() => ({
         ...{ cause, report, unsettled },

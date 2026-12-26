@@ -60,7 +60,11 @@ import {
 } from '../../session-query/index.ts'
 import type { Store } from '../../store.ts'
 
-export type { AgentLifeStep, LoopSpan, LoopStepRow } from '../../observability/loop-timeline-reader.ts'
+export type {
+  AgentLifeStep,
+  LoopSpan,
+  LoopStepRow,
+} from '../../observability/loop-timeline-reader.ts'
 
 /** What the saved transcript says about time. Null: not recorded. */
 interface SavedTimes {

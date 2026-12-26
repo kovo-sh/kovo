@@ -539,7 +539,11 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
 
 const call = (startedAt: number, state: LoopStepRow['state']): ChatStep => ({
   row: { stepId: `at-${startedAt}`, kind: 'tool_called', name: 'bash', startedAt, state },
-  detail: { kind: 'tool_called', startedAgent: null, saved: { kind: 'saved', value: { arguments: '{}' } } },
+  detail: {
+    kind: 'tool_called',
+    startedAgent: null,
+    saved: { kind: 'saved', value: { arguments: '{}' } },
+  },
 })
 const took = (durationMs: number) => ({ kind: 'succeeded', durationMs }) as const
 
@@ -579,7 +583,11 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
         asked.push([start, end])
         if (down) throw new Error('The server answered 500.')
         const all = Array.from({ length: count }, (_, index) => turnAt(index + 1))
-        return { ...{ opening: [], closing: [] }, turnCount: count, turns: all.slice(start, end ?? undefined) }
+        return {
+          ...{ opening: [], closing: [] },
+          turnCount: count,
+          turns: all.slice(start, end ?? undefined),
+        }
       },
       onChange: state => void states.push(state),
     })

@@ -339,9 +339,7 @@ export class LoopReader {
       const running = this.runIsExecuting && !stop && attemptId === this.attempts.at(-1)
       return {
         ...row,
-        state: running
-          ? { kind: 'running' }
-          : { kind: 'did_not_finish', label: 'did not finish' },
+        state: running ? { kind: 'running' } : { kind: 'did_not_finish', label: 'did not finish' },
       }
     }
     const { durationMs, outcome } = stored.record
@@ -466,8 +464,9 @@ const resultOf = (stored: StoredStep) =>
 
 const cutOffOf = ({ outcome }: LoopSpan, steps: readonly ReadStep[]): StopReason | null =>
   outcome === 'stopped'
-    ? (steps.flatMap(({ row }) => (row.state.kind === 'stopped' ? [row.state.reason] : [])).at(-1) ??
-      null)
+    ? (steps
+        .flatMap(({ row }) => (row.state.kind === 'stopped' ? [row.state.reason] : []))
+        .at(-1) ?? null)
     : null
 
 /** A sub-worker with no recorded stop is still at work, or was lost with its host. */
@@ -477,7 +476,8 @@ function unstopped(span: LoopSpan, live: boolean): LoopSpan {
     return { ...span, outcome, end: { kind: 'running' } }
   }
   const { end } = span
-  const lastSeenAt = end.kind === 'at' ? end.at : 'lastSeenAt' in end ? end.lastSeenAt : span.startedAt
+  const lastSeenAt =
+    end.kind === 'at' ? end.at : 'lastSeenAt' in end ? end.lastSeenAt : span.startedAt
   return { ...span, outcome: 'failed', end: { kind: 'unknown', lastSeenAt } }
 }
 
@@ -512,9 +512,8 @@ function spanOf(steps: readonly ReadStep[]): LoopSpan {
 function phaseSpanOf(agents: readonly LoopSpan[]): LoopSpan | NotRecorded {
   const first = agents[0]
   if (!first) return NOT_RECORDED
-  const outcome =
-    (['failed', 'running'] as const).find(kind => agents.some(agent => agent.outcome === kind)) ??
-    first.outcome
+  const has = (outcome: LoopSpan['outcome']) => agents.some(agent => agent.outcome === outcome)
+  const outcome = has('failed') ? 'failed' : has('running') ? 'running' : first.outcome
   const running = agents.find(({ end }) => end.kind === 'running')
   const ends = agents.map(({ end, startedAt }) =>
     end.kind === 'at' ? end.at : end.kind === 'unknown' ? end.lastSeenAt : startedAt,

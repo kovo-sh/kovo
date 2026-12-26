@@ -412,8 +412,7 @@ class AgentRecorder implements LoopAgentRecorder {
 
   hostMessage({ role, text }: HostMessage): void {
     if (!this.opened) return
-    if (role === 'system')
-      this.unread = [] // a fresh conversation: the model never reads what the closed one was still owed
+    if (role === 'system') this.unread = [] // a fresh conversation: the model never reads what the closed one was still owed
     else this.unread.push(this.scrubbed(text))
   }
 
@@ -517,7 +516,7 @@ class AgentRecorder implements LoopAgentRecorder {
       case 'infra_outage':
       case 'worker_error': {
         const { kind: name, status: code } = cause
-        return { kind: 'failed', error: { name, code, message: DEATHS[code] } }
+        return { kind: 'failed', error: { name, code, message: deathOf(code) } }
       }
     }
   }
@@ -534,13 +533,20 @@ class AgentRecorder implements LoopAgentRecorder {
 }
 
 /** What a dead agent died of; its report has the full error. */
-const DEATHS = {
-  provider_outage: 'The model provider stopped answering.',
-  isolated_sandbox: 'Its sandbox stopped answering.',
-  unexpected: 'It hit an unexpected error.',
-  failed: 'It hit an error that also ended the run.',
-  launch_failed: 'It could not be started.',
-} as const
+function deathOf(status: Extract<StopCause, { kind: 'infra_outage' | 'worker_error' }>['status']) {
+  switch (status) {
+    case 'provider_outage':
+      return 'The model provider stopped answering.'
+    case 'isolated_sandbox':
+      return 'Its sandbox stopped answering.'
+    case 'unexpected':
+      return 'It hit an unexpected error.'
+    case 'failed':
+      return 'It hit an error that also ended the run.'
+    case 'launch_failed':
+      return 'It could not be started.'
+  }
+}
 
 export function nameOf(step: LoopStep): string {
   switch (step.kind) {
