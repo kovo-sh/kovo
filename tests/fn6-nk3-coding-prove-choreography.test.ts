@@ -156,7 +156,7 @@ describe('render sweep: every distinct viewer until one executes', () => {
     priorExchangeCount: 0,
   })
 
-  test('passes a silent 200 viewer, pairs the executing one with its own twin, then stops', async () => {
+  test('TP twin: passes a silent 200 viewer, pairs the executing one with its own twin, then stops', async () => {
     const { out, visits } = await sweep('carol')
     assert.deepEqual(visits, ['bob', 'carol'])
     assert.deepEqual(out.viewers, ['bob', 'carol'])
@@ -282,7 +282,7 @@ describe('parent collection of an item the target served by a digitless primary 
   }
   const PARENT = 'coding_prove.auto_armer.rbac_parent_witness'
 
-  test('live leg: the served slug brokers the pair and the ledger holds the role denial', async t => {
+  test('TP twin: the served slug brokers the pair and the ledger holds the role denial', async t => {
     const { ledger, hops, counters } = await preProbe(t, ['owner'], 'acme-docs')
     assert.deepEqual(hops.slice(0, 2), [`owner ${COLLECTION} 200`, `member ${COLLECTION} 403`])
     assert.equal(ledger.pairsRecorded, 1)

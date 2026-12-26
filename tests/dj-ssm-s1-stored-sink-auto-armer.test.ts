@@ -485,7 +485,7 @@ describe('(a2) every distinct viewer and low writer gets its turn', () => {
   const writersOf = (state: RoundState) =>
     state.exchanges.filter(e => e.method === 'POST').map(e => `${e.actorPersona} ${e.status}`)
 
-  it('the round sweep passes a silent 200 viewer and confirms on the viewer whose render executes', async () => {
+  it('TP twin: the round sweep passes a silent 200 viewer and confirms on the viewer whose render executes', async () => {
     mode = 'raw'
     onlyViewer = 'carol'
     const { state, write } = await storedRound('alice')
@@ -512,7 +512,7 @@ describe('(a2) every distinct viewer and low writer gets its turn', () => {
     assert.equal(counters.filter(c => c.startsWith(`${STORED_SINK}.rejected.`)).length, 1)
   })
 
-  it('a refused replant moves on to the next low writer, which confirms', async () => {
+  it('TP twin: a refused replant moves on to the next low writer, which confirms', async () => {
     mode = 'raw'
     refusedWriters = ['bob']
     const { state, write } = await storedRound('alice')
