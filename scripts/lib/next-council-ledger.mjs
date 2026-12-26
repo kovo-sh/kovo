@@ -43,6 +43,7 @@ export function emptyLedger() {
     confirmationConversionPct: null,
     confirmedByVulnClass: null,
     lastFnHuntSha: null,
+    fnHuntSubdirShas: {},
     huntedCouncils: {},
   }
 }
@@ -68,6 +69,11 @@ export function loadLedger(path) {
       ? raw.appsCovered.filter(a => typeof a === 'string')
       : [],
     lastFnHuntSha: typeof raw.lastFnHuntSha === 'string' ? raw.lastFnHuntSha : null,
+    fnHuntSubdirShas: Object.fromEntries(
+      Object.entries(isObj(raw.fnHuntSubdirShas) ? raw.fnHuntSubdirShas : {}).filter(
+        ([, sha]) => typeof sha === 'string',
+      ),
+    ),
     huntedCouncils: isObj(raw.huntedCouncils) ? raw.huntedCouncils : {},
   }
 }
@@ -166,17 +172,24 @@ export function markSweep({ ledgerPath, sweep, now }) {
   }
 }
 
-/** Mark one recall hunt delivered: its slug never re-fires and commit drift restarts at `sha`. */
-export function recordFnHunt({ ledgerPath, slug, sha, now }) {
+/**
+ * Mark one recall hunt delivered: its slug never re-fires and commit drift restarts at `sha` for the audited `subdirs`
+ * only. Every other subdir keeps its baseline (`lastFnHuntSha`, seeded by the first hunt, until it is audited itself),
+ * so its unaudited drift still counts; a hunt recorded without `subdirs` moves no existing baseline.
+ */
+export function recordFnHunt({ ledgerPath, slug, sha, subdirs = [], now }) {
   if (!TOPIC_RE.test(slug)) throw fail('--record-fn-hunt: slug must match [A-Za-z0-9_.:/-]{1,120}')
   if (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/.test(sha))
     throw fail('--record-fn-hunt needs --sha <hunted commit>')
+  if (!subdirs.every(d => /^[A-Za-z0-9_-]+$/.test(d)))
+    throw fail('--subdirs must be a comma-separated list of src/server/<subdir> names')
   const huntedAt = nowIso(now)
   const ledger = loadLedger(ledgerPath)
-  ledger.lastFnHuntSha = sha
+  ledger.lastFnHuntSha ??= sha
+  Object.assign(ledger.fnHuntSubdirShas, Object.fromEntries(subdirs.map(d => [d, sha])))
   ledger.huntedCouncils = { ...ledger.huntedCouncils, [slug]: { sha, huntedAt } }
   saveLedger(ledgerPath, ledger)
-  return { action: 'RECORDED_FN_HUNT', slug, sha, huntedAt, ledger: ledgerPath }
+  return { action: 'RECORDED_FN_HUNT', slug, sha, subdirs, huntedAt, ledger: ledgerPath }
 }
 
 /** Completed councils whose net LOC feeds `ARCH_DEBT_TRIPWIRE`. */
