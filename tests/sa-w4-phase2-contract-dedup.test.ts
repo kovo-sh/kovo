@@ -454,7 +454,7 @@ async function boardRowOrigins(t: TestContext, discovered: boolean): Promise<str
   const review = startPostLoopReview(
     session,
     {
-      leads: storage.listVerificationLeadsForRun(runId),
+      leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
       evidence: evidenceOf(session.graph, session.run.id),
     },
     (s, plan, intake, wall) =>

@@ -16,7 +16,7 @@ import type {
 import { DEFAULT_PROVE_ROUND_TIMEOUT_MS } from '../../src/server/verify/coding-prove/prove-host.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import { STORE_SCRATCH_ROOT } from '../helpers/store-scratch-root.ts'
-import type { SimForkBehavior } from './sim-fork-port.ts'
+import type { SimForkBehavior } from './sim-engine-exec.ts'
 import type { ChoicePick } from './sim-provider.ts'
 import type { SimRuntime } from './sim-runtime.ts'
 import {
@@ -27,6 +27,7 @@ import {
   type SimScan,
   type SimScanOptions,
   type SimTargetRequest,
+  type SimWorker,
   simulateScan,
   type TargetHook,
 } from './sim-scan.ts'
@@ -143,7 +144,7 @@ const planOf = (fault: ModelFault): FaultPlan => {
 const forkBehaviorOf = ({ fault, bootMs }: ForkFault): SimForkBehavior => {
   switch (fault) {
     case 'unavailable':
-      return { kind: fault, reason: 'fork_peers_unreachable' }
+      return { kind: fault, reason: 'fork_peers_unattested' }
     case 'slow_boot':
       return { kind: fault, bootMs: bootMs ?? DEFAULT_PROVE_ROUND_TIMEOUT_MS }
     case 'dispose_fails':
@@ -256,11 +257,11 @@ export async function simulateChaos(
 
 /** The first collection's worker spins in its first round; the others work as `worker` says. */
 const spinning =
-  (worker: NonNullable<SimScanOptions['worker']>): NonNullable<SimScanOptions['worker']> =>
-  (turn, collection) =>
+  (worker: SimWorker): SimWorker =>
+  (turn, collection, view) =>
     turn === 0 && collection === COLLECTIONS[0]
       ? proveTenancy(spinScript(collection))
-      : worker(turn, collection)
+      : worker(turn, collection, view)
 
 /**
  * Kill the scan's process on the first target request at or after `atMs`, and resume the run from what it left on disk.

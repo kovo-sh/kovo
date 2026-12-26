@@ -117,7 +117,7 @@ export interface RuntimeBrowserAttestation {
    * ceiling (`callbackCount > callbacks.length` marks the overflow).
    */
   readonly callbacks: readonly RuntimeBrowserAttestedCallback[]
-  /** Host outcome of the visit's C-8 short alias (its post-navigation collision check). */
+  /** Whether the visit's C-8 short alias was installed. */
   readonly shortAlias: RuntimeBrowserShortAlias
   /** Calls presenting another armed nonce of the run (never counted in `rejectedAttempts`), by ledger standing. */
   readonly priorNonceCalls: RuntimeBrowserPriorNonceCalls
@@ -134,17 +134,11 @@ export interface RuntimeBrowserPriorNonceCalls {
   readonly latestSettledAtMs: number | null
 }
 
-/** Binding a verified C-8 callback came through: the long binding or the run's collision-checked 2-char alias. */
+/** Binding a verified C-8 callback came through: the long binding or the run's 2-char template-only alias. */
 export type RuntimeBrowserBindingChannel = 'isolated_binding' | 'isolated_short_binding'
 
-/**
- * C-8 short-alias outcome: `pending` until the post-navigation window check, then `intact` or `collided` (a page
- * global shadows the alias, or the check was unreadable). `voidedCalls` = alias calls that carried the armed nonce
- * from an admitted frame yet were voided by the collision (also counted in `rejectedAttempts`): the variant input executed.
- */
-export type RuntimeBrowserShortAlias =
-  | { readonly status: 'unattached' | 'pending' | 'intact' }
-  | { readonly status: 'collided'; readonly voidedCalls: number }
+/** Whether the run's 2-char C-8 alias was installed on the visit's page beside the long binding. */
+export type RuntimeBrowserShortAlias = { readonly status: 'unattached' | 'intact' }
 
 /** One verified C-8 callback: invoking frame URL + the executing context's host-read `self.origin`. */
 export interface RuntimeBrowserAttestedCallback {
@@ -276,6 +270,17 @@ interface SourceLeadFacts {
 }
 
 /**
+ * Who wrote a board lead's text. Every `SwarmBoard.postLead` names it: a host note posted under a worker's id is never
+ * read as that worker's finding.
+ */
+export type LeadAuthorship =
+  | { readonly kind: 'model_authored' }
+  /** A shared-explore write the host refused before the wire (`[refused_write]`). */
+  | { readonly kind: 'host_refused_write' }
+  /** A bound wire anomaly of the run's route ledger (`[wire_fact]`). */
+  | { readonly kind: 'host_wire_anomaly' }
+
+/**
  * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
  * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
  */
@@ -288,6 +293,9 @@ export type RuntimeSourceLead =
       readonly attachedFrom: number | null
     })
   | (SourceLeadFacts & {
-      /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
-      readonly source: 'final_reply' | 'wire_fact'
+      /**
+       * `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. `refused_write`: the
+       * host's note of a refused shared-explore write. Neither is a model's claim, so no source review reads one.
+       */
+      readonly source: 'final_reply' | 'wire_fact' | 'refused_write'
     })

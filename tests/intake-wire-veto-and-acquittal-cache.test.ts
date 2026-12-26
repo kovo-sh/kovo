@@ -301,7 +301,7 @@ async function liveRun(t: TestContext) {
     const review = startPostLoopReview(
       session,
       {
-        leads: storage.listVerificationLeadsForRun(runId),
+        leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
         evidence: evidenceOf(session.graph, runId),
       },
       (s, plan, intake, wall) =>

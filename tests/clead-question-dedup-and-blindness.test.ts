@@ -352,7 +352,7 @@ test('the live run stores every actor scope of one operation when the untagged c
   const review = startPostLoopReview(
     session,
     {
-      leads: storage.listVerificationLeadsForRun(runId),
+      leadSet: { kind: 'reconciled', leads: storage.listVerificationLeadsForRun(runId) },
       evidence: evidenceOf(session.graph, runId),
     },
     (s, plan, intake, wall) =>

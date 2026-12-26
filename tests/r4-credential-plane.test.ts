@@ -57,6 +57,7 @@ import { redact } from '../src/server/redact.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
 import { assignments, brokerExchanges } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
+import { signedInHome } from './helpers/cookie-login-probe.ts'
 
 function streamFromText(text: string, chunkSize = 11): ReadableStream<Uint8Array> {
   const buf = Buffer.from(text, 'utf8')
@@ -444,7 +445,8 @@ describe('R4-H-17: Inbound provider stream sanitizer preserves protocol structur
 
     const authManager = new PersonaAuthManager({
       resolveHost: async () => ['93.184.216.34'],
-      fetchImpl: async () => {
+      fetchImpl: async (_url, init) => {
+        if (init?.method === 'GET') return signedInHome(init)
         const headers = new Headers({ 'content-type': 'application/json' })
         headers.append('set-cookie', 'x_track=response.output_text.delta; Path=/')
         headers.append('set-cookie', 'x_anth=content_block_delta; Path=/')

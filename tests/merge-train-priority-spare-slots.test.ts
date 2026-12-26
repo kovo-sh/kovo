@@ -97,6 +97,29 @@ test('spare slots fill in claim-lane order (higher lane first), also behind the 
   assert.deepEqual(names(starved.piggybacked), ['agents/high'])
 })
 
+test('the rotation turn never passes a ticket that waited longer and ranks higher by its age', () => {
+  // 2026-12-26 08:22Z: the previous claim was age-boosted `critical`; two highs of 40 minutes rank there too.
+  const ticket = (n: string, priority: string, minAgo: number) => ({
+    branch: `agents/${n}`,
+    priority,
+    enqueuedAt: at(minAgo),
+  })
+  const old = [ticket('old1', 'high', 45), ticket('old2', 'high', 41)]
+  const fresh = [ticket('norm', 'normal', 8), ticket('high', 'high', 3)]
+  const sel = selectPriorityBatch([...old, ...fresh], 'critical', 3, AGING, null)
+  assert.equal(sel.lane, 'critical')
+  assert.deepEqual(names(sel.picked), ['agents/old1', 'agents/old2', 'agents/high'])
+  // A lower ticket older than every aged one still gets its turn.
+  const first = ticket('first', 'normal', 50)
+  const nowMs = NOW - 15 * MIN
+  const turn = selectPriorityBatch([first, ...old], 'critical', 1, { ...AGING, nowMs }, null)
+  assert.deepEqual(names(turn.picked), ['agents/first'])
+  // A drum feeder ranks by its drum, not by its age: the rotation turn stands.
+  const drum = { ...ticket('drum', 'high', 9), drum: { kind: 'feeds', drumId: 'd1' } }
+  const rotated = selectPriorityBatch([drum, ...fresh], 'drum', 1, AGING, 'd1')
+  assert.deepEqual(names(rotated.picked), ['agents/norm'])
+})
+
 test('a low burst never takes the rotation turn from a higher lane; it rides, leads alone or age-boosts', () => {
   const low = (n: string, minAgo: number) => ({
     branch: `agents/${n}`,

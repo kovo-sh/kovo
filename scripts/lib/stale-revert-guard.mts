@@ -15,6 +15,10 @@
  * Renames are not deletions: a deleted path whose content git's rename detection (`-M`, default similarity, merge-base
  * vs tip) finds under a path the same branch adds is no STALE_REVERT (the added path is checked like any other).
  *
+ * A branch built on a branch that landed since, and with main merged in, has several merge bases. Against the one git
+ * lists first, everything the merge of main brought in reads as the branch's own change. So with several bases a path
+ * changed vs any of them counts only when merging the branch would change it on the target (`merge-tree`).
+ *
  * Shrink-only ratchet baselines (SHRINK_ONLY_BASELINES) are exempt when the branch's JSON is a shrink of the
  * target's CURRENT JSON (`isJsonShrinkOf`): removing a temporary entry may restore an older blob byte-for-byte without
  * restoring anything the target removed. Re-adding any entry the target dropped still flags (fail closed).
@@ -235,6 +239,18 @@ function renamedFrom(git: Git, base: string, tip: string): Verdict<ReadonlySet<s
   })
 }
 
+/** The paths merging `tip` into `target` changes on `target` (a conflicted path counts: its blob holds markers). */
+function pathsMergeChanges(git: Git, target: string, tip: string): Verdict<ReadonlySet<string>> {
+  const tree = git(
+    ['merge-tree', '--write-tree', target, tip],
+    [0, 1],
+    (_code, out) => /^[0-9a-f]{40,64}$/m.exec(out.split('\n', 1)[0]!)?.[0] ?? null,
+  )
+  if (tree.kind === 'inconclusive') return tree
+  const args = ['diff', '--name-only', '-z', '--no-renames', target, tree.value]
+  return git(args, [0], (_code, out) => new Set(out.split('\0').filter(Boolean)))
+}
+
 /** The branch's baseline blob is a JSON shrink of the target's current blob (absent/unparseable: not a shrink). */
 function baselineShrinks(git: Git, blob: string, current: string): Verdict<boolean> {
   if (ABSENT_BLOB.test(blob) || ABSENT_BLOB.test(current)) return conclusive(false)
@@ -251,20 +267,21 @@ function baselineShrinks(git: Git, blob: string, current: string): Verdict<boole
   }
 }
 
-/**
- * STALE_REVERT findings of `tip` against `target` (both commit-ish in `repo`), in path order. Empty when the branch
- * restores no superseded content, or every restore is covered by an explicit revert.
- */
-export function findStaleReverts(input: {
-  repo: string
-  target: string
-  tip: string
-}): Verdict<StaleRevert[]> {
-  const git = gitIn(input.repo)
-  const base = git(['merge-base', input.target, input.tip], [0], (_code, out) => out.trim())
-  if (base.kind === 'inconclusive') return base
+interface Candidate {
+  readonly path: string
+  readonly landing: Landing
+  readonly kind: StaleRevert['kind']
+}
+
+/** Paths `base..tip` leaves on a blob one of `landings` moved the target away from. */
+function restoresSince(
+  git: Git,
+  base: string,
+  input: { readonly target: string; readonly tip: string },
+  landings: readonly Landing[],
+): Verdict<Candidate[]> {
   const diff = (to: string) =>
-    git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', base.value, to], [0], (_code, out) =>
+    git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', base, to], [0], (_code, out) =>
       rawEntries(out.split('\0').filter(t => t.trim())),
     )
   const branch = diff(input.tip)
@@ -272,20 +289,18 @@ export function findStaleReverts(input: {
   if (branch.value.size === 0) return conclusive([])
   const targetSide = diff(input.target)
   if (targetSide.kind === 'inconclusive') return targetSide
-  const landings = windowLandings(git, input.target)
-  if (landings.kind === 'inconclusive') return landings
   let renamed: Verdict<ReadonlySet<string>> | null = null // computed on the first deletion candidate only
-  const candidates: Array<{ path: string; landing: Landing; kind: StaleRevert['kind'] }> = []
+  const candidates: Candidate[] = []
   for (const [path, [baseBlob, blob]] of branch.value) {
     const current = targetSide.value.get(path)?.[1] ?? baseBlob
     if (blob === current) continue
     // A root commit (no parent) has no landing to revert: its diff is against the empty tree, so deleting a path it
     // created is an ordinary deletion, not a restore of superseded content (orphan-root history rewrite).
-    const landing = landings.value.find(l => l.parent !== '' && l.changes.get(path)?.[0] === blob)
+    const landing = landings.find(l => l.parent !== '' && l.changes.get(path)?.[0] === blob)
     if (!landing) continue
     const deleted = ABSENT_BLOB.test(blob)
     if (deleted) {
-      renamed ??= renamedFrom(git, base.value, input.tip)
+      renamed ??= renamedFrom(git, base, input.tip)
       if (renamed.kind === 'inconclusive') return renamed
       if (renamed.value.has(path)) continue
     }
@@ -296,8 +311,42 @@ export function findStaleReverts(input: {
     }
     candidates.push({ path, landing, kind: deleted ? 'deletion' : 'restore' })
   }
+  return conclusive(candidates)
+}
+
+/**
+ * STALE_REVERT findings of `tip` against `target` (both commit-ish in `repo`), in path order. Empty when the branch
+ * restores no superseded content, or every restore is covered by an explicit revert.
+ */
+export function findStaleReverts(input: {
+  repo: string
+  target: string
+  tip: string
+}): Verdict<StaleRevert[]> {
+  const git = gitIn(input.repo)
+  const bases = git(['merge-base', '--all', input.target, input.tip], [0], (_code, out) =>
+    out.split('\n').filter(Boolean),
+  )
+  if (bases.kind === 'inconclusive') return bases
+  const [firstBase, ...moreBases] = bases.value
+  if (firstBase === undefined) throw new Error('stale-revert guard: merge-base named no commit')
+  const landings = windowLandings(git, input.target)
+  if (landings.kind === 'inconclusive') return landings
+  const byPath = new Map<string, Candidate>()
+  for (const base of [firstBase, ...moreBases]) {
+    const found = restoresSince(git, base, input, landings.value)
+    if (found.kind === 'inconclusive') return found
+    for (const c of found.value) byPath.set(c.path, c)
+  }
+  let candidates = [...byPath.values()]
   if (!candidates.length) return conclusive([])
-  const reverted = revertedCommits(git, base.value, input.tip)
+  if (moreBases.length) {
+    const merged = pathsMergeChanges(git, input.target, input.tip)
+    if (merged.kind === 'inconclusive') return merged
+    candidates = candidates.filter(c => merged.value.has(c.path))
+    if (!candidates.length) return conclusive([])
+  }
+  const reverted = revertedCommits(git, firstBase, input.tip)
   if (reverted.kind === 'inconclusive') return reverted
   const found: StaleRevert[] = []
   for (const { path, landing, kind } of candidates.sort((a, b) => (a.path < b.path ? -1 : 1))) {

@@ -54,6 +54,8 @@ import type { MintedPersonaSession } from '../src/server/boundary/custody/vault.
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { PERIODIC, reauthSucceeded } from './helpers/refresh-trigger.ts'
+import { signedInHome } from './helpers/cookie-login-probe.ts'
+import { observedOnRefresh } from './helpers/refresh-observed-headers.ts'
 
 const APP = requireCanonicalOrigin('https://app.northstar.example')
 const API = requireCanonicalOrigin('https://api.northstar.example')
@@ -233,6 +235,7 @@ test('JSON login sends Origin/Referer and retains CSRF pre-fetch cookies unless 
         headers.append('set-cookie', 'next-auth.callback-url=stale_callback; Path=/')
         return new Response(JSON.stringify({ csrfToken: 'csrf_body_token' }), { status: 200, headers })
       }
+      if (init?.method === 'GET') return signedInHome(init)
       const headers = new Headers({ 'content-type': 'application/json' })
       headers.append('set-cookie', 'next-auth.session-token=session_cookie_value_xyz; Path=/; HttpOnly')
       headers.append('set-cookie', 'next-auth.callback-url=fresh_callback; Path=/')
@@ -475,8 +478,6 @@ test('capture keeps per-origin observed headers for multi-origin apps and the le
 /** The headless-refresh wire observer: exact persona-origin header scope. */
 function refreshObserver(allowedOrigins: string[], target: string, allowLocalLab = false): AuthWireObserver & {
   onRequest(req: AuthPwRequest): void
-  observedHeaders(): Record<string, string>
-  observedHeadersByOrigin(): Record<string, Record<string, string>>
 } {
   const observer = createAuthWireObserver({
     policy: refreshPolicy({ targetUrl: new URL(target), allowLocalLab, allowedOrigins }),
@@ -488,9 +489,6 @@ function refreshObserver(allowedOrigins: string[], target: string, allowLocalLab
   })
   return Object.assign(observer, {
     onRequest: (req: AuthPwRequest) => observer.observeRouted(req),
-    observedHeaders: () => ({ ...observer.snapshot().flatHeaders }),
-    observedHeadersByOrigin: () =>
-      Object.fromEntries([...observer.snapshot().headersByOrigin].map(([o, h]) => [o, { ...h }])),
   })
 }
 
@@ -499,15 +497,14 @@ test('refresh merges observed headers per origin and never drops prior per-origi
   observer.onRequest({ url: () => `${APP}/dash`, headers: () => ({ authorization: 'Bearer app_fresh' }) })
   observer.onRequest({ url: () => `${API}/v1/me`, headers: () => ({ authorization: 'Bearer api_fresh', 'x-api-key': 'k1' }) })
   observer.onRequest({ url: () => 'https://idp.example.org/x', headers: () => ({ authorization: 'Bearer idp' }) })
-  assert.deepEqual(Object.keys(observer.observedHeadersByOrigin()).sort(), [API, APP])
+  assert.deepEqual([...observer.snapshot().headersByOrigin.keys()].sort(), [API, APP])
 
   const preserved = mergeRefreshObservedHeaders({
     targetOrigin: APP,
     nowMs: Date.now(),
     priorObservedHeaders: { Authorization: 'Bearer app_old' },
     priorObservedHeadersByOrigin: { [APP]: { Authorization: 'Bearer app_old' }, [API]: { Authorization: 'Bearer api_old' } },
-    freshObservedHeaders: { Authorization: 'Bearer app_fresh' },
-    freshObservedHeadersByOrigin: { [APP]: { Authorization: 'Bearer app_fresh' } },
+    freshByOrigin: observedOnRefresh(APP, [`${APP}/dash`, { authorization: 'Bearer app_fresh' }]),
     storageJwt: () => null,
   })
   assert.deepEqual(preserved.observedHeadersByOrigin, {
@@ -521,8 +518,7 @@ test('refresh merges observed headers per origin and never drops prior per-origi
     targetOrigin: APP,
     nowMs: Date.now(),
     priorObservedHeaders: { 'x-csrf-token': 'csrf_old', Authorization: 'Bearer app_old' },
-    freshObservedHeaders: observer.observedHeaders(),
-    freshObservedHeadersByOrigin: observer.observedHeadersByOrigin(),
+    freshByOrigin: observer.snapshot().headersByOrigin,
     storageJwt: () => null,
   })
   assert.deepEqual(upgraded.observedHeadersByOrigin?.[APP], { Authorization: 'Bearer app_fresh' })
@@ -533,8 +529,7 @@ test('refresh merges observed headers per origin and never drops prior per-origi
     targetOrigin: APP,
     nowMs: Date.now(),
     priorObservedHeaders: { Authorization: 'Bearer app_old' },
-    freshObservedHeaders: {},
-    freshObservedHeadersByOrigin: {},
+    freshByOrigin: new Map(),
     storageJwt: () => 'eyJstorage_fresh',
   })
   assert.deepEqual(legacy, { observedHeaders: { Authorization: 'Bearer eyJstorage_fresh' } })
@@ -547,17 +542,16 @@ test('refresh observer scopes header capture to exact origins, never same-host o
   observer.onRequest({ url: () => 'http://localhost:8080/realms/x/token', headers: () => ({ authorization: 'Bearer idp' }) })
   observer.onRequest({ url: () => 'https://localhost:3000/api', headers: () => ({ authorization: 'Bearer tls' }) })
   observer.onRequest({ url: () => 'not a url', headers: () => ({ authorization: 'Bearer junk' }) })
-  assert.deepEqual(observer.observedHeaders(), {})
-  assert.deepEqual(observer.observedHeadersByOrigin(), {})
+  assert.equal(observer.snapshot().headersByOrigin.size, 0)
   // Exact origin (case-folded host) is captured under its canonical key.
   observer.onRequest({ url: () => 'http://LOCALHOST:3000/api/me', headers: () => ({ authorization: 'Bearer app' }) })
-  assert.deepEqual(observer.observedHeadersByOrigin(), { [target]: { Authorization: 'Bearer app' } })
+  assert.deepEqual(Object.fromEntries(observer.snapshot().headersByOrigin), { [target]: { Authorization: 'Bearer app' } })
 
   // An explicit default port is the same origin as the bare spelling.
   const tls = refreshObserver([APP], APP)
   tls.onRequest({ url: () => 'https://app.northstar.example:443/x', headers: () => ({ authorization: 'Bearer ok' }) })
   tls.onRequest({ url: () => 'https://app.northstar.example:8443/x', headers: () => ({ authorization: 'Bearer alt' }) })
-  assert.deepEqual(tls.observedHeadersByOrigin(), { [APP]: { Authorization: 'Bearer ok' } })
+  assert.deepEqual(Object.fromEntries(tls.snapshot().headersByOrigin), { [APP]: { Authorization: 'Bearer ok' } })
 
   assert.throws(
     () => refreshPolicy({ targetUrl: new URL('file:///etc/passwd'), allowLocalLab: false }),

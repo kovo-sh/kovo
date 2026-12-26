@@ -456,10 +456,10 @@ describe('isolated visit deadline bounds the C-8 settle drain', () => {
     fake.holdFrameTree()
     fake.run('main', `${KOVO_EXECUTION_ATTESTATION_BINDING}(${JSON.stringify(attestor.nonce)})`)
     // The visit hands its own `deadline` signal to the settle (typed by the isolated-visit seam).
-    const settle: ShortAliasHostExecutionAttestor['settleShortBinding'] = (p, signal) =>
-      attestor.settleShortBinding(p, signal)
+    const settle: ShortAliasHostExecutionAttestor['settleInFlight'] = signal =>
+      attestor.settleInFlight(signal)
     const started = Date.now()
-    await settle(fake.page(), AbortSignal.timeout(50))
+    await settle(AbortSignal.timeout(50))
     checkPerfBudget({
       file: import.meta.filename,
       name: 'settle-deadline-abort',
@@ -478,7 +478,7 @@ describe('isolated visit deadline bounds the C-8 settle drain', () => {
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
     fake.run('main', `${KOVO_EXECUTION_ATTESTATION_BINDING}(${JSON.stringify(attestor.nonce)})`)
-    await attestor.settleShortBinding(fake.page(), AbortSignal.timeout(2_000))
+    await attestor.settleInFlight(AbortSignal.timeout(2_000))
     assert.equal(attestor.snapshot().verified, true)
   })
 })

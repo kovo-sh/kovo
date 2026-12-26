@@ -7,7 +7,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
-import type { CrossSiteDispatchedClick } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import {
+  viewportPoint,
+  type CrossSiteDispatchedClick,
+} from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
 import type { CrossSiteRecordedWireExchange } from '../src/server/core/ports/browser-witness.ts'
 import {
   judgeCrossSiteClickjacking,
@@ -77,7 +80,7 @@ function witnessedClick(frameId: string, at: number): CrossSiteDispatchedClick {
       controlOpacity: 1,
     },
     dispatchedClicksInContext: 1,
-    point: { x: 200, y: 80 },
+    point: viewportPoint(200, 80),
     embedderUrl: `${EMBEDDER}/`,
     hostSpan: span(at, at + 5),
     preClickAttachedFrameId: frameId,

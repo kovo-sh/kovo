@@ -78,7 +78,8 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       ? { 'set-cookie': 'csrf=refreshed-0123456789; Path=/' }
       : {}),
   })
-  res.end('<html><body>feed</body></html>')
+  const who = req.url === '/' && req.headers.cookie?.includes(`sid=${SESSION}`) ? 'bob' : 'feed'
+  res.end(`<html><body>${who}</body></html>`)
 })
 let port = 0
 let origin = ''

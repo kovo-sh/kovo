@@ -505,9 +505,12 @@ export async function runPhase2Replay(
   await startPostLoopReview(
     session,
     {
-      leads: storage
-        .listVerificationLeadsForRun(run.id)
-        .filter(l => l.operatorDisposition !== 'dismissed'),
+      leadSet: {
+        kind: 'reconciled',
+        leads: storage
+          .listVerificationLeadsForRun(run.id)
+          .filter(l => l.operatorDisposition !== 'dismissed'),
+      },
       evidence: readRunEvidence(session.graph, run.id, session.confirmedOperations),
     },
     (s, plan, intake, wall) => startTier2JudgedPass(s, plan, intake, wall, binder),
