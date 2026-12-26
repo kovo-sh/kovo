@@ -290,8 +290,8 @@ export async function completeRbacCausalArms(
   const ledger = ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })
   if (ledger === null) return null
   let witnesses = ledger.list
-  // The persona order is re-read whenever a brokered arm grows the ledger: a witness-only order snapshotted before the
-  // broker ran never sees the pair it just minted (the empty-ledger dominance deadlock).
+  // Every brokered send re-reads both the ledger's witnesses and the persona order before the round is judged again: the
+  // send may mint a pair, close a liveness window or teach the ledger the member's login identity (`memberCustody`).
   let outranks = orderOf()
   const refresh = (): void => {
     witnesses =
@@ -310,6 +310,10 @@ export async function completeRbacCausalArms(
       deps,
       (persona, than, t) => outranks(persona, than, t),
     )
+  const resolveAfterSend = (): DynamicPremiseOutcome => {
+    refresh()
+    return resolve()
+  }
   let resolved = resolve()
   let aliveProbe: RbacAliveProbeFact = { kind: 'not_probed' }
   const outranksActor = (persona: string) => outranks(persona, probe.actorPersona, tenant)
@@ -345,6 +349,7 @@ export async function completeRbacCausalArms(
       aliveProbe = aliveProbeFactOf(
         await probeMemberAlive(memberAlive, roleWitnesses, probe.actorPersona, probe.origin),
       )
+      refresh()
       mask = resolveMask()
     }
     const { outcome, witness } = mask
@@ -372,10 +377,7 @@ export async function completeRbacCausalArms(
     deps.onCounter(
       `coding_prove.rbac.soft_denial_corroboration.${corroborationLabel(corroboration)}`,
     )
-    if (corroboration.kind === 'sent') {
-      refresh()
-      resolved = resolve()
-    }
+    if (corroboration.kind === 'sent') resolved = resolveAfterSend()
   }
   const pairScope = dominancePairScopeOf(resolved.unresolved)
   if (pairScope !== null && deps.memberAlive.kind === 'bound') {
@@ -400,10 +402,7 @@ export async function completeRbacCausalArms(
       onCounter: name => deps.onCounter(name),
     })
     deps.onCounter(`coding_prove.rbac.dominance_pair.${dominancePairLabel(pair)}`)
-    if (pair.kind === 'paired') {
-      refresh()
-      resolved = resolve()
-    }
+    if (pair.kind === 'paired') resolved = resolveAfterSend()
   }
   if (isLivenessMiss(resolved.unresolved) || isPostProbeDenialMiss(resolved.unresolved)) {
     // No post-denial liveness read, or no re-denial after the probe: one host-brokered `memberAlive` read (its completion
@@ -417,16 +416,13 @@ export async function completeRbacCausalArms(
     aliveProbe = aliveProbeFactOf(alive)
     deps.onCounter(`coding_prove.rbac.member_alive_probe.${alive.kind}`)
     if (alive.kind === 'alive') {
-      outranks = orderOf()
-      resolved = resolve()
+      resolved = resolveAfterSend()
       if (isLivenessMiss(resolved.unresolved))
         if (
           isMarkupRead(alive.exchange) &&
           (await sendMarkupTriad(deps, alive.exchange, probe, tenant, outranks))
-        ) {
-          outranks = orderOf()
-          resolved = resolve()
-        }
+        )
+          resolved = resolveAfterSend()
     } else if (
       isPostProbeDenialMiss(resolved.unresolved) &&
       alive.kind === 'unavailable' &&
@@ -443,10 +439,7 @@ export async function completeRbacCausalArms(
         send: deps.memberAlive.send,
       })
       deps.onCounter(`coding_prove.rbac.post_probe_denial.${completion.kind}`)
-      if (completion.kind === 'sent') {
-        outranks = orderOf()
-        resolved = resolve()
-      }
+      if (completion.kind === 'sent') resolved = resolveAfterSend()
     }
   }
   if (resolved.unresolved !== null && witnesses.length > 0)
