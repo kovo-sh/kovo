@@ -61,6 +61,9 @@ import {
   type StoredTriggerBinding,
 } from './stored-trigger-binding.ts'
 
+/** The stored plane's binding readers, for the adapter that seals its trigger requests. */
+export { locationPathOf, triggerSlotOf } from './stored-trigger-binding.ts'
+
 /**
  * Per-round floor of an `http_abba` boolean-pair canary (as `query-differential.ts`): the weakest host mint
  * (`booleanPair`, 81,000 draws) clears it; two independent rounds leave <= 2^-32 per stored phrase.

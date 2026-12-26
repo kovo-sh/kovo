@@ -35,6 +35,8 @@
 import {
   evaluateObservationalQuotientEffect,
   isLookupDenialStatus,
+  locationPathOf,
+  triggerSlotOf,
   type FirstOrderPlaneKind,
   type ObservationPlane,
   type ObservationalQuotientInput,
@@ -59,7 +61,6 @@ import {
   type SqlBreakoutCanary,
   type SqlStatementJournal,
 } from '../effects/sql-containment.ts'
-import { locationPathOf, triggerSlotOf } from '../effects/stored-trigger-binding.ts'
 import { unicodeTokens } from '../../../core/text/unicode-tokens.ts'
 import { decodeProtocolRequest } from '../../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../../evidence-view/seal.ts'
