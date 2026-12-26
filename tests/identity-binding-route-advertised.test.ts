@@ -6,6 +6,7 @@
  * password recovery (the self-read returns the owner's own canary) never confirms, through the kernel and through
  * both advertised routes.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -118,6 +119,7 @@ function roundOf(c: IdentityBindingCase): { core: ProveHostCore; state: RoundSta
   } as unknown as ProveHostCore
   const canaries = [{ handle: HANDLE, kind: 'victimCanary', plaintext: c.claim.canary }]
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

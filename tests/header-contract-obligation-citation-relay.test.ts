@@ -4,6 +4,7 @@
  * result's `citations`, resolving to exactly those recorded arms. A confirming round and a reject that rests on no
  * order leg carry none.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -26,6 +27,7 @@ interface Arm {
 
 function round(arms: (canary: string) => readonly Arm[]) {
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],

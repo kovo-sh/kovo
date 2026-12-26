@@ -29,6 +29,8 @@
  * Counters: `coding_prove.rbac.witness_broker.planned` / `.recorded` / `.replay.<wire_403|structured_2xx>` /
  * `.role_order_mirror`.
  */
+import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
+import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
 import { framingHeadersOf, type FramingHeaderSet } from '../../../../core/http/framing-headers.ts'
 import type {
@@ -161,7 +163,11 @@ export type { ProveRbacPersona }
 /** The tenant-wide round settlement: the arm's fallback below every named / scoped sub-oracle. */
 export const choreography: JudgedChoreography = {
   kind: 'judged',
-  settle: (buffer, { core, state, input }) => settleTenantWideRbac(buffer, core, state, input),
+  settle: async (buffer, { core, state, input }) => {
+    await reconfirmRefusal(core, state)
+    const standing = await settleTenantWideRbac(buffer, core, state, input)
+    return settleOnAuthzCore(buffer, core, state, 'wire_rbac', standing)
+  },
 }
 
 /** The run's live role-denial ledger / `memberAlive` seam (`unavailable` => no wire premise binds). */

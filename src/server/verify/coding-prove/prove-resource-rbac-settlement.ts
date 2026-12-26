@@ -10,6 +10,8 @@
  * read, anonymous denial, durable readback, restriction premise, quiesce proof, prior-run grant veto); every soundness
  * leg is re-judged by the run's bound kernel (`evaluateResourceScopedRbac`). A slot the round does not carry fails closed with a classified code.
  */
+import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'
 import {
   PREMISE_GAP_KEPT_OPEN_COUNTER,
   rolePremiseGapKeptOpen,
@@ -41,7 +43,11 @@ import { findMarkerLeaf, readJsonLeafAt } from '../inline/live-tenancy-baseline-
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
-import { authzRoundFacts, type ProofRoundEnvelope } from './prove-round-envelope.ts'
+import {
+  absentAnonRefusalPairsOf,
+  authzRoundFacts,
+  type ProofRoundEnvelope,
+} from './prove-round-envelope.ts'
 import { isJudgeableDenial, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
 import {
@@ -110,6 +116,30 @@ const HTTP_FORBIDDEN = 403
 const ANON = 'anonymous'
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
 
+/**
+ * The credential headers the broker attested on one hop, by name. The recorded plane carries a vault header under one
+ * collapsed label no credential vocabulary knows, so without these names the hop would read as credential-free.
+ */
+function attestedProvenanceOf(ex: RecordedProveExchange) {
+  const names = [...canonicalAttestedAuthHeaders(ex.wireRequest?.hostAddedHeaders)]
+  if (names.length === 0) return {}
+  const wireCredentialProvenance: WireCredentialProvenance = {
+    authenticated: true,
+    source: 'persona_vault',
+    sources: ['persona_vault'],
+    personaHandle: ex.actorPersona,
+    session: null,
+    headerNames: names,
+    cookieNames: [],
+    vaultCookieNames: [],
+    jarCookieNames: [],
+    vaultHeaderNames: names,
+    callerAuthHeaderNames: [],
+    authMutated: false,
+  }
+  return { wireCredentialProvenance }
+}
+
 /** One round-local fact log over the round's exchanges (custody stamps as recorded); dropped with the settlement. */
 function roundFactLog(exchanges: readonly RecordedProveExchange[]): HostFactLog {
   const log = new HostFactLog()
@@ -127,6 +157,7 @@ function roundFactLog(exchanges: readonly RecordedProveExchange[]): HostFactLog 
       rawResponseBody: ex.responseBody,
       actor: anon ? null : ex.actorPersona,
       actorTenant: anon ? null : ex.actorTenant,
+      ...(anon ? {} : attestedProvenanceOf(ex)),
     })
   }
   return log
@@ -516,6 +547,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   if (!quiesce) return reject('origin_quiesce_unproven', 'origin_not_quiesced')
   const input: ResourceScopedRbacInput = {
     transcript: authzRoundFacts(i.envelope, i.exchanges),
+    absentAnonRefusalPairs: absentAnonRefusalPairsOf(i.envelope),
     tenant,
     inferior: probe.actorPersona,
     superior: sup.actorPersona,

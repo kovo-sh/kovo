@@ -5,6 +5,7 @@
  * (`recordHostOrder`); settlement must not confirm a replay the host sent before the revocation completed.
  * Clean twin: the same six arms dispatched strictly sequentially still confirm.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -121,6 +122,7 @@ function round(arms: readonly Arm[]) {
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({ revocationKind: 'logout' })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),

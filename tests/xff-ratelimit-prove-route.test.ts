@@ -4,6 +4,7 @@
  * `settleRound` into the untouched kernel oracle via the terminal `modern_saas` pointer. A limiter keyed on the client-IP
  * header confirms; its clean twin keyed on the peer socket rejects (0 FP), as does an arm with no attested egress.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
 import { request, type IncomingMessage, type RequestListener } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
@@ -172,6 +173,7 @@ async function liveRound(
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({})
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

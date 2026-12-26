@@ -7,7 +7,7 @@
  * concurrent) while the round waits, so a kept envelope would hand the kernel custody the run has since refuted. There
  * is no cache to go stale: every call reads the round and the log again.
  */
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { AbsentAnonRefusalPair, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import {
   kernelBodySourceOf,
   kernelWireCoreOf,
@@ -124,3 +124,11 @@ export function authzRoundFacts(
     }
   })
 }
+
+/** The absent-object controls the host sent in the round, for the kernels that read a bare fact transcript. */
+export const absentAnonRefusalPairsOf = ({
+  factExchanges,
+}: Pick<ProofRoundEnvelope, 'factExchanges'>): readonly AbsentAnonRefusalPair[] =>
+  factExchanges.flatMap(({ exchangeId, absentAnonControls }) =>
+    absentAnonControls ? [{ ...absentAnonControls, targetAnonExchangeId: exchangeId }] : [],
+  )

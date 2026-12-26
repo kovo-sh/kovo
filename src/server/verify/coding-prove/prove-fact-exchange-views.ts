@@ -14,6 +14,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { attestedAuthHeadersOf, wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { RoundState } from './prove-round-state.ts'
+import type { AbsentAnonControls } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 
 /** Live counter: round fact inputs that carried projected broker wire-auth custody (delta = exchanges per call). */
 const WIRE_AUTH_CUSTODY_PLUMBED_COUNTER = 'coding_prove.wire_auth_custody.plumbed'
@@ -59,6 +60,7 @@ export function roundFactExchanges(
   HostOrderFields & {
     readonly wireAuthCustody: WireAuthCustodyPlane
     readonly armIdentity: Readonly<HostArmIdentity>
+    readonly absentAnonControls?: AbsentAnonControls
   })[] {
   const factLog = evidenceFactLog(core.evidence)
   const out = state.exchanges.map(ex => {
@@ -75,6 +77,7 @@ export function roundFactExchanges(
       ...kernelOrderOf({ kind: 'round_tick', state }, ex.exchangeId),
       wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
       armIdentity: recordedArmIdentityOf(fact),
+      ...(ex.absentAnonControls ? { absentAnonControls: ex.absentAnonControls } : {}),
     }
   })
   const plumbed = out.filter(f => f.wireAuthCustody.kind === 'projected').length

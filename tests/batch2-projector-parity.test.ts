@@ -9,6 +9,7 @@
  *     `sensitive_disclosure` rounds, whose kernel reads credential / principal custody the loopback runtime does not hold
  *     (its redacted readback credential is pinned as `credential_weak` in `tests/na-t1-file-authsm-header.test.ts`).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -342,6 +343,7 @@ async function settleRecorded(
     onCounter: name => counters.push(name),
   })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     ...{ round: 1, explore: false, mints: new Map(), deltaMints: new Map(), deferred: [] },
     ...{ canaries: [{ handle: HANDLE, kind: 'victimCanary', plaintext: CANARY }], oobMints: [] },
@@ -486,6 +488,7 @@ describe('projector settlement structure', () => {
     const core = testProveHostCore()
     for (const arm of ARMS) {
       const state = {
+        choreography: newRoundChoreographyState(),
         hostClock: newRoundOrderClock(),
         ...{ round: 1, mints: new Map(), exchanges: [], canaries: [], seq: 1 },
         ...{ bindings: { explicit: false, adopted: [], cliArgs: {}, params: new Map() } },

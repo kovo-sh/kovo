@@ -4,6 +4,7 @@
  * host fact) → `roundFactExchanges` (the round's kernel fact inputs, `coding_prove.wire_auth_custody.plumbed`).
  * Only run-scoped HMACs and names cross the seam; every unprojected exchange names its host reason.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -120,6 +121,7 @@ function round(
     onCounter: (name: string, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   } as unknown as ProveHostCore
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     exchanges: ids.map((exchangeId, i) => ({
       exchangeId,

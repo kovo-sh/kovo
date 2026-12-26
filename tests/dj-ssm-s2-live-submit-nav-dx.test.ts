@@ -7,6 +7,7 @@
  *    `location = next` confirms; same-origin, external non-canary and failed (401) submit clean twins reject.
  *  - Reject lattice: the live-nav and script-page codes are `flash_suppliable` (never refuted, never a lead).
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -79,6 +80,7 @@ async function settleHttpRound(opts: {
   readonly control: ArmShape | null
 }) {
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges: [] as unknown[],

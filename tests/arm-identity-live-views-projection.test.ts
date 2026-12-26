@@ -6,6 +6,7 @@
  * `roundFactExchanges` (every fact-graph settlement) and `factLogArmIdentity` (the RBAC `toKernel` dep).
  * Defensive QA verification only.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -118,6 +119,7 @@ async function liveRound(t: TestContext, hops: readonly Hop[]) {
         : { kind: 'unbound', reason: 'no_fact_log_bound' },
     })
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     exchanges: ids.map((exchangeId, i) => ({
       exchangeId,

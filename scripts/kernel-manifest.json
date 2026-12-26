@@ -54,6 +54,7 @@
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/authz/authz-effect-witness.ts",
+    "src/server/kernel/authz/composite-authz-adapter.ts",
     "src/server/kernel/authz/scope-proof-core.ts",
     "src/server/kernel/authz/types.ts",
     "src/server/kernel/authz/universe-isolation.ts",
@@ -1861,6 +1862,17 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/authz/composite-authz-adapter.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
     },
     {
       "file": "src/server/kernel/authz/scope-proof-core.ts",

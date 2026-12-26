@@ -18,6 +18,7 @@
  *
  * Defensive QA verification only: loopback fixture app and in-memory fact log.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage } from 'node:http'
@@ -49,7 +50,10 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 /** A round whose host dispatched nothing: every exchange reads unstamped. */
-const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
+const UNSTAMPED_ROUND = {
+  choreography: newRoundChoreographyState(),
+  hostClock: newRoundOrderClock(),
+} as RoundState
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {

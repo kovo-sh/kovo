@@ -73,6 +73,14 @@ import {
   type CounterfactualPremiseTelemetry,
 } from './spi.ts'
 
+import {
+  settleAuthzEffect as rawSettleAuthzEffect,
+  settleWireRbac as rawSettleWireRbac,
+  type AuthzCoreOutcome,
+} from './authz/composite-authz-adapter.ts'
+import type { AuthzEffectInput } from './authz/authz-effect-witness.ts'
+import type { WireRbacInput } from './authz/wire-rbac-core.ts'
+
 export * from './spi.ts'
 export * from './fact-graph/index.ts'
 export * from './oracles/effect-typing.ts'
@@ -343,6 +351,17 @@ export interface KernelVerdictBindings extends KernelVerdictCore {
 }
 // PPIR W0-B1b: every non-authz confirmation binding above is its witnessed free export (`witnessKernelVerdict`), so a facade
 // confirmation leaves the kernel only as its minted `KernelConfirmedVerdict` witness.
+
+/** An AuthZ core's outcome over one attested round, its confirmation witnessed. */
+export type WitnessedAuthzOutcome = AuthzCoreOutcome<AuthzFacadeVerdict<AuthzVerdictCore>>
+const witnessOutcome = (o: AuthzCoreOutcome, label: string): WitnessedAuthzOutcome =>
+  o.kind === 'judged' ? { kind: o.kind, verdict: witnessAuthzVerdict(o.verdict, label) } : o
+/** The effect and scope cores over one attested round. */
+export const settleAuthzEffect = (input: AuthzEffectInput): WitnessedAuthzOutcome =>
+  witnessOutcome(rawSettleAuthzEffect(input), 'kernel.settleAuthzEffect')
+/** The wire RBAC core over one attested round. */
+export const settleWireRbac = (input: WireRbacInput): WitnessedAuthzOutcome =>
+  witnessOutcome(rawSettleWireRbac(input), 'kernel.settleWireRbac')
 
 /** An authz / RLS oracle function re-typed as its witnessing facade (`witnessAuthzVerdict`). */
 type AuthzFacade<F extends (input: never) => AuthzVerdictCore> = (

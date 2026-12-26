@@ -9,6 +9,7 @@
  * swapped for an unissued shape-alike one), then the verbatim liveness replay; only a typed credential denial of the
  * control plus the same principal-naming answer on the liveness replay lets the readback credit.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
@@ -162,6 +163,7 @@ function round(hops: readonly Hop[], opts: RoundOpts = {}) {
   } as unknown as ProveHostCore
   const bindings = newProveRoundBindings({})
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

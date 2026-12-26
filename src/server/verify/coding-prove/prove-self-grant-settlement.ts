@@ -12,7 +12,7 @@
  * denial witness of that principal on the origin, keyed by the C50 `principalSelfIdentity` anchor (never a raw
  * credential key): a sibling worker resuming on `C_1` must not pair a stale `C_0` denial against it.
  */
-import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { AbsentAnonRefusalPair, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
 import type { WriterAuthority } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { PriorGrantEpochFact } from '../../kernel/support/prior-grant-epoch.ts'
@@ -151,6 +151,8 @@ export type SelfGrantPremiseObservation = { readonly target: FieldRestrictionTar
 
 export interface SelfGrantObservations {
   readonly transcript: readonly RawFactExchangeInput[]
+  /** The absent-object controls the host sent for the transcript's anonymous soft errors. */
+  readonly absentAnonRefusalPairs: readonly AbsentAnonRefusalPair[]
   readonly superiorControlG: string
   readonly anonGate: string
   readonly deniedBeforeG: string
@@ -329,6 +331,7 @@ export function settleSelfRoleGrant(
   if ('reason' in resolved) return rejected(resolved.reason, resolved.detail)
   const input: SelfRoleGrantInput = {
     transcript: obs.transcript,
+    absentAnonRefusalPairs: obs.absentAnonRefusalPairs,
     superiorControlGId: obs.superiorControlG,
     anonGateId: obs.anonGate,
     deniedBeforeGId: obs.deniedBeforeG,

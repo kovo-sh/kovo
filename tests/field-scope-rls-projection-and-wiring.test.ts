@@ -10,6 +10,7 @@
  * cross-media-type edge 404, an alternate op that echoes `c`, a foreign-id attributed projection, a same-operation
  * projection, a delete between the privileged read and the 404 masks, a 410 mask and an undecoded JSON body.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -437,6 +438,7 @@ function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, 
     onCounter: undefined,
   } as unknown as ProveHostCore
   const state = {
+    choreography: newRoundChoreographyState(),
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

@@ -11,6 +11,7 @@
  *
  * Defensive QA verification only: in-memory fact log, synthetic personas.
  */
+import { newRoundChoreographyState } from '../src/server/verify/coding-prove/choreography/round-choreography-state.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -30,7 +31,10 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { liveFactArmIdentityOf } from '../src/server/verify/replay/kis-arm-identity.ts'
 
 /** A round whose host dispatched nothing: every exchange reads unstamped. */
-const UNSTAMPED_ROUND = { hostClock: newRoundOrderClock() } as RoundState
+const UNSTAMPED_ROUND = {
+  choreography: newRoundChoreographyState(),
+  hostClock: newRoundOrderClock(),
+} as RoundState
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const hex = (c: string): string => c.repeat(64)

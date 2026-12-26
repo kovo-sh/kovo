@@ -5,6 +5,8 @@
  * untouched confirmation kernel. Every kernel evaluation is made once on the pass's `JudgeBuffer`
  * (`projector/judge-buffer.ts`): the host re-arms from its verdict, the custody builder commits its effects.
  */
+import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
+import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import type { JudgedChoreography } from '../contract.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { TenancyCanaryInput } from '../../../../kernel/index.ts'
@@ -176,8 +178,12 @@ async function settleTenancy(
 /** The cross-tenant canary claim as its preparations run it (`preparations/tenancy.ts`, the anonymous private read). */
 export const choreography: JudgedChoreography = {
   kind: 'judged',
-  settle: (buffer, { core, state, input, usedPlaintexts }) =>
-    settleTenancy(buffer, core, state, input, { kind: 'enabled', usedPlaintexts }),
+  settle: async (buffer, { core, state, input, usedPlaintexts }) => {
+    await reconfirmRefusal(core, state)
+    const policy = { kind: 'enabled', usedPlaintexts } as const
+    const standing = await settleTenancy(buffer, core, state, input, policy)
+    return settleOnAuthzCore(buffer, core, state, 'authz_effect', standing)
+  },
 }
 
 async function settleTenancyCanary(

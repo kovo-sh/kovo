@@ -81,7 +81,9 @@ export async function settleResourceScopedRound(
     )
   if (privControl?.roleTag === 'control')
     core.onCounter?.('coding_prove.resource_rbac.diff_control')
-  await armPlannedAnonReplay(core, state, input, probe)
+  // The controls replay the probe as recorded: `probe` carries the member's credential stamp on its header plane.
+  const asSent = state.exchanges.find(e => e.exchangeId === probe.exchangeId) ?? probe
+  await armPlannedAnonReplay(core, state, input, asSent)
   const recorded = [
     ...exchanges,
     ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),

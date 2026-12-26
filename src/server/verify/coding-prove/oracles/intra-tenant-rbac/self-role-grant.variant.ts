@@ -87,7 +87,11 @@ import { armPlannedAnonReplay } from '../../choreography/neg-controls.ts'
 import { isDiffBoundSlot } from '../../prove-diff.ts'
 import { refetchKnownSchema } from '../../prove-self-grant-schema-refetch.ts'
 import { synthesizeSelfGrantTwin } from '../../prove-self-grant-twin-synth.ts'
-import { authzRoundFacts, sealRoundEnvelope } from '../../prove-round-envelope.ts'
+import {
+  absentAnonRefusalPairsOf,
+  authzRoundFacts,
+  sealRoundEnvelope,
+} from '../../prove-round-envelope.ts'
 import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 import {
   factLogMembersOf,
@@ -692,6 +696,7 @@ async function settleSelfGrantSlots(
     transcript: authzRoundFacts(round, round.exchanges).map((fact, n) =>
       bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
     ),
+    absentAnonRefusalPairs: absentAnonRefusalPairsOf(round),
     superiorControlG: s('superiorControl').exchangeId,
     anonGate: anon.exchangeId,
     deniedBeforeG: deniedBefore.exchangeId,
