@@ -11,7 +11,7 @@
  *   - a finished `json_object` reply whose complete fenced JSON closes `reasoning` is recovered; every other reply without
  *     a visible answer fails closed;
  *   - the CLI's own `main()` over a 127.0.0.1 provider (real HTTP) sends the spec's reasoning cap, names the channel of
- *     a reply without a visible answer, and grades a Tier 3 defect its own facts refuse as `self_contradiction_rejected`.
+ *     a reply without a visible answer, and grades a Tier 3 defect its own facts refuse as a rejected verdict, never a clean-twin FP.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -106,12 +106,12 @@ describe('flash-dx-eval proof-script extraction', () => {
 
 describe('flash-dx-eval --if-changed path matching', () => {
   test('the spec import closure triggers (incl. spec-only prompt renderers); unrelated diffs skip', async () => {
-    const closure = await modelFacingClosure('scripts/flash-dx-evals/pre-pulse-flash-dx.mts')
+    const closure = await modelFacingClosure('scripts/flash-dx-evals/decision-points.mts')
     const facing = [
       'scripts/flash-dx-eval.mts',
-      'scripts/flash-dx-evals/pre-pulse-flash-dx.mts',
+      'scripts/flash-dx-evals/decision-points.mts',
       'scripts/lib/flash-dx-eval-graders.mts',
-      'scripts/lib/ts-unwrap-expression.mts',
+      'scripts/lib/flash-decision-eval/root.mts',
       'src/server/engine/coding-swarm/coordinator-prompts.ts',
       'src/server/engine/coding-swarm/worker-checkpoint.ts',
       'src/server/discovery/repo-topology.ts',
@@ -249,7 +249,7 @@ interface ChatRequest {
 
 /**
  * The CLI's own `main()` over real HTTP to a loopback `/chat/completions` provider that answers `choice(user prompt)`.
- * The `import.meta.main` process wrapper is covered by `flash-dx-eval-{full-oracle,top-recall-patterns}.test.ts`.
+ * The `import.meta.main` process wrapper is covered by `flash-decision-points-eval.test.ts`.
  */
 async function runCli(
   t: TestContext,
@@ -398,7 +398,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
     assert.equal(starved.seen.length, 0)
   })
 
-  test('Tier 3 spec: a defect its own facts refuse, after a java snippet, is self_contradiction_rejected', async t => {
+  test('Tier 3 decisions: a defect its own facts refuse, after a java snippet, is a rejected verdict, never an FP', async t => {
     const cite = { path: 'src/App.java', startLine: 1, endLine: 1 }
     const verdict = {
       violationCase: 'v',
@@ -417,7 +417,7 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
     ].join('\n')
     const { res, seen, records } = await runCli(
       t,
-      join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'tier3-clean-twin-fp.mts'),
+      join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts'),
       () => ({ message: { content }, finish_reason: 'stop' }),
     )
     assert.equal(res.status, 0, res.stderr)
@@ -426,9 +426,15 @@ describe('flash-dx-eval reasoning headroom and channel telemetry (CLI main() ove
       const { max_tokens: cap } = body.reasoning as { max_tokens: number }
       assert.ok(cap > 0 && cap < body.max_tokens, `${cap} of ${body.max_tokens}`)
     }
-    assert.deepEqual(
-      new Set(records().flatMap(r => r.failures.map(f => f.failureClass))),
-      new Set(['grader:self_contradiction_rejected']),
-    )
+    const tier3 = records().filter(r => r.scenarioId.startsWith('tier3-'))
+    assert.ok(tier3.some(r => r.scenarioId.startsWith('tier3-clean-')))
+    for (const { scenarioId, failures } of tier3) {
+      assert.deepEqual(
+        failures.map(f => f.failureClass),
+        ['grader:rejected_verdict'],
+        scenarioId,
+      )
+      assert.match(failures[0]!.detail, /executedBranchPolicy/, scenarioId)
+    }
   })
 })

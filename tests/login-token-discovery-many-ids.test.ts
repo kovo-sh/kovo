@@ -29,13 +29,15 @@ async function login(body: unknown, valid: string | null, setCookie: boolean) {
     loginUrl: new URL('https://app-a.example/rpc/login'),
     csrfCookies: [],
     tokenJsonPath: undefined,
+    tokenCarrier: undefined,
     refreshToken: null,
     submittedSecrets: [],
-    probe: async bearer => {
+    probe: async credential => {
+      const bearer = credential?.value.replace('Bearer ', '') ?? null
       replayed.push(bearer)
       return valid !== null && bearer === valid
-        ? { status: 200, body: 'me' }
-        : { status: 401, body: 'denied' }
+        ? { status: 200, body: 'me', wwwAuthenticate: null }
+        : { status: 401, body: 'denied', wwwAuthenticate: null }
     },
   })
   return { result, replayed }
@@ -52,10 +54,10 @@ for (const count of [maxReplayCandidates - 1, maxReplayCandidates, maxReplayCand
           const bearer = mint()
           const teams = uuids(count)
           const body = order === 'before' ? { session: bearer, teams } : { teams, session: bearer }
-          const { session, tokenPath } = await (await login(body, bearer, setCookie)).result
+          const { session, tokenSource } = await (await login(body, bearer, setCookie)).result
           assert.equal(session.headerType, 'bearer')
           assert.equal(session.value, bearer)
-          assert.equal(tokenPath, 'session')
+          assert.deepEqual(tokenSource, { kind: 'json_path', path: 'session' })
         })
       }
     }
@@ -68,10 +70,10 @@ for (const order of ['before', 'after'] as const) {
     const teams = uuids(maxReplayCandidates)
     const body = order === 'before' ? { session: value, teams } : { teams, session: value }
     const withCookie = await login(body, null, true)
-    const { session, tokenPath } = await withCookie.result
+    const { session, tokenSource } = await withCookie.result
     assert.equal(session.headerType, 'cookie')
     assert.equal(session.bundle?.headers?.Authorization, undefined)
-    assert.equal(tokenPath, null)
+    assert.deepEqual(tokenSource, { kind: 'cookie_only' })
     const values = new Set([value, ...teams])
     const sent = new Set(
       withCookie.replayed.filter(bearer => bearer !== null && values.has(bearer)),

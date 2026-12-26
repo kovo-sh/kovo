@@ -20,6 +20,7 @@ import {
   type CategoriesOf,
   type MutatorCategories,
   type PlainMutatorFamily,
+  type PreservedVerdicts,
 } from './clean-twin-mutator-registry.mts'
 import {
   BROWSER_EXEC_BODY_SKIP,
@@ -45,8 +46,15 @@ import {
 export type { FuzzSubject, MutationResult } from './clean-twin-subject.mts'
 export { grantInWindow, type GrantWindowGrantor } from './clean-twin-subject.mts'
 
-/** Every registered mutator: the base ones below plus each family module's (merged into `MutatorCategories`). */
-export type MutatorName = keyof MutatorCategories
+/**
+ * Every registered clean-twin mutator (`must_reject`): the base ones below plus each family module's (merged into
+ * `MutatorCategories`). A `noise_*` family's names are excluded: its mutants must keep confirming, so handing one to
+ * `fuzzCleanTwins` is a compile error.
+ */
+export type MutatorName = {
+  [N in keyof MutatorCategories]: MutatorCategories[N] extends `noise_${string}` ? never : N
+}[keyof MutatorCategories]
+export type NoiseMutatorName = Exclude<keyof MutatorCategories, MutatorName>
 /** Which library a mutator comes from; an R3-05 mutator names its protocol-algebraic family (`r305_*`). */
 export type MutatorCategory = MutatorCategories[MutatorName]
 export type R305Family = Extract<MutatorCategory, `r305_${string}`>
@@ -311,8 +319,24 @@ const REGISTRY = buildMutatorRegistry([
   ...(await discoverMutatorFamilies(import.meta.dirname)),
 ])
 
-/** Every mutator, a parameterized one once per parameter point: every point runs in every lane. */
-export const CLEAN_TWIN_MUTATORS = REGISTRY.entries as readonly CleanTwinMutator[]
+/** Every `must_reject` mutator, a parameterized one once per parameter point: every point runs in every lane. */
+export const CLEAN_TWIN_MUTATORS = REGISTRY.entries.filter(
+  e => e.polarity.kind === 'must_reject',
+) as readonly CleanTwinMutator[]
+
+/** One benign-noise mutator: its mutant must keep the verdicts `over` names. */
+export interface NoisePreserveMutator {
+  readonly name: NoiseMutatorName
+  readonly over: PreservedVerdicts
+  readonly mutate: (subject: FuzzSubject) => MutationResult
+}
+/** Every `must_preserve` mutator (replayed by `runNoiseLane` in `tp-invariance-engine.mts`), in registry order. */
+export const NOISE_PRESERVE_MUTATORS: readonly NoisePreserveMutator[] = REGISTRY.entries.flatMap(
+  ({ name, mutate, polarity }) =>
+    polarity.kind === 'must_preserve'
+      ? [{ name: name as NoiseMutatorName, over: polarity.over, mutate }]
+      : [],
+)
 
 /** Every variant of every parameterized R3-05 mutator, in registry order. */
 export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = CLEAN_TWIN_MUTATORS.filter(
@@ -351,6 +375,15 @@ function carriesInterimArm(subject: unknown): boolean {
   return walk(subject)
 }
 
+/** `evaluate(subject)`; a mutant the kernel reached no verdict on fails the run naming `where`, never counts as rejected. */
+function judged(evaluate: FuzzEvaluator, subject: FuzzSubject, where: string): FuzzVerdict {
+  try {
+    return evaluate(subject)
+  } catch (err) {
+    throw new Error(`${where}: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+  }
+}
+
 /** Run every mutator over every confirming fixture; a confirming mutant is an FP counterexample. */
 export function fuzzCleanTwins(
   fixtures: readonly FuzzFixture[],
@@ -378,7 +411,7 @@ export function fuzzCleanTwins(
         skipped.push({ ...at, reason: r.reason })
         continue
       }
-      const v = evaluate(r.mutated)
+      const v = judged(evaluate, r.mutated, `${f.fixture} under ${mutatorLabel(m)}`)
       applied.push({ ...at, rejectedBy: v.rejectedBy })
       if (v.confirmed) counterexamples.push({ ...at, confirmed: true })
     }

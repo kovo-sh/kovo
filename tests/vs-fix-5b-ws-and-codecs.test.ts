@@ -32,6 +32,7 @@ import type { CodingProveRejection } from '../src/server/verify/coding-prove/pro
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsLiveHooks } from './helpers/ws-live-hooks.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
+import { wsResolver } from './helpers/ws-handle-resolver.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 const LOOPBACK = { address: '127.0.0.1', family: 4 }
@@ -275,7 +276,7 @@ test('kovo.ws untilFirstNext: a script connection_init rides as the init payload
       subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription { n }' } },
     },
     scope,
-    t => t.replace('{{h}}', 'minted'),
+    wsResolver(t => t.replace('{{h}}', 'minted')),
   )
   assert.deepEqual(plan.graphqlSubscription?.initPayload, { token: 'minted' })
   assert.throws(() =>
@@ -288,7 +289,7 @@ test('kovo.ws untilFirstNext: a script connection_init rides as the init payload
         subscribeMessage: { id: '1', type: 'subscribe', payload: { query: 'subscription { n }' } },
       },
       scope,
-      t => t,
+      wsResolver(),
     ),
   )
 })

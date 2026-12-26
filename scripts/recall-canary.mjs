@@ -34,13 +34,13 @@
  *      `exit127 === 0`, `proveCalls >= 1` (and, with a twin, a twin cell that actually ran) and the race scorecard
  *      carries no blocking fairness code (`fairness_violation`: an inconclusive race never passes); else exit 1 with
  *      structured `failures[]` + `cassetteDir` in `--out`. Missing telemetry fails closed (`telemetry_unavailable`).
+ *   5. Export (`lib/recall-canary-export.mts`): the raced machine publishes the anonymized `micro-live.jsonl.gz`; a failure only warns.
  *
  * Cassettes: recording defaults to `<runDir>/cassettes`. When supported, the foundry cluster runner forwards the
  * mode and directory to its `arena-race.ts` cells. The report counts `.json` and `.jsonl` files in nested directories.
  * Playback uses an existing cassette directory and skips the live provider preflight.
  * Exit: 0 PASS, 1 FAIL, 2 usage.
  */
-import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -53,8 +53,13 @@ import {
   loadTargetManifest,
   parsePreflightReport,
   readJsonOrNull,
-  snapshotPreflightDataDir,
 } from './lib/recall-canary-collect.mjs'
+import { runArgv, runPreflightOnSnapshot } from './lib/recall-canary-exec.mts'
+import {
+  canaryExportStep,
+  EXPORT_FAILED_WARNING,
+  exportCanaryCassettes,
+} from './lib/recall-canary-export.mts'
 import {
   bindScheduledRecords,
   canaryFairnessFromRace,
@@ -321,6 +326,8 @@ export function buildCanaryPlan(opts, env = process.env) {
   const normalize =
     'rc=0; "$@" || rc=$?; if [ "$rc" = 1 ] && [ -s "$KOVO_CANARY_RACE_JSON" ]; then rc=0; fi; exit $rc'
   const transcriptsRel = `.cache/kovo/arena-cluster/${runId}/transcripts`
+  const transcriptsDir = join(env.HOME || homedir(), transcriptsRel)
+  const remoteTranscripts = `"$HOME"/${shellQuote(transcriptsRel)}`
   const collectArgs = ['--engines', opts.engines.join(','), '--targets', targets.join(',')]
   return {
     schema: CANARY_SCHEMA,
@@ -370,7 +377,7 @@ export function buildCanaryPlan(opts, env = process.env) {
       collect: local
         ? {
             local: true,
-            transcripts: join(env.HOME || homedir(), transcriptsRel),
+            transcripts: transcriptsDir,
             args: collectArgs,
           }
         : {
@@ -384,11 +391,20 @@ export function buildCanaryPlan(opts, env = process.env) {
               [
                 `cd ${remotePathExpr(opts.remoteRepo)} &&`,
                 'node scripts/recall-canary.mjs collect --transcripts',
-                `"$HOME"/${shellQuote(transcriptsRel)}`,
+                remoteTranscripts,
                 ...collectArgs.map(shellQuote),
               ].join(' '),
             ],
           },
+      exportCassettes: canaryExportStep({
+        playback: playbackDir !== null,
+        sshHost: local ? null : opts.host,
+        repoExpr: local ? shellQuote(REPO_ROOT) : remotePathExpr(opts.remoteRepo),
+        nodeExpr: local ? shellQuote(process.execPath) : 'node',
+        transcriptsExpr: local ? shellQuote(transcriptsDir) : remoteTranscripts,
+        runId,
+        targets,
+      }),
     },
   }
 }
@@ -534,40 +550,6 @@ export function formatCanaryTable(rows, failures = []) {
 // Execution
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Spawn argv; stdout captured (or inherited to stderr when `stream`), stderr inherited. 127 on spawn error. */
-export function runArgv(argv, { cwd = REPO_ROOT, env = process.env, stream = false } = {}) {
-  return new Promise(res => {
-    let stdout = ''
-    const child = spawn(argv[0], argv.slice(1), {
-      cwd,
-      env,
-      stdio: ['ignore', stream ? process.stderr : 'pipe', 'inherit'],
-    })
-    child.stdout?.setEncoding('utf8').on('data', d => (stdout += d))
-    child.on('error', err => res({ code: 127, stdout, error: err.code ?? 'spawn_error' }))
-    child.on('close', code => res({ code: code ?? 1, stdout }))
-  })
-}
-
-/** Preflight against an ephemeral data-dir snapshot (never the live dir or its process lock); always cleaned. */
-export async function runPreflightOnSnapshot(step, run = runArgv) {
-  let snap
-  try {
-    snap = snapshotPreflightDataDir(step.sourceDataDir, step.scratchRoot)
-  } catch (err) {
-    // Fails closed as preflight_failed; only the fs/sqlite error code leaves, never a path or message.
-    return { code: 1, stdout: '', error: `snapshot_failed:${codeOrNull(err?.code) ?? 'error'}` }
-  }
-  const onExit = () => snap.cleanup()
-  process.once('exit', onExit)
-  try {
-    return await run([...step.argv, snap.dir])
-  } finally {
-    process.off('exit', onExit)
-    snap.cleanup()
-  }
-}
-
 export const defaultCanaryDeps = () => ({
   syncRemote: plan => syncCanaryRemote(plan.remoteSync, { repoDir: REPO_ROOT, env: process.env }),
   preflight: plan => runPreflightOnSnapshot(plan.steps.preflight),
@@ -618,6 +600,7 @@ export const defaultCanaryDeps = () => ({
       throw new CanaryCollectError('collect_output_unparseable')
     return telemetry
   },
+  exportCassettes: plan => exportCanaryCassettes(plan.steps.exportCassettes, runArgv),
   listCassettes: plan =>
     existsSync(plan.cassetteDir)
       ? readdirSync(plan.cassetteDir, { recursive: true, withFileTypes: true }).filter(
@@ -727,6 +710,8 @@ export async function runCanary(plan, deps = defaultCanaryDeps()) {
   report.top_rejected_attempts = report.rows.flatMap(r =>
     r.topRejects.map(x => ({ engine: r.engine, ...x })),
   )
+  report.cassetteExport = await deps.exportCassettes(plan)
+  if (report.cassetteExport.kind === 'failed') report.warnings.push(EXPORT_FAILED_WARNING)
   if (plan.twin === null) report.warnings.push('clean_twin_skipped')
   return report
 }

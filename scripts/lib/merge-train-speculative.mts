@@ -57,10 +57,8 @@
  * ticket arriving later in the same head gate still stacks. An `unverified` head (its pre-enqueue check reached no
  * verdict; it gates solo, merge-train-batch-size.mts `isolateUnverified`) is speculated on like any head: its P(pass)
  * is its lane's measured rate (the window samples no unverified-only rate, so none is assumed), and a red unverified
- * head discards its candidate as any red head does. A head holding a non-critical ticket re-armed after a deterministic
- * gate failure (merge-train-batch-size.mts `isRearmedAfterGateFailure`) carries no candidate at all
- * (`SPECULATIVE_DEFER reason=head_rearmed_after_failure gate=<k> on=<sha>`, once): its claimable tickets gate normally
- * as the next head instead of being released behind a likely-red head. A critical wave still stacks on it.
+ * head discards its candidate as any red head does. So is a head re-armed after a gate failure (it gates solo too): 38 of 41
+ * such heads passed their next gate in a day, while holding the queue behind them cost each waiting ticket a whole gate.
  *
  * Critical (P0) waves: behind a head that already holds critical tickets (the critical lane runs only beside a head
  * without one), or for a non-emergency critical ticket (train tooling, operator merge-infra: it never preempts a
@@ -93,12 +91,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  isRearmedAfterGateFailure,
-  passRateLane,
-  type PassRate,
-  type PassRateLane,
-} from './merge-train-batch-size.mts'
+import { passRateLane, type PassRate, type PassRateLane } from './merge-train-batch-size.mts'
 import { entryPriority, type ClaimRole } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
@@ -318,9 +311,6 @@ export interface QueueClaim {
   readonly nonKernel?: unknown
   /** A drum batch's lead (merge-train-queue.mjs `dequeueReadyBatch`); merge-batch ejects its riders first. */
   readonly drumLead?: unknown
-  /** The queue entry's re-queue rows (merge-train-first-enqueue.mts): a head re-armed after a gate failure never
-   *  carries a speculative candidate (merge-train-batch-size.mts `isRearmedAfterGateFailure`). */
-  readonly requeues?: unknown
 }
 export interface QueueOpts {
   readonly file?: string
@@ -581,7 +571,6 @@ export async function runSpeculativeBatches(
       deferred = key
       return waiting
     }
-    const rearmedHead = head.some(isRearmedAfterGateFailure)
     const evDecision = () =>
       decideSpeculation(head, lane => io.queue.passRate(lane, queueOpts.file))
     for (;;) {
@@ -597,14 +586,6 @@ export async function runSpeculativeBatches(
       if (blocker) {
         if (blocker !== deferred) log(`SPECULATIVE_DEFER reason=${blocker} gate=${k} on=${onSha}`)
         deferred = blocker
-        continue
-      }
-      // A head re-armed after a deterministic gate failure is likely red again: stack nothing on it (its candidate
-      // would only be released); the tickets gate normally as the next head. A critical wave still stacks.
-      if (!criticalReady && rearmedHead) {
-        if (deferred !== 'head_rearmed_after_failure')
-          log(`SPECULATIVE_DEFER reason=head_rearmed_after_failure gate=${k} on=${onSha}`)
-        deferred = 'head_rearmed_after_failure'
         continue
       }
       // A ready critical ticket here: a critical head's P0 wave, or a non-emergency critical chained onto this tip.

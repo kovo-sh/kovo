@@ -55,6 +55,7 @@ import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const RUN = 'run-p34'
 const NETWORK = 'app-a_default'
@@ -314,8 +315,12 @@ for (const [label, fork] of [
 
   test(`${label} SQLite fork is refused when any other file vanishes mid-clone`, async t => {
     for (const file of UNRELATED) {
-      assert.deepEqual((await fork(t, [file])).outcome, REFUSED, file)
-      assert.deepEqual((await fork(t, [...SIDECARS, file])).outcome, REFUSED, `${file} + journals`)
+      assert.deepEqual(bareRefusal((await fork(t, [file])).outcome), REFUSED, file)
+      assert.deepEqual(
+        bareRefusal((await fork(t, [...SIDECARS, file])).outcome),
+        REFUSED,
+        `${file} + journals`,
+      )
     }
   })
 }

@@ -48,6 +48,7 @@ function policyFor(profile: AuthEgressProfile): AuthOriginPolicy {
     assetOrigins: undefined,
     scopePolicy: browser ? SCOPE : undefined,
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   })
 }
 
@@ -166,6 +167,7 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
       recordCustody: false,
       onNavigationOrigin: undefined,
       publicHeaders: [],
+      provenHeaderNames: new Set(),
     })
     const { page, request } = fakePage()
     refresh.attach(page)
@@ -184,6 +186,7 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
       recordCustody: false,
       onNavigationOrigin: undefined,
       publicHeaders: [],
+      provenHeaderNames: new Set(),
     })
     form.observeRouted({ url: () => `${API}/v1/me`, headers: () => ({ authorization: BEARER }) })
     const viaRoute = form.snapshot()
@@ -200,6 +203,7 @@ describe('variant_arm: every auth profile admits its in-scope origins and captur
       recordCustody: false,
       onNavigationOrigin: origin => hops.push(origin),
       publicHeaders: [],
+      provenHeaderNames: new Set(),
     })
     capture.observeRouted({ url: () => `${IDP}/authorize`, isNavigationRequest: () => true })
     capture.observeRouted({ url: () => `${APP}/callback`, resourceType: () => 'document' })
@@ -321,6 +325,7 @@ describe('clean_twin_negative_control: forbidden origins, methods, and header va
       recordCustody: false,
       onNavigationOrigin: undefined,
       publicHeaders: [],
+      provenHeaderNames: new Set(),
     })
     const { page, request } = fakePage()
     observer.attach(page)
@@ -359,6 +364,7 @@ describe('local-lab plaintext credentials (form_login + credential_fetch)', () =
       assetOrigins: undefined,
       scopePolicy: undefined,
       custodyManifest: undefined,
+      declaredRefreshUrl: undefined,
     })
 
   test('a lab project admits plaintext to its exact lab origin only', () => {

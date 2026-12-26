@@ -305,6 +305,13 @@ export function sealBodyTextFields(
   return shape === 'form_urlencoded' ? fillFormFields(text, seal.field) : text
 }
 
+/** The raw `"name":"value"` members of a JSON text whose name `named` accepts, each exactly as spelled. */
+export const jsonStringMembers = (json: string, named: (name: string) => boolean): string[] =>
+  // @syntactic-regex: wire-grammar JSON
+  [...json.matchAll(JSON_STRING_TOKEN_RE)].flatMap(([token, name, , value]) =>
+    value !== undefined && named(JSON.parse(`"${name}"`) as string) ? [token] : [],
+  )
+
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 
 /** UTF-8 bytes of a recorded text body, else of a base64 body (`null`: no body recorded). */

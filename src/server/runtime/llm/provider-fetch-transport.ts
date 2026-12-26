@@ -8,6 +8,7 @@ import { type HostTimer, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
 import type { LlmStallPhase } from '../../core/ports/llm-telemetry.ts'
 import type { NamedSecret } from '../../redact.ts'
+import { assertNever } from '../../run-status.ts'
 import { resolveStatusFailureRule } from './failure-policy.ts'
 import {
   BudgetExceededError,
@@ -16,13 +17,12 @@ import {
   classifyUntypedProviderError,
   diagnoseLocalMutation400,
   extractConciseProviderErrorDetail,
+  failureFromFrame,
   failureFromHttpStatus,
-  failureFromKind,
   isQuotaResponseBody,
   KOVO_PROVIDER_FAILURE_MESSAGES as KOVO_MSG,
   notifyUsageObserver,
   parseRetryAfterMs,
-  structuredFrameFailure,
   withProviderFailureContext,
   type FailureContext,
 } from './provider-core-errors.ts'
@@ -41,6 +41,7 @@ import {
   type ProviderConfig,
   type ProviderOptions,
 } from './provider-core-options.ts'
+import { readProviderErrorBody, unreadableErrorBodyFailure } from './provider-error-body.ts'
 import {
   SseUsageAccumulator,
   applySessionAffinityHeaders,
@@ -53,6 +54,7 @@ import {
   verifyOutboundProviderRequestIntegrity,
 } from './provider-stream.ts'
 import { createProviderStreamDeadline } from './provider-stream-deadline.ts'
+import { classifyStreamEnd, isDoneSentinel } from './provider-stream-end.ts'
 import {
   SseResponseSignalTracker,
   sseFrameProgress,
@@ -343,7 +345,9 @@ export function makeFetch(
 
         if (!response.ok) {
           clearFirstEventTimer()
-          const errText = await response.text().catch(() => '')
+          const errorBody = await readProviderErrorBody(response)
+          if (errorBody.kind === 'unreadable' && totalSignal.aborted) throw errorBody.cause
+          const errText = errorBody.kind === 'read' ? errorBody.text : ''
           // Self-bounding: at most one retry per rejected request knob.
           const strippedWire = withoutRejectedKnob(settings, wire, response.status, errText)
           if (strippedWire !== null) {
@@ -361,6 +365,11 @@ export function makeFetch(
           const retryAfterMs =
             parseRetryAfterMs(response.headers.get('retry-after'), runtime.wallNow()) ??
             hookCooldown429?.cooldownMs
+          if (errorBody.kind === 'unreadable') {
+            const context = { emitted: false, profileId, retryAfterMs }
+            const dropErr = unreadableErrorBodyFailure(response.status, errorBody.cause, context)
+            if (dropErr) throw dropErr
+          }
           const effectiveStatus =
             response.status === 429 && isQuotaResponseBody(errText) ? 402 : response.status
           const detail400 =
@@ -444,7 +453,11 @@ export function makeFetch(
         let ttftMs: number | undefined
         let streamAborted = false
         let sawErrorFrame = false
+        let sawDone = false
         let transformController: TransformStreamDefaultController<Uint8Array> | undefined
+
+        const streamEnd = () =>
+          classifyStreamEnd({ signals: responseSignals.snapshot(), sawDone, sawErrorFrame })
 
         const clearIdleTimer = () => {
           idleTimer?.dispose()
@@ -494,7 +507,8 @@ export function makeFetch(
               const isErrored = !isStalled && !isAborted && (errored || sawErrorFrame)
               // A failed stream cut its tool JSON short itself: that is the drop, never a truncated model reply.
               const truncatedToolCalls = isErrored ? 0 : argTracker.allDiagnostics().length
-              const signals = responseSignals.snapshot()
+              const end = streamEnd()
+              const signals = end.kind === 'finished' ? end.signals : null
               const notable =
                 isStalled ||
                 truncatedToolCalls > 0 ||
@@ -607,6 +621,7 @@ export function makeFetch(
           secrets: getSecrets,
           responseLimit,
           onFrame: data => {
+            sawDone ||= isDoneSentinel(data)
             const progress = sseFrameProgress(data)
             if (progress !== 'idle') {
               if (progress === 'output') attempt.outputStarted = true
@@ -621,13 +636,10 @@ export function makeFetch(
             argTracker.feedData(data)
             if (progress === 'error' && data !== '[DONE]') {
               sawErrorFrame = true
-              if (!attempt.failure) {
-                const { message, ...wire } = structuredFrameFailure(data)
-                const context = { emitted: attempt.outputStarted, profileId }
-                attempt.failure =
-                  classifyProviderFailure(message, { ...context, ...wire }) ??
-                  failureFromKind('stream_drop', message, context)
-              }
+              attempt.failure ??= failureFromFrame(data, {
+                emitted: attempt.outputStarted,
+                profileId,
+              })
             }
           },
         })
@@ -657,7 +669,29 @@ export function makeFetch(
             controller.enqueue(chunk)
           },
           flush() {
-            finalize()
+            const end = streamEnd()
+            switch (end.kind) {
+              case 'finished':
+              case 'done_sentinel':
+              case 'error_frame':
+                finalize()
+                return
+              case 'eof_without_finish': {
+                if (errored) return // a watchdog or abort already failed the stream
+                const dropErr = new ProviderFailureError(KOVO_MSG.streamDropped, {
+                  kind: 'stream_drop',
+                  emitted: attempt.outputStarted,
+                  retryable: true,
+                  hard: false,
+                  profileId,
+                })
+                attempt.failure = dropErr
+                failStream(dropErr)
+                return
+              }
+              default:
+                assertNever(end, 'Unknown provider stream end')
+            }
           },
           cancel() {
             streamAborted = true

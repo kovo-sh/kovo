@@ -222,3 +222,41 @@ describe('coverage gaps come from host events, never from exchange statuses', ()
     assert.match(skipped?.summary ?? '', /Tarpit quarantine: wire timeouts/)
   })
 })
+
+test('a declared GraphQL operation with no known transport is covered by its decoded call on any path', t => {
+  const { storage, runId } = seedRun(t, 'staging_isolated')
+  const { scopeRevision } = storage.run(runId)
+  for (const field of ['me', 'audit'])
+    storage.upsertEndpoint({
+      runId,
+      scopeRevision,
+      origin: APP_ORIGIN,
+      method: 'POST',
+      pathTemplate: `#gql:query:${field}`,
+      source: 'repo_ast',
+    })
+  const { id } = storage.recordExchange({
+    runId,
+    assignmentId: workerFor(storage, runId).id,
+    scopeRevision,
+    origin: APP_ORIGIN,
+    finalOrigin: APP_ORIGIN,
+    redirectOrigins: [],
+    method: 'POST',
+    pathAndQuery: '/api/graphql',
+    status: 200,
+    mediaType: 'application/json',
+    reqHeaders: { 'content-type': 'application/json' },
+    respHeaders: {},
+    body: '{}',
+    durationMs: 1,
+  })
+  storage.recordExchangeRequestBody(runId, id, JSON.stringify({ query: '{ me { id } }' }))
+  const uncovered = buildCoverageGapReport(storage, runId).gaps.filter(
+    g => g.kind === 'uncovered_routes',
+  )
+  assert.deepEqual(
+    uncovered.map(g => g.route),
+    ['POST #gql:query:audit'],
+  )
+})

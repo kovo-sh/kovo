@@ -125,7 +125,6 @@ interface RunSessionDigest {
   readonly custodyPersonas: readonly string[]
   readonly approvedOrigins: readonly string[]
   readonly routes: readonly string[]
-  readonly sdlOperations: number
   readonly routeIrRecords: number
   readonly secrets: number
   readonly findingSinkBound: boolean
@@ -538,7 +537,6 @@ export function openRunSession(
     intakeSnapshotParent: join(storage.directory, 'tmp', 'intake-pins'),
     confirmedOperations,
     liveRoleDenialLedger,
-    sdlOperations: statics.diskSdlOperations,
     turnSource: source.kind,
     preflight: classifyPreflightTargetHealth(approvedOrigins, priorQuarantine),
     prewarmSignal: dbPrewarm.signal,
@@ -585,7 +583,6 @@ function digestSession(session: RunSession): RunSessionDigest {
       .sort(),
     approvedOrigins: [...session.approvedOrigins],
     routes: session.routes.map(r => r.routeKey).sort(),
-    sdlOperations: session.sdlOperations.length,
     routeIrRecords: session.staticSurface.routeIr.length,
     secrets: session.secrets.length,
     findingSinkBound: session.graph.findingSink.bound === session.findingSink,

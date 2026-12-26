@@ -71,6 +71,7 @@ function isProviderOutage(kind: ProviderCircuitFailureKind, status: number | nul
     case 'auth':
     case 'stream_drop':
     case 'context_overflow':
+    case 'request_rejected':
     case 'other':
       return false
     default: {

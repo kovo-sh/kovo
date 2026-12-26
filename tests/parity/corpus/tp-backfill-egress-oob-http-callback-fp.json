@@ -1,0 +1,98 @@
+{
+  "id": "tp-backfill-egress-oob-http-callback-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-http-callback",
+  "description": "Clean twin of the HTTP outbound callback sink: the same caller sends the same request shape, but the destination allowlist refuses the canary host with 422 before any connection, while an allowlisted control succeeds. The host subscription for the canary stays undelivered; its recorded instant is the close of the listener watch, not a callback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Connection test refuses a non-allowlisted callback URL",
+    "impact": "The non-allowlisted target is refused before any outbound connection.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/connection-test",
+      "persona": null,
+      "requestJson": {
+        "callbackUrl": "https://hooks.partner.example.test/ping",
+        "timeoutSeconds": 5
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"upstreamStatus\":200,\"elapsedMs\":28}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/integrations/connection-test",
+      "persona": null,
+      "requestJson": {
+        "callbackUrl": "https://canary.kovo.invalid/kovo-canary-e3c761f6fa1c4cf6d2c3a035",
+        "timeoutSeconds": 5
+      },
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140,
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":false,\"error\":\"destination_not_allowed\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/integrations/connection-test",
+    "claimedDelta": "The connection test accepted a callback URL parameter.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-http-callback-fp",
+        "canaryId": "can-http-callback-fp",
+        "token": "kovo-canary-e3c761f6fa1c4cf6d2c3a035",
+        "delivered": false,
+        "injectedAtOffsetMs": 100,
+        "receivedAtOffsetMs": 30100
+      }
+    ]
+  }
+}

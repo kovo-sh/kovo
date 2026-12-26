@@ -12,8 +12,11 @@ import {
 import { join, resolve } from 'node:path'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
+/** Rewritten on every wake (a landed ticket, a finished DAG node) under the state root. */
+export const DRAINER_WAKE_STAMP = 'drainer-wake.stamp'
+
 function publishStamp(dir: string, reason: string): void {
-  const stamp = join(dir, 'drainer-wake.stamp')
+  const stamp = join(dir, DRAINER_WAKE_STAMP)
   const tmp = `${stamp}.tmp.${process.pid}`
   let ownsTemp = false
   try {

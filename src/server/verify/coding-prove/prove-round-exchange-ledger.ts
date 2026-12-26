@@ -2,6 +2,7 @@
  * The round exchange ledger (`layer: verify`): the one commit every channel that records into a round goes through
  * ({@link RoundExchangeCommit}), and its jar-rotation listeners. Nothing here sends.
  */
+import type { GraphqlWsEnd } from '../../boundary/transport/ws-broker.ts'
 import { assertNever } from '../../run-status.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { HostHop, withHostHop, type HostHopSpan } from './prove-host-hop.ts'
@@ -27,11 +28,26 @@ interface PersonaSent {
 }
 
 /**
+ * Whether the target accepted what a persona hop carried. An HTTP hop is judged by its status; a WebSocket one by its
+ * conversation, never by the upgrade alone: a refused upgrade, or a conversation that failed after its `101`, planted
+ * nothing, so a retried create can still own the canary.
+ */
+export type WriteAcceptance =
+  | { readonly kind: 'http'; readonly status: number }
+  | { readonly kind: 'ws_refused'; readonly status: number }
+  | {
+      readonly kind: 'ws_unsettled'
+      readonly end:
+        | Exclude<GraphqlWsEnd, { readonly kind: 'server_complete' | 'client_stop' }>
+        | { readonly kind: 'transport_error' }
+    }
+  | { readonly kind: 'ws_conversation' }
+
+/**
  * One answered hop as {@link commitRoundExchange} commits it, by recording channel:
  *  - `http` / `page`: a `kovo.http` hop / a round-bound live page hop, under the run recorder's exchange id (host fact
  *    log), else one minted from the round's `seq`. Only these rotate the round jar;
- *  - `ws`: a `kovo.ws` conversation, under the id minted before its send. `refusedStatus` is `null` once upgraded: the
- *    `101` is the accepted conversation, never judged as an HTTP status;
+ *  - `ws`: a `kovo.ws` conversation, under the id minted before its send, with how it settled ({@link WriteAcceptance});
  *  - `handshake`: a host sign-in hop, stamped but never canary-attributed;
  *  - `cdp_observed`: Chromium's own hop, which the host never dispatched: no host order stamp, no attribution.
  */
@@ -51,7 +67,7 @@ export type RoundExchangeCommit = {
       PersonaSent & {
         readonly channel: 'ws'
         readonly exchangeId: string
-        readonly refusedStatus: number | null
+        readonly acceptance: Exclude<WriteAcceptance, { readonly kind: 'http' }>
       })
   | (HostStamped & { readonly channel: 'handshake' })
   | { readonly channel: 'cdp_observed' }
@@ -88,6 +104,39 @@ function commitIdOf(
   }
 }
 
+/** Owner-attribute the canaries a persona hop carried, unless its conversation was refused or never settled. */
+function attributeSentCanaries(
+  core: ProveHostCore,
+  state: RoundState,
+  c: PersonaSent,
+  acceptance: WriteAcceptance,
+  exchangeId: string,
+  seq: number,
+): void {
+  const attribute = (answer: { readonly status?: number }): void =>
+    attributeCanaryMints(state.canaries, c.usedHandles, {
+      ...personaInfoOf(core, c.persona),
+      persona: c.persona,
+      exchangeId,
+      seq,
+      ...answer,
+      ...(c.roleTag !== null ? { roleTag: c.roleTag } : {}),
+    })
+  switch (acceptance.kind) {
+    case 'http':
+      return attribute({ status: acceptance.status })
+    case 'ws_conversation':
+      return attribute({})
+    case 'ws_refused':
+    case 'ws_unsettled':
+      if (c.usedHandles.size > 0)
+        core.onCounter?.(`coding_prove.ws.canary_unattributed.${acceptance.kind}`)
+      return
+    default:
+      return assertNever(acceptance, 'WriteAcceptance')
+  }
+}
+
 /** The host order ticks of one commit: Chromium's own hop has none, and is never given one. */
 const hopSpanOf = (c: RoundExchangeCommit): HostHopSpan =>
   c.channel === 'cdp_observed'
@@ -107,15 +156,9 @@ export function commitRoundExchange(
   const seq = ++state.seq
   const exchangeId = commitIdOf(core, state, c, seq)
   if (c.channel === 'http' || c.channel === 'page' || c.channel === 'ws') {
-    const status = c.channel === 'ws' ? c.refusedStatus : c.status
-    attributeCanaryMints(state.canaries, c.usedHandles, {
-      ...personaInfoOf(core, c.persona),
-      persona: c.persona,
-      exchangeId,
-      seq,
-      ...(status !== null ? { status } : {}),
-      ...(c.roleTag !== null ? { roleTag: c.roleTag } : {}),
-    })
+    const acceptance: WriteAcceptance =
+      c.channel === 'ws' ? c.acceptance : { kind: 'http', status: c.status }
+    attributeSentCanaries(core, state, c, acceptance, exchangeId, seq)
   }
   const hop = new HostHop(hopSpanOf(c))
   const { span } = hop

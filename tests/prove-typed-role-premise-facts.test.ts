@@ -25,6 +25,7 @@ const gap = (over: Partial<RolePremiseGapFacts>): RolePremiseGapFacts => ({
   probeIsReadOperation: false,
   probePath: '/api/boards/:id',
   probePersona: 'staff',
+  probeServed: true,
   denialWitnessCount: 1,
   unresolved: null,
   writeDenialWitnesses: 0,

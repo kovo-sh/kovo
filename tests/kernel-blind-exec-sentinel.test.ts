@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { BLIND_EXEC_PRODUCT_ENTROPY_BITS } from '../src/server/verify/coding-prove/prove-blind-exec-mints.ts'
 import {
-  blindExecWatchDueMs,
+  blindExecWatchDue,
   hostMsLedger,
   type BlindExecCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-blind-exec-producer.ts'
@@ -345,6 +345,9 @@ test('causal producer: host-ms ledger re-stamping and the host watch due instant
   )
   const r = causalRound()
   // First listing holding the product is at 250; the probe was sent at 200 -> due strictly past 300.
-  assert.equal(blindExecWatchDueMs(r.ledger, r.pair, r.listings), 301)
-  assert.equal(blindExecWatchDueMs(r.ledger, r.pair, [listing(1, 250, [])]), null)
+  assert.deepEqual(blindExecWatchDue(r.ledger, r.pair, r.listings), { kind: 'due_at', dueMs: 301 })
+  assert.deepEqual(blindExecWatchDue(r.ledger, r.pair, [listing(1, 250, [])]), {
+    kind: 'product_pending',
+  })
+  assert.deepEqual(blindExecWatchDue([], r.pair, r.listings), { kind: 'untimed' })
 })

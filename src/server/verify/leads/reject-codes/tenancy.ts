@@ -1,3 +1,4 @@
+import type { AuthzEffectRejectCode } from '../../../kernel/authz/authz-effect-witness.ts'
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
 import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
 import type { FieldScopeRlsRejectCode } from '../../../kernel/oracles/field-scope-rls.ts'
@@ -25,6 +26,30 @@ const STAGE_E_KERNEL = {
   Exclude<WireEffectDropReason, keyof typeof STAGE_E_REFUTED>,
   NonRefutedRejectClass
 >
+
+/**
+ * AKS W1a: the AuthZ effect witness (`evaluateAuthzEffectWitness`). A probe whose effect never reached the owner's object,
+ * or that anyone may cause without credentials, refutes the claim; every other code names a control, anchor or custody
+ * the round lacked. Typed over `AuthzEffectRejectCode`; codes an older tenancy oracle shares are classified below.
+ */
+const AUTHZ_EFFECT_REFUTED = {
+  effect_not_in_owner_scope: true,
+  anon_replay_not_inert: true,
+} as const satisfies Partial<Record<AuthzEffectRejectCode, RefutedReading>>
+const AUTHZ_EFFECT_KERNEL = {
+  operation_or_object_unbound: 'flash_suppliable',
+  parent_fk_alias_not_leaf_target: 'flash_suppliable',
+  prober_identity_unattested: 'inconclusive',
+  // The object stands for the prober itself (its own membership or profile record): the claim was never tested.
+  prober_identity_in_anchor: 'premise_gap',
+  effect_canary_weak: 'unseedable_custody',
+  owner_canary_unlocated: 'flash_suppliable',
+  effect_probe_not_served: 'inconclusive',
+  effect_readback_unbound: 'flash_suppliable',
+  readback_window_intruded: 'flash_suppliable',
+  anon_control_unbound: 'flash_suppliable',
+  db_effect_unbound: 'integrity',
+} as const satisfies Partial<Record<AuthzEffectRejectCode, NonRefutedRejectClass>>
 
 /**
  * OBJ-BIND W0-D: every k2 object-binding graph refusal (`resolveObjectBindingGraph`, `bindOwnIdAlias`; shared with the
@@ -98,6 +123,7 @@ export function tenancySetupGapOf(e: TenancyRejectEvidence): TenancySetupGap | n
 const REFUTED = {
   ...STAGE_E_REFUTED,
   ...OBJECT_BINDING_REFUTED,
+  ...AUTHZ_EFFECT_REFUTED,
   anon_not_anonymous: true,
   // C-BIND-2D flow_canary: anon control decoded on another origin than the probe (contradiction).
   anon_origin_unbound: true,
@@ -277,8 +303,10 @@ const KERNEL = {
   probe_not_ok_or_empty_data: 'inconclusive',
   ...STAGE_E_KERNEL,
   ...OBJECT_BINDING_KERNEL,
+  ...AUTHZ_EFFECT_KERNEL,
 } as const satisfies Record<
   Exclude<
+    | AuthzEffectRejectCode
     | FlowCanaryRejectCode
     | FieldScopeRlsRejectCode
     | TenancyHandleSquatRejectCode

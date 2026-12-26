@@ -12,7 +12,10 @@ import { availableParallelism, release } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import {
   classifyContainerRuntime,
+  parseProbeDoc,
   workerPortabilityPlan,
+  type ProbeDoc,
+  type RuntimeClassification,
   type WorkerPortabilityPlan,
 } from './container-runtime-profile.ts'
 import { dockerHost, isContainerUid10001 } from './worker-backend-docker.ts'
@@ -22,35 +25,12 @@ import { WorkerSandboxStartupError } from './worker-sandbox-startup-error.ts'
 /** Synchronous Docker CLI probe (`spawnSync` in production; stubbed in unit tests). */
 export type DockerSyncProbe = (args: string[]) => { status: number | null; stdout: string }
 
-function parseDockerJsonObject(raw: string): Record<string, unknown> | null {
-  const text = raw.trim()
-  if (!text) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    // Some CLIs print one JSON document per line: the first line is the active/only entry.
-    try {
-      parsed = JSON.parse(text.split('\n')[0] ?? '')
-    } catch {
-      return null
-    }
-  }
-  const first: unknown = Array.isArray(parsed) ? (parsed as unknown[])[0] : parsed
-  return first && typeof first === 'object' ? (first as Record<string, unknown>) : null
-}
-
-/** `NCPU` from `docker info --format '{{json .}}'` output; null when absent or not a positive integer. */
-export function parseDaemonCpuCount(raw: string): number | null {
-  const ncpu = parseDockerJsonObject(raw)?.NCPU
-  return typeof ncpu === 'number' && Number.isInteger(ncpu) && ncpu > 0 ? ncpu : null
-}
-
 /** Daemon CPU count (a 1-vCPU VPS or Docker Desktop VM may expose fewer CPUs than the host); host fallback. */
-export function probeDaemonCpuCount(probe: DockerSyncProbe, hostCpus: number): number {
-  const result = probe(['info', '--format', '{{json .}}'])
-  const daemon = result.status === 0 ? parseDaemonCpuCount(result.stdout) : null
-  return daemon ?? Math.max(1, Math.floor(hostCpus))
+export function daemonCpuCount(info: ProbeDoc, hostCpus: number): number {
+  const ncpu = info.kind === 'answered' ? info.doc.NCPU : undefined
+  return typeof ncpu === 'number' && Number.isInteger(ncpu) && ncpu > 0
+    ? ncpu
+    : Math.max(1, Math.floor(hostCpus))
 }
 
 /** Cap a requested worker `--cpus` quota so the daemon never rejects the create (`range of CPUs is from ...`). */
@@ -60,7 +40,9 @@ export function capWorkerCpus(requested: number, daemonCpus: number): number {
 
 /** `Endpoints.docker.Host` from `docker context inspect --format '{{json .}}'`; null when absent. */
 export function parseDockerContextHost(raw: string): string | null {
-  const endpoints = parseDockerJsonObject(raw)?.Endpoints
+  const parsed = parseProbeDoc(raw)
+  if (parsed.kind === 'unanswered') return null
+  const endpoints = parsed.doc.Endpoints
   if (!endpoints || typeof endpoints !== 'object') return null
   const dockerEndpoint = (endpoints as Record<string, unknown>).docker
   if (!dockerEndpoint || typeof dockerEndpoint !== 'object') return null
@@ -86,35 +68,35 @@ export function dockerCliConfigEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
 }
 
-function spawnDockerProbe(env: NodeJS.ProcessEnv): DockerSyncProbe {
-  return args => {
-    const r = spawnSync('docker', args, {
-      env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 5_000,
-    })
-    return {
-      status: r.error ? null : r.status,
-      stdout: typeof r.stdout === 'string' ? r.stdout : '',
-    }
-  }
+function spawnDocker(args: string[], env: NodeJS.ProcessEnv) {
+  return spawnSync('docker', args, {
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 5_000,
+  })
 }
 
-// Single-entry cache keyed by the CLI config identity (HOME / DOCKER_CONFIG / DOCKER_CONTEXT).
+// Single-entry cache keyed by the CLI config identity (HOME / DOCKER_CONFIG / DOCKER_CONTEXT). A probe that never
+// exited (timeout, spawn error) is not an answer: the default socket applies to that call only.
 let activeContext: { key: string; host: string | null } | undefined
 function cachedActiveDockerContextHost(env: NodeJS.ProcessEnv): string | null {
   const key = `${env.HOME ?? ''}\0${env.DOCKER_CONFIG ?? ''}\0${env.DOCKER_CONTEXT ?? ''}`
-  if (activeContext?.key !== key) {
-    const probeEnv = {
-      PATH: env.PATH,
-      XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR,
-      ...dockerCliConfigEnv(env),
-      ...(env.DOCKER_CONTEXT ? { DOCKER_CONTEXT: env.DOCKER_CONTEXT } : {}),
-    }
-    activeContext = { key, host: resolveActiveDockerContextHost(spawnDockerProbe(probeEnv)) }
+  if (activeContext?.key === key) return activeContext.host
+  const probeEnv = {
+    PATH: env.PATH,
+    XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR,
+    ...dockerCliConfigEnv(env),
+    ...(env.DOCKER_CONTEXT ? { DOCKER_CONTEXT: env.DOCKER_CONTEXT } : {}),
   }
-  return activeContext.host
+  let exited = false
+  const host = resolveActiveDockerContextHost(args => {
+    const { error, status, stdout } = spawnDocker(args, probeEnv)
+    exited = !error && status !== null
+    return { status: exited ? status : null, stdout }
+  })
+  if (exited) activeContext = { key, host }
+  return host
 }
 
 /** Validated endpoint: `DOCKER_HOST`, else the active Docker CLI context (resolved once), else the default socket. */
@@ -135,69 +117,82 @@ export function workerDockerCliEnv(
   }
 }
 
-interface DaemonDocs {
-  /** `docker info --format '{{json .}}'` output, or null when the daemon / endpoint is unavailable. */
-  readonly info: string | null
-  /** `docker version --format '{{json .}}'` output (the server's `/version`), or null when that probe failed. */
-  readonly version: string | null
-}
-let daemonDocs: DaemonDocs | undefined
-/**
- * The ONE cached daemon probe pair (5 s spawn timeout each, once per process): `docker info` and `docker version`
- * (skipped when `info` already failed). The create itself fails closed with the real endpoint error when unavailable.
- */
-function cachedDaemonDocs(env: NodeJS.ProcessEnv): DaemonDocs {
-  if (daemonDocs === undefined) {
-    let cliEnv: NodeJS.ProcessEnv | null
-    try {
-      cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
-    } catch {
-      cliEnv = null // invalid endpoint: the create itself fails closed with the real endpoint error
-    }
-    const probe = cliEnv ? spawnDockerProbe(cliEnv) : null
-    const info = probe?.(['info', '--format', '{{json .}}'])
-    const version = info?.status === 0 ? probe?.(['version', '--format', '{{json .}}']) : null
-    daemonDocs = {
-      info: info?.status === 0 ? info.stdout : null,
-      version: version?.status === 0 ? version.stdout : null,
-    }
+/** One daemon probe document (5 s spawn timeout). */
+function probeDaemonDoc(verb: 'info' | 'version', cliEnv: NodeJS.ProcessEnv): ProbeDoc {
+  const { error, status, stdout } = spawnDocker([verb, '--format', '{{json .}}'], cliEnv)
+  if (error) {
+    const timedOut = (error as NodeJS.ErrnoException).code === 'ETIMEDOUT'
+    return { kind: 'unanswered', reason: timedOut ? 'timeout' : 'spawn_error' }
   }
-  return daemonDocs
+  return status === 0 ? parseProbeDoc(stdout) : { kind: 'unanswered', reason: 'exit_failed' }
 }
 
-/** The cached `docker info --format '{{json .}}'` output, or null when the daemon / endpoint is unavailable. */
-export function cachedDaemonInfoJson(env: NodeJS.ProcessEnv): string | null {
-  return cachedDaemonDocs(env).info
+interface DaemonProbe {
+  readonly info: ProbeDoc
+  readonly runtime: RuntimeClassification
 }
 
-/** `docker info` as an object (first JSON document), or null when unavailable / unparseable. */
-export function parseDaemonInfo(raw: string | null): Record<string, unknown> | null {
-  return raw === null ? null : parseDockerJsonObject(raw)
+function probeDaemon(env: NodeJS.ProcessEnv): DaemonProbe {
+  let info: ProbeDoc = { kind: 'unanswered', reason: 'spawn_error' }
+  let version: ProbeDoc = info
+  let cliEnv: NodeJS.ProcessEnv | null
+  try {
+    cliEnv = workerDockerCliEnv(env, resolveWorkerDockerHost(env))
+  } catch {
+    cliEnv = null // invalid endpoint: the create itself fails closed with the real endpoint error
+  }
+  if (cliEnv !== null) {
+    info = probeDaemonDoc('info', cliEnv)
+    if (info.kind === 'answered') version = probeDaemonDoc('version', cliEnv)
+  }
+  const host = { platform: process.platform, kernelRelease: release() }
+  return { info, runtime: classifyContainerRuntime(info, version, host) }
 }
 
-/** Daemon NCPU from the cached `docker info`; host CPUs when the daemon/endpoint is unavailable. */
+let daemonProbe: DaemonProbe | undefined
+/**
+ * The ONE daemon probe pair (`docker info` + `docker version`), kept for the process once it classified the engine.
+ * An unclassified pair is shared only within the current synchronous turn, so one create argv is built from one
+ * answer (and waits out a hung daemon once), and the next create probes again.
+ */
+function cachedDaemonProbe(env: NodeJS.ProcessEnv): DaemonProbe {
+  if (daemonProbe !== undefined) return daemonProbe
+  const probe = probeDaemon(env)
+  daemonProbe = probe
+  if (probe.runtime.kind === 'unclassified') {
+    queueMicrotask(() => {
+      daemonProbe = undefined
+    })
+  }
+  return probe
+}
+
+/** The daemon's `docker info` document (kept once the engine is classified). */
+export function cachedDaemonInfo(env: NodeJS.ProcessEnv): ProbeDoc {
+  return cachedDaemonProbe(env).info
+}
+
+/** Daemon NCPU from `docker info`; host CPUs when the daemon/endpoint is unavailable. */
 export function cachedDaemonCpuCount(env: NodeJS.ProcessEnv): number {
-  const raw = cachedDaemonInfoJson(env)
-  return probeDaemonCpuCount(
-    () => ({ status: raw === null ? null : 0, stdout: raw ?? '' }),
-    availableParallelism(),
-  )
+  return daemonCpuCount(cachedDaemonInfo(env), availableParallelism())
 }
 
-let portabilityPlan: WorkerPortabilityPlan | undefined
-/** The worker portability plan, classified once per process from the ONE cached `docker info` probe. */
+/**
+ * The worker portability plan of the engine behind the worker endpoint. An unclassified engine gets the rootful
+ * default (the create fails closed with the real engine error), except when the mount args depend on which engine it
+ * is: that throws a retryable per-command error, never a startup refusal, and the next call probes again.
+ */
 export function cachedWorkerPortabilityPlan(env: NodeJS.ProcessEnv): WorkerPortabilityPlan {
-  if (portabilityPlan === undefined) {
-    const docs = cachedDaemonDocs(env)
-    portabilityPlan = workerPortabilityPlan(
-      classifyContainerRuntime(parseDaemonInfo(docs.info), parseDaemonInfo(docs.version), {
-        platform: process.platform,
-        kernelRelease: release(),
-      }),
-      isContainerUid10001(),
+  const { runtime } = cachedDaemonProbe(env)
+  if (runtime.kind === 'classified')
+    return workerPortabilityPlan(runtime.profile, isContainerUid10001())
+  if (runtime.reason === 'version_unanswered' && runtime.engineDecidesMounts) {
+    throw new Error(
+      'The container engine answered `info` but not `version`, so rootless / SELinux worker mounts cannot be ' +
+        'planned for Docker or Podman; the next command probes it again.',
     )
   }
-  return portabilityPlan
+  return workerPortabilityPlan(null, isContainerUid10001())
 }
 
 /** Absolute path of an executable `name` on `searchPath` (the restricted CLI env `PATH`), or null. */
@@ -333,23 +328,41 @@ function assertNever(value: never): never {
 /** Delay before re-issuing `rm --force` when the first removal failed (the daemon may finish an aborted create). */
 export const ORPHAN_RM_RETRY_DELAY_MS = 750
 
+/** Whether a worker container is confirmed gone; a `retained` one may still run and write to its mounts. */
+export type WorkerRemoval =
+  | { readonly kind: 'gone'; readonly how: 'removed' | 'absent' }
+  | { readonly kind: 'retained'; readonly name: string; readonly error: string }
+
 /**
  * Remove a worker container whose create may have been aborted mid-flight. An aborted `docker container create`
  * kills the CLI, but the daemon can still materialize the container afterwards, so a failed first `rm --force`
- * ("No such container") is retried once after a short delay. The caller keeps the name in its live ledger until
- * this resolves; the own-session stale sweep reaps anything the daemon materializes even later.
+ * ("No such container") is retried once after a short delay. When both fail, only a listing the engine answers
+ * without the name proves the container absent (never the error text); anything else is `retained`.
  */
 export async function removeContainerConfirmed(
   docker: DockerRunner,
   name: string,
   retryDelayMs: number = ORPHAN_RM_RETRY_DELAY_MS,
-): Promise<void> {
+): Promise<WorkerRemoval> {
   const rm = () =>
     docker(['container', 'rm', '--force', name], AbortSignal.timeout(5_000)).then(
-      () => true,
-      () => false,
+      (): WorkerRemoval => ({ kind: 'gone', how: 'removed' }),
+      (error: unknown): WorkerRemoval => ({ kind: 'retained', name, error: errorText(error) }),
     )
-  if (await rm()) return
+  const first = await rm()
+  if (first.kind === 'gone') return first
   await new Promise<void>(resolve => setTimeout(resolve, retryDelayMs))
-  await rm()
+  const retried = await rm()
+  if (retried.kind === 'gone') return retried
+  const listing = ['container', 'ls', '--all', '--filter', `name=${name}`, '--format', '{{.Names}}']
+  try {
+    const names = (await docker(listing, AbortSignal.timeout(5_000))).split('\n')
+    return names.some(listed => listed.trim() === name) ? retried : { kind: 'gone', how: 'absent' }
+  } catch (error) {
+    return { ...retried, error: `${retried.error}; listing failed: ${errorText(error)}` }
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }

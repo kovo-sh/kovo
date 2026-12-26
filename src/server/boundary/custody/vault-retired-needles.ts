@@ -6,9 +6,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import { chmodSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { PERSONA_SIDECARS } from '../../core/ports/persona-sidecars.ts'
 import { readVerifiedSecretFile } from './vault-credential-files.ts'
 
-const RETIRED_NEEDLES_SUFFIX = '.retired'
+const RETIRED_NEEDLES_SUFFIX = PERSONA_SIDECARS.retired.suffix
 
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT'
 

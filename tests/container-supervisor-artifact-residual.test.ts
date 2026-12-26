@@ -227,3 +227,87 @@ describe('cleanupDockerArtifacts retains its residual (no caller can leak it)', 
     assert.equal(record?.pid, 0, 'disowned so recoverAll reclaims it')
   })
 })
+
+describe('an orphan-container sweep that proves nothing never deletes the recovery record', () => {
+  /** Engine holding one run-labelled container the live state never named. */
+  function strayEngine(t: TestContext) {
+    const { d, stateDir } = setup(t)
+    d.busy = false
+    const engine = { strays: new Set(['aaaaaaaaaaaa']), listing: '', rm: '' }
+    const run = async (args: string[]): Promise<string> => {
+      if (args[0] === 'ps') {
+        if (engine.listing) throw new Error(engine.listing)
+        return [...engine.strays].join('\n')
+      }
+      if (args[0] === 'container' && args[1] === 'rm') {
+        if (engine.rm) throw new Error(engine.rm)
+        for (const id of args.slice(3)) engine.strays.delete(id)
+      }
+      return d.docker(args)
+    }
+    const owner = new ContainerSupervisor({
+      docker: run,
+      stateDir,
+      env: {},
+      ownerPid: OWNER_PID,
+      ownerPidNs: null,
+      ownerStartTime: null,
+      isPidAlive: pid => pid === OWNER_PID,
+      readPidStartTime: () => null,
+    })
+    return { engine, stateDir, owner }
+  }
+
+  for (const [failure, text] of [
+    ['error', 'Cannot connect to the Docker daemon'],
+    ['denied', 'Error response from daemon: 403 Forbidden'],
+  ] as const) {
+    test(`stopRun keeps the record when the container listing is ${failure}`, async t => {
+      const { engine, stateDir, owner } = strayEngine(t)
+      const runId = `run-sweep-${failure}`
+      owner.registerActiveRun(runId, activeState(runId))
+      engine.listing = text
+      assert.deepEqual(await owner.sweepOrphanContainersForRun(runId), {
+        kind: 'unproven',
+        failure,
+      })
+      await owner.stopRun(runId)
+      assert.equal(readLabRunRecord(stateDir, runId)?.pid, 0, 'kept and disowned for recoverAll')
+
+      engine.listing = ''
+      await owner.recoverAll()
+      assert.equal(engine.strays.size, 0, 'the retained record leads recovery to the stray')
+      assert.equal(readLabRunRecord(stateDir, runId), null)
+    })
+  }
+
+  test('stopRun names a stray container the engine would not remove', async t => {
+    const { engine, stateDir, owner } = strayEngine(t)
+    const runId = 'run-sweep-retained'
+    owner.registerActiveRun(runId, activeState(runId))
+    engine.rm = 'Error response from daemon: engine wedged'
+    await owner.stopRun(runId)
+    assert.deepEqual(readLabRunRecord(stateDir, runId)?.containerNames, ['aaaaaaaaaaaa'])
+  })
+
+  test('a failed boot names the stray it could not remove in its disowned record', async t => {
+    const { engine, stateDir, owner } = strayEngine(t)
+    const runId = 'run-sweep-boot'
+    owner.markBooting(runId)
+    engine.rm = 'Error response from daemon: engine wedged'
+    await owner.sweepFailedBoot(runId)
+    owner.clearBooting(runId)
+    const record = readLabRunRecord(stateDir, runId)
+    assert.deepEqual(record?.containerNames, ['aaaaaaaaaaaa'])
+    assert.equal(record?.pid, 0)
+  })
+
+  test('clean twin: a proven sweep removes the stray and the record', async t => {
+    const { engine, stateDir, owner } = strayEngine(t)
+    const runId = 'run-sweep-clean'
+    owner.registerActiveRun(runId, activeState(runId))
+    await owner.stopRun(runId)
+    assert.equal(engine.strays.size, 0)
+    assert.equal(readLabRunRecord(stateDir, runId), null)
+  })
+})

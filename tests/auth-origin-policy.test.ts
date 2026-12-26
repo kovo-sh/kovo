@@ -23,6 +23,7 @@ function writesOf(profile: AuthEgressProfile) {
     ...{ profile, targetUrl: new URL('/login', APP), allowlist: [APP], allowLocalLab: false },
     ...{ idpOrigins: undefined, assetOrigins: undefined, scopePolicy: undefined },
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   }).signInWrites
 }
 
