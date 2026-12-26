@@ -21,6 +21,7 @@ import type { Store } from '../../store.ts'
 import { readRejectCode } from '../../verify/leads/reject-lattice.ts'
 import type { AgentChat, ChatStep, ChatTurn, LoopStepPage } from './run-timeline.ts'
 import {
+  available,
   chatStepOf,
   savedStepPage,
   savedSteps,
@@ -111,12 +112,15 @@ export function reviewChat(
   const page = buildPostLoopStepPage(events, reviewId, clean, executing)
   if (!page || !('opening' in page)) return null
   const { row, opening, verdict, factCheck, sentBack } = page
+  const turns = page.turns.map((turn, index) => ({ turn, index })).slice(...range)
+  const names = new Set(turns.map(({ turn }) => turn.transcript.file))
+  const files = new Map([...names].map(name => [name, readReviewFile(context, name)]))
   return {
     turnCount: page.turns.length,
-    turns: page.turns
-      .map((turn, index) => ({ turn, index }))
-      .slice(...range)
-      .map(({ turn, index }) => chatTurnOf(context, page, turn, index)),
+    turns: turns.map(({ turn, index }) => {
+      const saved = turnIn(files.get(turn.transcript.file)!, turn.transcript)
+      return chatTurnOf(context, page, turn, saved, index)
+    }),
     ...{ opening: [], closing: [] },
     review: {
       ...{ opening, verdict, factCheck, result: row.result, advisoryFlaw: row.advisoryFlaw },
@@ -132,9 +136,9 @@ function chatTurnOf(
   context: ReviewContext,
   { row: { reviewId }, sentBack }: PostLoopReviewPage,
   { startedAt, durationMs, transcript, hostMessages, outcome }: ReviewTurn,
+  saved: SavedTranscript<SavedAgentTurn>,
   index: number,
 ): ChatTurn {
-  const saved = readTurn(context, transcript)
   const [reply, ...calls] =
     saved.kind === 'saved' ? savedSteps(saved.value, context.secretsOf()) : []
   const ownId = `${reviewId}.turn-${index + 1}`
@@ -212,49 +216,55 @@ function servedOf(outcome: ReviewTurn['outcome']) {
   return served
 }
 
-function readTurn(
-  { store, runId }: ReviewContext,
-  { file, branch, index }: TranscriptRow,
-): SavedTranscript<SavedAgentTurn> {
-  const sessionId = parseSessionId(file)
-  if (sessionId === null) return unavailable('The record names no valid transcript.')
+type ReviewFile = SavedTranscript<{
+  readonly turns: readonly SavedAgentTurn[]
+  readonly unreadable: number
+}>
+
+/**
+ * Every reviewer turn of one transcript, oldest first. A saved step's ID holds its turn's place in the whole file, so the
+ * chat and the step page both read it here: a read of one turn alone would give that turn other step IDs.
+ */
+function readReviewFile({ store, runId }: ReviewContext, name: string): ReviewFile {
+  const file = parseSessionId(name)
+  if (file === null) return unavailable('The record names no valid transcript.')
   try {
-    const at = { branchId: branch, branchTurn: index }
-    const read = createSessionQuery(reviewTranscriptDir(store.directory, runId)).turn(sessionId, at)
-    const turn = read.kind === 'read' ? read.turns[0] : undefined
-    return turn
-      ? { kind: 'saved', value: { file: sessionId, turn } }
-      : unavailable('This turn is not in the saved transcript.')
+    const read = createSessionQuery(reviewTranscriptDir(store.directory, runId)).session(file)
+    return available(
+      read.kind === 'read'
+        ? { turns: read.turns.map(turn => ({ file, turn })), unreadable: read.unreadableRows }
+        : { turns: [], unreadable: 0 },
+    )
   } catch (error) {
     if (!(error instanceof SessionDbUnreadableError)) throw error
     return unavailable('The saved transcript could not be read.')
   }
 }
 
+function turnIn(
+  saved: ReviewFile,
+  { branch, index }: TranscriptRow,
+): SavedTranscript<SavedAgentTurn> {
+  if (saved.kind !== 'saved') return saved
+  const found = saved.value.turns.find(
+    ({ turn }) => turn.branchId === branch && turn.branchTurn === index,
+  )
+  return found ? available(found) : unavailable('This turn is not in the saved transcript.')
+}
+
 /** The page of one tool call of a reviewer, or null when no reviewer made it. */
 export function reviewCallPage(context: ReviewContext, stepId: string): LoopStepPage | null {
-  const { store, runId, events, clean, secretsOf } = context
+  const { events, clean, secretsOf } = context
   if (!stepId.startsWith('saved-')) return null
-  const reviews = createSessionQuery(reviewTranscriptDir(store.directory, runId))
   for (const { attemptId, leads } of buildPostLoopPhase(events, clean).phase.passes) {
-    const file = parseSessionId(attemptId)
-    if (file === null) continue
-    let read: ReturnType<typeof reviews.session>
-    try {
-      read = reviews.session(file)
-    } catch (error) {
-      if (!(error instanceof SessionDbUnreadableError)) throw error
-      continue // the chat says that this transcript cannot be read
-    }
-    if (read.kind === 'absent') continue
-    const byBranch = Map.groupBy(read.turns, ({ branchId }) => branchId)
+    const saved = readReviewFile(context, attemptId)
+    if (saved.kind !== 'saved') continue // the chat says that this transcript cannot be read
+    const byBranch = Map.groupBy(saved.value.turns, ({ turn }) => turn.branchId)
     const agents = leads.flatMap(lead => {
       const turns = byBranch.get(lead.turns[0]?.branch ?? '') ?? []
-      return lead.reviewId === null
-        ? []
-        : [{ id: lead.reviewId, name: nameOf(lead), turns: turns.map(turn => ({ file, turn })) }]
+      return lead.reviewId === null ? [] : [{ id: lead.reviewId, name: nameOf(lead), turns }]
     })
-    const page = savedStepPage({ agents, unreadable: read.unreadableRows }, stepId, secretsOf)
+    const page = savedStepPage({ agents, unreadable: saved.value.unreadable }, stepId, secretsOf)
     if (page) return page
   }
   return null
