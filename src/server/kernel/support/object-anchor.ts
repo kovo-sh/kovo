@@ -4,8 +4,10 @@
  * or foreign-key id the probe names instead (`/orgs/10` for note `99` of org `10`) is no leaf of the owner's locator, and
  * an id a request spells twice (`/orgs/10/notes/10`) names two objects. One exception: a REST write whose body only
  * repeats its terminal path id (`PATCH /notes/99 {"id":99}`) still targets that path id when the other exchange reads
- * the very same resource path (`GET /notes/99`). Under any other path the repeat may be a foreign key to the owner's
- * object from a record of another type that shares its id (`PATCH /comments/99 {"noteId":99}`), so it anchors nothing.
+ * the very same resource path under the same query (`GET /notes/99`). Under any other the repeat may be a foreign key to
+ * the owner's object from a record of another type that shares its id (`PATCH /comments/99 {"noteId":99}`), so it anchors
+ * nothing. Nor does the path or query id of a write whose body names a second round-born id: that id may be the owner's
+ * object under its other name (`PATCH /comments/99 {"note":"nt_x"}`).
  *
  * Leaf slots: the deepest key of the path (`isDeepestSmallIntPathSlot`: terminal, or before static sub-views only), a
  * query value, or a body value of a read or of a non-REST operation (whose body IS its address). A REST write's body
@@ -13,6 +15,7 @@
  */
 import type { SightingExchange } from './first-sight.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
+import type { AddressSlot } from './object-address-planes.ts'
 import { isDeepestSmallIntPathSlot } from '../causal/db-row-ownership.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 
@@ -24,7 +27,13 @@ export type ObjectAnchor =
   | { readonly kind: 'anchored'; readonly atoms: readonly string[] }
   | { readonly kind: 'refused'; readonly code: ObjectAnchorRejectCode }
 
-/** Whether `other` addresses `x`'s whole resource path, or a sub-view below it, on the same origin. */
+const inBody = ({ carrier }: AddressSlot): boolean =>
+  carrier.plane === 'body_json' || carrier.plane === 'form'
+/** The raw query: it can name the resource type (`/records/99?type=notes`), so two of them are two resources. */
+const queryOf = ({ request }: SightingExchange): string =>
+  request.target.split('?').slice(1).join('?')
+
+/** Whether `other` addresses `x`'s whole resource path, or a sub-view below it, on the same origin and query. */
 function sharesResourcePath(
   view: EvidenceView,
   x: SightingExchange,
@@ -32,7 +41,8 @@ function sharesResourcePath(
 ): boolean {
   const [path, under] = [x, other].map(e => requestPathSegments(e.request.target))
   const sameOrigin = !('kind' in view.bind(x.ref, other.ref, ['origin'], { baseline: null }))
-  return sameOrigin && !!path && !!under && path.every((segment, i) => under[i] === segment)
+  if (!sameOrigin || !path || !under || queryOf(x) !== queryOf(other)) return false
+  return path.every((segment, i) => under[i] === segment)
 }
 
 /**
@@ -53,12 +63,13 @@ function leafAtoms(
     const hits = surface.slots.filter(s => s.exact === atom)
     const [hit, ...rest] = hits
     if (hit === undefined) return false
+    // A write that also names another round-born id in its body may only reference the owner's object there.
+    const cites = surface.slots.some(s => inBody(s) && s.exact !== atom && atoms.includes(s.exact))
+    if (!surface.readOnly && !inBody(hit) && cites) return false
     if (rest.length > 0) {
       // A body that is itself an address names a second object; a REST write's body may echo the terminal path id.
       const target = hits.find(s => s.carrier.plane === 'path' && s.carrier.terminal)
-      const echoes = hits.every(
-        s => s === target || s.carrier.plane === 'body_json' || s.carrier.plane === 'form',
-      )
+      const echoes = hits.every(s => s === target || inBody(s))
       const isEcho = target !== undefined && echoes && !bodyAddresses
       return isEcho && sharesResourcePath(view, x, other)
     }

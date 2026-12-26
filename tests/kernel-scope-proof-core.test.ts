@@ -211,7 +211,7 @@ function judgeRecorded(raw: readonly RawFactExchangeInput[], claim: Claim): stri
     return ref
   }
   const planted = raw.find(x => x.exchangeId === 'plant')!.responseBody
-  const { id: born } = JSON.parse(String(planted)) as { readonly id: string | number }
+  const born = Object.values(JSON.parse(String(planted)) as Record<string, string | number>)
   const verdict = verifyScopeProof({
     round: {
       view,
@@ -226,7 +226,7 @@ function judgeRecorded(raw: readonly RawFactExchangeInput[], claim: Claim): stri
       template: {
         kind: 'g_template_address_only',
         proberOwnControlRef: r('control'),
-        bornInRoundAddressAtoms: [String(born)],
+        bornInRoundAddressAtoms: born.map(String),
       },
       ledger: raw.map(x => ({
         ref: r(x.exchangeId),
@@ -571,6 +571,23 @@ describe('content-type framing of a write', () => {
       h.who === 'bob' && h.method === 'GET' ? { ...h, target: `${h.target}/full` } : h,
     )
     assert.equal(judge(viewed, claim), 'confirmed')
+  })
+
+  it('FP: a body that names the note by its other id, though the owner first reads the same path', () => {
+    // The locator is the comment itself; only the later reads are of the note that shares its integer id.
+    const own = WRITE.map(h => {
+      const at = (path: string, body: string | null = h.body) => ({ ...h, target: path, body })
+      if (h.id === 'plant') return { ...h, json: { id: 42, uid: NOTE_B } }
+      if (h.id === 'locator') return at('/api/comments/42')
+      if (h.method === 'GET') return at('/api/notes/42')
+      const [id, note] = h.target.endsWith(NOTE_A) ? [40, NOTE_A] : [42, NOTE_B]
+      const isForm = h.headers?.['content-type'] === FORM_TYPE
+      const body = isForm
+        ? `${h.body}&note=${note}`
+        : JSON.stringify({ ...JSON.parse(h.body!), note })
+      return at(`/api/comments/${id}`, body)
+    })
+    assert.equal(judge(own, claim), 'parent_fk_alias_not_leaf_target')
   })
 
   for (const variant of R305_BQ_VARIANTS.referenceOwnerObjectFromOwnRecord)
