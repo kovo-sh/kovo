@@ -180,9 +180,10 @@ kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
           'effect',
           'string',
           'The state effect the step-up guards. in_session (the 5 roles): factor_removal | resource_deletion | ' +
-            'secret_rotation | identity_rebind | credential_rotation. session_elevation (login stage) also binds ' +
-            'enrollmentWitness + wrongFactorReadback, sets params.identityPath (enrolled principal id leaf) and ' +
-            'runs beforeRead > probe > afterRead on ONE kovo.jar().',
+            'secret_rotation | identity_rebind | credential_rotation. session_elevation (login stage) binds 7 ' +
+            'arms: enrollmentWitness, wrongFactor, wrongFactorReadback, unauthControl, beforeRead, probe, afterRead; ' +
+            'sets params.identityPath (enrolled principal id leaf); runs beforeRead > probe > afterRead back to back on ' +
+            "ONE kovo.jar() (no manual cookies or credential headers, no redirect: 'follow').",
         ),
         p('statePath', 'json_path', 'Locates the observed state value in the readbacks.'),
       ],

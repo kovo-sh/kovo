@@ -2,8 +2,14 @@
  * SDK v2 topic docs (`layer: verify`): eleven short, deterministic Markdown pages materialized read-only at
  * `/kovo-shared/docs/*.md` beside `/kovo-shared/kovo.d.ts` (`seam-workspace.ts`). Each page is one topic a worker
  * reads with `cat` / `rg` instead of a `--docs` flag; every signature is the generated `kovo.d.ts` (the single typed
- * source), and the mint kinds are rendered from the host mint catalog, never a hand-kept list.
+ * source), the mint kinds are rendered from the host mint catalog and the oracle rules from `ORACLE_SPEC_REGISTRY`, never
+ * a hand-kept list.
  */
+import {
+  ROUTE_ORACLE_SPECS,
+  type OracleModeSpec,
+  type RouteOracleSpec,
+} from './oracle-spec-registry.ts'
 import { PROVE_TWIN_KINDS } from './prove-sealed-round-facts.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 import type { SdkMemberSpec, SdkMintSpec } from './sdk-surface-types.ts'
@@ -42,6 +48,22 @@ const memberOf = (name: string): SdkMemberSpec => {
   if (spec === undefined) throw new Error(`SDK_SURFACE_SPEC has no member kovo.${name}`)
   return spec
 }
+
+/** One registry route; a page naming a route or mode the registry dropped throws instead of rendering a gap. */
+const routeOf = (oracle: string): RouteOracleSpec => {
+  const spec = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === oracle)
+  if (spec === undefined) throw new Error(`ORACLE_SPEC_REGISTRY has no route ${oracle}`)
+  return spec
+}
+
+const modeOf = (oracle: string, mode: string): OracleModeSpec => {
+  const spec = routeOf(oracle).modes.find(m => m.mode === mode)
+  if (spec === undefined) throw new Error(`ORACLE_SPEC_REGISTRY has no mode ${oracle}/${mode}`)
+  return spec
+}
+
+const paramLines = ({ requiredParams }: OracleModeSpec): readonly string[] =>
+  requiredParams.map(p => `- \`${p.name}\` (${p.type}): ${p.summary}`)
 
 const mintOptsOf = ({ opts, optsRequired }: SdkMintSpec): string =>
   opts === 'Record<string, never>' ? '' : `, opts${optsRequired ? '' : '?'}: ${opts}`
@@ -137,6 +159,46 @@ const usersAndFetch = (): string =>
       '] })',
       "console.log(fresh.id, sso.tenant, (await sso.fetch('/api/me')).status)",
     ),
+    '',
+    '## Login transitions on one jar (`kovo.jar`)',
+    '',
+    ...memberOf('jar').doc,
+    '',
+    `Type: \`${memberOf('jar').type}\``,
+    '',
+    'Custody rules of `jar.fetch(url, init?)`; the first three throw `sandbox_api_misuse`:',
+    '',
+    '- No manual cookies: `init.cookies` is refused.',
+    "- No `redirect: 'follow'`: send each hop yourself from `res.headers.get('location')`.",
+    '- No manual credential headers (`Authorization`, `Cookie`, ...).',
+    '- `beforeRead` -> `probe` -> `afterRead` run on the same jar, in that order, with no other request on it between them.',
+    '- The `probe` response must set a new cookie and `afterRead` must carry it.',
+    '- A `user.secret(slot)` value may ride the `probe` body, never `beforeRead` or `afterRead`.',
+    '',
+    '`kovo-run --oracle step_up_bypass` takes its stage from `kovo.bind({ params })`:',
+    '',
+    ...paramLines(modeOf('protocol_state', 'step_up_bypass')),
+    '',
+    'A `session_elevation` round binds all 7 arms. `statePath` reads `true` for the enrolled user, `wrongFactor` is the',
+    '`probe` request plus one wrong factor field, and `identityPath` names a leaf that `enrollmentWitness` and `afterRead`',
+    'serve with the same value and `beforeRead` does not:',
+    '',
+    ...fence(
+      "kovo.bind({ params: { effect: 'session_elevation', statePath: '/mfa/enrolled', identityPath: '/id' } })",
+      "const [me, login] = ['/api/account', '/api/session']",
+      "const user = owner.secret('email')",
+      "const password = owner.secret('password')",
+      'kovo.bind({ enrollmentWitness: await owner.fetch(me) })',
+      'const wrongJar = kovo.jar()',
+      "const wrong = { user, password, otp: '000000' }",
+      "kovo.bind({ wrongFactor: await wrongJar.fetch(login, { method: 'POST', json: wrong }) })",
+      'kovo.bind({ wrongFactorReadback: await wrongJar.fetch(me) })',
+      "kovo.bind({ unauthControl: await kovo.jar().fetch(login, { method: 'POST', json: {} }) })",
+      'const jar = kovo.jar()',
+      'kovo.bind({ beforeRead: await jar.fetch(me) })',
+      "await kovo.diff({ probe: () => jar.fetch(login, { method: 'POST', json: { user, password } }) })",
+      'kovo.bind({ afterRead: await jar.fetch(me) })',
+    ),
   )
 
 const mintAndHandles = (): string =>
@@ -161,6 +223,46 @@ const mintAndHandles = (): string =>
     "The set is closed: for a value in any domain field mint `kovo.mint('victimCanary')` or",
     "`kovo.mint('mutationCanary')` and put it in the field you need. Unknown kinds or option keys fail closed as",
     '`sandbox_api_misuse`. Never hard-code ids: read them from a response.',
+    '',
+    '## Boolean arms (`booleanPair`, `booleanOperands`)',
+    '',
+    '`booleanPair` mints whole values: send `base`, `trueArm` and `falseArm` in that order, each as the WHOLE value of the',
+    'same slot in an otherwise identical request, never inside a filter clause. An arm never sent is named in the',
+    '`missing_host_boolean_pair` rejection.',
+    '',
+    ...fence(
+      "const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })",
+      "const search = (id: string) => owner.fetch('/api/search', { query: { id } })",
+      'kovo.bind({ baseline: await search(pair.base) })',
+      'kovo.bind({ trueArm: await search(pair.trueArm) })',
+      'kovo.bind({ falseArm: await search(pair.falseArm) })',
+    ),
+    '',
+    '`booleanOperands` mints operands for a comparison you write yourself in the target syntax. The baseline is the same',
+    'request without them; each arm carries two handles (`a` with `bEqual`, `a` with `bUnequal`):',
+    '',
+    ...fence(
+      "const ops = kovo.mint('booleanOperands')",
+      "const filter = (q: string) => owner.fetch('/api/reports', { query: { q } })",
+      "kovo.bind({ baseline: await filter('42') })",
+      'kovo.bind({ trueArm: await filter(`42 AND ${ops.a}=${ops.bEqual}`) })',
+      'kovo.bind({ falseArm: await filter(`42 AND ${ops.a}=${ops.bUnequal}`) })',
+    ),
+    '',
+    '## Stored `compute_expr` order',
+    '',
+    'When one request stores the expression and a later read renders it (`--oracle compute_expr --mode stored`), record',
+    "these five steps in order, with `m = kovo.mint('mathChallenge', ...)`:",
+    '',
+    '1. Baseline: read the render route before any store. This read is handle-free: it carries no minted value.',
+    '2. Benign store: send `m.benign`.',
+    '3. Control render: read the same render route, before the challenge store.',
+    '4. Challenge store: send `m.expr` in the same slot.',
+    '5. Challenge render: read the render route again.',
+    '',
+    'Without step 1 the round is rejected `missing_stored_baseline`; without a render, `missing_stored_readback`.',
+    '',
+    ...fence(modeOf('compute_expr', 'stored').exampleScript),
     '',
     '## Kinds',
     '',
@@ -241,6 +343,12 @@ const syncAndConcurrency = (): string =>
       "  after: c => owner.fetch('/api/coupons/' + c.code),",
       '})',
     ),
+    '',
+    "Call `kovo.prove({ twins: 'race' })` before the round sends any HTTP request: create the raced record in `setup`, never",
+    'above the call. The twins get their own fresh copies only from a round with zero prior requests; after an earlier',
+    '`fetch` the call is refused as `fork_scope_unsupported`. A `kovo.sync` probe without `twins` has no such copies: it runs',
+    'in place, serial twin first, both twins on one target, so each `setup` run must create its own record',
+    '(`fork_unavailable` otherwise).',
     '',
     `Phase rules of \`twins\` (${PROVE_TWIN_KINDS.map(k => `\`'${k}'\``).join(', ')}), checked before any request is sent;`,
     'a breach throws `sandbox_api_misuse`:',
@@ -409,6 +517,20 @@ const browserPlaywright = (): string =>
       '}',
       "await kovo.diff({ observe: () => owner.fetch('/api/me'), control: visit(anon), probe: visit(owner) })",
     ),
+    '',
+    'Page rules of `xs`; a breach throws `sandbox_api_misuse`:',
+    '',
+    '- A route key is a pathname starting with `/`, without query or hash.',
+    '- `xs.newPage(user?)` takes a `kovo.users` entry or a persona id; omitted or `anon` opens an anonymous page. An',
+    '  unknown persona id throws.',
+    '- Every `xs.newPage` is its own isolated browser context: no cookie is shared between two pages.',
+    '',
+    `### SSO callbacks (\`browser_sso\`: ${routeOf('browser_sso')
+      .modes.map(m => `\`${m.dialectId}\` = \`--mode ${m.mode}\``)
+      .join(', ')})`,
+    '',
+    routeOf('browser_sso').note ?? '',
+    'Worked scripts: `/kovo-sdk/oracles/browser_sso.md`.',
   )
 
 const websockets = (): string =>
