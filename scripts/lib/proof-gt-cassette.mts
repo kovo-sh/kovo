@@ -15,7 +15,7 @@ import {
   type ProofGtCassetteRecord,
   readCassetteText,
 } from './proof-gt-cassette-stream.mts'
-import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import {
   type KernelInputSnapshotV1,
   readKernelInputSnapshot,

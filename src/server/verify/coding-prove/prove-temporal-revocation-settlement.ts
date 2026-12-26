@@ -33,10 +33,8 @@ import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
-import {
-  settleTemporalRevocationCausal,
-  temporalRevocationScopeOf,
-} from './prove-causal-temporal-producer.ts'
+import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
+import { temporalRevocationScopeOf } from './temporal-revocation-scope.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import {

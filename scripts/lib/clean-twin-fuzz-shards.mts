@@ -29,7 +29,7 @@ import {
 import type { RefusedThenDoneInput } from '../../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
 import { assessSignedUrlMintDifferential } from '../../src/server/kernel/support/signed-url-mint.ts'
 import type { TenancyCanaryInput } from '../../src/server/kernel/support/tenancy-types.ts'
-import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { evaluateSnapshot } from '../../src/server/verify/replay/kis-evaluate-snapshot.ts'
 import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   type CorpusPin,
