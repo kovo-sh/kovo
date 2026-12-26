@@ -209,9 +209,12 @@ type QueryPlane = { readonly [K in 'query' | 'queryPairs']?: KisFact[K] | undefi
 export const kisQueryPairsOf = (f: QueryPlane): readonly (readonly [string, string])[] =>
   f.queryPairs ?? Object.entries(f.query ?? {})
 
-/** The fact's path with a repeated-name query back on the line (a single-value `query` record cannot carry it). */
+/**
+ * The fact's path with a repeated-name query on the line (a single-value `query` record cannot carry it): the recorded
+ * line when the path is one, else the pairs spelled back onto it.
+ */
 export const kisLosslessPathOf = (f: Pick<KisFact, 'path'> & QueryPlane): string =>
-  f.queryPairs === undefined
+  f.queryPairs === undefined || f.path.includes('?')
     ? f.path
     : `${f.path}?${new URLSearchParams(f.queryPairs.map(([k, v]) => [k, v]))}`
 

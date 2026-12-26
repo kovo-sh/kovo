@@ -8,6 +8,7 @@
  * raw bytes AND of every ZIP / gzip / tar member (`archive-member-bytes.ts`, nested archives included); any hit, or any
  * archive it cannot fully open, withholds the bytes. Pure, idempotent, zero I/O.
  */
+import { createHash } from 'node:crypto'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
 import { fillFormFields } from '../../protocol/request-body-encoder.ts'
@@ -23,6 +24,42 @@ import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
 import { digestStandInRuns } from './kis-digest-stand-ins.ts'
 
 const PLACEHOLDER = '[redacted]'
+
+/** The one minted fingerprint spelling: every char is unreserved, so a value reads the same in a JSON string, a header, a
+ * cookie, a multipart part and a (percent-encoded) URL or form. */
+const FINGERPRINT_PREFIX = 'kis-fp-'
+// @syntactic-regex: canary `fingerprintOf()` grammar (`kis-fp:` is read from older capsules) plus the broker's `[redacted:<slot>]`
+const SEALED_RE = /kis-fp[-:](?:[0-9a-f]{16}|[g-v]{16})|\[redacted:[^\]\s"'&;]+\]/g
+
+/** The digest spelled in letters alone (`g`..`v`, disjoint from hex). */
+const inLetters = (hex: string): string =>
+  [...hex].map(c => String.fromCharCode(0x67 + Number.parseInt(c, 16))).join('')
+
+/**
+ * `value` as its stable fingerprint; an empty or already sealed one is itself (sealing is idempotent). The kernel reads
+ * a digit or a case change as the mark of an issued handle, so a value with neither keeps a digit-free fingerprint: a
+ * word-like credential never turns into a handle on replay.
+ */
+export function fingerprintOf(value: string): string {
+  if (value === '' || isSealedWhole(value)) return value
+  const hex = createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16)
+  // @syntactic-regex: rfc RFC 5234 DIGIT / upper-case ALPHA
+  return `${FINGERPRINT_PREFIX}${/[0-9A-Z]/.test(value) ? hex : inLetters(hex)}`
+}
+
+/** `[start, end)` of every sealed value in `text`: fingerprints and named scrub placeholders, which hold no secret. */
+export const sealedSpansOf = (text: string): readonly (readonly [number, number])[] =>
+  // @syntactic-regex: canary `SEALED_RE`
+  [...text.matchAll(SEALED_RE)].map(m => [m.index, m.index + m[0].length] as const)
+
+/** Whether `value` is one sealed value and nothing else. */
+const isSealedWhole = (value: string): boolean =>
+  sealedSpansOf(value).some(([start, end]) => start === 0 && end === value.length)
+
+/** Whether the whole value is a scrub placeholder (a hidden value equals nothing: it is never fingerprinted). */
+export const isScrubPlaceholder = (value: string): boolean =>
+  value === PLACEHOLDER || (value.startsWith('[') && isSealedWhole(value))
+
 const shieldToken = (i: number): string => `KISCANARYSHIELD${i}X`
 // @syntactic-regex: canary `shieldToken()` — host-minted shield-token grammar (its exact inverse), not semantic
 const SHIELD_RE = /KISCANARYSHIELD(\d+)X/g
@@ -143,8 +180,8 @@ export function capsuleShieldedCanariesOf(
 export const isShieldableMint = (canary: string): boolean => canary.length >= 8
 
 /**
- * `redact()` with host-minted canaries and recorded digest stand-ins shielded (kernel evidence, never credentials: a
- * stand-in is the host's mark that a slot was hashed, never read), even as a secret key's value.
+ * `redact()` with host-minted canaries, recorded digest stand-ins and already sealed values shielded (kernel evidence,
+ * never credentials: a stand-in is the host's mark that a slot was hashed, never read), even as a secret key's value.
  */
 export function redactKeepingCanaries(
   text: string,
@@ -156,7 +193,8 @@ export function redactKeepingCanaries(
   // whole is shielded (an overlapping one is redacted with the secret: fail closed).
   const exact = redactExactValues(text, secrets)
   const occurrences = (t: string, c: string): number => t.split(c).length
-  const live = [...canaries, ...digestStandInRuns(text)].filter(
+  const sealed = sealedSpansOf(text).map(([start, end]) => text.slice(start, end))
+  const live = [...new Set([...canaries, ...digestStandInRuns(text), ...sealed])].filter(
     c => isShieldableMint(c) && text.includes(c) && occurrences(exact, c) === occurrences(text, c),
   )
   if (live.length === 0) return redact(text, secrets)
@@ -214,32 +252,57 @@ export function sanitizeKisBinaryCustody(
   return { responseBodyBase64: base64, responseBodyTruncated: truncated }
 }
 
-/** Every JSON string token in order; a member name also takes its `:` and, when that is a string, its value. */
-// @syntactic-regex: wire-grammar JSON (RFC 8259 §7 string tokens, §4 name separator)
+/** Every JSON string token in order; a member name also takes its `:` and, when that is a string or number, its value. */
+// @syntactic-regex: wire-grammar JSON (RFC 8259 §7 string tokens, §6 numbers, §4 name separator)
 const JSON_STRING_TOKEN_RE =
-  /"([^"\\]*(?:\\.[^"\\]*)*)"(?:(\s*:\s*)(?:"([^"\\]*(?:\\.[^"\\]*)*)")?)?/g
+  /"([^"\\]*(?:\\.[^"\\]*)*)"(?:(\s*:\s*)(?:"([^"\\]*(?:\\.[^"\\]*)*)"|(-?\d[\d.eE+-]*))?)?/g
 
-/** One recorded text body's field value rewrite (`null`: keep the field byte-exact). */
-export type FieldValueSeal = (name: string, value: string) => string | null
+/** One recorded text body's rewrites (`null`: keep the bytes as recorded). */
+export interface BodyTextSeal {
+  /** A named field's value (a JSON number arrives as the number it decodes to). */
+  readonly field: (name: string, value: string | number) => string | null
+  /** A JSON string that `field` left as recorded, or that no member names. */
+  readonly leaf: (value: string) => string
+}
+
+/** The body codec whose fields {@link sealBodyTextFields} rewrites when the text is no JSON document. */
+export type BodyFieldShape = 'form_urlencoded' | 'opaque'
+
+/** Whether the whole text is one JSON document. */
+export const isJsonText = (text: string): boolean => tryParseJson(text) !== undefined
 
 /**
- * A recorded text body with each string field `seal` rewrites replaced in place, every other byte verbatim: a whole JSON
- * document's string members (a number, boolean or container value is never offered), or a urlencoded form's pairs.
+ * A recorded text body with each field `seal` rewrites replaced in place, every other byte verbatim: a whole JSON
+ * document's strings and named numbers (never a member name), or a urlencoded form's pairs.
  */
-export function sealBodyTextFields(text: string, isForm: boolean, seal: FieldValueSeal): string {
-  if (tryParseJson(text) !== undefined) {
+export function sealBodyTextFields(
+  text: string,
+  shape: BodyFieldShape,
+  seal: BodyTextSeal,
+): string {
+  if (isJsonText(text)) {
     const decoded = (raw: string): string => JSON.parse(`"${raw}"`) as string
+    const leaf = (raw: string): string => {
+      const value = decoded(raw)
+      const sealed = seal.leaf(value)
+      return sealed === value ? `"${raw}"` : JSON.stringify(sealed)
+    }
     return text.replace(
       // @syntactic-regex: wire-grammar JSON
       JSON_STRING_TOKEN_RE,
-      (token: string, name: string, colon?: string, value?: string) => {
-        if (colon === undefined || value === undefined) return token
-        const sealed = seal(decoded(name), decoded(value))
-        return sealed === null ? token : `"${name}"${colon}${JSON.stringify(sealed)}`
+      (token: string, name: string, colon?: string, value?: string, number?: string) => {
+        if (colon === undefined) return leaf(name)
+        const recorded =
+          value !== undefined ? decoded(value) : number !== undefined ? Number(number) : null
+        if (recorded === null) return token
+        const sealed = seal.field(decoded(name), recorded)
+        if (sealed !== null && sealed !== recorded)
+          return `"${name}"${colon}${JSON.stringify(sealed)}`
+        return value === undefined ? token : `"${name}"${colon}${leaf(value)}`
       },
     )
   }
-  return isForm ? fillFormFields(text, seal) : text
+  return shape === 'form_urlencoded' ? fillFormFields(text, seal.field) : text
 }
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')

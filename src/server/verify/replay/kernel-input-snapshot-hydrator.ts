@@ -36,6 +36,7 @@ import type {
   OracleExchange,
 } from './kernel-input-snapshot.ts'
 import { kisLosslessPathOf } from './kis-capsule-arms.ts'
+import { queryRecordOfPairs } from './kis-query-plane.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
 import { encodeKisMintDraw } from './kis-mint-custody-codec.ts'
@@ -130,7 +131,11 @@ export function toOracleExchange(
     origin: f.origin,
     method: f.method,
     path: kisLosslessPathOf(f),
-    ...(f.query ? { query: f.query } : {}),
+    ...(f.queryPairs
+      ? { query: queryRecordOfPairs(f.queryPairs) }
+      : f.query
+        ? { query: f.query }
+        : {}),
     ...(f.requestHeaders ? { requestHeaders: f.requestHeaders } : {}),
     ...(f.requestBody !== undefined ? { requestBody: f.requestBody } : {}),
     status: f.status,

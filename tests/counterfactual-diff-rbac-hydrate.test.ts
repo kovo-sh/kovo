@@ -178,7 +178,7 @@ test('confirmed fingerprint-only RBAC snapshot replays confirmed after persisten
   for (const f of snapshot.facts.filter(f => f.actorPersona !== null)) {
     assert.match(
       String(f.credentialFingerprint),
-      /^kis-fp:[0-9a-f]{16}$/,
+      /^kis-fp-[0-9a-f]{16}$/,
       `${f.exchangeId} fingerprint persisted as a digest`,
     )
     assert.ok(!JSON.stringify(snapshot).includes(OWNER_FP), 'raw fingerprint never persisted')
