@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * C101-W0-HEADROOM-EXTRACT: live dynamic role-premise witness types and pure candidate helpers, moved verbatim from
  * `live-dynamic-role-premises.ts`.

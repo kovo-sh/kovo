@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import test from 'node:test'
 
+import { CREDENTIAL_PROVENANCE_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {
   captureCustodyManifest,
@@ -97,7 +98,7 @@ async function exchange(
     status: res.status,
     responseHeaders,
     responseBody: await res.text(),
-    requestBody: init.body,
+    requestBody: init.body === undefined ? { kind: 'empty' } : { kind: 'text', text: init.body },
   }
 }
 
@@ -197,9 +198,12 @@ test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
   })
   // A per-load credential-shaped field no earlier response handed the browser cannot be re-read.
   const page = transcript[0]!
+  const posted = transcript[1]!.requestBody
+  assert.equal(posted.kind, 'text')
+  if (posted.kind !== 'text') return
   const nonced: CapturedExchange = {
     ...transcript[1]!,
-    requestBody: `${transcript[1]!.requestBody}&nonce=${NONCE}`,
+    requestBody: { kind: 'text', text: `${posted.text}&nonce=${NONCE}` },
   }
   assert.deepEqual(deriveSignInOperation([page, nonced, transcript[2]!], SECRET), {
     kind: 'refused',
@@ -222,7 +226,68 @@ test('custody recorder captures the request body the sign-in observer follows', 
   })
   const { exchanges, truncated } = await recorder.settle()
   assert.equal(truncated, false)
-  assert.equal(exchanges[0]!.requestBody, `pass=${SECRET}`)
+  assert.deepEqual(exchanges[0]!.requestBody, { kind: 'text', text: `pass=${SECRET}` })
+})
+
+test('a multipart sign-in is followed like a urlencoded one; a file part is no field', async t => {
+  const origin = await startApp(t)
+  const [page, post, home] = await formTranscript(origin)
+  const part = (disposition: string, value: string) =>
+    `--b1\r\nContent-Disposition: form-data; ${disposition}\r\n\r\n${value}\r\n`
+  const sent = (...parts: string[]): CapturedExchange => ({
+    ...post!,
+    requestHeaders: { 'Content-Type': 'multipart/form-data; boundary=b1' },
+    requestBody: { kind: 'text', text: `${parts.join('')}--b1--\r\n` },
+  })
+  const signIn = sent(part('name="authenticity"', FORM_TOKEN), part('name="pass"', SECRET))
+  assert.deepEqual(deriveSignInOperation([page!, signIn, home!], SECRET), {
+    kind: 'ok',
+    target: { origin, method: 'POST', path: '/session' },
+  })
+  const upload = sent(part('name="doc"; filename="a.txt"', SECRET))
+  assert.deepEqual(deriveSignInOperation([page!, upload, home!], SECRET), {
+    kind: 'refused',
+    reason: 'no_match',
+  })
+})
+
+test('a minting request whose body could not be read is refused as unread, never as no match', async t => {
+  const origin = await startApp(t)
+  const [page, post, home] = await formTranscript(origin)
+  const reasonOf = (requestBody: CapturedExchange['requestBody'], type = 'text/plain') => {
+    const minter = { ...post!, requestHeaders: { 'content-type': type }, requestBody }
+    const result = deriveSignInOperation([page!, minter, home!], SECRET)
+    return result.kind === 'refused' ? result.reason : result.kind
+  }
+  assert.equal(reasonOf({ kind: 'unobserved', why: 'over_budget' }), 'unread_body')
+  assert.equal(reasonOf({ kind: 'unobserved', why: 'unread' }), 'unread_body')
+  assert.equal(reasonOf({ kind: 'text', text: `pw ${SECRET}` }), 'unread_body')
+  assert.equal(reasonOf({ kind: 'text', text: 'cut' }, 'multipart/form-data'), 'unread_body')
+  assert.equal(reasonOf({ kind: 'empty' }), 'no_match')
+  assert.equal(reasonOf({ kind: 'text', text: '{"password":"other"}' }), 'no_match')
+})
+
+test('the recorder tells an empty body from one the browser does not show and one over budget', async () => {
+  const bodyOf = async (method: string, posted: string | null, headers = {}) => {
+    const recorder = createCustodyExchangeRecorder()
+    recorder.onResponse({
+      ...{ url: () => 'http://127.0.0.1:1/x', status: () => 302, headers: () => ({}) },
+      request: () => ({ method: () => method, postData: () => posted, headers: () => headers }),
+    })
+    const { exchanges, truncated } = await recorder.settle()
+    return [exchanges[0]!.requestBody, truncated]
+  }
+  assert.deepEqual(await bodyOf('GET', null), [{ kind: 'empty' }, false])
+  assert.deepEqual(await bodyOf('POST', null, { 'content-length': '0' }), [
+    { kind: 'empty' },
+    false,
+  ])
+  assert.deepEqual(await bodyOf('POST', null, { 'content-length': '12' }), [
+    { kind: 'unobserved', why: 'unread' },
+    false,
+  ])
+  const over = 'x'.repeat(CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars + 1)
+  assert.deepEqual(await bodyOf('POST', over), [{ kind: 'unobserved', why: 'over_budget' }, true])
 })
 
 test('browser login custody reaches the run fact log through createHostFactLog custody wiring', async t => {

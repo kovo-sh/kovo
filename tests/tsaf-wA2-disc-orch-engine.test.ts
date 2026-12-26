@@ -253,4 +253,35 @@ describe('closed-union-exhaustiveness plugin', () => {
       [],
     )
   })
+  /** A module declaring a union under `rel`, and a reader that drops one of its arms. */
+  const partialReaderOf = (rel: string, header: string) => ({
+    [rel]: `${header}export type Cause = { readonly kind: 'ended' } | { readonly kind: 'lost' }\n`,
+    'src/server/verify/extra.ts':
+      `import type { Cause } from '../${rel.slice('src/server/'.length)}'\n` +
+      "export function f(c: Cause) { switch (c.kind) { case 'ended': return true\n default: return false } }\n",
+  })
+  const partial = /extra\.ts:2 partial switch over a closed union \(unnamed: lost\)/
+  it('closes a module by its header tag, line or block, above or inside the docblock', () => {
+    for (const header of [
+      '// @closed-union\n',
+      '/** @closed-union */\n',
+      '/** Why it ended. */\n// @closed-union\n',
+      '/**\n * Why it ended.\n * @closed-union\n */\n',
+    ])
+      one(partialReaderOf('src/server/engine/cause.ts', header), partial)
+  })
+  it('closes kernel and replay modules without a tag', () => {
+    one(partialReaderOf('src/server/kernel/cause.ts', ''), partial)
+    one(partialReaderOf('src/server/verify/replay/cause.ts', ''), partial)
+  })
+  it('leaves an untagged module open, prose naming the tag included', () => {
+    for (const header of ['', '// Not a @closed-union module.\n'])
+      assert.deepEqual(violationsOf(partialReaderOf('src/server/engine/cause.ts', header)), [])
+  })
+  it('flags a tag below the first statement instead of ignoring it', () => {
+    one(
+      partialReaderOf('src/server/engine/cause.ts', 'export const x = 1\n// @closed-union\n'),
+      /cause\.ts @closed-union below the first statement closes nothing/,
+    )
+  })
 })

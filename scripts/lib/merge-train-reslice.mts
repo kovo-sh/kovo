@@ -59,6 +59,8 @@ const sliceOf = (e: SliceTicket) =>
 /**
  * The slice a ticket enqueued with `resliceOf` takes: slice n+1 of `resliceOf`'s stream, where n is the highest
  * slice of that stream already in the queue (the base stream itself is slice 1). null = no declared re-slice.
+ * A branch takes its number once: enqueued again with the same `resliceOf` (a priority bump, a follow-up commit) it
+ * keeps it until it landed, so an older slice never climbs above, and retires, a newer one.
  * An invalid `resliceOf` is a usage error (throws), never silently ignored.
  */
 export function declaredSlice(
@@ -70,6 +72,8 @@ export function declaredSlice(
   const base = streamKeyOf(resliceOf)
   if (!DISPATCH_STREAM_RE.test(base))
     throw new Error(`resliceOf ${JSON.stringify(resliceOf)} is not a stream`)
+  const own = q.entries.find(e => e.branch === branch && e.state !== 'landed')?.slice
+  if (own?.base === base) return own
   const prior = q.entries.filter(e => e.branch !== branch && sliceOf(e).base === base)
   return { base, n: Math.max(1, ...prior.map(e => sliceOf(e).slice)) + 1 }
 }

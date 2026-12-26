@@ -13,6 +13,9 @@
  *  3. `instanceof BrokerDenied` (import aliases included) outside `broker-denial.ts`: ask `isBrokerDenied` or
  *     `classifyBrokerFailure`.
  *
+ * A closed module is any file of the kernel or the replay decoders, or one tagged `// @closed-union` in its header comment.
+ * A tag below the first statement is flagged, as it would close nothing.
+ *
  * Kernel files declare the unions but are not judged here (the kernel has its own review lane).
  */
 import ts from 'typescript-v6'
@@ -24,25 +27,10 @@ const KERNEL = 'src/server/kernel/'
 const REPLAY = 'src/server/verify/replay/'
 const CLASSIFIER = 'src/server/boundary/transport/broker-denial.ts'
 const DENIED = 'BrokerDenied'
-/** Modules whose exported unions are closed vocabularies, one a line (never described here: that text conflicted too). */
-const CLOSED_MODULES = [
-  KERNEL,
-  // A fork's mounts: who owns each, and whether it carries the FS sentinel.
-  'src/server/runtime/lab/lab-fork-shared-mounts.ts',
-  'src/server/runtime/lab/lab-fork-write-surface.ts',
-  REPLAY,
-  'src/server/verify/inline/live-dynamic-role-premises',
-  'src/server/engine/live-role-denial-',
-  'src/server/boundary/custody/vault-credential-files.ts',
-  'src/server/boundary/auth/isolated-mint-target.ts',
-  'src/server/core/ids/exchange-universe.ts',
-  'src/server/core/ports/kovo-scan-runtime-browser.ts',
-  'src/server/boundary/transport/ws-broker.ts',
-  'src/server/boundary/auth/persona-auth-json-bundle.ts',
-  'src/server/boundary/auth/context-storage-state.ts',
-  'src/server/engine/coding-swarm/worker-stop-cause.ts',
-  'src/server/verify/policy-corroboration/verdict-facts-shared.ts',
-] as const
+/** Directories whose exported unions are all closed vocabularies. Any other module declares itself with {@link TAG}. */
+const CLOSED_SCOPES = [KERNEL, REPLAY] as const
+/** The file tag: alone on a comment line above the first statement (`// @closed-union`). Never list files here. */
+const TAG = '@closed-union'
 
 /** A closed union: the property its arms are told apart by (`null`: a union of string literals) and every tag. */
 interface ClosedUnion {
@@ -85,10 +73,25 @@ function closedUnionOf(type: ts.TypeNode): ClosedUnion | null {
   return null
 }
 
-function closedUnions(ctx: RepoInvariantContext, files: readonly string[]): UnionIndex {
+/** Whether a comment line of `text` holds the tag and nothing else (prose that mentions it is no tag). */
+function hasTagLine(text: string): boolean {
+  return text.split('\n').some(line => {
+    const l = line.trim()
+    return l === `// ${TAG}` || l === `/** ${TAG} */` || l === `* ${TAG}`
+  })
+}
+
+type TagPlace = 'header' | 'misplaced' | 'none'
+
+function tagPlace(text: string): TagPlace {
+  if (!text.includes(TAG) || !hasTagLine(text)) return 'none'
+  const headerEnd = ts.getLeadingCommentRanges(text, 0)?.at(-1)?.end ?? 0
+  return hasTagLine(text.slice(0, headerEnd)) ? 'header' : 'misplaced'
+}
+
+function closedUnions(ctx: RepoInvariantContext, closed: ReadonlySet<string>): UnionIndex {
   const index = new Map<string, ClosedUnion[]>()
-  for (const rel of files) {
-    if (!CLOSED_MODULES.some(m => rel.startsWith(m))) continue
+  for (const rel of closed) {
     for (const s of ctx.sourceFile(rel).statements) {
       const union = ts.isTypeAliasDeclaration(s) ? closedUnionOf(s.type) : null
       if (union === null) continue
@@ -100,16 +103,19 @@ function closedUnions(ctx: RepoInvariantContext, files: readonly string[]): Unio
 }
 
 /** Local name -> exported name of everything `rel` imports from a closed module, plus its own declarations. */
-function closedNames(ctx: RepoInvariantContext, rel: string): ReadonlyMap<string, string> {
+function closedNames(
+  ctx: RepoInvariantContext,
+  rel: string,
+  closed: ReadonlySet<string>,
+): ReadonlyMap<string, string> {
   const names = new Map<string, string>()
   const resolved = new Map(ctx.imports(rel).map(e => [e.specifier, e.isLocal ? e.resolved : null]))
   for (const s of ctx.sourceFile(rel).statements) {
-    if (ts.isTypeAliasDeclaration(s) && CLOSED_MODULES.some(m => rel.startsWith(m)))
-      names.set(s.name.text, s.name.text)
+    if (ts.isTypeAliasDeclaration(s) && closed.has(rel)) names.set(s.name.text, s.name.text)
     if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) continue
     const from = resolved.get(s.moduleSpecifier.text)
     const bindings = s.importClause?.namedBindings
-    if (!from || !CLOSED_MODULES.some(m => from.startsWith(m))) continue
+    if (!from || !closed.has(from)) continue
     if (bindings === undefined || !ts.isNamedImports(bindings)) continue
     for (const e of bindings.elements) names.set(e.name.text, (e.propertyName ?? e.name).text)
   }
@@ -233,9 +239,15 @@ function deniedNames(sf: ts.SourceFile): ReadonlySet<string> {
 
 function check(ctx: RepoInvariantContext): readonly string[] {
   const files = ctx.files('src').filter(f => f.startsWith(SERVER) && /\.[cm]?tsx?$/.test(f))
-  const index = closedUnions(ctx, files)
+  const tags = new Map(files.map(f => [f, tagPlace(ctx.read(f))]))
+  const closed = new Set(
+    files.filter(f => CLOSED_SCOPES.some(d => f.startsWith(d)) || tags.get(f) === 'header'),
+  )
+  const index = closedUnions(ctx, closed)
   if (index.size === 0) return [`no closed union found under ${KERNEL}`]
-  const out: string[] = []
+  const out = files
+    .filter(f => tags.get(f) === 'misplaced' && !closed.has(f))
+    .map(f => `${f} ${TAG} below the first statement closes nothing: move it to the file header`)
   for (const rel of files) {
     if (rel.startsWith(KERNEL)) continue
     const text = ctx.read(rel)
@@ -244,7 +256,7 @@ function check(ctx: RepoInvariantContext): readonly string[] {
     const sf = ctx.sourceFile(rel)
     const at = (n: ts.Node): string =>
       `${rel}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
-    const names = closedNames(ctx, rel)
+    const names = closedNames(ctx, rel, closed)
     const neverFns = neverFunctions(sf)
     const denied = deniedNames(sf)
     const judgeSwitch = (n: ts.SwitchStatement): void => {
@@ -294,6 +306,10 @@ const UNIONS = {
   [CLASSIFIER]:
     "import { BrokerDenied } from './broker-types.ts'\n" +
     'export const isBrokerDenied = (e: unknown) => e instanceof BrokerDenied\n',
+  'src/server/engine/stop-cause.ts':
+    "// @closed-union\nexport type StopCause = { readonly kind: 'ended' } | { readonly kind: 'lost' }\n",
+  'src/server/engine/untagged.ts':
+    "export type Loose = { readonly kind: 'ended' } | { readonly kind: 'lost' }\n",
   'src/server/boundary/transport/broker-types.ts': 'export class BrokerDenied extends Error {}\n',
 }
 
@@ -322,6 +338,12 @@ export const invariant: RepoInvariant = {
         'export function open(word: string): boolean {\n' +
         "  switch (word) { case 'attach': return true\n default: return false }\n}\n" +
         'export const refused = (e: unknown) => isBrokerDenied(e)\n',
+      'src/server/engine/stop-reader.ts':
+        "import type { StopCause } from './stop-cause.ts'\nimport type { Loose } from './untagged.ts'\n" +
+        'export function total(c: StopCause): number {\n' +
+        "  switch (c.kind) { case 'ended': return 1\n case 'lost': return 2\n default: return assertNever(c) }\n}\n" +
+        'export function loose(c: Loose): boolean {\n' +
+        "  switch (c.kind) { case 'ended': return true\n default: return false }\n}\n",
     },
     violating: {
       ...UNIONS,
@@ -329,6 +351,10 @@ export const invariant: RepoInvariant = {
         "import type { Move as M } from '../kernel/move.ts'\n" +
         'export function partial(m: M): boolean {\n' +
         "  switch (m.kind) { case 'attach': return true\n default: return false }\n}\n",
+      'src/server/engine/stop-reader.ts':
+        "import type { StopCause } from './stop-cause.ts'\n" +
+        'export function partial(c: StopCause): boolean {\n' +
+        "  switch (c.kind) { case 'ended': return true\n default: return false }\n}\n",
     },
   },
 }

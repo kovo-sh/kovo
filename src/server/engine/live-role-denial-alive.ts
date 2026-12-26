@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * C62 generation-keyed `memberAlive` windows of the live role-denial ledger (`layer: engine`, run-scoped).
  *

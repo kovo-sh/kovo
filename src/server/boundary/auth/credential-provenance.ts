@@ -15,6 +15,12 @@ import {
   discoverLoginTokenCandidates,
 } from './persona-token-discovery.ts'
 
+/** What the capture knows of a request's body: none was sent, its complete text, or that it could not be read. */
+export type CapturedRequestBody =
+  | { readonly kind: 'empty' }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'unobserved'; readonly why: 'over_budget' | 'unread' }
+
 /** One observed request/response pair, in response-arrival order. */
 export interface CapturedExchange {
   readonly method: string
@@ -28,8 +34,7 @@ export interface CapturedExchange {
   readonly responseHeaders: Readonly<Record<string, string | readonly string[]>>
   /** Complete response text; `undefined` when unread or over budget. */
   readonly responseBody?: string | undefined
-  /** Complete request body text (Playwright `postData()`); `undefined` when bodiless, unread, or over budget. */
-  readonly requestBody?: string | undefined
+  readonly requestBody: CapturedRequestBody
 }
 
 export type CredentialSink =

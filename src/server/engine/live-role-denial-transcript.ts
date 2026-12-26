@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * DJ-SDR S2: the live role-denial ledger's same-origin veto transcript (`layer: engine`, run-scoped). The ledger's pair
  * index is deliberately lossy (anonymous / tenantless hops never index, a same-identity re-witness overwrites), so a

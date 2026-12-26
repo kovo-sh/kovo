@@ -466,9 +466,14 @@ export function projectClientReadableState(input: {
     const origin = canonicalOrigin(entry)
     if (origin === null || !input.canRead(origin)) continue
     const url = new URL(origin)
-    for (const record of persona.session?.bundle?.cookies ?? [])
-      if (!record.httpOnly && cookieAppliesToOrigin(record, url))
-        admit(custodyCookieOfRecord(record), origin)
+    const own = new Set<string>()
+    for (const record of persona.session?.bundle?.cookies ?? []) {
+      // The page has one jar without partitions: the first of a plain and a CHIPS cookie, the one the HTTP replay sends.
+      if (record.httpOnly || !cookieAppliesToOrigin(record, url) || own.has(slotOf(record)))
+        continue
+      own.add(slotOf(record))
+      admit(custodyCookieOfRecord(record), origin)
+    }
     const { cleared, live } = input.jarDeltaOf(origin)
     for (const slot of cleared) cookies.delete(slotOf(slot))
     for (const cookie of live) admit(cookie, origin)

@@ -1,4 +1,8 @@
-import { recordedCookieAdmitsHost, recordedCookieDomain } from '../../core/http/cookie-scope.ts'
+import {
+  cookieSlotDomain,
+  recordedCookieAdmitsHost,
+  recordedCookieDomain,
+} from '../../core/http/cookie-scope.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -44,6 +48,19 @@ export interface PersonaCookieRecord {
   partitionKey?: string
   /** Epoch milliseconds; omitted for session cookies. */
   expires?: number
+}
+
+declare const cookieSlotKeyBrand: unique symbol
+/** Which cookie a jar holds: name, scope (host-only and `Domain` never collide), path and CHIPS partition. */
+export type CookieSlotKey = string & { readonly [cookieSlotKeyBrand]: true }
+
+/** The one mint of a {@link CookieSlotKey}. A plain, a `Partitioned`, and two differently keyed cookies are all apart. */
+export function cookieSlotKey(
+  cookie: Pick<PersonaCookieRecord, 'name' | 'domain' | 'path' | 'partitioned' | 'partitionKey'>,
+): CookieSlotKey {
+  const partition = cookie.partitionKey ?? cookie.partitioned === true
+  const slot = [cookie.name, cookieSlotDomain(cookie.domain), cookie.path, partition]
+  return JSON.stringify(slot) as CookieSlotKey
 }
 
 /**
@@ -216,7 +233,7 @@ export const isIssuedSameSite = (
 function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
   if (!Array.isArray(input)) return []
   const out: PersonaCookieRecord[] = []
-  const seen = new Set<string>()
+  const seen = new Set<CookieSlotKey>()
   for (const entry of input) {
     if (!entry || typeof entry !== 'object') continue
     const rec = entry as Partial<PersonaCookieRecord>
@@ -228,7 +245,11 @@ function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
       typeof rec.path === 'string' && rec.path.startsWith('/') && !/[\r\n;]/.test(rec.path)
         ? rec.path
         : '/'
-    const key = `${rec.name}\0${domain}\0${path}`
+    const partition = {
+      ...(rec.partitioned === true ? { partitioned: true } : {}),
+      ...(typeof rec.partitionKey === 'string' ? { partitionKey: rec.partitionKey } : {}),
+    }
+    const key = cookieSlotKey({ name: rec.name, domain, path, ...partition })
     if (seen.has(key)) continue
     seen.add(key)
     out.push({
@@ -242,8 +263,7 @@ function sanitizeCookieRecords(input: unknown): PersonaCookieRecord[] {
         ? { sameSite: rec.sameSite }
         : {}),
       ...(isIssuedSameSite(rec.issuedSameSite) ? { issuedSameSite: rec.issuedSameSite } : {}),
-      ...(rec.partitioned === true ? { partitioned: true } : {}),
-      ...(typeof rec.partitionKey === 'string' ? { partitionKey: rec.partitionKey } : {}),
+      ...partition,
       ...(typeof rec.expires === 'number' && Number.isFinite(rec.expires) && rec.expires > 0
         ? { expires: Math.floor(rec.expires) }
         : {}),

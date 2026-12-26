@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * A fork's mounts beside its live primary's (`layer: runtime`, read by
  * `lab-fork-coordinator.ts`): a fork never reaches anything a live service holds. Both paths admit a fork over the live

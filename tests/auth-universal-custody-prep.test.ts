@@ -215,6 +215,7 @@ const accessJwt = jwt({ iat: nowSec, exp: nowSec + 600 })
 function loginExchanges(): CapturedExchange[] {
   return [
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: `${APP}/api/bootstrap`,
       requestHeaders: { accept: 'application/json' },
@@ -223,6 +224,7 @@ function loginExchanges(): CapturedExchange[] {
       responseBody: JSON.stringify({ meta: { antiForgery: ANTI_FORGERY, locale: 'fr-FR' } }),
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'POST',
       url: `${APP}/api/connexion`,
       requestHeaders: { 'X-App-AntiForgery': ANTI_FORGERY },
@@ -231,6 +233,7 @@ function loginExchanges(): CapturedExchange[] {
       responseBody: JSON.stringify({ ok: true }),
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'POST',
       url: `${IDP}/oauth/rotate`,
       requestHeaders: { cookie: `sid=${SESSION_ID}; lang=fr` },
@@ -239,6 +242,7 @@ function loginExchanges(): CapturedExchange[] {
       responseBody: JSON.stringify({ data: { grant: accessJwt } }),
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: `${APP}/api/moi`,
       requestHeaders: { authorization: `Bearer ${accessJwt}`, 'x-app-antiforgery': ANTI_FORGERY },
@@ -247,6 +251,7 @@ function loginExchanges(): CapturedExchange[] {
       responseBody: '{"id":"user-a"}',
     },
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: 'https://cdn.corp.local/app.js',
       requestHeaders: {},
@@ -291,6 +296,7 @@ test('traceCredentialProvenance links the custom CSRF header, the session cookie
 test('a request never matches its own response, and a later response does not mint an earlier request', () => {
   const { links } = traceCredentialProvenance([
     {
+      requestBody: { kind: 'empty' },
       method: 'GET',
       url: `${APP}/x`,
       requestHeaders: { 'x-token': ANTI_FORGERY },
@@ -308,6 +314,7 @@ const cookieSignIn = (
   cookie: string,
 ): CapturedExchange[] => [
   {
+    requestBody: { kind: 'empty' },
     method: 'POST',
     url: `${APP}/api/session`,
     requestHeaders: {},
@@ -315,6 +322,7 @@ const cookieSignIn = (
     responseHeaders: { 'set-cookie': setCookie },
   },
   {
+    requestBody: { kind: 'empty' },
     method: 'GET',
     url: `${APP}/api/me`,
     requestHeaders: { cookie },
@@ -619,6 +627,7 @@ test('settle() abandons a never-ending x-ndjson body at the deadline: headers ke
     }),
   })
   const stream: CapturedExchange = {
+    requestBody: { kind: 'empty' },
     method: 'GET',
     url: `${APP}/api/flux`,
     requestHeaders: {},

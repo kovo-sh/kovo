@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * Which persona an isolated login signs in, and the typed answer of the mint. Only a static credential is
  * `unisolatable` (there is no login to replay, so the shared session stays authoritative). A store or config fault is a

@@ -317,3 +317,12 @@ for (const refGone of [false, true])
     assert.equal(sb.dispatches().length, 2)
     assert.ok(sb.prompt(502, again.json.attempt).includes(file))
   })
+
+it('a queue document of any size is read: the tick waits on the live ticket, never a FAULT', t => {
+  const sb = sandbox(t)
+  assert.equal(sb.heal(2).json.status, 'HEAL_ENQUEUED')
+  // 2026-12-26: the train's 13.6 MB document overran the 8 MiB read, so no red with a handed-off fix was ever healed.
+  sb.settle(HEAL_BRANCH, { lease: 'x'.repeat(20 * 1024 * 1024) } as object)
+  const waiting = sb.heal(2)
+  assert.equal(waiting.json.status, 'NOOP_HEAL_ENQUEUED', waiting.stderr.slice(-400))
+})

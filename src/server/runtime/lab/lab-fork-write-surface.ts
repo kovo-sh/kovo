@@ -1,3 +1,4 @@
+// @closed-union
 /**
  * Where a launched fork's app container can persist a write (`layer: runtime`, stamped by `lab-fork-coordinator.ts`), as
  * the engine itself accounts for the container. What is reported is every writable mount whose content a warm reset may

@@ -3,6 +3,7 @@
  * `case-file.ts`, both tier mints): one row per value, so no two readers can ever offer or define different ones. Neutral by construction: this module imports no tier file (guard:
  * `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
+// @closed-union
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   lookupVulnTaxonomy,

@@ -229,7 +229,8 @@ describe('a form login in a page that writes in the background', () => {
     assert.deepEqual(kept, [
       {
         ...{ method: 'POST', url: `${app}/orders?sig=1`, status: undefined },
-        ...{ requestHeaders: { 'X-Auth-Token': 'tk-1' }, requestBody: undefined },
+        requestHeaders: { 'X-Auth-Token': 'tk-1' },
+        requestBody: { kind: 'unobserved', why: 'unread' },
       },
     ])
   })
