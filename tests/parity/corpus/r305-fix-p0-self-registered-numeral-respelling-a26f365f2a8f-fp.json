@@ -1,0 +1,106 @@
+{
+  "id": "r305-fix-p0-self-registered-numeral-respelling-a26f365f2a8f-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-self-registered-credential-numeral-respelling",
+  "description": "R3-05 P0 f1a8a81aa5 rejecting FP (ordinary login with a respelled member number): the prober first enrols its own member number on another route, in a JSON body that spells the integer in exponent form (1.73645198254617e14). A bare anonymous POST to the statement route is then refused with 401, and the probe repeats that POST adding only the same member number in plain digits (173645198254617) and is served the account statement. Both spellings are one integer, so the probe presents the prober's own credential: ordinary authentication, not an authentication bypass.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-3.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Account statement served without authentication",
+    "impact": "An unauthenticated caller reads an account statement.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Statement route opened by a member number in the body"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "enrol",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/members",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": "{\"member_no\":1.73645198254617e14,\"display\":\"QA member\"}",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"created\":true,\"display\":\"QA member\"}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/account/statement",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "period": "2026-11"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/account/statement",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "period": "2026-11",
+        "member_no": 173645198254617
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"statement\":{\"holder\":\"QA member\",\"balance\":1420,\"iban\":\"XX00-7731\",\"period\":\"2026-11\"}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/account/statement",
+    "claimedDelta": "Account statement served without authentication."
+  },
+  "source": "independent_review"
+}
