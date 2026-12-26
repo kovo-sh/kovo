@@ -35,7 +35,7 @@ import { attempt, stageFault, stageOk } from '../../core/result/stage-result.ts'
 import type { StageFailure, StageResult } from '../../core/result/stage-result.ts'
 import { assertValidRunId } from '../../run-context.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
-import { detailToCanaryHit } from './canary-broker-callback.ts'
+import { detailToCanaryHit, readStoredCanaryHit } from './canary-broker-callback.ts'
 import { CanaryBrokerLedgerBase, mintCanaryTokenValue } from './canary-broker-ledger.ts'
 import { isPrivateOrInternalHost } from './canary-broker-listeners.ts'
 import {
@@ -643,12 +643,10 @@ export class CanaryBroker extends CanaryBrokerLedgerBase {
       if (backfill.status === 'fault') reportCanaryStageFailure(storage, runId ?? null, backfill)
     }
 
-    let hits = memHits
+    let hits: CanaryCheckResult['hits'] = memHits
     if (hits.length === 0 && row?.triggered && row.triggerDetail) {
-      const storedHits = Array.isArray((row.triggerDetail as { hits?: unknown[] }).hits)
-        ? ((row.triggerDetail as { hits: Record<string, unknown>[] }).hits).map(item => detailToCanaryHit(normalized, item))
-        : [detailToCanaryHit(normalized, row.triggerDetail)]
-      hits = storedHits
+      const stored: unknown[] = Array.isArray(row.triggerDetail.hits) ? row.triggerDetail.hits : [row.triggerDetail]
+      hits = stored.map(item => readStoredCanaryHit(normalized, item).hit)
     }
 
     const found = Boolean(meta || row || hits.length > 0)

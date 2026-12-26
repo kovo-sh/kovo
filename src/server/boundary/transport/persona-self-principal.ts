@@ -28,6 +28,11 @@ import {
 import { isBrokerDenied } from './broker-denial.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
+import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+} from '../../core/json/wire-json.ts'
 import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
 import type { CustodyHost } from './persona-custody-host.ts'
 
@@ -59,9 +64,20 @@ export function namedValues(pathAndQuery: string): Set<string> {
   return out
 }
 
-/** A `2xx` JSON object read: its top-level scalar `id` plus every top-level scalar (JSON-encoded) it attests. */
+declare const wireIdBrand: unique symbol
+
+/**
+ * A record id spelled as it crossed the wire: a string's decoded text or a number's verbatim numeral, so a 64-bit id
+ * past 2^53 is never rounded to a neighbouring principal's. Minted only by {@link wireIdOf}.
+ */
+type WireIdSpelling = string & { readonly [wireIdBrand]: true }
+
+/**
+ * A `2xx` JSON object read: its top-level scalar `id` plus every top-level scalar it attests, as JSON text (a number
+ * keeps its verbatim wire numeral).
+ */
 interface RecordRead {
-  readonly id: string
+  readonly id: WireIdSpelling
   readonly scalars: ReadonlyMap<string, string>
 }
 
@@ -83,17 +99,14 @@ interface OwnPrincipal {
   readonly readBackTried: Set<string>
 }
 
-/** The JSON object a body holds (`null` for any other body). */
+/**
+ * The JSON object a body holds, every string / number leaf wire-spelled (`spelledJsonReading`); `null` for any other
+ * body. A truncated, malformed or repeated-key body attests no single identifier, so nothing is learned from it.
+ */
 function jsonObject(body: string, mediaType: string): Record<string, unknown> | null {
   if (!/json/i.test(mediaType) || !body.trimStart().startsWith('{')) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    // A truncated / non-JSON body attests no identifier; nothing is learned from it.
-    return null
-  }
-  return plainObject(parsed)
+  const parsed = parseWireJsonText(body)
+  return parsed.kind === 'unique' ? plainObject(spelledJsonReading(parsed)) : null
 }
 
 const plainObject = (value: unknown): Record<string, unknown> | null =>
@@ -101,17 +114,29 @@ const plainObject = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null
 
-/** The top-level `id` + scalars of a JSON object (`null` = no attested identifier). */
-function recordOf(parsed: Record<string, unknown> | null): RecordRead | null {
-  if (parsed === null) return null
-  const { id } = parsed
-  const value =
-    typeof id === 'string' ? id : typeof id === 'number' && Number.isFinite(id) ? String(id) : ''
-  if (value.length === 0) return null
+/** The id a wire-spelled leaf names (`null`: an empty string, or no string / number at all). */
+function wireIdOf(leaf: unknown): WireIdSpelling | null {
+  const spelled = typeof leaf === 'string' ? readSpelledLeaf(leaf) : null
+  return spelled === null || spelled.spelling === '' ? null : (spelled.spelling as WireIdSpelling)
+}
+
+/** The JSON text of a wire-spelled scalar: a number is its verbatim numeral, so `1` and `"1"` stay distinct. */
+function scalarText(leaf: unknown): string {
+  const spelled = typeof leaf === 'string' ? readSpelledLeaf(leaf) : null
+  return spelled?.valueType === 'json_number'
+    ? spelled.spelling
+    : JSON.stringify(spelled === null ? leaf : spelled.spelling)
+}
+
+/** The top-level `id` + scalars of a wire-spelled JSON object (`null` = no attested identifier). */
+function recordOf(spelled: Record<string, unknown> | null): RecordRead | null {
+  if (spelled === null) return null
+  const id = wireIdOf(spelled.id)
+  if (id === null) return null
   const scalars = new Map<string, string>()
-  for (const [k, v] of Object.entries(parsed))
-    if (v === null || typeof v !== 'object') scalars.set(k, JSON.stringify(v))
-  return { id: value, scalars }
+  for (const [k, v] of Object.entries(spelled))
+    if (v === null || typeof v !== 'object') scalars.set(k, scalarText(v))
+  return { id, scalars }
 }
 
 /**
@@ -128,7 +153,7 @@ export function readRecord(body: string, mediaType: string): RecordRead | null {
 }
 
 /** The path prefix directly preceding every segment of `path` that names `id` (`/` = the root). */
-function collectionsNaming(path: string, id: string): string[] {
+function collectionsNaming(path: string, id: WireIdSpelling): string[] {
   const out: string[] = []
   let prefix = ''
   for (const raw of path.split('/')) {
@@ -204,7 +229,7 @@ function distinguishingKeys(
 }
 
 /** A decimal integer id is a per-table sequence value: `2` names a different row in every collection. */
-function collectionLocalId(id: string): boolean {
+function collectionLocalId(id: WireIdSpelling): boolean {
   for (const c of id) if (c < '0' || c > '9') return false
   return id.length > 0
 }
@@ -216,7 +241,8 @@ function collectionLocalId(id: string): boolean {
  * collection nothing else does; until then every collection matches except a refuted one (no evidence to scope by,
  * so the shared session stays protected; row `1` of a refuted collection is another table's row and is admitted).
  */
-function targetsOwnRecord(id: string, own: OwnPrincipal, named: readonly string[]): boolean {
+function targetsOwnRecord(
+  id: WireIdSpelling, own: OwnPrincipal, named: readonly string[]): boolean {
   if (!collectionLocalId(id)) return true
   const covered = [own.recordCollections, own.linkedCollections, own.selfReadParents]
   if (named.some(c => covered.some(scope => scope.has(c)))) return true
@@ -262,7 +288,7 @@ export class PersonaSelfPrincipalLedger {
   /** `runKey\0origin\0pathAndQuery` -> persona handle -> the record that persona's `2xx` GET returned. */
   private readonly byPath = new Map<string, Map<string, RecordRead>>()
   /** `runKey\0handle` -> differentially attested own principal id -> its attested record scope. */
-  private readonly selfIds = new Map<string, Map<string, OwnPrincipal>>()
+  private readonly selfIds = new Map<string, Map<WireIdSpelling, OwnPrincipal>>()
   /** `runKey\0handle` -> integer id -> posted collection -> the record the persona's own `POST` `201` created. */
   private readonly created = new Map<
     string,
@@ -312,7 +338,7 @@ export class PersonaSelfPrincipalLedger {
     for (const [handle, r] of readers) {
       if (holders.get(r.id) !== 1) continue
       const selfKey = `${x.runKey}\0${handle}`
-      const principals = this.selfIds.get(selfKey) ?? new Map<string, OwnPrincipal>()
+      const principals = this.selfIds.get(selfKey) ?? new Map<WireIdSpelling, OwnPrincipal>()
       const peers = [...readers].filter(([h]) => h !== handle).map(([, p]) => p)
       const known = principals.get(r.id)
       const own = known ?? {
@@ -461,7 +487,7 @@ export class PersonaSelfPrincipalLedger {
   }
 
   /** The attested own principal id of `selfKey` that `pathname` names in a collection its record may live in. */
-  private ownPrincipalNamedBy(selfKey: string, pathname: string): string | null {
+  private ownPrincipalNamedBy(selfKey: string, pathname: string): WireIdSpelling | null {
     for (const [id, own] of this.selfIds.get(selfKey) ?? []) {
       const named = collectionsNaming(pathname, id)
       if (named.length > 0 && targetsOwnRecord(id, own, named)) return id
