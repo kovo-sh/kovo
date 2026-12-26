@@ -76,8 +76,7 @@ after(async () => {
 const settle = (path: string) =>
   rt.kernel.runProofScript({
     oracle: 'signed_url_upload_policy',
-    script:
-      `await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: {} }) })`,
+    script: `await kovo.diff({ probe: () => kovo.http('member', '${path}', { method: 'POST', json: {} }) })`,
     args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
   })
 const brief = (o: { reasonCode?: string; hint?: string }) => `${o.reasonCode}: ${o.hint}`

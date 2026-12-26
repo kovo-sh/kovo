@@ -62,9 +62,7 @@ export function mintedStorageBucketOf(mintedUrl: string): MintedStorageBucket {
     host,
     canonicalizeStoragePathname(parsed.pathname),
   )
-  return bucket
-    ? { kind: 'derived', provider, bucket, objectKey }
-    : no('minted_url_bucket_missing')
+  return bucket ? { kind: 'derived', provider, bucket, objectKey } : no('minted_url_bucket_missing')
 }
 
 // ---- charCode lexer: language grammar only ----
