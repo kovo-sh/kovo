@@ -2,6 +2,8 @@
  * The recall contracts on the virtual clock: 64 seeds over every fault app and the forking records lab. No clean twin
  * confirms or trips a contract, the vulnerable twin confirms, and a repeat in another process is byte-identical. Then
  * each of six guards is taken out in memory, and exactly its contract trips.
+ *
+ * @recall-contracts-lane virtual
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'

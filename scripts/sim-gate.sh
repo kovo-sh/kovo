@@ -54,12 +54,9 @@ fi
 
 # Required suites: fail closed if a rename/delete would silently drop the default-ON Recall v10 guard or the
 # Synth-LLM `/v1/responses` SSE property gate (ideal oracle / schema explorer / chaos + liar / ddmin shrinker), or the
-# whole-scan deterministic simulation (stop gate, rate limits, clock jumps, clean twin), or the recall contract cells
-# (64 virtual and 8 real-socket seeds, six planted faults that must each trip their contract).
+# whole-scan deterministic simulation (stop gate, rate limits, clock jumps, clean twin).
 REQUIRED_SIM_TESTS=(
   tests/sim/dst-vertical-slice.test.ts
-  tests/sim/recall-contracts-loopback.test.ts
-  tests/sim/recall-contracts-virtual.test.ts
   tests/sim/recall-default-on-replay.test.ts
   tests/sim/synth-llm-ideal-and-schema.test.ts
   tests/sim/synth-llm-property.test.ts
@@ -69,6 +66,15 @@ for required in "${REQUIRED_SIM_TESTS[@]}"; do
   for candidate in "${SIM_TESTS[@]}"; do [ "$candidate" = "$required" ] && found=1 && break; done
   if [ "$found" -ne 1 ]; then
     echo "sim-gate: FAIL — required zero-LLM suite missing: $required (required replay / simulation / Synth-LLM property guard)." >&2
+    exit 1
+  fi
+done
+
+# The recall contract cells run on both lanes (64 virtual seeds and six planted faults; 8 real-socket seeds). A suite
+# names its lane in a `@recall-contracts-lane` tag, so a rename keeps it required and a delete fails closed.
+for lane in virtual loopback; do
+  if ! grep -qE "^ \* @recall-contracts-lane ${lane}\$" "${SIM_TESTS[@]}"; then
+    echo "sim-gate: FAIL — no suite covers the ${lane} lane of the recall contracts (tests/sim/recall-contracts.ts)." >&2
     exit 1
   fi
 done

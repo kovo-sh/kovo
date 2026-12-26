@@ -2,6 +2,8 @@
  * The recall contracts over real sockets: 8 seeds of the real `Execution` against fault apps on `127.0.0.1` and the
  * scripted model behind a real `/v1/responses` listener. Rows and trips equal the virtual lane's for the same cell.
  * A process that left a socket, server or child open never exits, so every lane here also ended with nothing leaked.
+ *
+ * @recall-contracts-lane loopback
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
