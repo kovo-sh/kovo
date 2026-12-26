@@ -118,17 +118,36 @@ function withoutResentVariants(
   }
 }
 
-/** A scripted control under any registry synonym of `control`, else `anon`, is the arm; the kernel still proves it anonymous. */
+/**
+ * The host's one anonymous control, `undefined` when it sent none. Only the host tags `anon`, and one control may record
+ * several such exchanges: a resend after a gateway flap, then a login redirect's landing page and re-request
+ * (`redirectClosureOf`). The first is the control itself and its last re-request is the arm, so a wall that opens after its
+ * redirect is judged on what it then served.
+ */
+function hostAnonArmOf(
+  exchanges: readonly RecordedProveExchange[],
+): RecordedProveExchange | undefined {
+  const sent = exchanges.filter(e => e.roleTag === 'anon')
+  const [control] = sent
+  return sent.findLast(
+    e =>
+      e.method === control?.method &&
+      e.origin === control.origin &&
+      e.pathAndQuery === control.pathAndQuery,
+  )
+}
+
+/** A scripted control under any registry synonym of `control`, else the host's, is the arm; the kernel still proves it anonymous. */
 function corsSlotsOf(
   exchanges: readonly RecordedProveExchange[],
   contracts: RoleContracts,
 ): HeaderContractSlots {
   const slots = soleRoleArms(exchanges, contracts, ['variant', 'control'])
   if (slots.kind === 'ambiguous' || slots.arms.control !== undefined) return slots
-  const anon = soleRoleArms(exchanges, contracts, ['anon'])
-  return anon.kind === 'ambiguous'
-    ? anon
-    : { kind: 'sole', arms: { variant: slots.arms.variant, control: anon.arms.anon } }
+  return {
+    kind: 'sole',
+    arms: { variant: slots.arms.variant, control: hostAnonArmOf(exchanges) },
+  }
 }
 
 function modeOf(
