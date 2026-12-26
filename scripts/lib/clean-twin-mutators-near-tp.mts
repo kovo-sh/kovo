@@ -17,6 +17,8 @@
  *
  * Subjects are causal capsules (`schemaVersion: 3`): every rewrite reads the roles the sealed request itself names.
  */
+import { isDeepStrictEqual } from 'node:util'
+
 import type { CategoriesOf, PlainMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   done,
@@ -298,16 +300,19 @@ const softDenyDenialBody =
     })
   }
 
-/** Lift a causal-request rewrite to the fuzz subject (every other subject shape skips). */
+/**
+ * Lift a causal-request rewrite to the fuzz subject (every other subject shape skips). A rewrite that changed nothing
+ * skips too: when the exchange it rewrites is not in the ledger, its output is the unmutated true positive, no clean twin.
+ */
 const onCausal =
   (rewriteOf: (s: FuzzSubject) => (request: CausalRequest) => Rewrite) =>
   (s: FuzzSubject): MutationResult => {
     const causal = s.kind === 'kis' && isRec(s.snapshot) ? s.snapshot.causal : undefined
     if (!isCausalRequest(causal)) return skip('no causal capsule with a whole exchange ledger')
     const out = rewriteOf(s)(causal)
-    return typeof out === 'string'
-      ? skip(out)
-      : done(s, { ...(s as { snapshot: Rec }).snapshot, causal: out })
+    if (typeof out === 'string') return skip(out)
+    if (isDeepStrictEqual(out, causal)) return skip('the ledger lacks the exchange to rewrite')
+    return done(s, { ...(s as { snapshot: Rec }).snapshot, causal: out })
   }
 
 /** Registration, discovered by `clean-twin-mutator-registry.mts`. */

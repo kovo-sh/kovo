@@ -30,7 +30,12 @@ import {
   unexpectedRecallFlips,
   type Observation,
 } from '../scripts/lib/clean-twin-obligation.mts'
-import type { FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
+import {
+  dropExchanges,
+  subjectRoot,
+  withRoot,
+  type FuzzSubject,
+} from '../scripts/lib/clean-twin-subject.mts'
 import type { TierBRecallFlip } from '../scripts/lib/clean-twin-tierb-axioms.mts'
 import { cassetteFixtures } from '../scripts/lib/tp-invariance-cassettes.mts'
 import { parseProofGtCassette } from '../scripts/lib/proof-gt-cassette.mts'
@@ -188,6 +193,20 @@ test('near-TP family: every mutator applies to confirmed causal seeds and every 
     assert.ok(own.length > 0, `${m.name} never applied`)
     for (const a of own) assert.doesNotMatch(String(a.rejectedBy), /malformed/, a.fixture)
   }
+})
+
+test('near-TP family: a rewrite whose exchange is absent skips instead of returning the true positive', () => {
+  const { mutate } = CLEAN_TWIN_MUTATORS.find(m => m.name === 'sameTenantLegalRead')!
+  let checked = 0
+  for (const { fixture, subject } of corpusCausalSeeds()) {
+    const twin = /"actorScopeTwinDenial":"([^"]+)"/.exec(JSON.stringify(subject))?.[1]
+    if (twin === undefined || !mutate(subject).applied) continue
+    const reduced = withRoot(subject, dropExchanges(subjectRoot(subject), new Set([twin])))
+    const r = mutate(reduced)
+    if (r.applied) assert.notDeepEqual(r.mutated, reduced, fixture)
+    else checked++
+  }
+  assert.ok(checked > 0, 'no intra-tenant scope-twin seed')
 })
 
 const corpusSeeds = kisSeedsOf(loadCorpus(ROOT))
