@@ -258,16 +258,24 @@ export function placeServerMounts(
   return { placed: onTargets(fallback.basePrefix), rebound: fallback.origin !== null }
 }
 
+declare const placedDeclaredRouteBrand: unique symbol
+
+/** One declared operation on one origin it is deployed on; minted only by {@link placeDeclaredRoute}. */
+export type PlacedDeclaredRoute = {
+  readonly origin: string
+  readonly routePath: string
+} & { readonly [placedDeclaredRouteBrand]: true }
+
 /** Distinct deployed routes of one declared operation under {@link placeServerMounts}. */
 export function placeDeclaredRoute(
   op: { readonly rawPath: string; readonly mounts: readonly OpenApiServerMount[] },
   targets: readonly string[],
   inScope: (origin: string) => boolean,
-): { readonly routes: readonly { readonly origin: string; readonly routePath: string }[]; readonly rebound: boolean } {
+): { readonly routes: readonly PlacedDeclaredRoute[]; readonly rebound: boolean } {
   const { placed, rebound } = placeServerMounts(op.mounts, targets, inScope)
   const routes = new Map(placed.map(({ origin, basePrefix }) => {
     const routePath = joinOpenApiBasePrefix(basePrefix, op.rawPath)
-    return [`${origin} ${routePath}`, { origin, routePath }]
+    return [`${origin} ${routePath}`, { origin, routePath } as PlacedDeclaredRoute]
   }))
   return { routes: [...routes.values()], rebound }
 }

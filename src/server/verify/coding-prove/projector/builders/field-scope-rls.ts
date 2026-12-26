@@ -2,7 +2,7 @@
  * `field_scope_rls` custody builder (`layer: verify`, synchronous, zero sends): a finished round ->
  * `judgeKernelWithKis` -> the untouched `evaluateFieldScopeRls` (K2a field-scope differential mask). It only
  * assembles sealed facts: the round's recorded exchanges (raw custody from the fact log, host event order, each
- * persona's attested tenant / role), the ONE host-ledger `victimCanary` mint and the anonymous replay of the contract
+ * persona's attested tenant / role), the host-ledger `victimCanary` mint at the claimed field and the anonymous replay of the contract
  * violation (the kernel's public-data veto), which the host records before this builder runs
  * ({@link fieldScopeAnonProbeOf}, `preparations/field-scope-rls.ts`). The script names the `baseline` (privileged canonical
  * read; `kovo.prove`'s `control` names the same arm) and `probe` arms and the claim's `objectId` / `fieldPath` (`--args`); the kernel itself derives every `p_low`
@@ -24,6 +24,9 @@ import type {
   MembershipArms,
   MembershipPair,
 } from '../../../../kernel/support/field-scope-membership.ts'
+import { leafVisitor, walkJsonBounded } from '../../../../kernel/support/bounded-json-walk.ts'
+import { boundedContains } from '../../../../kernel/support/tenancy-grant-provenance.ts'
+import { assertNever } from '../../../../run-status.ts'
 import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import type {
   ProjectorSettle,
@@ -33,7 +36,11 @@ import type {
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import { personaInfoOf } from '../../prove-persona-info.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
-import { roundFactExchanges, roundMintedCanaries } from '../../prove-fact-exchange-views.ts'
+import {
+  type HostCanaryMint,
+  roundFactExchanges,
+  roundMintedCanaries,
+} from '../../prove-fact-exchange-views.ts'
 import {
   firstRoleArm,
   oracleModeContractsOf,
@@ -289,6 +296,78 @@ function binaryClaimGapOf(
   }
 }
 
+/** The owner mint the claim names, or why the round names none. */
+type OwnerCanarySelection =
+  | { readonly kind: 'bound'; readonly mint: HostCanaryMint }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ambiguous'; readonly count: number }
+
+/**
+ * Every string at `fieldPath` on a record of `body` that directly carries `objectId` as a value (none when the bounded
+ * walk could not see the whole body). The kernel re-proves the record's identity on its own primary-id keys.
+ */
+function claimedFieldTexts(body: unknown, objectId: string, fieldPath: string): readonly string[] {
+  const id = objectId.trim()
+  const texts: string[] = []
+  const walked = walkJsonBounded(
+    body,
+    leafVisitor(() => undefined, {
+      onObjectEnd: record => {
+        const names = Object.values(record).some(
+          v => (typeof v === 'string' || typeof v === 'number') && String(v).trim() === id,
+        )
+        if (!names) return
+        const value = fieldPath
+          .split('.')
+          .reduce<unknown>(
+            (at, key) =>
+              at !== null && typeof at === 'object' && Object.hasOwn(at, key)
+                ? (at as Record<string, unknown>)[key]
+                : undefined,
+            record,
+          )
+        if (typeof value === 'string') texts.push(value)
+      },
+    }),
+  )
+  return walked.kind === 'complete' ? texts : []
+}
+
+/**
+ * Selects the owner mint of the claimed field. A sole owner mint needs no selection (the kernel itself proves it sits at
+ * the claimed field); among several, the one the privileged `baseline` read shows there. The probe is never consulted:
+ * picking the canary it leaked would let a permitted field stand in for the claimed one.
+ */
+function ownerCanaryOf(
+  owned: readonly HostCanaryMint[],
+  baseline: RecordedProveExchange,
+  claim: Extract<FieldScopeClaimParams, { readonly kind: 'claim' }>,
+): OwnerCanarySelection {
+  const texts =
+    owned.length > 1
+      ? claimedFieldTexts(baseline.responseJson, claim.objectId, claim.fieldPath)
+      : []
+  const at =
+    owned.length > 1 ? owned.filter(m => texts.some(t => boundedContains(t, m.value))) : owned
+  const [mint] = at
+  if (mint === undefined) return { kind: 'absent' }
+  return at.length === 1 ? { kind: 'bound', mint } : { kind: 'ambiguous', count: at.length }
+}
+
+/** What an unbound selection found, for the rejection hint. */
+function ownerCanaryGapText(
+  selection: Exclude<OwnerCanarySelection, { readonly kind: 'bound' }>,
+): string {
+  switch (selection.kind) {
+    case 'absent':
+      return 'No owner canary sits at the claimed (objectId, fieldPath) in the baseline read.'
+    case 'ambiguous':
+      return `${selection.count} owner canaries sit at the claimed (objectId, fieldPath) in the baseline read.`
+    default:
+      return assertNever(selection, 'OwnerCanarySelection')
+  }
+}
+
 /** Read one `field_scope_rls` round (host gaps are inconclusive, never a refutation). */
 function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): FieldScopeRound {
   const modes = oracleModeContractsOf(input.oracle, input.mode)
@@ -321,22 +400,23 @@ function fieldScopeRoundOf({ core, state, input }: ProjectorSettlementContext): 
     return settled(
       withRejectFacts(gap(pathTemplate, 'missing_field_scope_claim', claim.hint), binary),
     )
-  // The ONE owner mint the acting principal did not send (several are ambiguous: the host never picks one).
-  const mints = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
-  const mint = mints.length === 1 ? mints[0] : undefined
-  if (!mint)
+  // Owner mints only: one the acting principal sent is never the owner's.
+  const owned = roundMintedCanaries(state).filter(m => m.persona !== probe.actorPersona)
+  const selection = ownerCanaryOf(owned, priv, claim)
+  if (selection.kind !== 'bound')
     return settled(
       withRejectFacts(
         gap(
           pathTemplate,
           'missing_victim_canary',
-          "Mint exactly one owner canary into the object's field in the owner's setup write: " +
+          `${ownerCanaryGapText(selection)} Mint exactly one owner canary into that field in the owner's setup write: ` +
             "await kovo.prove({ setup: () => owner.fetch(url, { method: 'POST', json: { field: kovo.mint('victimCanary') } }), " +
             'probe: () => low.fetch(altUrl, init) })',
         ),
         binary,
       ),
     )
+  const { mint } = selection
 
   const judge = (): RoundExecutionResult => {
     const graph = buildEvidenceFactGraph({

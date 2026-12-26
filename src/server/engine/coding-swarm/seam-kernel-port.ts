@@ -44,7 +44,6 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   createCodingProveHost,
-  resolveOracleRoute,
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
@@ -75,13 +74,14 @@ import {
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
 import { verdictTargetRouteOf } from './seam-verdict-target-route.ts'
-import { isUniversalProveOracle } from '../../verify/coding-prove/kovo-run-grammar.ts'
+import type { HostReceiptRefusalCode } from '../../core/ports/reject-reason-codes.ts'
 import {
   calibrationFieldOf,
   hostReceiptTargetOf,
   isHostSettledIdentity,
   type HostConfirmedProofReceipt,
 } from './seam-host-receipt.ts'
+import { confirmingRound, hostReceiptIdentity } from './seam-receipt-identity.ts'
 import { assertNever, horizonEngineBounds, resolveRunTimeHorizon } from './seam-contracts.ts'
 import { publishHostConfirmedProof, type HostReceiptRef } from './shared-plane-receipts.ts'
 import { roundCancelOf } from './seam-worker-identity.ts'
@@ -182,39 +182,6 @@ export interface SeamKernelState {
   bump(name: string, delta?: number): void
 }
 
-/** The confirming round (round 2, else round 1) of a 2-round proof receipt. */
-function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> | null {
-  for (const round of [outcome.receipt?.['round2'], outcome.receipt?.['round1']]) {
-    if (round && typeof round === 'object') return round as Record<string, unknown>
-  }
-  return null
-}
-
-/** The identity a confirmed receipt persists under, or the typed reason the host refuses to persist it. */
-type HostReceiptIdentity =
-  | { readonly kind: 'settled'; readonly oracle: string; readonly vulnClass: string }
-  | {
-      readonly kind: 'refused'
-      readonly reasonCode: 'oracle_not_routable' | 'oracle_not_settled_identity'
-    }
-
-/**
- * The child oracle a confirmed universal (`--prove` without `<oracle>`) outcome settled through: the confirming
- * round's settled witness, else the verdict oracle the host reported. `null` (fail closed) when neither names a
- * concrete child oracle (still `universal`, or empty).
- */
-function universalSettledOracleOf(
-  round: Record<string, unknown> | null,
-  outcome: ProofScriptOutcome,
-): string | null {
-  const witness = round?.['witness'] as { kind?: unknown; oracle?: unknown } | null | undefined
-  const settled =
-    witness && typeof witness === 'object' && witness.kind === 'settled'
-      ? witness.oracle
-      : outcome.oracle
-  return typeof settled === 'string' && settled && !isUniversalProveOracle(settled) ? settled : null
-}
-
 /** Exchange / OOB event ids both confirming rounds' kernel receipts cited (round 1 first, de-duplicated). */
 function allRoundIds(outcome: ProofScriptOutcome, key: 'exchangeIds' | 'oobEventIds'): string[] {
   const ids = [outcome.receipt?.['round1'], outcome.receipt?.['round2']].flatMap(r => {
@@ -229,11 +196,7 @@ type HostReceiptPersistence =
   | { readonly kind: 'persisted'; readonly ref: HostReceiptRef }
   | {
       readonly kind: 'refused'
-      readonly reasonCode:
-        | 'host_receipt_sink_unbound'
-        | 'host_receipt_target_unrecorded'
-        | 'oracle_not_settled_identity'
-        | 'finding_sink_persist_failed'
+      readonly reasonCode: HostReceiptRefusalCode
       readonly hint: string
     }
 
@@ -520,35 +483,6 @@ export function createSeamKernelPort(
   }
 
   /**
-   * The persisted identity of a host-confirmed receipt: the canonical route under the confirming round's host-settled
-   * class (`sqli_error`, `nosqli`, `cmdi`, ...) else the route's kernel vulnClass; for an oracle the host itself
-   * settled outside the route table (a registered v8 family or a kernel single-hop vulnClass, both matched by exact id
-   * in `routesOracle`) the oracle id, which IS the kernel class. A bare `--prove` (`universal`) has no identity of its
-   * own: it persists under the child oracle its confirming round settled through, and fails closed when none settled.
-   */
-  function hostReceiptIdentity(oracle: string, outcome: ProofScriptOutcome): HostReceiptIdentity {
-    const round = confirmingRound(outcome)
-    const declared = isUniversalProveOracle(oracle)
-      ? universalSettledOracleOf(round, outcome)
-      : oracle
-    if (declared === null) return { kind: 'refused', reasonCode: 'oracle_not_settled_identity' }
-    const route = resolveOracleRoute(declared)
-    const settledClass = round?.['vulnClass']
-    const identity = route
-      ? {
-          oracle: route.canonical,
-          vulnClass:
-            typeof settledClass === 'string' && settledClass ? settledClass : route.kernelVulnClass,
-        }
-      : proveHost.routesOracle(declared)
-        ? { oracle: declared, vulnClass: declared }
-        : null
-    return identity
-      ? { kind: 'settled', ...identity }
-      : { kind: 'refused', reasonCode: 'oracle_not_routable' }
-  }
-
-  /**
    * The prove host kernel already confirmed both isolated rounds over host-recorded exchanges, so its receipt
    * persists directly through the run's FindingSink (no re-settlement). An unroutable oracle, an unbound port or a
    * receipt whose exchanges are absent from the run fact log fails closed (downgrade), never a silent confirm.
@@ -559,7 +493,7 @@ export function createSeamKernelPort(
     probeExchangeId: string | null,
   ): ProofScriptOutcome {
     if (!outcome.confirmed) return outcome
-    const identity = hostReceiptIdentity(input.oracle, outcome)
+    const identity = hostReceiptIdentity(o => proveHost.routesOracle(o), input.oracle, outcome)
     if (identity.kind === 'refused') {
       st.bump(`kernel.script_sink_rejected.${identity.reasonCode}`)
       const hint = `No run FindingSink can persist ${input.oracle} (settled as ${outcome.oracle}).`
@@ -607,7 +541,7 @@ export function createSeamKernelPort(
   function sinkRejected(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
-    reasonCode: string,
+    reasonCode: HostReceiptRefusalCode,
     hint: string,
   ): ProofScriptOutcome {
     return {

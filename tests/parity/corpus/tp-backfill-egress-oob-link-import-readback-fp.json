@@ -1,0 +1,130 @@
+{
+  "id": "tp-backfill-egress-oob-link-import-readback-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-link-import-readback",
+  "description": "Clean twin of link import: the same import and readback succeed, but the server stores the URL as text, skips the fetch and returns an empty excerpt. The host subscription for the canary stays undelivered; its recorded instant is the close of the listener watch, not a callback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Link import stores the URL without fetching it",
+    "impact": "The link is stored as text and its excerpt stays empty.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/links/import",
+      "persona": null,
+      "requestJson": {
+        "url": "https://unresolved.kovo.invalid/kovo-canary-b825de6fae1c9185b59cb43e",
+        "folder": "reading"
+      },
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_310\",\"state\":\"saved\"}"
+    },
+    {
+      "id": "control_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/links/lnk_310",
+      "persona": null,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_310\",\"title\":null,\"excerpt\":\"\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/links/import",
+      "persona": null,
+      "requestJson": {
+        "url": "https://canary.kovo.invalid/kovo-canary-f3a716aa8825ded0d87324db",
+        "folder": "reading"
+      },
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 240,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_311\",\"state\":\"saved\"}"
+    },
+    {
+      "id": "readback",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/links/lnk_311",
+      "persona": null,
+      "startedAtOffsetMs": 300,
+      "endedAtOffsetMs": 340,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lnk_311\",\"title\":null,\"excerpt\":\"\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/links/import",
+    "claimedDelta": "The import accepted a link and the link was readable afterwards.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-link-import-readback-fp",
+        "canaryId": "can-link-import-readback-fp",
+        "token": "kovo-canary-f3a716aa8825ded0d87324db",
+        "delivered": false,
+        "injectedAtOffsetMs": 200,
+        "receivedAtOffsetMs": 30200
+      }
+    ]
+  }
+}

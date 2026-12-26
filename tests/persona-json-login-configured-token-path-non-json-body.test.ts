@@ -23,6 +23,7 @@ function inputs(tokenJsonPath: string | undefined) {
     loginUrl: LOGIN_URL,
     csrfCookies: [],
     tokenJsonPath,
+    tokenCarrier: undefined,
     refreshToken: null,
     submittedSecrets: [],
     probe: null,
@@ -49,22 +50,22 @@ test('configured tokenJsonPath missing from a JSON body still fails closed', asy
 
 test('configured tokenJsonPath present in a JSON body mints a bearer session (control)', async () => {
   const body = { data: { accessToken: 'tok-configured-path-7d3e' } }
-  const { session, tokenPath } = await assembleJsonLoginSession(
+  const { session, tokenSource } = await assembleJsonLoginSession(
     loginResponse(),
     body,
     inputs('data.accessToken'),
   )
   assert.equal(session.headerType, 'bearer')
   assert.equal(session.value, 'tok-configured-path-7d3e')
-  assert.equal(tokenPath, 'data.accessToken')
+  assert.deepEqual(tokenSource, { kind: 'json_path', path: 'data.accessToken' })
 })
 
 test('without a configured tokenJsonPath, a non-JSON body with Set-Cookie keeps the cookie session', async () => {
-  const { session, tokenPath } = await assembleJsonLoginSession(
+  const { session, tokenSource } = await assembleJsonLoginSession(
     loginResponse(),
     null,
     inputs(undefined),
   )
   assert.equal(session.headerType, 'cookie')
-  assert.equal(tokenPath, null)
+  assert.deepEqual(tokenSource, { kind: 'cookie_only' })
 })

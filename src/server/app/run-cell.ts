@@ -24,7 +24,7 @@ import {
   parseSurfaceCheckpoint,
   surfaceCheckpointOf,
   type RestorableSurface,
-  type SurfaceCheckpointV2,
+  type SurfaceCheckpointV3,
 } from '../engine/coding-swarm/seam-surface-checkpoint.ts'
 import type { KovoEngine, KovoEngineResult } from '../core/ports/kovo-scan-runtime.ts'
 import { runCodingSwarmOnSeam } from '../engine/coding-swarm/index.ts'
@@ -142,7 +142,7 @@ export interface RunCellResult {
    * The surface ledger's versioned checkpoint read at engine settle (pass back as `coverageResume`); `null` when the
    * engine never ran.
    */
-  readonly coverageSnapshot: SurfaceCheckpointV2 | null
+  readonly coverageSnapshot: SurfaceCheckpointV3 | null
 }
 
 /** Where the seam's durable transcript lives (`<directory>/agent-sessions/<sessionId>.sqlite`) and what committed. */
@@ -374,7 +374,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   let engineResult: KovoEngineResult | null = null
   let failure: { err: unknown } | null = null
   let engineCounters: Record<string, number> = {}
-  let coverageSnapshot: SurfaceCheckpointV2 | null = null
+  let coverageSnapshot: SurfaceCheckpointV3 | null = null
   let surface: RunCellSurface = { kind: 'not_requested' }
   let terminal: RunCellTerminalReport = {
     kind: 'unavailable',
@@ -464,6 +464,6 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
     tokenTelemetry,
     terminal,
     surface,
-    coverageSnapshot: coverageSnapshot as SurfaceCheckpointV2 | null,
+    coverageSnapshot: coverageSnapshot as SurfaceCheckpointV3 | null,
   }
 }

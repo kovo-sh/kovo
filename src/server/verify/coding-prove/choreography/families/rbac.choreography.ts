@@ -49,7 +49,7 @@ import { assessPeerTier } from '../../../../kernel/oracles/tenancy-peer-unauth.t
 import { responseLeaves } from '../../../../kernel/support/response-leaves.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { norm } from '../../../inline/live-dynamic-role-premises-helpers.ts'
-import { findMarkerField } from '../../../inline/live-tenancy-baseline-helpers.ts'
+import { findMarkerLeaf } from '../../../inline/live-tenancy-baseline-helpers.ts'
 import { causalMissRejection } from '../../causal/producer-kit.ts'
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { judgeKernelWithKis, type JudgePort } from '../../projector/kernel-kis-judge.ts'
@@ -634,8 +634,9 @@ export async function settleProveIntraTenantRbac(
     if (!verdict.confirmed) {
       const code = machineCode('intra_tenant_rbac_rejected', verdict.rejectedBy)
       // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction premise the gap lacks. A probe
-      // the target did not serve is no observed allow: no premise gap facts, intent-review cell or peer pivot.
-      const allowGap = code === MISSING_ROLE_PREMISE_CODE && served.served
+      // the target did not serve is no observed allow: its gap facts say so, with no intent-review cell or pivot.
+      const premiseGap = code === MISSING_ROLE_PREMISE_CODE
+      const allowGap = premiseGap && served.served
       if (!served.served) onCounter('coding_prove.rbac.probe_not_served')
       const rtd = allowGap
         ? refusedBesideProbe(depsOn(deps, port), recorded, probe, mutationMarker)
@@ -657,13 +658,14 @@ export async function settleProveIntraTenantRbac(
       if (crossTenantPivot)
         onCounter(`coding_prove.rbac.topology_pivot.${crossTenantPivot.pivot.oracle}`)
       // The premise gap's typed facts: the hint renders exactly these, the rejection facts carry them (never the prose).
-      const gap: RolePremiseGapFacts | null = allowGap
+      const gap: RolePremiseGapFacts | null = premiseGap
         ? {
             kind: 'role_premise_gap',
             probeMethod: probe.method,
             probeIsReadOperation: probeOp.isReadOperation,
             probePath: resolvedPath,
             probePersona: probe.actorPersona,
+            probeServed: served.served,
             denialWitnessCount,
             unresolved,
             ...writeDenial,
@@ -677,18 +679,16 @@ export async function settleProveIntraTenantRbac(
         pathTemplate: resolvedPath,
         failedStage: code,
         reasonCode: code,
-        ...(gap
-          ? {
-              facts: gap,
-              intentReview: recordIntentReviewCell(probe, resolvedPath, onCounter),
-            }
+        ...(gap ? { facts: gap } : {}),
+        ...(allowGap
+          ? { intentReview: recordIntentReviewCell(probe, resolvedPath, onCounter) }
           : {}),
         ...(verdict.citations ? { citations: verdict.citations } : {}),
         // W0C: the kernel's typed missing control (role-denial witness + member-alive, or the afterRead).
         ...(verdict.obligationUnsat ? { obligationUnsat: verdict.obligationUnsat } : {}),
         hint:
           rbacRejectHintHead(verdict.reason, gap, probe, resolvedPath, served) +
-          (gap ? writeDenialFactsNote(gap) + transcriptMiss : '') +
+          (gap && allowGap ? writeDenialFactsNote(gap) + transcriptMiss : '') +
           interveningExchangeNote(code, verdict, recorded) +
           (controlHint !== null ? ` ${controlHint}` : '') +
           (rtd ? refusedRerouteNote(rtd) : '') +
@@ -734,8 +734,8 @@ export function markerReadbackFieldOf(
   beforeRead: RecordedProveExchange | undefined,
   marker: string,
 ): string | null {
-  const json = findMarkerField(afterRead.responseJson, beforeRead?.responseJson, marker)
-  if (json) return json
+  const leaf = findMarkerLeaf(afterRead.responseJson, beforeRead?.responseJson, marker)
+  if (leaf) return leaf.fieldName
   if (afterRead.responseJson !== undefined && afterRead.responseJson !== null) return null
   // Binary custody lets a marker exported inside a ZIP / XLSX / PDF download project as a text leaf.
   const leavesOf = (r: RecordedProveExchange) =>

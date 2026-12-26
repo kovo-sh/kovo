@@ -469,6 +469,7 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
     assetOrigins: [],
     scopePolicy: undefined,
     custodyManifest: undefined,
+    declaredRefreshUrl: undefined,
   })
   await installFormLoginRouteGuard(
     {
@@ -485,6 +486,7 @@ test("the sign-in browser's route guard answers faked vendor pages through the g
         recordCustody: true,
         onNavigationOrigin: undefined,
         publicHeaders: [],
+        provenHeaderNames: new Set(),
       }),
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       vendor: { routes: lab.routes, session: new LabVendorSession(), secrets: [PERSONA_PASSWORD] },

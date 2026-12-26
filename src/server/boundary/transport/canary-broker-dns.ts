@@ -1,8 +1,36 @@
 /** Canary DNS wire codec: first-question parsing and authoritative answer encoding (RFC 1035). */
 import { toValidatedIpLiteral, type ValidatedIpLiteral } from '../../core/ports/floor-and-load.ts'
+import { secondOrderPattern, tokenPattern } from './canary-broker-callback.ts'
 import type { CanaryDnsAnswer } from './canary-broker-types.ts'
 
-export const dnsTypeNames: Record<number, string> = {
+declare const rawDnsQnameBrand: unique symbol
+declare const canonicalDnsQnameBrand: unique symbol
+/** The query name exactly as the peer spelled it (original case): the only form custody matching may scan. */
+export type RawDnsQname = string & { readonly [rawDnsQnameBrand]: true }
+/** The query name case-folded for comparison (RFC 4343): names and tokens match on it, never secret bytes. */
+export type CanonicalDnsQname = string & { readonly [canonicalDnsQnameBrand]: true }
+
+/** Both forms of one decoded query name (labels joined with dots, no trailing root dot). */
+export interface DnsQnameForms {
+  readonly rawQname: RawDnsQname
+  readonly canonicalQname: CanonicalDnsQname
+}
+
+export function dnsQnameForms(decoded: string): DnsQnameForms {
+  return {
+    rawQname: decoded as RawDnsQname,
+    canonicalQname: decoded.toLowerCase() as CanonicalDnsQname,
+  }
+}
+
+/** The broker token (canary or second-order marker) a query name carries, else null. */
+export function dnsCallbackTokenOf(qname: CanonicalDnsQname): string | null {
+  return (tokenPattern.exec(qname) ?? secondOrderPattern.exec(qname))?.[0] ?? null
+}
+
+export const dnsTypeNameOf = (qtype: number): string => dnsTypeNames[qtype] ?? `TYPE${qtype}`
+
+const dnsTypeNames: Record<number, string> = {
   1: 'A',
   2: 'NS',
   5: 'CNAME',
@@ -15,10 +43,9 @@ export const dnsTypeNames: Record<number, string> = {
   255: 'ANY',
 }
 
-export interface ParsedDnsQuestion {
+export interface ParsedDnsQuestion extends DnsQnameForms {
   id: number
   flags: number
-  qname: string
   qtype: number
   qclass: number
   questionEndOffset: number
@@ -55,8 +82,7 @@ export function parseDnsQuery(msg: Buffer): ParsedDnsQuestion | null {
   const qtype = msg.readUInt16BE(offset)
   const qclass = msg.readUInt16BE(offset + 2)
   const questionEndOffset = offset + 4
-  const qname = labels.join('.').toLowerCase()
-  return { id, flags, qname, qtype, qclass, questionEndOffset }
+  return { id, flags, ...dnsQnameForms(labels.join('.')), qtype, qclass, questionEndOffset }
 }
 
 export function buildDnsResponse(

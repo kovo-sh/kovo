@@ -6,6 +6,7 @@ import type {
   PersonaPlantedRow,
   PersonaPrivilege,
 } from '../../../domain.ts'
+import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
 import type { CustodyHeaderMap, MintedPersonaSession } from './vault-bundle.ts'
 
 export interface LoginCredentialFilePayload {
@@ -107,6 +108,8 @@ export interface CaptureDocument {
   observedHeadersByOrigin?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** Login-capture custody manifest: unattended-refresh minter allowlist + JWT `exp` refresh point. */
   custodyManifest?: ObservedCustodyManifest
+  /** Which observed headers the sign-in proved to be its session; absent when it had none to prove. */
+  headerCustody?: SignInHeaderCustody
 }
 
 export type BrowserSessionLoginConfig = Omit<PersonaLoginConfig, 'adapter'> & {

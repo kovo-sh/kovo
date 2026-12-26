@@ -6,8 +6,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { StaticWorkspaceSnapshot } from '../../../static-workspace-snapshot.ts'
-import { mintOperationKey } from '../../../protocol/operation-key.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../../core/budgets/run-safety-budgets-repo-topology.ts'
+import { graphqlOperationSuffix, graphqlOpTypeOf } from '../../declared-spec-operation.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../../surface-topology.ts'
 import { isSdlSourcePath, parseGraphqlSdlOperations } from '../../route-ir/graphql-sdl.ts'
 import { readRepoRegularFile } from './repo-files.ts'
@@ -51,9 +51,9 @@ function collectSdlSourceEntries(
 }
 
 /**
- * GraphQL SDL routes of the mounted workspace: the `POST /graphql` transport route (anchored at the whole document)
- * plus one canonical operation route per root field (`POST /graphql#gql:mutation:x`) anchored at the field's declaring
- * `file:line`, so distinct operations never collapse into one transport row and each points at its own declaration.
+ * GraphQL SDL routes of the mounted workspace: one row per root field and declaring document, anchored at the field's
+ * `file:line`. No request has been sent yet, so the path that serves a schema is unknown: a row carries the bare
+ * `#gql:<kind>:<field>` operation and never a guessed transport, and two schemas declaring the same field keep both rows.
  */
 export function extractStaticSdlRoutes(
   reposDir: string,
@@ -62,18 +62,14 @@ export function extractStaticSdlRoutes(
   const sourceEntries = collectSdlSourceEntries(reposDir, staticSnapshot)
   if (!sourceEntries) return { routes: [], frameworks: [] }
   const routes: StaticExtractedRoute[] = []
-  const seen = new Set<string>()
   for (const { rel, code } of sourceEntries) {
     const repo = rel.split('/')[0] || 'repo'
-    const document = { pathTemplate: '/graphql', startLine: 1, endLine: code.split('\n').length }
-    // First declaration per `kind:field` wins through the operation-key `seen` set below.
-    const operations = parseGraphqlSdlOperations(code, rel).map(op => ({
-      pathTemplate: `/graphql#gql:${op.type.toLowerCase()}:${op.field}`,
-      startLine: op.line,
-      endLine: op.line,
-    }))
-    for (const { pathTemplate, startLine, endLine } of [document, ...operations]) {
-      const route: StaticExtractedRoute = {
+    const seen = new Set<string>() // the first declaration of a field in its document wins
+    for (const op of parseGraphqlSdlOperations(code, rel)) {
+      const pathTemplate = graphqlOperationSuffix(graphqlOpTypeOf(op.type), op.field)
+      if (seen.has(pathTemplate)) continue
+      seen.add(pathTemplate)
+      routes.push({
         method: 'POST',
         pathTemplate,
         framework: 'graphql',
@@ -81,13 +77,9 @@ export function extractStaticSdlRoutes(
         ownershipGuard: null,
         sinkKinds: [],
         params: [],
-        codeLocation: { repo, file: rel, startLine, endLine },
+        codeLocation: { repo, file: rel, startLine: op.line, endLine: op.line },
         extraction: 'regex',
-      }
-      const key = mintOperationKey({ method: route.method, endpoint: route.pathTemplate })
-      if (seen.has(key)) continue
-      seen.add(key)
-      routes.push(route)
+      })
     }
   }
   return { routes, frameworks: routes.length > 0 ? ['graphql'] : [] }

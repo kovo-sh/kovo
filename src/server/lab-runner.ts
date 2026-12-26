@@ -741,7 +741,7 @@ export class LabRunner extends LabRunnerBase {
       await this.wireSensors.release(params.runId)
       const reaped = [...(proxyStarted ? [proxyContainerName] : []), ...containerNames]
       await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reaped)
-      await this.supervisor.sweepOrphanContainersForRun(params.runId)
+      await this.supervisor.sweepFailedBoot(params.runId)
       // A cleanup residual (and any carried-forward resources) stays in the write-ahead record; `clearBooting` disowns it.
       await this.supervisor.cleanupDockerArtifacts({
         runId: params.runId,

@@ -33,6 +33,7 @@
  */
 import type { ScopePolicy } from '../../core/scope/policy.ts'
 import type { AuthBrowserDriver } from './auth-browser-driver.ts'
+import type { SignInGeneration } from './issued-session-header-proof.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   CaptureSessionState,
@@ -93,6 +94,8 @@ export interface StartInteractiveCaptureOptions {
   idpOrigins?: readonly string[]
   /** Optional project ScopePolicy enforced on capture egress. */
   scopePolicy?: ScopePolicy
+  /** The first half of a pair: an earlier capture of the SAME account that asked for a second sign-in. */
+  firstSignIn?: SignInGeneration | undefined
   /** Max capture session lifetime in ms (default & hard cap: 5 minutes). */
   ttlMs?: number
   viewport?: { width: number; height: number }

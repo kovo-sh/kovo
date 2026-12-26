@@ -30,6 +30,8 @@ export interface TpInvarianceReport {
   readonly schema: 'kovo.tp-invariance-report/v1'
   readonly fixtures: FuzzRun['fixtures']
   readonly identityMisses: readonly IdentityMiss[]
+  /** Noise seeds the kernel reached no verdict on (never fuzzed). */
+  readonly unreadable: FuzzRun['unreadable']
   /** Untransformed clean twins that confirm: must be 0 (never baselined). */
   readonly fpIdentityMisses: number
   readonly transforms: number
@@ -39,6 +41,8 @@ export interface TpInvarianceReport {
   readonly single: SurvivalStats
   readonly combo: SurvivalStats
   readonly stack: SurvivalStats
+  /** The benign-noise lane over recorded capsules (`runNoiseLane`). */
+  readonly noise: SurvivalStats
   /** Confirming transformed clean twins: must be 0 (never baselined). */
   readonly mirrorDecoyFp: number
   readonly mirrorDecoyCounterexamples: readonly CellResult[]
@@ -50,6 +54,7 @@ export interface TpInvarianceReport {
     readonly regressions: readonly string[]
     readonly healed: readonly string[]
     readonly unbaselined: readonly string[]
+    readonly lost: readonly string[]
   }
   readonly cells: readonly CellResult[]
 }
@@ -111,10 +116,12 @@ export function buildReport(run: FuzzRun, diff: BaselineDiff): TpInvarianceRepor
   const single = stats(run.cells.filter(c => c.kind === 'single'))
   const combo = stats(run.cells.filter(c => c.kind === 'combo'))
   const stack = stats(run.cells.filter(c => c.kind === 'stack'))
+  const noise = stats(run.cells.filter(c => c.kind === 'noise'))
   return {
     schema: 'kovo.tp-invariance-report/v1',
     fixtures: run.fixtures,
     identityMisses: run.identityMisses,
+    unreadable: run.unreadable,
     fpIdentityMisses: run.identityMisses.filter(m => m.side === 'fp' && m.confirmed).length,
     transforms: run.transforms,
     comboPairs: run.comboPairs,
@@ -123,6 +130,7 @@ export function buildReport(run: FuzzRun, diff: BaselineDiff): TpInvarianceRepor
     single,
     combo,
     stack,
+    noise,
     mirrorDecoyFp: counterexamples.length,
     mirrorDecoyCounterexamples: counterexamples,
     deathMap,
@@ -133,6 +141,7 @@ export function buildReport(run: FuzzRun, diff: BaselineDiff): TpInvarianceRepor
       regressions: diff.regressions.map(c => c.cell),
       healed: diff.healed.map(c => c.cell),
       unbaselined: diff.unbaselined.map(c => c.cell),
+      lost: diff.lost,
     },
     cells: run.cells,
   }
@@ -165,6 +174,7 @@ export function renderDeathMap(r: TpInvarianceReport, topN: number): string {
     s('single', r.single),
     s('combo', r.combo),
     s('stack', r.stack),
+    s('noise', r.noise),
     '',
     `## Top-${topN} FN Death-Map (transform x oracle family x reject reason)`,
     '',
@@ -197,7 +207,7 @@ export function renderDeathMap(r: TpInvarianceReport, topN: number): string {
     ),
     '',
     `Baseline: ${r.baseline.regressions.length} regression(s), ${r.baseline.healed.length} healed, ` +
-      `${r.baseline.unbaselined.length} unbaselined FN cell(s).`,
+      `${r.baseline.unbaselined.length} unbaselined FN cell(s), ${r.baseline.lost.length} lost with their fixture.`,
     '',
   ].join('\n')
 }

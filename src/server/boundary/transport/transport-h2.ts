@@ -109,7 +109,8 @@ export function collectH2Body(
       wholeBodyMaxBytes,
       label: 'HTTP/2 stream',
       isDone: () => settled,
-      wireComplete: () => stream.readableEnded,
+      // Node ends the readable of a dropped stream too: only one closed without an error code delivered its whole body.
+      wireComplete: () => stream.readableEnded && (stream.rstCode ?? 0) === 0,
       cancelWire: () => stream.close(8 /* NGHTTP2_CANCEL */),
       settle: body => {
         settled = true

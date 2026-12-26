@@ -63,6 +63,7 @@ import {
 import { testForkSizing, boundForkUniverse, pooledLaunch } from './helpers/fork-db-ports.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 // One opt-in for the whole file: its tests run concurrently.
 const optIn = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -227,7 +228,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     const h = surveyed(t, stack(['web'], ['web']))
     h.shim.setFault(INFO_FAULT)
     assert.equal(faultOf(await h.port.forkability(t.signal)), 'fork_engine_locality_unattested')
-    assert.deepEqual(await h.port.fork(t.signal), {
+    assert.deepEqual(bareRefusal(await h.port.fork(t.signal)), {
       kind: 'unavailable',
       reason: 'fork_engine_locality_unattested',
     })
@@ -385,7 +386,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     assert.equal(forks, 1, 'the cold launch is in flight')
 
     template.origin = 'http://127.0.0.1:3001'
-    assert.deepEqual(await state.fork(RUN, t.signal), refused)
+    assert.deepEqual(bareRefusal(await state.fork(RUN, t.signal)), refused)
     assert.deepEqual(log, ['start'], 'a launch still uses the universe')
     template.origin = ORIGIN
     cold.resolve()
@@ -397,7 +398,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     assert.equal(faultOf(await state.forkability(RUN, t.signal)), 'template_retargeting')
     assert.deepEqual(log, ['start'], 'a target that is only away keeps its standby and universe')
     template.origin = 'http://127.0.0.1:3001'
-    assert.deepEqual(await state.fork(RUN, t.signal), refused)
+    assert.deepEqual(bareRefusal(await state.fork(RUN, t.signal)), refused)
     assert.deepEqual(log, ['start', 'dispose fork-2'], 'its standby is released, its fork is not')
     await forked.fork.dispose()
 
@@ -408,7 +409,7 @@ describe('S_0 forkability of a compose stack', { concurrency: true }, () => {
     assert.equal(await state.forkability(RUN, t.signal), first, 'the frozen reading still answers')
     assert.deepEqual(await state.fork(RUN, t.signal), refused, 'no fork joins a dropped universe')
     dropping.resolve()
-    assert.deepEqual(await retiring, refused)
+    assert.deepEqual(bareRefusal(await retiring), refused)
     template.origin = 'http://127.0.0.1:3001'
     assert.equal(valueOf(await state.forkability(RUN, t.signal)).kind, 'forkable')
     assert.equal(log.filter(entry => entry === 'start').length, 2)
@@ -695,8 +696,8 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const port = router.portFor(RUN)
     const refused = { kind: 'unavailable', reason: 'template_retargeting' }
     assert.equal(faultOf(await port.forkability(t.signal)), 'template_retargeting')
-    assert.deepEqual(await port.fork(t.signal), refused)
-    assert.deepEqual(await port.prewarm(t.signal), refused)
+    assert.deepEqual(bareRefusal(await port.fork(t.signal)), refused)
+    assert.deepEqual(bareRefusal(await port.prewarm(t.signal)), refused)
     assert.ok(asked >= 3, 'no call answered from an earlier one')
     assert.deepEqual(shim.calls(), [])
   })
@@ -741,7 +742,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     const reading = await h.port.forkability(t.signal)
     assert.equal(faultOf(reading), 'template_retargeting')
     assert.match(reading.kind === 'unsettled' ? reading.detail : '', /unidentified listener/)
-    assert.deepEqual(await h.port.fork(t.signal), {
+    assert.deepEqual(bareRefusal(await h.port.fork(t.signal)), {
       kind: 'unavailable',
       reason: 'template_retargeting',
     })
@@ -902,7 +903,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
         'attached stack has no attested forkable database',
       )
     }
-    assert.deepEqual(await h.port.fork(t.signal), {
+    assert.deepEqual(bareRefusal(await h.port.fork(t.signal)), {
       kind: 'unavailable',
       reason: 'attach_databaseless_settled',
     })
@@ -1453,7 +1454,7 @@ describe('S_0 forkability through the coordinators', { concurrency: true }, () =
     assert.equal(standingOf(first).reason, 'db_connections_ambiguous')
     const booted = runner.forkPortFor(runId, { kind: 'lab' })
     assert.equal(faultOf(await booted.forkability(t.signal)), 'template_retargeting')
-    assert.deepEqual(await booted.fork(t.signal), {
+    assert.deepEqual(bareRefusal(await booted.fork(t.signal)), {
       kind: 'unavailable',
       reason: 'template_retargeting',
     })

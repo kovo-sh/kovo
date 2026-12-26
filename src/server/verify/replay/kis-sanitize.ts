@@ -41,6 +41,7 @@ import {
   capsuleShieldedCanariesOf,
   fingerprintOf,
   isJsonText,
+  jsonStringMembers,
   kisBytesSecretFree,
   recordedBodyBytes,
   redactKeepingCanaries,
@@ -407,9 +408,11 @@ function sanitizeBodyText(
   shield: ValueShield,
 ): string {
   const declared = contentTypeOf(headers)
-  return !isJsonText(text) && isFormBody(declared, text)
-    ? redactFormText(text, shield)
-    : shield.redact(sealBodyFields(text, declared, shield))
+  const isJson = isJsonText(text)
+  if (!isJson && isFormBody(declared, text)) return redactFormText(text, shield)
+  const sealed = sealBodyFields(text, declared, shield)
+  // A sealed member holds no credential byte: kept whole, `redact()` cannot cut its name and break the document.
+  return shield.redact(sealed, isJson ? jsonStringMembers(sealed, isKisCredentialKey) : [])
 }
 
 /** One recorded text body with its short credential fields sealed, every other byte verbatim (no `redact()`). */

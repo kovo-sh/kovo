@@ -170,6 +170,97 @@ describe('projectKisToScenario', () => {
     assert.equal(p.kind === 'mapped' && p.scenario.status.kind, 'tdd_target')
   })
 
+  it('maps a causal cross-tenant write capsule; a field-scope family stays outside the vocabulary', () => {
+    const causal = (family: string): KernelInputSnapshotV1 =>
+      ({
+        ...readSnapshot(S.handle),
+        schemaVersion: 3,
+        oracle: 'causal_authz',
+        causal: { family, ledger: [] },
+      }) as unknown as KernelInputSnapshotV1
+    const p = projectKisToScenario(causal('tenancy_canary'), { kind: 'confirmed' })
+    assert.equal(p.kind, 'mapped')
+    if (p.kind !== 'mapped') return
+    assert.deepEqual(
+      [p.scenario.family, p.scenario.defect, p.scenario.wire.idLocation, p.scenario.roles],
+      ['tenancy_canary', 'write', 'canonical', 'two-tenant-peers'],
+    )
+    assertNoSentinels(serializeCanonical(p.scenario), 'causal scenario')
+    assert.deepEqual(projectKisToScenario(causal('field_scope_rls'), { kind: 'confirmed' }), {
+      kind: 'unmapped',
+      axis: 'defect',
+    })
+  })
+
+  it('a static route segment, a parent id, and the owner own reads never decide the handle or the denial', () => {
+    const base = readSnapshot(NUM.handle)
+    const [create, probe] = base.facts as [KisFact, KisFact]
+    const parent = 77
+    const nested = `/api/v1/${S.route}/${parent}/rows`
+    const facts: KisFact[] = [
+      {
+        ...create,
+        path: nested,
+        responseBody: JSON.stringify({ id: NUM.handle, parent, api: 'v1', body: S.canary }),
+      },
+      { ...probe, path: `${nested}/${NUM.handle}` },
+      fact({
+        exchangeId: 'x-owner',
+        seq: NUM.seqBase + 2,
+        method: 'GET',
+        path: `${nested}/${NUM.handle}`,
+        status: 200,
+        responseBody: S.canary,
+      }),
+      fact({
+        exchangeId: 'x-outsider',
+        seq: NUM.seqBase + 3,
+        method: 'GET',
+        path: `${nested}/${NUM.handle}`,
+        status: 404,
+        actorPersona: S.route,
+        actorTenant: S.route,
+      }),
+    ]
+    const claims = { ...base.claims, controls: ['x-owner', 'x-outsider'] }
+    const snapshot = { ...base, facts, claims } as KernelInputSnapshotV1
+    const p = projectKisToScenario(snapshot, { kind: 'confirmed' })
+    assert.equal(p.kind, 'mapped')
+    if (p.kind !== 'mapped') return
+    assert.deepEqual(p.scenario.wire, {
+      createStyle: 'json',
+      denialShape: 'status-404',
+      idEcho: 'body',
+      idLocation: 'canonical',
+    })
+  })
+
+  it('a handle the probe body carries maps with no idLocation level; two echoed body leaves fail closed', () => {
+    const base = readSnapshot(S.handle)
+    const search = (body: Record<string, unknown>): KernelInputSnapshotV1 => ({
+      ...base,
+      facts: base.facts.map(f =>
+        f.exchangeId === 'x-probe'
+          ? {
+              ...f,
+              method: 'POST',
+              path: `/api/${S.route}/search`,
+              requestHeaders: { 'content-type': 'application/json' },
+              requestBody: JSON.stringify(body),
+            }
+          : f,
+      ),
+    })
+    const p = projectKisToScenario(search({ ids: [S.handle] }), { kind: 'confirmed' })
+    assert.equal(p.kind, 'mapped')
+    if (p.kind === 'mapped')
+      assert.deepEqual(p.scenario.wire, { createStyle: 'json', idEcho: 'body' })
+    assert.deepEqual(
+      projectKisToScenario(search({ ids: [S.handle], q: S.canary }), { kind: 'confirmed' }),
+      { kind: 'unmapped', axis: 'idLocation' },
+    )
+  })
+
   it('fails closed on the first unmappable axis (never a guessed or raw value)', () => {
     const noEcho = readSnapshot(S.handle)
     const unechoed: KernelInputSnapshotV1 = {

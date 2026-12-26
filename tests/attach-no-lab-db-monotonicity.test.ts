@@ -55,9 +55,10 @@ function roundsOn(t: TestContext, topology: ShimTopology) {
   }
 }
 
+const NO_DB = 'attached stack has no attested forkable database'
 const SETTLED = {
   kind: 'failed',
-  failure: { kind: 'refused', refusal: 'attach_databaseless_settled' },
+  failure: { kind: 'refused', refusal: 'attach_databaseless_settled', detail: NO_DB },
 }
 
 describe('a settled database-less attached stack', { concurrency: true }, () => {
@@ -90,7 +91,7 @@ describe('a settled database-less attached stack', { concurrency: true }, () => 
     const r = roundsOn(t, stackOf({ ...WEB, startedAt: '' }))
     assert.deepEqual(await r.checkout(), {
       kind: 'failed',
-      failure: { kind: 'refused', refusal: 'db_discovery_incomplete' },
+      failure: { kind: 'refused', refusal: 'db_discovery_incomplete', detail: NO_DB },
     })
     assert.equal(r.count('checkout_retried'), 1)
     assert.equal(r.count('attach_databaseless_settled'), 0)

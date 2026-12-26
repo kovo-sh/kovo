@@ -6,21 +6,23 @@
  * veto behind a fixed first one). Run it before spending a live Canary smoke on a kernel/prove fix.
  *
  * Inputs: `--sqlite <db...>` and/or `--runs-dir <dir>` (every `kovo.sqlite` below it); with neither, the most recently
- * modified `~/runs/org-bench/*-canary*` directory. Exit 0 ok, 1 regression under `--fail-on-regression`, 2 error.
+ * modified canary directory (`lib/kis-canary-runs-dir.mts`). Exit 0 ok, 1 regression under `--fail-on-regression`, 1 any
+ * drift under `--fail-on-drift` (a flip, regression or veto shift, or a snapshot that no longer reads), 2 error.
  */
-import { lstatSync, readdirSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { parseArgs } from 'node:util'
 import { redact } from '../src/server/redact.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { readKernelInputSnapshot } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { sqliteKisExchangeResolvers } from '../src/server/verify/replay/kis-v3-store-codec.ts'
-import { runDirOf, SQLITE_NAME } from './bench-trajectory-digest.mts'
-import { latestCanaryRunsDir } from './lib/kis-canary-runs-dir.mts'
+import { runDirOf } from './bench-trajectory-digest.mts'
+import { latestCanaryRunsDir, runSqliteFiles } from './lib/kis-canary-runs-dir.mts'
 
 const USAGE =
-  'Usage: node scripts/check-kis-flips.mts [--sqlite <db...>] [--runs-dir <dir>] [--json] [--fail-on-regression]'
+  'Usage: node scripts/check-kis-flips.mts [--sqlite <db...>] [--runs-dir <dir>] [--json] ' +
+  '[--fail-on-regression] [--fail-on-drift]'
 
 interface KisFlipChange {
   readonly kind: 'flip' | 'regression' | 'veto_shift'
@@ -146,17 +148,6 @@ function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void 
   }
 }
 
-function* sqliteFiles(root: string): Generator<string> {
-  const pending = [root]
-  while (pending.length > 0) {
-    const dir = pending.pop()!
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) pending.push(join(dir, entry.name))
-      else if (entry.isFile() && entry.name === SQLITE_NAME) yield join(dir, entry.name)
-    }
-  }
-}
-
 const topVeto = (v: Record<string, number>): string | null =>
   Object.entries(v).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null
 
@@ -170,7 +161,7 @@ function checkKisFlips(inputs: {
   }))
   if (inputs.runsDir !== null) {
     const root = resolve(inputs.runsDir)
-    for (const path of sqliteFiles(root)) targets.push({ path, root })
+    for (const path of runSqliteFiles(root)) targets.push({ path, root })
   }
   const byApp = new Map<string, Tally>()
   const changes: (KisFlipChange & { app: string })[] = []
@@ -269,6 +260,7 @@ function main(): number {
       'runs-dir': { type: 'string' },
       json: { type: 'boolean' },
       'fail-on-regression': { type: 'boolean' },
+      'fail-on-drift': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
     allowPositionals: true,
@@ -285,10 +277,12 @@ function main(): number {
   if (sqlite.length === 0 && runsDir === null) {
     runsDir = latestCanaryRunsDir()
     if (runsDir === null)
-      throw new Error('no --sqlite/--runs-dir given and no ~/runs/org-bench/*-canary* directory')
+      throw new Error('no --sqlite/--runs-dir given and no canary run directory')
   }
   const report = checkKisFlips({ sqlite, runsDir })
   process.stdout.write(`${values.json ? JSON.stringify({ runsDir, ...report }) : render(report)}\n`)
+  if (values['fail-on-drift'] && report.changes.length + report.totals.invalidSnapshots > 0)
+    return 1
   return values['fail-on-regression'] && report.totals.regressions > 0 ? 1 : 0
 }
 

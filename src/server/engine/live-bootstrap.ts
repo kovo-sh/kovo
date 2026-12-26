@@ -16,7 +16,6 @@ import type { HostFactLog } from '../host-fact-log.ts'
 import { declaredGridRoleOf } from '../core/auth/declared-grid-role.ts'
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
-import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import { assertNever } from '../run-status.ts'
 import type { LabRunner } from '../lab-runner.ts'
@@ -156,7 +155,6 @@ export interface LiveRunSession {
   readonly primaryOrigin: string
   readonly routes: GridRoute[]
   readonly repoDir: string | null
-  readonly sdlOperations: readonly GraphqlSdlOperation[]
   readonly confirmedOperations: ConfirmedOperationLedger // Tier 2: committed Tier 1 confirmations (lead selector)
   /** C32 W1: same-tenant live role-denial evidence (Plane-1 replay + swarm egress taps; both modes share it). */
   readonly liveRoleDenialLedger: LiveRoleDenialLedger

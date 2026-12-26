@@ -19,6 +19,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
 import { bash, progressOf, runRootOverCorpus } from './helpers/code-graph-root-run.ts'
+import { judgedSettlementOf } from './helpers/proof-settlement.ts'
 
 const TARGET = 'http://app-a.test'
 const sha256 = (value: unknown): string =>
@@ -82,7 +83,8 @@ function surface() {
     },
     prove: (method: string, path: string) => {
       const verdict = { outcome: 'open', reasonCode: null, receiptId: null } as const
-      const by = { oracle: 'intra_tenant_rbac', persona: 'alice', ...verdict }
+      const settlement = judgedSettlementOf(verdict.outcome)
+      const by = { oracle: 'intra_tenant_rbac', persona: 'alice', settlement, ...verdict }
       assert.equal(ledger.recordProve({ origin: TARGET, method, path, ...by }).kind, 'recorded')
     },
   }

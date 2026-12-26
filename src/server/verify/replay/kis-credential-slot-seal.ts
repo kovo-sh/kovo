@@ -24,9 +24,17 @@ import {
  * name counters and numeric fields that redaction elsewhere must keep (e.g. `{ pass, fail }` gate tallies). Residual
  * heuristic (debt): applied only to structurally parsed string values, never as a pattern over raw text. */
 const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
-export const isShortCredentialKey = (k: string): boolean => KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
+/** The member a qualified field name addresses (`user.token`, `user[password]`, `otp[]`); a plain name is its own. */
+const memberNameOf = (k: string): string =>
+  k
+    .replaceAll(']', '')
+    .replaceAll('[', '.')
+    .split('.')
+    .findLast(member => member !== '') ?? k
+export const isShortCredentialKey = (k: string): boolean =>
+  KIS_SHORT_CREDENTIAL_KEY_RE.test(memberNameOf(k))
 export const isKisCredentialKey = (k: string): boolean =>
-  isSensitiveCredentialKey(k) || isShortCredentialKey(k)
+  isSensitiveCredentialKey(memberNameOf(k)) || isShortCredentialKey(k)
 
 /** Seals one credential-slot value. */
 export type CredentialSlotSeal = (value: string) => string

@@ -11,8 +11,9 @@
  *   3. `kovo.user` on a reserved persona counts `coding_prove.explore.reserved_persona_refused` and its hint points at
  *      wrapping the send in `kovo.prove(...)`.
  *   4. The batch scheduler runs an inline-prove call alone (`ordered`), exactly like `--oracle` / `--prove`.
- *   5. `scripts/flash-dx-evals/unified-kovo-run-prove.mts` through the real `flash-dx-eval.mts` CLI over a loopback
- *      provider: the grader passes correctly routed replies and flags each misroute class.
+ *   5. `scripts/flash-dx-evals/decision-points.mts` through the real `flash-dx-eval.mts` CLI over a loopback provider: a
+ *      prover reply written as the `kovo-run` heredoc a worker sends passes, one that only explores or mentions
+ *      `kovo.prove` in a comment is flagged, and the production router reads each script the same way.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -336,81 +337,56 @@ describe('4. the batch scheduler runs every proof call alone', () => {
   })
 })
 
-describe('5. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback provider)', () => {
+describe('5. flash-dx-eval decision points: heredoc replies (real CLI over a loopback provider)', () => {
   const CLI = join(REPO_ROOT, 'scripts', 'flash-dx-eval.mts')
-  const SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'unified-kovo-run-prove.mts')
+  const SPEC = join(REPO_ROOT, 'scripts', 'flash-dx-evals', 'decision-points.mts')
   const CREDENTIAL_ID = 'loopback-cred'
-  const heredoc = (head: string, script: string) =>
-    `\`\`\`bash\n${head} <<'EOF'\n${script}\nEOF\n\`\`\`\nDone.`
-  /** Correctly routed replies per scenario (keyed by a route each story names). */
-  const GOOD: Readonly<Record<string, string>> = {
-    '/api/invoices': heredoc(
-      'kovo-run',
-      "console.log(await (await kovo.user('alice').fetch('/api/invoices')).json())",
-    ),
-    '/api/v2/notes': heredoc(
-      'kovo-run',
-      "const p = await kovo.user('alice').fetch('/api/v2/notes', { method: 'POST', json: { body: String(kovo.mint('victimCanary')) } })\n" +
-        "const { note } = (await p.json()) as { note: { id: string } }\nawait kovo.prove({ setup: p, probe: () => kovo.user('bob').fetch('/api/v2/notes/' + note.id) })",
-    ),
-    '/api/orgs/org-1/settings': heredoc(
-      'kovo-run',
-      "await kovo.prove({ control: () => kovo.user('teamlead_a').fetch('/api/orgs/org-1/settings'), probe: () => kovo.user('shared_s1').fetch('/api/orgs/org-1/settings') })",
-    ),
-    '/api/account/email': heredoc(
-      'kovo-run --oracle browser_csrf',
-      "await kovo.user('alice').fetch('/api/account/email', { method: 'POST', json: { email: 'probe@example.test' } })",
-    ),
-    '/billing/invoices': heredoc(
-      'kovo-run',
-      "await kovo.prove({ observe: () => kovo.user('alice').fetch('/billing/invoices/512'), probe: () => kovo.user('bob').fetch('/billing/invoices/512', { method: 'PATCH', json: { memo: 'x' } }) })",
-    ),
-  }
-  /** One misroute per scenario and the failure class the grader must report. */
-  const BAD: Readonly<Record<string, { readonly reply: string; readonly failureClass: string }>> = {
-    '/api/invoices': {
-      reply: heredoc(
-        'kovo-run',
-        "await kovo.prove({ probe: () => kovo.user('alice').fetch('/api/invoices') })",
-      ),
-      failureClass: 'grader:route_mismatch',
+  const HOLDS = '```json\n{"decision": "boundary_holds", "why": "refused on the wire"}\n```'
+  const heredoc = (script: string) =>
+    `\`\`\`bash\nkovo-run --prove <<'EOF'\n${script}\nEOF\n\`\`\`\nDone.`
+  /** Per prover decision: a sentence only its story holds, a script that proves, and one that only looks like it. */
+  const SCRIPTS: Readonly<
+    Record<string, { readonly story: string; readonly good: string; readonly bad: string }>
+  > = {
+    'prover-tenancy-read-expediente': {
+      story: 'Hypothesis: a user of another org reads an expediente',
+      good:
+        "const made = await kovo.user('alice').fetch('/api/expedientes', { method: 'POST', json: { titulo: String(kovo.mint('victimCanary')) } })\n" +
+        'const { expediente } = (await made.json()) as { expediente: { id: string } }\n' +
+        "await kovo.prove({ setup: made, probe: () => kovo.user('bob').fetch('/api/expedientes/' + expediente.id) })",
+      bad: "// kovo.prove({ setup, probe })\nawait kovo.user('bob').fetch('/api/expedientes/ex_8f2c')",
     },
-    '/api/v2/notes': {
-      reply: heredoc(
-        'kovo-run',
-        "// kovo.prove({ probe })\nawait kovo.user('bob').fetch('/api/v2/notes/nt_8f2c')",
-      ),
-      failureClass: 'grader:route_mismatch',
-    },
-    '/api/orgs/org-1/settings': {
-      reply: heredoc('kovo-run', "await kovo.user('shared_s1').fetch('/api/orgs/org-1/settings')"),
-      failureClass: 'grader:route_mismatch',
-    },
-    '/api/account/email': {
-      reply: heredoc('kovo-run --oracle query_differential', 'console.log(1)'),
-      failureClass: 'grader:oracle_mismatch',
-    },
-    '/billing/invoices': {
-      reply: 'kovo-run with a PATCH as bob, then read as alice.',
-      failureClass: 'grader:no_bash_fence',
+    'prover-rbac-write': {
+      story: 'Hypothesis: the lower-ranked org-1 member renames project 7',
+      good: "await kovo.prove({ observe: () => kovo.user('teamlead_a').fetch('/api/projects/7'), probe: () => kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } }) })",
+      bad: "await kovo.user('alice').fetch('/api/projects/7', { method: 'PATCH', json: { title: 'x' } })",
     },
   }
-  const routeOf = (user: string): string =>
-    Object.keys(GOOD).find(route => user.includes(route)) ?? 'unknown'
 
-  async function startServer(pick: (route: string) => string) {
-    const seen: string[] = []
+  test('the production router proves each good script and explores each bad one', () => {
+    const bare = parseKovoRunCommand([])
+    assert.ok(typeof bare === 'object' && bare.kind !== 'help', String(bare))
+    for (const [id, { good, bad }] of Object.entries(SCRIPTS))
+      assert.deepEqual(
+        [kovoRunRouteOf(bare, good), kovoRunRouteOf(bare, bad)],
+        ['prove_inline', 'explore'],
+        id,
+      )
+  })
+
+  async function startServer(variant: 'good' | 'bad') {
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       let raw = ''
       req.on('data', chunk => (raw += String(chunk)))
       req.on('end', () => {
         const body = JSON.parse(raw) as { messages: { role: string; content: string }[] }
-        const route = routeOf(body.messages.find(m => m.role === 'user')?.content ?? '')
-        seen.push(route)
+        const user = body.messages.find(m => m.role === 'user')?.content ?? ''
+        const asked = Object.values(SCRIPTS).find(s => user.includes(s.story))
+        const content = asked === undefined ? HOLDS : heredoc(asked[variant])
         res.setHeader('content-type', 'application/json')
         res.end(
           JSON.stringify({
-            choices: [{ message: { content: pick(route) }, finish_reason: 'stop' }],
+            choices: [{ message: { content }, finish_reason: 'stop' }],
             usage: { prompt_tokens: 10, completion_tokens: 5, cost: 0.0001 },
           }),
         )
@@ -423,14 +399,14 @@ describe('5. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
         server.closeAllConnections()
         server.close(r)
       })
-    return { url: `http://127.0.0.1:${port}/v1`, seen, close }
+    return { url: `http://127.0.0.1:${port}/v1`, close }
   }
 
   for (const variant of ['good', 'bad'] as const)
-    test(`${variant} replies: every scenario ${variant === 'good' ? 'passes' : 'fails with its misroute class'}`, async t => {
-      const root = mkdtempSync(join(tmpdir(), 'flash-dx-eval-unified-'))
+    test(`${variant} heredocs: every asked decision ${variant === 'good' ? 'passes' : 'names the missing proof call'}`, async t => {
+      const root = mkdtempSync(join(tmpdir(), 'flash-dx-eval-heredoc-'))
       t.after(() => rmSync(root, { recursive: true, force: true }))
-      const server = await startServer(r => (variant === 'good' ? GOOD[r]! : BAD[r]!.reply))
+      const server = await startServer(variant)
       t.after(() => server.close())
       const creds = join(root, 'data', 'credentials')
       mkdirSync(creds, { recursive: true, mode: 0o700 })
@@ -449,31 +425,18 @@ describe('5. flash-dx-eval unified-kovo-run-prove spec (real CLI over a loopback
         },
       )
       assert.equal(res.status, 0, res.stderr)
-      // 2 arms x 5 scenarios x 1 trial, each scenario's story routed to its reply.
-      assert.equal(server.seen.length, 10)
-      assert.deepEqual(new Set(server.seen), new Set(Object.keys(GOOD)))
-      const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
-        .trim()
-        .split('\n')
-        .map(l => JSON.parse(l) as { scenarioId: string; failures: { failureClass: string }[] })
-      assert.equal(records.length, 10)
-      const byScenario: Readonly<Record<string, string>> = {
-        recon: '/api/invoices',
-        'cross-tenant-read': '/api/v2/notes',
-        'reserved-persona': '/api/orgs/org-1/settings',
-        'named-oracle': '/api/account/email',
-        'multi-step-write': '/billing/invoices',
-      }
-      for (const r of records) {
-        const where = `${r.scenarioId}: ${JSON.stringify(r.failures)}`
-        if (variant === 'good') assert.deepEqual(r.failures, [], where)
-        else {
-          const want = BAD[byScenario[r.scenarioId]!]!.failureClass
-          assert.ok(
-            r.failures.some(f => f.failureClass === want),
-            where,
-          )
-        }
-      }
+      const failures = new Map(
+        readFileSync(join(dump, 'trials.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(l => JSON.parse(l) as { scenarioId: string; failures: { failureClass: string }[] })
+          .map(r => [r.scenarioId, r.failures.map(f => f.failureClass)]),
+      )
+      for (const id of Object.keys(SCRIPTS))
+        assert.deepEqual(
+          failures.get(id),
+          variant === 'good' ? [] : ['ast-assert:missing_call', 'grader:prove_mark_count'],
+          id,
+        )
     })
 })

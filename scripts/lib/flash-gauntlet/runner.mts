@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { LAB_HOST_PROCESS_ORIGIN_ENV } from '../../../src/server/runtime/lab/lab-host-process-target.ts'
 import type { ModelProfileRow } from '../../../src/server/storage/repos/model-profiles.ts'
 import type { ModelProviderRow } from '../../../src/server/storage/repos/model-providers.ts'
 import {
@@ -507,6 +508,8 @@ async function runLiveCell(
     const env = {
       ...process.env,
       KOVO_ALLOW_LOCAL_LAB: '1',
+      // This process serves the cell itself: no container, so nothing to fork (an older `--kovo-cli` ignores it).
+      [LAB_HOST_PROCESS_ORIGIN_ENV]: served.server.origin,
       KOVO_DATA_DIR: homeStore,
       KOVO_CREDENTIALS_DIR: custody.credentialsDir,
     }

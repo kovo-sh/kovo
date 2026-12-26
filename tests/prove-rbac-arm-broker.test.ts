@@ -5,6 +5,7 @@
  * probe outranks) settles before the broker sends anything, while an equal-rank `resource_scoped_rbac` control confirms.
  */
 import assert from 'node:assert/strict'
+import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { test } from 'node:test'
 import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
@@ -359,7 +360,7 @@ test('resource_scoped_rbac: an equal-rank control arm still confirms (no global 
     privControl: control,
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: MARK,
+    mutationMarker: carriedMarkerForTest(MARK),
     tenantGlobalWitnesses: [],
     selfTokensOf: p => [p],
     quiesce: () => ({
