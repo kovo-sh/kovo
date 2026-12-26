@@ -50,12 +50,13 @@ export async function discoverLabForkLiveDbs(
   const expanded = await expandServerSiblingDatabases(found.conns, exec, signal)
   if (expanded.gaps.length === 0) return { kind: 'discovered', conns: expanded.conns }
   const reason = 'db_sibling_discovery_gap'
-  const candidates = await surveyDbCandidates(found.conns, exec, signal)
-  if (candidates.length === 0) return { kind: 'gaps', reason, gaps: expanded.gaps }
+  const candidates = await surveyDbCandidates(found.conns, exec, signal, new Map())
+  if (candidates.length === 0)
+    return { kind: 'gaps', reason, gaps: expanded.gaps.map(g => g.detail) }
   const conns = candidates.map(c => c.conn)
   const served = await expandServerSiblingDatabases(conns, exec, signal)
   return served.gaps.length > 0
-    ? { kind: 'gaps', reason, gaps: served.gaps }
+    ? { kind: 'gaps', reason, gaps: served.gaps.map(g => g.detail) }
     : { kind: 'discovered', conns: served.conns }
 }
 

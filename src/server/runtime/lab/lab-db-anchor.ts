@@ -2,7 +2,7 @@
  * Lab DB anchor (`layer: runtime`, `lab-db-plant-startup.ts` sibling): which containers hold the lab's databases and
  * how the host logs in to each, from engine-attested container metadata only (no app, table or path wordlists):
  *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts`, RAM mounts and network endpoints (each endpoint's
- *     engine-attested DNS names: `Aliases` / `DNSNames`);
+ *     engine-attested DNS names: `Aliases` / `DNSNames`), or the typed `unreadable` every caller reports as a gap;
  *   - `dsnAliasAnchors`: a DB container outside the compose project (a separate stack, an external network) that a
  *     project container's env names by one of its DNS aliases on a network both are attached to. An env value names a
  *     container only through the host of its DSN wire syntax (`readDsn`): a URL authority's host(s), or a value that is
@@ -25,6 +25,7 @@
  * short ids and network ids only, and every detail leaving the plant is scrubbed of the resolved passwords.
  */
 import { posix } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { DRIVERS } from './db-engine/driver.ts'
 import { decodeStreamQuery, textOf } from './db-engine/stream.ts'
 import { sqlRunner } from './db-plant-read-session.ts'
@@ -38,23 +39,49 @@ import {
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
- * Why a lab DB candidate never reached planting: a `_FILE` secret the host refused to read, a DSN alias answered by
- * several outside containers, a DSN that may dial an outside container in a way the host does not read, a candidate DB whose catalog / files could not be reached, a reached catalog with no
- * table, or a container that names no DB engine at all (env contract, SQLite file).
+ * A fact of the lab's configuration, the same on every discovery: a `_FILE` secret the host refused to read, a DSN
+ * alias answered by several outside containers, a DSN that may dial an outside container in a way the host does not
+ * read, a server listed only by an app login that sees its own databases, a database name its client would read as a
+ * connection string, a reached catalog with no table, or a container that names no DB engine at all (env contract,
+ * SQLite file).
  */
-export type LabDbGapReason =
+export type StandingLabDbGapReason =
   | 'secret_file_refused'
   | 'alias_ambiguous'
   | 'dsn_unread'
-  | 'db_unreachable'
+  | 'app_login_only'
+  | 'database_name_refused'
   | 'no_tables'
   | 'no_engine_env'
 
-/** One typed gap; `detail` is value-free (env keys, short ids, network ids, in-container paths). */
-export interface LabDbGap {
-  readonly reason: LabDbGapReason
+/** A read that failed this time: the outside containers' endpoints, or a candidate DB (its container, catalog, files). */
+export type TransientLabDbGapReason = 'neighbours_unread' | 'db_unreachable'
+
+/** Why a lab DB candidate never reached planting. */
+export type LabDbGapReason = StandingLabDbGapReason | TransientLabDbGapReason
+
+/** A gap the next discovery may close: no result holding one is ever kept for the run. */
+export interface TransientLabDbGap {
+  readonly permanence: 'transient'
+  readonly reason: TransientLabDbGapReason
   readonly detail: string
 }
+
+/** One typed gap; `detail` is value-free (env keys, short ids, network ids, in-container paths). */
+export type LabDbGap =
+  | {
+      readonly permanence: 'standing'
+      readonly reason: StandingLabDbGapReason
+      readonly detail: string
+    }
+  | TransientLabDbGap
+
+/** The `db_unreachable` gap of a candidate DB that did not answer this time. */
+export const dbUnreachable = (detail: string): TransientLabDbGap => ({
+  permanence: 'transient',
+  reason: 'db_unreachable',
+  detail,
+})
 
 /** One network endpoint of a container: the network's id and the DNS names the engine answers for it there. */
 export interface NetworkEndpoint {
@@ -96,26 +123,32 @@ function parseEndpoints(raw: unknown): NetworkEndpoint[] {
   })
 }
 
+/** One container's metadata, or the engine's answer that is no container document (its databases are unknown). */
+export type ContainerMetaRead =
+  | { readonly kind: 'inspected'; readonly meta: ContainerMeta }
+  | { readonly kind: 'unreadable'; readonly id: string; readonly detail: string }
+
 /** One container's metadata through ONE admitted `inspect --format` argv. */
 export async function inspectContainerMeta(
   exec: DbPlantExecutor,
   id: string,
   signal: AbortSignal,
-): Promise<ContainerMeta | null> {
+): Promise<ContainerMetaRead> {
   const format =
     '[{{json .Name}},{{json .Config.Env}},{{json .Config.WorkingDir}},{{json .Mounts}},' +
     '{{json .NetworkSettings.Networks}},{{json .HostConfig.Tmpfs}},{{json .HostConfig.IpcMode}}]'
   const raw = JSON.parse(
     (await run(exec, ['inspect', '--type', 'container', '--format', format, id], signal)).trim(),
   ) as unknown
-  if (!Array.isArray(raw)) return null
+  if (!Array.isArray(raw))
+    return { kind: 'unreadable', id, detail: `inspect@${shortId(id)}: no container document` }
   const [name, envList, workdir, mounts, networks, tmpfs, ipcMode] = raw as unknown[]
   const env = new Map<string, string>()
   for (const kv of Array.isArray(envList) ? envList : []) {
     if (typeof kv !== 'string' || !kv.includes('=')) continue
     env.set(kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1))
   }
-  return {
+  const meta: ContainerMeta = {
     id,
     name: typeof name === 'string' ? name.slice(name.startsWith('/') ? 1 : 0) : id,
     env,
@@ -124,6 +157,7 @@ export async function inspectContainerMeta(
     ram: parseRamMounts(tmpfs, ipcMode),
     endpoints: parseEndpoints(networks),
   }
+  return { kind: 'inspected', meta }
 }
 
 // ------------------------------------------------------------------------------------------------ DSN aliases
@@ -232,7 +266,8 @@ export function readDsn(value: string): DsnReading {
  * The DB containers outside the compose project that a project container's env names by a DNS alias on a shared
  * network (module doc), each inspected in full, plus the typed `alias_ambiguous` and `dsn_unread` gaps. Lists each project network's
  * containers by ONE `ps --filter network=<id>` and reads the outside ones' endpoints by ONE batched `inspect`; an
- * unreadable listing refuses every outside anchor (fail closed). `excludeContainerIds` are the host-attested bridge
+ * unreadable listing refuses every outside anchor (fail closed) as the transient `neighbours_unread` gap, and an anchored
+ * container that cannot be inspected is a `db_unreachable` one. `excludeContainerIds` are the host-attested bridge
  * sidecars (`KOVO_LAB_SENSORS_FILE` `bridgePeers`; the engine's full ids, or their 12-char short form).
  */
 export async function dsnAliasAnchors(
@@ -274,7 +309,8 @@ export async function dsnAliasAnchors(
   } catch (err) {
     signal.throwIfAborted()
     const detail = `shared-network endpoints of ${ids.length} outside container(s) unreadable: ${errText(err)}`
-    return { anchored: [], gaps: [{ reason: 'alias_ambiguous', detail }] }
+    const gap = { permanence: 'transient', reason: 'neighbours_unread', detail } as const
+    return { anchored: [], gaps: [gap] }
   }
   const holdersOf = (meta: ContainerMeta, token: string): string[] => {
     const holders = new Set<string>()
@@ -304,7 +340,8 @@ export async function dsnAliasAnchors(
       if (reading.kind === 'unread') {
         // The authority it shows may not be what it dials: nothing is anchored, and the caller is told.
         const detail = `${key} of ${shortId(meta.id)} may dial an outside container: its DSN is not understood`
-        if (mayDialOutside(meta, value)) gaps.push({ reason: 'dsn_unread', detail })
+        if (mayDialOutside(meta, value))
+          gaps.push({ permanence: 'standing', reason: 'dsn_unread', detail })
         continue
       }
       for (const token of reading.hosts) {
@@ -314,6 +351,7 @@ export async function dsnAliasAnchors(
         if (holders.length === 1) anchors.add(holders[0]!)
         else
           gaps.push({
+            permanence: 'standing',
             reason: 'alias_ambiguous',
             detail:
               `${key} of ${shortId(meta.id)} names ${holders.length} outside containers on a shared network ` +
@@ -323,8 +361,9 @@ export async function dsnAliasAnchors(
     }
   const anchored: ContainerMeta[] = []
   for (const id of [...anchors].sort()) {
-    const meta = await inspectContainerMeta(exec, id, signal)
-    if (meta !== null) anchored.push(meta)
+    const read = await inspectContainerMeta(exec, id, signal)
+    if (read.kind === 'inspected') anchored.push(read.meta)
+    else gaps.push(dbUnreachable(read.detail))
   }
   return { anchored, gaps }
 }
@@ -509,18 +548,26 @@ export async function serverConnection(
   return found.kind === 'none' ? second() : found
 }
 
-/** A server-engine login allowed to change the engine's global query-log settings (`target-log-reader.ts`). */
+/**
+ * A server's admin login, or the app login when no admin one is attested: it may lack any global privilege and sees
+ * only the databases granted to it, so no listing it answers is whole.
+ */
 export type AdminDbLogin =
   | {
       readonly kind: 'admin'
       readonly conn: ServerConn
+    }
+  | {
+      readonly kind: 'app_login_only'
+      readonly conn: ServerConn
+      readonly why: 'root_password_unattested' | 'container_undocumented'
     }
   | { readonly kind: 'refused'; readonly detail: string }
 
 /**
  * The admin login of a lab DB connection, from the same official-image env contract: Postgres's `POSTGRES_USER` is the
  * cluster superuser, so its connection is already admin; MySQL / MariaDB try the `root` rung first (`*_ROOT_PASSWORD`,
- * also via `_FILE`) and fall back to the app login (a missing global privilege then fails the arm, never guessed).
+ * also via `_FILE`), else name the app login as what it is (`app_login_only`).
  */
 export async function resolveAdminDbConnection(
   conn: ServerConn,
@@ -528,15 +575,17 @@ export async function resolveAdminDbConnection(
   signal: AbortSignal,
 ): Promise<AdminDbLogin> {
   if (conn.engine === 'postgres') return { kind: 'admin', conn }
-  const meta = await inspectContainerMeta(exec, conn.container, signal)
-  if (meta === null) return { kind: 'admin', conn }
+  const read = await inspectContainerMeta(exec, conn.container, signal)
+  if (read.kind === 'unreadable')
+    return { kind: 'app_login_only', conn, why: 'container_undocumented' }
   const keys =
     conn.engine === 'mariadb'
       ? ['MARIADB_ROOT_PASSWORD', 'MYSQL_ROOT_PASSWORD']
       : ['MYSQL_ROOT_PASSWORD']
-  const root = await firstEnvValue(meta, keys, exec, signal)
+  const root = await firstEnvValue(read.meta, keys, exec, signal)
   if (root.kind === 'refused') return root
-  if (root.kind === 'absent') return { kind: 'admin', conn }
+  if (root.kind === 'absent')
+    return { kind: 'app_login_only', conn, why: 'root_password_unattested' }
   return {
     kind: 'admin',
     conn: { ...conn, user: 'root', auth: { kind: 'password_env', password: root.value } },
@@ -550,8 +599,11 @@ type ServerConn = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' 
 export interface ServerSiblingExpansion {
   /** Every input connection, then each server's sibling databases, deduplicated per `(container, database)`. */
   readonly conns: readonly DbConnection[]
-  /** Servers whose databases could not be listed and database names that are not plain (each a detail line). */
-  readonly gaps: readonly string[]
+  /**
+   * Servers whose databases could not be listed, database names that are not plain, and servers listed by an app login
+   * only (`app_login_only`: `conns` holds every database it sees, and the server may hold others).
+   */
+  readonly gaps: readonly LabDbGap[]
 }
 
 /** The `(container, database)` identity of a connection. */
@@ -560,23 +612,42 @@ export const connKey = (conn: DbConnection): string =>
 
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
+/** A server's other user databases as one login lists them, or the standing refusal of the login that would. */
+type OtherDatabases<C extends ServerConn> =
+  | { readonly kind: 'listed'; readonly conns: readonly C[]; readonly by: 'whole_server' | 'app' }
+  | { readonly kind: 'refused'; readonly detail: string }
+
 /**
  * The server's other user databases (sorted), each opened by the login that sees every one of them: a MySQL-family app
- * login sees and reads only its own, `root` all of them when `*_ROOT_PASSWORD` is attested. An error never echoes that
- * login's password.
+ * login sees and reads only its own (`by: 'app'`), `root` all of them when `*_ROOT_PASSWORD` is attested. A failed
+ * read throws, and its error never echoes that login's password.
  */
 async function listOtherDatabases<C extends ServerConn>(
   conn: C,
   exec: DbPlantExecutor,
   signal: AbortSignal,
-): Promise<C[]> {
+): Promise<OtherDatabases<C>> {
   const { databases } = DRIVERS[conn.engine].catalog
-  if (databases.kind === 'file_scoped') return []
+  if (databases.kind === 'file_scoped') return { kind: 'listed', conns: [], by: 'whole_server' }
   let login = conn
+  let by: 'whole_server' | 'app' = 'whole_server'
   if (databases.login === 'admin') {
     const admin = await resolveAdminDbConnection(conn, exec, signal)
-    if (admin.kind === 'refused') throw new Error(`admin login refused: ${admin.detail}`)
-    login = { ...conn, user: admin.conn.user, auth: admin.conn.auth }
+    switch (admin.kind) {
+      case 'refused':
+        return { kind: 'refused', detail: `admin login refused: ${admin.detail}` }
+      case 'app_login_only':
+        // An undocumented container may still attest a root login: this read failed, the next one may not.
+        if (admin.why === 'container_undocumented')
+          throw new Error('admin login unknown: the engine returned no container document')
+        by = 'app'
+        break
+      case 'admin':
+        login = { ...conn, user: admin.conn.user, auth: admin.conn.auth }
+        break
+      default:
+        return assertNever(admin, 'AdminDbLogin')
+    }
   }
   const { others } = databases
   let out: string
@@ -586,10 +657,11 @@ async function listOtherDatabases<C extends ServerConn>(
     signal.throwIfAborted()
     throw new Error(redactSecrets(errText(err), [conn, login]), { cause: err })
   }
-  return decodeStreamQuery(others, out, 'databases')
+  const conns = decodeStreamQuery(others, out, 'databases')
     .map(r => textOf(r, 'n', 'databases'))
     .sort(byCodePoint)
     .map(database => ({ ...login, database }))
+  return { kind: 'listed', conns, by }
 }
 
 /** Whether `conn`'s client opens `name` as a database, never as a connection string. */
@@ -601,27 +673,35 @@ function isPlainDatabaseName(conn: ServerConn, name: string): boolean {
 /** The databases of a server whose env names none, or why the host knows none of them (value-free). */
 export type CatalogDatabases =
   | { readonly kind: 'listed'; readonly conns: readonly MysqlServerLogin[] }
-  | { readonly kind: 'unlisted'; readonly detail: string }
+  | { readonly kind: 'unlisted'; readonly gap: LabDbGap }
 
 /**
  * Every non-system database of the server `login` opens at `information_schema` (`catalog_login`), one connection each
- * and never `information_schema` itself. A failed listing, or a server holding no user database yet, is `unlisted`.
+ * and never `information_schema` itself. A failed listing, or a server holding no user database yet, is `unlisted`. A
+ * listing by an app login is not whole: every reader expands these connections through `expandServerSiblingDatabases`,
+ * which records that `app_login_only` gap.
  */
 export async function catalogDatabaseConnections(
   login: MysqlServerLogin,
   exec: DbPlantExecutor,
   signal: AbortSignal,
 ): Promise<CatalogDatabases> {
-  let conns: MysqlServerLogin[]
+  let found: OtherDatabases<MysqlServerLogin>
   try {
-    conns = await listOtherDatabases(login, exec, signal)
+    found = await listOtherDatabases(login, exec, signal)
   } catch (err) {
     signal.throwIfAborted()
-    return { kind: 'unlisted', detail: redactSecrets(`databases: ${errText(err)}`, [login]) }
+    const detail = redactSecrets(`databases: ${errText(err)}`, [login])
+    return { kind: 'unlisted', gap: dbUnreachable(detail) }
   }
-  return conns.length === 0
-    ? { kind: 'unlisted', detail: 'the server lists no user database' }
-    : { kind: 'listed', conns }
+  if (found.kind === 'refused') {
+    const detail = `databases: ${found.detail}`
+    const gap = { permanence: 'standing', reason: 'secret_file_refused', detail } as const
+    return { kind: 'unlisted', gap }
+  }
+  return found.conns.length === 0
+    ? { kind: 'unlisted', gap: dbUnreachable('the server lists no user database') }
+    : { kind: 'listed', conns: found.conns }
 }
 
 /**
@@ -629,8 +709,8 @@ export async function catalogDatabaseConnections(
  * image's default database keeps its tables in another database of the SAME server, so every reader of the lab's
  * databases expands each connection through this one path: names from the engine catalog only
  * (`DbEngineCatalog.databases`), each sibling under the login that listed it, deduplicated per `(container, database)`. A
- * server whose databases cannot be listed, or a name its client would read as a connection string, is a `gaps` entry:
- * the caller decides whether that gap refuses (it never silently shrinks the candidates).
+ * server whose databases cannot be listed, or only by an app login that sees its own, or a name its client would read as
+ * a connection string, is a `gaps` entry: the caller decides whether that gap refuses (it never silently shrinks the candidates).
  */
 export async function expandServerSiblingDatabases(
   conns: readonly DbConnection[],
@@ -638,23 +718,35 @@ export async function expandServerSiblingDatabases(
   signal: AbortSignal,
 ): Promise<ServerSiblingExpansion> {
   const byKey = new Map<string, DbConnection>()
-  const gaps: string[] = []
+  const gaps: LabDbGap[] = []
+  const appListed = new Set<string>()
   for (const conn of conns) if (!byKey.has(connKey(conn))) byKey.set(connKey(conn), conn)
   for (const conn of conns) {
     if (conn.engine === 'sqlite') continue
-    let others: ServerConn[]
+    const at = `${conn.engine}@${conn.container}`
+    let others: OtherDatabases<ServerConn>
     try {
       others = await listOtherDatabases(conn, exec, signal)
     } catch (err) {
       signal.throwIfAborted()
-      gaps.push(`${conn.engine}@${conn.container} databases: ${errText(err)}`)
+      gaps.push(dbUnreachable(`${at} databases: ${errText(err)}`))
       continue
     }
-    for (const sibling of others) {
+    if (others.kind === 'refused') {
+      const detail = `${at} databases: ${others.detail}`
+      gaps.push({ permanence: 'standing', reason: 'secret_file_refused', detail })
+      continue
+    }
+    // One gap per server, however many of its databases are candidates.
+    if (others.by === 'app' && !appListed.has(at)) {
+      appListed.add(at)
+      const detail = `${at} databases: listed by an app login only (no root password attested)`
+      gaps.push({ permanence: 'standing', reason: 'app_login_only', detail })
+    }
+    for (const sibling of others.conns) {
       if (!isPlainDatabaseName(conn, sibling.database)) {
-        gaps.push(
-          `${conn.engine}@${conn.container}: database name ${sibling.database} is not plain`,
-        )
+        const detail = `${at}: database name ${sibling.database} is not plain`
+        gaps.push({ permanence: 'standing', reason: 'database_name_refused', detail })
         continue
       }
       if (!byKey.has(connKey(sibling))) byKey.set(connKey(sibling), sibling)
@@ -677,8 +769,11 @@ export function labDbSkipReason(
   if (containers === 0) return 'no_db_container'
   const has = (reason: LabDbGapReason): boolean => gaps.some(g => g.reason === reason)
   if (has('alias_ambiguous')) return 'alias_ambiguous'
+  if (has('neighbours_unread')) return 'neighbours_unread'
   if (has('secret_file_refused')) return 'secret_file_refused'
   if (has('db_unreachable')) return 'db_unreachable'
+  if (has('database_name_refused')) return 'database_name_refused'
+  if (has('app_login_only')) return 'app_login_only'
   if (has('dsn_unread')) return 'dsn_unread'
   if (has('no_tables')) return 'no_tables'
   return 'no_engine_env'

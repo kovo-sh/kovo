@@ -29,6 +29,7 @@
  *     replication group (`STANDALONE_ARGS`). It serves `<server> --no-defaults <live flags> --init-file
  *     --datadir --port --bind-address=* --socket`, ready once the image's own admin tool answers `ping` over TCP.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import type { DbPlantExecutor } from './db-plant.ts'
@@ -372,6 +373,27 @@ async function runningWriteRefusals(
   return [...running].map(([name, value]) => `SET GLOBAL ${name} = ${literal(value)};`)
 }
 
+/**
+ * The login the server's settings are read through. An app login is no admin: the server itself refuses it each
+ * privileged read (which throws), and its partial database listing refuses the fork (`userDatabases`).
+ */
+async function engineLogin(
+  exec: DbPlantExecutor,
+  live: MysqlLiveConnection,
+  signal: AbortSignal,
+): Promise<MysqlLiveConnection> {
+  const admin = await resolveAdminDbConnection(live, exec, signal)
+  switch (admin.kind) {
+    case 'admin':
+    case 'app_login_only':
+      return { ...admin.conn, engine: live.engine }
+    case 'refused':
+      throw new Error(`lab fork mysql: admin login of ${live.container} refused: ${admin.detail}`)
+    default:
+      return assertNever(admin, 'AdminDbLogin')
+  }
+}
+
 /** The server's own settings, binaries, flags and accounts; any odd answer throws. */
 async function inspectMysqlEngine(input: {
   readonly exec: DbPlantExecutor
@@ -380,10 +402,7 @@ async function inspectMysqlEngine(input: {
   readonly signal: AbortSignal
 }): Promise<ClonedServerEngineFacts<MysqlEngineFacts>> {
   const { exec, live, run, signal } = input
-  const admin = await resolveAdminDbConnection(live, exec, signal)
-  if (admin.kind === 'refused')
-    throw new Error(`lab fork mysql: admin login of ${live.container} refused: ${admin.detail}`)
-  const login: MysqlLiveConnection = { ...admin.conn, engine: live.engine }
+  const login = await engineLogin(exec, live, signal)
   const bin = (kind: 'client' | 'dump' | 'admin'): Promise<string> =>
     resolveMysqlFamilyBin(exec, live.container, live.engine, kind, signal)
   const [clientBin, dumpBin, adminBin] = [
@@ -447,7 +466,10 @@ async function userDatabases(
   signal: AbortSignal,
 ): Promise<string[]> {
   const { conns, gaps } = await expandServerSiblingDatabases(members, exec, signal)
-  if (gaps.length > 0) throw new Error(`lab fork mysql: database listing gaps: ${gaps.join('; ')}`)
+  if (gaps.length > 0) {
+    const details = gaps.map(g => g.detail).join('; ')
+    throw new Error(`lab fork mysql: database listing gaps: ${details}`)
+  }
   const names = new Set<string>()
   for (const conn of conns) {
     if (conn.engine === 'sqlite') continue

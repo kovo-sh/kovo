@@ -41,17 +41,19 @@ interface Lab {
   readonly webBins?: readonly string[]
   readonly listingFails?: boolean
   readonly dbUp?: boolean
+  readonly rootAttested?: boolean
 }
 
 /** A web container with `POSTGRES_HOST=db` beside a MySQL server whose app schema lives in `billing`. */
 function lab(options: Lab = {}): { readonly exec: DbPlantExecutor; readonly sql: string[][] } {
   const { webProcesses = WEB_PROCESSES, webBins = [], listingFails = false, dbUp = true } = options
+  const { rootAttested = true } = options
   const sql: string[][] = []
   const env = {
     [WEB]: ['POSTGRES_HOST=db', 'POSTGRES_USER=app'],
     [DB]: [
       ...['MYSQL_DATABASE=appdb', 'MYSQL_USER=app', `MYSQL_PASSWORD=${APP_PW}`],
-      `MYSQL_ROOT_PASSWORD=${ROOT_PW}`,
+      ...(rootAttested ? [`MYSQL_ROOT_PASSWORD=${ROOT_PW}`] : []),
     ],
   }
   const missing = (bin: string): never => {
@@ -139,6 +141,13 @@ describe('introspect-first lab DB discovery', () => {
     const reason = await reasonOf(exec)
     assert.match(reason, new RegExp(`^lab_db_discovery_failed: mysql@${DB} databases: .*1045`, 's'))
     assert.ok(!reason.includes(ROOT_PW) && !reason.includes(APP_PW), 'value-free detail')
+    const fork = await discoverLabForkLiveDbs(exec, SCOPE, signal)
+    assert.equal(fork.kind === 'gaps' && fork.reason, 'db_sibling_discovery_gap')
+  })
+
+  test('a server only its app login lists refuses whole-lab reads and forks, naming why', async () => {
+    const { exec } = lab({ rootAttested: false })
+    assert.match(await reasonOf(exec), /^database_unverified; app_login_only: mysql@/)
     const fork = await discoverLabForkLiveDbs(exec, SCOPE, signal)
     assert.equal(fork.kind === 'gaps' && fork.reason, 'db_sibling_discovery_gap')
   })
