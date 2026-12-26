@@ -1,7 +1,8 @@
 // @kernel
 /**
  * recall-9d49b0a026: a JSON member name a foreign-fork grant and an owner exchange share is the app's schema, not a value
- * the grant handed over. A name that is an id (a value on either side, or one principal_a holds) still vetoes.
+ * the grant handed over. A name that is a value on either side, one principal_a holds, or one that is more than letters
+ * and `_` (it may key a map by id: P0 pmr-c9d4e12b723d) still vetoes.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -18,6 +19,7 @@ import {
 import { mapTenancyExchanges } from './helpers/tenancy-exchange-map.ts'
 
 const PIN = 'r305-p49ffv-assignee-keyed-map-in-owner-response-fp'
+const KEY_ONLY_PIN = 'r305-pmr-id-keyed-map-both-sides-c9d4e12b723d-fp'
 const USER = 'usr_Qm4Tz8Lw'
 type Json = Readonly<Record<string, unknown>>
 /** The pin with the upload on fork A and the round on fork B; the bodies' extra members replaced. */
@@ -43,7 +45,7 @@ const vetoes = (v: ReturnType<typeof verdict>): void => {
 }
 
 describe('JSON member names shared across forks', () => {
-  for (const name of ['notificationPreferences', 'billingAddressLine2', 'oauth2_client_ref'])
+  for (const name of ['notificationPreferences', 'billing_address_line'])
     it(`TP: ${name} on both sides confirms`, () => {
       for (const body of [
         `{"${name}":null}`,
@@ -68,6 +70,23 @@ describe('an id used as a JSON member name', () => {
     vetoes(verdict(`{"${USER}":{}}`, { assignee: USER }))
     vetoes(verdict(`{"${USER}":{}}`, {}, { recipient: USER }))
     vetoes(verdict(`{"${USER}":{}}`, { slots: { [USER]: 'primary' } }, {}, { assignee: USER }))
+  })
+  it('FP: an id both sides show only as a member name vetoes (P0 pmr-c9d4e12b723d)', () => {
+    assert.equal(
+      `tenancy_canary/${pinnedVerdict(pinnedCase(KEY_ONLY_PIN)).rejectedBy}`,
+      pinSignature(KEY_ONLY_PIN).signature,
+    )
+    for (const id of [USER, 'casey-morgan-whitfield', 'billingAddressLine2']) {
+      const map = { slots: { [id]: 'primary' } }
+      vetoes(verdict(`{"uploads":{"${id}":1}}`, map))
+      vetoes(verdict(`{"uploads":{"${id}":1}}`, map, map))
+      vetoes(verdict(`{"uploads":{"${id}":1}}`, {}, map))
+    }
+  })
+  it('TP: another id-keyed map confirms', () => {
+    const map = { slots: { usr_Other5Kd8Qp: 'primary' } }
+    const v = verdict(`{"uploads":{"${USER}":1}}`, map, map)
+    assert.equal(v.confirmed, true, v.reason)
   })
   it('TP: another id confirms', () => {
     const v = verdict(`{"id":"${USER}"}`, { slots: { usr_Other5Kd8Qp: 'primary' } })

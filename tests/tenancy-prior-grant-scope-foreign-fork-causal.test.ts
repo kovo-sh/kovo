@@ -245,7 +245,7 @@ describe('clean-twin Family BC', () => {
     assert.equal(verdict(subject()).confirmed, true)
     assert.deepEqual(
       points.map(p => p.variant),
-      ['grant_write', 'hashed_upload', 'hashed_upload_named'],
+      ['grant_write', 'hashed_upload', 'hashed_upload_named', 'keyed_upload'],
     )
     for (const p of points) {
       const r = p.mutate(subject())

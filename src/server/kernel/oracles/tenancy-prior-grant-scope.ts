@@ -656,6 +656,8 @@ function servedTexts(
     ? null
     : [body, safeSerialize(fy.responseJson) ?? '', ...heads]
 }
+/** A folded name of ASCII letters and `_` alone: any other may be an id that keys a map. */
+const lettersOnly = (v: string): boolean => [...v].every(c => c === '_' || (c >= 'a' && c <= 'z'))
 const headerPair = ([k, v]: readonly [string, string]): string => `${normStr(k)}:${v.trim()}`
 
 /**
@@ -695,9 +697,10 @@ const proberSideHop = (x: OracleExchangeLike, ctx: ScopeCtx): boolean =>
  * request fails closed; an unread request body of `g` (a part the host only hashed) shows no value to compare.
  * R3-05 review: the app may do the addressing itself and show it only in the RESPONSE of the owner write (or of an owner read in
  * the settling proof), so for a grant the owner side did not issue those count too, at the wire identity floor (a cut one fails closed).
- * P49: three coincidences name no one. A JSON member name on both sides is the app's schema, unless the prober side holds it
- * as a value (an id-keyed map). An owner response header the app also serves an anonymous caller verbatim is deployment
- * boilerplate. And a plain read no prober-side actor sent hands nothing over: only a value `proberHolds` can be an address.
+ * P49: three coincidences name no one. A JSON member name on both sides is the app's schema when it is letters and `_` only
+ * and no side holds it as a value; any other name may be the id of an id-keyed map, so it counts. An owner
+ * response header the app also serves an anonymous caller verbatim is deployment boilerplate. And a plain read no
+ * prober-side actor sent hands nothing over: only a value `proberHolds` can be an address.
  */
 function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
   const { cv } = ctx,
@@ -741,7 +744,7 @@ function shownValueReachesOwner(g: OracleExchangeLike, f: FactExchange, ctx: Sco
   let holds: ((v: string) => boolean) | undefined
   const held = (v: string): boolean => (holds ??= proberHolds(g, ctx))(v)
   const carried = (scan: TextScan, v: string): boolean =>
-    scan(v, false) || (scan(v, true) && (valued.has(v) || held(v)))
+    scan(v, false) || (scan(v, true) && (!lettersOnly(v) || valued.has(v) || held(v)))
   const plainRead =
     !proberSideHop(g, ctx) &&
     g.isShareOrGrantMutation !== true &&
