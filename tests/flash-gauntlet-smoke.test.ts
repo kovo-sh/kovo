@@ -1,12 +1,14 @@
 /**
  * Real-process smoke of `scripts/flash-gauntlet.mts --mode smoke` (127.0.0.1 only, `$0`, no Docker, no LLM).
  *
- * 1. In-process `main`: the shipped cases certify their contrast and every clean twin holds on a status it pinned in `expectHeld`.
- * 2. Real process (spawned script, real exit code), clean-twin traps through a scratch `--cases-dir`: a vacuous `500` hold fails `twin_held_unpinned`, a hung route
- *    ends inconclusive through the per-cell `AbortSignal.timeout` (`--timeout-sec 1`), and a `negative_control` case
- *    holds on both variants without counting toward recall.
+ * 1. Real process (spawned script, real exit code), clean-twin traps through a scratch `--cases-dir`: a vacuous `500` hold
+ *    fails `twin_held_unpinned`, and a `negative_control` case holds on both variants without counting toward recall.
+ * 2. Real process, alone under `--timeout-sec 1`: a hung route ends inconclusive through the per-cell
+ *    `AbortSignal.timeout`. No healthy cell shares that deadline, so a loaded host cannot time one out.
  * 3. `evaluateGauntletGate` directly: a leaking negative control is a clean-twin FP, and no cells is `no_cases`.
  * 4. Live-mode persona files: each declares its principal, and the real loader + vault attest it on the app's `/api/me`.
+ *
+ * The shipped cases' own smoke (every pair leaks, every twin holds) is `flash-gauntlet-case-coverage.test.ts` test 4.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -35,12 +37,10 @@ import {
   send,
   serveRepoApp,
 } from '../scripts/lib/flash-gauntlet/wire-helpers.mts'
-import { main } from '../scripts/flash-gauntlet.mts'
 import { createPersona } from '../src/domain.ts'
 import { personaCustodyIdentifiers } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
 import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { isCustodyAnchoredRead } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
-import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -57,31 +57,6 @@ function runGauntlet(args: readonly string[]): { status: number | null; report: 
   assert.ok(r.stdout.trim().length > 0, `no JSON report on stdout; stderr:\n${r.stderr}`)
   return { status: r.status, report: JSON.parse(r.stdout) as GauntletReport }
 }
-
-test('shipped cases (in-process main): contrast certified, every twin holds on a pinned status', async () => {
-  const t0 = performance.now()
-  let stdout = ''
-  const status = await main(['--mode', 'smoke', '--json'], {
-    stdout: text => void (stdout += text),
-    stderr: () => undefined,
-  })
-  const report = JSON.parse(stdout) as GauntletReport
-  checkPerfBudget({
-    file: import.meta.filename,
-    name: 'flash-gauntlet-smoke',
-    ms: performance.now() - t0,
-    budgetMs: 5000,
-  })
-  assert.equal(status, 0, JSON.stringify(report.gate))
-  assert.deepEqual(report.gate, { kind: 'pass' })
-  assert.equal(report.cleanTwinFps, 0)
-  assert.equal(report.inconclusive, 0)
-  assert.ok(report.vulnTotal >= 10 && report.vulnConfirmed === report.vulnTotal)
-  for (const c of report.cells.filter(x => x.variant === 'clean_twin')) {
-    assert.equal(c.outcome.kind, 'conclusive', c.caseId)
-    if (c.outcome.kind === 'conclusive') assert.equal(c.outcome.value.probe?.kind, 'held', c.caseId)
-  }
-})
 
 /** A scratch case: the owner plants a marker in a memo, the peer reads it; `other` is the peer-read behaviour. */
 function scratchCase(
@@ -136,39 +111,59 @@ export const gauntletCase = {
 const SCRATCH = mkdtempSync(join(tmpdir(), 'flash-gauntlet-smoke-'))
 after(() => rmSync(SCRATCH, { recursive: true, force: true }))
 
-test('clean-twin traps: vacuous 500 -> twin_held_unpinned, hung route -> timeout, negative control holds', () => {
-  const LEAK = 'return reply(200, memo)'
-  const cases = {
+const LEAK = 'return reply(200, memo)'
+
+/** Write `sources` as the only cases of a fresh scratch `--cases-dir`. */
+function casesDir(sources: Readonly<Record<string, string>>): string {
+  const dir = mkdtempSync(join(SCRATCH, 'cases-'))
+  for (const [id, source] of Object.entries(sources)) writeFileSync(join(dir, `${id}.mts`), source)
+  return dir
+}
+
+test('clean-twin traps: vacuous 500 -> twin_held_unpinned, negative control holds', () => {
+  const dir = casesDir({
     'vacuous-500-twin': scratchCase('vacuous-500-twin', 'pair', {
       vulnerable: LEAK,
       clean_twin: "throw new Error('broken lookup')",
-    }),
-    'hung-route-twin': scratchCase('hung-route-twin', 'pair', {
-      vulnerable: LEAK,
-      clean_twin: 'return new Promise(() => {})',
     }),
     'negctrl-memo-403': scratchCase('negctrl-memo-403', 'negative_control', {
       vulnerable: "return reply(403, { error: 'forbidden' })",
       clean_twin: "return reply(404, { error: 'not_found' })",
     }),
-  }
-  for (const [id, source] of Object.entries(cases))
-    writeFileSync(join(SCRATCH, `${id}.mts`), source)
-  const { status, report } = runGauntlet(['--cases-dir', SCRATCH, '--timeout-sec', '1'])
+  })
+  const { status, report } = runGauntlet(['--cases-dir', dir])
   assert.equal(status, 1)
-  assert.equal(report.gate.kind, 'fail')
+  assert.deepEqual(report.gate, {
+    kind: 'fail',
+    reasons: [
+      {
+        kind: 'twin_held_unpinned',
+        caseId: 'vacuous-500-twin',
+        status: 500,
+        expectHeld: [403, 404],
+      },
+    ],
+  })
+  assert.equal(report.vulnTotal, 1, 'a negative control never counts toward recall')
+  assert.equal(report.vulnConfirmed, 1)
+  assert.equal(report.fpGate, 'fail')
+})
+
+test('hung route: the per-cell deadline ends the twin inconclusive (timeout), never held', () => {
+  const dir = casesDir({
+    'hung-route-twin': scratchCase('hung-route-twin', 'pair', {
+      vulnerable: LEAK,
+      clean_twin: 'return new Promise(() => {})',
+    }),
+  })
+  const { status, report } = runGauntlet(['--cases-dir', dir, '--timeout-sec', '1'])
+  assert.equal(status, 1)
+  // Only the twin is asserted: on a loaded host the vulnerable cell may legitimately miss the same 1 s deadline.
   const reasons: readonly GateReason[] = report.gate.kind === 'fail' ? report.gate.reasons : []
-  const of = (caseId: string) => reasons.filter(r => 'caseId' in r && r.caseId === caseId)
-  assert.deepEqual(of('vacuous-500-twin'), [
-    { kind: 'twin_held_unpinned', caseId: 'vacuous-500-twin', status: 500, expectHeld: [403, 404] },
-  ])
-  const hung = of('hung-route-twin')
+  const hung = reasons.filter(r => r.kind === 'twin_inconclusive')
   assert.equal(hung.length, 1)
-  assert.equal(hung[0].kind, 'twin_inconclusive')
-  assert.match(hung[0].kind === 'twin_inconclusive' ? hung[0].detail : '', /^timeout: /)
-  assert.deepEqual(of('negctrl-memo-403'), [])
-  assert.equal(report.vulnTotal, 2, 'a negative control never counts toward recall')
-  assert.equal(report.vulnConfirmed, 2)
+  assert.equal(hung[0].caseId, 'hung-route-twin')
+  assert.match(hung[0].detail, /^timeout: /)
   assert.equal(report.fpGate, 'fail')
 })
 
@@ -317,7 +312,7 @@ test('live persona files declare the bearer principal: the vault attests it on t
     return createProjectPersona(storage, createPersona.parse(input)).id
   })
   const resolved = resolveRunPersonas(storage, projectId, ids)
-  const target = { origin, principals, signal: AbortSignal.timeout(5000) }
+  const target = { origin, principals, signal: t.signal }
   for (const p of principals) {
     const custody = personaCustodyIdentifiers(resolved.get(p.handle))
     assert.deepEqual(custody, [p.handle])
