@@ -21,7 +21,7 @@ import {
   spawnScopedChild,
 } from './post-merge-review-spawn.mts'
 import { withGeneratedRawFactsLine } from './raw-facts-justification.mts'
-import type { TicketPriority } from './merge-train-priority.mts'
+import type { CriticalReason, TicketPriority } from './merge-train-priority.mts'
 import { repairLanes } from './pool-scheduler-priority.mts'
 
 type Env = Record<string, string | undefined>
@@ -47,6 +47,7 @@ export function orphanDispatchManifest(o: {
   /** Typed owner / derived source: a derived scope rides as `leaseOrigin` so it never lands as the owner's lease. */
   lease: LeaseSource | null
   mergePriority: TicketPriority
+  criticalReason: CriticalReason | null
   /** The open post-merge P0 the branch fixes: its repair keeps the fix-forward's repeat-patch exemption. */
   openP0: string | null
 }) {
@@ -74,7 +75,7 @@ export function orphanDispatchManifest(o: {
         ...route,
         ...lease,
         ...p0,
-        ...repairLanes(o.mergePriority),
+        ...repairLanes(o),
       },
     ],
   }

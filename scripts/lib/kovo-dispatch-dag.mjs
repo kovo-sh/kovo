@@ -262,7 +262,10 @@ export async function repairMergeFailedRow(row, deps) {
         promptFile,
         model,
         mode: 'implement',
-        ...repairLanes(job?.mergePriority),
+        ...repairLanes({
+          mergePriority: job?.mergePriority ?? null,
+          criticalReason: job?.criticalReason ?? null,
+        }),
         allowKernel,
         ...(job?.kernelReview ? { kernelReview: true } : {}),
         ...(effort && !isLocalCliModel(model) ? { effort } : {}),
