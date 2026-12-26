@@ -1,7 +1,6 @@
 /**
  * Document-load custody of a live page (`browser-session-hydration.ts` `DocumentNavigationLog`): every root document
- * stays recorded in wire order with its redirect chain, a `history.pushState` route is recorded beside the wire load and
- * never as a redirect, and an execution is judged on the document it ran in, not on the page's last one.
+ * stays recorded in wire order with its redirect chain, a `history.pushState` route is never a document, and an execution is judged on the document it ran in, not on the page's last one.
  */
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
@@ -11,8 +10,7 @@ import { after, before, describe, test } from 'node:test'
 
 import {
   DocumentNavigationLog,
-  routedWithinDocument,
-  type DocumentNavigationFact,
+  PopupDocumentPool,
 } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
@@ -30,39 +28,29 @@ import { makeLabGrant } from './v4-tier-helpers.ts'
 
 const APP = 'http://127.0.0.1:4100'
 
-/** A log on a structural page whose CDP events the test emits. */
-async function attachedLog() {
-  const listeners = new Map<string, (params: unknown) => void>()
-  const session = {
-    send: async () => undefined,
-    on: (event: string, listener: (params: unknown) => void) => void listeners.set(event, listener),
-  }
+function newLog() {
   const log = new DocumentNavigationLog(t => t.replaceAll('s3cret', '[redacted]'))
-  await log.attach({ context: () => ({ newCDPSession: async () => session }) })
   let clock = 0
   return {
     log,
     respond: (path: string, status = 200, redirect: string | null = null) =>
-      log.noteResponse({
-        url: `${APP}${path}`,
-        status,
-        exchangeRef: `ex:${path}`,
-        redirect: redirect === null ? null : new URL(redirect, APP),
-        respondedAtMs: ++clock,
-      }),
-    commit: (url: string, frame: object = {}) =>
-      listeners.get('Page.frameNavigated')?.({ frame: { id: 'root', url, ...frame } }),
-    route: (path: string, frameId = 'root') =>
-      listeners.get('Page.navigatedWithinDocument')?.({ frameId, url: `${APP}${path}` }),
+      log.noteResponse(responseAt(path, ++clock, status, redirect)),
   }
 }
 
-const routesOf = (fact: DocumentNavigationFact | undefined) =>
-  fact?.sameDocumentRoutes.map(r => r.url)
+const responseAt = (
+  path: string,
+  respondedAtMs: number,
+  status = 200,
+  redirect: string | null = null,
+) => ({
+  ...{ url: `${APP}${path}`, status, exchangeRef: `ex:${path}`, respondedAtMs },
+  redirect: redirect === null ? null : new URL(redirect, APP),
+})
 
 describe('ordered wire documents of a live page', () => {
   test('a later document never overwrites an earlier one, and a redirect chain keeps every hop', async () => {
-    const { log, respond } = await attachedLog()
+    const { log, respond } = newLog()
     respond('/account', 302, '/login?t=s3cret')
     respond('/login?t=s3cret')
     respond('/feed')
@@ -81,7 +69,7 @@ describe('ordered wire documents of a live page', () => {
   })
 
   test('a redirect followed past the WireTap ends on its 3xx hop; a 204 target records nothing', async () => {
-    const { log, respond } = await attachedLog()
+    const { log, respond } = newLog()
     respond('/a', 302, '/b')
     respond('/c')
     respond('/d', 302, '/e')
@@ -92,42 +80,37 @@ describe('ordered wire documents of a live page', () => {
       [[[`${APP}/a`, 302]], [[`${APP}/c`, 200]], [[`${APP}/e`, 200]]],
     )
   })
+})
 
-  test('same-document routes sit beside the committed document, never on a pending or unattested one', async () => {
-    const { log, respond, commit, route } = await attachedLog()
-    respond('/login')
-    commit(`${APP}/login`)
-    route('/account')
-    route('/widget', 'child')
-    commit(`${APP}/frame`, { id: 'child', parentId: 'root' })
-    respond('/feed')
-    // `/feed` was answered but has not committed: the route still belongs to `/login`.
-    route('/account/2')
-    commit(`${APP}/feed`)
-    route('/feed/7')
-    commit('about:blank')
-    route('/ghost')
-    const [login, feed] = log.facts()
-    assert.equal(login?.wire.finalUrl, `${APP}/login`)
-    assert.deepEqual(routesOf(login), [`${APP}/account`, `${APP}/account/2`])
-    assert.deepEqual(routesOf(feed), [`${APP}/feed/7`])
+describe('a popup claims its own documents', () => {
+  const poolOf = (...responses: Parameters<PopupDocumentPool['noteResponse']>[0][]) => {
+    const pool = new PopupDocumentPool(t => t)
+    for (const response of responses) pool.noteResponse(response)
+    return pool
+  }
+  const hopsOf = (pool: PopupDocumentPool, path: string) =>
+    pool.claim(`${APP}${path}`).map(d => d.wire.hops.map(h => [h.url, h.status]))
+
+  test('by the URL it commits, redirect hops of interleaved popups included, once', () => {
+    const pool = poolOf(responseAt('/a', 1, 302, '/b'), responseAt('/c', 2), responseAt('/b', 3))
+    assert.deepEqual(hopsOf(pool, '/b#frag'), [
+      [
+        [`${APP}/a`, 302],
+        [`${APP}/b`, 200],
+      ],
+    ])
+    assert.deepEqual(hopsOf(pool, '/b'), [])
+    assert.deepEqual(hopsOf(pool, '/c'), [[[`${APP}/c`, 200]]])
+  })
+
+  test('0 FP: two popups at one URL are ambiguous, and an unbrokered commit claims nothing', () => {
+    const pool = poolOf(responseAt('/a', 1), responseAt('/a', 2))
+    assert.deepEqual(hopsOf(pool, '/a'), [])
+    assert.deepEqual(pool.claim('about:blank'), [])
   })
 })
 
 describe('the document an execution is judged on', () => {
-  test('a pushState route is told apart from the wire document it left', async () => {
-    const { log, respond, commit, route } = await attachedLog()
-    respond('/spa')
-    commit(`${APP}/spa`)
-    route('/item')
-    route('/spa#top')
-    const [spa] = log.facts()
-    assert.ok(spa)
-    assert.equal(routedWithinDocument(spa, `${APP}/item#x`), true)
-    assert.equal(routedWithinDocument(spa, `${APP}/spa#top`), false)
-    assert.equal(routedWithinDocument(spa, `${APP}/other`), false)
-  })
-
   const movedOn = {
     url: new URL('/elsewhere', FEED).href,
     status: 200,
@@ -215,7 +198,7 @@ describe('SPA routing over real Chromium (loopback app)', () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
 
-  test('a live page keeps both documents, the redirect hop and the pushState route apart', async t => {
+  test('a live page keeps both documents, the redirect hop, and no pushState route', async t => {
     if (gap !== null || runtime === null) return t.skip(gap ?? 'runtime unbound')
     const live = await runtime.openLivePage('viewer', {
       signal: new AbortController().signal,
@@ -231,7 +214,8 @@ describe('SPA routing over real Chromium (loopback app)', () => {
       await live.goto(`${origin}/plain`)
       const witness = live.navCustody.execWitness()
       if (witness.kind !== 'armed') return assert.fail('lease must be armed')
-      const [spa, plain, ...rest] = (await witness.seal()).documents
+      const [root] = (await witness.seal()).windows
+      const [spa, plain, ...rest] = root?.documents ?? []
       assert.deepEqual(
         spa?.wire.hops.map(h => [h.url, h.status]),
         [
@@ -239,9 +223,8 @@ describe('SPA routing over real Chromium (loopback app)', () => {
           [`${origin}/spa`, 200],
         ],
       )
-      assert.deepEqual(routesOf(spa), [`${origin}/spa/7`])
+      assert.deepEqual(root?.committedUrls, [`${origin}/spa`, `${origin}/plain`])
       assert.equal(plain?.wire.finalUrl, `${origin}/plain`)
-      assert.deepEqual(routesOf(plain), [])
       assert.deepEqual(rest, [])
     } finally {
       await live.close()

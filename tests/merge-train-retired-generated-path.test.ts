@@ -60,6 +60,10 @@ function fixture(t: TestContext, o: { keep?: boolean; clash?: boolean } = {}) {
   return { dir, env, git, base, branch, resolveCli }
 }
 
+test('this checkout no longer has the file', () => {
+  assert.equal(existsSync(resolve(import.meta.dirname, '..', RETIRED)), false)
+})
+
 test('a branch that edited the deleted file merges: the deletion wins, its other changes land', t => {
   const f = fixture(t)
   const r = f.resolveCli()

@@ -202,7 +202,7 @@ const appGrant = (): Grant => ({
 })
 
 describe('passive subresource gate (fake Chromium, real WireTap)', () => {
-  test('armed visits: exact referenced script only, credential-free, pinned; everything else refused', async () => {
+  test('armed visits: referenced scripts and the chunks of their origin, credential-free, pinned; everything else refused', async () => {
     const sent: WireHop[] = []
     let cdnVersion = 1
     const broker = wireBroker(sent, path =>
@@ -239,8 +239,8 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
       const cdnHops = sent.filter(r => r.origin === CDN)
       assert.deepEqual(
         cdnHops.map(r => r.pathAndQuery),
-        ['/w.js', '/sri.js'],
-        'only referenced URLs reach the broker',
+        ['/w.js', '/sri.js', '/unlisted.js'],
+        'a chunk of an origin a referenced script ran from is the only unreferenced URL admitted',
       )
       for (const hop of cdnHops) {
         assert.equal(hop.authorization, null, 'no persona credential on a passive hop')
@@ -251,14 +251,18 @@ describe('passive subresource gate (fake Chromium, real WireTap)', () => {
       const served = outcomes.filter(o => o.fulfilled !== null).map(o => o.url)
       assert.deepEqual(
         served,
-        [`${APP}/page`, `${CDN}/w.js`],
-        'SRI mismatch / unreferenced / fetch refused',
+        [`${APP}/page`, `${CDN}/w.js`, `${CDN}/unlisted.js`],
+        'SRI mismatch / foreign origin / fetch refused',
       )
       const widgetSha = createHash('sha256').update(`${WIDGET}//v1`).digest('hex')
-      assert.deepEqual(first.subresources?.pinned, [{ href: `${CDN}/w.js`, sha256: widgetSha }])
+      const chunkSha = createHash('sha256').update('tampered').digest('hex')
+      assert.deepEqual(first.subresources?.pinned, [
+        { href: `${CDN}/w.js`, sha256: widgetSha },
+        { href: `${CDN}/unlisted.js`, sha256: chunkSha },
+      ])
       assert.equal(first.subresources?.documentBytes, Buffer.byteLength(DOCUMENT))
       assert.deepEqual(first.subresources?.denied, [
-        { origin: CDN, count: 3 },
+        { origin: CDN, count: 2 },
         { origin: FOREIGN, count: 1 },
       ])
 

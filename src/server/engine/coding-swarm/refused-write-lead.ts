@@ -143,7 +143,8 @@ export const refusedWriteLeadText = (
 
 /**
  * The worker's `refusedWrites` sink: one route-anchored board lead per refused write, targeted at the route shape's own
- * area and stored as it is appended by that worker's `SourceLeadEmitter` (`board.refused_write_posted` / `_duplicate`; a refusal after the board's disposal is only counted), and one
+ * area and stored (`source: 'refused_write'`, never a worker's `board_lead`) as it is appended by that worker's
+ * `SourceLeadEmitter` (`board.refused_write_posted` / `_duplicate`; a refusal after the board's disposal is only counted), and one
  * open `RefusedWriteFrontier` row.
  */
 export function refusedWriteLeadSink(
@@ -163,6 +164,7 @@ export function refusedWriteLeadSink(
         workerId,
         routeShape,
         refusedWriteLeadText(method, routeShape, fork),
+        { kind: 'host_refused_write' },
         anchor,
       )
       counter(`board.refused_write_${post.kind}`)

@@ -128,11 +128,21 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
     openapi: '3.0.0',
     paths: Object.fromEntries([...LITERALS, '/files/{fileId}'].map(p => [p, { post: {} }])),
   })
+  const SECURED = JSON.stringify({
+    openapi: '3.0.0',
+    paths: {
+      '/undeclared': { get: {} },
+      '/public': { get: { security: [] } },
+      '/optional': { get: { security: [{ bearer: [] }, {}] } },
+      '/admin': { get: { security: [{ oauth: ['admin', 'read'], key: [] }, { bearer: [] }] } },
+    },
+  })
   const grant = { canRead: (origin: string) => origin === ORIGIN } as unknown as Grant
   const signal = new AbortController().signal
 
   const withRun = async (
     use: (storage: Store, runId: string, dir: string) => void | Promise<void>,
+    content = spec,
   ): Promise<void> => {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-declared-literal-'))
     const storage = new Store(join(dir, 'data'))
@@ -145,7 +155,7 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
         projectId: project.id,
         kind: 'openapi',
         name: 'api',
-        content: spec,
+        content,
       })
       const { id } = storage.createRun(
         newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'declared' }),
@@ -185,6 +195,31 @@ describe('dropped-operations: declared id-shaped literal paths', () => {
         ...LITERALS.slice(2),
       ])
     }))
+
+  it('an imported spec persists its declared security with scopes, AND groups and optional auth', () =>
+    withRun(async (storage, runId) => {
+      await ingestDeclaredSurface({
+        storage,
+        runId,
+        scopeRevision: 1,
+        origins: [ORIGIN],
+        grant,
+        reposDir: undefined,
+        staticSnapshot: undefined,
+        signal,
+      })
+      assert.deepEqual(
+        Object.fromEntries(
+          storage.listEndpoints(runId).map(r => [r.pathTemplate, r.authRequirement]),
+        ),
+        {
+          '/undeclared': null,
+          '/public': 'anonymous',
+          '/optional': 'bearer|anonymous',
+          '/admin': 'oauth[admin,read]+key|bearer',
+        },
+      )
+    }, SECURED))
 
   it('a repo spec keeps its literals while observed Base62 / UUID ids fold onto :id', () =>
     withRun((storage, runId, dir) => {

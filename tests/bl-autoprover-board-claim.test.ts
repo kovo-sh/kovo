@@ -40,7 +40,13 @@ function harness() {
   leads.onProverCancelled(c => void cancelled.push(c))
   const queue = () => leads.proverQueue().map(r => r.lead.seq)
   const post = (text: string, route: typeof ROUTE | null = ROUTE): number =>
-    board.postLead('w1', 'src', text, { origin: null, route, oracle: ORACLE }).event.seq
+    board.postLead(
+      'w1',
+      'src',
+      text,
+      { kind: 'model_authored' },
+      { origin: null, route, oracle: ORACLE },
+    ).event.seq
   /** What the host dispatcher does: claim a queued lead for the Prover it is about to launch. */
   const spawn = (workerId: string, seq: number) => {
     return leads.claimForSpawn(workerId, seq, host).kind
