@@ -3,7 +3,7 @@
  * CC-W1D: the canary-less private-read custody evaluator (`private-read-custody.ts`) behind `read_disclosure`'s
  * `projection_differential` mode. Custody is wire-derived only: R2's non-owner-only taint rejects a value a shared
  * catalog, a third member, an anonymous caller or the viewer itself already held, in any host order, while the
- * custodian's own wire never taints. Pins the three rejecting clean-twin FP corpus cases
+ * custodian's own wire never taints. Pins the rejecting clean-twin FP corpus cases
  * (`r305-private-read-*-fp`) and shows each one's twin without the tainting exchange confirms.
  */
 import assert from 'node:assert/strict'
@@ -303,6 +303,7 @@ function corpusRun(c: PrivateReadCorpus, drop: ReadonlySet<string> = new Set()) 
 }
 
 const PINS = [
+  'r305-private-read-header-prior-sight-4f3923756d-fp',
   'r305-private-read-rescaled-prior-sight-b9a7ccb5ae6b-fp',
   'r305-private-read-shared-catalog-fp',
   'r305-private-read-shared-library-item-fp',

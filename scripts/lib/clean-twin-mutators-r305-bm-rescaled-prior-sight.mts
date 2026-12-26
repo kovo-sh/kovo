@@ -8,7 +8,8 @@
  * leaf and prepends the viewer's own read of a list serving every integer leaf rescaled:
  *   - `minor_units`: hundredths, as numbers;
  *   - `minor_units_text`: hundredths, as strings;
- *   - `mills`: thousandths, as numbers.
+ *   - `mills`: thousandths, as numbers;
+ *   - `minor_units_location`: hundredths, only in the `Location` of the viewer's own redirect.
  * Every mutant must reject: the viewer was already served the values.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -23,7 +24,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BM_VARIANTS = {
-  serveRescaledPriorSight: ['minor_units', 'minor_units_text', 'mills'],
+  serveRescaledPriorSight: ['minor_units', 'minor_units_text', 'mills', 'minor_units_location'],
 } as const
 export type R305BmMutatorName = keyof typeof R305_BM_VARIANTS
 type V = (typeof R305_BM_VARIANTS)['serveRescaledPriorSight'][number]
@@ -33,6 +34,7 @@ const RESCALED: { readonly [K in V]: (n: number) => number | string } = {
   minor_units: n => n * 100,
   minor_units_text: n => String(n * 100),
   mills: n => n * 1000,
+  minor_units_location: n => n * 100,
 }
 
 /** The value a codec path of object keys addresses in `root` (`undefined`: none, or a path of another shape). */
@@ -64,13 +66,19 @@ const serveRescaledPriorSight =
       .filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n * 1000) && n > 9)
     const viewer = byId(targets[0]?.lowBefore)
     if (amounts.length === 0 || viewer === undefined) return skip('no multi-digit integer leaf')
+    const inLocation = v === 'minor_units_location'
+    const shown = amounts.map(n => RESCALED[v](n))
     const sight = {
       ...viewer,
       exchangeId: 'bm-prior-sight',
       seq: 1,
       pathAndQuery: '/api/own/amounts',
-      status: 200,
-      responseBody: JSON.stringify({ rows: amounts.map(n => ({ amount: RESCALED[v](n) })) }),
+      status: inLocation ? 302 : 200,
+      responseHeaders: {
+        ...(isRec(viewer.responseHeaders) ? viewer.responseHeaders : {}),
+        ...(inLocation ? { location: `/amounts/${shown.join('/')}` } : {}),
+      },
+      responseBody: JSON.stringify(inLocation ? {} : { rows: shown.map(amount => ({ amount })) }),
     }
     const later = ledger.map(x => ({ ...x, seq: Number(x.seq) + 1 }))
     return done(s, { ...s.snapshot, causal: { ...causal, ledger: [sight, ...later] } })

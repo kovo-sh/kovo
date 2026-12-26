@@ -194,16 +194,16 @@ const rejected = (reason: PrivateReadReject): PrivateReadCustody =>
  * Whether `seen` (one plane reading of one arm) may hold `leaf`; `42` also finds the coerced copy `"42"`. A safe integer
  * reads as a numeral, or as one rescaled to minor units (its digits, then zeros: `1250` served as `125000`), so digits
  * inside a timestamp or a hex id never hold it. A one-digit value is one of ten, too few to call private beside any body
- * that spells the digit, and past 2^53 the decoded double no longer spells its wire digits: both, like every other
- * leaf, keep the broad substring reading, which also bounds the rescaled one.
+ * that spells the digit, so it adds the broad substring reading; it never replaces the numeral one, which alone reads the
+ * response headers (a `Location`, a `Content-Disposition`). Past 2^53 the decoded double no longer spells its wire digits:
+ * like every other leaf, it keeps the substring reading.
  */
 function holdsLeaf(leaf: CodecLeaf, seen: (needle: WireNeedle) => boolean): boolean {
   const raw = leaf.kind === 'null' ? 'null' : String(leaf.value)
   const text: WireNeedle = { kind: 'text', raw }
   if (leaf.kind !== 'number' || !Number.isSafeInteger(leaf.value)) return seen(text)
-  if (raw.length === 1 || !isDecimalIntKey(raw)) return seen(text)
-  if (seen(idNeedle(raw))) return true
-  if (!seen(text)) return false
+  if (!isDecimalIntKey(raw)) return seen(text)
+  if (seen(idNeedle(raw)) || (raw.length === 1 && seen(text))) return true
   for (let scaled = leaf.value * 10; Number.isSafeInteger(scaled); scaled *= 10)
     if (seen(idNeedle(String(scaled)))) return true
   return false
