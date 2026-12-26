@@ -9,7 +9,7 @@
  *     request of any sibling must re-send it byte for byte). A drifted head fails closed (throws): a fork never
  *     silently runs over a different prefix.
  *   - A member's kernel `CONFIRMED` receipt cancels exactly the running siblings whose own anchored lead (`spawn_worker`
- *     `lead`) it settles (`confirmationSettlesLead`: same operation and same oracle): each
+ *     `lead`) it settles (`confirmationSettlesLead`: same operation and same oracle class): each
  *     sibling's own `AbortController` (the pool's `stop_worker` path, so its report still reaches the Root). An
  *     unrelated confirmation, or a sibling whose lead names no route or no oracle, cancels nothing: the board's `attempt_group` fact
  *     already tells every sibling, and the model decides.
@@ -21,6 +21,7 @@
 import type { LiveMaxSubWorkers } from '../../core/budgets/run-safety-budgets-workload.ts'
 import { createKvPrefixGuard, type KvPrefixGuard } from '../live-turn-kv-prefix.ts'
 import type { ContextMessage } from '../engine-contracts.ts'
+import { oracleRefSettles, parseOracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmMessage } from './swarm-llm-types.ts'
 
@@ -79,13 +80,18 @@ export interface AttemptGroupMember {
 /** A member's boarded confirmation (the board's `confirmed` event). */
 type AttemptConfirmation = Pick<
   Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>,
-  'workerId' | 'oracle' | 'operationKey' | 'origin'
+  'workerId' | 'oracle' | 'settles' | 'operationKey' | 'origin'
 >
 
-/** Whether a confirmation settles the lead `anchor` names: its exact route (on its origin, when it names one) AND oracle (a lead naming no oracle: never). */
+/**
+ * Whether a confirmation settles the lead `anchor` names: its exact route (on its origin, when it names one) AND its
+ * oracle, compared as `OracleRef`s so an alias (`idor`) matches its route but a sibling class of the route never does
+ * (a lead naming no oracle: never).
+ */
 export function confirmationSettlesLead(anchor: LeadAnchor, c: AttemptConfirmation): boolean {
-  if (anchor.route === null || c.operationKey === null) return false
-  if (anchor.oracle !== c.oracle) return false
+  if (anchor.route === null || anchor.oracle === null || c.operationKey === null) return false
+  const named = parseOracleRef(anchor.oracle)
+  if (!c.settles.some(proved => oracleRefSettles(named, proved))) return false
   const { origin, route } = anchor
   return operationMatchesLeadRoute(
     { origin, route },

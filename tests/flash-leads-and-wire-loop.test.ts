@@ -8,6 +8,7 @@
  *   3. unbound anomalies fail closed (`wire_lead.unbound`), bound ones post once with a `--from r<N>` handle (host
  *      `wire_fact` lead + durable source lead), and `proveDispositionOf` verdicts retire them run-wide.
  */
+import { confirmedOracleRefs } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { operationKey } from './helpers/branded-seams.ts'
 import assert from 'node:assert/strict'
@@ -67,6 +68,7 @@ const confirm = (workerId: string, receiptId: string, op: string): SwarmConfirma
   kind: 'agentic',
   workerId,
   oracle: 'bola',
+  settles: confirmedOracleRefs('bola', []),
   receiptId,
   operationKey: op,
   origin: null,
