@@ -94,6 +94,7 @@ import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { selectionClassOf } from './lead-admission-control-gap.ts'
 import { reviewedContractOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { vetoDisjointSelection } from './lead-admission-contracts.ts'
+import { leadDecisionOf, type WireLeadDecision } from './lead-decisions.ts'
 import { confirmationCovers, leadOrigin } from './explore-lead-admission.ts'
 import { tenancySetupGapOf } from './reject-codes/tenancy.ts'
 import {
@@ -197,6 +198,8 @@ export interface WireLeadSelection {
    * Stage E one included, though it still drops the lead), an unserved probe or an inadmissible reject class is no veto.
    */
   readonly wireVetoes: readonly WireVetoedOperation[]
+  /** One entry per rejected row, in the order decided. Absent when an unreadable capsule failed the selection closed. */
+  readonly decisions?: readonly WireLeadDecision[]
 }
 
 /** Decoded protocol opId of a sealed fact (`''` REST); `null` when the binding layer cannot observe its operation. */
@@ -647,12 +650,20 @@ function selectFromSummaries(
   confirmed: readonly LedgerOperation[],
 ): WireLeadSelection {
   const drops = new Map<WireLeadDrop, number>()
-  const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
+  const decisions: WireLeadDecision[] = []
+  const drop = (
+    r: WireLeadRowSummary,
+    dropReason: WireLeadDrop,
+    unregisteredCode: string | null = null,
+  ): void => {
+    drops.set(dropReason, (drops.get(dropReason) ?? 0) + 1)
+    decisions.push(leadDecisionOf(r, { disposition: 'dropped', dropReason, unregisteredCode }))
+  }
   const unregisteredRejectCodes = new Map<string, number>()
-  const countInadmissible = (code: string): void => {
-    const reading = readRejectCode(code)
-    if (reading.kind === 'registered') return count('reject_class_not_admissible')
-    count('reject_code_unregistered')
+  const dropInadmissible = (r: WireLeadRowSummary): void => {
+    const reading = readRejectCode(r.reasonCode)
+    if (reading.kind === 'registered') return drop(r, 'reject_class_not_admissible')
+    drop(r, 'reject_code_unregistered', reading.token)
     const seen = unregisteredRejectCodes.get(reading.token) ?? 0
     unregisteredRejectCodes.set(reading.token, seen + 1)
   }
@@ -703,7 +714,7 @@ function selectFromSummaries(
     if (r.outcome !== 'rejected') continue
     const b = r.bound
     if (!b) {
-      count('probe_operation_unbound')
+      drop(r, 'probe_operation_unbound')
       continue
     }
     const { cls, claim } = b
@@ -715,22 +726,22 @@ function selectFromSummaries(
         veto: { origin: b.origin, operationKey: b.operationKey, vulnClass: r.oracle, target },
       })
     const veto = (reason: 'operation_kernel_refuted' | 'operation_anon_2xx'): void => {
-      count(reason)
+      drop(r, reason)
       // An attempt answered without a 2xx never vetoes: another request on the object may still reach the sink.
       if (b.reached.kind !== 'sink_reached_non_2xx') recordVeto(b.target)
     }
     // Recorded apart from the admission below: whether the probe was served only decides if the row can carry a lead.
     const effect = wireRowVetoEffectOf(b)
     if (effect.kind === 'refutes_alone' && !isProved(r, b)) recordVeto(effect.target)
-    if (!reachesClaim(b.reached, b.isAccessControl)) count('probe_not_live_2xx')
-    else if (b.probeIsAnon && b.isAccessControl) count('probe_anonymous_on_access_control')
-    else if (isHardDropRejectClass(cls)) countInadmissible(r.reasonCode)
-    else if (isProved(r, b)) count('operation_already_confirmed')
+    if (!reachesClaim(b.reached, b.isAccessControl)) drop(r, 'probe_not_live_2xx')
+    else if (b.probeIsAnon && b.isAccessControl) drop(r, 'probe_anonymous_on_access_control')
+    else if (isHardDropRejectClass(cls)) dropInadmissible(r)
+    else if (isProved(r, b)) drop(r, 'operation_already_confirmed')
     else if (isRefuted(refuted, b)) veto('operation_kernel_refuted')
     else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')
     // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.
-    else if (isRefuted(held, b)) count('operation_kernel_refuted')
-    else if (pick !== undefined && objects.has(object)) count('duplicate_operation')
+    else if (isRefuted(held, b)) drop(r, 'operation_kernel_refuted')
+    else if (pick !== undefined && objects.has(object)) drop(r, 'duplicate_operation')
     else if (pick !== undefined) {
       objects.add(object)
       pick.alternates.push({
@@ -740,11 +751,13 @@ function selectFromSummaries(
         rejectCode: r.reasonCode,
         missingFact: r.missingFact,
       })
+      decisions.push(leadDecisionOf(r, { disposition: 'alternate' }))
     } else {
       objects.add(object)
       const fresh = { r, b, cls, alternates: [] }
       byClaim.set(claim, fresh)
       picks.push(fresh)
+      decisions.push(leadDecisionOf(r, { disposition: 'kept' }))
     }
   }
   const leads = picks.map(({ r, b, cls, alternates }) =>
@@ -767,7 +780,7 @@ function selectFromSummaries(
   // An admitted attempt on another object or persona keeps the claim open: only a claim with no lead left is vetoed.
   const wireVetoes = [...vetoed.values()].flatMap(v => (byClaim.has(v.claim) ? [] : [v.veto]))
   return vetoDisjointSelection({
-    ...{ leads, drops, unregisteredRejectCodes, wireVetoes },
+    ...{ leads, drops, unregisteredRejectCodes, wireVetoes, decisions },
     refutingCapsules: holding.length,
   })
 }

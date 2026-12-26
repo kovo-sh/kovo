@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
 import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
+import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
@@ -222,6 +223,70 @@ async function saveOldTranscript(store: Store, runId: string) {
   await transcript.close()
 }
 
+/** A close that chose its leads, recorded through the real recorder on a hand-moved clock. */
+function recordChosenLeads(
+  sink: ConstructorParameters<typeof PostLoopStepAttempt>[0],
+  runId: string,
+) {
+  let now = Date.now()
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const took = <T>(ms: number, value: T) => {
+    now += ms
+    return value
+  }
+  const timeline = new PostLoopStepAttempt(sink, runId, clock, String)
+  const operationKey = 'POST /api/orgs/{id}/api-keys/rotate'
+  const seen = { oracle: 'access_control', origin: ORIGIN, operationKey, reasonCode: 'no_control' }
+  const dropped = { ...seen, disposition: 'dropped' as const, unregisteredCode: null }
+  const targets = [
+    {
+      ...{ origin: ORIGIN, responses: 1204, timeouts: 2, throttled: 3, tarpitExempt: 0 },
+      ...{ recoveries: 1, quarantined: false },
+    },
+  ]
+  timeline.coverage(
+    () => took(12, undefined),
+    () => targets,
+  )
+  const lead = (id: string) => ({
+    ...{ ...seen, id, admitClass: 'premise_gap', rejectCode: 'no_control' },
+    ...{ kisSnapshotId: `snapshot-${id}`, operatorDisposition: 'open' },
+  })
+  timeline.attempts(() =>
+    took(340, {
+      ...{ evaluated: 4, unreadable: 0 },
+      selection: {
+        decisions: [
+          { ...seen, kisSnapshotId: 's1', probeExchangeId: 'x1', disposition: 'kept' },
+          { ...seen, kisSnapshotId: 's2', probeExchangeId: 'x2', disposition: 'alternate' },
+          {
+            ...{ ...dropped, kisSnapshotId: 's3', probeExchangeId: 'x3' },
+            dropReason: 'probe_not_live_2xx',
+          },
+          {
+            ...{ ...dropped, kisSnapshotId: 's4', probeExchangeId: null },
+            ...{ dropReason: 'reject_code_unregistered', unregisteredCode: 'newer_code' },
+          },
+        ],
+      },
+    }),
+  )
+  const endSave = timeline.savingLeads()
+  took(8, null)
+  endSave({ kind: 'reconciled', leads: [lead('new')] }, [lead('old')], null)
+  timeline.boardLeads(() =>
+    took(3, {
+      leads: [
+        {
+          ...{ id: 'm1', area: 'src/keys', origin: ORIGIN, route: operationKey, routePath: null },
+          ...{ oracle: 'intra_tenant_rbac', text: 'The handler never checks the role.' },
+        },
+      ],
+      posts: [{ id: 'm1', body: '[board_lead w1 (prover) @ src/keys]\nThe handler' }],
+    }),
+  )
+}
+
 /** Writes event rows beside the running server, which holds the store's lock. */
 const eventsTable = (dataDir: string) => ({
   event(runId: string, kind: string, message: string, detail: Record<string, unknown>) {
@@ -256,6 +321,8 @@ test('run timeline page', async t => {
   const finished = loopRecorder(store, dataDir, loopRunId)
   for (let turn = 1; turn <= 30; turn += 1) await finished.record(turn)
   await finished.close()
+  const reviewedRunId = createRun(store, projectId, 'A run that chose its leads')
+  recordChosenLeads(store, reviewedRunId)
   const transcriptRunId = createRun(store, projectId, 'An older run with a transcript')
   await saveOldTranscript(store, transcriptRunId)
   store.close() // the server takes the data directory's lock
@@ -558,6 +625,9 @@ test('run timeline page', async t => {
     await page.goto(`${server.origin}/runs/${olderRunId}/timeline?open=turn0`)
     await page.getByRole('row', { name: /^Turn-0 not recorded for this run/ }).waitFor()
     await page.getByRole('row', { name: /^Continuous loop not recorded for this run/ }).waitFor()
+    await row('Post-loop review').getByText('not recorded for this run').waitFor()
+    await row('Post-loop review').click()
+    await row('Choose the leads to review').getByText('not recorded for this run').waitFor()
     assert.equal(await page.locator('[data-bar]').count(), 0)
     await checkLayout('older-run')
   })
@@ -589,6 +659,56 @@ test('run timeline page', async t => {
       assert.equal(await card.evaluate(el => el === document.activeElement), true)
     },
   )
+
+  await t.test('the post-loop review opens to how the leads were chosen', async () => {
+    await page.goto(`${server.origin}/runs/${reviewedRunId}/timeline`)
+    await row('Post-loop review').getByText('partly recorded').waitFor()
+    assert.equal(await page.locator('[data-row]').count(), 3, 'collapsed at first')
+    await row('Post-loop review').click()
+    await row('Choose the leads to review').click()
+    const names = page.locator('[data-row][aria-level="3"] [role=gridcell]:first-child')
+    await names.first().waitFor()
+    assert.deepEqual(await names.allTextContents(), [
+      'record what the run covered',
+      'check every rejected proof attempt',
+      'save the leads',
+      'collect the leads agents posted',
+    ])
+    await checkLayout('post-loop-open')
+
+    const opened = async (name: string) => {
+      await row(name).click()
+      await page.getByRole('heading', { name }).waitFor()
+      await checkLayout(`post-loop-${name.replaceAll(' ', '-')}`)
+      return page.getByTestId('timeline-step').innerText()
+    }
+    assert.match(await opened('check every rejected proof attempt'), /Rejected attempts/)
+    const cells = await page
+      .locator('tbody tr')
+      .evaluateAll(rows => rows.map(tr => [...tr.children].map(td => td.textContent)))
+    assert.deepEqual(
+      cells.map(([decision, reason, , , , snapshot, request]) => [
+        ...[decision, reason, snapshot, request],
+      ]),
+      [
+        ['kept', '—', 's1', 'open'],
+        ['alternate (backs a kept lead)', '—', 's2', 'open'],
+        ['dropped', 'probe_not_live_2xx', 's3', 'open'],
+        ['dropped', 'reject_code_unregistered: newer_code', 's4', 'not recorded'],
+      ],
+    )
+    assert.equal(
+      await page.getByRole('link', { name: 'open', exact: true }).first().getAttribute('href'),
+      `/runs/${reviewedRunId}?view=exchanges&sel=exchange%3Ax1`,
+    )
+    await page.goBack()
+    assert.match(await opened('record what the run covered'), /Coverage saved\s+yes[^]*1,204/)
+    await page.goBack()
+    assert.match(await opened('save the leads'), /Added, 1[^]*snapshot-new[^]*snapshot-old/)
+    await page.goBack()
+    const board = await opened('collect the leads agents posted')
+    assert.match(board, /w1 \(prover\)[^]*The handler never checks the role\./)
+  })
 
   await t.test('without the dev setting there is no link and no page', async () => {
     await server.stop()

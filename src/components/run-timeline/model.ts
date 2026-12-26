@@ -10,10 +10,12 @@ import type {
 import { assertNever } from '../../shared/run-status.ts'
 
 type Phase = RunTimeline['phases'][number]
-type Step = Extract<Phase, { kind: 'built' }>['steps'][number]
 type Atom = TimelineStepPage['row']
 type LoopPhase = Extract<Phase, { kind: 'loop' }>
-type GroupState = Step['state'] | Extract<Phase, { kind: 'built' }>['state']
+/** Turn-0 and the post-loop review: phase, step, atomic step. */
+type StepPhase = Exclude<Phase, LoopPhase>
+type Step = StepPhase['steps'][number]
+type GroupState = Step['state'] | StepPhase['state']
 
 /** Rows open when the URL does not say. Empty: every phase and step starts collapsed. */
 const DEFAULT_OPEN: readonly string[] = []
@@ -210,18 +212,6 @@ export function timelineRows(
 ): TimelineRow[] {
   return phases.flatMap((phase): TimelineRow[] => {
     if (phase.kind === 'loop') return loopRows(phase, open)
-    if (phase.kind === 'not_built')
-      return [
-        {
-          id: phase.key,
-          level: 1,
-          parentId: null,
-          name: phase.name,
-          status: { tone: 'none', label: phase.label },
-          time: { kind: 'none' },
-          action: { kind: 'none' },
-        },
-      ]
     const phaseRow: TimelineRow = {
       id: phase.key,
       level: 1,
@@ -248,10 +238,10 @@ export function timelineRows(
   })
 }
 
-const phaseTime = (phase: Extract<Phase, { kind: 'built' }>): RowTime =>
+const phaseTime = (phase: StepPhase): RowTime =>
   groupTime(
     phase.state,
-    phase.steps.flatMap(step => step.steps),
+    phase.steps.flatMap((step): readonly Atom[] => step.steps),
   )
 
 /** The time range every bar shares. It covers all recorded steps, so opening a row never moves a bar. */
@@ -262,10 +252,9 @@ export interface TimeAxis {
 
 /** Null when the run recorded no step. */
 export function timeAxis(phases: RunTimeline['phases'], now: number): TimeAxis | null {
-  const times = phases.flatMap(phase => {
-    if (phase.kind === 'not_built') return []
-    return [phase.kind === 'loop' ? spanTime(phase.state) : phaseTime(phase)]
-  })
+  const times = phases.map(phase =>
+    phase.kind === 'loop' ? spanTime(phase.state) : phaseTime(phase),
+  )
   const recorded = times.flatMap(time => (time.kind === 'recorded' ? [time] : []))
   if (!recorded.length) return null
   const from = Math.min(...recorded.map(time => time.startedAt))
@@ -296,10 +285,7 @@ export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
   phases.some(phase => {
     if (phase.kind === 'loop')
       return phase.state.kind === 'recorded' && phase.state.end.kind === 'running'
-    return (
-      phase.kind === 'built' &&
-      phase.steps.some(step => step.steps.some(atom => atom.state.kind === 'running'))
-    )
+    return phase.steps.some(step => step.steps.some(atom => atom.state.kind === 'running'))
   })
 
 export type KeyAction =

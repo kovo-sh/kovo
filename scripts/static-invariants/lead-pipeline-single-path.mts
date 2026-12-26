@@ -57,7 +57,11 @@ const READS: Readonly<Record<string, PinnedRead>> = {
   // Superseded rows: never what the review argues (`ReviewedRun.leadSet`).
   listVerificationLeadsForRun: {
     within: ORCHESTRATION,
-    owners: [SESSION_OPEN],
+    owners: [
+      SESSION_OPEN,
+      // The leads as they were before the save, for the run timeline's added / withdrawn rows alone.
+      `${ORCHESTRATION}/run-session-leads.ts#settleRunSessionLeads`,
+    ],
   },
 }
 
