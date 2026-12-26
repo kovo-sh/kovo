@@ -156,7 +156,8 @@ export function exhaustedTurnError(
   if (surfaced === null) return new Error(message)
   const { kind, status, retryAfterMs, retryable, hard } = surfaced
   // No profile was asked, and none would take it: an untried sibling is no recovery.
-  const waits: PoolRecovery = kind === 'request_size_limit' ? { kind: 'no_cooling_profile' } : recovery
+  const waits: PoolRecovery =
+    kind === 'request_size_limit' ? { kind: 'no_cooling_profile' } : recovery
   return new PoolExhaustedProviderError(
     message,
     { kind, status, retryAfterMs, retryable, hard, cause: surfaced },

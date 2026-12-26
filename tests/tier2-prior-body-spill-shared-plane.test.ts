@@ -88,7 +88,10 @@ test('322 prior pages become file names in the case file, and nothing recorded i
     const path = `${WORKER_SHARED_MOUNT_TARGET}/${PRIOR_EXCHANGES_DIRNAME}/${sha256(page)}`
     const at = lines.findIndex(line => line.endsWith(`: file ${path}`))
     const [row, request, response] = lines.slice(at - 2, at + 1)
-    assert.match(row!, /^ {2}step=#(\d+) slot=prior persona=P\d+ config_tenant=T\d+ status=200 exchange=x\1 /)
+    assert.match(
+      row!,
+      /^ {2}step=#(\d+) slot=prior persona=P\d+ config_tenant=T\d+ status=200 exchange=x\1 /,
+    )
     assert.ok(row!.endsWith(` seq=${100 + i} POST "/settings/pages/${i}"`), row)
     const sent = `content_type="application/json" bytes=${GRANT.length}: ${JSON.stringify(GRANT)}`
     assert.equal(request, `    request ${sent}`, 'a short body stays in the row')
@@ -130,7 +133,12 @@ test('live close: reviewers read every body whole from the read-only plane, whic
   assert.ok(ACQUITS.kind === 'submitted')
   const model = await modelServer(t, [
     { text: '', calls: [{ name: 'bash', arguments: { command } }] },
-    { text: '', calls: [{ name: 'submit_verdict', arguments: ACQUITS.args as object as Record<string, unknown> }] },
+    {
+      text: '',
+      calls: [
+        { name: 'submit_verdict', arguments: ACQUITS.args as object as Record<string, unknown> },
+      ],
+    },
   ])
   const plane = new Map<string, { readonly text: string; readonly mode: number }>()
   const backend = stubWorkerBackend({
@@ -210,7 +218,14 @@ async function sendTurn(t: TestContext, prompt: string) {
   })
   const turn = runtime.run(() =>
     driver({
-      asset: { assetId: 'a', title: 'a', score: 1, routes: [], invariants: [], signals: [] } as never,
+      asset: {
+        assetId: 'a',
+        title: 'a',
+        score: 1,
+        routes: [],
+        invariants: [],
+        signals: [],
+      } as never,
       ...{ branchId: 'review', turn: 0, toolNames: ['bash'] },
       messages: [
         { role: 'system', content: 'Review the operation.' },
