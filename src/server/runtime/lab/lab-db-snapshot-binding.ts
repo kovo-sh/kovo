@@ -28,7 +28,8 @@
  * the discovery another read (or the run's prewarm) still waits on. Each verified
  * database's introspected catalog is kept and reused by `locateDbCanaries` (no re-introspection per locate).
  */
-import type { DbPlant, DbPlantExecutor, DbSchemaGraph } from './db-plant.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import type { DbConnection, DbPlant, DbPlantExecutor, DbSchemaGraph } from './db-plant.ts'
 import { drainReadSessions } from './db-plant-read-session.ts'
 import {
   captureCreatePostSnapshot,
@@ -132,8 +133,43 @@ function onlyOf<T>(resolved: Resolved, held: readonly T[]): { readonly one: T } 
   return more.length > 0 ? 'lab_db_ambiguous' : { one }
 }
 
-/** The bound snapshot port over the run's lab databases (module doc). */
-export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
+/**
+ * Whose servers a port reads. `live`: one may hold a database its app login cannot see, so an `app_login_only` listing
+ * is a gap of every whole-lab read. `fork_clones`: each server holds only the databases its frozen `S_0` restored, and
+ * every one of those is a connection of the fork, so that listing hides none (a clone's env attests no root password,
+ * whatever the live server's does).
+ */
+type SnapshotServers = 'live' | 'fork_clones'
+
+/** The gaps of a sibling listing that leave a database of `servers` unread. */
+function listingGapsOf(servers: SnapshotServers, gaps: readonly LabDbGap[]): readonly LabDbGap[] {
+  switch (servers) {
+    case 'live':
+      return gaps
+    case 'fork_clones':
+      return unlistedGaps(gaps)
+    default:
+      return assertNever(servers)
+  }
+}
+
+/** The bound snapshot port over the run's live lab databases (module doc). */
+export const bindLabDbSnapshotPort = (args: LabDbSnapshotBindingArgs): DbSnapshotPort =>
+  bindSnapshotPort(args, 'live')
+
+/** The bound snapshot port over one fork's own databases: `conns`, every one on a clone the fork owns. */
+export const bindForkDbSnapshotPort = (args: {
+  readonly exec: DbPlantExecutor
+  readonly conns: readonly DbConnection[]
+}): DbSnapshotPort => {
+  const connections = async (): Promise<KovoLabDbDiscovery> => ({ conns: args.conns, gaps: [] })
+  return bindSnapshotPort({ exec: args.exec, connections }, 'fork_clones')
+}
+
+function bindSnapshotPort(
+  args: LabDbSnapshotBindingArgs,
+  servers: SnapshotServers,
+): DbSnapshotPort {
   /** One discovery; `verified` holds every database verified so far, in `plantIndex` order, and only ever grows. */
   const discover = async (
     signal: AbortSignal,
@@ -144,9 +180,9 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     const candidates = await surveyDbCandidates(found.conns, args.exec, signal, verified)
     // Every verified DB server's sibling databases too (an app schema outside the image's default database); a verified
     // server whose databases cannot all be read is a failed discovery, so a table there never hides an ambiguous match.
-    // One listed by its app login only still answers what that login sees, beside a gap that refuses whole-lab reads.
-    const servers = candidates.flatMap(c => (c.kind === 'verified' ? [c.conn] : []))
-    const expanded = await expandServerSiblingDatabases(servers, args.exec, signal)
+    // A live one listed by its app login only still answers what that login sees, beside a gap that refuses whole-lab reads.
+    const verifiedConns = candidates.flatMap(c => (c.kind === 'verified' ? [c.conn] : []))
+    const expanded = await expandServerSiblingDatabases(verifiedConns, args.exec, signal)
     const unlisted = unlistedGaps(expanded.gaps)
     if (unlisted.length > 0) throw new Error(unlisted.map(g => g.detail).join('; '))
     const surveyed = new Set(candidates.map(c => connKey(c.conn)))
@@ -161,7 +197,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     for (const c of all)
       if (c.kind === 'verified' && !verified.has(connKey(c.conn))) verified.set(connKey(c.conn), c)
     const silent = all.flatMap(c => (c.kind === 'skipped' ? [c.gap] : []))
-    const named = [...found.gaps, ...expanded.gaps]
+    const named = [...found.gaps, ...listingGapsOf(servers, expanded.gaps)]
     const isTransient = (gap: LabDbGap): boolean => gap.permanence === 'transient'
     return {
       kind: [...named, ...silent].some(isTransient) ? 'provisional' : 'settled',
