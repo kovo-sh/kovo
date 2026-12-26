@@ -116,6 +116,8 @@ export class RunRecords {
     const { runId, projectId, status } = this
     const store = {
       directory,
+      /** Read-only: request times and the saved endpoint list are looked up here. */
+      client: db,
       run: () => ({ id: runId, projectId, status }),
       getRunTenant: () => 'default',
       eventsOfKinds: (_runId: string, kinds: readonly string[]) =>

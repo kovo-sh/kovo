@@ -8,7 +8,6 @@ import { extname, join, relative, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { runTimelineResponse } from '../../../src/server/api/routes/run-timeline.ts'
-import { KOVO_CONFIG_KEYS } from '../../../src/server/core/config/schema.ts'
 import { TEXT_WITHHELD } from '../../../src/server/observability/step-record.ts'
 import { redact, redactExactValues } from '../../../src/server/redact.ts'
 import type { RunPage, TextState } from '../shared.ts'
@@ -107,8 +106,6 @@ export class RunViewer {
   private readonly workRoot: string
 
   constructor({ roots, token, pagesDir, workRoot }: ViewerOptions) {
-    // The timeline reader answers only where the team's setting is on, which here it always is.
-    process.env[KOVO_CONFIG_KEYS.runTimeline.env] = '1'
     this.index = new RunIndex(roots, workRoot)
     this.signIn = new SignIn(token)
     this.pages = loadPages(pagesDir)

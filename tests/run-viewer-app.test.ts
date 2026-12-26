@@ -36,7 +36,7 @@ import {
   type RunRow,
   type RunsList,
 } from '../tools/run-viewer/shared.ts'
-import type { AgentChat, RunTimeline } from '../src/actions/run-timeline.ts'
+import type { AgentChat, LoopStepPage, RunTimeline } from '../src/actions/run-timeline.ts'
 import {
   checkLayerBoundaries,
   collectSourceFiles,
@@ -364,6 +364,49 @@ test('text is hidden when nothing vouches for it: an unmarked copy, or logins th
   assert.match(JSON.stringify(chat), /host said this.*provider said this/)
 })
 
+test('the page of a call that sent requests opens, with how long each took', async t => {
+  const { dataDir, runIds, sessionIds } = makeRuns(tempDir(t), 'app-a')
+  const runId = runIds[0]!
+  const store = new Store(dataDir)
+  const root = openLoopTimeline(store, runId, sessionIds[0]!, liveHostRuntime).openAgent({
+    ...{ kind: 'root', sessionId: 'root', signal: new AbortController().signal, scrub: String },
+  })
+  const call = { id: 'call-1', function: { name: 'bash' } }
+  root.beginTurn(1)
+  await root.ask(1, async () => ({
+    ...{ model: 'mock-model', finishReason: 'tool_calls', toolCalls: [call] },
+    usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+  }))
+  const exchangeId = randomUUID()
+  await root.tool(call, async facts => {
+    const request = { exchangeId, persona: 'user_a', method: 'GET', path: '/api/items' }
+    facts.describe(() => ({
+      ...{ kind: 'probe', roundId: 'r1', script: null, consoleLines: 0 },
+      requests: [{ ...request, status: 200 }],
+    }))
+    return { exitCode: 0, text: '' }
+  })
+  store.close()
+  {
+    using db = new DatabaseSync(join(dataDir, 'kovo.sqlite'))
+    db.exec('PRAGMA foreign_keys = OFF')
+    const columns = db.prepare('SELECT * FROM pragma_table_info(?)').all('broker_exchanges')
+    const known: Record<string, string | number> = { id: exchangeId, run_id: runId, duration_ms: 42 }
+    const needed = columns.filter(c => String(c.name) in known || (c.notnull && c.dflt_value === null))
+    const values = needed.map(c => known[String(c.name)] ?? (c.type === 'INTEGER' ? 0 : ''))
+    const names = needed.map(c => c.name).join(', ')
+    const slots = needed.map(() => '?').join(', ')
+    db.prepare(`INSERT INTO broker_exchanges (${names}) VALUES (${slots})`).run(...values)
+  }
+  const { get } = await openViewer(t, [dataDir])
+  const chat = await get<AgentChat>(`/api/runs/${runId}/timeline/agents/root`)
+  const steps = chat.turns.flatMap(turn => turn.steps).map(({ row }) => row.stepId)
+  const pages: LoopStepPage[] = []
+  for (const stepId of steps) pages.push(await get(`/api/runs/${runId}/timeline/${stepId}`))
+  const probe = pages.find(({ detail }) => detail.kind === 'tool_called')
+  assert.deepEqual(probe?.requestMs, { [exchangeId]: 42 })
+})
+
 test('copied runs carry their labels, with runs not copied, last deliveries and files left behind', async t => {
   const root = tempDir(t)
   const { dataDir, runIds } = makeRuns(join(root, 'web'), 'app-a')
@@ -628,32 +671,27 @@ test('the built pages hold no server code, and the command serves them until it 
   assert.deepEqual(readdirSync(work), [])
 })
 
-test('the timeline pages have one home, which the viewer and the hidden Kovo routes both import', () => {
+test('the timeline pages have one home, which only the viewer imports', () => {
   const home = 'tools/run-viewer/ui/run-timeline/'
+  const page = 'tools/run-viewer/ui/run-page.tsx'
   const files = collectSourceFiles(REPO)
   const moved = files.filter(file => file.startsWith(home))
   assert.ok(moved.includes(`${home}timeline-table.tsx`))
   assert.deepEqual(
-    files.filter(file => file.startsWith('src/components/run-timeline/')),
+    files.filter(file => /^src\/(components\/run-timeline|routes\/runs\/\$runId\/timeline)/.test(file)),
     [],
   )
   const config = loadResolverConfig(REPO)
-  for (const page of [
-    'tools/run-viewer/ui/run-page.tsx',
-    'src/routes/runs/$runId/timeline.tsx',
-    'src/routes/runs/$runId/timeline/$stepId.tsx',
-  ]) {
-    const imports = extractResolvedImports(page, config, readFileSync(join(REPO, page), 'utf8'))
-    assert.deepEqual(
-      imports.filter(({ isLocal, resolved }) => isLocal && resolved === null),
-      [],
-      page,
-    )
-    assert.ok(
-      imports.some(({ resolved }) => resolved !== null && moved.includes(resolved)),
-      page,
-    )
-  }
+  const importsOf = (file: string) =>
+    extractResolvedImports(file, config, readFileSync(join(REPO, file), 'utf8'))
+  assert.deepEqual(
+    importsOf(page).filter(({ isLocal, resolved }) => isLocal && resolved === null),
+    [],
+  )
+  const usesHome = (file: string) =>
+    importsOf(file).some(({ resolved }) => resolved !== null && moved.includes(resolved))
+  assert.ok(usesHome(page))
+  assert.deepEqual(files.filter(file => file.startsWith('src/')).filter(usesHome), [])
   const { layerOf } = createLayerResolver(loadLayerMap(join(REPO, DEFAULT_LAYER_MAP)))
   for (const file of moved) assert.equal(layerOf(file), 'ui', file)
   assert.deepEqual(checkLayerBoundaries({ rootDir: REPO }).violations, [])

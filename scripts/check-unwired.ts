@@ -8,7 +8,7 @@
  *      - Explicitly verifies zero cycles between `composite-receipt.ts` and `terminal-oracle-registry.ts`.
  *   2. Unwired / test-only value export ratchet over `src/server/**`:
  *      - Finds declared value exports in `src/server/**` with zero external non-test callers
- *        (resolving direct imports and transitive re-exports across `src/`, `scripts/`, `worker/`).
+ *        (resolving direct imports and transitive re-exports across `src/`, `scripts/`, `worker/`, `tools/`).
  *      - Orphan-chain closure: imports made by a `src/server/**` module with no production consumer of its own
  *        (and not side-effect / dynamically loaded) never wire their targets, so baselining an orphan entry
  *        point cannot hide the primitives reachable only through it.
@@ -206,7 +206,7 @@ function collectTsFiles(rootDir: string, relDirs: readonly string[]): string[] {
 function parseRepoFiles(rootDir: string, entryFiles: ReadonlySet<string>): Map<string, ParsedFileInfo> {
   const parser = createUnwiredParser(rootDir)
   const files = new Map<string, ParsedFileInfo>()
-  for (const rel of collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tests'])) {
+  for (const rel of collectTsFiles(rootDir, ['src', 'scripts', 'worker', 'tools', 'tests'])) {
     files.set(rel, parser.parse(rel, TEST_FILE_RE.test(rel), isProductionEntrypoint(rel, entryFiles)))
   }
   parser.finish()
@@ -286,6 +286,7 @@ function isProductionEntrypoint(relPath: string, entryFiles: ReadonlySet<string>
     || relPath.startsWith('src/routes/')
     || relPath.startsWith('scripts/')
     || relPath.startsWith('worker/')
+    || relPath.startsWith('tools/')
   )
 }
 
@@ -466,7 +467,7 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix =
  * and filters out `usedInternallyInModule` even when the caller itself is dead), this performs
  * a symbol-level BFS rooted strictly at declared production entrypoints (`src/server.ts`,
  * `src/actions.ts`, `src/routes/**`, `src/router.tsx`, `src/client.tsx`, `worker/**`,
- * `scripts/**`, plus `REACHABILITY_ROOT_SYMBOLS` such as `src/server/execution.ts::Execution`; every
+ * `scripts/**`, `tools/**`, plus `REACHABILITY_ROOT_SYMBOLS` such as `src/server/execution.ts::Execution`; every
  * hard-coded root resolves through move-ledger aliases).
  *
  * Classifies every declared value export in `src/server/**` into exactly one of:

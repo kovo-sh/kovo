@@ -35,7 +35,6 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const SECRET = 'planted-session-token-9b77aa10'
 const USAGE = { inputTokens: 1200, cachedInputTokens: 800, outputTokens: 40, costUsd: 0.0021 }
@@ -217,7 +216,6 @@ const factsOf = <K extends NonNullable<CallDetail['facts']>['kind']>(
 }
 
 test('one run: every result and every detail page, with no credential saved or served', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const run = await runRoot(t, TURNS)
   const [timeline, chat] = [await run.timeline(), await run.chat()]
   assert.deepEqual([timeline.lostWrites, timeline.unreadableRecords], [0, 0])

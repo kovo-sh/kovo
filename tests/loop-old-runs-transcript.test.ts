@@ -24,12 +24,10 @@ import {
   turnTimeTexts,
 } from '../tools/run-viewer/ui/run-timeline/model.ts'
 import { runTimelineResponse } from '../src/server/api/routes/run-timeline.ts'
-import { hostApiResponse } from '../src/server/api/server.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { openLoopTimeline } from '../src/server/observability/loop-timeline.ts'
 import { Store } from '../src/server/store.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 // Node strips types but does not compile JSX.
 registerHooks({
@@ -166,7 +164,6 @@ const loopOf = ({ phases }: RunTimeline) => {
 }
 
 test('a run without loop records lists every agent of its saved transcript, with no made-up time', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   const before = await get<RunTimeline>('')
   assert.deepEqual([loopOf(before).state.kind, loopOf(before).agents], ['not_recorded', []])
@@ -188,7 +185,6 @@ test('a run without loop records lists every agent of its saved transcript, with
 })
 
 test('its chat has every reply, reasoning and call, and marks what was not recorded', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get, respond } = oldRun(t)
   save(ROWS)
   const chat = await get<AgentChat>('/agents/root')
@@ -241,7 +237,6 @@ test('its chat has every reply, reasoning and call, and marks what was not recor
 })
 
 test('each step has a stable page with its arguments and output, and no credential is served', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get, respond, run } = oldRun(t)
   save(ROWS)
   const chat = await get<AgentChat>('/agents/root')
@@ -268,15 +263,9 @@ test('each step has a stable page with its arguments and output, and no credenti
     assert.ok(html.includes(text), text)
   assert.equal(JSON.stringify([chat, pages]).includes(SECRET), false)
   assert.equal(respond('/saved-missing').status, 404)
-
-  // Off, the setting answers before the run is looked up.
-  using _off = withEnv({ KOVO_DEV_RUN_TIMELINE: undefined })
-  const url = `http://app-a.example/api/runs/${run.id}/timeline/${page.row.stepId}`
-  assert.equal(hostApiResponse(new Request(url))?.status, 404)
 })
 
 test('a sub-agent opens its own chat and step pages, across its fresh-context restart', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   save(ROWS)
   const chat = await get<AgentChat>('/agents/w2')
@@ -294,7 +283,6 @@ test('a sub-agent opens its own chat and step pages, across its fresh-context re
 })
 
 test('a resumed run lists both of its sub-agents that had the same ID', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   const at = (text: string, timestamp: number): Row => ({
     ...{ branch: 'w1', turn: 2, messages: [{ ...said(text), timestamp }] },
@@ -313,7 +301,6 @@ test('a resumed run lists both of its sub-agents that had the same ID', async t 
 })
 
 test('without the run’s secrets every text is withheld', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, save, get } = oldRun(t)
   save(ROWS)
   rmSync(join(store.directory, 'credentials'), { recursive: true })
@@ -331,7 +318,6 @@ test('without the run’s secrets every text is withheld', async t => {
 })
 
 test('several transcripts read oldest first, and one that cannot be read is counted', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   const at = (text: string, timestamp: number): Row => ({
     ...{ branch: 'coordinator', turn: 2, messages: [{ ...said(text), timestamp }] },
@@ -348,7 +334,6 @@ test('several transcripts read oldest first, and one that cannot be read is coun
 })
 
 test('two calls with one ID are not told apart', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { save, get } = oldRun(t)
   const twins = said('twins', [
     ['same', 'bash', { command: 'one' }],
@@ -363,7 +348,6 @@ test('two calls with one ID are not told apart', async t => {
 })
 
 test('a run with loop records keeps using them', async t => {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const { store, run, save, get } = oldRun(t)
   save(ROWS)
   const root = openLoopTimeline(store, run.id, randomUUID(), liveHostRuntime).openAgent({

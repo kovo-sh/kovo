@@ -1,5 +1,5 @@
 /**
- * Team-only read API behind the run timeline page:
+ * Read API behind the run viewer's timeline pages (`tools/run-viewer/`); Kovo's own web app does not serve it:
  *   GET /api/runs/$runId/timeline                    the phase tree; the continuous loop lists its agents only
  *   GET /api/runs/$runId/timeline/agents/$agentId    one agent's chat: its turns with their texts, replies and tool calls;
  *                                                    `?start=&end=` picks turns as `Array.prototype.slice` does
@@ -10,12 +10,9 @@
  * That says what was done and when each turn was saved, but not when anything started: such rows are `from_transcript`.
  *
  * What a call did (`result`, `facts`) is redacted again with the run's current keyring, as its transcript texts are.
- *
- * Without the dev setting every request gets the same 404, before the run is looked up.
  */
 import { z } from 'zod'
 import { id } from '../../../domain.ts'
-import { isRunTimelineEnabled } from '../../core/config/index.ts'
 import {
   readSurfaceCheckpoint,
   untestedIn,
@@ -195,9 +192,8 @@ export type RunTimelineQuery =
 const HEADERS = { 'cache-control': 'no-store' }
 const refuse = (status: 400 | 404, text: string) => new Response(text, { status, headers: HEADERS })
 
-/** `openStore` runs only once the setting and the run ID have passed. */
+/** `openStore` runs only once the run ID has passed. */
 export function runTimelineResponse(openStore: () => Store, query: RunTimelineQuery): Response {
-  if (!isRunTimelineEnabled()) return refuse(404, 'Not found.')
   const { runId } = query
   if (!id.safeParse(runId).success) return refuse(400, 'Invalid run ID.')
   const store = openStore()

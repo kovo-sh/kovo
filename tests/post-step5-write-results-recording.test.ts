@@ -23,7 +23,6 @@ import {
 } from '../src/server/observability/post-loop-timeline.ts'
 import { ACQUITS, closeScan, REVOKE, stripped } from './helpers/close-scan.ts'
 import { board, close, CONVICTS, scripted, served, type Scan } from './helpers/post-loop-close.ts'
-import { withEnv } from './helpers/with-env.ts'
 
 const SECRET = 'plantedcookievalue51c2d8e0'
 type Kind = PostLoopResultDetail['kind']
@@ -41,7 +40,6 @@ async function phaseOf(s: Scan) {
 
 /** The page of one row, through the API. */
 async function pageOf(s: Scan, stepId: string): Promise<PostLoopResultPage> {
-  using _env = withEnv({ KOVO_DEV_RUN_TIMELINE: '1' })
   const response = runTimelineResponse(() => s.storage, { kind: 'step', runId: s.runId, stepId })
   assert.equal(response.status, 200)
   return (await response.json()) as PostLoopResultPage
