@@ -135,10 +135,13 @@ test('3 workers never alert; exactly twice the median with 10 does; a thin histo
 })
 
 test('self-check runs are read from tool results, with and without a cost line', () => {
-  // The producer still prints the final line this parser reads.
-  assert.match(
-    readFileSync('scripts/worker-self-check.sh', 'utf8'),
-    /printf '\\nworker-self-check: %s in %ss\\n'/,
+  // The producer still prints the two lines this parser reads (its real output: worker-self-check-budget.test.ts).
+  const producer = readFileSync('scripts/worker-self-check.sh', 'utf8')
+  assert.match(producer, /printf 'worker-self-check: %s in %ss\\n'/)
+  assert.ok(
+    producer.includes(
+      `${SELF_CHECK_COST_TAG} wall_s=%s cpu_s=%s tests_run=%s tests_deferred=%s tests_chosen=%s status=%s`,
+    ),
   )
   const bare = 'worker-self-check: FAILED: tsc (exit 2)\n\nworker-self-check: FAILED in 71s\n'
   assert.deepEqual(selfCheckRuns(bare), [{ wallSec: 71, cost: null }])

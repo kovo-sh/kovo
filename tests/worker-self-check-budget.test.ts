@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { selfCheckRuns } from '../scripts/lib/worker-cost.mts'
 import { SELF_CHECK_SELECT, selfCheckCheckout } from './helpers/self-check-checkout.ts'
 
 const HUB = 'scripts/lib/hub.mts'
@@ -28,11 +29,14 @@ const all = (tests: readonly string[], body: string) =>
   Object.fromEntries(tests.map(t => [t, body]))
 
 const COST =
-  /^SELF_CHECK_COST tests_chosen=(\d+) tests_run=(\d+) tests_deferred=(\d+) wall_s=(\d+) cpu_s=(\d+\.\d) status=(\w+)$/m
+  /^worker-self-check: COST wall_s=(\d+) cpu_s=(\d+\.\d) tests_run=(\d+) tests_deferred=(\d+) tests_chosen=(\d+) status=(\w+)$/m
 function cost(out: string) {
   const m = COST.exec(out)
   assert.ok(m, out)
-  const [chosen, run, deferred, wall, cpu] = m.slice(1, 6).map(Number) as number[]
+  const [wall, cpu, run, deferred, chosen] = m.slice(1, 6).map(Number) as number[]
+  // The dispatcher's own reader sees the same run.
+  const read = { cpuSec: cpu!, tests: run!, deferred: deferred! }
+  assert.deepEqual(selfCheckRuns(out), [{ wallSec: wall!, cost: read }])
   return { chosen: chosen!, run: run!, deferred: deferred!, wall: wall!, cpu: cpu!, status: m[6] }
 }
 const deferredList = (out: string) =>
@@ -60,7 +64,7 @@ test('a selection estimated inside the budget that really runs far past it stops
   )
   const ran = tests.filter(f => !deferredList(out).includes(f))
   assert.equal(ran.length, k.run, 'every test that did not run is named')
-  assert.match(out, /SELF_CHECK_COST .*\nworker-self-check: OK in \d+s\s*$/)
+  assert.match(out, /worker-self-check: COST .*\nworker-self-check: OK in \d+s\s*$/)
 })
 
 test('must-run tests all run when the budget is already spent; a failing one still fails the check', t => {
@@ -120,7 +124,7 @@ test('a selector error, an unclassified test and an empty selection for a reacha
     assert.match(out, /FAILED_STEPS=changed \/ impacted tests$/m)
     assert.match(
       out,
-      /^SELF_CHECK_COST tests_chosen=unknown tests_run=unknown tests_deferred=unknown .* status=FAILED$/m,
+      /^worker-self-check: COST .* tests_run=unknown tests_deferred=unknown tests_chosen=unknown status=FAILED$/m,
     )
   }
 })

@@ -40,8 +40,10 @@
 # scripts/lib/landing-base.mts), else $KOVO_GATE_BASE_REF, else main. Every step covers the whole branch since its fork
 # point with that base. Fails closed when the base, the diff or the test selection cannot be computed.
 #
-# Cost line, second to last, on every run that got past its base check (one line, fields only ever appended):
-#   SELF_CHECK_COST tests_chosen=<n> tests_run=<n> tests_deferred=<n> wall_s=<int> cpu_s=<n.n> status=<OK|FAILED|INCONCLUSIVE>
+# Cost line, second to last, on every run that got past its base check (one line, read by scripts/lib/worker-cost.mts;
+# fields are only ever appended):
+#   worker-self-check: COST wall_s=<int> cpu_s=<n.n> tests_run=<n> tests_deferred=<n> tests_chosen=<n> status=<status>
+# status = OK, FAILED or INCONCLUSIVE.
 # chosen = selected tests, run = those started, deferred = affected tests left to the pre-enqueue check, by the clock
 # (chosen - run) or by the selector's estimate. The three read `unknown` when the selection failed. Wall and CPU cover the
 # whole self-check with its child processes.
@@ -62,7 +64,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,54p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,56p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -267,7 +269,7 @@ WALL_S="$(($(date +%s) - t0))"
 # `times` runs in this shell, not in $(...): a subshell starts with zeroed child times. Line 2 is the children.
 LC_ALL=C times >"$LOG_DIR/times.txt"
 CPU_S="$(LC_ALL=C awk -F'[ms ]+' '{ s += $1 * 60 + $2 + $3 * 60 + $4 } END { printf "%.1f", s }' "$LOG_DIR/times.txt")"
-printf '\nSELF_CHECK_COST tests_chosen=%s tests_run=%s tests_deferred=%s wall_s=%s cpu_s=%s status=%s\n' \
-  "$TESTS_CHOSEN" "$TESTS_RUN" "$TESTS_DEFERRED" "$WALL_S" "$CPU_S" "$status"
+printf '\nworker-self-check: COST wall_s=%s cpu_s=%s tests_run=%s tests_deferred=%s tests_chosen=%s status=%s\n' \
+  "$WALL_S" "$CPU_S" "$TESTS_RUN" "$TESTS_DEFERRED" "$TESTS_CHOSEN" "$status"
 printf 'worker-self-check: %s in %ss\n' "$status" "$WALL_S"
 exit "$fail"
