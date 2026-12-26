@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
+import { wsFrameText } from '../src/server/boundary/transport/broker-ws.ts'
 import type { WebsocketWireResult } from '../src/server/boundary/transport/spi.ts'
 import { runGraphqlWsExchange } from '../src/server/boundary/transport/ws-broker.ts'
 import { carriesBrokerCutMark } from '../src/server/core/http/stream-horizon.ts'
@@ -126,7 +127,7 @@ const AFTER = hop('owner', 'after', 9, ITEM, json({ id: 'p_owner_99', title: MAR
 
 /** The subscription as the prove host records it: after the after-read, under the production response-header view. */
 const wsHop = (res: WebsocketWireResult): Ex => {
-  const received = res.frames.filter(f => f.direction === 'received').map(f => f.data)
+  const received = res.frames.filter(f => f.direction === 'received').map(wsFrameText)
   return hop('member', 'ws_stop', 10, '/graphql', {
     method: 'WS',
     status: res.upgradeStatus ?? 0,
