@@ -37,6 +37,7 @@ import { spawn as nodeSpawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
+import { repairLanes } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { join } from 'node:path'
 import {
@@ -261,6 +262,7 @@ export async function repairMergeFailedRow(row, deps) {
         promptFile,
         model,
         mode: 'implement',
+        ...repairLanes(job?.mergePriority),
         allowKernel,
         ...(job?.kernelReview ? { kernelReview: true } : {}),
         ...(effort && !isLocalCliModel(model) ? { effort } : {}),

@@ -22,6 +22,7 @@ import {
 } from './post-merge-review-spawn.mts'
 import { withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
+import { repairLanes } from './pool-scheduler-priority.mts'
 
 type Env = Record<string, string | undefined>
 type Say = (line: string) => void
@@ -34,7 +35,8 @@ export interface DispatchObservation {
 
 /**
  * The repair's one-node `--dag` job list: the brief, the kernel-lane route, the ticket's landing lease and its
- * merge-train lane (`mergePriority`), so the repaired head re-enters the queue in the original ticket's lane.
+ * merge-train lane (`mergePriority`), so the repaired head re-enters the queue in the original ticket's lane. The
+ * repair itself is placed first (`repairLanes`).
  */
 export function orphanDispatchManifest(o: {
   stream: string
@@ -63,11 +65,17 @@ export function orphanDispatchManifest(o: {
         leaseOrigin: leaseOriginOf(o.lease),
       }
     : {}
-  const { mergePriority } = o
   const p0 = o.openP0 === null ? {} : { emergency: 'post-merge-p0', emergencyRef: o.openP0 }
   return {
     jobs: [
-      { stream: o.stream, promptFile: o.promptFile, ...route, ...lease, ...p0, mergePriority },
+      {
+        stream: o.stream,
+        promptFile: o.promptFile,
+        ...route,
+        ...lease,
+        ...p0,
+        ...repairLanes(o.mergePriority),
+      },
     ],
   }
 }

@@ -102,6 +102,8 @@ test('a repair plan job enqueues its derived lease as derived, never as the owne
   })
   assert.equal(planned.code, 0, planned.stderr)
   const job = JSON.parse(planned.stdout).jobs[0]
+  // The repair takes the next free node; its ticket keeps the branch's own merge lane.
+  assert.deepEqual([job.runBatchJob.priority, job.mergePriority], ['critical', 'normal'])
 
   // The repair pushes R (inside the derived scope) and enqueues it with the plan job's ticket facts.
   git('checkout', '-q', BRANCH)

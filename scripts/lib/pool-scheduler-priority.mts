@@ -86,6 +86,18 @@ export function placementLane(raw: unknown, env: NodeJS.ProcessEnv = {}): Ticket
 }
 
 /**
+ * The lanes of a job that repairs a branch the merge train or its pre-enqueue check bounced (FIRST-P90-1226-16 a): its
+ * worker and its re-check take the next free node (`critical` placement), since the branch already waited for a whole
+ * landing attempt. Its merge ticket keeps the branch's own lane (`mergePriority`, stated so placement never raises it).
+ */
+export const repairLanes = (
+  mergePriority: TicketPriority | null | undefined,
+): { readonly priority: TicketPriority; readonly mergePriority: TicketPriority } => ({
+  priority: 'critical',
+  mergePriority: mergePriority ?? 'normal',
+})
+
+/**
  * `env` carrying a job's fleet lane to its job-done pool picks (pre-enqueue check, shard fanout, heavy offloads), which
  * read `KOVO_JOB_PRIORITY`; an absent lane returns `env` itself (the picks default to `normal`).
  */

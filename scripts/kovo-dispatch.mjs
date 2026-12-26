@@ -1760,6 +1760,7 @@ async function executePlan(plan, opts, deps) {
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
         ...(plan.external ? EXTERNAL_JOB_GATES : kernelGuardJobCtx(j, premergeJobCtx(j, plan.premerge, opts))),
+        placementLane: j.runBatchJob.priority ?? j.mergePriority ?? null, // the job-done picks (pre-enqueue check)
         mergePriority: j.mergePriority ?? null, model: j.model, // checkAgentDocsDispatch: Neon agent-docs authors pass
         ...(j.resliceOf ? { resliceOf: j.resliceOf } : {}), // merge-train ticket lineage (declaredSlice)
         ...proofGtJobCtx(j), // drum / proveFlip / allowPlanDoc: the Proof-GT enqueue gates (proof-gt-enqueue-gates.mts)
