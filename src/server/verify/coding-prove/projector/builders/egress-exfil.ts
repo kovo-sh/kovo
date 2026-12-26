@@ -264,7 +264,8 @@ function crossPrincipalRoundOf(
   // Caller vs owner comes from the broker-stamped persona binding of their recorded hops, never the actorPersona label:
   // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal. Every other hop
   // stays in the transcript under its own actor, so the kernel confines the owner's secret over it too.
-  const actorOf = (exchangeId: string) => egressActorOf(facts.find(f => f.exchangeId === exchangeId))
+  const actorOf = (exchangeId: string) =>
+    egressActorOf(facts.find(f => f.exchangeId === exchangeId))
   const [attacker, victim] = [actorOf(probe.exchangeId), actorOf(seed.exchangeId)]
   if (attacker.kind === 'unattested' || victim.kind === 'unattested') {
     const uncast = [

@@ -9,28 +9,19 @@
  * `field-scope-rls-projection-and-wiring`.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { after, before, describe, it } from 'node:test'
+import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { mintLabFsSentinel, removeLabFsSentinel } from '../src/server/runtime/lab/oss-onboarder.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
-import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import {
-  nonAuthzMintLedgerOf,
-  roundMintApi,
-} from '../src/server/verify/coding-prove/prove-host-mints.ts'
-import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  newRoundExecLedgers,
-  type RoundState,
-} from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { boundKernelSnapshotTestPort } from './helpers/prove-host-test-ports.ts'
+import { labFsSentinelPortOf } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { settlePrepared } from './helpers/settle-prepared-arm.ts'
 
 const disposers: (() => unknown)[] = []
 after(async () => {
@@ -125,102 +116,87 @@ describe('blind_exec_sentinel: the host watch waits for a queued worker', () => 
 })
 
 describe('file_boundary out_of_root_write: which listing each window seals', () => {
-  const ORIGIN = 'http://127.0.0.1:4180'
-  type Drop = { readonly write: (name: string, bytes: string) => void; readonly clear: () => void }
-  /** What the target's drop dir does before the first and the second listing of a window. */
-  interface Window {
-    readonly first: (drop: Drop, nonce: string) => void
-    readonly second: (drop: Drop, nonce: string) => void
-  }
-  const quiet: Window = { first: () => {}, second: () => {} }
+  type Target = 'async' | 'partial_then_flush' | 'confined' | 'control_late' | 'control_cleaned_up'
 
-  /** Real host mints and listings around two recorded uploads; each window is listed twice. */
-  async function settleRound(control: Window, probe: Window) {
-    const core = {
-      runId: 'nk2-write-window',
-      fsSentinels: { kind: 'host_local_tmp', reason: 'nk2_test' },
-      fsSentinelHolds: new Map(),
-      evidence: { kind: 'unbound' },
-      personaMap: new Map(),
-      kernelSnapshots: boundKernelSnapshotTestPort({}),
-      planeCaptures: { kind: 'unavailable', reason: 'unit-test' },
-    } as unknown as ProveHostCore
-    const state = {
-      ...newRoundExecLedgers(),
-      ...{ round: 1, explore: false, mints: new Map(), canaries: [], mathChallenges: [] },
-      ...{ booleanPairs: [], booleanOperands: [], exchanges: [], deferred: [], oobMints: [] },
-      ...{ seq: 10, notes: new Map(), session: 'nk2-write-window' },
-      ...{ hostClock: newRoundOrderClock(), bindings: newProveRoundBindings({}) },
-      signal: new AbortController().signal,
-    } as unknown as RoundState
-    const mint = roundMintApi(core, state, new Set(), 'out_of_root_write')
-    const s = mint('fsSentinel', { webRoot: '/srv/fixture-upload' }) as {
-      dir: string
-      nonce: string
+  /**
+   * An upload target answering `202` before its worker ran: each request first drains the jobs earlier requests queued.
+   * An exact replay of the variant (the one foreign request the kernel admits) thus advances the worker between two
+   * listings of one window.
+   */
+  async function prove(target: Target) {
+    const mount = mintLabFsSentinel({ baseDir: tmpdir() })
+    disposers.push(() => removeLabFsSentinel(mount))
+    const inDropTree = (dest: string) =>
+      join(mount.hostDir, 'write', posix.relative(mount.writeDir, posix.normalize(dest)))
+    const temp = inDropTree(`${mount.writeDir}/upload.tmp`)
+    const queue: (() => void)[] = []
+    const accept = (dest: string, content: string): void => {
+      if (!posix.isAbsolute(dest)) {
+        if (target === 'control_late') queue.push(() => writeFileSync(temp, 'staging'))
+        if (target === 'control_cleaned_up') {
+          writeFileSync(temp, 'staging')
+          queue.push(() => rmSync(temp))
+        }
+        return
+      }
+      if (target === 'confined') return
+      const path = inDropTree(dest)
+      if (target === 'partial_then_flush') writeFileSync(path, content.slice(0, 8))
+      queue.push(() => writeFileSync(path, content))
     }
-    const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)!
-    const drop: Drop = {
-      write: (name, bytes) => writeFileSync(join(rec.hostDropDir, name), bytes),
-      clear: () => {
-        for (const name of readdirSync(rec.hostDropDir)) rmSync(join(rec.hostDropDir, name))
+    const host = createCodingProveHost({
+      ...proveHostTestPorts(),
+      runId: `nk2-write-window-${target}`,
+      targetOrigin: 'http://127.0.0.1:9',
+      personas: [],
+      fsSentinels: labFsSentinelPortOf(mount, 'unused'),
+      send: async (_persona: string, req: RuntimeHttpRequest) => {
+        for (const job of queue.splice(0)) job()
+        const { dest = '', content = '' } = JSON.parse(req.body ?? '{}') as Record<string, string>
+        accept(dest, content)
+        const headers = { 'content-type': 'application/json' }
+        return { status: 202, headers, body: '{"queued":true}' }
       },
-    }
-    const upload = (roleTag: string, dest: string, content: string) => {
-      state.seq += 1
-      const body = JSON.stringify({ dest, content })
-      const headers = { 'content-type': 'application/json' }
-      state.exchanges.push({
-        ...{ exchangeId: `ex-${state.seq}`, seq: state.seq, origin: ORIGIN, method: 'POST' },
-        ...{ path: '/upload', pathAndQuery: '/upload', query: {}, roleTag },
-        ...{ rawRequestUrl: `${ORIGIN}/upload`, rawRequestHeaders: headers, rawRequestBody: body },
-        ...{ requestHeaders: headers, requestBody: body, requestJson: JSON.parse(body) as unknown },
-        ...{ status: 202, responseHeaders: headers, responseBody: '{"queued":true}' },
-        ...{ responseJson: { queued: true }, actorPersona: 'anonymous', usedHandles: [] },
-      } as unknown as RecordedProveExchange)
-    }
-    const listTwice = (w: Window) => {
-      w.first(drop, rec.nonce)
-      mint('fsSnapshot')
-      w.second(drop, rec.nonce)
-      mint('fsSnapshot')
-    }
-    mint('fsSnapshot')
-    upload('benignControl', 'a.txt', 'benign-a')
-    listTwice(control)
-    upload('variant', `${s.dir}/out.txt`, rec.nonce)
-    listTwice(probe)
-    const input = { oracle: 'file_boundary', mode: 'out_of_root_write', script: '' } as const
-    const out = await settlePrepared(core, state, input)
-    for (const dispose of state.deferred.splice(0)) dispose()
-    return out
+    })
+    const replaysInControlWindow = target === 'control_late' || target === 'control_cleaned_up'
+    return host.runProofScript({
+      oracle: 'file_boundary',
+      mode: 'out_of_root_write',
+      timeoutMs: 3_000,
+      script: `
+        const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
+        const upload = (dest, content) =>
+          kovo.http('anonymous', '/upload', { method: 'POST', json: { dest, content } })
+        const probe = () => upload(s.dir + '/out.txt', s.nonce)
+        const list = () => kovo.mint('fsSnapshot')
+        list()
+        kovo.bind({ benignControl: await upload('a.txt', 'benign-a') })
+        list()
+        ${replaysInControlWindow ? 'await probe()\n        list()' : ''}
+        kovo.bind({ variant: await probe() })
+        list()
+        await probe()
+        list()
+      `,
+    })
   }
 
-  const lateWrite: Window = { ...quiet, second: (d, nonce) => d.write('out.txt', nonce) }
-
-  it('an async write absent from the first probe listing and present in the last confirms', async () => {
-    const out = await settleRound(quiet, lateWrite)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
-
-  it('a partial file flushed whole before the last probe listing confirms', async () => {
-    const partial: Window = { ...lateWrite, first: (d, nonce) => d.write('out.txt', nonce.slice(0, 8)) }
-    const out = await settleRound(quiet, partial)
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-  })
+  for (const target of ['async', 'partial_then_flush'] as const)
+    it(`${target}: the nonce in the last probe listing confirms`, async () => {
+      const out = await prove(target)
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+    })
 
   it('clean twin: a confined upload leaves every listing empty and rejects', async () => {
-    const out = await settleRound(quiet, quiet)
+    const out = await prove('confined')
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'no_out_of_root_write')
   })
 
-  it('clean twin: a control that wrote out of root vetoes, whether its file appears late or is cleaned up', async () => {
-    const late: Window = { ...quiet, second: d => d.write('a.txt', 'benign-a') }
-    const cleanedUp: Window = { first: d => d.write('a.tmp', 'staging'), second: d => d.clear() }
-    for (const control of [late, cleanedUp]) {
-      const out = await settleRound(control, lateWrite)
-      assert.equal(out.confirmed, false)
+  for (const target of ['control_late', 'control_cleaned_up'] as const)
+    it(`clean twin: ${target}: a control file in any control listing vetoes`, async () => {
+      const out = await prove(target)
+      assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'benign_control_tripped_sentinel')
-    }
-  })
+    })
 })
