@@ -69,6 +69,7 @@
  * A failure with a newer descendant run in_progress is NOOP_AWAITING_NEWER_RUN (once per red streak, no heal).
  * A failure whose every failing test file a heal of another run, still in the merge train, was dispatched for is
  * NOOP_FIX_QUEUED; a partly covered one heals only its other jobs (lib/ci-heal-train-fate.mts `uncoveredJobs`).
+ * Another run's fix that already landed covers nothing: a red that outlives it is healed again.
  * A failure a COMPLETED green run on a descendant sha covers is NOOP_SUPERSEDED too (re-listed right before the red is
  * ledgered and before escalating).
  *
@@ -769,7 +770,9 @@ export function runCiAutoHeal(opts, deps = {}) {
     const fates = others.map(([, r]) => ({ fate: handoffOf(r), files: r.failingFiles }))
     const fault = fates.find((f) => f.fate.kind === 'fault')
     if (fault) return handoffStop(fault.fate) // an unreadable train may hold this red's fix: no second dispatch
-    const queued = new Set(fates.flatMap((f) => (f.fate.kind === 'in_train' ? f.files : [])))
+    // A `landed` ticket is no pending fix here: this red's head may already contain it, so the red is healed again.
+    const pendingFix = ({ fate }) => fate.kind === 'in_train' && fate.ticket.state !== 'landed'
+    const queued = new Set(fates.flatMap((f) => (pendingFix(f) ? f.files : [])))
     const aggregates = (j) => j.failingTests.length === 0 && j.failedSteps.length > 0
       && j.failedSteps.every((s) => AGGREGATOR_STEP_RE.test(s))
     const open = queued.size ? uncoveredJobs(dossier.failedJobs, queued, { aggregates, maxTests: MAX_FAILING_TESTS }) : dossier.failedJobs
