@@ -14,6 +14,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import { clearFastLaneWait, writeFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
+import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -99,7 +100,7 @@ function rig(
     treeOf: (_repo, sha) => `tree:${sha}`,
     queue: {
       dequeueReadyBatch: () => queue.splice(0, 1),
-      claimableCount: () => queue.length,
+      claimableTickets: () => queue,
       criticalClaimable: () => false,
       passRate: lane => ({ lane, p, samples: 10 }),
       releaseClaims: claims => void queue.unshift(...claims),
@@ -110,6 +111,7 @@ function rig(
         stale: [],
       }),
     },
+    poolBusy: POOL_HAS_ROOM,
     redLockPath: join(stateDir, 'main-red.lock'),
     recordCriticalLane: () => {},
     pollMs: 1,

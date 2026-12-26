@@ -83,7 +83,13 @@
  * resolving its lane or placing its start shard nodes (`SPECULATIVE_DEFER reason=gate_lane_resolving|gate_placing
  * gate=<k> on=<sha>`): the gate in flight takes its nodes first, and a speculation's synchronous tip build never stalls
  * this process's event loop under that gate's async placement probe (a stall past the probe's ssh timeout reads every
- * remote as offline). Once placed, any lane (full included) overlaps: pool admission, not a static freeze, decides.
+ * remote as offline). Once placed, any lane (full included) overlaps while the pool has room.
+ *
+ * One gate at a time on a busy pool (CPU-MELTDOWN a, merge-train-pool-busy.mts): while the gate pool is busy and a gate
+ * of this train still runs, claimable tickets wait and join the next batch: `SPECULATIVE_DEFER reason=pool_busy
+ * waiting=<tickets> free=<pool share> gate=<k> on=<sha>`, again whenever the number waiting changes. Two things still
+ * start at once: a critical ticket, and a batch holding a ticket the running batch's own claim left behind (another
+ * lane, a solo gate, over the batch size): it already waited for a gate, so it never waits for a second one.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -119,6 +125,7 @@ import { DEFAULT_SHARD_REQUEST, type ShardRequest } from './merge-batch-shard-re
 import { fastLaneWaitBeside } from './merge-train-fast-lane-wait.mts'
 import { combine } from './merge-train-speculative-combine.mts'
 import { memberUnionRequest, type SelectMember } from './merge-train-speculative-member-union.mts'
+import type { PoolBusy } from './merge-train-pool-busy.mts'
 
 /** Queue poll interval while a head pass runs (a tunable; speculation never waits past the head settling). */
 export const SPECULATE_POLL_MS = 1000
@@ -402,7 +409,8 @@ export interface SpeculativeIo {
   readonly treeOf: (repo: string, sha: string) => string
   readonly queue: {
     readonly dequeueReadyBatch: (o: QueueOpts) => QueueClaim[]
-    readonly claimableCount: (file?: string) => number
+    /** The tickets a claim could take now (queued, or in flight under a dead consumer). */
+    readonly claimableTickets: (file?: string) => readonly { readonly sha: string }[]
     /** A claimable `critical` ticket of `scope` (`emergency`: allowed to preempt a speculative gate)? */
     readonly criticalClaimable: (file: string | undefined, scope: CriticalScope) => boolean
     /** `lane`'s first-try pass rate over the queue's rolling window (merge-train-batch-size.mts `firstTryPassRate`). */
@@ -415,6 +423,8 @@ export interface SpeculativeIo {
     ) => Settled
   }
   readonly redLockPath: string
+  /** Is the gate pool busy (then one gate at a time)? */
+  readonly poolBusy: PoolBusy
   /** Persist the last critical-lane run (`--status` CRITICAL_LANE lines). */
   readonly recordCriticalLane: (rec: CriticalLaneRecord) => void
   /** Queue poll interval while a head gate runs (merge-batch.mjs: speculatePollMsFromEnv). */
@@ -455,6 +465,8 @@ interface StackBase {
   readonly tip: string
   readonly green: string
   red: boolean
+  /** Its gate still runs. */
+  running: boolean
 }
 /** The commit a dependent gate starts on now (logs `STACK_REBASE` when the candidate is known red). */
 const stackOn = (b: StackBase, gate: string, log: (line: string) => void): string => {
@@ -506,6 +518,14 @@ export async function runSpeculativeBatches(
   const sleep = io.sleep ?? ((ms: number) => delay(ms, undefined, { ref: false }))
   const pollMs = io.pollMs
   const seen = new Set<string>()
+  /** Per claimed batch: the SHAs of the tickets its claim left in the queue. */
+  const leftBehind = new WeakMap<readonly QueueClaim[], ReadonlySet<string>>()
+  const claimable = () => io.queue.claimableTickets(queueOpts.file)
+  const claimBatch = (opts: QueueOpts): readonly QueueClaim[] => {
+    const claims = io.queue.dequeueReadyBatch(opts)
+    if (claims.length) leftBehind.set(claims, new Set(claimable().map(e => e.sha)))
+    return claims
+  }
   const passes: { s: BatchSummary; claims: readonly QueueClaim[]; settled: Settled }[] = []
 
   /** An operator `--fast-lane` waits on the consumer flock: claim nothing more in this cycle (logs `line`). */
@@ -547,6 +567,20 @@ export async function runSpeculativeBatches(
             : ''
     let deferred = ''
     let haltLine = ''
+    const passedOver = leftBehind.get(head)
+    /** The tickets that wait for the running gate because the pool is busy (0: none waits; module doc). */
+    const poolBusyWaits = async (): Promise<number> => {
+      if (!on.running && shardLoads.size === 0) return 0
+      if (claimable().some(e => passedOver?.has(e.sha))) return 0
+      const load = await io.poolBusy.read()
+      if (load.kind === 'room') return 0
+      const waiting = claimable().length
+      const why = `pool_busy waiting=${waiting} free=${load.free?.toFixed(2) ?? 'unread'}`
+      const key = `pool_busy:${waiting}`
+      if (key !== deferred) log(`SPECULATIVE_DEFER reason=${why} gate=${k} on=${onSha}`)
+      deferred = key
+      return waiting
+    }
     const rearmedHead = head.some(isRearmedAfterGateFailure)
     const evDecision = () =>
       decideSpeculation(head, lane => io.queue.passRate(lane, queueOpts.file))
@@ -554,7 +588,7 @@ export async function runSpeculativeBatches(
       await Promise.race([sleep(pollMs), ended])
       if (halted()) return null
       if (fastLaneWaits(`SPECULATIVE_YIELD_FAST_LANE gate=${k} on=${onSha}`)) return null
-      if (io.queue.claimableCount(queueOpts.file) === 0) continue
+      if (claimable().length === 0) continue
       // The critical lane claims (and preempts with) only an emergency; any other critical ticket chains here: it
       // rides THIS speculation's wave, or (once a speculative gate is in flight) the next one, on that landing.
       if (laneOwnsCritical && io.queue.criticalClaimable(queueOpts.file, 'emergency')) continue
@@ -590,7 +624,8 @@ export async function runSpeculativeBatches(
         default:
           return assertNever(decision)
       }
-      const claims = io.queue.dequeueReadyBatch({ ...queueOpts, role: stackedOn(head) })
+      if (decision.kind === 'speculate' && ((await poolBusyWaits()) > 0 || halted())) continue
+      const claims = claimBatch({ ...queueOpts, role: stackedOn(head) })
       if (!claims.length) continue
       if (decision.kind === 'critical_wave') {
         // Fail closed on a raced claim: a non-critical ticket rides the wave only when expected value allows it.
@@ -788,9 +823,9 @@ export async function runSpeculativeBatches(
    */
   const continueHead = (k: number, last: Pass): readonly QueueClaim[] | null => {
     if (o.dryRun || existsSync(io.redLockPath) || last.settled.requeued.length) return null
-    if (io.queue.claimableCount(queueOpts.file) === 0) return null
+    if (claimable().length === 0) return null
     if (fastLaneWaits(`PIPELINE_END reason=fast_lane_wait gate=${k}`)) return null
-    const claims = io.queue.dequeueReadyBatch(queueOpts)
+    const claims = claimBatch(queueOpts)
     if (!claims.length) return null
     const names = claims.map(c => c.branch).join(',')
     const busy = claims.filter(c => seen.has(c.branch)).map(c => c.branch)
@@ -838,7 +873,7 @@ export async function runSpeculativeBatches(
   }
 
   let kept: Speculation | null = null // a candidate kept across its head's timing re-gate (SPECULATIVE_KEEP)
-  let head: readonly QueueClaim[] = io.queue.dequeueReadyBatch(queueOpts)
+  let head: readonly QueueClaim[] = claimBatch(queueOpts)
   if (!head.length) return null
   const reuse: { spec: Speculation | null } = { spec: null } // one exact-match reuse per speculative verdict
   // LANDING_TIMING claim window of pass k: claim -> its speculative gate -> pass k-1 settled -> pass k start.
@@ -868,11 +903,13 @@ export async function runSpeculativeBatches(
             tip: hit ? hit.spec.tip : req.tipSha,
             green: req.baseSha,
             red: false,
+            running: true,
           }
           // A failed / unavailable / thrown head gate: dependents rebase on the last green tip from here on.
+          const settle = (red: boolean) => void Object.assign(on, { red, running: false })
           void run.then(
-            r => void (on.red = !r.ok),
-            () => void (on.red = true),
+            r => settle(!r.ok),
+            () => settle(true),
           )
           headGateBase = req.baseSha
           if (!keptSpec) next = startSpeculation(k + 1, on, headSettled, head)
