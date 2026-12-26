@@ -19,3 +19,17 @@ export declare function probeLocalContainerActivity(): ContainerActivity
 export declare function parseRemoteDiskFields(
   fields?: readonly number[],
 ): DiskAndContainers & Partial<ContainerActivity>
+/** The Claude usage-quota tier in effect (`readUsageQuota`). */
+export interface UsageQuota {
+  readonly tier: string
+  readonly weeklyPct: number | null
+  readonly fiveHourPct: number | null
+}
+export declare const QUOTA_LANES: Readonly<Record<string, number>>
+export declare function defaultQuotaLane(mode: string): string
+export declare function readUsageQuota(opts?: { readonly env?: NodeJS.ProcessEnv }): UsageQuota
+export declare function quotaAdmission(o: {
+  readonly jobKind: string
+  readonly lane?: string
+  readonly quota: UsageQuota
+}): { readonly ok: boolean; readonly gated: boolean; readonly reason: string | null }

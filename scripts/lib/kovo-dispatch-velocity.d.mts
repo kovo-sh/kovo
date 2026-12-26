@@ -13,3 +13,20 @@ export declare function buildOpusReviewRepairPrompt(
   findings: readonly OpusFinding[],
   opts?: { readonly stream?: string; readonly rebaseNote?: string },
 ): string
+export declare const SEAM_CONTRACT_PREAMBLE: string
+export declare function rescueWipSubject(stream: string, exitCode: number): string
+export declare function branchStartTip(
+  repoRoot: string,
+  branch: string | null,
+  git?: (cwd: string, args: string[]) => { code: number; stdout: string },
+): string | null
+/** The brief with the seam checklist appended, or why it was left as is. */
+export interface SeamPreambleResult {
+  readonly prompt: string
+  readonly applied: boolean
+  readonly reason: string | null
+}
+export declare function withSeamContractPreamble(
+  prompt: string,
+  opts: { readonly mode: string; readonly disabled?: boolean; readonly maxBytes?: number },
+): SeamPreambleResult

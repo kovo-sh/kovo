@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { rankClusters, scanRepo } from '../scripts/check-adt-primitive-debt.mts'
-// @ts-expect-error untyped script module
 import { SEAM_CONTRACT_PREAMBLE } from '../scripts/lib/kovo-dispatch-velocity.mjs'
 import {
   REJECT_CODE_REGISTRY_PATH,

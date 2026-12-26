@@ -122,8 +122,14 @@ describe('kovo-dispatch landing paths all pass landWithLeaseGate', () => {
   it('the known landing paths are found inside the gate (the guard is not vacuous)', () => {
     const gated = allUses().filter(u => u.allowed === 'gated')
     const at = (file: string, name: string) => gated.some(u => u.file === file && u.name === name)
-    assert.ok(at('scripts/kovo-dispatch.mjs', 'mergeTrain.enqueue'), 'merge-train settle')
-    assert.ok(at('scripts/kovo-dispatch.mjs', 'fastMergeOntoTarget'), '--target-branch fast-merge')
+    assert.ok(
+      at('scripts/lib/kovo-dispatch-execute.mts', 'mergeTrain.enqueue'),
+      'merge-train settle',
+    )
+    assert.ok(
+      at('scripts/lib/kovo-dispatch-target-landing.mts', 'fastMergeOntoTarget'),
+      '--target-branch fast-merge',
+    )
     assert.ok(at('scripts/lib/kovo-dispatch-dag.mjs', 'runRepairMerge'), 'auto-repair remerge')
     assert.ok(
       at('scripts/lib/kovo-dispatch-dag.mjs', 'mergeTrain.remerge'),

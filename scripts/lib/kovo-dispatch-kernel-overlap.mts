@@ -153,7 +153,7 @@ const KERNEL_GUARD_BASE = 'main'
  * The production job-done git probe (branch heads, review deltas, ancestry, guard pre-checks): serialized host-wide
  * under the `job-done-git` post-job lock, so a burst of simultaneous job completions never stampedes this host.
  */
-export function defaultGit(cwd: string, args: string[], timeout?: number): GitResult {
+export function defaultGit(cwd: string, args: readonly string[], timeout?: number): GitResult {
   return withLocalPostJobLock('job-done-git', () => {
     const r = nodeSpawnSync('git', ['-C', cwd, ...args], {
       encoding: 'utf8',
