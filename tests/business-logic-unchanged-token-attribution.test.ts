@@ -185,6 +185,16 @@ const REJECTS: Readonly<Record<string, Drift>> = {
     before: { 'the "gift" note': null },
     after: { 'the "gift" note': 'friday' },
   },
+  'the sent value cuts a served key inside a surrogate pair': {
+    sent: { sort: 'gift_note \ud83c' },
+    before: { 'gift_note \u{1f381}': null },
+    after: { 'gift_note \u{1f381}': 'friday' },
+  },
+  'the sent value cuts a served key that JSON escapes inside a surrogate pair': {
+    sent: { sort: 'the "gift" note \ud83c' },
+    before: { 'the "gift" note \u{1f381}': null },
+    after: { 'the "gift" note \u{1f381}': 'friday' },
+  },
   'a full-object write repeats the own id, and its other value never lands': {
     sent: { id: ID, ref: TOKEN },
     before: { status: 'pending' },
@@ -303,7 +313,12 @@ describe('clean-twin Family BR: the request names a served field that drifts', (
 
   test('the unmutated seed confirms and every variant is registered', () => {
     assert.equal(replayCase(seed).confirmed, true)
-    assert.deepEqual(points.map(p => p.variant).sort(), ['escaped_key', 'list_path', 'nested_path'])
+    assert.deepEqual(points.map(p => p.variant).sort(), [
+      'cut_pair_key',
+      'escaped_key',
+      'list_path',
+      'nested_path',
+    ])
   })
   for (const p of points)
     test(`clean twin rejects: ${p.variant}`, () => {

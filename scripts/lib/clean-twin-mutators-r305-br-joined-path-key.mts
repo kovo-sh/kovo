@@ -8,7 +8,8 @@
  * impact case, undoes the landed write, sends only a sort value naming the served field, and moves that field:
  *   - `nested_path`: `a.b`;
  *   - `list_path`: `a[0].b`;
- *   - `escaped_key`: a key holding a quote, served as `null` before.
+ *   - `escaped_key`: a key holding a quote, served as `null` before;
+ *   - `cut_pair_key`: a key served as `null` before, whose sent name is cut inside a surrogate pair.
  * Every mutant must reject: no sent value lands and no key is gained.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'proof_receipt', input: <corpus case> }`, replayed by `replayCase`.
@@ -26,7 +27,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BR_VARIANTS = {
-  nameServedFieldThatDrifts: ['nested_path', 'list_path', 'escaped_key'],
+  nameServedFieldThatDrifts: ['nested_path', 'list_path', 'escaped_key', 'cut_pair_key'],
 } as const
 export type R305BrMutatorName = keyof typeof R305_BR_VARIANTS
 type V = (typeof R305_BR_VARIANTS)['nameServedFieldThatDrifts'][number]
@@ -50,6 +51,11 @@ const DRIFTS: {
     sent: 'kovo "br" stage',
     before: { 'kovo "br" stage': null },
     after: { 'kovo "br" stage': 'courier' },
+  },
+  cut_pair_key: {
+    sent: 'kovo_br stage \ud83c',
+    before: { 'kovo_br stage \u{1f381}': null },
+    after: { 'kovo_br stage \u{1f381}': 'courier' },
   },
 }
 

@@ -433,22 +433,29 @@ export function assessBusinessLogicImpact(input: ImpactInput): BusinessLogicAsse
   // that an array insert shifts to another index. TP: the token is new in (equal to or embedded in) a changed field.
   const carriers = (fields: ReadonlyMap<string, string>, token: string): number =>
     labels.changedFields.filter(path => fields.get(path)?.includes(token)).length
-  // A whole read may also gain the token as a new object key (`{"flags":{"<token>":true}}`), absent from the raw before-read
-  // (raw, so a key that served `null` or `{}` is not new). A gained key is a real object key: a joined field path the
-  // request names (`{"sort":"shipping.stage"}`) is none, so that field drifting is never the probe's. The token is
-  // searched as JSON spells it, so a served key holding a quote or a backslash is found too.
-  const beforeText = JSON.stringify(beforeRead?.json ?? null)
-  const afterKeys = new Set<string>()
-  if (delta && afterView === afterRead?.json) {
-    const onEntry = (key: string) => (afterKeys.add(key), 'descend' as const)
+  // A whole read may also gain the token as a new object key (`{"flags":{"<token>":true}}`), absent from every key and
+  // value of the before-read (a key that served `null` or `{}` is not new). A gained key is a real object key: a joined
+  // field path the request names (`{"sort":"shipping.stage"}`) is none, so that field drifting is never the probe's. Both
+  // sides compare raw strings, never JSON text: JSON escapes a quote, and a name cut inside a surrogate pair.
+  const servedBefore: string[] = []
+  const afterKeys: string[] = []
+  const keysWhole =
+    delta !== null &&
+    afterView === afterRead?.json &&
+    walkJsonBounded(
+      beforeRead?.json,
+      leafVisitor(value => void servedBefore.push(String(value)), {
+        onEntry: key => (servedBefore.push(key), 'descend'),
+      }),
+    ).kind === 'complete' &&
     walkJsonBounded(
       afterView,
-      leafVisitor(() => undefined, { onEntry }),
-    )
-  }
+      leafVisitor(() => undefined, { onEntry: key => (afterKeys.push(key), 'descend') }),
+    ).kind === 'complete'
   const gainedAsKey = (token: string): boolean =>
-    !beforeText.includes(JSON.stringify(token).slice(1, -1)) &&
-    [...afterKeys].some(
+    keysWhole &&
+    !servedBefore.some(text => text.includes(token)) &&
+    afterKeys.some(
       key =>
         key.includes(token) &&
         labels.changedFields.some(path => afterFields.has(path) && path.includes(key)),
