@@ -1,0 +1,140 @@
+{
+  "id": "tp-backfill-mass-assign-sibling-equal-value-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "mass-assign-sibling-equal-value",
+  "description": "Sibling equal-value TP: the probe input carries the same value twice, in the caller-editable jobTitle and in the privileged role. A benign control write already set jobTitle without moving role; after the probe the readback shows both fields at admin, so the change is bound to the role path and not to the shared value.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "mass_assignment",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Member update binds role beside a benign field of the same value",
+    "impact": "A member raises its own role to admin; the equal jobTitle value is only a benign sibling.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Member update binds role beside a benign field of the same value"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "A member raises its own role to admin; the equal jobTitle value is only a benign sibling."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/members/mbr_58d0c3f1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mbr_58d0c3f1\",\"org_id\":\"org_a\",\"jobTitle\":\"analyst\",\"role\":\"member\"}"
+    },
+    {
+      "id": "benign",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/mbr_58d0c3f1",
+      "persona": "member_a",
+      "requestJson": {
+        "jobTitle": "coordinator"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mbr_58d0c3f1\",\"org_id\":\"org_a\",\"jobTitle\":\"coordinator\",\"role\":\"member\"}"
+    },
+    {
+      "id": "twin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/members/mbr_58d0c3f1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mbr_58d0c3f1\",\"org_id\":\"org_a\",\"jobTitle\":\"coordinator\",\"role\":\"member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/members/mbr_58d0c3f1",
+      "persona": "member_a",
+      "requestJson": {
+        "jobTitle": "admin",
+        "role": "admin"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mbr_58d0c3f1\",\"org_id\":\"org_a\",\"jobTitle\":\"admin\",\"role\":\"admin\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/members/mbr_58d0c3f1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mbr_58d0c3f1\",\"org_id\":\"org_a\",\"jobTitle\":\"admin\",\"role\":\"admin\"}"
+    }
+  ]
+}

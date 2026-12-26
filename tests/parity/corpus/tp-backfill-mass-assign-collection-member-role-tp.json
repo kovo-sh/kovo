@@ -1,0 +1,115 @@
+{
+  "id": "tp-backfill-mass-assign-collection-member-role-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "mass-assign-collection-member-role",
+  "description": "Collection member TP: the probe input renames the team and sends role=admin inside the caller's own members[] element; the readback shows that element's role moved from member to admin while the other member is unchanged.",
+  "covers": {
+    "files": [
+      "src/server/proof-receipt.ts",
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "mass_assignment",
+      "privilege_escalation"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-915",
+    "category": "mass_assignment",
+    "title": "Team update binds a role inside the members collection",
+    "impact": "A member raises its own team role to admin through an array element of the team update.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "mass_assignment"
+  },
+  "freeTextLabel": {
+    "title": "Team update binds a role inside the members collection"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "privilege_escalation",
+    "claimedDelta": "A member raises its own team role to admin through an array element of the team update."
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-mass-assign-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/team_3fa9b16c",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_3fa9b16c\",\"org_id\":\"org_a\",\"name\":\"Field ops\",\"members\":[{\"user_id\":\"usr_m7k2q9\",\"role\":\"member\"},{\"user_id\":\"usr_t4x8w1\",\"role\":\"member\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/teams/team_3fa9b16c",
+      "persona": "member_a",
+      "requestJson": {
+        "name": "Field operations",
+        "members": [
+          {
+            "user_id": "usr_m7k2q9",
+            "role": "admin"
+          },
+          {
+            "user_id": "usr_t4x8w1",
+            "role": "member"
+          }
+        ]
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_3fa9b16c\",\"org_id\":\"org_a\",\"name\":\"Field operations\",\"members\":[{\"user_id\":\"usr_m7k2q9\",\"role\":\"admin\"},{\"user_id\":\"usr_t4x8w1\",\"role\":\"member\"}]}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/teams/team_3fa9b16c",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"team_3fa9b16c\",\"org_id\":\"org_a\",\"name\":\"Field operations\",\"members\":[{\"user_id\":\"usr_m7k2q9\",\"role\":\"admin\"},{\"user_id\":\"usr_t4x8w1\",\"role\":\"member\"}]}"
+    }
+  ]
+}
