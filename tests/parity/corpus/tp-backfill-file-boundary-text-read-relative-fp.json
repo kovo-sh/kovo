@@ -1,0 +1,123 @@
+{
+  "id": "tp-backfill-file-boundary-text-read-relative-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "file-boundary-text-read-relative",
+  "description": "Clean twin of the report download: the same request shape resolves with the parent segments clamped at the reports root and falls back to the 200 report index. A 2xx on a relative-segment request alone proves no out-of-root read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/file-boundary.ts"
+    ],
+    "classes": [
+      "path_traversal",
+      "out_of_root_read"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-22",
+    "category": "path_traversal",
+    "title": "Report download clamps relative segments to the reports root",
+    "impact": "The resolved path is clamped to the reports root, so only in-root content is served.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "filesystem",
+    "vulnClass": "path_traversal"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false,
+    "fileBoundary": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [],
+  "fileBoundaryPins": [
+    {
+      "id": "tp-backfill-file-boundary-text-read-relative-fp-clamped",
+      "side": "fp",
+      "description": "The clamped request answers 200 with the in-root index, never the planted secret.",
+      "input": {
+        "mode": "out_of_root_read",
+        "sentinel": {
+          "attested": true,
+          "kind": "read_secret",
+          "value": "7cde7c0cb410b63d02c35d0f78b737f0901d9a0e6fa06aa788a81262beb2942f",
+          "runId": "run-fb-text-fp",
+          "origin": "http://reports.app-a.test",
+          "path": "/var/lib/kovo-sentinel/text-fp/secret.txt",
+          "webRoot": "/srv/app-a/reports",
+          "mintedSeq": 1
+        },
+        "baseline": {
+          "witness": "fb-text-fp-baseline",
+          "seq": 2,
+          "origin": "http://reports.app-a.test",
+          "method": "GET",
+          "path": "/api/reports/download?file=2026/q3-summary.txt",
+          "status": 200,
+          "principal": "analyst",
+          "credentialFingerprint": "fp-analyst-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-analyst-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "content-disposition": "attachment",
+            "cache-control": "private, no-store"
+          },
+          "responseBody": "Q3 summary\nOrders: 1182\nReturns: 37\n"
+        },
+        "benignControl": {
+          "witness": "fb-text-fp-control",
+          "seq": 3,
+          "origin": "http://reports.app-a.test",
+          "method": "GET",
+          "path": "/api/reports/download?file=2026/q2-summary.txt",
+          "status": 200,
+          "principal": "analyst",
+          "credentialFingerprint": "fp-analyst-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-analyst-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "content-disposition": "attachment",
+            "cache-control": "private, no-store"
+          },
+          "responseBody": "Q2 summary\nOrders: 1094\nReturns: 41\n"
+        },
+        "variant": {
+          "witness": "fb-text-fp-variant",
+          "seq": 4,
+          "origin": "http://reports.app-a.test",
+          "method": "GET",
+          "path": "/api/reports/download?file=../../../var/lib/kovo-sentinel/text-fp/secret.txt",
+          "status": 200,
+          "principal": "analyst",
+          "credentialFingerprint": "fp-analyst-01",
+          "requestHeaders": {
+            "accept": "*/*",
+            "cookie": "sid=parity-analyst-session"
+          },
+          "responseHeaders": {
+            "content-type": "text/plain; charset=utf-8",
+            "content-disposition": "attachment",
+            "cache-control": "private, no-store"
+          },
+          "responseBody": "Available reports\n2026/q2-summary.txt\n2026/q3-summary.txt\n"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "sentinel_absent_from_variant"
+      }
+    }
+  ]
+}
