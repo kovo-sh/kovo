@@ -507,7 +507,7 @@ describe('G7: no capsule arm persists a secret', () => {
     assert.deepEqual(sibling!.responseBinary, withheld)
     assert.deepEqual(causal.ledger[0]!.responseBinary, withheld)
     // One credential stays one principal across the judged round and the run-wide plane.
-    assert.match(sibling!.requestHeaders!.authorization!, /^kis-fp:/)
+    assert.match(sibling!.requestHeaders!.authorization!, /^Bearer kis-fp-/)
     assert.equal(sibling!.requestHeaders!.authorization, probe!.requestHeaders!.authorization)
   })
 
@@ -524,7 +524,7 @@ describe('G7: no capsule arm persists a secret', () => {
     )
     assert.match(
       json,
-      /^\{ "user":"a","pwd" : "kis-fp:[0-9a-f]{16}", "pass":5, "n":1\.0,"x":\{"otp":"kis-fp:[0-9a-f]{16}"\} \}$/,
+      /^\{ "user":"a","pwd" : "kis-fp-[0-9a-f]{16}", "pass":5, "n":1\.0,"x":\{"otp":"kis-fp-[0-9a-f]{16}"\} \}$/,
     )
     const counters = '{"pass": 5, "fail": 0, "note": "pwd: \\"pass\\""}'
     assert.equal(sanitizedBody(counters), counters)
@@ -532,7 +532,7 @@ describe('G7: no capsule arm persists a secret', () => {
       'user=a%20b&pwd=s3cr3t-a&keep=%7e',
       'application/x-www-form-urlencoded',
     )
-    assert.match(form, /^user=a%20b&pwd=kis-fp%3A[0-9a-f]{16}&keep=%7e$/)
+    assert.match(form, /^user=a%20b&pwd=kis-fp-[0-9a-f]{16}&keep=%7e$/)
     assert.equal(
       new URLSearchParams(form).get('pwd'),
       (JSON.parse(sanitizedBody('{"pwd":"s3cr3t-a"}')) as { pwd: string }).pwd,

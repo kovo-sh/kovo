@@ -259,6 +259,53 @@ describe('early-start record', { concurrency: true }, () => {
     assert.equal(enqueue(f, 'agents/down-x').enqueued, true)
   })
 
+  it('a tip rebuilt without the start base never reverts the landed upstream', async () => {
+    const f = fixture()
+    const { wt } = await killedMidRun(f, { 'docs/down.md': 'down\n' })
+    f.git(wt, 'reset', '-q', '--hard', f.base)
+    const tip = f.put(wt, { 'docs/down.md': 'down\n' }, 'down, rebuilt')
+    f.git(f.repo, 'merge', '-q', '--no-ff', '-m', 'Merge agents/up', 'agents/up')
+
+    const asked = resolveCli(f)
+    assert.equal(asked.code, 1, asked.err)
+    assert.match(
+      asked.err,
+      /no longer holds the start base .*--resolved \$\(git rev-parse agents\/down\)/,
+    )
+    const again = await run(f, { jobs: [{ stream: 'down' }], work: {} })
+    assert.match(again.log, /EARLY_START_UNRESOLVED job=down/)
+    assert.equal(head(f), tip, 'nothing moved')
+    assert.equal(enqueue(f).enqueued, false)
+
+    const done = resolveCli(f, '--resolved', tip)
+    assert.equal(done.code, 0, done.err)
+    assert.deepEqual(own(f), ['docs/down.md'])
+    assert.equal(f.git(f.repo, 'show', `${B}:docs/up.md`), 'up')
+    assert.equal(enqueue(f).enqueued, true)
+  })
+
+  it('a rebase onto an older main reverts nothing main has; an amended start base is refused', async () => {
+    const f = fixture()
+    const older = f.base
+    f.put(f.repo, { 'docs/newer.md': 'newer\n' }, 'newer main')
+    const { wt, startBase } = await killedMidRun(f, { 'docs/down.md': 'down\n' })
+    f.git(wt, 'rebase', '-q', '--onto', older, 'main')
+    assert.equal(existsSync(join(wt, 'docs/newer.md')), false)
+    const done = resolveCli(f)
+    assert.equal(done.code, 0, done.err)
+    assert.deepEqual(own(f), ['docs/down.md'])
+    assert.equal(f.git(f.repo, 'show', '-s', '--format=%B', B), 'down')
+
+    f.git(wt, 'reset', '-q', '--hard', startBase)
+    writeFileSync(join(wt, 'docs/down.md'), 'amended\n')
+    f.git(wt, 'add', '-A')
+    f.git(wt, 'commit', '-q', '--amend', '--no-edit')
+    const at = { repoRoot: f.repo, branch: B, worktree: wt, startBase, landedMain: null }
+    const tip = head(f)
+    assert.equal(replayOwnChange(gitPort(f), at).kind, 'fault', 'own work is never dropped')
+    assert.equal(head(f), tip)
+  })
+
   it('a tip merged with the landed main keeps no upstream file main dropped', async () => {
     const f = fixture()
     const { wt, startBase } = await killedMidRun(f, { 'docs/up.md': 'up, edited\n' })

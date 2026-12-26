@@ -27,7 +27,11 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { CANONICAL_LOGIN, type LoginUniverse } from '../../broker-session-isolation.ts'
 import { forkServableOrigin } from '../../core/ports/universe-dial.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
-import type { HopCustody, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  ForkHopSession,
+  HopCustody,
+  RuntimeForkDial,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import {
   autoForkPending,
   demandCanonical,
@@ -227,7 +231,15 @@ type ExploreForkCore = Pick<
 >
 type ExploreForkRound = Pick<
   RoundState,
-  'fork' | 'signal' | 'clock' | 'explore' | 'caller' | 'mints' | 'oobMints' | 'booleanPairs'
+  | 'fork'
+  | 'signal'
+  | 'clock'
+  | 'hostClock'
+  | 'explore'
+  | 'caller'
+  | 'mints'
+  | 'oobMints'
+  | 'booleanPairs'
 >
 
 async function sourcedDialOf(
@@ -418,14 +430,15 @@ export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeFork
 export const hopLoginUniverseOf = (dial: HopDial): LoginUniverse =>
   dial.kind === 'fork' ? { kind: 'fork', dial: dial.fork } : CANONICAL_LOGIN
 
-/** Scope one recorded exchange to the fork its prepared hop dialed. */
+/** Scope one recorded exchange to the fork its prepared hop dialed, with the session the broker says it rode there. */
 export function recordForkScope(
   state: Pick<RoundState, 'fork'>,
   exchangeId: string,
   { dial }: { readonly dial: HopDial },
+  session: ForkHopSession,
 ): void {
   if (dial.kind === 'canonical') return
-  state.fork.scopes.push({ exchangeId, forkId: dial.fork.forkId, role: dial.role })
+  state.fork.scopes.push({ exchangeId, forkId: dial.fork.forkId, role: dial.role, session })
 }
 
 const ROUND_FORK_SPLIT =
@@ -565,7 +578,7 @@ function closeForkEntry(ledger: RoundForkLedger): void {
 /** `kovo.fork(fn)`: run `fn` on a probe fork (a proof round's own one, {@link runInProveFork}); resolves to its result. */
 export function runInFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'>,
-  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'exchanges' | 'explore'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'clock' | 'hostClock' | 'exchanges' | 'explore'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
 ): Promise<unknown> {

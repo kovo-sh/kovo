@@ -30,7 +30,6 @@ const KERNEL_MANIFEST_FILE = 'scripts/kernel-manifest.json'
 export const TRAIN_OWNED_GENERATED_FILES: ReadonlySet<string> = new Set([
   KERNEL_MANIFEST_FILE,
   'scripts/unwired-baseline.json',
-  'scripts/bl-heuristic-baseline.json',
   'scripts/fast-test-timings.json',
 ])
 

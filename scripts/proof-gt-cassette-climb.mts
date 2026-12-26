@@ -18,6 +18,7 @@ import {
   terminateActiveChildren,
 } from './lib/post-land-pool-verifier.mts'
 import { shellQuote } from './lib/pool-remote-run.mts'
+import { PIN_BUNDLE_SHELL, PROOF_GT_BUNDLES_DIR } from './lib/proof-gt-bundle-pin.mts'
 import { PROOF_GT_REPORT_SCHEMA } from './lib/proof-gt-pair-accounting.mts'
 import './lib/script-beacon.mts' // [stale-watch]
 
@@ -119,6 +120,8 @@ const replayCase = z.discriminatedUnion('verdictKind', [
 const replayEnvelope = z.object({
   bundleSource: z.enum(['explicit', 'latest', 'rep12']),
   bundleSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  /** The immutable file name behind the alias; empty when the node still holds a plain file. */
+  published: z.string().regex(/^(?:[a-f0-9]{16}\.jsonl(?:\.gz)?)?$/),
   report: z.object({
     schema: z.literal(PROOF_GT_REPORT_SCHEMA),
     fpP0: z.int().nonnegative(),
@@ -176,15 +179,15 @@ function replayCommand(cassettes: string | undefined, nonce: string): string {
     ...assignment,
     'scratch=$(mktemp -d "$KOVO_TMPDIR/proof-gt-climb.XXXXXX")',
     `trap 'rm -rf -- "$scratch"' EXIT`,
-    'digest=$(sha256sum < "$cassettes")',
-    'node scripts/proof-gt-replay.mts --cassettes "$cassettes" --fail-on-fp --json "$scratch/report.json" >/dev/null',
-    'if [ "$(sha256sum < "$cassettes")" != "$digest" ]; then echo "Cassette bundle changed during replay" >&2; exit 1; fi',
+    ...PIN_BUNDLE_SHELL,
+    'node scripts/proof-gt-replay.mts --cassettes "$pinned" --fail-on-fp --json "$scratch/report.json" >/dev/null',
+    'after=$(sha256sum < "$pinned"); if [ "${after%% *}" != "$digest" ]; then echo "Cassette bundle changed during replay" >&2; exit 1; fi',
     `node --input-type=module -e ${shellQuote(
       'import { readFileSync } from "node:fs"; ' +
-        'const [frame, bundleSource, bundleSha256, path] = process.argv.slice(1); ' +
+        'const [frame, bundleSource, bundleSha256, published, path] = process.argv.slice(1); ' +
         'const report = JSON.parse(readFileSync(path, "utf8")); ' +
-        'console.log(frame + JSON.stringify({ bundleSource, bundleSha256, report }));',
-    )} ${shellQuote(frame)} "$source" "\${digest%% *}" "$scratch/report.json"`,
+        'console.log(frame + JSON.stringify({ bundleSource, bundleSha256, published, report }));',
+    )} ${shellQuote(frame)} "$source" "$digest" "$published" "$scratch/report.json"`,
   ].join('\n')
 }
 
@@ -204,12 +207,15 @@ async function replayOnPool(cassettes: string | undefined, sha: string) {
   const [frame, duplicate] = run.output.split('\n').filter(line => line.startsWith(prefix))
   if (frame === undefined || duplicate !== undefined)
     throw new Error(`expected one replay report from ${run.node}`)
-  const { bundleSource, bundleSha256, report } = replayEnvelope.parse(
+  const { bundleSource, bundleSha256, published, report } = replayEnvelope.parse(
     JSON.parse(frame.slice(prefix.length)),
   )
   if (!report.gatePassed || report.fpP0 !== 0)
     throw new Error(`replay twin gate failed (fpP0=${report.fpP0})`)
-  const path = bundleSource === 'explicit' ? cassettes : DEFAULT_BUNDLES[bundleSource]
+  // The brief names the immutable bundle, so a later sync never changes what the lane worker reads.
+  const synced =
+    published === '' ? undefined : `${CASSETTE_DIR}/${PROOF_GT_BUNDLES_DIR}/${published}`
+  const path = bundleSource === 'explicit' ? cassettes : (synced ?? DEFAULT_BUNDLES[bundleSource])
   if (path === undefined || (cassettes !== undefined && bundleSource !== 'explicit'))
     throw new Error('replay used an unexpected bundle source')
   return {

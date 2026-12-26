@@ -9,7 +9,7 @@ import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { IntraTenantRbacExchange, TenancyCanaryExchange } from '../../kernel/index.ts'
 import type { ProtocolReadArm } from '../../kernel/oracles/protocol-state.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
-import type { HostUniverseStamp } from '../../kernel/support/tenancy-third-party-reach.ts'
+import type { HostUniverseStamp } from '../../kernel/support/shared-authz-bedrock.ts'
 import type { OutcomeExchange } from '../../kernel/support/typed-outcome.ts'
 import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import {

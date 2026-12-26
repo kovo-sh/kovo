@@ -200,12 +200,13 @@ const textsOf = (scope: FactScope): Readonly<Record<string, string>> => {
 }
 
 describe('scope-native reviewer contract', () => {
-  test('the access_control texts are byte-identical to the ones their 0% FP was measured on', () => {
+  // The source reviewer text (second hash) changed its role rule after that measurement: its live FP is not re-measured yet.
+  test('the access_control texts are pinned byte for byte; sealed-effect texts are the ones 0% FP was measured on', () => {
     const { system, source, tool, span, spanSource } = textsOf('access_control')
     const sha = (text: string | undefined) => createHash('sha256').update(text!).digest('hex')
     assert.deepEqual([system, source, tool, span, spanSource].map(sha), [
       'e6270496f41061746dbd1d5f5c0f22319adea14f07932e2388a2ebef974aabf6',
-      '918db00571bb6dfdc4c2c63b22f039c39d5f53ce2c3dc865d51ef5b84b072b10',
+      '97c4e9eb9b9922b9da5b6ae188763f959b4ea657586362170cedd4f57b6ebe8f',
       'b2a2c6627197f21f381ca36f86f4fe07d9427ff9f66047c178ffd4a6662e1b75',
       '96bf8db4b76b48a6771911fb7222da913e77bd361b232b48abb3da1276c84e58',
       '054125434295cdd0228c192e182e1d56838fb0251b013ee59b65bb24c5ac138d',

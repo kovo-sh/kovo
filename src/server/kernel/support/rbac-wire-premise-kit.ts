@@ -13,7 +13,7 @@ import {
 import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
+import { hasAmbiguousQuerySyntax, readOwnPrimaryId } from './shared-authz-bedrock.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { principalCredParity } from './request-credentials.ts'
@@ -24,6 +24,9 @@ import { boundedContains } from './tenancy-grant-provenance.ts'
 import { normStr } from './tenant-identity.ts'
 import { isLossyWireJson } from './wire-collision.ts'
 import { decodeMultipartEnvelope, MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
+
+/** W0: moved to `shared-authz-bedrock.ts`; re-exported for importers not yet migrated. */
+export { isSerialEntityId, readOwnPrimaryId } from './shared-authz-bedrock.ts'
 
 const VOLATILE_KEY_RE =
   /^(?:ts|timestamp|updated_?at|created_?at|request_?id|trace_?id|etag|nonce)$/i
@@ -480,23 +483,6 @@ export function isAmbiguousFormBody(f: FactExchange, text: string): boolean {
     entries.push([part.name, part.rawBody] as const)
   }
   return hasAmbiguousQuerySyntax('', entries)
-}
-const PRIMARY_ID_KEYS: readonly string[] = Object.freeze(['id', '_id', 'uuid'])
-/**
- * FIX-C10V9-RBAC-SERIAL-ID-AND-HTML-ALIVE: an eligible normalized entity / primary id is 2..128 chars, or one positive
- * serial digit `1`-`9` (a serial PK); `0` and any other one-char value never bind (shared with the host resolver).
- */
-export const isSerialEntityId = (s: string): boolean =>
-  s.length <= 128 && (s.length >= 2 || (s.length === 1 && s >= '1' && s <= '9'))
-export function readOwnPrimaryId(rec: Record<string, unknown>): string | null {
-  for (const k of PRIMARY_ID_KEYS) {
-    const v = rec[k]
-    if (typeof v === 'string' || typeof v === 'number') {
-      const s = normStr(String(v))
-      if (isSerialEntityId(s)) return s
-    }
-  }
-  return null
 }
 /** Primary ids of collection items (`[{id}]`, `[{node:{id}}]`) up to depth 3; shared with the host resolver. */
 export function collectCollectionItemPrimaryIds(

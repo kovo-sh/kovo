@@ -33,6 +33,13 @@ import {
   type StreamShard,
   streamToken,
 } from '../scripts/lib/pre-enqueue-shard-run.mts'
+import { selfCheckRuns } from '../scripts/lib/worker-cost.mts'
+import {
+  forwardToRepo,
+  SELF_CHECK_RUN,
+  SELF_CHECK_SELECT,
+  selectionStub,
+} from './helpers/self-check-checkout.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const pass = (rel: string) =>
@@ -49,19 +56,15 @@ function checkout(t: { after(fn: () => void): void }, tests: Record<string, 'pas
     writeFileSync(join(dir, rel), body)
   }
   const ok = (line: string) => `console.log(${JSON.stringify(line)})\n`
-  for (const rel of [
-    'scripts/worker-self-check.sh',
-    'scripts/lib/self-check-failed-files-reporter.mts',
-  ]) {
-    mkdirSync(dirname(join(dir, rel)), { recursive: true })
-    copyFileSync(join(ROOT, rel), join(dir, rel))
-  }
+  const script = 'scripts/worker-self-check.sh'
+  put(script, '')
+  copyFileSync(join(ROOT, script), join(dir, script))
   put('scripts/lib/prefer-mise-node.sh', 'prefer_mise_node() { :; }\n')
   put('scripts/check-oxfmt-changed.mjs', ok('oxfmt-changed: OK'))
   put('scripts/lib/pre-enqueue-static-ratchets.mts', ok('ratchets: OK'))
   put('node_modules/typescript/bin/tsc', '')
-  const selection = { mode: 'scoped', deferredTests: [], selectedTests: Object.keys(tests) }
-  put('scripts/lib/worker-self-check-select.mts', ok(JSON.stringify(selection)))
+  put(SELF_CHECK_SELECT, selectionStub(Object.keys(tests)))
+  put(SELF_CHECK_RUN, forwardToRepo(SELF_CHECK_RUN))
   put('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
   put('scripts/self-check-kernel-parity.sh', 'exit 0\n')
   put('scripts/lib/stale-revert-guard.mts', ok('stale-revert: PASS'))
@@ -121,6 +124,11 @@ test('real process: green impacted tests (todo failures included) pass with no F
   assert.match(r.stdout, /^running 2 impacted fast test file\(s\)$/m)
   assert.doesNotMatch(r.stdout, /FAILED/)
   assert.match(r.stdout, /worker-self-check: OK in \d+s\s*$/)
+  // The dispatcher's reader gets the cost of this run from the real output.
+  const [run, ...more] = selfCheckRuns(r.stdout)
+  assert.deepEqual(more, [])
+  assert.ok(run?.cost && run.cost.cpuSec > 0, r.stdout)
+  assert.deepEqual([run.cost.tests, run.cost.deferred], [2, 0])
 })
 
 const testFailure = (files: string[]): ShardFailure => ({

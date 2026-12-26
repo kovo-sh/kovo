@@ -70,6 +70,16 @@ export const unsettled = (fault: LabForkFault, detail: string): UnsettledFinding
   detail,
 })
 
+/**
+ * A refused checkout that keeps what the host saw: `detail` verbatim, absent only when there is none. The prove host
+ * masks quoted SQL literals in it, so host prose names no possessive: its apostrophe would mask the rest.
+ */
+export const forkRefusal = <R extends StandingUnforkableReason | LabForkFault>(
+  reason: R,
+  detail: string,
+): { readonly kind: 'unavailable'; readonly reason: R; readonly detail?: string } =>
+  detail === '' ? { kind: 'unavailable', reason } : { kind: 'unavailable', reason, detail }
+
 /** A `ForkabilityReading` of a lab run; an attested one says how many containers its start and survey launched. */
 export type S0Reading =
   | {
@@ -175,7 +185,7 @@ export async function attestStandingPeers(
     c => c.composeProject === primary?.composeProject,
   )
   if (primary === null || head === undefined)
-    return unsettled(fault, `no service of ${input.primary.name}'s compose project proves it`)
+    return unsettled(fault, `no service of the compose project of ${input.primary.name} proves it`)
   for (const cited of [head, ...rest]) {
     const { composeService, containerId } = cited
     let now: AttestedStandingContainer | null

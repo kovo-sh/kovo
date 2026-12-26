@@ -42,6 +42,7 @@ import {
   KIS_PLANTED_ROW_CUSTODY_TAG,
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
+import { captureLosslessQueryPlane, queryFieldsOf } from './kis-query-plane.ts'
 import { decodeKisMintCustody, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { resealHostBindingLedger } from '../coding-prove/binding-ledger-canonical.ts'
@@ -366,7 +367,7 @@ export function kisFactOf(ex: OracleExchange): KisFact {
     origin: ex.origin,
     method: ex.method,
     path: ex.path,
-    ...(ex.query ? { query: { ...ex.query } } : {}),
+    ...queryFieldsOf(captureLosslessQueryPlane(ex.path, ex.query)),
     ...(ex.requestHeaders ? { requestHeaders: { ...ex.requestHeaders } } : {}),
     ...(ex.requestBody !== undefined ? { requestBody: ex.requestBody } : {}),
     status: ex.status,
@@ -394,12 +395,32 @@ export function kisFactOf(ex: OracleExchange): KisFact {
     ...windowStamps(ex),
   }
 }
-/** First-seen wins (stable fact order = kernel input order). */
+/** What two recordings of one hop always share: a masked and a raw view differ in headers and bodies, never here. */
+const requestIdentityOf = (ex: OracleExchange): string =>
+  JSON.stringify([ex.origin, ex.method, ex.path.split('?', 1)[0], ex.status, ex.actorPersona])
+
+/**
+ * First-seen wins (stable fact order = kernel input order). Claims cite facts by exchange id, so two different exchanges
+ * under one id have no capsule: dropping either would replay evidence the live kernel did not judge. The capture throws,
+ * which the live tap reports as `persist_failed`.
+ */
 function collectFacts(groups: ReadonlyArray<ReadonlyArray<OracleExchange | undefined>>): KisFact[] {
-  const out = new Map<string, KisFact>()
-  for (const g of groups)
-    for (const ex of g) if (ex && !out.has(ex.exchangeId)) out.set(ex.exchangeId, kisFactOf(ex))
-  return [...out.values()]
+  const out = new Map<string, { readonly identity: string; readonly fact: KisFact }>()
+  for (const ex of groups.flat()) {
+    if (!ex) continue
+    const identity = requestIdentityOf(ex)
+    const first = out.get(ex.exchangeId)
+    if (first === undefined) out.set(ex.exchangeId, { identity, fact: kisFactOf(ex) })
+    else if (first.identity !== identity) throw new KisExchangeIdCollisionError(ex.exchangeId)
+  }
+  return [...out.values()].map(({ fact }) => fact)
+}
+/** Two different exchanges of one kernel input share an exchange id. */
+class KisExchangeIdCollisionError extends TypeError {
+  constructor(exchangeId: string) {
+    super(`KIS capture: two different exchanges share the exchange id ${exchangeId}`)
+    this.name = 'KisExchangeIdCollisionError'
+  }
 }
 function personasFromFacts(
   facts: readonly KisFact[],

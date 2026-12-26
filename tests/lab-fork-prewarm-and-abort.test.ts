@@ -497,7 +497,11 @@ test('booted Postgres: an unavailable standby launch resolves prewarm unavailabl
       ip: '10.220.63.14',
     } as LabForkTemplate['runArgs']['resolver'],
   })
-  const unattested = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
+  const unattested = {
+    kind: 'unavailable',
+    reason: 'fork_peers_unattested',
+    detail: 'the sinkhole of the run is not armed',
+  } as const
   assert.deepEqual(await h.port.prewarm(new AbortController().signal), unattested)
   assert.equal(h.pg.dumps.length, 1, 'S_0 froze: the standby launch itself was unavailable')
   assert.deepEqual(h.launched(), [], 'no standby fork armed')
@@ -509,6 +513,22 @@ test('booted Postgres: an unavailable standby launch resolves prewarm unavailabl
   assert.equal(h.discoveries(), 1)
   await h.router.disposeRun(RUN)
   assert.deepEqual([...h.pg.removedVolumes].sort(), [...h.pg.volumes].sort(), 'S_0 removed')
+})
+
+test('booted SQLite: a launch refused after S_0 was attested forkable keeps what the host saw', async t => {
+  const h = await bootedHarness(t, 'sqlite')
+  await forkedOf(await h.port.fork(SIGNAL())).dispose()
+  h.swap({
+    resolver: {
+      kind: 'lab_sinkhole',
+      ip: '10.220.63.14',
+    } as LabForkTemplate['runArgs']['resolver'],
+  })
+  assert.deepEqual(await h.port.fork(SIGNAL()), {
+    kind: 'unavailable',
+    reason: 'fork_peers_unattested',
+    detail: 'the sinkhole of the run is not armed',
+  })
 })
 
 test('freeze: teardown racing an in-flight S_0 VACUUM INTO waits for it, then removes S_0', async t => {

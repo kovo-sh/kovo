@@ -391,11 +391,9 @@ describe('LEASE_REGENERATED_BASELINE on worker leases', () => {
   const ids = (text: string, stream = '') =>
     lintWorkerBrief(text, { stream }).findings.map(f => f.id)
 
-  it('rejects either merge-regenerated baseline in a lease, unwaivably at dispatch', () => {
+  it('rejects a merge-regenerated baseline in a lease, unwaivably at dispatch', () => {
     assert.deepEqual(ids(plain('scripts/unwired-baseline.json')), ['LEASE_REGENERATED_BASELINE'])
-    assert.deepEqual(ids(plain('scripts/bl-heuristic-baseline.json')), [
-      'LEASE_REGENERATED_BASELINE',
-    ])
+    assert.deepEqual(ids(plain('scripts/kernel-manifest.json')), ['LEASE_REGENERATED_BASELINE'])
     const r = lintDispatchJobs([{ stream: 'bl-burndown', promptFile: 'b.md' }], {
       allowAll: true,
       readFile: () => plain('./scripts/unwired-baseline.json'),
@@ -410,13 +408,13 @@ describe('LEASE_REGENERATED_BASELINE on worker leases', () => {
       '\nRatchet stream: daily shrink of the unwired baseline\n',
     )
     assert.deepEqual(ids(marked), [])
-    const r = lintDispatchJobs([{ stream: 'bl-baseline-regen', promptFile: 'b.md' }], {
-      readFile: () => plain('scripts/bl-heuristic-baseline.json'),
+    const r = lintDispatchJobs([{ stream: 'unwired-baseline-regen', promptFile: 'b.md' }], {
+      readFile: () => plain('scripts/unwired-baseline.json'),
     })
     assert.equal(r.jobs[0]?.status, 'pass')
     const prose = plain(
       'src/app/b.ts',
-      '\n## Notes\nDo NOT edit `scripts/bl-heuristic-baseline.json`.\n',
+      '\n## Notes\nDo NOT edit `scripts/unwired-baseline.json`.\n',
     )
     assert.deepEqual(ids(prose), [])
   })

@@ -44,6 +44,7 @@ import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
 import type { Grant } from './broker.ts'
+import { forkHopSessionOf } from './broker-fork-session.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import type { JarLineage, WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import { type BrokerJarLineageGap, mintJarLineage } from './broker-jar-incarnation.ts'
@@ -304,6 +305,7 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       jarLineage: this.mintExchangeJarLineage(s, runKey),
       wireFraming: projectWireFraming(this.wireAuthCustody, runKey, hopInput, req),
       ...(s.jarSnapshot ? { jarSnapshot: s.jarSnapshot } : {}),
+      ...(req.forkDial ? { forkSession: forkHopSessionOf(req.forkDial, s) } : {}),
       ...(response.setCookieLineTruncated === true
         ? { responseSetCookieHeaderTruncated: true }
         : {}),

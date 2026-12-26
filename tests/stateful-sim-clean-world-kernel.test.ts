@@ -15,7 +15,15 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
+import { assessMissingAuthenticationDifferential } from '../src/server/kernel/index.ts'
+import {
+  bindKernelCases,
+  evaluateKernelCase,
+  renderWire,
+  WIRE_ENCODINGS,
+  type WireEncoding,
+  type WireExchange,
+} from './helpers/quirk-kit/wire-encoders.ts'
 import {
   createCleanWorld,
   ORIGIN,
@@ -26,14 +34,6 @@ import {
   type Flaw,
   type PersonaId,
 } from './sim/clean-world-reference-app.ts'
-import {
-  bindKernelCases,
-  evaluateKernelCase,
-  renderWire,
-  WIRE_ENCODINGS,
-  type WireEncoding,
-  type WireExchange,
-} from './sim/clean-world-wire-mutator.ts'
 import {
   check,
   decodeReplayToken,

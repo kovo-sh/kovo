@@ -2,10 +2,11 @@
  * Rung-1 (<5s) pins for the typed `RolePremiseGap` split of `missing_role_restriction_premise` (c88 W0-A):
  *   - a host pre-kernel slot gap / unresolved citation (`resource_scoped_rbac.*`, `self_role_grant.*` exact stages)
  *     stays an `open` coverage obligation and the settlement counts `coverage.rbac.premise_gap_kept_open`;
- *   - the kernel's own settled absence (and an elevated self-grant writer) still classifies `not_applicable`;
+ *   - the kernel's own settled absence over checked evidence (and an elevated self-grant writer) still classifies `not_applicable`;
  *   - a confirmed verdict and every other reason code classify exactly as before.
  */
 import assert from 'node:assert/strict'
+import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
 import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
 import { describe, test } from 'node:test'
 import {
@@ -56,11 +57,13 @@ describe('role-premise gap classifier: retryable host gaps stay open', () => {
 })
 
 describe('role-premise gap classifier: settled cells classify cleanly', () => {
-  test("the kernel's own premise absence and an elevated writer are not_applicable", () => {
+  test("the kernel's own checked premise absence and an elevated writer are not_applicable", () => {
+    const fact = { kind: 'role_premise_gap', probeServed: true, denialWitnessCount: 1 }
+    const rejectionFacts = { witness: { kind: 'typed_fact', fact } }
     for (const ev of [
-      gap(),
-      gap(GAP),
-      gap('kernel_prove'),
+      { ...gap(), rejectionFacts },
+      { ...gap(GAP), rejectionFacts },
+      { ...gap('kernel_prove'), rejectionFacts },
       gap('self_role_grant.premise_writer_elevated'),
     ]) {
       assert.equal(classifyProveOutcome(ev), 'not_applicable', String(ev.failedStage))
@@ -185,7 +188,7 @@ function settle(xs: RecordedProveExchange[]) {
     privControl: tag('privilegedControl'),
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: MARK,
+    mutationMarker: carriedMarkerForTest(MARK),
     tenantGlobalWitnesses: [],
     selfTokensOf: p => [p],
     quiesce: () => ({

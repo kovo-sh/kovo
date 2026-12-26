@@ -71,6 +71,7 @@ export type { GraphqlSlotInfo, GraphqlSlotSelection }
 /** Codecs stay internal to `./codecs/*`: the multipart envelope + WS frame primitives are reached only through here. */
 export {
   classifyErrorEnvelope,
+  decodeFormFields,
   decodeMultipartEnvelope,
   type MultipartEnvelope,
   type MultipartPart,

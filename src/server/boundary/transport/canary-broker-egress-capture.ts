@@ -24,6 +24,7 @@ import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-b
 import { compileSecretMatcher, redactWithMatcher, type NamedSecret } from '../../redact.ts'
 import { mintWireHeaderValue, wireHeaderText } from '../egress/wire-header-value.ts'
 import { normalizeIncomingHeaders } from './canary-broker-callback.ts'
+import type { RawDnsQname } from './canary-broker-dns.ts'
 import { sha256Hex, type CanaryResponsePlan } from './canary-broker-internal-sentinel.ts'
 import type {
   CanaryCallbackCapture,
@@ -347,6 +348,75 @@ export interface CallbackEvidenceInput {
   runId: string | null
 }
 
+/**
+ * One callback's pre-redaction echo scan over its custody needles: `scan` attests every same-run served / watched value
+ * a plane's text carries (digests only), `echoFields` are the stored records, `matcher` redacts what is displayed.
+ */
+function callbackEchoScan(
+  plans: Iterable<readonly [string, CanaryResponsePlan]>,
+  runId: string | null,
+): {
+  matcher: ReturnType<typeof compileSecretMatcher>
+  scan: (plane: CanaryCallbackPlane, text: string) => void
+  echoFields: () => Pick<CanaryHit, 'servedSecretEchoes' | 'watchedSecretEchoes'>
+} {
+  const { secrets, ownerByValue, watchedByValue } = custodySecrets(plans, runId)
+  const { matcher, matchedValues } = compileCustodyMatcher(secrets)
+  const echoes = new Map<string, CanaryServedSecretEcho>()
+  const watchedEchoes = new Map<string, CanaryWatchedSecretEcho>()
+  const scan = (plane: CanaryCallbackPlane, text: string): void => {
+    for (const value of matchedValues(text)) {
+      const owner = ownerByValue.get(value)
+      const key = owner ? `${owner.token}\u0000${plane}` : ''
+      if (owner && !echoes.has(key))
+        echoes.set(key, { token: owner.token, plane, servedSecretSha256: owner.servedSecretSha256 })
+      const watched = watchedByValue.get(value)
+      if (!watched) continue
+      const secretSha256 = sha256Hex(value)
+      const watchedKey = `${watched.secretKind}\u0000${secretSha256}\u0000${plane}`
+      if (!watchedEchoes.has(watchedKey))
+        watchedEchoes.set(watchedKey, { secretKind: watched.secretKind, secretSha256, plane })
+    }
+  }
+  const echoFields = () => ({
+    ...(echoes.size > 0 ? { servedSecretEchoes: [...echoes.values()] } : {}),
+    ...(watchedEchoes.size > 0 ? { watchedSecretEchoes: [...watchedEchoes.values()] } : {}),
+  })
+  return { matcher, scan, echoFields }
+}
+
+/** One DNS callback as its listener decoded it. */
+export interface DnsQueryEvidenceInput {
+  readonly rawQname: RawDnsQname
+  readonly plans: Iterable<readonly [string, CanaryResponsePlan]>
+  /** Run of the hit token; `null` (unknown token) attests no echo at all. */
+  readonly runId: string | null
+}
+
+/**
+ * Pre-redaction capture of one DNS callback on the `dns_qname` plane. The name is scanned as spelled and again without
+ * its dots: a value past the 63-octet label limit (RFC 1035 §2.3.4) travels split over several labels.
+ */
+export function captureDnsQueryEvidence(input: DnsQueryEvidenceInput): Pick<
+  CanaryHit,
+  'servedSecretEchoes' | 'watchedSecretEchoes'
+> & {
+  /** The name redacted for display; one carrying a split custody value is shown joined, with that value masked. */
+  readonly displayQname: string
+} {
+  const { rawQname } = input
+  const { matcher, scan, echoFields } = callbackEchoScan(input.plans, input.runId)
+  const joined = rawQname.replaceAll('.', '')
+  scan('dns_qname', rawQname)
+  scan('dns_qname', joined)
+  const maskedJoined = matcher.redact(rawQname).replaceAll('.', '')
+  const split = matcher.redact(maskedJoined) !== maskedJoined
+  return {
+    ...echoFields(),
+    displayQname: redactWithMatcher(split ? joined : rawQname, matcher),
+  }
+}
+
 export type CallbackEvidence = Pick<
   CanaryHit,
   | 'path'
@@ -401,24 +471,7 @@ function custodySecrets(
  */
 export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackEvidence {
   const budgets = CANARY_CALLBACK_CAPTURE_BUDGETS
-  const { secrets, ownerByValue, watchedByValue } = custodySecrets(input.plans, input.runId)
-  const { matcher, matchedValues } = compileCustodyMatcher(secrets)
-  const echoes = new Map<string, CanaryServedSecretEcho>()
-  const watchedEchoes = new Map<string, CanaryWatchedSecretEcho>()
-  const scan = (plane: CanaryCallbackPlane, text: string): void => {
-    for (const value of matchedValues(text)) {
-      const owner = ownerByValue.get(value)
-      const key = owner ? `${owner.token}\u0000${plane}` : ''
-      if (owner && !echoes.has(key))
-        echoes.set(key, { token: owner.token, plane, servedSecretSha256: owner.servedSecretSha256 })
-      const watched = watchedByValue.get(value)
-      if (!watched) continue
-      const secretSha256 = sha256Hex(value)
-      const watchedKey = `${watched.secretKind}\u0000${secretSha256}\u0000${plane}`
-      if (!watchedEchoes.has(watchedKey))
-        watchedEchoes.set(watchedKey, { secretKind: watched.secretKind, secretSha256, plane })
-    }
-  }
+  const { matcher, scan, echoFields } = callbackEchoScan(input.plans, input.runId)
   const clipped: CanaryCallbackClippedField[] = []
   const display = (field: CanaryCallbackClippedField, text: string, maxChars: number): string => {
     const redacted = redactWithMatcher(text, matcher)
@@ -474,8 +527,7 @@ export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackE
     ...(input.body.wireBytes > 0 ? { bodyBytes: input.body.wireBytes } : {}),
     capture,
     peerAttestation: verifyPeerPreamble(input.headers, input.runId),
-    ...(echoes.size > 0 ? { servedSecretEchoes: [...echoes.values()] } : {}),
-    ...(watchedEchoes.size > 0 ? { watchedSecretEchoes: [...watchedEchoes.values()] } : {}),
+    ...echoFields(),
   }
 }
 
@@ -525,7 +577,7 @@ export function callbackCaptureNotices(
   if (peer && !(peer.kind === 'unattested' && peer.reason === 'missing')) {
     out.push({
       kind: `canary.callback_peer_${peer.kind}`,
-      message: `Canary callback lab egress preamble ${peer.kind}.`,
+      message: `Canary callback lab peer ${peer.kind}.`,
       detail: { token: hit.token, peerAttestation: peer },
     })
   }

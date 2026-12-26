@@ -71,6 +71,7 @@ import {
   recordForkScope,
   ROUND_DIAL,
 } from './prove-fork-universe.ts'
+import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-types.ts'
 
@@ -268,7 +269,7 @@ export function openRoundAuthHandshake(
       ...{ persona: actor, req, res },
       ...{ sentOrder, doneOrder, secrets },
     })
-    recordForkScope(state, ref.exchangeId, { dial })
+    recordForkScope(state, ref.exchangeId, { dial }, res.forkSession ?? UNREAD_FORK_SESSION)
     ledgerIds.add(ref.exchangeId)
     return { res, ref }
   }

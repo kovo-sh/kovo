@@ -111,34 +111,6 @@
       ]
     },
     {
-      "name": "kovo-bl-baseline-daily-green",
-      "script": "scripts/bl-baseline-daily-green.mts",
-      "service": [
-        "[Unit]",
-        "Description=Kovo Guardian daily shrink-only bl-heuristic baseline greening (scripts/host-control-plane.json)",
-        "",
-        "[Service]",
-        "Type=oneshot",
-        "Slice=kovo-ops.slice",
-        "Nice=15",
-        "OOMPolicy=kill",
-        "WorkingDirectory=@REPO_DIR@",
-        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
-        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/bl-baseline-daily-green.mts --repo-dir @REPO_DIR@"
-      ],
-      "timer": [
-        "[Unit]",
-        "Description=Kovo Guardian daily bl-heuristic baseline greening timer",
-        "",
-        "[Timer]",
-        "OnCalendar=*-*-* 07:00:00",
-        "Persistent=true",
-        "",
-        "[Install]",
-        "WantedBy=timers.target"
-      ]
-    },
-    {
       "name": "kovo-recall-factory-watchdog",
       "script": "scripts/recall-factory-watchdog.mts",
       "service": [

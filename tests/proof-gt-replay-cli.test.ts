@@ -5,10 +5,11 @@
  * behave end to end; the retired raw `--export-parity` flag is refused (recall seeds enter git only as
  * closed-vocabulary TP scenarios: `scripts/proof-gt-distill.mts`); `--jobs N` forked replay is byte-identical to
  * `--jobs 1`; `--write-live-md` defaults to one streamed, heap-bounded replay process (and, when the real bundle is synced, stays under its memory cap); and
- * `scripts/sync-proof-gt-cassettes.sh` rsyncs the bundle to every non-local pool node (ssh/rsync PATH shims).
+ * `scripts/sync-proof-gt-cassettes.sh` rsyncs the bundle to every non-local pool node (tests/helpers/loopback-pool.ts).
  * The retired `--compare-tenancy-causal` flag (its causal effect was deleted unwired) is refused as a usage error.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -23,6 +24,7 @@ import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { loopbackPool } from './helpers/loopback-pool.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { cassette, MEMBER_FP, OWNER_FP, rbacInput } from './helpers/proof-gt-rbac-cassette.ts'
 import {
@@ -124,6 +126,73 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=intra_tenant_rbac_bfla/)
     assert.match(r.stdout, /fpP0=1/)
+  })
+
+  test('--fail-on-stale gates on the structural verdict only; age alone warns; a gate failure outranks it', async t => {
+    const dir = scratch(t)
+    const write = (name: string, rows: readonly object[]): string => {
+      const path = join(dir, name)
+      writeFileSync(path, jsonl(rows))
+      return path
+    }
+    const stamp = { recordedAt: '2020-01-01T00:00:00.000Z', cohort: 'pulse-a' }
+    const old = write('old.jsonl', [
+      { ...TP, ...stamp },
+      { ...DECOY, ...stamp },
+    ])
+    const mixed = write('mixed.jsonl', [
+      { ...TP, ...stamp },
+      { ...DECOY, recordedAt: stamp.recordedAt },
+    ])
+    const undated = write('undated.jsonl', [TP, DECOY])
+    const failing = write('failing.jsonl', [TP, DECOY, FP_DECOY])
+    const sha = createHash('sha256').update(readFileSync(old)).digest('hex')
+    const stale = (path: string, ...args: string[]) =>
+      run(t, ['--cassettes', path, '--summary', '--fail-on-fp', '--fail-on-stale', ...args])
+    const [aged, matching, wrongPulse, partial, wrongSha, noDate, lenient, fp, badSha] =
+      await Promise.all([
+        stale(old),
+        stale(old, '--expect-pulse', 'pulse-a', '--expect-sha', sha.slice(0, 16)),
+        stale(old, '--expect-pulse', 'pulse-b'),
+        stale(mixed, '--expect-pulse', 'pulse-a'),
+        stale(old, '--expect-sha', '0'.repeat(64)),
+        stale(undated),
+        run(t, ['--cassettes', undated, '--fail-on-fp']),
+        stale(failing),
+        stale(old, '--expect-sha', 'zz'),
+      ])
+    assert.equal(aged.status, 0, aged.stderr)
+    assert.match(aged.stdout, new RegExp(`freshness bundleSha256=${sha.slice(0, 16)} `))
+    assert.match(aged.stdout, / ageWarning=1 .* stale=0 verdict=fresh$/m)
+    assert.equal(matching.status, 0, matching.stderr)
+    for (const [r, reason] of [
+      [wrongPulse, 'pulse_mismatch'],
+      [partial, 'pulse_mismatch'],
+      [wrongSha, 'sha_mismatch'],
+      [noDate, 'undatable'],
+    ] as const) {
+      assert.equal(r.status, 75, r.stdout)
+      assert.ok(r.stderr.includes(`STALE BUNDLE (${reason})`), r.stderr)
+    }
+    assert.equal(lenient.status, 0, 'without the flag a stale bundle is telemetry only')
+    assert.match(lenient.stdout, / stale=1 verdict=stale:undatable$/m)
+    assert.equal(fp.status, 1, 'a clean-twin FP is a verdict on the tree, stale bundle or not')
+    assert.equal(badSha.status, 64)
+  })
+
+  test('the live doc never spells a bundle-supplied cohort, stamp, or case id', async t => {
+    const dir = scratch(t)
+    const path = join(dir, 'cassettes.jsonl')
+    const named = { cohort: 'quuxly-rep1', foundrySha: 'quuxly-build' }
+    const rows = [TP, DECOY, { ...FP_DECOY, caseId: 'quuxly-decoy-1' }]
+    writeFileSync(path, jsonl(rows.map(r => ({ ...r, ...named }))))
+    const md = join(dir, 'live.md')
+    const r = await run(t, ['--cassettes', path, '--write-live-md', md])
+    assert.equal(r.status, 0, r.stderr)
+    const text = readFileSync(md, 'utf8')
+    assert.doesNotMatch(text, /quuxly/)
+    assert.match(text, /Cohort cohort-[0-9a-f]{12};/)
+    assert.match(text, /FP decoy `case-[0-9a-f]{12}`/)
   })
 
   test('a confirmed TP with no clean twin is never provable at 0 FP (twin_absent)', async t => {
@@ -558,39 +627,24 @@ test('sync-proof-gt-cassettes.sh: bash -n clean', async t => {
 
 test('sync-proof-gt-cassettes.sh: rsyncs to every non-local pool node, SYNC_OK/SYNC_FAIL summary', async t => {
   const dir = scratch(t)
-  const bin = join(dir, 'bin')
-  mkdirSync(bin)
-  const log = join(dir, 'calls.log')
-  writeFileSync(join(bin, 'ssh'), `#!/bin/sh\necho "ssh $*" >> '${log}'\n`, { mode: 0o755 })
-  writeFileSync(
-    join(bin, 'rsync'),
-    `#!/bin/sh\necho "rsync $*" >> '${log}'\ncase "$*" in *w-bad:*) exit 12;; esac\n`,
-    { mode: 0o755 },
-  )
-  const pool = join(dir, 'compute-pool.json')
-  writeFileSync(
-    pool,
-    JSON.stringify([
-      { name: 'local' },
-      { name: 'w-ok', host: 'w-ok' },
-      { name: 'w-bad', host: 'w-bad' },
-    ]),
-  )
+  const pool = loopbackPool(dir, ['w-ok', 'w-bad'])
   const src = join(dir, 'latest.jsonl.gz')
   writeFileSync(src, gzipSync(jsonl([TP])))
   const r = await spawnAsync(t, 'bash', [SYNC, src], {
     cwd: REPO_ROOT,
     signal: t.signal,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, KOVO_POOL_CONFIG: pool },
+    env: { ...process.env, ...pool.env, SHIM_RSYNC_DIE: 'w-bad' },
   })
   assert.equal(r.status, 1, r.stderr)
-  assert.match(r.stdout, /^SYNC_OK w-ok$/m)
+  assert.match(r.stdout, /^SYNC_OK w-ok manifest=[0-9a-f]{16}$/m)
   assert.match(r.stdout, /^SYNC_FAIL w-bad step=rsync exit=12$/m)
   assert.match(r.stdout, /^SYNC_SUMMARY ok=1 fail=1$/m)
-  const calls = readFileSync(log, 'utf8')
+  const calls = readFileSync(pool.callsLog, 'utf8')
   assert.match(calls, /ssh .* w-ok mkdir -p ~\/\.cache\/kovo\/proof-gt-cassettes/)
   assert.ok(
-    calls.includes(`rsync -az --timeout=30 -e ssh -o BatchMode=yes -o ConnectTimeout=10`) &&
+    calls.includes(
+      `rsync -az --timeout=30 -e ${pool.env.KOVO_SSH_BIN} -o BatchMode=yes -o ConnectTimeout=10`,
+    ) &&
       calls.includes('-o ServerAliveInterval=15 -o ServerAliveCountMax=2') &&
       calls.includes(`${src} w-ok:.cache/kovo/proof-gt-cassettes/`),
   )

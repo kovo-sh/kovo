@@ -17,18 +17,40 @@ export type CheckSpec =
   | { readonly kind: 'line-count'; readonly min: number; readonly max: number }
   | { readonly kind: 'token-estimate'; readonly max: number }
 
+/** Whose production decision a scenario replays; an arm with a role answers only that role's scenarios. */
+export const DECISION_ROLES = ['root', 'prover', 'tier2', 'tier3'] as const
+export type DecisionRole = (typeof DECISION_ROLES)[number]
+
+/** `clean_twin_must_reject`: one `clean_twin_fp` verdict on it fails the whole eval, whatever the pass rate. */
+export const DECISION_POLARITIES = ['tp_must_catch', 'clean_twin_must_reject'] as const
+export type DecisionPolarity = (typeof DECISION_POLARITIES)[number]
+
+/** The failure class a grader reports when the reply convicts a clean twin. */
+export const CLEAN_TWIN_FP = 'clean_twin_fp'
+
 export interface ArmSpec {
   readonly id: string
   readonly label: string
   readonly systemPrompt: string | null
   readonly promptCard: string
+  /** `null`: the arm answers every scenario of a spec without decision points. */
+  readonly role: DecisionRole | null
+  readonly replyFormat: ReplyFormat
 }
 
-export interface ScenarioSpec {
+interface ScenarioBase {
   readonly id: string
   readonly prompt: string
   readonly checks: readonly CheckSpec[]
 }
+
+export interface DecisionPointScenario extends ScenarioBase {
+  readonly kind: 'decision_point'
+  readonly role: DecisionRole
+  readonly polarity: DecisionPolarity
+}
+
+export type ScenarioSpec = (ScenarioBase & { readonly kind: 'plain' }) | DecisionPointScenario
 
 export interface GraderInput {
   readonly armId: string
@@ -68,7 +90,6 @@ export interface EvalSpec {
   readonly arms: readonly ArmSpec[]
   readonly scenarios: readonly ScenarioSpec[]
   readonly grader: CustomGrader | null
-  readonly replyFormat: ReplyFormat
   /** Completion tokens per call, hidden reasoning included (`null`: the CLI default). */
   readonly maxOutputTokens: number | null
   /** The part of the output tokens reasoning may use; the rest is reserved for the answer (`null`: no cap is sent). */
@@ -115,12 +136,18 @@ function optPositiveInt(v: unknown, where: string, problems: string[]): number |
   return v
 }
 
-function parseReplyFormat(v: unknown, problems: string[]): ReplyFormat {
-  if (v === undefined) return 'proof_script'
-  const format = REPLY_FORMATS.find(f => f === v)
-  if (format === undefined)
-    problems.push(`replyFormat: ${JSON.stringify(v)} is not one of ${REPLY_FORMATS.join(' | ')}`)
-  return format ?? 'proof_script'
+/** `v` as one of `allowed`; `null` for an absent field, or (with a problem) for any other value. */
+function optOneOf<T extends string>(
+  v: unknown,
+  allowed: readonly T[],
+  where: string,
+  problems: string[],
+): T | null {
+  if (v === undefined) return null
+  const hit = allowed.find(a => a === v)
+  if (hit === undefined)
+    problems.push(`${where}: ${JSON.stringify(v)} is not one of ${allowed.join(' | ')}`)
+  return hit ?? null
 }
 
 function optString(v: unknown, where: string, problems: string[]): string | null {
@@ -198,10 +225,55 @@ function uniqueIds(
   }
 }
 
+/** A scenario with its `role` and `polarity` (both or neither). */
+function scenarioOf(
+  raw: Record<string, unknown>,
+  base: ScenarioBase,
+  where: string,
+  problems: string[],
+): ScenarioSpec {
+  const role = optOneOf(raw.role, DECISION_ROLES, `${where}.role`, problems)
+  const polarity = optOneOf(raw.polarity, DECISION_POLARITIES, `${where}.polarity`, problems)
+  if (role !== null && polarity !== null) return { ...base, kind: 'decision_point', role, polarity }
+  if ((raw.role === undefined) !== (raw.polarity === undefined))
+    problems.push(`${where}: "role" and "polarity" go together`)
+  return { ...base, kind: 'plain' }
+}
+
+const roleOf = (s: ScenarioSpec): DecisionRole | null => (s.kind === 'plain' ? null : s.role)
+
+/** Every (arm, scenario) pair the eval runs: a decision point meets only the arms of its own role. */
+export function evalPairs(
+  spec: Pick<EvalSpec, 'arms' | 'scenarios'>,
+): { readonly arm: ArmSpec; readonly scenario: ScenarioSpec }[] {
+  return spec.arms.flatMap(arm =>
+    spec.scenarios.filter(s => roleOf(s) === arm.role).map(scenario => ({ arm, scenario })),
+  )
+}
+
+/** An arm or a scenario that no pair covers would be skipped without a word. */
+function unpairedProblems(
+  arms: readonly ArmSpec[],
+  scenarios: readonly ScenarioSpec[],
+): readonly string[] {
+  const armRoles = new Set(arms.map(a => a.role))
+  const scenarioRoles = new Set(scenarios.map(roleOf))
+  return [
+    ...scenarios
+      .filter(s => !armRoles.has(roleOf(s)))
+      .map(s => `scenario ${s.id}: no arm has role ${roleOf(s) ?? '(none)'}`),
+    ...arms
+      .filter(a => !scenarioRoles.has(a.role))
+      .map(a => `arm ${a.id}: no scenario has role ${a.role ?? '(none)'}`),
+  ]
+}
+
 /** Validate an untrusted spec object (all problems reported at once); `grader` is resolved by the caller. */
 export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
   const problems: string[] = []
   if (!isRecord(raw)) throw new SpecError(['spec root: expected an object'])
+  const replyFormat =
+    optOneOf(raw.replyFormat, REPLY_FORMATS, 'replyFormat', problems) ?? 'proof_script'
   const arms: ArmSpec[] = []
   if (!Array.isArray(raw.arms) || raw.arms.length === 0)
     problems.push('arms: expected a non-empty array')
@@ -221,6 +293,9 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
             ? null
             : optString(a.systemPrompt, `${w}.systemPrompt`, problems),
         promptCard: promptCard ?? '',
+        role: optOneOf(a.role, DECISION_ROLES, `${w}.role`, problems),
+        replyFormat:
+          optOneOf(a.replyFormat, REPLY_FORMATS, `${w}.replyFormat`, problems) ?? replyFormat,
       })
       if (a.label === undefined) problems.push(`${w}.label: required`)
     })
@@ -237,15 +312,16 @@ export function parseSpec(raw: unknown, grader: CustomGrader | null): EvalSpec {
       const checks = parseChecks(s.checks, `${w}.checks`, problems) ?? shared ?? []
       if (checks.length === 0 && grader === null)
         problems.push(`${w}: no checks and no custom grader (a scenario must grade something)`)
-      scenarios.push({ id, prompt: optString(s.prompt, `${w}.prompt`, problems) ?? '', checks })
+      const prompt = optString(s.prompt, `${w}.prompt`, problems) ?? ''
+      scenarios.push(scenarioOf(s, { id, prompt, checks }, w, problems))
     })
   uniqueIds(arms, 'arms', problems)
   uniqueIds(scenarios, 'scenarios', problems)
-  const replyFormat = parseReplyFormat(raw.replyFormat, problems)
   const maxOutputTokens = optPositiveInt(raw.maxOutputTokens, 'maxOutputTokens', problems)
   const maxReasoningTokens = optPositiveInt(raw.maxReasoningTokens, 'maxReasoningTokens', problems)
+  if (problems.length === 0) problems.push(...unpairedProblems(arms, scenarios))
   if (problems.length > 0) throw new SpecError(problems)
-  return { arms, scenarios, grader, replyFormat, maxOutputTokens, maxReasoningTokens }
+  return { arms, scenarios, grader, maxOutputTokens, maxReasoningTokens }
 }
 
 /** Import a custom grader module (`grade` or default export); `where` labels contract errors. */
@@ -257,8 +333,8 @@ export async function loadGrader(gPath: string, where: string): Promise<CustomGr
   return input => fn(input) as ReturnType<CustomGrader>
 }
 
-/** Load `--spec` (JSON, or a TS/JS module whose default export is the spec) and its optional custom grader. */
-export async function loadSpec(specPath: string): Promise<EvalSpec> {
+/** The raw spec object of `--spec`: JSON, or the default export of a TS/JS module. */
+export async function loadRawSpec(specPath: string): Promise<Record<string, unknown>> {
   const abs = resolve(specPath)
   let raw: unknown
   if (abs.endsWith('.json')) raw = JSON.parse(readFileSync(abs, 'utf8'))
@@ -267,11 +343,41 @@ export async function loadSpec(specPath: string): Promise<EvalSpec> {
   else throw new SpecError([`--spec ${specPath}: expected .json, .mts, .ts, .mjs or .js`])
   if (!isRecord(raw))
     throw new SpecError(['spec root: expected an object (a .mts spec must `export default` it)'])
+  return raw
+}
+
+/** Load `--spec` and its optional custom grader. */
+export async function loadSpec(specPath: string): Promise<EvalSpec> {
+  const raw = await loadRawSpec(specPath)
   let grader: CustomGrader | null = null
   if (typeof raw.grader === 'function') grader = raw.grader as CustomGrader
   else if (typeof raw.grader === 'string') {
-    grader = await loadGrader(resolve(dirname(abs), raw.grader), `grader ${raw.grader}`)
+    const path = resolve(dirname(resolve(specPath)), raw.grader)
+    grader = await loadGrader(path, `grader ${raw.grader}`)
   } else if (raw.grader !== undefined)
     throw new SpecError(['grader: expected a module path or a function'])
   return parseSpec(raw, grader)
+}
+
+/** What a spec reads beyond its static imports, for `--if-changed`. */
+export interface SpecInputs {
+  /** Modules loaded by a dynamic import (absolute paths): each one's own import closure counts. */
+  readonly modules: readonly string[]
+  /** Directories (absolute paths) any changed, added or deleted file of which can change a prompt or a grade. */
+  readonly dirs: readonly string[]
+}
+
+/** The string `grader` module plus the spec's own `inputs: { modules, dirs }`, resolved beside the spec file. */
+export async function specInputsOf(specPath: string): Promise<SpecInputs> {
+  const raw = await loadRawSpec(specPath)
+  const problems: string[] = []
+  if (raw.inputs !== undefined && !isRecord(raw.inputs)) problems.push('inputs: expected an object')
+  const inputs = isRecord(raw.inputs) ? raw.inputs : {}
+  const beside = (paths: readonly string[]): string[] =>
+    paths.map(p => resolve(dirname(resolve(specPath)), p))
+  const modules = stringList(inputs.modules, 'inputs.modules', problems)
+  const dirs = stringList(inputs.dirs, 'inputs.dirs', problems)
+  if (problems.length > 0) throw new SpecError(problems)
+  const grader = typeof raw.grader === 'string' ? [raw.grader] : []
+  return { modules: beside([...grader, ...modules]), dirs: beside(dirs) }
 }

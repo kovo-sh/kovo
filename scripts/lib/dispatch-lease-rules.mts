@@ -5,6 +5,7 @@ import { join, posix } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
 import { TIMINGS_SEED_REL } from './fast-test-timings-refresh.mts'
+import { RETIRED_GENERATED_PATHS } from './merge-train-regen-registry.mts'
 import { scanSource } from './test-impact.ts'
 
 const require = createRequire(import.meta.url)
@@ -126,9 +127,9 @@ export function formatInjectedRulesSection(rules: RuleFile[], maxBytes = Infinit
 
 /**
  * Merge-regenerated shared manifests (ACCEL-PARALLEL-KERNEL-MANIFEST-LANES, ENCODE-SPRINT-PRACTICES c):
- * `scripts/kernel-manifest.json`, `scripts/bl-heuristic-baseline.json` and `scripts/unwired-baseline.json` are derived
+ * `scripts/kernel-manifest.json` and `scripts/unwired-baseline.json` are derived
  * ratchet output the merge train reconciles across concurrent writers and rebuilds on the composed tip
- * (merge-train-regen-registry.mts rows; the two baselines shrink-only fenced). No worker ever leases one: a DAG lease
+ * (merge-train-regen-registry.mts rows; the unwired baseline shrink-only fenced). No worker ever leases one: a DAG lease
  * naming one literally is refused (`autofixOwnedLeaseRefusal`), a bot-only write is exempt from DAG_LEASE_VIOLATION
  * (`withAutofixRegenerated`), and a held companion copy never makes a `sibling_collision`. Only the manifest bytes are
  * exempt: every confirmation-kernel lane file keeps the `--allow-kernel` + R3-05 rule (the landing gate reads the lane
@@ -139,7 +140,6 @@ export function formatInjectedRulesSection(rules: RuleFile[], maxBytes = Infinit
 export const KERNEL_MANIFEST_LEASE_PATH = 'scripts/kernel-manifest.json'
 export const MERGE_REGENERATED_SHARED_MANIFESTS: readonly string[] = Object.freeze([
   KERNEL_MANIFEST_LEASE_PATH,
-  'scripts/bl-heuristic-baseline.json',
   'scripts/unwired-baseline.json',
 ])
 
@@ -304,11 +304,12 @@ export function withAutofixRegenerated<T extends { ok: boolean; outOfLease: stri
  * Generated / shared bookkeeping JSON baselines (MASTER-PLAN-ASAP a): timing seeds and ratchet baselines every worker
  * or ENQUEUE_AUTOFIX pass may refresh as a side effect; the merge train reconciles concurrent writers and its merged-
  * tree gate re-checks them. Out of lease they are auto-admitted (`withBookkeepingBaselines`; OPTIMISTIC-GIT-CONCURRENCY:
- * a sibling lease is a soft hint, never a claim). Never a source / kernel / agent doc path.
+ * a sibling lease is a soft hint, never a claim). Never a source / kernel / agent doc path. A retired
+ * generated file is admitted too: an open branch may still carry an edit, and a conflict on it takes main's side.
  */
 export const BOOKKEEPING_BASELINE_FILES: readonly string[] = Object.freeze([
   TIMINGS_SEED_REL,
-  'scripts/bl-heuristic-baseline.json',
+  ...RETIRED_GENERATED_PATHS,
   'scripts/unwired-baseline.json',
   'scripts/prose-coaching-baseline.json',
   'scripts/obligation-ir-pending.json',

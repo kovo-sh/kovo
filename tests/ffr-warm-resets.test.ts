@@ -1,7 +1,7 @@
 /**
  * Fast fork recovery, M3 + M4 (`<5s`, `$0`, no Docker): what an explore fork may be reused on, and how its database goes
  * back to `S_0` in place.
- *   1. Any writable mount the engine lists ends reuse, whatever method the round sent; a proof takes a clean heap only.
+ *   1. Any writable mount that is not the fork's own ends reuse, whatever method the round sent; a proof takes a clean heap only.
  *   2. The digest sees a burnt sequence value and a DDL change, so neither passes for `S_0` after a reset.
  *   3. SQLite goes back through its online backup (host-side, and by the container's own clients) under open handles; a
  *      busy file refuses.
@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it, type TestContext } from 'node:test'
+import { createContractScope, withContractScope } from '../src/server/core/contracts/index.ts'
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { readCatalogState } from '../src/server/runtime/lab/db-catalog-state-read.ts'
 import { createLabDbExecutor } from '../src/server/runtime/lab/db-plant-read-session.ts'
@@ -32,8 +33,15 @@ import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { replaySqliteS0 } from '../src/server/runtime/lab/lab-fork-sqlite-reset.ts'
 import type { SqliteForkStore } from '../src/server/runtime/lab/lab-fork-sqlite-reset.ts'
 import { parsePgCsvlog } from '../src/server/runtime/lab/lab-fork-statement-journal.ts'
-import { CLEAN_S0_HEAP, resetWarmPod } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
-import type { ForkWriteSurface } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import {
+  CLEAN_S0_HEAP,
+  resetOrReuseWarmPod,
+  resetWarmPod,
+} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import type {
+  ForkWriteSurface,
+  WarmPodRoundEffect,
+} from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import { openForkWarmReset } from '../src/server/runtime/lab/lab-fork-warm-reset.ts'
 import { parseWriteSurface } from '../src/server/runtime/lab/lab-fork-write-surface.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -181,6 +189,16 @@ function lab(t: TestContext, writeSurface: ForkWriteSurface, store = hostStaged)
   return { host, forks, counters, explore, count }
 }
 
+/** A fork launched with its own clone of the primary's uploads, on an image that declares a `VOLUME`. */
+const LAUNCHED = {
+  launchArgv: ['run', '--mount', 'type=volume,source=kovo-clone-1,target=/app/uploads', 'app:1'],
+  hostOwned: ['/app/uploads'],
+}
+const FORK_MOUNTS = [
+  { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/uploads', RW: true },
+  { Type: 'volume', Name: 'c0'.repeat(32), Destination: '/var/cache/app', RW: true },
+]
+
 describe('M3: real mounts, never the HTTP method, decide whether a fork is kept', () => {
   it('a GET on a fork with a writable mount goes cold, though its DB reads back unchanged', async t => {
     const l = lab(t, { rootfs: 'read_only', writableMounts: ['/app/uploads'] })
@@ -210,20 +228,89 @@ describe('M3: real mounts, never the HTTP method, decide whether a fork is kept'
     await l.host.closeExploreForks()
   })
 
-  it('an unlisted image VOLUME counts, the host-owned mounts and a tmpfs do not', () => {
+  it('cloned mounts and an engine-minted image VOLUME reset and reuse one fork across real writes', async t => {
+    const l = lab(t, parseWriteSurface(JSON.stringify([false, FORK_MOUNTS]), LAUNCHED))
+    await l.explore('/touch', 'POST')
+    await l.explore('/touch', 'GET')
+    await l.explore('/health', 'GET')
+    assert.equal(l.count('explore_pod_reset'), 2, String(l.counters))
+    assert.equal(l.count('explore_reused'), 2)
+    assert.equal(l.count('explore_spent.writable_mounts'), 0)
+    assert.equal(l.count('explore_spent.db_rows_changed'), 0)
+    assert.deepEqual(l.forks, { checkedOut: 1, disposed: 0 })
+    await l.host.closeExploreForks()
+  })
+
+  it('one unowned writable host bind beside them still sends every round cold', async t => {
     const mounts = [
-      { Type: 'volume', Destination: '/var/cache/app', RW: true },
+      ...FORK_MOUNTS,
+      { Type: 'bind', Source: '/srv/up', Destination: '/up', RW: true },
+    ]
+    const surface = parseWriteSurface(JSON.stringify([false, mounts]), LAUNCHED)
+    assert.deepEqual(surface.writableMounts, ['/up'])
+    const l = lab(t, surface)
+    await l.explore('/touch', 'POST')
+    await l.explore('/health', 'GET')
+    assert.equal(l.count('explore_reused'), 0, String(l.counters))
+    assert.equal(l.count('explore_pod_reset'), 0)
+    assert.equal(l.count('explore_spent.writable_mounts'), 2)
+    assert.deepEqual(l.forks, { checkedOut: 2, disposed: 2 })
+  })
+
+  it('a cold fork over an unowned mount records one diagnostic per event and never throws; own mounts record none', () => {
+    const settle = (mounts: readonly object[], effects: readonly WarmPodRoundEffect[]) => {
+      const scope = createContractScope({ kind: 'enforce', expectDiagnostics: [] })
+      const writeSurface = parseWriteSurface(JSON.stringify([false, mounts]), LAUNCHED)
+      const run = () => Promise.reject(new Error('no engine'))
+      const reset = { kind: 'bound', run, sidecars: [] } as const
+      const pod = { heap: CLEAN_S0_HEAP, reset, writeSurface }
+      const settled = withContractScope(scope, () => effects.map(e => resetOrReuseWarmPod(pod, e)))
+      return { scope, settled }
+    }
+    const effects = [{ kind: 'read_only' }, { kind: 'dirty', reason: 'db_rows_changed' }] as const
+    const bind = { Type: 'bind', Source: '/srv/up', Destination: '/up', RW: true }
+    const shared = settle([...FORK_MOUNTS, bind], effects)
+    const cold = { kind: 'cold_fork', reason: 'writable_mounts:/up' }
+    assert.deepEqual(shared.settled, [cold, cold])
+    const [trip, ...others] = shared.scope.trips()
+    assert.ok(trip !== undefined && others.length === 0)
+    assert.equal(trip.count, 2, 'every event is recorded')
+    assert.equal(trip.first.id, 'runtime.lab_fork.warm_pod_writable_mounts')
+    assert.equal(trip.first.severity, 'diagnostic')
+    assert.deepEqual(trip.first.facts, {
+      mounts: 1,
+      targets: { kind: 'masked', chars: 3 },
+      rootfs: { kind: 'token', token: 'writable' },
+      effect: { kind: 'token', token: 'read_only' },
+      heap_epoch: 0,
+    })
+    assert.throws(() => shared.scope.assertClean(), /warm_pod_writable_mounts/)
+
+    const own = settle(FORK_MOUNTS, effects)
+    assert.deepEqual(
+      own.settled.map(s => s.kind),
+      ['reuse', 'reset'],
+    )
+    assert.deepEqual(own.scope.trips(), [])
+  })
+
+  it('a volume handed over by name or without one counts; host-owned mounts and a tmpfs do not', () => {
+    const mounts = [
+      { Type: 'volume', Name: 'shared-cache', Destination: '/var/cache/app', RW: true },
+      { Type: 'volume', Destination: '/var/unnamed', RW: true },
       { Type: 'volume', Destination: '/data/', RW: true },
       { Type: 'bind', Destination: '/etc/app', RW: false },
       { Type: 'tmpfs', Destination: '/run', RW: true },
     ]
-    assert.deepEqual(parseWriteSurface(JSON.stringify([false, mounts]), ['/data']), {
+    const launchArgv = ['run', '-v', 'shared-cache:/var/cache/app', 'app:1']
+    const launched = { launchArgv, hostOwned: ['/data'] }
+    assert.deepEqual(parseWriteSurface(JSON.stringify([false, mounts]), launched), {
       rootfs: 'writable',
-      writableMounts: ['/var/cache/app'],
+      writableMounts: ['/var/cache/app', '/var/unnamed'],
     })
-    assert.deepEqual(parseWriteSurface('[true,null]', []), NO_MOUNTS)
+    assert.deepEqual(parseWriteSurface('[true,null]', launched), NO_MOUNTS)
     for (const answer of ['{}', '[true]', '[null,[]]', '[true,[{"Destination":"/x"}]]'])
-      assert.throws(() => parseWriteSurface(answer, []), /lab fork/, answer)
+      assert.throws(() => parseWriteSurface(answer, launched), /lab fork/, answer)
   })
 
   it('PROVE: a fork whose heap served a round is no FreshForkUniverse', () => {

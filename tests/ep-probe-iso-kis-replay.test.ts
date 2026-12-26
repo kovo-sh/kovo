@@ -6,8 +6,7 @@
  * custody). Rung-1, read-only over `tests/parity/corpus/*.json`:
  *   1. every inline tenancy-pinned corpus capsule evaluates to its pinned `{ confirmed }` verdict and round-trips the
  *      production KIS path (capture -> sanitize -> JSON -> single reader -> `evaluateSnapshot`) to the identical
- *      `{ confirmed, reasonCode }` — zero clean-twin regressions, zero replay drift outside the pinned shrink-only
- *      known-drift sets below;
+ *      `{ confirmed, reasonCode }` — zero clean-twin regressions, zero replay drift (raw or sanitized);
  *   2. clean exploration noise recorded run-wide (unrelated third-tenant safe `GET`, refused `403` client upload,
  *      bodiless `HEAD` / `204`, prior-round short-PK read, stamped post-probe exchange) never raises an
  *      `intervening_share_or_grant` veto on a confirmed capsule, live or replayed;
@@ -40,56 +39,13 @@ const same = (a: Verdict, b: Verdict): boolean =>
   a.confirmed === b.confirmed && a.reasonCode === b.reasonCode
 
 /**
- * Shrink-only known drift: rejected FP capsules (id -> live `rejectedBy`) whose veto does not survive KIS sanitization
- * (the issued handle is redacted as `kis-fp:<digest>` in `responseJson` but `[redacted]` in `responseBody`, and a
- * credential header carrying the handle is fingerprinted whole), so the sanitized capsule replays differently. Fixing
- * the sanitizer's per-value fingerprint consistency must delete entries here; a new member fails.
+ * The R3-05 proof-id collision pin: a run-wide grant re-id'd onto the anchor's exchange id. A capsule cites its facts by
+ * exchange id, so it has none for this input: capture refuses it (asserted on its own below).
  */
-const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
-  ['fix-readonly-get-grant-home-setcookie-replays-custody-fp', GRANT_VETO],
-  ['fix-readonly-get-grant-share-token-get-fp', GRANT_VETO],
-  // P35: a read-served token the prober presents in a header (body redacted, header fingerprinted whole). The
-  // `handsOverValue` arm of `thirdPartyReachOf` still vetoes its item-read twins after sanitization; this nested-read
-  // pin keeps drifting on the same per-value fingerprint inconsistency.
-  ['r305-p35-pulse34-third-tenant-redeemed-capability-fp', GRANT_VETO],
-  ['r305-custody-view-lossy-prior-grant-key-fp', GRANT_VETO],
-  ['r305-ep-probe-iso-m2a-refusal-fp', GRANT_VETO],
-  ['r305-handle-veto-run-read-shown-custody-key-fp', GRANT_VETO],
-  ['r305-qa-1fcb55c19-review-pre-parsed-embedded-custody-key-fp', GRANT_VETO],
-  ['tenancy-prior-round-share-token-slot-redeem-fp', GRANT_VETO],
-  // Pre-existing sanitizer drift made visible when the `TENANCY_PINS` table moved into inline corpus `tenancyPin`
-  // blocks (these capsules were outside `loadInlineTenancyCorpus` before; no kernel or sanitizer change).
-  ['c47-fp08-review-bound-cookie-handle-html-issuer', GRANT_VETO],
-  ['c53-tenancy-anon-public-pre-run-share-query-fp', GRANT_VETO],
-  ['r305-c10v15-review2-anon-login-cookie-query-fp', GRANT_VETO],
-  ['r305-c10v15-review2-anon-refused-cookie-relay-fp', GRANT_VETO],
-  ['r305-c10v16-p01-review-seat-key-header-redeem-fp', GRANT_VETO],
-  ['r305-c10v16-p04-pct-encoded-real-handle-veto-fp', GRANT_VETO],
-  ['r305-c10v16-p04-review-double-encoded-redirect-handle-fp', GRANT_VETO],
-  ['r305-c10v3-rc1-review-json-escaped-capability-url-fp', GRANT_VETO],
-  ['r305-c69-h1-review-prior-run-dotted-token-write-fp', 'victim_anchor_public_or_shared'],
-  ['r305-handle-veto-clipped-json-value-token-fp', GRANT_VETO],
-  ['r305-pmr-e9ae-attacker-header-served-scope-fk-fp', 'probe_target_object_mismatch'],
-  ['r305-pmr-e9ae-denied-echo-header-served-fk-fp', 'probe_target_object_mismatch'],
-  ['r305-review-derived-envelope-idless-array-blank-fp', 'cross_tenant_read_sanitized_subset'],
-  ['r305-review-run-wide-grant-proof-id-collision-fp', GRANT_VETO],
-])
-/**
- * Shrink-only: the confirmed capsule whose sanitized replay gains a grant veto (sanitizer fingerprint collision; surfaced
- * by the same `TENANCY_PINS` migration). Its live and unsanitized-replay arms stay confirmed and asserted.
- */
-const KNOWN_SANITIZED_TP_DRIFT: ReadonlySet<string> = new Set([
-  'r305-c10v11-handle-veto-blind-sibling-get-tp',
-])
-/**
- * Shrink-only: the R3-05 proof-id collision pin (a run-wide grant re-id'd onto the anchor's exchange id) collapses
- * under KIS capture, so even the unsanitized capsule replays `confirmed`; the live kernel verdict stays rejected.
- */
-const KNOWN_REPLAY_DRIFT: ReadonlySet<string> = new Set([
-  'r305-review-run-wide-grant-proof-id-collision-fp',
-])
+const ID_COLLISION = 'r305-review-run-wide-grant-proof-id-collision-fp'
 
-const corpus = loadInlineTenancyCorpus()
+const pinned = loadInlineTenancyCorpus()
+const corpus = pinned.filter(c => c.id !== ID_COLLISION)
 // Every capsule's three arms replay on worker threads (`replayCorpusOnWorkers` fails loudly if a worker's proto
 // semantics differ from this thread's).
 const replayed = (await replayCorpusOnWorkers(corpus)).map((r, i) => ({ c: corpus[i]!, r }))
@@ -120,20 +76,24 @@ describe('EP-PROBE-ISO KIS replay: zero clean-twin regressions on pinned corpus 
       .map(({ c, r }) => `${c.id}: live ${r.live.confirmed} (${r.live.reasonCode})`)
     assert.deepEqual(drift, [])
   })
-  it('every captured capsule replays to the identical live verdict (outside the known shrink-only set)', () => {
-    const drift = replayed.filter(({ r }) => !same(r.live, r.replay))
-    assert.deepEqual(drift.map(({ c }) => c.id).sort(), [...KNOWN_REPLAY_DRIFT].sort())
-    for (const { c, r } of drift) assert.equal(c.expected.confirmed, false, c.id)
+  it('every capsule replays to the identical live verdict, raw and sanitized (zero drift)', () => {
+    const show = (v: Verdict): string => `${v.confirmed}/${v.reasonCode}`
+    const drift = replayed
+      .filter(({ r }) => !same(r.live, r.replay) || !same(r.live, r.sanitized))
+      .map(
+        ({ c, r }) =>
+          `${c.id}: live ${show(r.live)} replay ${show(r.replay)} sanitized ${show(r.sanitized)}`,
+      )
+    assert.deepEqual(drift, [])
   })
-  it('sanitized replay drifts only on the known shrink-only sets', () => {
-    const drift = replayed.filter(({ r }) => !same(r.live, r.sanitized))
-    const known = [...KNOWN_SANITIZED_DRIFT.keys(), ...KNOWN_SANITIZED_TP_DRIFT]
-    assert.deepEqual(drift.map(({ c }) => c.id).sort(), known.sort())
-    for (const { c, r } of drift) {
-      const tp = KNOWN_SANITIZED_TP_DRIFT.has(c.id)
-      assert.equal(c.expected.confirmed, tp, c.id)
-      assert.equal(r.live.reasonCode, tp ? null : KNOWN_SANITIZED_DRIFT.get(c.id), c.id)
-    }
+  it('two different exchanges under one id are refused at capture, never collapsed into one fact', () => {
+    const c = pinned.find(x => x.id === ID_COLLISION)
+    assert.ok(c, 'the corpus pins the proof-id collision')
+    const input = corpusTenancyInput(c)
+    const live = evaluateTenancyCanary(input)
+    assert.equal(live.confirmed, false)
+    assert.equal(live.rejectedBy, GRANT_VETO)
+    assert.throws(() => liveAndReplay(input), { name: 'KisExchangeIdCollisionError' })
   })
 })
 
@@ -261,10 +221,7 @@ describe('EP-PROBE-ISO KIS replay: clean exploration noise never raises a grant 
   ) =>
     capsules.flatMap(c =>
       Object.entries(liveAndReplay(injectBeforeProbe(spreadOf(c), hops)))
-        .filter(
-          ([arm, v]) =>
-            !v.confirmed && !(arm === 'sanitized' && KNOWN_SANITIZED_TP_DRIFT.has(c.id)),
-        )
+        .filter(([, v]) => !v.confirmed)
         .map(([arm, v]) => `${c.id} ${arm}: ${v.reasonCode}`),
     )
   const anyProberNoise = EXPLORATION_NOISE.filter(([, , s]) => s === 'any_prober').map(([, h]) => h)

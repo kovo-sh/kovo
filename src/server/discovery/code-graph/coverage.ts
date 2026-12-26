@@ -1,6 +1,7 @@
 /**
  * What the graph does NOT hold. A query answers from the indexed files only, so on a partial graph "no match" (and every
  * `--without` complement) is not evidence of absence; these facts let a reader tell the two apart.
+ * A `no_grammar` row is program source in a language the graph has no parser for; data and style files are never gaps.
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { rowOf, rowsOf } from './schema.ts'

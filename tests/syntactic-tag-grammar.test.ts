@@ -2,10 +2,13 @@
  * Shared `@syntactic-regex: <kind> <citation> [— reason]` grammar (`scripts/lib/syntactic-tag.mts`) and its two
  * consumers: the semantic-regex ban honours only a VALID tag in a real comment (inside its exact allowlisted files),
  * and the Bitter-Lesson ratchet reads tags from real comments only and reports each one in `--json` `exemptions[]`.
+ *
+ * Also the vocabulary-source inventory (`scripts/lib/bl-vocabulary-source.mts`) the same two consumers share: V1-V5 and
+ * string-keyed lookup Records are counted, and an AST-verified closed enum (`kovo-adt`: same-file literal-union / enum
+ * pin, exact membership only, not exported) is exempt in both.
  * Both gate CLIs run through their exported `main` in-process against hermetic fixture trees.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -15,12 +18,11 @@ import ts from 'typescript-v6'
 import { main as blRatchetMain } from '../scripts/check-bl-heuristic-ratchet.mts'
 import { main as semanticRegexMain } from '../scripts/check-no-semantic-regex.ts'
 import { scanSemanticSource } from '../scripts/lib/semantic-regex-scan.ts'
-import { blDebtRaised, UNTRACKED_BL_DEBT } from '../scripts/lib/bl-debt-totals.mts'
-import type { BlDebtAllowance } from '../scripts/lib/bl-debt-totals.mts'
-import { decodeBlHeuristicBaseline } from '../scripts/lib/bl-baseline-format.mts'
+import { countVocabulary, scanVocabularySources } from '../scripts/lib/bl-vocabulary-source.mts'
 import { collectSyntacticTags, parseSyntacticTag } from '../scripts/lib/syntactic-tag.mts'
+import { commitAsMain } from './helpers/bl-ratchet-fixture.ts'
 
-// Hermetic fixtures: no base-ref comparison, no shared findings store.
+// Hermetic fixtures: the BL ratchet's base is their own origin/main, no shared findings store.
 delete process.env.KOVO_GATE_BASE_REF
 process.env.KOVO_STATIC_CHECK_CACHE = 'off'
 
@@ -235,8 +237,7 @@ test('gate main: the BL ratchet reads tags from real comments only and reports t
       '',
     ].join('\n'),
   })
-  const init = runBl(dir, '--write-baseline')
-  assert.equal(init.status, 0, init.stderr)
+  commitAsMain(dir)
   const r = runBl(dir, '--json')
   assert.equal(r.status, 0, r.stderr)
   const out = JSON.parse(r.stdout)
@@ -257,7 +258,6 @@ test('gate main: the BL ratchet reads tags from real comments only and reports t
   assert.equal(out.exemptions[1].rejection, 'unknown_kind')
 })
 
-const RATCHET = join(import.meta.dirname, '..', 'scripts', 'check-bl-heuristic-ratchet.mts')
 const TAGGED_SOURCE = [
   '// @syntactic-regex: closed internal set',
   'export const LEGACY = /^[0-9]+$/',
@@ -268,80 +268,240 @@ const TAGGED_SOURCE = [
 
 test('real process: a new rejected tag grows the debt cap even though it still exempts its regex', t => {
   const dir = fixture(t, { 'src/server/core/a.ts': TAGGED_SOURCE })
-  const env = { ...process.env }
-  delete env.KOVO_GATE_BASE_REF
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, [RATCHET, ...args], { cwd: dir, encoding: 'utf8', env })
-  const init = run('--write-baseline')
-  assert.equal(init.status, 0, init.stderr)
-  const written = JSON.parse(readFileSync(join(dir, 'scripts/bl-heuristic-baseline.json'), 'utf8'))
-  assert.equal(written.debt.rejectedSyntacticTags, 1)
+  const repo = commitAsMain(dir)
+  const before = repo.ratchet(['--json'])
+  assert.equal(JSON.parse(before.stdout).debt.base.rejectedSyntacticTags, 1, before.stderr)
   // Retag TCHAR with a free-text tag: regexHits stay flat (a rejected tag is still honoured), the debt cap fails.
   const grown = TAGGED_SOURCE.replace('rfc RFC 9110 §5.6.2', 'the HTTP token set')
-  writeFileSync(join(dir, 'src/server/core/a.ts'), grown)
-  const fail = run()
+  repo.commit({ 'src/server/core/a.ts': grown })
+  const fail = repo.ratchet()
   assert.equal(fail.status, 1, fail.stdout)
   assert.match(fail.stderr, /src\/server debt rejectedSyntacticTags: 1 -> 2 \(\+1\)/)
+  assert.match(fail.stderr, /src\/server\/core\/a\.ts: rejectedSyntacticTags \+1/)
   assert.match(fail.stderr, /src\/server\/core\/a\.ts:3 unknown_kind: the HTTP token set/)
   assert.match(fail.stderr, /<rfc\|wire-grammar\|canary\|redaction\|lexer> <citation> \[— reason\]/)
   assert.doesNotMatch(fail.stderr, /regexHits \d+ -> /)
-  const raise = run('--write-baseline')
-  assert.equal(raise.status, 1, 'write-baseline never raises a debt cap')
   // Clean twin: a valid standards citation keeps the cap where it was.
-  writeFileSync(join(dir, 'src/server/core/a.ts'), TAGGED_SOURCE)
-  const pass = run()
+  repo.commit({ 'src/server/core/a.ts': TAGGED_SOURCE })
+  const pass = repo.ratchet()
   assert.equal(pass.status, 0, pass.stderr)
   assert.match(pass.stdout, /PASS .*debt rejectedSyntacticTags 1, V2_map_entries 0/)
 })
 
-test('gate main: a baseline without the debt section bootstraps once; V2..V5 / lookup_record growth then fails', t => {
+test('gate main: every debt count is capped by the base tree, naming the file that grew', t => {
+  const grow: Record<string, string> = {
+    V2_map_entries: "export const f = (k: string) => new Map([['a', 1]]).get(k)\n",
+    V3_split_literal: "const D = 'red green blue'.split(' ')\nexport const f = () => D\n",
+    V4_probed_binding: "const G = ['l', 'r']\nexport const f = (s: string) => G.includes(s)\n",
+    V5_inline_probed_array: "export const f = (s: string) => ['x1', 'x2'].includes(s)\n",
+    lookup_record: "const L = { a: 'x', b: 'y' }\nexport const f = (s: string) => L[s as 'a']\n",
+  }
   const dir = fixture(t, { 'src/server/core/a.ts': TAGGED_SOURCE })
-  const baselinePath = join(dir, 'scripts/bl-heuristic-baseline.json')
-  assert.equal(runBl(dir, '--write-baseline').status, 0)
-  const { debt: _debt, ...legacy } = JSON.parse(readFileSync(baselinePath, 'utf8'))
-  writeFileSync(baselinePath, JSON.stringify(legacy))
-  const untracked = runBl(dir)
-  assert.equal(untracked.status, 0, untracked.stderr)
-  assert.match(untracked.stdout, /has no debt section yet: run --write-baseline/)
-  const boot = runBl(dir, '--write-baseline')
-  assert.equal(boot.status, 0, boot.stderr)
-  assert.match(boot.stdout, /\(debt caps bootstrapped\)/)
+  commitAsMain(dir)
+  for (const [metric, text] of Object.entries(grow)) {
+    writeFileSync(join(dir, 'src/server/core/b.ts'), text)
+    const grown = runBl(dir)
+    assert.equal(grown.status, 1, `${metric}: ${grown.stdout}`)
+    assert.ok(grown.stderr.includes(`src/server debt ${metric}: 0 -> 1 (+1)`), grown.stderr)
+    assert.ok(grown.stderr.includes(`  src/server/core/b.ts: ${metric} +1`), grown.stderr)
+  }
+})
+
+const scan = (text: string) =>
+  scanVocabularySources(
+    ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS),
+    () => false,
+  )
+const statuses = (text: string) => scan(text).map(f => [f.variant, f.status, f.binding])
+
+test('counts V1 through V5 and string-keyed lookup Records', () => {
+  const text = [
+    "const A = new Set(['alpha', 'beta'])", // V1
+    "const B = Object.freeze(['gamma', /delta/])", // V1
+    "const C = new Map([['k1', 1], ['k2', 2]])", // V2
+    "const D = 'red green blue'.split(' ')", // V3 split literal
+    "const E = ('one,' + 'two,three').split(',')", // V3 concat of literals
+    "const F = wordSet('north south east')", // V3 single-string-arg helper
+    "const G = ['left', 'right'] as const", // V4 (probed below)
+    "const H = ['up', 'down']", // V4 (iterated below)
+    'const I = { small: 1, large: 2 }', // lookup Record (computed-key probe below)
+    "const J = Object.freeze({ on: 'y', off: 'n' })", // lookup Record (`in` probe below)
+    'export function f(s: string) {',
+    '  for (const h of H) void h',
+    "  return G.includes(s as never) || ['x1', 'x2'].indexOf(s) >= 0 || I[s as 'small'] || s in J", // V5
+    '}',
+    'const NOT_PROBED = ["a", "b"]', // never probed: not a vocabulary source
+    'void NOT_PROBED.length',
+    '',
+  ].join('\n')
+  assert.deepEqual(statuses(text), [
+    ['V1_frozen_list', 'counted', 'A'],
+    ['V1_frozen_list', 'counted', 'B'],
+    ['V2_map_entries', 'counted', 'C'],
+    ['V3_split_literal', 'counted', 'D'],
+    ['V3_split_literal', 'counted', 'E'],
+    ['V3_split_literal', 'counted', 'F'],
+    ['V4_probed_binding', 'counted', 'G'],
+    ['V4_probed_binding', 'counted', 'H'],
+    ['lookup_record', 'counted', 'I'],
+    ['lookup_record', 'counted', 'J'],
+    ['V5_inline_probed_array', 'counted', null],
+  ])
+  assert.deepEqual(countVocabulary(scan(text)), {
+    V1_frozen_list: 2,
+    V2_map_entries: 1,
+    V3_split_literal: 3,
+    V4_probed_binding: 2,
+    V5_inline_probed_array: 1,
+    lookup_record: 2,
+  })
+})
+
+test('a literal Record read only through an Object.keys / Object.entries rebuild is a lookup_record', () => {
+  const text = [
+    'const PRUNED: Readonly<Record<string, true>> = { dist: true, build: true, out: true }',
+    'export const PRUNED_SET: ReadonlySet<string> = new Set(Object.keys(PRUNED))',
+    "const LABELS = { open: 'o', shut: 's' }",
+    'export const pairs = Object.entries(LABELS)',
+    'const SIZES = { small: 1, large: 2 }',
+    'export const sizeCount = Object.values(SIZES).length', // values only: never a key matcher
+    "type Kind = 'open' | 'shut'",
+    'const KIND_FLAG: Record<Kind, true> = { open: true, shut: true }',
+    'const KINDS: ReadonlySet<string> = new Set(Object.keys(KIND_FLAG))',
+    'export const isKind = (s: string): s is Kind => KINDS.has(s)',
+    '',
+  ].join('\n')
+  assert.deepEqual(statuses(text), [
+    ['lookup_record', 'counted', 'PRUNED'],
+    ['lookup_record', 'counted', 'LABELS'],
+    ['lookup_record', 'closed_enum', 'KIND_FLAG'],
+  ])
+})
+
+const CLOSED = [
+  "type Mode = 'shared' | 'exclusive' | 'none'",
+  "const MODES = new Set<Mode>(['shared', 'exclusive', 'none'])",
+  'export const isMode = (s: string): s is Mode => MODES.has(s as Mode)',
+  '',
+].join('\n')
+
+// Enum-member containers (`{ [Phase.Open]: 1 }`, `new Set([Phase.Open])`) are not literal vocabulary at all.
+test('auto-exempts a closed enum pinned to a same-file literal union or a typeof index', () => {
+  assert.deepEqual(statuses(CLOSED), [['V1_frozen_list', 'closed_enum', 'MODES']])
+  const typeofIndex = [
+    "const ARMS = ['control', 'terminal'] as const",
+    'type Arm = (typeof ARMS)[number]',
+    'export const isArm = (s: string): s is Arm => (ARMS as readonly string[]).includes(s)',
+    '',
+  ].join('\n')
+  assert.deepEqual(statuses(typeofIndex), [['V4_probed_binding', 'closed_enum', 'ARMS']])
+  const enumPinned = [
+    'enum Phase { Open = 1, Closed = 2 }',
+    'const RANK: Record<Phase, number> = { [Phase.Open]: 1, [Phase.Closed]: 2 }',
+    'const NAMES: ReadonlySet<Phase> = new Set([Phase.Open])',
+    'const LABELS: Readonly<Record<string, Phase>> = { open: Phase.Open, closed: Phase.Closed }',
+    "type Kind = 'open' | 'closed'",
+    'const KIND_RANK: Record<Kind, number> = { open: 1, closed: 2 }',
+    'export const rank = (k: Kind) => KIND_RANK[k] + RANK[Phase.Open] + NAMES.size + Object.keys(LABELS).length',
+    '',
+  ].join('\n')
+  assert.deepEqual(statuses(enumPinned), [['lookup_record', 'closed_enum', 'KIND_RANK']])
+})
+
+test('fails closed: fuzzy / case-folded matching, an export, an unverifiable or `string` pin all count', () => {
+  const variants: Record<string, string> = {
+    caseFolded: CLOSED.replace('MODES.has(s as Mode)', 'MODES.has(s.toLowerCase() as Mode)'),
+    prefix: `${CLOSED}export const pre = (s: string) => [...MODES].some(m => s.startsWith(m))\n`,
+    substring: `${CLOSED}export const sub = (s: string) => { for (const m of MODES) if (s.includes(m)) return m }\n`,
+    regexTest: `${CLOSED}export const re = (s: string) => MODES.has(s as Mode) && /x/.test(s)\n`,
+    exported: CLOSED.replace('const MODES', 'export const MODES'),
+    exportedLater: `${CLOSED}export { MODES }\n`,
+    importedPin: CLOSED.replace(
+      "type Mode = 'shared' | 'exclusive' | 'none'",
+      "import type { Mode } from './m.ts'",
+    ),
+    stringPin: CLOSED.replace('new Set<Mode>', 'new Set<string>'),
+  }
+  for (const [name, text] of Object.entries(variants))
+    assert.deepEqual(statuses(text), [['V1_frozen_list', 'counted', 'MODES']], name)
+})
+
+test('semantic-regex word-list ban applies the same closed-enum exemption', () => {
+  const roles = [
+    "type SlotRole = 'admin' | 'owner' | 'member' | 'guest'",
+    "const SLOT_ROLES = new Set<SlotRole>(['admin', 'owner', 'member', 'guest'])",
+    'export const isSlot = (s: string) => SLOT_ROLES.has(s as SlotRole)',
+    '',
+  ].join('\n')
+  const rel = 'verify/new-slots.ts'
+  assert.equal(scanSemanticSource(roles, { rel }).hits.length, 0)
+  const folded = roles.replace(
+    'SLOT_ROLES.has(s as SlotRole)',
+    'SLOT_ROLES.has(s.toLowerCase() as SlotRole)',
+  )
+  assert.deepEqual(
+    scanSemanticSource(folded, { rel }).hits.map(h => h.invariant),
+    ['NO-SEMANTIC-WORDLIST-MATCHER'],
+  )
+  const exported = roles.replace('const SLOT_ROLES', 'export const SLOT_ROLES')
+  assert.equal(scanSemanticSource(exported, { rel }).hits.length, 1)
+})
+
+test('live src: oracle-spec.ts CTL_ROLES stays an auto-exempt closed enum only through its typeof-index pin', () => {
+  const rel = 'oracle-spec.ts'
+  const text = readFileSync(join(import.meta.dirname, '..', 'src', 'server', rel), 'utf8')
+  const pin = 'export type OracleControlRole = (typeof CTL_ROLES)[number]'
+  assert.ok(text.includes(pin), `${rel} still pins OracleControlRole to (typeof CTL_ROLES)[number]`)
+  const declLine = text.split('\n').findIndex(l => l.startsWith('const CTL_ROLES = [')) + 1
+  assert.ok(declLine > 0, `${rel} still declares CTL_ROLES as a local const array`)
+  // The closed control-role enum spells semantic stems (`owner`, `unauthorized`) yet is never a word-list hit...
+  assert.deepEqual(
+    scanSemanticSource(text, { rel }).hits.filter(h => h.line === declLine),
+    [],
+  )
+  // ...and the exemption is load-bearing: unpin the type and the same list is a semantic word-list matcher.
+  const unpinned = text.replace(pin, 'export type OracleControlRole = string')
+  assert.deepEqual(
+    scanSemanticSource(unpinned, { rel })
+      .hits.filter(h => h.line === declLine)
+      .map(h => h.invariant),
+    ['NO-SEMANTIC-WORDLIST-MATCHER'],
+  )
+})
+
+test('gate main: the BL ratchet --json reports vocabulary counts and closed_enum exemptions', t => {
+  const dir = fixture(t, {
+    'src/server/core/closed.ts': CLOSED,
+    'src/server/core/open.ts': [
+      "const WORDS = new Set(['alpha', 'beta', 'gamma'])",
+      "const LOOKUP = { a: 'x', b: 'y' }",
+      'export const f = (s: string) => WORDS.has(s.toLowerCase()) || LOOKUP[s as "a"]',
+      '',
+    ].join('\n'),
+  })
+  commitAsMain(dir)
+  const r = runBl(dir, '--json')
+  assert.equal(r.status, 0, r.stderr)
+  const out = JSON.parse(r.stdout)
+  assert.equal(out.current.wordlistSets, 1)
+  assert.equal(out.vocabulary.V1_frozen_list, 1)
+  assert.equal(out.vocabulary.lookup_record, 1)
+  assert.deepEqual(out.exemptions, [
+    {
+      kind: 'closed_enum',
+      file: 'core/closed.ts',
+      line: 2,
+      binding: 'MODES',
+      pinnedType: 'Mode',
+      variant: 'V1_frozen_list',
+    },
+  ])
+  // Growth guard: a new open word list fails the ratchet; the closed enum never did.
   writeFileSync(
-    join(dir, 'src/server/core/b.ts'),
-    "export const lookup = (k: string) => new Map([['a', 1]]).get(k)\n",
+    join(dir, 'src/server/core/open2.ts'),
+    "export const W2 = new Set(['delta', 'epsilon'])\n",
   )
   const grown = runBl(dir)
   assert.equal(grown.status, 1, grown.stdout)
-  assert.match(grown.stderr, /debt V2_map_entries: 0 -> 1 \(\+1\)/)
-  // A malformed debt section is corrupt input, never read as untracked.
-  writeFileSync(baselinePath, JSON.stringify({ ...legacy, debt: { rejectedSyntacticTags: -1 } }))
-  assert.equal(runBl(dir).status, 2)
-})
-
-test('the committed repo baseline tracks the debt totals, so the shrink-only debt caps actually fire', () => {
-  const path = join(
-    dirname(new URL(import.meta.url).pathname),
-    '../scripts/bl-heuristic-baseline.json',
-  )
-  const decoded = decodeBlHeuristicBaseline(readFileSync(path, 'utf8'), path)
-  assert.equal(decoded.kind, 'ok', JSON.stringify(decoded))
-  assert.equal(decoded.kind === 'ok' && decoded.baseline.debt.kind, 'tracked')
-})
-
-test('base-ref debt compare: an untracked base bootstraps, a dropped or raised tracked total is a raise', () => {
-  const tracked = (rejectedSyntacticTags: number): BlDebtAllowance => ({
-    kind: 'tracked',
-    totals: {
-      rejectedSyntacticTags,
-      V2_map_entries: 1,
-      V3_split_literal: 1,
-      V4_probed_binding: 1,
-      V5_inline_probed_array: 1,
-      lookup_record: 1,
-    },
-  })
-  assert.deepEqual(blDebtRaised(UNTRACKED_BL_DEBT, tracked(9)), [])
-  assert.deepEqual(blDebtRaised(tracked(2), tracked(1)), [])
-  assert.deepEqual(blDebtRaised(tracked(2), tracked(3)), ['debt rejectedSyntacticTags 2 -> 3'])
-  assert.match(blDebtRaised(tracked(2), UNTRACKED_BL_DEBT).join(), /debt section dropped/)
+  assert.match(grown.stderr, /core\/open2\.ts: regexHits 0, wordlistSets \+1/)
 })

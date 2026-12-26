@@ -12,14 +12,14 @@
  * `base` (reviewed history is never rebased). Then every conflicted file's own freshness check AND the trusted
  * `check-kernel-review.ts --root <wt> --base <base>` must exit 0. Any path outside the registry, tool exit, merge
  * conflict, spawn error or timeout fails closed (a `plans/*.md` ledger resolves when every hunk is append-only on both
- * sides: merge-train-plans-append.mts): the worktree is reset to `base` and the caller keeps its conflict
+ * sides: merge-train-plans-append.mts; a retired generated file takes main's side: merge-train-retired-paths.mts): the
+ * worktree is reset to `base` and the caller keeps its conflict
  * status (CONFLICT_DEFERRED / TRAIN_CONFLICT / CONFLICT). The failure is typed (merge-infra-verdict `FaultOutcome`):
  * a tool that ran and exited non-zero or a refused merge is a `violation`; an unplaced offload, spawn error,
  * timeout, kill or worktree setup failure is an `infra_fault` the caller retries (never a conflict verdict). The
  * normal R3-05 range review still runs afterwards in the callers. Every resolution prints `MANIFEST_AUTO_REGEN
  * <branch> <sha> resolved=<files>` on stderr (merge log / train summary). A shrink-only ratchet row's regen output
- * that adds a key or raises a count over the pre-regen copy or `base`'s copy (ratchet-regen-fence.mts) beyond what the
- * base TREE itself measures (`measureBaseTree`: growth already on base is never the batch's) rejects the merge and
+ * that adds a key or raises a count over the pre-regen copy or `base`'s copy (ratchet-regen-fence.mts) rejects the merge and
  * appends a `ratchet-growth` record to the `--status` ledger.
  *
  * Clean merges (`regenStaleMergeDetached`, merge-batch buildTip's compose step): two sides that each kept a regen
@@ -64,6 +64,7 @@ import {
 } from './merge-infra-verdict.mts'
 import {
   GENERATED_JSON_REGISTRY,
+  RETIRED_GENERATED_PATHS,
   type RegistryRow,
   type Resolution,
   type RowTool,
@@ -72,6 +73,7 @@ import {
 } from './merge-train-regen-registry.mts'
 import { attestRowTool, rowToolBasePins } from './merge-train-row-tool-exit.mts'
 import { isPlansLedgerPath, resolvePlansAppend } from './merge-train-plans-append.mts'
+import { resolveRetiredPaths } from './merge-train-retired-paths.mts'
 import {
   beyondRegistryReason,
   regenRejectedLine,
@@ -79,11 +81,7 @@ import {
 } from './merge-conflict-message.mts'
 import { thrownMergeFail } from './merge-train-thrown-fail.mts'
 import { resolveTimingsSeed, stageText } from './merge-train-conflict-stages.mts'
-import {
-  type BaseTreeMeasure,
-  ratchetRegenVerdictOverBaseTree,
-  recordRatchetGrowth,
-} from './ratchet-regen-fence.mts'
+import { ratchetRegenVerdict, recordRatchetGrowth } from './ratchet-regen-fence.mts'
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
@@ -199,9 +197,14 @@ export function trackedRegenRows<R extends { readonly path: string }>(
   return rows.filter(x => tracked.has(x.path))
 }
 
-/** Non-empty and every path is a registry row or a `plans/*.md` ledger (its hunks must be append-only to resolve). */
+/**
+ * Non-empty and every path is a registry row, a retired generated file (main's side wins) or a `plans/*.md` ledger (its
+ * hunks must be append-only to resolve).
+ */
 export function isGeneratedJsonOnlyConflict(paths: readonly string[]): boolean {
-  return paths.length > 0 && paths.every(p => REGISTRY_PATHS.has(p) || isPlansLedgerPath(p))
+  const resolvable = (p: string) =>
+    REGISTRY_PATHS.has(p) || RETIRED_GENERATED_PATHS.has(p) || isPlansLedgerPath(p)
+  return paths.length > 0 && paths.every(resolvable)
 }
 
 const lines = (s: string) => s.split('\n').filter(Boolean)
@@ -388,54 +391,19 @@ export function toolFail(out: RowToolOutcome): MergeFail | null {
 }
 
 /**
- * What the tree at `rev` itself measures for the ratchet at `path` (ratchet-regen-fence.mts `BaseTreeMeasure`): in a
- * temporary detached worktree of `rev` (deps linked from `depsSource`), the committed copy is removed and `regen`
- * (the row's generator) writes the raw scan, so it never refuses against `rev`'s own lagging copy. Shared by the
- * train's conflict resolution and the dispatch target regen (dispatch-target-manifest-regen.mts).
- */
-export function measureBaseTree(
-  at: { readonly repo: string; readonly rev: string; readonly depsSource: string },
-  path: string,
-  env: Env,
-  regen: (wt: string) => RowToolOutcome,
-): BaseTreeMeasure {
-  const unmeasured = (reason: string): BaseTreeMeasure => ({ kind: 'unmeasured', reason })
-  return withDetachedWorktree<BaseTreeMeasure>(
-    at.repo,
-    at.rev,
-    env,
-    wt => {
-      linkWorktreeDeps(at.depsSource, wt)
-      const file = join(wt, path)
-      rmSync(file, { force: true })
-      const out = regen(wt)
-      if (out.kind !== 'passed') return unmeasured(`generator ${out.kind}: ${out.detail}`)
-      return existsSync(file)
-        ? { kind: 'measured', text: readFileSync(file, 'utf8') }
-        : unmeasured(`generator wrote no ${path}`)
-    },
-    err => unmeasured(`base worktree: ${err}`),
-  )
-}
-
-/**
  * Run a regen row's generator on the copy in `c.wt`; a `shrink-only` row's output must not exceed (per key) the copy
- * the generator started from nor `c.base`'s copy, each lifted to what the base tree itself measures
- * (ratchet-regen-fence.mts `ratchetRegenVerdictOverBaseTree`), else the regen is rejected and ledgered.
+ * the generator started from nor `c.base`'s copy (ratchet-regen-fence.mts `ratchetRegenVerdict`), else the regen is
+ * rejected and ledgered.
  */
 function runFencedRegen(row: RegistryRow, res: RegenResolution, c: MergeCtx): MergeFail | null {
   const file = join(c.wt, row.path)
   const pre = res.fence === 'shrink-only' ? readFileSync(file, 'utf8') : ''
   const err = toolFail(runRowTool(res.regen, c.wt, c.env))
   if (err || res.fence === 'none') return err
-  const v = ratchetRegenVerdictOverBaseTree(
+  const v = ratchetRegenVerdict(
     readFileSync(file, 'utf8'),
     pre,
     blobAt(c.wt, c.base, row.path, c.env),
-    () =>
-      measureBaseTree({ repo: c.wt, rev: c.base, depsSource: c.depsSource }, row.path, c.env, wt =>
-        runRowTool(res.regen, wt, c.env),
-      ),
   )
   if (v.kind === 'shrink-only') return null
   const rec = { where: 'merge-train', branch: c.branch, file: row.path, growth: v.growth } as const
@@ -483,8 +451,6 @@ type MergeCtx = {
   readonly branch: string
   /** Did git conflict, or is this a clean merge's freshness regen (`regenStaleMergeDetached`)? */
   readonly merge: 'conflicted' | 'clean'
-  /** The checkout whose deps a temporary worktree links (`linkWorktreeDeps`). */
-  readonly depsSource: string
   readonly env: Env
 }
 
@@ -578,7 +544,6 @@ export function resolveManifestConflict(opts: {
     base: opts.base,
     branch: opts.branch,
     merge: 'conflicted',
-    depsSource: opts.depsSource,
     env: opts.env,
   }
   try {
@@ -590,6 +555,9 @@ export function resolveManifestConflict(opts: {
       return rejectMerge(c, beyondRegistryReason(conflicted))
     const ledgers = resolvePlansAppend(c.wt, conflicted.filter(isPlansLedgerPath), c.env)
     if (ledgers) return rejectMerge(c, ledgers)
+    const gone = conflicted.filter(p => RETIRED_GENERATED_PATHS.has(p))
+    const retired = resolveRetiredPaths(c.wt, gone, c.env)
+    if (retired) return rejectMerge(c, retired)
     const rows = GENERATED_JSON_REGISTRY.filter(r => conflicted.includes(r.path))
     linkWorktreeDeps(opts.depsSource, c.wt)
     return completeMerge(c, rows, rows)
@@ -738,7 +706,6 @@ export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
         base: opts.head,
         branch: opts.branch.name,
         merge: 'clean',
-        depsSource: opts.repo,
         env,
       }
       if (!merged) return unrepaired(rejectMerge(c, 'merge conflicted in worktree').reason)

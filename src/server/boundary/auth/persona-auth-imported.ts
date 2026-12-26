@@ -12,9 +12,9 @@ import type { AuthenticateResult, PersonaAuthStrategyDeps } from './persona-auth
 import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { credentialShape } from './credential-provenance.ts'
-import { bearerOf, cookieCodec, earliestJwtExpMs } from './auth-credential-codec.ts'
+import { bearerOf, earliestJwtExpMs } from './auth-credential-codec.ts'
 import { isCustodyCookieName } from '../custody/vault-bundle.ts'
-import { buildImportedBundle } from './persona-auth-cookies.ts'
+import { buildImportedBundle, cookieRecordsInScope } from './persona-auth-cookies.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 
 /** The two structural forms an imported credential can take. */
@@ -23,7 +23,7 @@ type ImportedCredential =
   | {
       readonly headerType: 'cookie'
       readonly cookieHeader: string
-      readonly values: readonly string[]
+      readonly pairs: ReadonlyArray<{ readonly name: string; readonly value: string }>
     }
 
 /** Parse a pasted credential; fails closed on anything that is neither cookie pairs nor a bearer/JWT. */
@@ -48,7 +48,7 @@ function parseImportedCredential(raw: string): ImportedCredential {
     return {
       headerType: 'cookie',
       cookieHeader: cookies.map(pair => `${pair.name}=${pair.value}`).join('; '),
-      values: cookies.map(pair => pair.value),
+      pairs: cookies,
     }
   }
   throw new PersonaAuthError(
@@ -79,7 +79,10 @@ export async function importedLoginStrategy(
     }
     const custody = readCustody()
     const credential = parseImportedCredential(custody.secret)
-    const values = credential.headerType === 'bearer' ? [credential.token] : credential.values
+    const values =
+      credential.headerType === 'bearer'
+        ? [credential.token]
+        : credential.pairs.map(({ value }) => value)
     const nowMs = Date.now()
     const expiresAt = earliestJwtExpMs(values)
     if (expiresAt !== null && expiresAt <= nowMs) {
@@ -101,7 +104,14 @@ export async function importedLoginStrategy(
       }
     } else {
       const imported = buildImportedBundle({
-        cookies: cookieCodec.parseCookieHeader(credential.cookieHeader, targetOrigin),
+        // A pasted header names no origin, so its cookies go to every origin the operator allowlisted.
+        cookies: credential.pairs.flatMap(pair =>
+          cookieRecordsInScope(
+            { ...pair, path: '/' },
+            { kind: 'unobserved_request_pair' },
+            persona.originAllowlist,
+          ),
+        ),
         headersByOrigin: new Map(),
         storageByOrigin: new Map(),
         allowlist: persona.originAllowlist,
@@ -113,7 +123,7 @@ export async function importedLoginStrategy(
         value: credential.cookieHeader,
         adapterUsed: 'imported',
         ...(expiresAt !== null ? { expiresAt } : {}),
-        scrubTokens: [...new Set([...(imported.session.scrubTokens ?? []), ...credential.values])],
+        scrubTokens: [...new Set([...(imported.session.scrubTokens ?? []), ...values])],
       }
     }
     deps.finishSession(custody.sessionPath, session, persist)

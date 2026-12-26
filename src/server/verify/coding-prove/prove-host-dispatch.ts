@@ -117,7 +117,7 @@ import {
   type HopDialSource,
 } from './prove-fork-universe.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
-import { activeDialOf } from './prove-fork-round-ledger.ts'
+import { activeDialOf, UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
 
 export async function dispatchExchange(
@@ -585,7 +585,7 @@ export function recordPreparedExchange(
     }),
   })
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
-  recordForkScope(state, committed.exchangeId, p)
+  recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)
   return committed
 }

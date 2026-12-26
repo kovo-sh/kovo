@@ -30,6 +30,7 @@ import {
   resetWarmPod,
 } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type { WarmPodSidecar, WarmPodView } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
+import { readForkWriteSurface } from '../src/server/runtime/lab/lab-fork-write-surface.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { LabFsSentinelMount } from '../src/server/runtime/lab/lab-runner-types.ts'
 
@@ -108,6 +109,45 @@ test('explore rounds reuse on zero writes, reset when resettable, else fail clos
     writeSurface: { rootfs: 'read_only', writableMounts: ['/app/uploads'] },
   })
   assert.equal(resetOrReuseWarmPod(mounted, { kind: 'read_only' }).kind, 'cold_fork')
+})
+
+test('the engine-read write surface: own clones and image volumes reset, a shared bind or volume goes cold', async () => {
+  const clone = { Type: 'volume', Name: 'kovo-clone-1', Destination: '/app/uploads', RW: true }
+  const image = { Type: 'volume', Name: 'c0'.repeat(32), Destination: '/var/cache/app', RW: true }
+  const bind = { Type: 'bind', Source: '/srv/up', Destination: '/srv/up', RW: true }
+  const shared = { Type: 'volume', Name: 'live-media', Destination: '/media', RW: true }
+  const launched = {
+    container: 'kovo-lab-fork-a',
+    launchArgv: [
+      ...['run', '--mount', 'type=volume,source=kovo-clone-1,target=/app/uploads'],
+      ...['--mount', 'type=volume,source=live-media,target=/media', 'app:1'],
+    ],
+    hostOwned: ['/app/uploads'],
+  }
+  const settle = async (mounts: readonly object[]) => {
+    const { run } = engine([['inspect --type container', JSON.stringify([true, mounts])]])
+    const writeSurface = await readForkWriteSurface(run, launched, NO_SIGNAL)
+    return resetOrReuseWarmPod(pod(0, { writeSurface }), {
+      kind: 'dirty',
+      reason: 'db_rows_changed',
+    })
+  }
+  const settled = await settle([clone, image])
+  assert.equal(settled.kind, 'reset')
+  // The kept pod is dirty from here on: a proof round installs `heapEpoch: 0` alone.
+  assert.deepEqual(settled.kind === 'reset' && settled.heap, {
+    kind: 'db_reset_dirty_heap',
+    heapEpoch: 1,
+  })
+  assert.equal(CLEAN_S0_HEAP.heapEpoch, 0)
+  for (const [mount, target] of [
+    [bind, '/srv/up'],
+    [shared, '/media'],
+  ] as const)
+    assert.deepEqual(await settle([clone, image, mount]), {
+      kind: 'cold_fork',
+      reason: `writable_mounts:${target}`,
+    })
 })
 
 test('resetWarmPod resets each cloned DB and re-reads its journal; any failure goes cold', async () => {

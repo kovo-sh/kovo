@@ -419,7 +419,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as const)
     state.fork.explore = { kind: 'fork_on_first_hop', checkout }
     state.fork.universe = {
-      ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial },
+      ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial, installedAt: 0 },
       roles: { witnesses: NO_ROLE_DENIAL_WITNESSES, close: () => undefined },
       epochs: new OriginStateEpochLedger(() => undefined),
     }

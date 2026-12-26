@@ -11,6 +11,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SELF_CHECK_RUN, SELF_CHECK_SELECT, selectionStub } from './helpers/self-check-checkout.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -35,10 +36,8 @@ function checkout(t: { after(fn: () => void): void }, o: { oxfmt: number; ratche
   put('scripts/check-oxfmt-changed.mjs', stub(o.oxfmt ? fmt : ['oxfmt-changed: OK'], o.oxfmt))
   put('scripts/lib/pre-enqueue-static-ratchets.mts', stub(['ratchet: check-x drifted'], o.ratchets))
   put('node_modules/typescript/bin/tsc', stub([], 0))
-  put(
-    'scripts/lib/worker-self-check-select.mts',
-    stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0),
-  )
+  put(SELF_CHECK_SELECT, selectionStub([]))
+  put(SELF_CHECK_RUN, '')
   put('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
   put('scripts/self-check-kernel-parity.sh', 'exit 0\n')
   put('scripts/lib/stale-revert-guard.mts', stub(['stale-revert: PASS'], 0))

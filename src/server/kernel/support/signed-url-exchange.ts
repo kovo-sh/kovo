@@ -13,7 +13,7 @@ import { TRACE_CORRELATION_REQUEST_HEADERS } from '../../core/http/header-read.t
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { isTransportHeaderKey } from '../fact-graph/predicates.ts'
-import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
+import { hasAmbiguousQuerySyntax } from './shared-authz-bedrock.ts'
 import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
 import { stableCanonicalJson } from './json-leaves.ts'
 import {

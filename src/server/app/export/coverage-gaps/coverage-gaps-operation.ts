@@ -1,7 +1,8 @@
 /**
  * Per-operation route identity for coverage-gap accounting. Declared-surface persists multiplexed operations as
- * `POST /graphql#gql:<kind>:<field>` (likewise `#trpc:` / `#next-action:` / `#jsonrpc:`) next to the shared transport
- * row; the protocol opId is part of the identity, so one transport exchange never marks every operation covered and
+ * `POST /api/graphql#gql:<kind>:<field>` (likewise `#trpc:` / `#next-action:` / `#jsonrpc:`) next to the shared transport
+ * row, or as the bare `POST #gql:<kind>:<field>` while no request has shown its transport; the protocol opId is part of
+ * the identity, so one transport exchange never marks every operation covered and
  * distinct operations never dedupe into one gap. Exchanges earn an operation identity only from the shared protocol
  * decoder (`decodeProtocolRequest`) over the persisted request, never from the transport path alone.
  */

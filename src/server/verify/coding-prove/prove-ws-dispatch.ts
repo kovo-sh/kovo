@@ -27,6 +27,7 @@ import {
   type HopDial,
   type HopDialSource,
 } from './prove-fork-universe.ts'
+import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { roundHopQuiesceOf, type ProveHopQuiesce } from './prove-round-quiesce.ts'
 import { UNPLANTED_HOP } from './prove-quiet-window.ts'
 import {
@@ -251,7 +252,7 @@ function recordWebsocketExchange(
       usedHandles: [...usedHandles],
     }),
   })
-  recordForkScope(state, recorded.exchangeId, { dial })
+  recordForkScope(state, recorded.exchangeId, { dial }, UNREAD_FORK_SESSION)
   return recorded
 }
 

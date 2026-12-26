@@ -11,7 +11,7 @@ import { attached, DB, RUN, STATELESS, stackOf, WEB, WORKER } from './helpers/at
 import type { ShimContainer, ShimTopology } from './helpers/sealed-egress-docker-shim.ts'
 
 const NO_DB = 'attached stack has no attested forkable database'
-const REFUSED = { kind: 'unavailable', reason: 'attach_databaseless_settled' }
+const REFUSED = { kind: 'unavailable', reason: 'attach_databaseless_settled', detail: NO_DB }
 
 function assertNoDb(
   reading: S0Reading,

@@ -10,14 +10,14 @@ import {
 } from '../fact-graph/predicates.ts'
 import { isRpcEventStream, mayHaveLanded, rpcStreamReplyOf } from '../fact-graph/builder.ts'
 import {
-  buildOracleFactGraphWith,
   canonicalBodyText,
   oracleFactId,
   safeSerialize,
   stableJson,
   type OracleExchangeLike,
 } from '../fact-graph/oracle-fact-adapter.ts'
-import type { EvidenceFactGraph, FactExchange, MintedCanaryInput } from '../fact-graph/types.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { buildOracleFactGraph } from '../support/shared-authz-bedrock.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../support/custody-token.ts'
@@ -46,9 +46,7 @@ import {
   ownsId,
   publicishScalar,
   PUBLISH_SEG_RE,
-  reqValue,
   safeReadGrantVerb,
-  sameConcreteTarget,
   type SealedRequest,
   sealedRequestOf,
   sing,
@@ -83,6 +81,8 @@ export {
   vetoQueryMayAlias,
 } from '../support/tenancy-visibility-helpers.ts'
 
+/** W0: moved to `support/shared-authz-bedrock.ts`; re-exported until the cutover deletes this oracle. */
+export { buildOracleFactGraph, sameConcreteObject } from '../support/shared-authz-bedrock.ts'
 /** C60-FINAL: the pre-seal adapter owns the raw projection; these stay importable from this oracle. */
 export {
   boundedContains,
@@ -131,24 +131,6 @@ const isSafeRead = (f: FactExchange): boolean =>
 const routeGrant = (f: FactExchange, pathPart: string): boolean =>
   isGrantRouteWord(f, pathPart) || isGrantRouteWord(f, f.opId)
 
-function normHeaders(h?: Readonly<Record<string, string>>): Record<string, string> | null {
-  if (!h) return null
-  const out = Object.create(null) as Record<string, string>
-  for (const [k, v] of Object.entries(h)) out[k.trim().toLowerCase()] = v
-  return out
-}
-
-/** Seq-sorted graph; repeats dedup; conflicts fail closed (raw projection: `fact-graph/oracle-fact-adapter.ts`). */
-export const buildOracleFactGraph = (
-  exchanges: readonly OracleExchangeLike[],
-  mintedCanaries?: readonly MintedCanaryInput[],
-): EvidenceFactGraph =>
-  buildOracleFactGraphWith(
-    exchanges,
-    { isAnon: isAnonExchange, headerKey: normHeaders },
-    mintedCanaries,
-  )
-
 /** C84-W3 (M5): veto polarity of the unified k2 carrier matcher (`support/custody-token.ts` `custodyWitness`) over what
  * `ex` served: its sealed raw response body and its pre-parsed JSON record. `null` when `value` is under the custody
  * floor (`isOpaqueCustodyValue`): the caller's exact matcher owns short values. Otherwise `true` when the exchange or
@@ -164,45 +146,6 @@ export function servedCustodyMayHold(ex: OracleExchangeLike, value: string): boo
   // R3-05 review: the exact match is a conjunct, not assumed: case folding is context-sensitive (a final capital sigma
   // folds by its neighbour), so the folded carrier alone can miss a verbatim hit and lift the veto.
   return planes.some(p => p.includes(value)) || !custodyWitness(planes, value, 'absence')
-}
-/** BH58: id at any request-body leaf (raw/form-decoded text, JSON, non-query args); too deep fails closed. */
-const leafCarries = (v: unknown, id: string, d = 0): boolean =>
-  d > 8 ||
-  (typeof v === 'string' || typeof v === 'number'
-    ? boundedContains(String(v), id)
-    : !!v && typeof v === 'object' && Object.values(v).some(x => leafCarries(x, id, d + 1)))
-const hasNum = (v: unknown, d = 0): boolean =>
-  d > 8 ||
-  typeof v === 'number' ||
-  (!!v && typeof v === 'object' && Object.values(v).some(x => hasNum(x, d + 1)))
-/** BH58: same target; a REST probe whose body carries a target id binds only a control sending the same body (raw
- * bytes when it parses to numbers: unsafe integers collide after JSON parsing) under the same content-type (the
- * bytes only address the object under the media type the server decodes them with). An unreadable probe body may
- * carry the id; an unreadable control body never matches. */
-export function sameConcreteObject(
-  ctl: FactExchange,
-  pf: FactExchange,
-  ids: readonly string[],
-): boolean {
-  if (!sameConcreteTarget(ctl, pf)) return false
-  const [c, p] = [sealedRequestOf(ctl), sealedRequestOf(pf)]
-  const body = (f: FactExchange, r: SealedRequest) =>
-      `${(f.requestHeaders['content-type'] ?? '').trim().toLowerCase()}\n${stableJson(reqValue(r))}`,
-    q = new URLSearchParams(pf.pathAndQuery.split('#')[0]?.split('?')[1] ?? '')
-  const carries = (id: string) =>
-    p === null ||
-    leafCarries([p.json, p.text, [...new URLSearchParams(p.text ?? '').values()]], id) ||
-    leafCarries(
-      Object.entries(pf.args).flatMap(([k, v]) => (q.has(k) ? [] : [v])),
-      id,
-    )
-  if (!ids.some(id => id && carries(id))) return true
-  return (
-    c !== null &&
-    p !== null &&
-    body(ctl, c) === body(pf, p) &&
-    (c.text === p.text || !hasNum(p.json))
-  )
 }
 
 // kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — payload nodes one share/public scan visits before it vetoes.

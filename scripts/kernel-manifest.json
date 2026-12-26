@@ -52,6 +52,7 @@
     "src/server/host-fact-custody-seal.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
+    "src/server/kernel/authz/authz-effect-witness.ts",
     "src/server/kernel/authz/types.ts",
     "src/server/kernel/authz/universe-isolation.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
@@ -97,6 +98,7 @@
     "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
     "src/server/kernel/causal/db-row-diff-stage.ts",
     "src/server/kernel/causal/db-row-diff-types.ts",
+    "src/server/kernel/causal/db-row-frame.ts",
     "src/server/kernel/causal/db-row-insert-stage.ts",
     "src/server/kernel/causal/db-row-ownership.ts",
     "src/server/kernel/causal/db-row-prior-replay.ts",
@@ -392,6 +394,7 @@
     "src/server/kernel/support/non-public-wire-stage.ts",
     "src/server/kernel/support/object-address-planes.ts",
     "src/server/kernel/support/object-address.ts",
+    "src/server/kernel/support/object-anchor.ts",
     "src/server/kernel/support/object-binding-audience.ts",
     "src/server/kernel/support/object-binding-bracket-credit.ts",
     "src/server/kernel/support/object-binding-bracket.ts",
@@ -467,6 +470,7 @@
     "src/server/kernel/support/secondary-fk-own-witness.ts",
     "src/server/kernel/support/session-boundary.ts",
     "src/server/kernel/support/session-custody.ts",
+    "src/server/kernel/support/shared-authz-bedrock.ts",
     "src/server/kernel/support/signed-url-exchange.ts",
     "src/server/kernel/support/signed-url-mint.ts",
     "src/server/kernel/support/signed-url-parse.ts",
@@ -1800,6 +1804,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/authz/authz-effect-witness.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/authz/types.ts",
       "reasons": [
         "kernel_directory"
@@ -2210,6 +2222,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-frame.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/db-row-insert-stage.ts",
@@ -6061,6 +6083,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/object-anchor.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/support/object-binding-audience.ts",
       "reasons": [
         "call_graph_reachable"
@@ -7027,6 +7057,20 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/shared-authz-bedrock.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/field-scope-rls.ts::evaluateFieldScopeRls",
+        "src/server/kernel/oracles/intra-tenant-rbac-orchestrator.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {

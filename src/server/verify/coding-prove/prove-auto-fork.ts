@@ -7,7 +7,8 @@
  *
  * A round stays on the live target only when the fork cannot carry it:
  *   - the run binds no fork universe, or a checkout failed on a target never proven forkable (attested unforkable, or an
- *     unsettled reading such as a server no container holds): the live-write seal still guards such a round;
+ *     unsettled reading such as a server no container holds, but never an unattested topology): the live-write seal still
+ *     guards such a round;
  *   - its first hop left the target origin, an FS sentinel listing already read the live drop dir, a page opened on a
  *     target no fork carries pages of (a second approved origin, no loopback host: `openPageDialOf`), or `user.loginAs`
  *     signed in a persona no fork can (by mail, provider or captured session: `personaLoginUniverseOf`);
@@ -19,8 +20,8 @@
  * the round {@link RoundForkLedger.canonicalDemanded}: the runner discards the fork, writes included, and replays the round once
  * pinned to the live target. A script that called `kovo.fork` itself asked for isolation, so it is never replayed live.
  *
- * Fail closed: a checkout that fails on a target that forked before, or is attested forkable, is `fork_unavailable`,
- * never a live hop, and an explicit `kovo.fork` never falls back to the live target.
+ * Fail closed: a checkout that fails on a target that forked before, is attested forkable, or has a topology the host
+ * could not attest (`topologyUnattested`) is `fork_unavailable`, never a live hop, and an explicit `kovo.fork` never falls back to the live target.
  */
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -29,6 +30,7 @@ import {
   checkoutFork,
   FORK_COUNTER,
   targetProvenForkable,
+  topologyUnattested,
 } from './prove-fork-checkout.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { enterForkSentinels } from './prove-fork-sentinel.ts'
@@ -74,7 +76,7 @@ type AutoForkCore = Pick<
   ProveHostCore,
   'forkUniverse' | 'onCounter' | 'targetOrigin' | 'forkRoleWitnesses'
 >
-type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore'>
+type AutoForkRound = Pick<RoundState, 'fork' | 'signal' | 'clock' | 'explore' | 'hostClock'>
 type LiveSensorCore = Pick<ProveHostCore, 'statementJournal'>
 type LiveSensorRound = Pick<RoundState, 'oobMints' | 'booleanPairs'>
 
@@ -175,7 +177,7 @@ function openForkRoles(
 /** Commit the uncommitted round to `fork`, which no round dialed before (`heapEpoch: 0`, by type). */
 function installProveFork(
   core: AutoForkCore,
-  ledger: RoundForkLedger,
+  { fork: ledger, hostClock }: Pick<AutoForkRound, 'fork' | 'hostClock'>,
   { fork, s0Epoch }: Extract<ForkCheckout, { kind: 'forked' }>,
   entry: 'auto' | 'explicit',
 ): ForkHopDial {
@@ -186,6 +188,7 @@ function installProveFork(
     entry,
     fork,
     dial,
+    installedAt: hostClock.tick,
     roles: openForkRoles(core, fork.forkId),
     epochs: new OriginStateEpochLedger(n => core.onCounter?.(n)),
   }
@@ -249,13 +252,15 @@ export async function proveAutoForkDialOf(
   const out = await roundCheckout(core, state)
   const failsClosed =
     out.kind !== 'forked' &&
-    (effectiveRoundSignal(state.signal).aborted || (await targetProvenForkable(core, state)))
+    (topologyUnattested(out) ||
+      effectiveRoundSignal(state.signal).aborted ||
+      (await targetProvenForkable(core, state)))
   // Re-read: a concurrent hop or `kovo.fork` entry may have committed the round, or its end released it, meanwhile.
   const now: RoundForkLedger = state.fork
   if (now.explore.kind === 'fork_released')
     throw unavailable('user.fetch', FORK_RELEASED, PROVE_FORK_USAGE)
   if (now.universe.kind !== 'uncommitted') return committedDialOf(now, onTarget)
-  if (out.kind === 'forked') return installProveFork(core, now, out, 'auto')
+  if (out.kind === 'forked') return installProveFork(core, state, out, 'auto')
   core.onCounter?.(`${FORK_COUNTER}.unavailable`)
   const why = checkoutFailureText(out.failure)
   if (failsClosed) throw unavailable('user.fetch', `fork_unavailable — ${why}`, PROVE_FORK_USAGE)
@@ -293,7 +298,7 @@ export async function runInProveFork(
       const why = checkoutFailureText(out.failure)
       throw unavailable('kovo.fork', `fork_unavailable — ${why}`, KOVO_FORK_USAGE)
     }
-    if (now.universe.kind === 'uncommitted') installProveFork(core, now, out, 'explicit')
+    if (now.universe.kind === 'uncommitted') installProveFork(core, state, out, 'explicit')
   }
   const { universe } = state.fork
   switch (universe.kind) {

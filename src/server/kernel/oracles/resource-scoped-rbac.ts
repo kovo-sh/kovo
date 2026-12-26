@@ -25,10 +25,9 @@ import { credentialHeaderEntries, nonCredHeadersMatch } from '../support/request
 import {
   assessScopedCapabilityDominance,
   quiesceRangeCovers,
-  sealFactCustodyView,
   type CustodyIdClaim,
-  type FactCustodyView,
 } from '../support/scoped-capability-lattice.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../support/shared-authz-bedrock.ts'
 import {
   foldStatus,
   foldTranscriptEntryOutcome,

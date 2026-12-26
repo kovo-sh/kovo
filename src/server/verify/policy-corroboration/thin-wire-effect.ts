@@ -7,8 +7,8 @@
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
  *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
- *     actor's own, or the owner's anchor write assigned one of the actor's host-attested identifiers (`to=<actor id>`,
- *     `prober-recipient.ts`): the object was addressed to the actor (a disclosure only: a write or delete that changed
+ *     actor's own, or the owner's anchor write assigned one of the actor's distinctive host-attested identifiers
+ *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed
  *     the object is never vetoed by being addressed to the actor). A non-authz claim never rests on who may access
  *     the object, so its mints are not classified at all;
  *   - `wire_read_lacks_counterparty_data`: an `explore_unproved` read (raw crawl rows, no prove round) with no
@@ -53,7 +53,7 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
-import { anchorNamesProber } from './prober-recipient.ts'
+import { anchorAddressingOf } from './prober-recipient.ts'
 import { readbackDeltaOf } from './readback-delta.ts'
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import {
@@ -191,6 +191,20 @@ function disclosedMintOf(
   return mints.some(([, c]) => c === 'own') ? 'own' : 'none'
 }
 
+/** Whether the owner's anchor write settles that the object was addressed to the prober; a serial match is the reviewer's. */
+function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const addressing = anchorAddressingOf(snapshot, probe)
+  switch (addressing.kind) {
+    case 'addressed':
+      return true
+    case 'ambiguous_serial':
+    case 'unaddressed':
+      return false
+    default:
+      return assertNever(addressing, 'AnchorAddressing')
+  }
+}
+
 /**
  * The answer of a non-read (a `POST` search, an RPC call) as a disclosure, only where it carries another principal's host
  * mint the request never sent. An answer addressed to the prober stays a bare acknowledgement: being named never vetoes
@@ -282,7 +296,7 @@ function settledWireOf(
   if (isAddressedToProber(snapshot, settled))
     return refuse(
       'own_object_disclosed',
-      "the owner's anchor write names the actor by a host-attested identifier: the object was addressed to it",
+      "the owner's anchor write names the actor by a distinctive host-attested identifier: the object was addressed to it",
     )
   if (pollution !== null)
     return refuse(

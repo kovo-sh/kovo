@@ -135,6 +135,11 @@ export interface SynthExecutionInput {
   readonly turnTimeouts?: V9TurnTimeoutOverrides
   readonly budgetRequests?: number
   /**
+   * Total agents, the Root included (`Execution.workerConcurrencyOverride`, which wins over the harness env). Absent: the
+   * one-slot Solo-Lead of {@link HARNESS_ENV}. With more, the policy must not depend on how sessions interleave.
+   */
+  readonly agents?: number
+  /**
    * Default `stub`; `docker` runs sandbox trace modes (scriptRunId / `ctx.prove.*`) on the real worker image and keeps
    * real Playwright Chromium discovery for `kovo.browser` ({@link harnessEnvFor}).
    */
@@ -495,6 +500,7 @@ export async function runSynthExecution(input: SynthExecutionInput): Promise<Syn
       backend,
       runtime,
       ...(input.turnTimeouts ? { turnTimeouts: input.turnTimeouts } : {}),
+      ...(input.agents === undefined ? {} : { workerConcurrencyOverride: input.agents }),
     })
     execution.start()
     const run = await waitSynthRunTerminal(storage, setup.runId, input.timeoutMs ?? 20_000)

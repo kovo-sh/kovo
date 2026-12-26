@@ -51,6 +51,7 @@ import type { MintedPersonaSession } from '../custody/vault.ts'
 import { recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { cookieExpired, jarReaches, jarredCookieAdmits } from './broker-hop-cookies.ts'
+import { FORK_JAR_SCOPE } from './broker-contracts.ts'
 import type { Grant, JarKeyScope } from './broker.ts'
 import {
   isFrozenForkRole,
@@ -520,8 +521,9 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       if (ref) ref.jarRefs += 1
     }
     const copies: JarCookieWrite[] = []
+    const fromLive = !source.assignmentKey.includes(FORK_JAR_SCOPE)
     for (const [k, v] of source.cookies.entries()) {
-      const copy = { ...v }
+      const copy = { ...v, liveSeeded: v.liveSeeded || fromLive }
       CLONED_COOKIES.add(copy)
       copies.push({ kind: 'set', key: k, entry: copy })
       copySlot(`cookie:${k}`, `cookie:${k}`)

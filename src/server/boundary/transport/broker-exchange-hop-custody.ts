@@ -50,7 +50,11 @@ import {
   type HopJarLineageFacts,
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
-import type { RuntimeJarSnapshotHandle } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  ForkSessionGap,
+  RuntimeJarSnapshotHandle,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
+import { forkCookieGapOf } from './broker-fork-session.ts'
 import {
   captureJarSnapshot,
   type JarSnapshotHop,
@@ -117,6 +121,8 @@ export interface ExchangeHopState {
   } | null
   /** The jar entries a single-hop persona read presented (`captureJarSnapshot`; `null`: none, or a followed redirect). */
   jarSnapshot: RuntimeJarSnapshotHandle | null
+  /** Why the cookies of some hop so far are not its fork's own (`forkCookieGapOf`; a live exchange never reads it). */
+  forkCookieGap: ForkSessionGap | null
   /** Secrets minted during this exchange (isolated re-mint, rotated/retired jar values) to redact too. */
   readonly extraSecrets: NamedSecret[]
   readonly defaultRps: number
@@ -380,6 +386,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     s.jarSnapshot =
       s.hopCookieLineage === null ? captureJarSnapshot(snapshotHop, eligibleJarEntries) : null
     s.hopCookieLineage = { binding, eligibleJarEntries }
+    s.forkCookieGap ??= forkCookieGapOf(req, s.hopCookieLineage)
     return binding
   }
 

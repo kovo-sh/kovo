@@ -345,6 +345,28 @@ function asyncReadbackOf(
   }
 }
 
+/**
+ * Which listing of a window the kernel reads. `first_non_empty_else_last`: any entry ever listed counts, even one
+ * cleaned up later (the control window: contamination must veto). `last_settled`: the window's final state (the probe
+ * window: an async write lands after the first listing, and a partial file is complete only once flushed).
+ */
+type WindowListingPick = 'first_non_empty_else_last' | 'last_settled'
+
+/** The listing `pick` selects from one window in host seq order (`undefined`: the window holds none). */
+function settledListing(
+  window: FsSentinelRecord['snapshots'],
+  pick: WindowListingPick,
+): FsSentinelRecord['snapshots'][number] | undefined {
+  switch (pick) {
+    case 'first_non_empty_else_last':
+      return window.find(s => s.entries.length > 0) ?? window.at(-1)
+    case 'last_settled':
+      return window.at(-1)
+    default:
+      return assertNever(pick, 'WindowListingPick')
+  }
+}
+
 function writeModeCustody(
   core: ProveHostCore,
   state: RoundState,
@@ -354,8 +376,14 @@ function writeModeCustody(
   variant: RecordedRoundExchange,
 ): FileBoundaryCustody {
   const snapBefore = rec.snapshots.filter(s => s.seq < benignControl.seq).at(-1)
-  const snapAfterCtl = rec.snapshots.find(s => s.seq > benignControl.seq && s.seq < variant.seq)
-  const snapAfterProbe = rec.snapshots.find(s => s.seq > variant.seq)
+  const snapAfterCtl = settledListing(
+    rec.snapshots.filter(s => s.seq > benignControl.seq && s.seq < variant.seq),
+    'first_non_empty_else_last',
+  )
+  const snapAfterProbe = settledListing(
+    rec.snapshots.filter(s => s.seq > variant.seq),
+    'last_settled',
+  )
   if (!snapBefore || !snapAfterCtl || !snapAfterProbe) {
     const why =
       'Call kovo.mint("fsSnapshot") before the benignControl slot, between benignControl and variant, and after variant.'

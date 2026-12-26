@@ -38,6 +38,7 @@ import { FORWARDER_CLOSE_GRACE_MS } from '../src/server/runtime/sandbox/containe
 import { loopbackSensorDaemon } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const RUN = 'run-pool-a'
 const never = (): AbortSignal => new AbortController().signal
@@ -376,23 +377,23 @@ test('a replaced primary retires its universe: S_0 is dropped and the next calle
   const w = world(t)
   w.sim.survey = { kind: 'unsettled', fault: 'fork_primary_drifted', detail: 'replaced' }
   const refusal = { kind: 'unavailable', reason: 'fork_primary_drifted' }
-  assert.deepEqual(await w.pool.fork(RUN, never()), refusal)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), refusal)
   assert.deepEqual([w.sim.starts, w.sim.drops], [1, 1])
   w.sim.survey = { kind: 'forkable' }
   await w.pool.prewarm(RUN, never())
   // Another target: its idle standby goes with the universe, before anyone starts the next one.
   w.sim.origin = 'http://127.0.0.1:3001'
   const moved = { kind: 'unavailable', reason: 'template_retargeting' }
-  assert.deepEqual(await w.pool.fork(RUN, never()), moved)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), moved)
   assert.deepEqual([w.sim.starts, w.sim.drops, w.containers.size], [2, 2, 0])
   // A fork a caller still holds keeps its universe; the next call after its dispose retires it.
   const held = forkOf(await w.pool.fork(RUN, never()))
   assert.equal(w.sim.starts, 3)
   w.sim.origin = 'http://127.0.0.1:3002'
-  assert.deepEqual(await w.pool.fork(RUN, never()), moved)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), moved)
   assert.deepEqual([w.sim.drops, w.containers.size], [2, 1])
   await held.dispose()
-  assert.deepEqual(await w.pool.fork(RUN, never()), moved)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), moved)
   assert.equal(w.sim.drops, 3)
 })
 
@@ -401,12 +402,12 @@ test('a retirement that fails still answers its caller, and the next disposeRun 
   const drifted = { kind: 'unavailable', reason: 'fork_primary_drifted' }
   w.sim.survey = { kind: 'unsettled', fault: 'fork_primary_drifted', detail: 'replaced' }
   w.sim.dropFailures = 1
-  assert.deepEqual(await w.pool.fork(RUN, never()), drifted)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), drifted)
   await assert.rejects(w.pool.disposeRun(RUN), /S_0 drop refused/)
   await w.pool.disposeRun(RUN)
   // One left by a retirement is reported beside whatever the run started since leaves.
   w.sim.dropFailures = 2
-  assert.deepEqual(await w.pool.fork(RUN, never()), drifted)
+  assert.deepEqual(bareRefusal(await w.pool.fork(RUN, never())), drifted)
   w.sim.survey = { kind: 'forkable' }
   await w.pool.prewarm(RUN, never())
   await assert.rejects(w.pool.disposeRun(RUN), (error: AggregateError) => error.errors.length === 2)

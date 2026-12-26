@@ -5,34 +5,19 @@
  * matching documented on them (veto vs. credit reading). Pure, deterministic, zero I/O; never imports a k3 oracle.
  */
 import { sealedRequestPayload } from '../evidence-view/custody-view.ts'
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { sealedBodyText } from './body-presence.ts'
 import { victimPrivateObjectHandle } from './entity-handle.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
+import { sealFactTranscript } from './shared-authz-bedrock.ts'
 import { extractRequestAddressSurface, touchOf, type ObjectTouch } from './object-address.ts'
 import { foldRequestHeaders, type AddressRequest } from './object-address-planes.ts'
 
-const CUSTODY_EPOCH = Object.freeze({ id: 'tenancy-fact-transcript' })
-/**
- * C60-S6G: one legacy host-window EvidenceView of `fs` (`null` when the seal refuses it: an empty, duplicate or
- * unsequenced id). Raw bodies and order are read only through it, never from raw custody fields.
- */
-export function sealFactTranscript(fs: readonly FactExchange[]): EvidenceView | null {
-  try {
-    return sealLiveEvidenceView({
-      kind: 'fact_exchanges',
-      epoch: CUSTODY_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges: fs,
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return null
-    throw err
-  }
-}
+/** W0: moved to `shared-authz-bedrock.ts`; re-exported for importers not yet migrated. */
+export { sealFactTranscript } from './shared-authz-bedrock.ts'
+
 /** A sealed request body: wire text (`''` = none sent) and its JSON decode as the fact graph decodes it. */
 export interface SealedRequestBody {
   readonly text: string

@@ -1286,7 +1286,12 @@ describe('WS-9 persona auth sessions, kill switch, and single-flight refresh (fo
         headers: { Location: '/dashboard' },
         requestOrigin: APP_ORIGIN,
       }),
-      { expired: false, reason: null, inconclusive: 'unexpected_status' },
+      {
+        expired: false,
+        reason: null,
+        inconclusive: 'unattributed_redirect',
+        redirectTarget: `${APP_ORIGIN}/dashboard`,
+      },
     )
     assert.deepEqual(
       detectSessionExpiry({
