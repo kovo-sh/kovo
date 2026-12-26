@@ -25,6 +25,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import { forwardToRepo, SELF_CHECK_RUN } from './helpers/self-check-checkout.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const url = (rel: string) => pathToFileURL(join(ROOT, rel)).href
@@ -80,7 +81,9 @@ process.exit(r.status ?? 1)
 const SELECT = `
 const changed = process.argv[process.argv.indexOf('--changed') + 1].split(',')
 const selectedTests = changed.filter(f => f.endsWith('.test.ts'))
-console.log(JSON.stringify({ mode: 'scoped', reason: 'CHANGED=' + changed.join(','), selectedTests }))
+const classByTest = Object.fromEntries(selectedTests.map(f => [f, 'must-run']))
+const rest = { classByTest, deferredTests: [], budgetMs: 15000, jobs: 1 }
+console.log(JSON.stringify({ mode: 'scoped', reason: 'CHANGED=' + changed.join(','), selectedTests, ...rest }))
 `
 
 function fixture(t: TestContext) {
@@ -127,13 +130,10 @@ function fixture(t: TestContext) {
     }
     return git('rev-parse', 'HEAD')
   }
-  for (const rel of [
-    'scripts/worker-self-check.sh',
-    'scripts/lib/self-check-failed-files-reporter.mts',
-  ]) {
-    put(rel, '')
-    copyFileSync(join(ROOT, rel), join(repo, rel))
-  }
+  const script = 'scripts/worker-self-check.sh'
+  put(script, '')
+  copyFileSync(join(ROOT, script), join(repo, script))
+  put(SELF_CHECK_RUN, forwardToRepo(SELF_CHECK_RUN))
   put('scripts/lib/prefer-mise-node.sh', 'prefer_mise_node() { :; }\n')
   put('scripts/self-check-kernel-parity.sh', 'echo "PARITY $*"\n')
   put('scripts/kernel-manifest.json', '{"files":[]}')

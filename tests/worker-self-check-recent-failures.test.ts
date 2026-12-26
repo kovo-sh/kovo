@@ -24,10 +24,10 @@ import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
+import { forwardToRepo, SELF_CHECK_RUN, SELF_CHECK_SELECT } from './helpers/self-check-checkout.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DISPATCH = join(ROOT, 'scripts/kovo-dispatch.mjs')
-const SELECT = 'scripts/lib/worker-self-check-select.mts'
 const LEDGER = 'merge-train-failure-classes.json'
 const STREAM = 'recent-failures-fixture'
 const BRANCH = `agents/${STREAM}`
@@ -87,21 +87,11 @@ describe('the worker self-check runs the suites that recently failed other branc
       KOVO_SELF_CHECK_TEST_BUDGET_MS: String(NEAR.length * 1000),
     })
     wt = join(dir, 'wt')
-    for (const rel of [
-      'scripts/worker-self-check.sh',
-      'scripts/lib/self-check-failed-files-reporter.mts',
-    ]) {
-      put(wt, rel, '')
-      copyFileSync(join(ROOT, rel), join(wt, rel))
-    }
-    // The real selector over this checkout; the steps this test is not about pass.
-    put(
-      wt,
-      SELECT,
-      `import { spawnSync } from 'node:child_process'\n` +
-        `const argv = [${JSON.stringify(join(ROOT, SELECT))}, ...process.argv.slice(2)]\n` +
-        `process.exit(spawnSync(process.execPath, argv, { stdio: 'inherit' }).status ?? 1)\n`,
-    )
+    const script = 'scripts/worker-self-check.sh'
+    put(wt, script, '')
+    copyFileSync(join(ROOT, script), join(wt, script))
+    // The real selector and runner over this checkout; the steps this test is not about pass.
+    for (const rel of [SELF_CHECK_SELECT, SELF_CHECK_RUN]) put(wt, rel, forwardToRepo(rel))
     put(wt, 'scripts/lib/prefer-mise-node.sh', 'prefer_mise_node() { :; }\n')
     put(wt, 'scripts/self-check-kernel-parity.sh', 'exit 0\n')
     put(wt, 'scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
