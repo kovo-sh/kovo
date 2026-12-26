@@ -45,6 +45,9 @@ export function claimOpts(claims: readonly ToppedClaim[]): ClaimOpts {
   }
 }
 
-/** May waiting tickets join a retest of `kept`? Never beside a critical one: a joined ticket could fail its retest. */
-export const mayTopUp = (kept: readonly ToppedClaim[]): boolean =>
-  kept.length > 0 && !kept.some(c => entryPriority(c) === 'critical')
+/**
+ * May waiting tickets join a retest of red batch `batch`? Never one that holds a critical ticket, kept or blamed: a
+ * joined ticket that fails would add gate rounds the critical one waits for.
+ */
+export const mayTopUp = (batch: readonly ToppedClaim[]): boolean =>
+  !batch.some(c => entryPriority(c) === 'critical')

@@ -759,7 +759,7 @@ function startLandedReview({ opts, repo, startBase, candidates, results, opusCle
   }
 }
 
-/** One gate at a time while the pool is busy: one reader per process, so its hysteresis spans the consume cycles. */
+/** Is there room for a culprit's gate beside the retest? One reader per process, so its hysteresis spans the cycles. */
 const trainPoolBusy = createPoolBusy({ probe: async () =>
   (await probePool({ nodes: loadPoolConfig().filter((n) => !n.local && n.gateDisabled !== true) })).nodes })
 
@@ -802,7 +802,6 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const candidateGate = withSpecChecks(gate, checks, settle.log) // a candidate's tip checks start beside its gate
   const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
-    poolBusy: deps.gate ? POOL_HAS_ROOM : trainPoolBusy, // injected gates (tests) never probe the real pool
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null

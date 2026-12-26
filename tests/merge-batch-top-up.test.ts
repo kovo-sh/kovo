@@ -6,6 +6,7 @@
  *   - a candidate stacked on the red tip is released first, so its tickets join instead of waiting for its dead gate;
  *   - a later retest tops up again, into the same batch;
  *   - a critical member's retest, a red main, a dry run and a full batch take nothing.
+ * Also the pool reading that decides whether a blamed branch gates beside the retest (merge-train-pool-busy.mts).
  * Hermetic: temp queue dir, the real queue lib, a fake head pass that asks its `topUp` port; no git, pool or network.
  * The batch side (preflight, one gate, a red retest splitting) is in merge-batch-smart-triage.test.ts.
  */
@@ -19,7 +20,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DEFAULT_SHARD_REQUEST } from '../scripts/lib/merge-batch-shard-request.mts'
 import type { TopUp } from '../scripts/lib/merge-batch-top-up.mts'
 import { batchPassRate } from '../scripts/lib/merge-train-batch-size.mts'
-import { POOL_HAS_ROOM } from '../scripts/lib/merge-train-pool-busy.mts'
+import {
+  createPoolBusy,
+  gatePoolFreeShare,
+  type ProbedGateNode,
+} from '../scripts/lib/merge-train-pool-busy.mts'
 import {
   runSpeculativeBatches,
   type BatchSummary,
@@ -42,6 +47,8 @@ interface Scenario {
   /** Queued once the head batch is claimed. */
   readonly waiting: Readonly<Record<string, Extra>>
   readonly headExtra?: Extra
+  /** Fields of the culprit alone. */
+  readonly culpritExtra?: Extra
   /** Let a candidate stack on the head's tip before the head's gate goes red. */
   readonly stacked?: boolean
   readonly redMain?: boolean
@@ -83,7 +90,9 @@ async function redHead(t: TestContext, sc: Scenario) {
         entries,
       }),
     )
-  write(sc.head.map(b => ticket(b, sc.headExtra ?? {})))
+  const extraOf = (b: string) =>
+    (b === sc.head.at(-1) ? sc.culpritExtra : undefined) ?? sc.headExtra
+  write(sc.head.map(b => ticket(b, extraOf(b) ?? {})))
   const env = { ...process.env, KOVO_STATE_DIR: dir, KOVO_GATE_STATE_DIR: dir }
   const redLockPath = join(dir, 'main-red.lock')
   const logs: string[] = []
@@ -162,7 +171,6 @@ async function redHead(t: TestContext, sc: Scenario) {
       applyBatchResults: (claims, results, o) =>
         q.applyBatchResults(claims, results, { ...o, file }),
     },
-    poolBusy: POOL_HAS_ROOM,
     redLockPath,
     recordCriticalLane: () => {},
     pollMs: 1,
@@ -238,6 +246,7 @@ test('a candidate stacked on the red tip is released at once and its tickets joi
 
 for (const [label, sc] of [
   ['a critical member', { headExtra: { priority: 'critical' } }],
+  ['a critical culprit', { culpritExtra: { priority: 'critical' } }],
   ['a red main', { redMain: true }],
   ['a dry run', { dryRun: true }],
 ] as const)
@@ -246,3 +255,73 @@ for (const [label, sc] of [
     assert.deepEqual(r.asks, [null, null], r.text)
     assert.ok(!r.text.includes('TOP_UP gate='), r.text)
   })
+
+/** A 32-core gate node (27.2 usable) at `load1`. */
+const node = (load1: number, over: Partial<ProbedGateNode> = {}): ProbedGateNode => ({
+  name: 'kovo-worker-1',
+  local: false,
+  interactive: false,
+  online: true,
+  nproc: 32,
+  load1,
+  memTotalKb: 96 * 1024 * 1024,
+  memAvailKb: 80 * 1024 * 1024,
+  hasClaude: true,
+  hasDocker: true,
+  hasKvm: true,
+  diskAvailGb: 1000,
+  heavyProcs: { total: 0 },
+  pressure: { cpu: { peak: 0 } },
+  ...over,
+})
+
+test('the free share counts only nodes a merge gate could take, weighted by cores', () => {
+  assert.equal(gatePoolFreeShare([node(0)]), 1)
+  assert.equal(gatePoolFreeShare([node(13.6), node(27.2)]), 0.25)
+  assert.equal(gatePoolFreeShare([node(0, { gateDisabled: true }), node(40)]), 0)
+  assert.equal(
+    gatePoolFreeShare([node(0, { pressure: { cpu: { peak: 70 } } })])?.toFixed(2),
+    '0.30',
+  )
+  assert.equal(gatePoolFreeShare([node(0, { online: false })]), null)
+})
+
+test('a flapping load does not flip the state, and an unreadable pool keeps the last one', async () => {
+  let nodes: readonly ProbedGateNode[] | null = []
+  let at = 0
+  const pool = createPoolBusy({
+    probe: async () => nodes ?? Promise.reject(new Error('ssh down')),
+    now: () => at,
+  })
+  const readAt = async (free: number | null) => {
+    nodes = free === null ? null : [node(27.2 * (1 - free))]
+    at += 5000
+    return (await pool.read()).kind
+  }
+  const seen: string[] = []
+  // Between the two bars (0.22 / 0.30) the last state stands, whichever it was.
+  for (const free of [0.25, 0.28, 0.24, 0.2, 0.25, 0.29, 0.21, null, 0.29, 0.31, 0.25, null])
+    seen.push(await readAt(free))
+  assert.deepEqual(seen, [
+    ...Array<string>(3).fill('room'),
+    ...Array<string>(6).fill('busy'),
+    ...Array<string>(3).fill('room'),
+  ])
+})
+
+test('readings within one kernel load sample share a probe', async () => {
+  let probes = 0
+  let at = 0
+  const pool = createPoolBusy({
+    probe: async () => {
+      probes++
+      return [node(0)]
+    },
+    now: () => at,
+  })
+  for (at of [0, 1000, 4999]) await pool.read()
+  assert.equal(probes, 1)
+  at = 5000
+  await pool.read()
+  assert.equal(probes, 2)
+})
