@@ -221,6 +221,7 @@ test('FP: a capability an anonymous caller was served is public, never unlocked'
     { status: 207 },
     { headers: { 'x-view': 'summary' } },
     { target: '/api/orgs/org-a//audit-logs' },
+    { method: 'HEAD' },
   ]
   for (const over of served) assert.equal(after(over), code, JSON.stringify(over))
   assert.equal(judge(before('assigned', [open])), code, 'before the assignment')
@@ -229,6 +230,7 @@ test('FP: a capability an anonymous caller was served is public, never unlocked'
     { status: 401 },
     { status: 404 },
     { target: '/api/status' },
+    { method: 'POST' },
   ]
   for (const over of refused)
     assert.equal(after(over), 'confirmed', `TP twin: ${JSON.stringify(over)}`)

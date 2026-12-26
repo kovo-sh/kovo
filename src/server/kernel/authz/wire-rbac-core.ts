@@ -170,6 +170,11 @@ function readerOf({ view, ledger }: WireRbacInput) {
       const op = view.decodedOperation(ref)
       return op.ok && op.value.isReadOperation
     },
+    /** The veto reading of `reads`: an operation that does not decode may be a read. */
+    maybeReads: ({ ref }: SightingExchange): boolean => {
+      const op = view.decodedOperation(ref)
+      return !op.ok || op.value.isReadOperation
+    },
     sameRequest: (a: SightingExchange, b: SightingExchange) =>
       a.request.target === b.request.target && samePlane(a, b),
     /** `own` all carry the probe's credential; `others` name another principal over disjoint credentials. */
@@ -316,11 +321,11 @@ function judgeMutation(
   const sameCapability = [a.unlocked, a.superior].every(x => r.sameRequest(a.refused, x))
   if (!r.reads(a.refused) || !sameCapability || !r.wire403(a.refused) || !r.served(a.unlocked))
     return refuse('wire_rbac_capability_unlock_unproven')
-  // Whatever its headers or spelling: the member's refusal of a public read was no role boundary.
+  // Whatever its headers, spelling or read method (`HEAD`): the member's refusal of a public read was no role boundary.
   const isPublic = ledger.some(
     x =>
       x.principal === null &&
-      x.request.method === a.refused.request.method &&
+      r.maybeReads(x) &&
       x.request.body === a.refused.request.body &&
       canonicalTarget(x) === canonicalTarget(a.refused) &&
       r.maybeServed(x),
