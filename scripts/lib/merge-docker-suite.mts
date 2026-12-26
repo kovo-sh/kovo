@@ -6,6 +6,10 @@
  *
  * Exit: 0 the suite passed, 1 it failed, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
  * usage error). The suite fails on an image its node lacks and never pulls one, so a missing image is checked first.
+ *
+ * The image `kovo-worker:tree` is the worker image of the tree under test, handed to the suite as `KOVO_WORKER_IMAGE`: the
+ * node's `kovo-worker:v4` when its source hash is this tree's `worker/`, else one built here under a tag of its own.
+ * `kovo-worker:v4` serves the node's live jobs and is never retagged from an unlanded tree. A failed build is no verdict.
  */
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -13,11 +17,32 @@ import { parseArgs } from 'node:util'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { runRowTool, toolFail } from './merge-train-manifest-conflict.mts'
 
+const TREE_IMAGE = 'kovo-worker:tree'
+const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
+
 /** `$1` the suite, `$2..` its images. */
 const RUN_SUITE = [
+  'worker_image() {',
+  '  local want tag old',
+  `  want="$(bash scripts/worker-source-hash.sh --print-hash)" || return ${INFRA_FAULT_EXIT}`,
+  '  for tag in kovo-worker:v4 "kovo-worker:src-${want:0:12}"; do',
+  `    [ "$(docker image inspect -f '${SOURCE_HASH_LABEL}' "$tag" 2>/dev/null)" = "$want" ] || continue`,
+  '    echo "$tag"; return 0',
+  '  done',
+  `  bash scripts/worker-source-hash.sh --tag "$tag" >&2 || return ${INFRA_FAULT_EXIT}`,
+  '  for old in $(docker images kovo-worker --format "{{.Repository}}:{{.Tag}}"); do',
+  // A container still using an older tree's image keeps it: the removal is refused.
+  '    case "$old" in "$tag") ;; kovo-worker:src-*) docker image rm "$old" >&2 || true ;; esac',
+  '  done',
+  '  echo "$tag"',
+  '}',
   'suite="$1"; shift',
   `docker info >/dev/null 2>&1 || { echo "no Docker daemon on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'for image in "$@"; do',
+  `  if [ "$image" = ${TREE_IMAGE} ]; then`,
+  `    KOVO_WORKER_IMAGE="$(worker_image)" || { echo "no worker image of this tree on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+  '    export KOVO_WORKER_IMAGE; continue',
+  '  fi',
   '  docker image inspect "$image" >/dev/null 2>&1 ||',
   `    { echo "image $image is missing on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'done',

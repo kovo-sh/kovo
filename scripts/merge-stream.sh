@@ -1273,14 +1273,15 @@ run_kernel_review() {
 
 # Docker boundary fidelity lane (<8s, $0 LLM): a merged diff touching the host <-> worker-container boundary runs
 # tests/docker-boundary-fidelity.test.ts from the merged tree against the real kovo-worker:v4 image (umask-0077
-# multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, Chromium seccomp). Fail-closed
-# (KOVO_REQUIRE_DOCKER_TESTS=1) whenever this host has a Docker daemon + an image built from the merged worker/ tree;
-# a host without either (or with a stale image) only logs a notice (CI docker-smoke runs the suite fail-closed).
+# multi-UID /kovo-shared + /kovo-scratch, toolchain parity, abort orphan reaping, reviewer container reuse, Chromium
+# seccomp). A host without Docker (the merge train's) runs it on a pool node, on an image of the merged worker/ tree:
+# never a skip. A Docker host with no such image only logs a notice (CI docker-smoke runs the suite fail-closed).
 DOCKER_FIDELITY_TEST="tests/docker-boundary-fidelity.test.ts"
 DOCKER_FIDELITY_IMAGE="kovo-worker:v4"
 DOCKER_FIDELITY_PATHS_RE='^(Dockerfile[^/]*|docker-compose[^/]*\.yml|worker/.+|src/server/runtime/.+|(.+/)?chromium-seccomp\.json'
 DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/discovery/repo-topology\.ts'
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
+DOCKER_FIDELITY_PATHS_RE+='|src/server/orchestration/judged-attorney-(sandbox|shell)\.ts|src/server/engine/worker-shell-pool\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
 # The real-database warm-reset suites are the ones whose header carries this tag with every image they start. A suite
 # never pulls: a pool node without one of its images gives no verdict instead of a failure.
@@ -1288,9 +1289,9 @@ WARM_FORK_SUITE_TAG=' * @landing-docker-images '
 WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/lab-fork-(warm-pod|warm-reset|write-surface|shared-mounts'
 WARM_FORK_DOCKER_PATHS_RE+='|launch-pipeline|cloned-server|pg-server|pg-warm-reset|mysql-server)\.ts$'
 
-# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff / no Docker on this host, 75 (declared
-# infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
-# diff with Docker present but no suite in the merged tree fails closed).
+# run_docker_fidelity <dir> <base_sha> <tip_sha>: 0 on PASS / no boundary diff, 75 (declared infra fault, no verdict) on
+# a host fault (git diff, node pin helper, cd, no pool node), else the suite's exit code (a boundary diff with no suite
+# in the merged tree fails closed).
 # A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the tagged real-database suites,
 # whatever the state of the kovo-worker image, on pool nodes when this host has no Docker daemon
 # (lib/merge-docker-suite.mts; no node is 75, never a skip), and their failure returns before the boundary suite.
@@ -1326,13 +1327,14 @@ run_docker_fidelity() {
     set -e
     return "$rc"
   }
-  # run_warm_fork_suite <suite> <images>: its exit code, here or on a pool node when this host has no Docker daemon.
-  run_warm_fork_suite() {
+  local has_docker=0
+  # run_docker_suite <suite> <images>: its exit code, here or on a pool node when this host has no Docker daemon.
+  run_docker_suite() {
     if [[ ! -f "${dir}/$1" ]]; then
       echo "merge-stream: $1 missing from the merged tree; failing closed" >&2
       return 1
     fi
-    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    if (( has_docker == 1 )); then
       run_pinned_docker_suite "$1"
     elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
       node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$2" --test "$1" >&2
@@ -1343,6 +1345,10 @@ run_docker_fidelity() {
     fi
   }
   wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | paste -sd, - || true)"
+  # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
+  touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
+  [[ -n "$wf_touched$touched" ]] || return 0
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then has_docker=1; fi
   if [[ -n "$wf_touched" ]]; then
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
     local rev hits hit suite images suite_rc i pids=() suites=()
@@ -1370,7 +1376,7 @@ run_docker_fidelity() {
     fi
     # Side by side: the landing waits for the slowest suite, not for their sum.
     for suite in "${suites[@]}"; do
-      run_warm_fork_suite "$suite" "${suite_images[$suite]}" &
+      run_docker_suite "$suite" "${suite_images[$suite]}" &
       pids+=("$!")
     done
     for i in "${!pids[@]}"; do
@@ -1383,12 +1389,15 @@ run_docker_fidelity() {
     done
     (( rc == 0 )) || return "$rc"
   fi
-  # `|| true`: no boundary match (grep exit 1) / early `head` close must not trip the caller's pipefail.
-  touched="$(printf '%s\n' "$files" | grep -E "$DOCKER_FIDELITY_PATHS_RE" | head -n 3 | paste -sd, - || true)"
   [[ -n "$touched" ]] || return 0
-  if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1 \
-    || ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
-    echo "merge-stream: notice — boundary diff (${touched}) but no Docker daemon / ${DOCKER_FIDELITY_IMAGE}" \
+  if (( has_docker == 0 )); then
+    echo "== merge-stream: docker boundary fidelity (${touched}) on a pool node" >&2
+    # `kovo-worker:tree`: the node's image of this very worker/ tree, built there when it has none.
+    run_docker_suite "$DOCKER_FIDELITY_TEST" kovo-worker:tree
+    return
+  fi
+  if ! docker image inspect "$DOCKER_FIDELITY_IMAGE" >/dev/null 2>&1; then
+    echo "merge-stream: notice — boundary diff (${touched}) but no ${DOCKER_FIDELITY_IMAGE}" \
       "on this host; docker boundary fidelity skipped" >&2
     return 0
   fi
