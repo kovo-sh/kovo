@@ -125,7 +125,10 @@ describe('early-start record', { concurrency: true }, () => {
 
     const direct = enqueue(f)
     assert.equal(direct.enqueued, false)
-    assert.match(String(direct.refused), /ENQUEUE_REFUSED_EARLY_START .*early-resolve\.mts --branch/)
+    assert.match(
+      String(direct.refused),
+      /ENQUEUE_REFUSED_EARLY_START .*early-resolve\.mts --branch/,
+    )
 
     writeFileSync(
       join(resolveMergeTrainQueueDir(f.env), 'merge-train-host.json'),

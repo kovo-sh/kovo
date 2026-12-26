@@ -34,7 +34,9 @@ export type Resolved =
 function worktreeOf(git: Git, repoRoot: string, branch: string): string | null {
   const r = git(repoRoot, ['worktree', 'list', '--porcelain'])
   if (r.code !== 0) return null
-  const block = r.stdout.split('\n\n').find(b => b.split('\n').includes(`branch refs/heads/${branch}`))
+  const block = r.stdout
+    .split('\n\n')
+    .find(b => b.split('\n').includes(`branch refs/heads/${branch}`))
   return block ? block.split('\n')[0]!.slice('worktree '.length) : ''
 }
 
@@ -64,8 +66,7 @@ export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
     read = tip === null ? { kind: 'none' } : startBaseInHistory(git, repoRoot, tip)
     if (read.kind === 'unreadable') return kept(`git cannot read the history: ${read.why}`)
     if (read.kind === 'none') {
-      if (tip === null || resolvedTip !== undefined)
-        return drop({ kind: 'cleared' })
+      if (tip === null || resolvedTip !== undefined) return drop({ kind: 'cleared' })
       return kept(
         `its record is unreadable (${why}) and its history names no start base. Check that ` +
           `\`git diff main...${branch}\` is only its own change, then run ${cmd}`,

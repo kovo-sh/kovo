@@ -16,9 +16,10 @@ import { jobDoneEnv } from '../../scripts/run-batch-report.mts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
 
 export type Rec = Record<string, any>
-const { runKovoDispatch } = (await import(
-  new URL('../../scripts/kovo-dispatch.mjs', import.meta.url).href
-)) as { runKovoDispatch: (argv: string[], deps: Rec) => Promise<number> }
+// A literal import (the test graph reads it); the dispatcher ships no declarations.
+// @ts-expect-error TS7016: untyped .mjs
+const dispatcher: unknown = await import('../../scripts/kovo-dispatch.mjs')
+const { runKovoDispatch } = dispatcher as { runKovoDispatch: (argv: string[], deps: Rec) => Promise<number> }
 
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))

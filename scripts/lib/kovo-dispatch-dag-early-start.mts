@@ -29,11 +29,7 @@ import {
   resolveCommand,
   writeEarlyStart,
 } from './kovo-dispatch-dag-early-record.mts'
-import {
-  composeStartBase,
-  replayOwnChange,
-  type Git,
-} from './kovo-dispatch-dag-early-replay.mts'
+import { composeStartBase, replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
 import { DAG_SKIPPED, type DagNodeStart, type UpstreamsSettled } from './kovo-dispatch-dag-run.mts'
 import { parseJobLog, readJobLog, resolveJobExit } from './kovo-dispatch-job-log.mts'
 import { MERGE_FAILED, preEnqueueMerge } from './kovo-dispatch-merge-failure.mts'
