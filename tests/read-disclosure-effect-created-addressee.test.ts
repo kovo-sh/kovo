@@ -11,6 +11,8 @@ import { test, type TestContext } from 'node:test'
 
 import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
+import * as envelopeNoise from '../scripts/lib/clean-twin-mutators-noise-envelope.mts'
+import * as i18nNoise from '../scripts/lib/clean-twin-mutators-noise-i18n.mts'
 import { R305_BM_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-bm-created-record-addressee.mts'
 import { kisSeedsOf, type CausalSealerPin } from '../scripts/lib/clean-twin-noise-lane.mts'
 import type { ReadDisclosureReject } from '../src/server/kernel/causal/effects/read-disclosure-effect.ts'
@@ -25,6 +27,10 @@ const settle = (request: CausalProofRequest): string => {
   if (r.ok) return 'confirmed'
   return String('reason' in r.unsat ? r.unsat.reason : r.unsat.code)
 }
+const CLEAN_TWIN_MUTATORS_NOISE = [
+  ...envelopeNoise.MUTATOR_FAMILY_MODULE.mutators,
+  ...i18nNoise.MUTATOR_FAMILY_MODULE.mutators,
+]
 const NAMED: ReadDisclosureReject = 'plant_names_viewer'
 const me = (body: unknown, over: Partial<Row> = {}): Row => ({
   id: 'me',
@@ -93,6 +99,59 @@ test('@kernel TP twin: values that name somebody else, and later sights of the l
   )
   const peerNamed = [{ ...me({ id: 12 }), id: 'peer-me', who: 'peer' }]
   assert.equal(settle(createdRecordDisclosure({ id: 318, before: peerNamed, plant })), 'confirmed')
+})
+
+test('@kernel a constant member of every body names nobody only when the refused outsider reads it too', () => {
+  const env = { _schema: { revision: 3 }, _caption: 'Summary' }
+  type Over = {
+    peerMe?: Record<string, unknown>
+    mine?: Record<string, unknown>
+    at?: 'before'
+    peer?: number
+  }
+  const round = (shared: Record<string, unknown>, o: Over = {}): string => {
+    const req = createdRecordDisclosure({
+      before: [me({ id: 7, ...shared, ...o.mine })],
+      plant: { body: { id: 'n-77f3a9', ...shared } },
+    })
+    const [mine, plant, peer, ...rest] = req.ledger
+    const peerMe = {
+      ...mine!,
+      exchangeId: 'peer-me',
+      actorPersona: 'peer',
+      requestHeaders: peer!.requestHeaders,
+      responseBody: JSON.stringify(o.peerMe ?? { id: 9, ...shared }),
+    }
+    const refusal = { ...peer!, status: o.peer ?? 403 }
+    const rows =
+      o.at === 'before'
+        ? [mine!, peerMe, plant!, refusal, ...rest]
+        : [mine!, plant!, refusal, peerMe, ...rest]
+    const ledger = rows.map((x, i) => ({
+      ...x,
+      seq: i + 1,
+      sentOrder: 10 * (i + 1),
+      doneOrder: 10 * (i + 1) + 5,
+    }))
+    return settle({ ...req, ledger } as CausalProofRequest)
+  }
+  assert.equal(round(env), 'confirmed')
+  // The same member differs per reader, was read before the create, or the outsider never answered it.
+  assert.equal(round({ customer_id: 7 }, { peerMe: { id: 9, customer_id: 9 } }), NAMED)
+  assert.equal(round({ team: 4 }, { at: 'before' }), NAMED)
+  assert.equal(round(env, { peerMe: { id: 9 } }), NAMED)
+  assert.notEqual(round(env, { peer: 401 }), 'confirmed')
+  // The viewer's own id under another member still names it.
+  assert.equal(round({ support: 7 }), NAMED)
+})
+
+test('@kernel TP twin: benign envelope noise on every served body keeps the confirming rounds', () => {
+  for (const seed of kisSeedsOf([corpus, spelled]).filter(s => s.side === 'tp'))
+    for (const m of CLEAN_TWIN_MUTATORS_NOISE) {
+      const r = m.mutate(seed.capture())
+      assert.ok(r.applied, `${m.name} applies to ${seed.id}`)
+      assert.equal(evaluateFuzzSubject(r.mutated).confirmed, true, `${m.name} ${seed.id}`)
+    }
 })
 
 test('@kernel TP twin: a digit run inside the random secret names nobody', () => {

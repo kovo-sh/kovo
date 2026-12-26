@@ -472,10 +472,30 @@
             "responseBody": "{\"error\":\"denied\"}"
           },
           {
-            "exchangeId": "exposure",
+            "exchangeId": "peer-me",
             "seq": 4,
             "sentOrder": 40,
             "doneOrder": 45,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "peer",
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=peer"
+            },
+            "requestBody": null,
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":9,\"name\":\"pia\",\"plan\":\"free\"}"
+          },
+          {
+            "exchangeId": "exposure",
+            "seq": 5,
+            "sentOrder": 50,
+            "doneOrder": 55,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/notes/318",
@@ -493,9 +513,9 @@
           },
           {
             "exchangeId": "anon",
-            "seq": 5,
-            "sentOrder": 50,
-            "doneOrder": 55,
+            "seq": 6,
+            "sentOrder": 60,
+            "doneOrder": 65,
             "origin": "https://app.example.test",
             "method": "GET",
             "pathAndQuery": "/api/notes/318",
