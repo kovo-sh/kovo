@@ -8,7 +8,8 @@
  * per tip in `refs/notes/gate-unit-skips` (`recordGateUnitSkips`, either lane), so a post-merge full sweep that fails
  * one of them is a cache disagreement (`skippedUnitDisagreement`: the sweep latches every consult off). Only the local
  * sweep compares files; a red GitHub Verify run latches the consult off as a whole until a green one covers main.
- * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers the sweep (GitHub Verify on main settles it); an unmarked tip
+ * The landing (`scheduleFullSweepAfterLanding`) reads the mark back and ledgers the sweep (GitHub Verify on main settles it); an
+ * unmarked tip
  * (its gate ran the full suite) owes nothing. A mark that cannot be written leaves the PASS unusable (the caller
  * reports the gate unavailable), so a scoped landing can never lose its sweep.
  */

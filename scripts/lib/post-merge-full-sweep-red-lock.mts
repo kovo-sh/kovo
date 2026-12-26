@@ -1,7 +1,8 @@
 /**
  * The post-merge full sweep's `main-red.lock` stamp, bound to the head the sweep actually tested.
  *
- * The local sweep (never GitHub Verify, whose red locks nothing) tests base head S for minutes; meanwhile the train may land on top of S. `main-red.lock` freezes
+ * The local sweep (never GitHub Verify, whose red locks nothing) tests base head S for minutes; meanwhile
+ * the train may land on top of S. `main-red.lock` freezes
  * the train until the lock's head recovers, so a lock naming S after the base moved past it waits on an untested head
  * (recovery only re-checks on the next enqueue). Right before stamping, the base heads are re-read: the lock is written
  * only while S is still a base head (local `<base>` or `origin/<base>`). A moved base records the confirmed red result

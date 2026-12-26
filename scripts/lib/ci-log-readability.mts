@@ -86,7 +86,15 @@ export function readJobsJson(res: {
   const exit = res.childExit ?? closeExit(res.code, null, '')
   if (exit.kind !== 'exited' || exit.code !== 0) {
     const how = exit.kind === 'exited' ? `exit ${exit.code}` : exit.kind
-    const why = clip(redact(String(res.stderr ?? '').trim().split('\n').pop() ?? ''), 200)
+    const why = clip(
+      redact(
+        String(res.stderr ?? '')
+          .trim()
+          .split('\n')
+          .pop() ?? '',
+      ),
+      200,
+    )
     return fault(`${how}${why ? `: ${why}` : ''}`)
   }
   let doc: unknown

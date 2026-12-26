@@ -15,8 +15,8 @@
  * of the daemon, so the latch is current whenever a dispatched gate could consult.
  *
  * Per-cycle cost: the owed read (a `rev-list` walk over every covering head) is a pure function of the ledger bytes,
- * and the landed filter of the owed rows' base heads, so the daemon wrapper memoizes them (and the covering verdict) on the ledger file stamp
- * (inode, size, mtime, ctime) and the owed bases' head shas (one `for-each-ref`). A steady ledger and base cost one
+ * and the landed filter of the owed rows' base heads, so the daemon wrapper memoizes them (and the covering verdict)
+ * on the ledger file stamp (inode, size, mtime, ctime) and the owed bases' head shas (one `for-each-ref`). A steady ledger and base cost one
  * `stat` and at most one `for-each-ref` per cycle; the age verdict is still recomputed against the clock every cycle.
  */
 import { spawnSync } from 'node:child_process'
@@ -126,11 +126,7 @@ export function syncConsultLatch(
   }
 }
 
-function syncOnTime(
-  b: SweepBackstop,
-  env: NodeJS.ProcessEnv,
-  log: (line: string) => void,
-): void {
+function syncOnTime(b: SweepBackstop, env: NodeJS.ProcessEnv, log: (line: string) => void): void {
   switch (b.kind) {
     case 'green':
       return releaseSweepStateLatch(env, log)
