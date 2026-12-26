@@ -161,11 +161,6 @@ export interface RelayedToolHandlers {
   ): Promise<CodingSwarmToolOutput>
 }
 
-/** The same handlers for every relayed call, with no record of any. */
-export const relayedTo = (handlers: CodingSwarmToolHandlers): RelayedToolHandlers => ({
-  serve: (_call, run) => run(handlers),
-})
-
 /** The `command` parameter both `bash` surfaces (worker and attorney) share verbatim. */
 const BASH_COMMAND_PARAM = { type: 'string', description: 'The command line.' } as const
 
@@ -228,8 +223,8 @@ export const CODING_SWARM_BASH_PI_TOOL: Tool = {
 /**
  * The Tier 2 Defense-Attorney `bash` (run close, `orchestration/run-session-judged.ts`): the same sandbox shell with no
  * network and one host builtin, the read-only `kovo-graph` over the pinned commit (`judged-attorney-shell.ts`). Every
- * command runs in the attorney's own sandbox: `/repos` read-only, a fresh `/kovo-scratch`, and `/kovo-shared`
- * (`kovo.d.ts` + `docs/*.md` + the code graph) read-only.
+ * command starts in a wiped sandbox: `/repos` and `/kovo-shared` (`kovo.d.ts` + `docs/*.md` + the code graph) read-only,
+ * and an empty `/tmp` but for the lead's own spilled outputs.
  */
 export const ATTORNEY_BASH_TOOL: SwarmLlmToolDef = {
   type: 'function',
@@ -237,12 +232,13 @@ export const ATTORNEY_BASH_TOOL: SwarmLlmToolDef = {
     name: BASH_TOOL.function.name,
     description: [
       'Run a command line in your sandbox (bash). Several bash calls in one turn run in call order.',
-      'Mounts: /repos (the application repository, read-only), /kovo-scratch (your private scratch, read/write),',
-      '/kovo-shared (read-only: kovo.d.ts and docs/*.md). No network. One extra command:',
+      'Mounts: /repos (the application repository, read-only), /kovo-shared (read-only: kovo.d.ts and docs/*.md).',
+      '/kovo-scratch is not mounted in this review: write to /tmp, which is emptied after every command.',
+      'No network. One extra command:',
       '  kovo-graph overview|symbols|callers|callees|subclasses|decorated [--without]|sql ...   read-only code',
       '    graph of /repos (rg -n ... | kovo-graph symbols - maps hits to enclosing defs; --help)',
       'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. Output past the sandbox ceiling is',
-      'spilled to a file; the result names its path (read ranges with sed -n).',
+      'spilled to a file that stays readable; the result names its path (read ranges with sed -n).',
     ].join('\n'),
     parameters: {
       type: 'object',

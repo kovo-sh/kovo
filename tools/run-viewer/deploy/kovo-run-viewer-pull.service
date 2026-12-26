@@ -1,0 +1,14 @@
+# Written by tools/run-viewer/deploy/install-devbox.sh, which fills in the names between @ signs.
+# A user unit: it needs its owner's ssh keys, which the viewer itself never sees.
+[Unit]
+Description=Fetch finished benchmark runs from the workers for the Kovo run viewer
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+# The roots, staging folder and checkout are the workers' own; ~ is the home folder there.
+ExecStart="@NODE@" tools/run-viewer/collect/pull-sweep.mts --workers "@WORKERS@" --roots "@ROOTS@" --dest "@DEST@" \
+  --staging "@STAGING@" --min-free-gb "@MIN_FREE_GB@" --remote-repo "@REMOTE_REPO@"
+UMask=0077
+NoNewPrivileges=yes
+Nice=10

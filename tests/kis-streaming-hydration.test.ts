@@ -380,6 +380,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
       read: sha => (reads.push(sha), blobs.get(sha) ?? null),
       dispose: () => void (disposed += 1),
     }),
+    run: () => ({ budgetUsd: 1, spentUsd: 0 }),
     client: { prepare: () => ({ all: () => [] }) }, // no earlier close recorded an event
     listBoardLeads: () => [],
     listPolicyCorroboratedAssessmentsForRun: () => [],

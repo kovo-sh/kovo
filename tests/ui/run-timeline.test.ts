@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import type { Locator } from '@playwright/test'
 import { RunSurfaceLedger } from '../../src/server/core/coverage/run-surface-ledger.ts'
 import { writeSurfaceCheckpoint } from '../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
@@ -26,6 +27,7 @@ import {
 } from '../../src/server/observability/loop-timeline.ts'
 import type { ProofVerdict } from '../../src/server/observability/loop-end.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
+import { reviewTranscriptDir } from '../../src/server/orchestration/reviewer-conversation.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
 import { recordSyntheticLoop } from '../helpers/synthetic-loop-run.ts'
@@ -575,6 +577,87 @@ function recordChosenLeads(
   )
 }
 
+/** A review of three leads through the real recorder: a corrected flaw, a cleared lead, and one the budget refused. */
+async function recordReview(store: Store, runId: string) {
+  let now = Date.now()
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const attempt = new PostLoopStepAttempt(store, runId, clock, String)
+  const review = attempt.review(() => 'failed_budget')
+  review.reviewersReady(() => ({
+    ...{ model: 'mock-model', lanes: 3, maxWallMs: 600_000, deadlineMs: now + 600_000 },
+    budget: { limitUsd: 0.25, spentUsd: 0.2, remainingUsd: 0.05 },
+  }))
+  const packets = ['flaw', 'cleared', 'refused'].map(leadId => ({
+    ...{ leadId, packetSha256: `sha-${leadId}` },
+  }))
+  review.planning(
+    () => packets,
+    cases => ({
+      leads: cases.map(({ leadId, packetSha256 }) => ({
+        ...{ leadId, source: 'board_post', operation: `POST /${leadId}/{id}`, origin: ORIGIN },
+        ...{
+          vulnClass: 'rbac',
+          decision: { kind: 'reviewed', review: 'source_only', packetSha256 },
+        },
+      })),
+      cases: cases.map(packet => ({
+        ...{ ...packet, system: 'Review the source.' },
+        caseFile: `CASE FILE of ${packet.leadId}\n${'one line of the case file\n'.repeat(20)}`,
+      })),
+    }),
+  )
+  review.leadOrigins(() =>
+    packets.map(({ leadId }) => ({
+      ...{ leadId, agent: 'w1 (prover)', from: { kind: 'board_post' } },
+    })),
+  )
+  const [flaw, cleared, refused] = packets
+  for (const packet of packets) review.opened(packet)
+  const file = review.transcriptFile
+  const transcript = createV9DurableTranscriptWriter({
+    ...{ directory: reviewTranscriptDir(store.directory, runId), sessionId: file },
+  })
+  const verdict = { label: 'EXPLICIT_RESTRICTION_VIOLATED' }
+  for (const [index, name, args, result] of [
+    [0, 'bash', { command: 'cat src/keys.js' }, 'the source'],
+    [1, 'submit_verdict', {}, 'violationCase is missing'],
+    [2, 'submit_verdict', verdict, 'accepted'],
+  ] as const) {
+    const ref = { file, branch: 'reviewer.sha-flaw', index }
+    now += 900
+    review.turn({
+      ...{ ...flaw!, startedAt: now - 900, durationMs: 900, transcript: ref, hostMessages: [] },
+      outcome: {
+        ...{ kind: 'served', model: 'mock-model', finishReason: 'tool_calls', toolCallCount: 1 },
+        ...{ inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0.001 },
+      },
+    })
+    transcript.recordTurn({
+      ...{ assetId: 'reviewer', branchId: ref.branch, turn: index, turnsExecuted: index + 1 },
+      ...{ text: `Reviewer reply ${index + 1}`, thinking: 'Weighing it.' },
+      entries: [{ callId: `call-${index}`, tool: name, arguments: args, result }],
+    })
+    if (index === 1) review.sentBack(flaw!, { transcript: ref, callId: 'call-1', reason: result })
+  }
+  await transcript.close()
+  const lines = { path: 'src/keys.js', startLine: 1, endLine: 4, role: 'unguarded_path' }
+  review.verdictGiven(flaw!, () => ({
+    ...{ ...verdict, violationCase: 'Nothing checks the role.', facts: {} },
+    ...{ steelmanDefense: 'It may be open to all.', citations: [{ ...lines, check: null }] },
+  }))
+  const check = review.factChecking(flaw!, [lines])
+  await check.watch({ system: 'Check the claims.', user: 'THE CLAIMS' }, async () => ({
+    ...{ text: 'They hold.', toolCalls: [], finishReason: 'stop', model: 'mock-model' },
+    usage: { inputTokens: 5, cachedInputTokens: 0, outputTokens: 5, costUsd: 0.001 },
+  }))
+  check.ended({ kind: 'consistent' })
+  review.settled(flaw!, { kind: 'settled', result: { kind: 'flaw_source_only' } })
+  review.settled(cleared!, { kind: 'settled', result: { kind: 'no_violation' } })
+  review.threw(refused!, new Error('Run spend or request budget exceeded.'))
+  review.settled(refused!, { kind: 'faulted' })
+  review.ended(null)
+}
+
 /** Writes event rows beside the running server, which holds the store's lock. */
 const eventsTable = (dataDir: string) => ({
   event(runId: string, kind: string, message: string, detail: Record<string, unknown>) {
@@ -611,6 +694,8 @@ test('run timeline page', async t => {
   await finished.close()
   const reviewedRunId = createRun(store, projectId, 'A run that chose its leads')
   recordChosenLeads(store, reviewedRunId)
+  const leadsRunId = createRun(store, projectId, 'A run that reviewed its leads')
+  await recordReview(store, leadsRunId)
   const transcriptRunId = createRun(store, projectId, 'An older run with a transcript')
   await saveOldTranscript(store, transcriptRunId)
   const agentsRunId = createRun(store, projectId, 'A run with sub-agents')
@@ -652,6 +737,29 @@ test('run timeline page', async t => {
 
   const row = (name: string) => page.locator('[data-row]').filter({ hasText: name })
   const focused = () => page.evaluate(() => document.activeElement?.textContent ?? '')
+  const colorOf = (el: Locator) => el.evaluate(node => getComputedStyle(node).color)
+  /** The computed text colour of a design token's class. */
+  const tokenColor = (className: string) =>
+    page.evaluate(name => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      probe.className = name
+      const { color } = getComputedStyle(probe)
+      probe.remove()
+      return color
+    }, className)
+  /** Only the label of a row that merely contains a failure is red. */
+  const assertOnlyLabelRed = async (container: Locator) => {
+    const [danger, normal] = [await tokenColor('text-danger'), await tokenColor('text-fg')]
+    assert.notEqual(danger, normal)
+    assert.equal(await colorOf(container.getByText('has failure')), danger)
+    assert.equal(await colorOf(container), normal)
+    for (const cell of [0, 2, 3, 4])
+      assert.equal(await colorOf(container.getByRole('gridcell').nth(cell)), normal)
+    const bar = container.locator('[data-bar]')
+    assert.equal(await bar.count(), 1)
+    const barColor = await bar.evaluate(el => getComputedStyle(el).backgroundColor)
+    assert.equal(barColor, await tokenColor('text-fg-subtle'))
+  }
   const checkLayout = async (name: string) => {
     for (const [width, height] of [
       [1280, 720],
@@ -843,7 +951,7 @@ test('run timeline page', async t => {
     await checkLayout('chat-reasoning')
   })
 
-  await t.test('overlapping calls are grouped, and failures are red up to the phase', async () => {
+  await t.test('overlapping calls are grouped, and only what failed is all red', async () => {
     const together = turns.getByTestId('ran-together')
     assert.equal(await together.count(), 1)
     const group = turn(2).getByRole('group', { name: 'Ran together (2 calls)' })
@@ -853,18 +961,11 @@ test('run timeline page', async t => {
       (await card.innerText()).replace(/\s+/g, ' '),
       /^start a finder ok rg -n handler # call_2_fast \d\d:\d\d:\d\d\.\d{3} · 400 ms$/,
     )
-    const danger = await page.evaluate(() => {
-      const probe = document.body.appendChild(document.createElement('i'))
-      probe.className = 'text-danger'
-      const { color } = getComputedStyle(probe)
-      probe.remove()
-      return color
-    })
     const failedCard = turn(3).locator('[data-step][data-failed]')
     await failedCard.getByText('The shell went away.').waitFor()
-    for (const failed of [failedCard, row('Root (30 turns)'), row('Continuous loop')])
-      assert.equal(await failed.evaluate(el => getComputedStyle(el).color), danger)
-    await row('Root (30 turns)').getByText('has failure').waitFor()
+    assert.equal(await colorOf(failedCard), await tokenColor('text-danger'))
+    for (const container of [row('Root (30 turns)'), row('Continuous loop')])
+      await assertOnlyLabelRed(container)
     await turn(5).getByText('HUNG_UP: The provider hung up.').waitFor()
     await failedCard.scrollIntoViewIfNeeded()
     await checkLayout('chat-failures')
@@ -1045,7 +1146,15 @@ test('run timeline page', async t => {
     assert.equal(await crashed.count(), 1)
     await crashed.getByText('script_error: TypeError: no such field').waitFor()
     await card('held back').getByText('active_children=2').waitFor()
-    await card('exit 1').waitFor()
+    const exited = card('exit 1')
+    const exitLabel = exited.getByText('exit 1', { exact: true })
+    assert.equal(await exitLabel.count(), 1, 'said once')
+    assert.equal(await colorOf(exitLabel), await tokenColor('text-warn-text'))
+    assert.equal(await exited.getByText('ok', { exact: true }).count(), 0)
+    assert.equal(await exited.getAttribute('data-failed'), null)
+    assert.equal(await colorOf(exited), await tokenColor('text-fg'))
+    const iconOf = (el: Locator) => el.locator('svg').first().innerHTML()
+    assert.notEqual(await iconOf(exited), await iconOf(rejected), 'no check icon')
     const relayed = turns.getByRole('list', { name: 'Kovo tools this command called' })
     assert.match(await relayed.innerText(), /use the leads board/)
 
@@ -1206,16 +1315,28 @@ test('run timeline page', async t => {
       .locator('tbody tr')
       .evaluateAll(rows => rows.map(tr => [...tr.children].map(td => td.textContent)))
     assert.deepEqual(
-      cells.map(([decision, reason, , , , snapshot, request]) => [
+      cells.map(([decision, reason, , , , , request, snapshot]) => [
         ...[decision, reason, snapshot, request],
       ]),
       [
         ['kept', '—', 's1', 'open'],
         ['alternate (backs a kept lead)', '—', 's2', 'open'],
-        ['dropped', 'probe_not_live_2xx', 's3', 'open'],
-        ['dropped', 'reject_code_unregistered: newer_code', 's4', 'not recorded'],
+        [
+          ...['dropped', 'The test request never got a successful answer probe_not_live_2xx'],
+          ...['s3', 'open'],
+        ],
+        [
+          ...[
+            'dropped',
+            'Kovo does not know this reject code reject_code_unregistered: newer_code',
+          ],
+          ...['s4', 'not recorded'],
+        ],
       ],
     )
+    await page.getByLabel('Show').selectOption('dropped:probe_not_live_2xx')
+    assert.deepEqual(await page.locator('tbody tr td:last-child').allTextContents(), ['s3'])
+    await page.getByLabel('Show').selectOption('every')
     assert.equal(
       await page.getByRole('link', { name: 'open', exact: true }).first().getAttribute('href'),
       `/runs/${reviewedRunId}?view=exchanges&sel=exchange%3Ax1`,
@@ -1227,6 +1348,57 @@ test('run timeline page', async t => {
     await page.goBack()
     const board = await opened('collect the leads agents posted')
     assert.match(board, /w1 \(prover\)[^]*The handler never checks the role\./)
+  })
+
+  await t.test('each reviewed lead has its result, and opens the reviewer’s chat', async () => {
+    await page.goto(
+      `${server.origin}/runs/${leadsRunId}/timeline?open=post_loop_review.review_leads`,
+    )
+    await row('POST /flaw').waitFor()
+    const cells = await page
+      .locator('[data-row][aria-level="3"]')
+      .evaluateAll(rows =>
+        rows.map(({ children }) => [...children].slice(0, 3).map(cell => cell.textContent)),
+      )
+    assert.deepEqual(cells, [
+      ['POST /flaw/{id}', 'ok', 'flaw, source only'],
+      ['POST /cleared/{id}', 'ok', 'no violation'],
+      ['POST /refused/{id}', 'failed', 'budget spent'],
+    ])
+    for (const container of [row('Review the leads'), row('Post-loop review')])
+      await assertOnlyLabelRed(container)
+    assert.equal(await colorOf(row('POST /refused')), await tokenColor('text-danger'))
+    await checkLayout('post-loop-leads')
+
+    const chat = page.getByTestId('agent-chat')
+    await row('POST /flaw').click()
+    await chat.getByRole('heading', { name: 'review: POST /flaw/{id}' }).waitFor()
+    await chat.getByText('Kovo did not prove it in the loop').waitFor()
+    await checkLayout('post-loop-flaw-chat')
+    const said = await chat.innerText()
+    let from = 0
+    for (const text of [
+      ...['CASE FILE of flaw', 'Reviewer reply 1', 'Verdict sent back for correction'],
+      ...['violationCase is missing', 'Reviewer reply 3', 'Nothing checks the role.'],
+      ...['The cited lines support the claims.', 'They hold.', 'For the team only', 'w1 (prover)'],
+    ]) {
+      const at = said.indexOf(text, from)
+      assert.ok(at >= from, `${text} is missing or out of order`)
+      from = at
+    }
+    await chat.locator('a[data-step]').first().click()
+    await page.getByRole('heading', { name: 'bash' }).waitFor()
+    assert.match(await page.getByTestId('timeline-step').innerText(), /the source/)
+    await page.goBack()
+    await chat.getByRole('button', { name: 'Close chat' }).click()
+
+    await row('POST /cleared').click()
+    await chat.getByRole('heading', { name: 'review: POST /cleared/{id}' }).waitFor()
+    await checkLayout('post-loop-cleared-chat')
+    await row('POST /refused').click()
+    await chat.getByText('Run spend or request budget exceeded.').waitFor()
+    await chat.getByText('No turn of the reviewer was recorded.').waitFor()
+    await checkLayout('post-loop-refused-chat')
   })
 
   await t.test('without the dev setting there is no link and no page', async () => {

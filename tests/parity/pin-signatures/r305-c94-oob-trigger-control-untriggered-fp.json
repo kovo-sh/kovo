@@ -1,4 +1,4 @@
 {
   "id": "r305-c94-oob-trigger-control-untriggered-fp",
-  "signature": "proof_receipt/oob:oracle_disagreement"
+  "signature": "oob_custody/causal_boundary_uncontrolled:control_twin_shape_unbound+causal_boundary_uncontrolled:oob_control_missing+causal_boundary_uncontrolled:oob_control_unordered+causal_boundary_uncontrolled:oob_control_window_too_short+causal_effect_unwitnessed:oob_no_connection_hit+causal_effect_unwitnessed:trigger_precedes_store+causal_spec_malformed:arm_uncited+causal_spec_malformed:ledger_unsealed"
 }

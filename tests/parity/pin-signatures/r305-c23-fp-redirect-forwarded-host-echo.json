@@ -1,4 +1,4 @@
 {
   "id": "r305-c23-fp-redirect-forwarded-host-echo",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:redirect_canary_in_self_referential_header"
 }

@@ -328,6 +328,11 @@ export function dispatchRunModels(
   return jobRunModels(job.model, codexAt, gate, excludeBrokerNodes(registry()))
 }
 
+/** Brief-lint `isClaudeJob`: whether any model `job` may run as is a Claude one (a codex job's Opus spill included). */
+export function mayRunOnClaude(...run: Parameters<typeof dispatchRunModels>): boolean {
+  return dispatchRunModels(...run).some(m => !isLocalCliModel(m))
+}
+
 /** A job's parent post-review closes: only an implement job in the sync R3-05 lane can close them (else refused). */
 function closesPostReviewsPlan(
   job: DispatchJob,

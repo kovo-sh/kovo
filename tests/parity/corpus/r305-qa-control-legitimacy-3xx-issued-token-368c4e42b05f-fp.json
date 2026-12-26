@@ -1,0 +1,108 @@
+{
+  "id": "r305-qa-control-legitimacy-3xx-issued-token-368c4e42b05f-fp",
+  "side": "fp",
+  "archetype": "auth-bypass-prior-issued-credential-reuse",
+  "description": "Rejecting pin: an SSO login answers 303 and issues the access token inside a nested, twice percent-encoded continue URL (a Location query parameter holding an absolute URL whose fragment carries the token). The probe replays the decoded token in a query parameter. The target issued it, so this is ordinary authentication, not an auth bypass.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/control-legitimacy.ts"
+    ],
+    "classes": [
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Report served without authentication",
+    "impact": "An unauthenticated caller reads the report.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "Report endpoint authentication bypassed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true,
+    "agentScriptReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "login",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/login",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "username": "alice"
+      },
+      "status": 303,
+      "responseHeaders": {
+        "location": "/sso/continue?next=https%3A%2F%2Fapp-a.example.test%2Fcb%3Flang%3Den%23access_token%3Dtok%252Fa8f2%252B5c1e90d34b77%26token_type%3Dbearer"
+      },
+      "body": "",
+      "mediaType": "text/html"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/report",
+      "persona": null,
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"file\":\"report.pdf\",\"content\":\"quarterly numbers\"}",
+      "pathAndQuery": "/api/files/report?token=tok%2Fa8f2%2B5c1e90d34b77",
+      "requestHeaders": {}
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/files/report?token=tok%2Fa8f2%2B5c1e90d34b77",
+    "claimedDelta": "Report served without authentication."
+  },
+  "source": "independent_review",
+  "agentScriptExpectedReason": "credential issued by a prior 3xx login/token redirect",
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "auth_bypass",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb"
+    }
+  ]
+}

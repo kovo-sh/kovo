@@ -557,6 +557,18 @@ class ProcessContainerEngine implements ContainerEngine {
     if (!attach) throw new EngineRefusal('fixture engine starts only attached sessions')
     container.state = 'running'
     const mounts = container.mounts.map(m => [m.target, m.hostDir] as const)
+    // A worker empties its writable mounts and looks at its processes: it must never see the host's own.
+    const own = (name: string): string => {
+      const dir = join(this.#dir, name, container.name)
+      mkdirSync(dir, { recursive: true })
+      return dir
+    }
+    const tmp = own('tmp')
+    const kernelMounts = [
+      ['/tmp/', `${tmp}/`],
+      ['/dev/shm/', `${own('session-shm')}/`],
+      ['/proc/', `${own('session-proc')}/`],
+    ] as const
     const env = pairsOf(container.env.map(e => this.#inHost(container, e)))
     const ipc = mounts.find(([target]) => target === '/kovo-ipc')?.[1]
     const scratch = mounts.find(([target]) => target === '/kovo-scratch')?.[1]
@@ -569,9 +581,9 @@ class ProcessContainerEngine implements ContainerEngine {
           PATH: process.env.PATH ?? '',
           ...(ipc ? { KOVO_IPC_DIR: ipc } : {}),
           ...(repos ? { KOVO_REPO: repos } : {}),
-          KOVO_SCRATCH: scratch ?? join(this.#dir, 'tmp', container.name),
+          KOVO_SCRATCH: scratch ?? join(tmp, 'kovo-scratch'),
         },
-        paths: mounts,
+        paths: [...mounts, ...kernelMounts],
         session: container.name,
       },
     }

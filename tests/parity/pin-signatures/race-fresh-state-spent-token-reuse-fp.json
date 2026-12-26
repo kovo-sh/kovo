@@ -1,4 +1,4 @@
 {
   "id": "race-fresh-state-spent-token-reuse-fp",
-  "signature": "proof_receipt/conserved_balance:oracle_disagreement"
+  "signature": "protocol_state/mixed_op_race_fresh_state_reused+mixed_op_race_fresh_state_unattested+mixed_op_race_serial_not_fresh_state+mixed_op_race_twin_request_mismatch"
 }

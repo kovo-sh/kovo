@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -95,6 +96,10 @@ interface Scenario {
   readonly landing?: Record<string, Landing>
   readonly argv?: string[]
   readonly onLine?: (line: string) => void
+  /** `single`: dispatch the one job without a `--dag` manifest. */
+  readonly launch?: 'dag' | 'single'
+  /** Stands in for the `--promote-main` merge-stream.sh child. */
+  readonly mergeSpawnSync?: (cmd: string, args: string[]) => Rec
 }
 
 export const writes =
@@ -193,18 +198,20 @@ export async function run(f: Fixture, s: Scenario) {
   }
   const mergeTrain = { enqueue: land, remerge: land, flakeRetry: land }
   let summary = ''
-  const code = await runKovoDispatch(
-    ['--dag', manifest, '--pool', 'local', '--append-window-sec', '0', ...(s.argv ?? [])],
-    {
-      env: f.env,
-      cwd: f.repo,
-      stdout: { write: (c: string) => ((summary += c), true) },
-      stderr,
-      runBatch,
-      mergeTrain,
-      signalTarget: {},
-    },
-  )
+  const launch =
+    s.launch === 'single'
+      ? ['--stream', jobs[0]!.stream, '--prompt-file', brief, '--model', 'opus']
+      : ['--dag', manifest, '--append-window-sec', '0']
+  const code = await runKovoDispatch([...launch, '--pool', 'local', ...(s.argv ?? [])], {
+    env: f.env,
+    cwd: f.repo,
+    stdout: { write: (c: string) => ((summary += c), true) },
+    stderr,
+    runBatch,
+    mergeTrain,
+    ...(s.mergeSpawnSync ? { mergeSpawnSync: s.mergeSpawnSync } : {}),
+    signalTarget: new EventEmitter(),
+  })
   const log = `${lines.join('\n')}\n${summary}`
   return { code, log, lines, events, enqueued, bases, summary }
 }

@@ -1,4 +1,4 @@
 {
   "id": "r305-oracle-shape-b2-review-prg-location-and-html-readback-fp",
-  "signature": "proof_receipt/impact:oracle_disagreement"
+  "signature": "protocol_state/csrf_bypass_canary_preexisting+csrf_bypass_probe_rejected+csrf_bypass_readback_failed+csrf_bypass_state_not_persisted"
 }

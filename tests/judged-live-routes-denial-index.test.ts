@@ -111,6 +111,7 @@ async function judge(
     ],
     listKernelInputSnapshots: () => [{ id: snap.id, snapshotJson: snap.snapshotJson }],
     createKisExchangeReader: () => ({ read: () => null, dispose: () => undefined }),
+    run: () => ({ budgetUsd: 1, spentUsd: 0 }),
     client: { prepare: () => ({ all: () => [] }) }, // no earlier close recorded an event
     listBoardLeads: () => [],
     listPolicyCorroboratedAssessmentsForRun: () => [],

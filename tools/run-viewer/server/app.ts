@@ -55,6 +55,9 @@ const textStateOf = (rule: TextRule): TextState =>
 /** Names Kovo gives its own rows and their kinds; a short login must not break them. */
 const OWN_KEYS: ReadonlySet<string> = new Set(['kind', 'id', 'stepId', 'runId'])
 
+/** The saved texts a timeline row carries. */
+const ROW_TEXT_KEYS: ReadonlySet<string> = new Set(['message', 'why', 'detail'])
+
 function mapStrings(
   value: unknown,
   change: (text: string, key: string) => string,
@@ -78,9 +81,9 @@ async function cleanAnswer(response: Response, rule: TextRule): Promise<Response
     case 'in_place':
       return Response.json(mapStrings(body, text => redactExactValues(text, rule.secrets)))
     case 'withheld':
-      // Names and times stay; an error's message is the one saved text a timeline row carries.
+      // Names and times stay; a row's saved texts are an error's message, and why a post-loop step or review ended so.
       return Response.json(
-        mapStrings(body, (text, key) => (key === 'message' ? TEXT_WITHHELD : text)),
+        mapStrings(body, (text, key) => (ROW_TEXT_KEYS.has(key) ? TEXT_WITHHELD : text)),
       )
   }
 }

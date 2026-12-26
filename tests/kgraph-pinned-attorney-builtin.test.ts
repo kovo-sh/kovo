@@ -1,24 +1,14 @@
 /**
  * Rung-1 (<5s, no Docker, no real LLM): the post-loop reviewer's one host builtin, `kovo-graph` over the pinned commit.
  *
- * The real `bindPinnedRepoReviewer` (store, git intake, turn driver, code-graph build, workspace relay) runs against a
- * loopback `/v1/responses` server. Its container is a real host `bash` whose mounts are played by path substitution.
+ * The real `bindPinnedRepoReviewer` (store, git intake, turn driver, code-graph build, shell pool) runs against a
+ * loopback `/v1/responses` server. Its container is a real host `bash` whose mounts are played by path substitution
+ * (`helpers/host-bash-session.ts`).
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { prepareCalls, serverResponseSink, writeSseReply } from '../scripts/lib/synth-llm/wire.ts'
@@ -27,24 +17,21 @@ import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
 } from '../src/server/core/lifecycle/phase-signals.ts'
-import { RELAY_DIRNAME } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import { createPinnedCodeGraph } from '../src/server/orchestration/judged-attorney-shell.ts'
 import { bindPinnedRepoReviewer } from '../src/server/orchestration/pinned-repo-reviewer.ts'
-import type {
-  WorkerSession,
-  WorkerSessionOptions,
-} from '../src/server/runtime/sandbox/worker-backend.ts'
+import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import {
   pinRepoIntake,
   type PinnedRepo,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
-import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { hostBashSession } from './helpers/host-bash-session.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { synthProfile } from './helpers/synth-turn-driver.ts'
 import { withEnv } from './helpers/with-env.ts'
-import { stubWorkerBackend, stubWorkerSession } from './helpers/worker-backend-stub.ts'
+import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
 const PINNED: Readonly<Record<string, string>> = {
@@ -98,47 +85,6 @@ async function fixture(t: TestContext): Promise<Fixture> {
   return { dir, liveRepo, liveScratch, repo: pin.repo }
 }
 
-/** A session whose container is a host `bash`: every mount target in the command and the relay shims is substituted. */
-function hostBashSession(t: TestContext, options: WorkerSessionOptions): WorkerSession {
-  const { reposDir, scratchDir, sharedDir } = options
-  assert.ok(reposDir && scratchDir && sharedDir)
-  const root = mkdtempSync(join(tmpdir(), 'kg-')) // short: the shims connect to a Unix socket through it
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  symlinkSync(scratchDir, join(root, 's'))
-  const inHost = (text: string): string =>
-    text
-      .replaceAll('/kovo-scratch', join(root, 's'))
-      .replaceAll('/kovo-shared', sharedDir)
-      .replaceAll('/repos', reposDir)
-  const bin = join(root, 'bin')
-  mkdirSync(bin)
-  const shims = join(scratchDir, RELAY_DIRNAME, 'bin')
-  return stubWorkerSession({
-    shellExec: async ({ command }) => {
-      for (const name of readdirSync(shims))
-        writeFileSync(join(bin, name), inHost(readFileSync(join(shims, name), 'utf8')), {
-          mode: 0o755,
-        })
-      const { child } = spawnDisposable(t, 'bash', ['-c', inHost(command)], {
-        env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        timeout: 4_000,
-      })
-      let stdout = ''
-      let stderr = ''
-      child.stdout?.on('data', (b: Buffer) => void (stdout += b.toString()))
-      child.stderr?.on('data', (b: Buffer) => void (stderr += b.toString()))
-      const exitCode = await new Promise<number>((resolve, reject) => {
-        child.on('error', reject)
-        child.on('close', code => resolve(code ?? 1))
-      })
-      const totalBytes = Buffer.byteLength(stdout) + Buffer.byteLength(stderr)
-      const facts = { signal: null, timedOut: false, durationMs: 0, totalBytes }
-      return { exitCode, stdout, stderr, truncated: false as const, ...facts }
-    },
-  })
-}
-
 interface WireBody {
   readonly input: readonly { readonly type?: string; readonly output?: unknown }[]
   readonly tools: readonly { readonly name?: string; readonly description?: string }[]
@@ -187,10 +133,15 @@ async function reviewCommands(t: TestContext, f: Fixture, commands: readonly str
         signal: brandPhase1AbortSignal(signal),
         backend: stubWorkerBackend({
           openSession: async (_id, _signal, options) => {
-            assert.ok(options?.sharedDir)
+            assert.ok(options?.sharedDir && options.reposDir)
+            assert.equal(
+              options.scratchDir,
+              undefined,
+              'a reviewer container has no writable scratch mount',
+            )
             mounts.push(options)
             modes.push(statSync(join(options.sharedDir, 'code-graph.sqlite')).mode & 0o777)
-            return hostBashSession(t, options)
+            return hostBashSession(t, options).session
           },
         }),
         profiles: [synthProfile({ baseUrlFor: () => `${origin}/v1` } as never, 's', 'synth', 100)],
@@ -260,6 +211,7 @@ test('the reviewer resolves a multi-file caller / callee chain on the pinned com
   assert.match(bash!.description!, /kovo-graph overview\|symbols\|callers/)
   assert.deepEqual(run.modes, [0o444], 'the published graph is read-only')
   assert.ok(run.events.includes('post_loop_review.code_graph'), run.events.join(' '))
+  assert.ok(run.mounts.length > 0)
   for (const m of run.mounts) {
     assert.ok(!existsSync(m.reposDir!), 'the exported tree is removed at close')
     assert.ok(!existsSync(m.sharedDir!), 'the plane is removed at close')
@@ -277,8 +229,9 @@ test('blindness: later commits, the working tree, live scratch and board files n
     'kovo-run --prove bola <<\'EOF\'\nkovo.prove({})\nEOF\necho "exit=$?"',
     `grep -rlaF ${LEAK} /repos /kovo-shared; echo "exit=$?"`,
     'ls /kovo-shared',
+    'ls -d /kovo-scratch',
   ])
-  const [symbols, files, db, build, board, prove, sweep, plane] = run.outputs
+  const [symbols, files, db, build, board, prove, sweep, plane, scratch] = run.outputs
   assert.match(symbols!, new RegExp(`no symbols matching ${LEAK}`))
   assert.deepEqual(
     files!.split('\n').filter(line => line.includes('src/')),
@@ -293,8 +246,10 @@ test('blindness: later commits, the working tree, live scratch and board files n
   for (const live of ['wire-index', 'shared-facts', 'confirmed-findings', 'source-routes'])
     assert.ok(!plane!.includes(live), `${live} is not on the reviewer plane`)
   assert.match(plane!, /code-graph\.sqlite/)
+  assert.match(scratch!, /No such file or directory/)
+  assert.ok(run.mounts.length > 0)
   for (const m of run.mounts)
-    for (const dir of [m.reposDir!, m.sharedDir!, m.scratchDir!])
+    for (const dir of [m.reposDir!, m.sharedDir!])
       for (const live of [f.liveRepo, f.liveScratch])
         assert.ok(!dir.startsWith(live), `${dir} is outside ${live}`)
 })

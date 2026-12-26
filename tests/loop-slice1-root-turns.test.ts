@@ -24,6 +24,7 @@ import {
 } from '../tools/run-viewer/ui/run-timeline/chat-feed.ts'
 import {
   argumentsPreview,
+  atomStatus,
   chatBlocks,
   hasRunningRow,
   keyAction,
@@ -534,8 +535,8 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
   assert.deepEqual(
     loop.map(({ name, status, action }) => [name, status.tone, action.kind]),
     [
-      ['Continuous loop', 'failed', 'toggle'],
-      ['Root (1 turn)', 'failed', 'open_chat'],
+      ['Continuous loop', 'has_failure', 'toggle'],
+      ['Root (1 turn)', 'has_failure', 'open_chat'],
     ],
   )
   assert.deepEqual(keyAction(rows, 'root', 'Enter'), { kind: 'open_chat', agentId: 'root' })
@@ -559,6 +560,20 @@ const call = (startedAt: number, state: LoopStepRow['state']): ChatStep => ({
   },
 })
 const took = (durationMs: number) => ({ kind: 'succeeded', durationMs }) as const
+
+test('a non-zero exit is its own status, neither ok nor failed', () => {
+  const exited = (code: number) => atomStatus({ state: took(5), result: { kind: 'exit', code } })
+  assert.deepEqual(exited(0), { tone: 'ok', label: 'ok' })
+  assert.deepEqual(exited(1), { tone: 'partial', label: 'exit 1' })
+  assert.deepEqual(exited(2), { tone: 'partial', label: 'exit 2' })
+  const error = { name: 'Error', code: null, message: 'boom' }
+  const failed = { kind: 'failed', durationMs: 5, error } as const
+  assert.deepEqual(atomStatus({ state: failed }), { tone: 'failed', label: 'failed' })
+  assert.deepEqual(atomStatus({ state: failed, result: { kind: 'exit', code: 1 } }), {
+    tone: 'failed',
+    label: 'failed',
+  })
+})
 
 test('only calls whose recorded times overlap are grouped', () => {
   const groups = (...steps: ChatStep[]) =>
@@ -597,7 +612,7 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
         if (down) throw new Error('The server answered 500.')
         const all = Array.from({ length: count }, (_, index) => turnAt(index + 1))
         return {
-          ...{ opening: [], closing: [] },
+          ...{ opening: [], closing: [], review: null },
           turnCount: count,
           turns: all.slice(start, end ?? undefined),
         }

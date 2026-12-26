@@ -63,6 +63,7 @@ import {
   CLEAN_S0_HEAP,
   resetOrReuseWarmPod,
   resetWarmPod,
+  takeDbBaselines,
 } from '../src/server/runtime/lab/lab-fork-warm-pod.ts'
 import type {
   ForkWriteSurface,
@@ -143,6 +144,9 @@ const hostStaged = (file: string, s0File: string): SqliteForkStore => ({
   journals: 'beside_file',
 })
 
+/** The post-boot copy a reset puts back over `file`. */
+const baselineOf = (file: string): string => `${file}.kovo-post-boot`
+
 const execFileAsync = promisify(execFile)
 
 /** The snapshot store of one fork's clone volumes, each a host directory: only the container around its helper is fake. */
@@ -222,6 +226,8 @@ function lab(
   writeSurface: ForkWriteSurface,
   store = hostStaged,
   mountOf: ((t: TestContext) => ReturnType<typeof clonedData>) | null = null,
+  /** Breaks the reset point of the fork's database `file`, once it was taken (at the round's first hop). */
+  damage: (file: string) => void = () => {},
 ) {
   const mounted: ReturnType<typeof clonedData>[] = []
   const forks: { checkedOut: number; disposed: number } = { checkedOut: 0, disposed: 0 }
@@ -237,7 +243,10 @@ function lab(
         if (clone !== undefined) mounted.push(clone)
         const server = createServer((req, res) => {
           const sql = ROUTES[req.url ?? '']
-          if (sql !== undefined) execSql(file, sql)
+          if (sql !== undefined) {
+            damage(file)
+            execSql(file, sql)
+          }
           if (clone !== undefined && req.url === '/upload') {
             appendFileSync(join(clone.data, 'seed'), '+round')
             writeFileSync(join(clone.data, 'upload'), 'round')
@@ -553,19 +562,15 @@ describe('M4: the digest covers key counters and the declared catalog', () => {
 
   it('a reset that leaves a burnt key, or a round that ran DDL, is a cold fork', async t => {
     // The row goes back, `sqlite_sequence` does not.
-    const partial = (file: string): SqliteForkStore => {
-      const s0File = `${file}.partial`
-      copyFileSync(file, s0File)
-      execSql(s0File, "UPDATE sqlite_sequence SET seq = 99 WHERE name = 'notes'")
-      return hostStaged(file, s0File)
-    }
-    const burnt = lab(t, NO_MOUNTS, partial)
+    const partial = (file: string) =>
+      execSql(baselineOf(file), "UPDATE sqlite_sequence SET seq = 99 WHERE name = 'notes'")
+    const burnt = lab(t, NO_MOUNTS, hostStaged, null, partial)
     await burnt.explore('/touch', 'POST')
     assert.equal(burnt.count('explore_reset_unverified'), 1, String(burnt.counters))
     assert.equal(burnt.forks.disposed, 1)
 
-    // SQLite's backup undoes DDL as well, so only a store whose S_0 copy is gone shows it.
-    const stuck = lab(t, NO_MOUNTS, file => hostStaged(file, `${file}.gone`))
+    // SQLite's backup undoes DDL as well, so only a store whose post-boot copy is gone shows it.
+    const stuck = lab(t, NO_MOUNTS, hostStaged, null, file => rmSync(baselineOf(file)))
     await stuck.explore('/migrate', 'GET')
     assert.equal(stuck.count('explore_pod_reset'), 0, String(stuck.counters))
     assert.equal(stuck.count('explore_spent.db_rows_changed'), 1)
@@ -595,8 +600,9 @@ describe('M4: SQLite goes back in place, or the fork goes cold', { concurrency: 
       assert.equal(app.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok')
       assert.throws(() => app.prepare('SELECT * FROM made'), /no such table/)
 
-      app.exec("BEGIN IMMEDIATE; INSERT INTO notes (body) VALUES ('held')")
       const port = openForkWarmReset(exec, { kind: 'sqlite', store: hostStaged(file, s0File) })
+      await takeDbBaselines(port, live())
+      app.exec("BEGIN IMMEDIATE; INSERT INTO notes (body) VALUES ('held')")
       const refused = await resetWarmPod(port.kind === 'bound' ? port : assert.fail(), live())
       assert.match(refused.kind === 'cold_fork' ? refused.reason : 'reset', /SQLITE_BUSY/)
       app.exec('ROLLBACK')

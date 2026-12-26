@@ -113,7 +113,7 @@ const resetPort = (reset: (signal: AbortSignal) => Promise<void>): WarmPodResetP
     {
       kind: 'cloned_db',
       engine: 'mariadb',
-      resetToTemplate: reset,
+      restore: { kind: 'frozen_s0', resetToTemplate: reset },
       journal: {
         kind: 'journal_attested',
         journal: { engine: 'mariadb', container: 'fork-db', client: ['mariadb'] },

@@ -1,4 +1,4 @@
 {
   "id": "c23-fp-cors-samesite-lax-no-browser-witness",
-  "signature": "proof_receipt/none:receipt_unbuildable"
+  "signature": "universal_impact/header_contract:cors_browser_cross_origin_read_blocked+cors_browser_witness_leaf_mismatch+cors_browser_witness_missing"
 }

@@ -131,7 +131,7 @@ test('each settled review keeps its own result, its time and what was prepared f
   const run = live.s.storage.run(live.s.runId)
   assert.deepEqual(
     [reviewers?.model, reviewers?.lanes, reviewers?.budget.limitUsd, reviewers?.budget.spentUsd],
-    ['scripted', run.workerConcurrency, run.budgetUsd, run.spentUsd],
+    ['scripted', 1, run.budgetUsd, run.spentUsd], // one lane per case, whatever the run's worker width
   )
   const bodies = live.events.map(event => (event.detail as { body?: Record<string, unknown> }).body)
   const written = bodies.find(body => body?.['kind'] === 'case_files_written')

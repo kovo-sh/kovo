@@ -1283,6 +1283,8 @@ DOCKER_FIDELITY_PATHS_RE+='|packages/cli/assets/docker-compose\.yml|src/server/d
 DOCKER_FIDELITY_PATHS_RE+='|src/server/core/scratch/shared-plane-files\.ts|src/server/verify/coding-prove/prove-shared-plane\.ts'
 DOCKER_FIDELITY_PATHS_RE+="|src/server/engine/coding-swarm/(run-artifacts|spill-output|seam-surface)\.ts|${DOCKER_FIDELITY_TEST//./\\.})$"
 WARM_FORK_DOCKER_TEST="tests/ffr-warm-resets-pg-docker.test.ts"
+# Every image that suite starts (it never pulls): a pool node without one gives no verdict instead of a failure.
+WARM_FORK_DOCKER_IMAGES="postgres:16-alpine postgres:12-alpine node:24-bookworm-slim"
 WARM_FORK_DOCKER_PATHS_RE='^src/server/runtime/lab/(lab-fork-warm-pod|lab-fork-write-surface'
 WARM_FORK_DOCKER_PATHS_RE+='|lab-fork-shared-mounts|lab-fork-launch-pipeline)\.ts$'
 
@@ -1290,7 +1292,8 @@ WARM_FORK_DOCKER_PATHS_RE+='|lab-fork-shared-mounts|lab-fork-launch-pipeline)\.t
 # infra fault, no verdict) on a host fault (git diff, node pin helper, cd), else the suite's exit code (a boundary
 # diff with Docker present but no suite in the merged tree fails closed).
 # A warm-fork lab runtime diff (WARM_FORK_DOCKER_PATHS_RE) first runs the real PostgreSQL reset suite, whatever the
-# state of the kovo-worker image: no Docker daemon is 75 there (never a skip), and its failure returns at once.
+# state of the kovo-worker image, on a pool node when this host has no Docker daemon (lib/merge-docker-suite.mts; no
+# node is 75, never a skip), and its failure returns at once.
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
   local dir="$1" base_sha="$2" tip_sha="$3" rc=0 files touched wf_touched
@@ -1325,17 +1328,21 @@ run_docker_fidelity() {
   }
   wf_touched="$(printf '%s\n' "$files" | grep -E "$WARM_FORK_DOCKER_PATHS_RE" | head -n 4 | paste -sd, - || true)"
   if [[ -n "$wf_touched" ]]; then
-    if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
-      echo "merge-stream: warm-fork runtime diff (${wf_touched}) needs ${WARM_FORK_DOCKER_TEST} but this host has no" \
-        "Docker daemon; failing closed with no verdict (infra fault)" >&2
-      return 75
-    fi
     if [[ ! -f "${dir}/${WARM_FORK_DOCKER_TEST}" ]]; then
       echo "merge-stream: ${WARM_FORK_DOCKER_TEST} missing from the merged tree; failing closed" >&2
       return 1
     fi
     echo "== merge-stream: warm-fork docker resets (${wf_touched})" >&2
-    run_pinned_docker_suite "$WARM_FORK_DOCKER_TEST" || rc=$?
+    if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+      run_pinned_docker_suite "$WARM_FORK_DOCKER_TEST" || rc=$?
+    elif [[ -f "${SCRIPT_DIR:-}/lib/merge-docker-suite.mts" ]]; then
+      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --root "$dir" --images "$WARM_FORK_DOCKER_IMAGES" \
+        --test "$WARM_FORK_DOCKER_TEST" >&2 || rc=$?
+    else
+      echo "merge-stream: no Docker daemon here and no merge-docker-suite.mts beside this script; no verdict" \
+        "(infra fault)" >&2
+      rc=75
+    fi
     if (( rc != 0 )); then
       echo "merge-stream: warm-fork docker resets (${WARM_FORK_DOCKER_TEST}) exited ${rc}" >&2
       return "$rc"

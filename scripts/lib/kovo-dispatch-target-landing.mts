@@ -125,7 +125,10 @@ export async function landRowsOnTarget(
   return changed ? { exitCode: finalExitCode(res.rows.map(r => r.exit)), rows: res.rows } : res
 }
 
-/** --promote-main: ONE authoritative merge-stream.sh of the fully wired integration branch, only when all jobs are green. */
+/**
+ * --promote-main: ONE authoritative merge-stream.sh of the fully wired integration branch, only when all jobs are green
+ * AND landed. `unlanded` names the jobs that exited 0 without landing (handoff_override): the target lacks their work.
+ */
 export async function promoteTargetToMain(
   opts: Pick<DispatchOpts, 'promoteMain' | 'targetBranch'>,
   exitCode: number,
@@ -134,11 +137,13 @@ export async function promoteTargetToMain(
     env,
     deps,
     say,
+    unlanded,
   }: {
     repoRoot: string
     env: Env
     deps: Pick<DispatchDeps, 'git' | 'mergeSpawnSync'>
     say: Say
+    unlanded: readonly string[]
   },
 ): Promise<number> {
   if (!opts.promoteMain) return exitCode
@@ -148,6 +153,12 @@ export async function promoteTargetToMain(
       `[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=not-all-jobs-green exit=${exitCode}`,
     )
     return exitCode
+  }
+  if (unlanded.length > 0) {
+    say(
+      `[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=unlanded-jobs unlanded=${unlanded.join(',')}`,
+    )
+    return 1
   }
   if (!(await syncTarget(ref, repoRoot, { git: deps.git ?? defaultGit, env, say })).ok) {
     say(`[kovo-dispatch] PROMOTE_MAIN_SKIPPED target=${ref} reason=target-sync-failed`)

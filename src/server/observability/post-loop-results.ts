@@ -10,13 +10,8 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { isSqliteBusyError } from '../core/result/stage-result.ts'
-import {
-  cleanTexts,
-  GRAPH_STEP,
-  type Clean,
-  type CloseTrace,
-  type PostLoopPass,
-} from './post-loop-review.ts'
+import type { PostLoopPass } from './post-loop-passes.ts'
+import { cleanTexts, type Clean, type CloseTrace } from './post-loop-review.ts'
 import { bare, failed, timed } from './post-loop-verdict-records.ts'
 import {
   describeError,
@@ -294,7 +289,7 @@ function contentsOf(report: ReportFacts, reportId: string): ReportContents {
 /** `partially_recorded`: nothing recorded failed, but something left no record, so success is not claimed. */
 export interface PostLoopSpan {
   readonly kind: 'recorded'
-  readonly outcome: 'succeeded' | 'failed' | 'partially_recorded'
+  readonly outcome: 'running' | 'succeeded' | 'failed' | 'partially_recorded'
   readonly startedAt: number
   readonly endedAt: number
 }
@@ -429,6 +424,8 @@ export function buildPostLoopResults(
   clean: Clean,
 ): {
   readonly step: PostLoopResults
+  /** The step within one close. */
+  readonly stateIn: (attemptId: string) => PostLoopResults['state']
   readonly closeStepFailed: boolean
   readonly lostByAttempt: ReadonlyMap<string, number>
   readonly unreadableRecords: number
@@ -436,16 +433,24 @@ export function buildPostLoopResults(
   const { results, lostByAttempt, unreadableRecords } = readResults(events)
   const steps = results.map(result => rowOf(result, clean))
   const latest = results.at(-1)?.attemptId
-  const complete = isComplete(
-    results.filter(({ attemptId }) => attemptId === latest).map(({ body }) => body),
-  )
-  const failure = steps.some(({ state }) => state.kind === 'failed')
-  const state = spanOver(
-    steps.map(({ startedAt, state: { durationMs } }) => ({ startedAt, durationMs })),
-    failure ? 'failed' : complete ? 'succeeded' : 'partially_recorded',
-  )
+  /** Over `rows`; complete when the close `attemptId` is. */
+  const stateOver = (rows: readonly PostLoopResultRow[], attemptId: string | undefined) => {
+    const own = results.filter(result => result.attemptId === attemptId)
+    const failure = rows.some(({ state }) => state.kind === 'failed')
+    const complete = isComplete(own.map(({ body }) => body))
+    return spanOver(
+      rows.map(({ startedAt, state: { durationMs } }) => ({ startedAt, durationMs })),
+      failure ? 'failed' : complete ? 'succeeded' : 'partially_recorded',
+    )
+  }
+  const state = stateOver(steps, latest)
   return {
     step: { ...WRITE_RESULTS, state, steps },
+    stateIn: attemptId =>
+      stateOver(
+        steps.filter(row => row.attemptId === attemptId),
+        attemptId,
+      ),
     closeStepFailed: results.some(
       ({ body }) => body.kind === 'status_set' && body.stepsFailed.length > 0,
     ),
@@ -495,7 +500,7 @@ const passIsComplete = ({ disconnect, prepare, skipped, review }: PostLoopPass):
   disconnect.every(reached) &&
   (skipped !== null ||
     (review.kind === 'succeeded' &&
-      prepare.every(step => step.name === GRAPH_STEP || reached(step))))
+      prepare.every(step => step.key === 'code_graph' || reached(step))))
 
 /**
  * The whole phase over its five steps. Any failure of any close marks it, however many leads went well. It succeeds only
@@ -508,6 +513,7 @@ export function rollUpPhase(
     step: results,
     closeStepFailed,
   }: Pick<ReturnType<typeof buildPostLoopResults>, 'step' | 'closeStepFailed'>,
+  isLive: boolean,
 ): PostLoopSpan | NotRecorded {
   const outcomes = [chosen, results].map(({ state }) =>
     state.kind === 'recorded' ? state.outcome : null,
@@ -532,7 +538,7 @@ export function rollUpPhase(
       ...passSteps,
       ...passes.flatMap(({ leads }) => leads),
     ],
-    failure ? 'failed' : complete ? 'succeeded' : 'partially_recorded',
+    failure ? 'failed' : isLive ? 'running' : complete ? 'succeeded' : 'partially_recorded',
   )
 }
 type PostLoopRow = Pick<PostLoopResultRow, 'attemptId' | 'startedAt'> & {

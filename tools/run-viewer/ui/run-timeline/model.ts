@@ -9,16 +9,18 @@ import type {
 } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
+import { postLoopRows, reviewTitleOf } from './post-loop-rows.ts'
 
 type Phase = RunTimeline['phases'][number]
 type Atom = TimelineStepPage['row']
 type LoopPhase = Extract<Phase, { kind: 'loop' }>
 type LoopEnd = LoopPhase['ends'][number]
 type LoopEndResult = NonNullable<LoopEnd['steps'][number]['result']>
-/** Turn-0 and the post-loop review: phase, step, atomic step. */
-type StepPhase = Exclude<Phase, LoopPhase>
+/** Turn-0: phase, step, atomic step. */
+type StepPhase = Extract<Phase, { kind: 'built' }>
 type Step = StepPhase['steps'][number]
 type GroupState = Step['state'] | StepPhase['state']
+type TurnZeroAtom = Step['steps'][number]
 
 /** Rows open when the URL does not say. Empty: every phase and step starts collapsed. */
 const DEFAULT_OPEN: readonly string[] = []
@@ -41,8 +43,9 @@ export function withRowOpen(open: ReadonlySet<string>, id: string, isOpen: boole
   return next
 }
 
+/** `failed`: the row itself failed. `has_failure`: only something under it did. */
 export interface RowStatus {
-  readonly tone: 'ok' | 'failed' | 'running' | 'partial' | 'none'
+  readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none'
   readonly label: string
 }
 
@@ -64,7 +67,7 @@ export interface TimelineRow {
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
-  /** What came of it, in the continuous loop; null for the rows of every other phase. */
+  /** What came of it; null for Turn-0's rows, and for a step that only has a status. */
   readonly result: string | null
   readonly time: RowTime
   readonly action:
@@ -76,7 +79,15 @@ export interface TimelineRow {
 
 type StepRow = Atom | ChatStep['row']
 
-export function atomStatus({ state }: Pick<StepRow, 'state'>): RowStatus {
+/** A command that ran and exited non-zero is neither ok nor failed: its exit code is its status. */
+export function atomStatus({
+  state,
+  result,
+}: Pick<StepRow, 'state'> & {
+  readonly result?: StepResult | LoopEndResult | null
+}): RowStatus {
+  if (state.kind === 'succeeded' && result?.kind === 'exit' && result.code !== 0)
+    return { tone: 'partial', label: resultLabel(result) }
   switch (state.kind) {
     case 'running':
       return { tone: 'running', label: 'running' }
@@ -84,6 +95,8 @@ export function atomStatus({ state }: Pick<StepRow, 'state'>): RowStatus {
       return { tone: 'ok', label: 'ok' }
     case 'failed':
       return { tone: 'failed', label: 'failed' }
+    case 'not_run':
+      return { tone: 'none', label: 'not run' }
     case 'did_not_finish':
       return { tone: 'failed', label: state.label }
     case 'stopped':
@@ -233,7 +246,7 @@ export function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): 
     case 'succeeded':
       return { tone: 'ok', label: 'ok' }
     case 'failed':
-      return { tone: 'failed', label: 'has failure' }
+      return { tone: 'has_failure', label: 'has failure' }
     case 'partially_recorded':
       return { tone: 'partial', label: 'partly recorded' }
     case 'stopped':
@@ -252,6 +265,7 @@ export function atomTime({
       return { kind: 'recorded', startedAt, end: { kind: 'running' } }
     case 'succeeded':
     case 'failed':
+    case 'not_run':
     case 'stopped':
       return { kind: 'recorded', startedAt, end: { kind: 'at', at: startedAt + state.durationMs } }
     case 'did_not_finish':
@@ -261,7 +275,7 @@ export function atomTime({
   }
 }
 
-function groupTime(state: GroupState, atoms: readonly Atom[]): RowTime {
+function groupTime(state: GroupState, atoms: readonly TurnZeroAtom[]): RowTime {
   if (state.kind !== 'recorded') return { kind: 'none' }
   const { startedAt, endedAt } = state
   if (endedAt !== null) return { kind: 'recorded', startedAt, end: { kind: 'at', at: endedAt } }
@@ -355,6 +369,7 @@ export function timelineRows(
 ): TimelineRow[] {
   return phases.flatMap((phase): TimelineRow[] => {
     if (phase.kind === 'loop') return loopRows(phase, open)
+    if (phase.kind === 'post_loop') return postLoopRows(phase, open)
     const phaseRow: TimelineRow = {
       id: phase.key,
       level: 1,
@@ -386,7 +401,7 @@ export function timelineRows(
 const phaseTime = (phase: StepPhase): RowTime =>
   groupTime(
     phase.state,
-    phase.steps.flatMap((step): readonly Atom[] => step.steps),
+    phase.steps.flatMap(step => step.steps),
   )
 
 /** The time range every bar shares. It covers all recorded steps, so opening a row never moves a bar. */
@@ -398,7 +413,11 @@ export interface TimeAxis {
 /** Null when the run recorded no step. */
 export function timeAxis(phases: RunTimeline['phases'], now: number): TimeAxis | null {
   const times = phases.map(phase =>
-    phase.kind === 'loop' ? spanTime(phase.state) : phaseTime(phase),
+    phase.kind === 'loop'
+      ? spanTime(phase.state)
+      : phase.kind === 'post_loop'
+        ? postLoopRows(phase, new Set())[0]!.time
+        : phaseTime(phase),
   )
   const recorded = times.flatMap(time => (time.kind === 'recorded' ? [time] : []))
   if (!recorded.length) return null
@@ -430,8 +449,21 @@ export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
   phases.some(phase => {
     if (phase.kind === 'loop')
       return phase.state.kind === 'recorded' && phase.state.end.kind === 'running'
+    if (phase.kind === 'post_loop') return phase.closes.some(close => close.live)
     return phase.steps.some(step => step.steps.some(atom => atom.state.kind === 'running'))
   })
+
+/** What the chat beside the table is called: an agent's name, or the lead under review. */
+export const chatTitleOf = (phases: RunTimeline['phases'], id: string): string =>
+  phases
+    .map(phase =>
+      phase.kind === 'loop'
+        ? phase.agents.find(agent => agent.id === id)?.name
+        : phase.kind === 'post_loop'
+          ? reviewTitleOf(phase, id)
+          : undefined,
+    )
+    .find(name => name !== undefined) ?? id
 
 export type KeyAction =
   | { readonly kind: 'focus'; readonly id: string }
@@ -486,6 +518,7 @@ export type ChatBlock =
   | ({ readonly kind: 'updates' } & StepOf<'updates_read'>)
   | ({ readonly kind: 'model' } & StepOf<'model_asked'>)
   | ({ readonly kind: 'restart' } & StepOf<'context_restarted'>)
+  | ({ readonly kind: 'sent_back' } & StepOf<'verdict_sent_back'>)
   | { readonly kind: 'tools'; readonly calls: readonly ToolCallCard[] }
 /** A relayed call has a card of its own only when nothing says which shell command it ran in. */
 export interface ToolCallCard {
@@ -523,6 +556,9 @@ export function chatBlocks(steps: readonly ChatStep[]): ChatBlock[] {
         break
       case 'context_restarted':
         blocks.push({ kind: 'restart', row, detail })
+        break
+      case 'verdict_sent_back':
+        blocks.push({ kind: 'sent_back', row, detail })
         break
       case 'relayed_tool_called':
       case 'tool_called': {

@@ -9,8 +9,8 @@
  *   2. projects the blinded case file (a sealed effect from the ONE witness picked by host wire facts: an endpoint whose
  *      witness settled `abstain.label_intentionally_open` is never re-argued on another draw, no multi-draw conviction
  *      fishing) and draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
- *   3. hands the brief to ONE attorney conversation. At most `lanes` conversations (one sandbox each) are open at once:
- *      the dedicated-mount path of the sandbox pool has no bound of its own. No per-case step, turn or call cap exists;
+ *   3. hands the brief to ONE attorney conversation. At most `lanes` conversations are open at once
+ *      (the caller sizes it to the cases it can pay for; a container is held per command only). No per-case step, turn or call cap exists;
  *      the pass ends at the caller's `signal` (its registered wall). Each case settles on its own: one still arguing
  *      or still waiting when the wall aborts is `unsettled.wall_exhausted`, one whose conversation, claim check or
  *      settlement throws is `faulted.lead_fault` (`host-review-fault.ts`: a host error is never a model abstain), and
@@ -221,7 +221,7 @@ export interface Tier2JudgedPass {
   readonly liveness: SourceLiveness
   readonly random: HostRandomSource
   readonly secrets: readonly NamedSecret[]
-  /** Attorney sandboxes open at once (the run's worker lanes); further leads wait, none is dropped. */
+  /** Conversations open at once; further leads wait, none is dropped. */
   readonly lanes: number
   /** Aborts at the run's registered `maxDurationMs` wall (or the run's own abort). */
   readonly signal: AbortSignal
