@@ -104,8 +104,6 @@ export declare function enqueueBranch(
   opts?: {
     readonly file?: string
     readonly env?: Record<string, string | undefined>
-    /** The checkout holding the branch and its early-start record (default: the process cwd). */
-    readonly repo?: string
   },
 ): MergeTrainTicket & {
   /** Did this call admit (or re-arm) the ticket? */

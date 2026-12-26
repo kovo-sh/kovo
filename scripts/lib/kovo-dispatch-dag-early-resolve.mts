@@ -16,11 +16,10 @@ import {
   clearEarlyStart,
   commitOf,
   plainGit,
-  resolveCommand,
-  recordedStartIn,
-  unresolvedStart,
+  readEarlyStart,
 } from './kovo-dispatch-dag-early-record.mts'
 import { replayOwnChange, type Git } from './kovo-dispatch-dag-early-replay.mts'
+import { resolveCommand } from './unlanded-upstream-guard.mts'
 
 export type Resolved =
   | { readonly kind: 'none' }
@@ -58,20 +57,14 @@ export function resolveEarlyStart(git: Git, at: ResolveInput): Resolved {
   }
   if (answer && tip !== answer.tip) return kept(`${answer.tip} is not the head of ${branch}`)
   const cmd = `\`${resolveCommand(repoRoot, branch)} --resolved $(git rev-parse ${branch})\``
-  let read = unresolvedStart(git, repoRoot, branch, tip)
+  const read = readEarlyStart(git, repoRoot, branch)
   if (read.kind === 'none') return read
   if (read.kind === 'unreadable') {
-    const { why } = read
-    // The start base is also in the branch's own history, unless the branch was rebuilt without it.
-    read = tip === null ? { kind: 'none' } : recordedStartIn(git, repoRoot, tip)
-    if (read.kind === 'unreadable') return kept(`git cannot read the history: ${read.why}`)
-    if (read.kind === 'none') {
-      if (tip === null || answer?.ownBase === null) return drop({ kind: 'cleared' })
-      return kept(
-        `its record is unreadable (${why}) and its history names no start base. Check that ` +
-          `\`git diff main...${branch}\` is only its own change, then run ${cmd} without --own-base`,
-      )
-    }
+    if (tip === null || answer?.ownBase === null) return drop({ kind: 'cleared' })
+    return kept(
+      `its record is unreadable (${read.why}). Check that \`git diff main...${branch}\` is only its own change, ` +
+        `then run ${cmd} without --own-base`,
+    )
   }
   let ownBase: string | null = null
   if (answer) {
@@ -124,8 +117,7 @@ export function resolveBeforeDispatch(
   const { git, say } = deps
   for (const { stream, targetMirror } of opts.jobs ?? []) {
     const branch = `${deps.branchPrefix}${stream}`
-    const tip = commitOf(git, repoRoot, `refs/heads/${branch}`)
-    if (targetMirror || unresolvedStart(git, repoRoot, branch, tip).kind === 'none') continue
+    if (targetMirror || readEarlyStart(git, repoRoot, branch).kind === 'none') continue
     const probe = deps.claim(stream)
     if (!('claim' in probe)) {
       say(`[kovo-dispatch] EARLY_START_REPLAY_SKIPPED_OWNED job=${stream} owner=${probe.owner}`)

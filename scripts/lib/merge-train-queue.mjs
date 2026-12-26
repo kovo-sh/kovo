@@ -62,7 +62,6 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { signalDrainerWake } from './drainer-wake.mts'
-import { earlyStartRefusal } from './kovo-dispatch-dag-early-record.mts'
 import { processCodeFreshness } from './merge-train-code-freshness.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
@@ -347,17 +346,10 @@ const pidAliveIn =
  * conclusive pre-enqueue check FAILED is refused unchanged (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`); every admitted
  * ticket carries its head's typed `preEnqueue` fact (`unverified` gates solo; `--status` shows it).
  * A new head over a live in-flight claim records that claim (`supersededClaim`, merge-train-superseded-claim.mts).
- * A head that may still hold unlanded upstream code of an early start in `repo` is refused unchanged
- * (`ENQUEUE_REFUSED_EARLY_START`, kovo-dispatch-dag-early-record.mts).
  */
 export function enqueueBranch(
   ticket,
-  {
-    file = queuePath(),
-    now = () => new Date().toISOString(),
-    env = process.env,
-    repo = process.cwd(),
-  } = {},
+  { file = queuePath(), now = () => new Date().toISOString(), env = process.env } = {},
 ) {
   const { branch, sha } = ticket
   if (!branch || typeof branch !== 'string') throw new Error('enqueueBranch: branch is required')
@@ -389,11 +381,9 @@ export function enqueueBranch(
     throw new Error(
       'enqueueBranch: movedHeadBinding must bind this branch and excludes repair / remerge bindings',
     )
-  const early = earlyStartRefusal(repo, branch, sha)
   return withQueue(file, q => {
     const at = now()
     const cur = q.entries.find(e => e.branch === branch)
-    if (early) return (log(early), { branch, sha, ...cur, enqueued: false, refused: early })
     // A bound re-enqueue re-checks its park decision HERE, under the lock: an orphan repair dispatched before an
     // operator parked the ticket (merge-train-repair-binding), or a moved head read off a failed ticket an operator
     // dropped / parked since (merge-train-moved-head-binding), never re-arms it.
@@ -1281,7 +1271,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           remergeBinding,
           rearm,
         },
-        { file, repo },
+        { file },
       )
       if (attempt.kind === 'ticket') {
         ticket = attempt.ticket
@@ -1412,8 +1402,6 @@ export async function cli(argv) {
     const standing = preEnqueueStanding(queueStateDir(), o.branch, sha) // a FAIL head never re-checks: new sha
     if (standing.kind === 'refused')
       return (process.stderr.write(`merge-train: ${standing.line}\n`), 1)
-    const early = earlyStartRefusal(repo, o.branch, sha) // before the paid check; enqueueBranch re-checks the final head
-    if (early) return (process.stderr.write(`merge-train: ${early}\n`), 1)
     const rearm = rearmRefusal(current, sha, mainHead(repo), MAIN_MOVED_REARM) // enqueueBranch would no-op: say so
     if (rearm.kind === 'refused') return (process.stderr.write(`merge-train: ${rearm.line}\n`), 1)
     // --kernel-post-review: the dispatcher's R3-05 async lane (stamp + fast-forward) before the pre-enqueue check.
@@ -1462,7 +1450,7 @@ export async function cli(argv) {
       landing: DEFAULT_LANDING,
       repairBinding: repairBindingFor(process.env, o.branch), // set only inside an orphan repair's process tree
     }
-    const r = enqueueBranch(ticket, { repo })
+    const r = enqueueBranch(ticket)
     // A docs-only ticket skips the priority line: it lands through the operator fast lane (merge-batch-docs-lane.mts).
     const fast =
       docs.kind === 'docs-only' && r.enqueued === true

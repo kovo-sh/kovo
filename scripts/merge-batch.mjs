@@ -111,6 +111,7 @@ import { preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { resolvePending } from './lib/merge-batch-pin.mts'
 import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
+import { findUnlandedUpstreams, formatUnlandedUpstream } from './lib/unlanded-upstream-guard.mts'
 import { blameBranchDefect } from './lib/merge-batch-defect-blame.mts'
 import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
@@ -343,25 +344,28 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   }
   const startBase = revParse(repo, opts.base)
   if (!startBase) throw new Error(`base ref '${opts.base}' does not resolve to a commit`)
-  // Superseded-content reverts (stale-revert-guard.mts): blamed before any gate; a git fault never lands nor blames.
-  const staleRevertClear = (base) => (b) => {
-    return foldInfraVerdict(findStaleReverts({ repo, target: base, tip: b.sha }), {
+  // Superseded-content reverts (stale-revert-guard.mts) and code of an unlanded upstream (unlanded-upstream-guard.mts):
+  // blamed before any gate; a git fault never lands nor blames.
+  const contentClear = (find, format) => (target) => (b) => {
+    return foldInfraVerdict(find({ repo, base: opts.base, target, branch: b.name, tip: b.sha }), {
       inconclusive: (f, detail) => { fault([b], 'gate', f, detail); return false },
       conclusive: (found) => {
         if (!found.length) return true
-        const note = found.map(formatStaleRevert).join('; ')
+        const note = found.map(format).join('; ')
         say(`merge-batch: ${b.name} ${short(b.sha)} blocked: ${note}`)
         set(b.name, 'GATE_FAILED', b.sha, note)
         return false
       },
     })
   }
+  const staleRevertClear = contentClear(findStaleReverts, formatStaleRevert)
+  const upstreamsLanded = contentClear(findUnlandedUpstreams, formatUnlandedUpstream)
   /** Preflight `names` on `base`: the members that may gate, in compose order; every other one gets its row here. */
   async function preflight(names, base) {
     const resolved = resolvePending(names, opts.pins, { ref: opts.base, sha: base }, { set, fault, // pins: claimed SHAs
       revParse: (ref) => revParse(repo, ref), ancestry: (a, b) => ancestry(repo, a, b) })
     // Lead (critical / drum) members compose first: a conflicting piggybacked ticket is the one deferred (merge-batch-piggyback.mts).
-    const pending = leadsFirst(resolved.filter(staleRevertClear(base)), rawOpts), ready = []
+    const pending = leadsFirst(resolved.filter(staleRevertClear(base)).filter(upstreamsLanded(base)), rawOpts), ready = []
     if (!pending.length) return ready
     const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-pre-'))
     rmSync(wt, { recursive: true, force: true })

@@ -24,6 +24,8 @@
  *      `infraFaults` and the gate log, merge-train-queue `markFailed` / `verdictPatch`) with zero failing tests, no
  *      FAIL phase and no unnamed failure (`no_verdict`). Any failed gate phase other than the fast-test phase is
  *      unattributable.
+ * A head that holds code of an upstream that has not landed is refused too (`unlanded_upstream`,
+ * unlanded-upstream-guard.mts).
  * The landing then takes merge-batch's own path: `buildTip` (main + head), the landing publisher (flocked
  * `fastForward` with the main-red.lock check, plain non-force push when the train pushes) settling the ticket `landed`
  * with its `landedSha` inside `onLanded`, the moment the landing is final (the landing record red-revert bisects: the
@@ -73,6 +75,7 @@ import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import { gateLogFailedTests } from './pre-enqueue-refail.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { landingRevertedOn } from './stale-revert-guard.mts'
+import { findUnlandedUpstreams, formatUnlandedUpstream } from './unlanded-upstream-guard.mts'
 
 export const FORCE_LAND_LEDGER_FILE = 'force-land.jsonl'
 const BASE = 'main'
@@ -479,6 +482,19 @@ export async function forceLandCli(
   }
   const t = check.ticket
   const baseSha = gitIn(repo, ['rev-parse', '--verify', `refs/heads/${BASE}^{commit}`]).out
+  const upstreams = findUnlandedUpstreams({ repo, base: BASE, target: baseSha, branch, tip: t.sha })
+  if (upstreams.kind === 'inconclusive')
+    return refuse(
+      'unlanded_upstream',
+      upstreams.detail,
+      outcomeExitCode({
+        kind: 'infra_fault',
+        fault: upstreams.fault,
+        detail: upstreams.detail,
+      }),
+    )
+  if (upstreams.value.length)
+    return refuse('unlanded_upstream', upstreams.value.map(formatUnlandedUpstream).join('; '))
   const built = (await deps.loadBuildTip())(repo, baseSha, [{ name: branch, sha: t.sha }])
   // A compose git that named no verdict refuses retriably (exit 75), before any conflict verdict is read.
   const [f] = built.faults
