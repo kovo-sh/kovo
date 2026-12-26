@@ -6,7 +6,8 @@
  *    closed terminal, proven by wire provenance alone.
  * A receipt carries no attested fork, so its chain is closed instead: beside the arms the proof names, no credentialed
  * exchange was served. Residual: a create that files the object under a container both personas already share, named by an
- * opaque id, is not told from content; a chain with other reads, a `DELETE` and a `404` control are not claimed here.
+ * opaque id, is not told from content; so is an object its owner's one read before a `DELETE` already used up. A chain
+ * with other reads and a `404` control are not claimed here.
  */
 import {
   decodeRequestArgsMeta,
@@ -33,6 +34,8 @@ import { firstCreateMint } from '../support/first-sight.ts'
 import { clockArmOf, legacyClockBefore, strictlyBeforeByHostOrder } from '../support/host-order.ts'
 import { entriesView, refIn } from '../support/hydrated-entry-primitives.ts'
 import { readbackStateFingerprint } from '../support/json-leaves.ts'
+import { classifySessionBoundary } from '../support/session-boundary.ts'
+import { foldTranscriptEntryOutcome, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import {
   extractRequestAddressSurface,
   type RequestAddressSurface,
@@ -478,6 +481,15 @@ function isPublicSighting(e: Entry, term: Entry, secrets: readonly string[]): bo
   )
 }
 
+/** `rb` answers that its object is gone, and nothing in that answer says the reader's session was lost instead. */
+function answersGone(rb: Entry): boolean {
+  const outcome = foldTranscriptEntryOutcome(rb, decodeEntryRequest(rb))
+  const { responseHeaders, body = null } = rb.step
+  const session = { outcome, presentedCredential: true, responseHeaders, body }
+  const isGone = outcomeIsNotFound(outcome) && outcome.source === 'wire'
+  return isGone && classifySessionBoundary(session) !== 'boundary'
+}
+
 /**
  * The effect a composite receipt's terminal proves on an owner-planted object. `refused` names evidence against the
  * claim and is final for the receipt: no other arm may qualify the chain. `not_claimed` is a chain this core does not
@@ -614,7 +626,10 @@ export const plantedContentOf = (setup: Entry): readonly string[] => [
  *  - a read serves content the owner wrote in the create, as a whole leaf the prober never sent;
  *  - a write shows in the owner's later read of the object: the member that held what the owner wrote holds what the
  *    terminal sent, or the record moved since the same read before the terminal, to a state its create did not answer.
- *    An answer that does not show the object is unobserved state, never a change.
+ *    An answer that does not show the object is unobserved state, never a change;
+ *  - a `DELETE` shows in the owner's own read of the very target it named: served with the object before the terminal, and
+ *    the same wire request answered not-found after it. No sign of a lost session may explain that answer: no refusal of
+ *    the owner, and no earlier not-found to a credential-free caller of the same target.
  */
 export function evaluateCompositeAuthzTerminal<E extends Entry>(
   chain: OwnerPlantedChain<E>,
@@ -667,7 +682,23 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const ownerReadbacks = isEntryReadOperation(term)
     ? []
     : cited(post ?? []).filter(rb => isOwnerRead(rb) && before(term, rb))
-  const readback = ownerReadbacks.find(showsObject)
+  const shown = ownerReadbacks.find(showsObject)
+  // An owner read that still shows the object, or leaves it unobserved, outranks any that answers not-found.
+  const isDelete =
+    decodeEntryRequest(term).transport === 'rest' && requestOf(term).method === 'DELETE'
+  const gone =
+    isDelete && ownerReadbacks.length === 0
+      ? cited(post ?? []).find(
+          rb =>
+            isPlainMember(h, rb) &&
+            h.sameAccount(rb, setup) &&
+            isEntryReadOperation(rb) &&
+            entryRawPath(rb) === entryRawPath(term) &&
+            answersGone(rb) &&
+            before(term, rb),
+        )
+      : undefined
+  const readback = shown ?? gone
   const baseline =
     readback &&
     sealed.rows.find(({ e }) => {
@@ -694,14 +725,14 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const anonymous = strays.filter(e => h.isCredentialless(e))
   // The owner's own reads leave the object unobserved: none after the write shows it, or the one before it does not decode.
   const isUnreadBaseline = (e: E): boolean =>
-    readback !== undefined &&
+    shown !== undefined &&
     h.sameAccount(e, setup) &&
     isHttp2xx(e.step.status) &&
     responseLeaves(e) === null &&
     before(setup, e) &&
     before(e, term) &&
-    sameWireRequest(e, readback)
-  const isUnshown = readback === undefined && ownerReadbacks.length > 0
+    sameWireRequest(e, shown)
+  const isUnshown = shown === undefined && ownerReadbacks.length > 0
   if (isUnshown || strays.some(isUnreadBaseline)) return refused('owner_planted_object_unobserved')
   if (control === undefined || strays.some(isStray)) return { kind: 'not_claimed' }
   if (anonymous.some(e => isPublicSighting(e, term, secrets))) return { kind: 'not_claimed' }
@@ -715,18 +746,34 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   const isSent = (v: string): boolean =>
     [target, typeof body === 'string' ? body : ''].some(plane => carriesCanaryBytes(plane, v))
   if (isEntryReadOperation(term)) {
-    const shown = [...(responseLeaves(term) ?? [])]
-    const leaks = shown.some(v => authored.has(v.trim().toLowerCase()) && !isSent(v))
+    const leaks = [...(responseLeaves(term) ?? [])].some(
+      v => authored.has(v.trim().toLowerCase()) && !isSent(v),
+    )
     return leaks ? qualified : { kind: 'not_claimed' }
+  }
+  if (gone !== undefined) {
+    const isLostSession = (e: E): boolean =>
+      h.isCredentialless(e)
+        ? entryRawPath(e) === target && before(e, term) && answersGone(e)
+        : h.sameAccount(e, setup)
+    const served = baseline !== undefined && showsObject(baseline)
+    return served && !strays.some(isLostSession) ? qualified : { kind: 'not_claimed' }
   }
   if (readback === undefined) return { kind: 'not_claimed' }
   const wrote = (askedBy(term)?.args ?? []).filter(v => contentOf([v]).size > 0)
+  const record = entryRequestJson(term)?.json
+  const sent = typeof record === 'object' ? (record as Record<string, unknown> | null) : null
+  // A word is no content on its own, but it is the terminal's when it sits in the very member the terminal sent it as.
+  const isWrittenAs = (k: string, v: unknown): boolean =>
+    typeof v === 'string' &&
+    v.trim() !== '' &&
+    (wrote.includes(v) || (sent !== null && Object.hasOwn(sent, k) && sent[k] === v))
   const isAuthored = (v: unknown): boolean =>
     typeof v === 'string' && authored.has(v.trim().toLowerCase())
   const rewritten = recordsNaming(setup, atoms).some(was =>
     recordsNaming(readback, atoms).some(now =>
       Object.entries(was).some(
-        ([k, v]) => isAuthored(v) && !isAuthored(now[k]) && wrote.some(w => w === now[k]),
+        ([k, v]) => isAuthored(v) && !isAuthored(now[k]) && isWrittenAs(k, now[k]),
       ),
     ),
   )
