@@ -70,6 +70,7 @@ import { assertNever } from '../../shared/run-status.ts'
 import {
   bindPinnedRepoReviewer,
   reviewEvent,
+  type ReviewerPoolStats,
   type ReviewWall,
   type ReviewerSession,
   type ReviewerUnavailable,
@@ -119,6 +120,12 @@ export type Tier2AttorneyBinding =
       readonly spendUsd: () => number
     }
   | ReviewerUnavailable
+
+/** The pool stats of each live binding (`bindLiveAttorney`); a scripted binding has no pool and no entry. */
+const livePoolStats = new WeakMap<
+  Extract<Tier2AttorneyBinding, { kind: 'bound' }>,
+  () => ReviewerPoolStats
+>()
 
 export interface Tier2AttorneyBindInput extends ReviewPassWindow {
   readonly session: ReviewerSession
@@ -573,6 +580,8 @@ export async function startTier2JudgedPass(
     releaseEvidence()
     wall.end()
     if (end.kind !== 'faulted') countReview(session, end.summary)
+    // Read before the teardown, which empties the pool.
+    const poolStats = livePoolStats.get(binding)?.() ?? null
     // Torn down before the end event: a poller reads `settled` / `failed` as "the close tail is next".
     const closeFault = await binding.close().then(
       () => null,
@@ -586,6 +595,7 @@ export async function startTier2JudgedPass(
       intakeStore: repo.store,
       spendUsd: binding.spendUsd(),
       observedDenialCount,
+      ...(poolStats !== null ? { poolStats } : {}),
       ciExitPolicy: 0,
     }
     switch (end.kind) {
@@ -637,7 +647,7 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
     sandboxCloseFailedEvent: 'policy.tier2_judged.sandbox_close_failed',
   })
   if (reviewer.kind === 'unavailable') return reviewer
-  const { model, spendUsd, close } = reviewer
+  const { model, spendUsd, poolStats, close } = reviewer
   const argue: AttorneyPort['argue'] = (brief, signal) => {
     const submissions = createVerdictSubmissions(brief, {
       repo: input.repo,
@@ -657,13 +667,15 @@ export function bindLiveAttorney(input: Tier2AttorneyBindInput): Tier2AttorneyBi
       signal,
     )
   }
-  return {
+  const bound: Extract<Tier2AttorneyBinding, { kind: 'bound' }> = {
     kind: 'bound',
     port: { argue, spanClaims: reviewer.spanClaimsOf(judgedSpanClaimMessagesOf) },
     model,
     spendUsd,
     close,
   }
+  livePoolStats.set(bound, poolStats)
+  return bound
 }
 
 /** The live pass over the operator's attorney config. */

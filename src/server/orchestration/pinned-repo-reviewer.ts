@@ -169,6 +169,13 @@ export interface ReviewSubmissions<End> {
   readonly unfinished: () => End
 }
 
+/** The reviewer's container pool: sessions opened so far, dedicated leases and parked waiters now. */
+export interface ReviewerPoolStats {
+  readonly created: number
+  readonly dedicated: number
+  readonly waiting: number
+}
+
 export interface BoundPinnedRepoReviewer {
   readonly kind: 'bound'
   /** The lead model of the reviewer's pool. */
@@ -183,6 +190,8 @@ export interface BoundPinnedRepoReviewer {
     messagesOf: (input: SpanClaimCheckInput) => SpanClaimMessages,
   ) => ReturnType<typeof liveSpanClaimCheckOf<SpanClaimCheckInput>>
   readonly spendUsd: () => number
+  /** Read before `close`, which wakes every waiter and releases every dedicated lease. */
+  readonly poolStats: () => ReviewerPoolStats
   readonly close: () => Promise<void>
 }
 
@@ -477,6 +486,10 @@ export function bindPinnedRepoReviewer(
     review,
     spanClaimsOf: messagesOf => liveSpanClaimCheckOf((tool, s) => llmOf([tool], s), messagesOf),
     spendUsd: () => metrics.costUsd,
+    poolStats: () => {
+      const { created, dedicated, waiting } = shells.stats()
+      return { created, dedicated, waiting }
+    },
     close: async () => {
       const conversationsSaved = conversations.close() // beside the teardown, which takes longer
       try {

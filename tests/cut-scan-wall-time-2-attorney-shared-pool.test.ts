@@ -3,7 +3,8 @@
  *   (a) no review opens a container of its own or mounts a writable scratch;
  *   (b) `kovo-graph` is answered in the host process, plain or inside shell syntax, and no other builtin is served;
  *   (c) nothing one lead leaves behind reaches the next lead on the same warm container;
- *   (d) the reviews in flight follow the cases and the budget, never the run's worker width.
+ *   (d) the reviews in flight follow the cases and the budget, never the run's worker width;
+ *   (e) the end events of a live-bound pass carry its pool stats.
  * The pool, the plane, the graph build and the worker's shell runner are real; a container is a host `bash` with its own
  * `/tmp` and `/proc` (`helpers/host-bash-session.ts`).
  */
@@ -23,12 +24,13 @@ import {
 } from '../src/server/orchestration/judged-attorney-shell.ts'
 import {
   attorneyLanesOf,
+  bindLiveAttorney,
   TIER2_JUDGED_EVENT,
 } from '../src/server/orchestration/run-session-judged.ts'
 import type { WorkerSessionOptions } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { ACQUITS, closeScan } from './helpers/close-scan.ts'
 import { hostBashSession, type HostBashSession } from './helpers/host-bash-session.ts'
-import { board, close, scripted } from './helpers/post-loop-close.ts'
+import { board, close, modelServer, type Scan, scripted, SHELL } from './helpers/post-loop-close.ts'
 import { STORE_SCRATCH_ROOT } from './helpers/store-scratch-root.ts'
 import { stubWorkerBackend } from './helpers/worker-backend-stub.ts'
 
@@ -271,4 +273,78 @@ test('(d) every case is argued at once past the run worker width, and a spent bu
   )
   assert.equal(attorneyLanesOf({ caseCount: 5_000, remainingUsd: 0.01 }), 5_000, 'no fixed ceiling')
   assert.equal(attorneyLanesOf({ caseCount: 5_000, remainingUsd: 0 }), 1)
+})
+
+type Replies = Parameters<typeof modelServer>[1]
+
+/** Closes a one-case run behind the production binder; `afterTeardown` runs once its own `close` is done. */
+async function closeLive(
+  t: TestContext,
+  replies: Replies,
+  wallMs: number,
+  afterTeardown: () => void,
+) {
+  const s = await closeScan(t)
+  const { profile } = await modelServer(t, replies)
+  const opened: HostBashSession[] = []
+  const backend = stubWorkerBackend({
+    openSession: async (_id, _signal, options) => {
+      assert.ok(options)
+      const container = hostBashSession(t, options)
+      opened.push(container)
+      return container.session
+    },
+  })
+  board(s, 1, '/api/orgs/org-a/items', 'No role check.')
+  await close(
+    s,
+    input => {
+      const graph = Object.create(input.session.graph, {
+        backend: { value: backend },
+        profiles: { value: [profile] },
+      })
+      const session = Object.create(input.session, { graph: { value: graph } })
+      const binding = bindLiveAttorney({ ...input, session, config: { kind: 'run_pool' } })
+      assert.ok(binding.kind === 'bound', JSON.stringify(binding))
+      const teardown = binding.close
+      // The same object: the pass finds the stats by the binding `bindLiveAttorney` returned.
+      return Object.assign(binding, { close: () => teardown().then(afterTeardown) })
+    },
+    { wallMs },
+  )
+  const ends = s.storage
+    .eventsAfter(s.runId, 0)
+    .filter(e => e.kind === TIER2_JUDGED_EVENT.settled || e.kind === TIER2_JUDGED_EVENT.failed)
+    .map(({ kind, detail }) => {
+      const { errorName, poolStats } = detail as { errorName?: string; poolStats?: unknown }
+      return { kind, errorName, poolStats }
+    })
+  return { opened, ends }
+}
+
+test('(e) `settled` of a live-bound pass carries its pool stats', async t => {
+  assert.ok(ACQUITS.kind === 'submitted')
+  const submit = { name: 'submit_verdict', arguments: ACQUITS.args as Record<string, unknown> }
+  const replies = [
+    { text: '', calls: [SHELL] },
+    { text: '', calls: [submit] },
+  ]
+  const { opened, ends } = await closeLive(t, replies, 60_000, () => undefined)
+  assert.equal(opened.length, 1)
+  const poolStats = { created: 1, dedicated: 0, waiting: 0 }
+  assert.deepEqual(ends, [{ kind: TIER2_JUDGED_EVENT.settled, errorName: undefined, poolStats }])
+})
+
+test('(e) every `failed` of a bound pass carries them: the wall, then a teardown fault', async t => {
+  // The model reads on and never submits, so the pass ends at its wall.
+  const { opened, ends } = await closeLive(t, [{ text: '', calls: [SHELL] }], 1_500, () => {
+    throw new RangeError('teardown')
+  })
+  assert.ok(opened.length >= 1)
+  const { failed: kind } = TIER2_JUDGED_EVENT
+  const poolStats = { created: opened.length, dedicated: 0, waiting: 0 }
+  assert.deepEqual(ends, [
+    { kind, errorName: 'Tier2JudgedWallBudgetExhausted', poolStats },
+    { kind, errorName: 'RangeError', poolStats },
+  ])
 })
