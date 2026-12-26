@@ -104,6 +104,10 @@ export function settleOnAuthzCore(
     }).verdict
   })
   const outcome = held.value
+  // The effect core credits nothing before it proved the probe a template swap of the prober's own request.
+  const isolated = outcome.kind === 'effect_policy_open' || outcome.verdict.confirmed
+  if (family === 'authz_effect' && isolated)
+    core.onCounter?.('coding_prove.authz.g_template_verified')
   if (outcome.kind === 'effect_policy_open') {
     buffer.adopt(held, standing)
     return opened(outcome.reason)

@@ -49,6 +49,7 @@ import type {
 } from '../../runtime/lab/db-row-snapshot.ts'
 import { ownerFkParentsOf, proofRowsOf } from '../../runtime/lab/lab-db-row-ownership.ts'
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
+import { forkNativePriorRun } from './prove-fork-native-run.ts'
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 import type { ArmDispatch, CausalArm, PreProbeHop } from './choreography/control-arm-builders.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
@@ -647,7 +648,11 @@ export function sealedRoundLedgerOf(
       role: ex?.actorRole ?? null,
     }
   })
-  const priorRunExchanges = (run.kind === 'run_window' ? run.priorRunExchanges : []).map(raw => ({
+  const factLog = evidenceFactLog(core.evidence)
+  const prior = run.kind === 'run_window' ? run.priorRunExchanges : []
+  const roundIds = state.exchanges.map(e => e.exchangeId)
+  const beside = factLog ? forkNativePriorRun(factLog, roundIds, prior, core.onCounter) : prior
+  const priorRunExchanges = beside.map(raw => ({
     ...raw,
     sentOrder: null,
     doneOrder: null,

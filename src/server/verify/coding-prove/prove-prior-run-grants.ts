@@ -128,7 +128,7 @@ type RunAxisStamps = Pick<TenancyCanaryExchange, 'seq' | 'factLogSeq'> &
 const UNATTESTED: HostUniverseStamp = { stateUniverse: Object.freeze({ kind: 'unattested' }) }
 
 /** P46: the one universe the dispatch ledger attests `fact` reached (`unattested` when no single dispatch covers it). */
-function universeStampOf(
+export function universeStampOf(
   factLog: HostFactLog,
   fact: Readonly<HostExchangeFact>,
 ): HostUniverseStamp {
