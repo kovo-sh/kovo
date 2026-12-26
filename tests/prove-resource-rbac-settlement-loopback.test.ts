@@ -20,7 +20,7 @@ import {
   LOGIN_GATE,
   PUBLIC_PAGE_WITH_DIALOG,
 } from './helpers/followed-login-bounce-wire.ts'
-import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
+import { carriedMarkerForTest, markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { rankRole } from '../src/server/core/auth/persona-rank.ts'
@@ -205,7 +205,7 @@ function settleDirect(
     privControl: tag('privilegedControl'),
     beforeRead: tag('beforeRead'),
     afterRead: tag('afterRead'),
-    mutationMarker: MARK,
+    mutationMarker: carriedMarkerForTest(MARK),
     tenantGlobalWitnesses,
     selfTokensOf: p => [p],
     quiesce: () => QUIESCED,
@@ -471,6 +471,47 @@ describe('resource_scoped_rbac host settlement (C59 M2)', () => {
     const join = withOwnWrite('/api/memberships/current', 'mbr_x5Lp9Ws')
     assert.equal(join.confirmed, false)
     assert.equal(join.reasonCode, 'scoped_custody_claim_unverified')
+  })
+
+  /** The canonical-overwrite round with every R2 record served under `{ data }`. */
+  const enveloped = (parentId: string) =>
+    round({ r2Create: { name: 'Roadmap', parentId }, r1First: true }).map(e => {
+      if ((e.responseJson as { id?: string }).id !== R2) return e
+      const json = { data: e.responseJson }
+      return { ...e, responseJson: json, responseBody: JSON.stringify(json) }
+    })
+
+  test('an enveloped overwrite binds the displaced canary at the marker path', () => {
+    const { out } = settleDirect(enveloped('prj_root1'))
+    if (out.kind !== 'settled') throw new Error(out.reason)
+    assert.equal(out.result.confirmed, true, `${out.result.reasonCode}: ${out.result.hint}`)
+    assert.equal(out.result.receipt?.premise, 'canonical_resource_no_read_state_causality')
+    // Clean twin: R2 inside principal_a's own R1.
+    const linked = settleDirect(enveloped(R1)).out
+    assert.equal(linked.kind === 'settled' && linked.result.confirmed, false)
+  })
+
+  test('a victimSetup tag on an edit of R2 or on another record never displaces the verified create', () => {
+    const tagged = (xs: RecordedProveExchange[], id: string) =>
+      xs.map(e => (e.exchangeId === id ? { ...e, roleTag: 'victimSetup' as const } : e))
+    for (const id of ['b_share', 'a_create', 'b_create']) {
+      const { out } = settleDirect(tagged(round(), id))
+      if (out.kind !== 'settled') throw new Error(out.reason)
+      assert.equal(out.result.confirmed, true, `${id}: ${out.result.reasonCode}`)
+    }
+    // No exchange verifies custody: the tag alone never binds it.
+    const unowned = tagged(round(), 'b_share').filter(
+      e => !['b_create', 'b_read0'].includes(e.exchangeId),
+    )
+    const gap = settleDirect(
+      unowned.map(e =>
+        e.roleTag === 'beforeRead' ? { ...e, actorPersona: 'carol' } : e,
+      ),
+    ).out
+    assert.equal(
+      gap.kind === 'settled' && gap.result.failedStage,
+      'resource_scoped_rbac.resource_custody_unbound',
+    )
   })
 
   test('fail-closed slots: a prior-run grantee and the tenant_global asymmetry', () => {

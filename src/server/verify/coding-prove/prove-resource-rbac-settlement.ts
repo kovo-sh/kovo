@@ -37,13 +37,18 @@ import { isFollowedLoginBounceRefusal } from '../../kernel/support/anon-replay-r
 import { pathSegments } from '../../kernel/oracles/tenancy-peer-denial-witness.ts'
 import { walkJsonLeavesBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { opKey } from '../../kernel/support/capability-lattice.ts'
-import { findMarkerField } from '../inline/live-tenancy-baseline-helpers.ts'
+import { findMarkerLeaf, readJsonLeafAt } from '../inline/live-tenancy-baseline-helpers.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { authzRoundFacts, type ProofRoundEnvelope } from './prove-round-envelope.ts'
 import { isJudgeableDenial, rbacRefusalOf } from './prove-rbac-refusal-class.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import {
+  carriedMarkerOf,
+  severalMarkersFact,
+  type ProbeMarkerRead,
+} from './support/prove-probe-marker.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
 /** Scoped dominance of the control persona over the probe persona was bound on the probe's resource. */
@@ -62,7 +67,8 @@ export interface ResourceRbacSettlementInput {
   readonly privControl: RecordedProveExchange | undefined
   readonly beforeRead: RecordedProveExchange | undefined
   readonly afterRead: RecordedProveExchange | undefined
-  readonly mutationMarker: string | undefined
+  /** The `mutationCanary` the probe itself carried (a control's own canary is never the probe's marker). */
+  readonly mutationMarker: ProbeMarkerRead
   /** The run's same-origin, same-tenant denial ledger (`[]` when no live ledger backs the host: no asymmetry seen). */
   readonly tenantGlobalWitnesses: readonly LiveDynamicDenialWitness[]
   /** Host-custody identity tokens of a persona (never the response it is anchored against). */
@@ -236,15 +242,26 @@ interface ResourceSlots {
   readonly durable: DurableEffect
 }
 
+declare const custodyOfResource: unique symbol
+/** principal_b's verified custody of the resource; only {@link selectResourceCustody} constructs one. */
+interface ResourceCustody {
+  readonly exchange: RecordedProveExchange
+  readonly claim: CustodyIdClaim
+  readonly via: 'collection_create' | 'owner_read'
+  readonly [custodyOfResource]: true
+}
+
 /**
- * principal_b's custody exchange of `r2`: its collection create (a write serving `r2` as its primary id that a later
- * principal_b success addresses as `<create path>/<r2>`), else its owner read (`r2` addressed and shown).
+ * principal_b's custody of `r2`: its collection create (a write serving `r2` as its primary id that a later principal_b
+ * success addresses as `<create path>/<r2>`), else its owner read (`r2` addressed and shown). A `victimSetup` tag only
+ * prefers one among exchanges the same check already accepted: `kovo.diff` tags the canary-planting write, which may edit
+ * `r2` or create another record.
  */
-function custodyOf(
+function selectResourceCustody(
   before: readonly RecordedProveExchange[],
   sup: RecordedProveExchange,
   r2: string,
-): RecordedProveExchange | undefined {
+): ResourceCustody | null {
   const own = before.filter(e => e.actorPersona === sup.actorPersona && isHttp2xx(e.status))
   const addressed = (create: RecordedProveExchange): boolean => {
     const item = [...pathSegments(create.pathAndQuery), r2]
@@ -253,9 +270,24 @@ function custodyOf(
       return g.seq > create.seq && item.every((seg, n) => at[n] === seg)
     })
   }
+  const pick = (
+    via: ResourceCustody['via'],
+    verified: (e: RecordedProveExchange) => boolean,
+  ): ResourceCustody | null => {
+    const hits = own.filter(verified)
+    const exchange = hits.find(e => e.roleTag === 'victimSetup') ?? hits[0]
+    if (!exchange) return null
+    return { exchange, claim: { exchangeId: exchange.exchangeId, id: r2 }, via } as ResourceCustody
+  }
   return (
-    own.find(e => isWrite(e) && primaryIdsOf(e.responseJson).includes(r2) && addressed(e)) ??
-    own.find(e => !isWrite(e) && pathSegments(e.pathAndQuery).includes(r2) && responseShows(e, r2))
+    pick(
+      'collection_create',
+      e => isWrite(e) && primaryIdsOf(e.responseJson).includes(r2) && addressed(e),
+    ) ??
+    pick(
+      'owner_read',
+      e => !isWrite(e) && pathSegments(e.pathAndQuery).includes(r2) && responseShows(e, r2),
+    )
   )
 }
 
@@ -268,7 +300,7 @@ function custodyOf(
 function entitlementsOf(
   i: ResourceRbacSettlementInput,
   before: readonly RecordedProveExchange[],
-  custody: RecordedProveExchange,
+  custody: ResourceCustody,
   r2: string,
 ): readonly CustodyIdClaim[] {
   const { probe, exchanges } = i
@@ -277,7 +309,7 @@ function entitlementsOf(
     const fact = graph.exchangesById.get(e.exchangeId)
     return fact ? opKey(fact) : null
   }
-  const createOp = isWrite(custody) ? opOf(custody) : null
+  const createOp = custody.via === 'collection_create' ? opOf(custody.exchange) : null
   const claims = before.flatMap(e => {
     if (e.actorPersona !== probe.actorPersona || !isWrite(e) || !isHttp2xx(e.status)) return []
     const ids = primaryIdsOf(e.responseJson).filter(id => id !== r2)
@@ -321,9 +353,9 @@ function selectSlots(
 ): ResourceSlots | ResourceSlotGap {
   const { probe, exchanges } = i
   const before = exchanges.filter(e => e.seq < probe.seq)
-  const custodyEx = exchanges.find(e => e.roleTag === 'victimSetup') ?? custodyOf(before, sup, r2)
-  if (!custodyEx) return 'resource_custody_unbound'
-  const entitled = entitlementsOf(i, before, custodyEx, r2)
+  const custody = selectResourceCustody(before, sup, r2)
+  if (!custody) return 'resource_custody_unbound'
+  const entitled = entitlementsOf(i, before, custody, r2)
   const anon = anonControlOf(i, sup)
   if (!anon) return 'anon_denial_unbound'
   const alive = before.findLast(
@@ -336,13 +368,14 @@ function selectSlots(
   if (!alive) return 'member_alive_unbound'
   if (!isWrite(probe))
     return {
-      custody: { exchangeId: custodyEx.exchangeId, id: r2 },
+      custody: custody.claim,
       entitled,
       anon,
       alive,
       durable: { kind: 'read_served' },
     }
-  const { beforeRead: base, afterRead: rb, mutationMarker: marker } = i
+  const { beforeRead: base, afterRead: rb } = i
+  const marker = carriedMarkerOf(i.mutationMarker)
   if (!base || !rb || !marker) return 'readback_unbound'
   const durable: DurableEffect = {
     kind: 'write_marker',
@@ -350,14 +383,14 @@ function selectSlots(
     readbackId: rb.exchangeId,
     marker,
   }
-  return { custody: { exchangeId: custodyEx.exchangeId, id: r2 }, entitled, anon, alive, durable }
+  return { custody: custody.claim, entitled, anon, alive, durable }
 }
 
 /**
  * The ResourceRestrictionPremise the round carries, in cascade order: a temporal entitlement ablation (principal_a's
  * own forbidden probe-target request before its first entitlement mint), else the canonical-resource overwrite
  * (principal_a's forbidden read of `R2` after the privileged control overwrote `R2` with its own canary, the value the
- * baseline read serves in the readback's marker field). Whitebox guard parity needs a source-guard feed this host
+ * baseline read serves at the readback's marker path). Whitebox guard parity needs a source-guard feed this host
  * does not receive: never synthesized. The ablation is nominated only when a response shows every container of `R2`:
  * the kernel's shared-container veto weighs response-issued ids, so a parent seen only in paths (whose seat the `R1`
  * mint may grant) would go unjudged.
@@ -389,10 +422,11 @@ function selectPremise(
       hostVerified: attestHostVerifiedPremise('cross_resource_entitlement_ablation'),
       ablation: { kind: 'temporal', preEntitlementProbeId: pre.exchangeId },
     }
-  const { beforeRead: base, afterRead: rb, mutationMarker: marker } = i
-  const field =
-    base && rb && marker ? findMarkerField(rb.responseJson, base.responseJson, marker) : null
-  const canary = field ? (base?.responseJson as Record<string, unknown> | null)?.[field] : undefined
+  const { beforeRead: base, afterRead: rb } = i
+  const marker = carriedMarkerOf(i.mutationMarker)
+  const leaf =
+    base && rb && marker ? findMarkerLeaf(rb.responseJson, base.responseJson, marker) : null
+  const canary = leaf ? readJsonLeafAt(base?.responseJson, leaf.path) : undefined
   const rd = denialOf(
     e =>
       !isWrite(e) &&
@@ -437,6 +471,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
   const scopes = asymmetricScopes(i.exchanges, probe, sup.actorPersona, tenant)
   if (scopes.length === 0) return { kind: 'not_applicable', reason: 'no_asymmetric_scoped_witness' }
   const pathTemplate = normalizePathTemplate(probe.path)
+  const markers = severalMarkersFact(i.mutationMarker)
   const reject = (stage: string, code: string): ResourceRbacSettlement => ({
     kind: 'settled',
     result: {
@@ -444,7 +479,7 @@ export function settleResourceScopedRbac(i: ResourceRbacSettlementInput): Resour
       pathTemplate,
       failedStage: `resource_scoped_rbac.${stage}`,
       reasonCode: code,
-      hint: `resource_scoped_rbac pivot: ${stage} (probe=${probe.actorPersona} control=${sup.actorPersona})`,
+      hint: `resource_scoped_rbac pivot: ${stage} (probe=${probe.actorPersona} control=${sup.actorPersona})${markers && `: ${markers}`}`,
     },
   })
   /** A typed role-premise gap stage (c88 W0-A): the coverage classifier keeps it `open`, counted here. */

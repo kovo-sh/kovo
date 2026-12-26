@@ -49,7 +49,7 @@ import { assessPeerTier } from '../../../../kernel/oracles/tenancy-peer-unauth.t
 import { responseLeaves } from '../../../../kernel/support/response-leaves.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { norm } from '../../../inline/live-dynamic-role-premises-helpers.ts'
-import { findMarkerField } from '../../../inline/live-tenancy-baseline-helpers.ts'
+import { findMarkerLeaf } from '../../../inline/live-tenancy-baseline-helpers.ts'
 import { causalMissRejection } from '../../causal/producer-kit.ts'
 import type { JudgeBuffer } from '../../projector/judge-buffer.ts'
 import { judgeKernelWithKis, type JudgePort } from '../../projector/kernel-kis-judge.ts'
@@ -734,8 +734,8 @@ export function markerReadbackFieldOf(
   beforeRead: RecordedProveExchange | undefined,
   marker: string,
 ): string | null {
-  const json = findMarkerField(afterRead.responseJson, beforeRead?.responseJson, marker)
-  if (json) return json
+  const leaf = findMarkerLeaf(afterRead.responseJson, beforeRead?.responseJson, marker)
+  if (leaf) return leaf.fieldName
   if (afterRead.responseJson !== undefined && afterRead.responseJson !== null) return null
   // Binary custody lets a marker exported inside a ZIP / XLSX / PDF download project as a text leaf.
   const leavesOf = (r: RecordedProveExchange) =>
