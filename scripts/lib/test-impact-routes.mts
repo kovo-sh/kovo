@@ -40,6 +40,16 @@ const STRUCTURAL_CONFIG_JSON: ReadonlyMap<string, string> = new Map([
   ['scripts/brand-registry.json', 'brand owner registry: which file may mint each brand'],
   ['scripts/layer-map.json', 'architecture layer DAG assigning every module its layer'],
 ])
+/**
+ * The code roots a change is graph-traced under: a code file there reaches the suites that import, spawn, read or walk
+ * it, a data file needs an observer (else FULL). An untracked file under one bypasses the graph cache.
+ */
+export const GRAPH_CODE_ROOTS = ['src', 'worker', 'tests', 'scripts', 'packages', 'tools'] as const
+/**
+ * Shipped trees (the CLI, the run viewer): their code is also copied, packed or served by directory at run time, so a
+ * changed code file there is routed like a data file (runtime directory readers count; no observer at all is FULL).
+ */
+export const isShippedTreeFile = (f: string): boolean => /^(?:packages|tools)\//.test(f)
 /** Nested build inputs and dotfiles: they configure whole trees, so no data route ever scopes one. */
 export const NESTED_BUILD_INPUT_RE =
   /(?:^|\/)(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|Dockerfile[^/]*|\.[^/]+|[^/]+\.(?:sh|bash))$/

@@ -8,7 +8,7 @@
  *   - the directory is its own git checkout root (`rev-parse --show-toplevel`), read with every `GIT_*` env stripped;
  *   - `git status --untracked-files=no` is empty and every index entry is a plain tracked file (`ls-files -v` tag
  *     `H`: no assume-unchanged / skip-worktree entry can hide an edit), so the tracked bytes are exactly `HEAD^{tree}`;
- *   - no untracked, non-ignored file sits under a graph-traced code root (`UNTRACKED_GRAPH_ROOTS`): only those are
+ *   - no untracked, non-ignored file sits under a graph-traced code root (`GRAPH_CODE_ROOTS`): only those are
  *     scanned (imports, dynamic-import scopes) and can add an edge from or to a tracked file. Untracked content
  *     elsewhere (gate-slot scratch, telemetry, build output) is never scanned and is never a changed file of a commit
  *     diff, so at most it gains an incoming path edge no selection can reach: tolerated (gate-memo.mts keys the same
@@ -53,6 +53,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { atomicWriteJsonSync } from './atomic-json.mts'
+import { GRAPH_CODE_ROOTS } from './test-impact-routes.mts'
 import { IGNORED_TOP_DIRS, type ImportGraph } from './test-impact-graph.ts'
 import { guardAnalyzerId as analyzerIdAt } from './test-impact-repo-guards-analyzer.mts'
 import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
@@ -86,8 +87,6 @@ const GUARD_ANALYZER_ROOT = fileURLToPath(new URL('../..', import.meta.url))
  * lets a fresh merge tree that only changed `src/`, `tests/` or docs reuse it.
  */
 const MACHINERY_SUBTREE = 'scripts'
-/** The code roots the import graph scans (test-impact.ts `TRACED_TOPS`): an untracked file there forces a `bypass`. */
-const UNTRACKED_GRAPH_ROOTS = ['src', 'worker', 'tests', 'scripts'] as const
 /** How many offending paths a dirty-tree `bypass` reason names (telemetry only; the count is always given). */
 const DIRTY_PATHS_SHOWN = 5
 
@@ -145,7 +144,7 @@ function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
     '--others',
     '--exclude-standard',
     '--',
-    ...UNTRACKED_GRAPH_ROOTS,
+    ...GRAPH_CODE_ROOTS,
   )
   if (!untracked.ok) return bypass('git ls-files --others failed')
   const strays = untracked.out.split('\0').filter(Boolean)
