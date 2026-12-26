@@ -118,7 +118,13 @@ describe('1. a grant pollutes only the universe it ran on', () => {
   test("TP: another fork's grant leaves the round reviewable, and the run is told", () => {
     for (const reads of [B, LIVE]) {
       const at = { stateUniverse: reads }
-      const s = capsule([{ ...PROBE, ...at }, { ...DENIED, ...at }], [share(A)])
+      const s = capsule(
+        [
+          { ...PROBE, ...at },
+          { ...DENIED, ...at },
+        ],
+        [share(A)],
+      )
       const scoped: string[] = []
       const run = { ...NO_RUN_AUTHORITY, onForkScoped: (id: string) => void scoped.push(id) }
       assert.equal(statePollutionOf(s, run), null)
@@ -129,7 +135,11 @@ describe('1. a grant pollutes only the universe it ran on', () => {
 
   test('CLEAN: the same fork, the live target and an unattested universe still pollute', () => {
     for (const at of [B, LIVE, UNATTESTED])
-      assert.equal(codeOf(capsule([PROBE, DENIED], [share(at)])), SEALED_GRANT_BEFORE_PROBE, at.kind)
+      assert.equal(
+        codeOf(capsule([PROBE, DENIED], [share(at)])),
+        SEALED_GRANT_BEFORE_PROBE,
+        at.kind,
+      )
     const unattested = { ...PROBE, stateUniverse: UNATTESTED }
     assert.equal(codeOf(capsule([unattested, DENIED], [share(A)])), SEALED_GRANT_BEFORE_PROBE)
   })
@@ -170,21 +180,32 @@ describe('1. a grant pollutes only the universe it ran on', () => {
 
 describe('2. a sealed attempt taints only the explore reads of its universe', () => {
   const explore = (at: Universe): KernelInputSnapshotV1 =>
-    capsule([{ ...PROBE, stateUniverse: at }, { ...DENIED, stateUniverse: at }], [], {
-      oracle: 'explore_unproved',
-    })
+    capsule(
+      [
+        { ...PROBE, stateUniverse: at },
+        { ...DENIED, stateUniverse: at },
+      ],
+      [],
+      {
+        oracle: 'explore_unproved',
+      },
+    )
   const attempt = (vetoed: boolean): KernelInputSnapshotV1 =>
-    capsule([PROBE, DENIED].map(f => ({ ...f, stateUniverse: B })), [share(A)], {
-      ...(vetoed
-        ? {
-            reasonCode: 'intervening_role_mutation',
-            verdict: {
-              ...{ confirmed: false, reasonCode: null, rejectedBy: null },
-              reason: 'intervening_role_mutation (g)',
-            },
-          }
-        : {}),
-    })
+    capsule(
+      [PROBE, DENIED].map(f => ({ ...f, stateUniverse: B })),
+      [share(A)],
+      {
+        ...(vetoed
+          ? {
+              reasonCode: 'intervening_role_mutation',
+              verdict: {
+                ...{ confirmed: false, reasonCode: null, rejectedBy: null },
+                reason: 'intervening_role_mutation (g)',
+              },
+            }
+          : {}),
+      },
+    )
 
   for (const [kind, vetoed] of [
     ['window_grants', false],
@@ -206,11 +227,18 @@ describe('3. a witness is read off one universe', () => {
   const TITLE = 'Harbour lease draft'
   const own = hop('base', 'member_a', 'GET', '/api/docs/3', 200, { body: { title: 'Mine' } })
   const write = hop('w', 'owner_a', 'PATCH', DOC, 200, { requestBody: { title: TITLE } })
-  const probe = { ...PROBE, responseBody: JSON.stringify({ title: TITLE }), responseJson: undefined }
+  const probe = {
+    ...PROBE,
+    responseBody: JSON.stringify({ title: TITLE }),
+    responseJson: undefined,
+  }
   const ordered = (...facts: readonly KisFact[]): KernelInputSnapshotV1 =>
     capsule(facts.map((f, seq) => ({ ...f, seq })))
   const witnessOf = (s: KernelInputSnapshotV1) =>
-    counterpartyWitnessOf(s, s.facts.find(f => f.exchangeId === 'p')!)
+    counterpartyWitnessOf(
+      s,
+      s.facts.find(f => f.exchangeId === 'p')!,
+    )
   /** The actor's own write between its baseline and the probe: its view may have changed. */
   const actorWrite = (stateUniverse: Universe): KisFact =>
     hop('aw', 'member_a', 'POST', '/api/docs', 201, { requestBody: { size: 2 }, stateUniverse })
@@ -246,7 +274,10 @@ describe('4. admin_equals_member_identical_body', () => {
   const witnessOf = (facts: readonly KisFact[], ranked = true) => {
     const s = capsule(facts)
     const read = ranked ? s : { ...s, facts: s.facts.filter(f => !RANKED.includes(f)) }
-    return counterpartyWitnessOf(read, facts.find(f => f.exchangeId === 'p')!)
+    return counterpartyWitnessOf(
+      read,
+      facts.find(f => f.exchangeId === 'p')!,
+    )
   }
 
   test('TP: the member is served the very body the admin is', () => {
@@ -282,7 +313,11 @@ describe('4. admin_equals_member_identical_body', () => {
         MEMBER,
       ],
       'the request names an object': [ANON, ADMIN, MEMBER].map(byId),
-      'nothing but counts': [ANON, config('ctl', 'admin', { n: 3 }), config('p', 'member_a', { n: 3 })],
+      'nothing but counts': [
+        ANON,
+        config('ctl', 'admin', { n: 3 }),
+        config('p', 'member_a', { n: 3 }),
+      ],
       'an admin of another tenant': [ANON, { ...ADMIN, actorTenant: null }, MEMBER],
       'the admin served on another fork': [ANON, { ...ADMIN, stateUniverse: A }, MEMBER],
       'the refusal on another fork': [{ ...ANON, stateUniverse: A }, ADMIN, MEMBER],
@@ -368,10 +403,7 @@ describe('5. the production close', () => {
       await s.close(session, 'complete', async () => CONVICTION)
       const { trace } = session.graph
       assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, tier2)
-      assert.equal(
-        trace.get('policy.review.effect.admin_equals_member_identical_body'),
-        identical,
-      )
+      assert.equal(trace.get('policy.review.effect.admin_equals_member_identical_body'), identical)
       assert.equal(trace.get('policy.review.pollution_fork_scoped'), forkScoped)
     })
 })
