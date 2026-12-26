@@ -49,8 +49,6 @@
   ],
   "baselinedExports": [
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
-    "src/server/core/contracts/trip-line.ts::parseRunTag",
-    "src/server/core/contracts/trip-line.ts::parseTripNonce",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTEXT_NAME",
@@ -59,6 +57,7 @@
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_ENV",
     "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_TOKEN_NAME",
     "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+    "src/server/kernel/authz/authz-effect-witness.ts::evaluateAuthzEffectWitness",
     "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::adaptCryptoScopeReplay",
     "src/server/kernel/causal/adapters/crypto-scope-replay-adapter.ts::armIsPersona",
@@ -67,6 +66,7 @@
     "src/server/kernel/ir/persona-privilege.ts::personaTenancyContrast",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
+    "src/server/kernel/support/object-anchor.ts::bindExactLeafTarget",
     "src/server/remediation/github-repo-sync.ts::measureDirectoryBytes",
     "src/server/run-safety-budgets.ts::WITNESS_FLIGHT_MAX_STRUCTURAL_NODES",
     "src/server/run-safety-budgets.ts::WITNESS_RESPONSE_MAX_JSON_LEAVES",
@@ -85,18 +85,6 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
-    },
-    {
-      "key": "src/server/core/contracts/trip-line.ts::parseRunTag",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/core/contracts/trip-line.ts::parseTripNonce",
-      "owner": "runtime-contracts-w1a",
-      "ticket": "RUNTIME-CONTRACTS-W2-WIRING",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/core/ports/kernel-host-ports.ts::VERIFY_RPC_CONTAINER_DIR",
@@ -147,6 +135,12 @@
       "expires": "2027-01-17"
     },
     {
+      "key": "src/server/kernel/authz/authz-effect-witness.ts::evaluateAuthzEffectWitness",
+      "owner": "aks-w1a-authz-effect-witness",
+      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/kernel/authz/universe-isolation.ts::evaluateUniverseIsolation",
       "owner": "aks-w0-authz-kernel-adts-iso",
       "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
@@ -192,6 +186,12 @@
       "key": "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/support/object-anchor.ts::bindExactLeafTarget",
+      "owner": "aks-w1a-authz-effect-witness",
+      "ticket": "AKS-W1D-AUTHZ-PROJECTORS",
       "expires": "2027-01-31"
     },
     {
