@@ -119,6 +119,7 @@ import { runWorkerExec } from './lib/kovo-dispatch-worker-exec.mts'
 import { runJobDoneWithResume } from './lib/kovo-dispatch-job-done.mts'
 import { logDispatchStart, poolRegistry, unplacedRow } from './lib/kovo-dispatch-execute.mts'
 import { executeDispatch, handoffPathFor } from './lib/kovo-dispatch-retry.mts'
+import { HANDOFF_OVERRIDE_DETAIL } from './lib/gate-override.mts'
 import { ensureTarget, promoteTargetToMain } from './lib/kovo-dispatch-target-landing.mts'
 
 export { withMergeLock } from './lib/kovo-dispatch-results.mjs'
@@ -282,7 +283,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   const openTargets = (repoRoot) => {
     const ensure = (o) => ensureTarget(o, repoRoot, deps, say, env, repoExternal)
     const syncEarly = createEarlyTargetSync({ git: deps.git ?? defaultGit, repoRoot, ensure, say })
-    const promote = (o, code) => promoteTargetToMain(o, code, { repoRoot, env, deps, say })
+    // Per node: a handoff_override node returns before its own promotion, so its unlanded list is always empty here.
+    const promote = (o, code) => promoteTargetToMain(o, code, { repoRoot, env, deps, say, unlanded: [] })
     return (targets = serializedNodeTargets({ ensure, promote, syncEarly }))
   }
   const syncTargetEarly = (ref) => targets?.syncEarly({ ...opts, targetBranch: ref })
@@ -368,12 +370,14 @@ export async function runKovoDispatch(argv, deps = {}) {
     host.remerge = (branch, { abort, node }) => dagDeps.mergeTrain
       ? dagDeps.mergeTrain.remerge(branch, node) : runMergeStreamOffLoop(branch, { repoRoot, env, say, abort })
     let exitCode
+    let unlanded = null // set by every settled run; an unreported list throws in promoteTargetToMain, never promotes
+    host.onUnlanded = (ids) => { unlanded = ids }
     try {
       exitCode = await runDagDispatch(opts, host)
     } finally {
       sessions.close() // terminal: every ledgered stream's transcript (+ a landed job's clean worktree) is removed
     }
-    const dagCode = await promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say })
+    const dagCode = await promoteTargetToMain(opts, exitCode, { repoRoot, env, deps, say, unlanded })
     signoffs.settle({ repoRoot }) // SIGNOFF_DUE once every implement branch of a milestone is on the mainline
     return dagCode
   }
@@ -393,7 +397,8 @@ export async function runKovoDispatch(argv, deps = {}) {
   }
   const { exitCode, rows } = res
   stdout.write(formatSummary(rows, exitCode))
-  const code = await promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say })
+  const unlanded = rows.filter((r) => r.detail === HANDOFF_OVERRIDE_DETAIL).map((r) => r.stream)
+  const code = await promoteTargetToMain(opts, exitCode, { repoRoot: plan.repoRoot, env, deps, say, unlanded })
   signoffs.settle({ repoRoot: plan.repoRoot })
   return code
 }
