@@ -429,7 +429,10 @@ test('each replay of issued headers records its purpose, and every negative cont
   })
   assert.equal(proof.kind, 'proven')
   const sent = log.close()
-  assert.deepEqual([...new Set(sent.map(({ method, path }) => `${method} ${path}`))], ['GET /api/me'])
+  assert.deepEqual(
+    [...new Set(sent.map(({ method, path }) => `${method} ${path}`))],
+    ['GET /api/me'],
+  )
   assert.deepEqual(
     sent.map(({ purpose, status }) => [purpose, status]),
     [
