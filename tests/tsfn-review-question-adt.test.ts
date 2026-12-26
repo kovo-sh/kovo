@@ -54,7 +54,7 @@ describe('the three arms', () => {
       ['query_differential', 'query_differential'],
     ] as const) {
       const question = reviewedQuestionOf(c)
-      assert.deepEqual(question, { kind: 'defect', contract }, c)
+      assert.deepEqual(question, { kind: 'defect', contract: { kind: 'class', id: contract } }, c)
       const scope = { kind: 'known', scope: 'not_access_control' }
       const terms = { scope, contract, actor: 'unscoped' }
       assert.deepEqual(reviewTermsOf(question), terms, c)

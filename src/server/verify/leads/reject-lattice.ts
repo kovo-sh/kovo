@@ -193,7 +193,7 @@ const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
 
 /** Oracle ids `rejectVerdict` prefixes onto protocol-state literals: a total record over the kernel union, so the
  * compiler rejects a missing or stale oracle id. */
-const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
+export const PREFIXED_ORACLE_IDS: readonly ProtocolStateOracleId[] = Object.keys({
   jwt_oauth_bypass: true,
   csrf_bypass: true,
   serial_twin_race: true,

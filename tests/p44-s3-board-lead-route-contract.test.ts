@@ -143,7 +143,7 @@ describe('Tier 3 intake', () => {
           approvedOrigins: [ORIGIN],
           boardLeads: [
             {
-              ...{ id: 'post-1', area: 'src', route, routePath: null },
+              ...{ id: 'post-1', area: 'src', route, origin: null, routePath: null },
               ...{ oracle: 'bola', text: 'No check.' },
             },
           ],

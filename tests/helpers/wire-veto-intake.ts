@@ -80,7 +80,7 @@ export const vetoesOf = (...snapshots: KernelInputSnapshotV1[]) =>
   }).wireVetoes
 
 export const post = (route: string, routePath: string | null, id = 'post-1'): BoardLeadPost => ({
-  ...{ id, area: 'src', route, routePath },
+  ...{ id, area: 'src', origin: null, route, routePath },
   ...{ oracle: RBAC, text: `No role check (${id}).` },
 })
 

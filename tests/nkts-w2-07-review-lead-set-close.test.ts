@@ -79,7 +79,7 @@ const postBoardLead = (s: Scan): void =>
   )({
     ...{ source: 'board_lead', workerId: 'w1', mode: 'root', area: 'src', targetArea: null },
     ...{ boardSeq: 1, attachedFrom: null, oracle: 'intra_tenant_rbac', text: 'No role check.' },
-    ...{ route: `POST ${REVOKE}`, routePath: REVOKE },
+    ...{ route: `POST ${REVOKE}`, origin: null, routePath: REVOKE },
   })
 
 test('an unreadable capsule skips as lead_selection_unreadable', async t => {

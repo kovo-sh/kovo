@@ -234,6 +234,7 @@ function sourceCaseOf(item: G4Case, intake: SourceOnlyCase['origin']['kind']): S
                   id: item.id,
                   area: 'src',
                   route: `${item.method} ${item.pathTemplate}`,
+                  origin: null,
                   routePath: null,
                   oracle: 'authz',
                   text: CLAIM,
