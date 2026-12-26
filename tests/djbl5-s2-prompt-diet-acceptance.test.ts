@@ -150,7 +150,7 @@ const fullFacts: RootFooterFacts = {
     { persona: 'alice', sends: 3 },
     { persona: 'bob', sends: 2 },
   ],
-  authenticatedSends: [{ persona: 'alice', sends: 3, status401: 1, loginRedirects: 0 }],
+  authenticatedSends: [{ persona: 'alice', sends: 3, status401: 1, loginRedirects: 1 }],
   surfaceCollapse: ' target_surface_collapsed=2 after="POST /x" by=alice seq=4 paths=/a,/b',
   boardLeads: 2,
   refusedWrites: 3,
