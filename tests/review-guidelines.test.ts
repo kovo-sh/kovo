@@ -3,6 +3,7 @@
  * 8-Rule diff-review prompt state the approved clauses, and the host enforces the R8 path scope on parsed findings.
  */
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { validateCorpusCase } from '../scripts/add-parity-pin.mts'
@@ -173,4 +174,60 @@ test('PMR: diluting an existing test assertion is a universal R6 P0 with two ver
     /\b(?:warm|fork|mount|hydrat\w*|kernel|oracle|swarm|prove|egress|cassette|gauntlet|canary|activation|counter)\b/i,
   )
   assert.match(REVIEW_CONTRACT_VERSION, /^[0-9a-f]+$/)
+})
+
+const CONTAINER_CLAUSE_START =
+  'Any PR that authors or modifies shell commands executed inside Docker containers'
+
+test('PMR: R6 requires a real-container test for container shell commands on both surfaces', () => {
+  const reviewer = unwrap(renderSeamReviewerRules({ ids: ['R6'] }))
+  const worker = unwrap(renderSeamWorkerRules(['R6']).join('\n'))
+  assert.ok(PMR.includes(reviewer), 'the rendered prompt omits R6')
+  for (const text of [reviewer, worker]) {
+    includesAll(text, [CONTAINER_CLAUSE_START])
+    const clause = text.slice(text.indexOf(CONTAINER_CLAUSE_START)).split(' Allowlist: ')[0]!
+    includesAll(clause, [
+      '(wipe scripts, mount resets, IPC relays)',
+      'must include a real-container test (`KOVO_REQUIRE_DOCKER_TESTS=1`) on the worker image',
+      'never trusting mocked shell sessions alone',
+      'a missing one is P0',
+    ])
+    // Universal: no source path, file name or code identifier, so no subsystem or file list to maintain.
+    assert.doesNotMatch(clause, /\b(?:src|worker|scripts|tests)\/|\.(?:ts|mts|mjs|sh)\b/)
+    assert.doesNotMatch(clause, /\b[a-z]+[A-Z]\w*|\b[a-z]+_\w+/)
+  }
+})
+
+test('PMR: editing the R6 container clause changes REVIEW_CONTRACT_VERSION (cached verdicts expire)', () => {
+  /** Version computed by the real reviewer script in a fresh process, with `from` replaced in the contract source. */
+  const versionWith = (from: string, to: string): string =>
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { registerHooks } from 'node:module'
+        const [from, to] = ${JSON.stringify([from, to])}
+        let edited = false
+        registerHooks({
+          load(url, context, nextLoad) {
+            const loaded = nextLoad(url, context)
+            if (!url.endsWith('/scripts/lib/seam-rules-contract.mts')) return loaded
+            const source = String(loaded.source)
+            edited = source.includes(from)
+            return { ...loaded, source: source.replace(from, to) }
+          },
+        })
+        const { REVIEW_CONTRACT_VERSION } = await import('./scripts/opus-diff-review.mjs')
+        if (!edited) throw new Error('contract source does not contain: ' + from)
+        process.stdout.write(REVIEW_CONTRACT_VERSION)`,
+      ],
+      { cwd: new URL('..', import.meta.url), encoding: 'utf8' },
+    )
+  assert.match(REVIEW_CONTRACT_VERSION, /^[0-9a-f]+$/)
+  assert.equal(versionWith('a missing one is P0', 'a missing one is P0'), REVIEW_CONTRACT_VERSION)
+  assert.notEqual(
+    versionWith('a missing one is P0', 'a missing one is P1'),
+    REVIEW_CONTRACT_VERSION,
+  )
 })
