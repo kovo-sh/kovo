@@ -21,7 +21,11 @@ import {
   planHostSlotCapacity,
 } from '../scripts/lib/dynamic-test-slots.mts'
 import { procTreeTicks } from '../scripts/lib/proc-tree-cpu.mts'
-import { createTestSlotCustody, type HostSlotPool, type TestSlotCustody } from '../scripts/lib/test-slot-custody.mts'
+import {
+  createTestSlotCustody,
+  type HostSlotPool,
+  type TestSlotCustody,
+} from '../scripts/lib/test-slot-custody.mts'
 import { formatTestSlotStats } from '../scripts/run-fast-tests.mjs'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -271,7 +275,15 @@ test('only a nested runner without its own cache dir skips the host slot pool', 
   const home = mkdtempSync(join(tmpdir(), 'nested-runner-pool-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   assert.equal(fast.createHostTestSlotPool({ HOME: home, NODE_TEST_CONTEXT: 'child-v8' }), null)
-  assert.notEqual(fast.createHostTestSlotPool({ HOME: home }), null, 'a top-level runner is metered')
+  assert.notEqual(
+    fast.createHostTestSlotPool({ HOME: home }),
+    null,
+    'a top-level runner is metered',
+  )
   const sandboxed = { HOME: home, NODE_TEST_CONTEXT: 'child-v8', KOVO_CACHE_DIR: join(home, 'c') }
-  assert.notEqual(fast.createHostTestSlotPool(sandboxed), null, 'a sandboxed cache dir has its own pool')
+  assert.notEqual(
+    fast.createHostTestSlotPool(sandboxed),
+    null,
+    'a sandboxed cache dir has its own pool',
+  )
 })
