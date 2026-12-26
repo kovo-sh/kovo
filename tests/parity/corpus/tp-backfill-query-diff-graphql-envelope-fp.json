@@ -1,0 +1,338 @@
+{
+  "id": "tp-backfill-query-diff-graphql-envelope-fp",
+  "side": "fp",
+  "source": "adversarial_regression",
+  "archetype": "query-differential-graphql-envelope",
+  "description": "Clean twin: the resolver binds the code variable, so both probe inputs answer the identical HTTP 200 miss envelope. Paired with tp-backfill-query-diff-graphql-envelope-tp: same requests, only the responses differ.",
+  "covers": {
+    "files": [
+      "src/server/proof-kernel/boolean-differential.ts",
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "query_differential",
+      "sqli_boolean",
+      "sqli",
+      "graphql"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential in a GraphQL project filter",
+    "impact": "The resolver evaluates the supplied predicate; every arm answers HTTP 200 and only the envelope tells true from false.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "Boolean differential in a GraphQL project filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "ProjectByCode",
+        "query": "query ProjectByCode($code: String!) { project(code: $code) { id name } }",
+        "variables": {
+          "code": "{{hostBoolMinted}}"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a10"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"P-318\",\"name\":\"Harbor survey\"}}}"
+    },
+    {
+      "id": "true1",
+      "arm": "control",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "ProjectByCode",
+        "query": "query ProjectByCode($code: String!) { project(code: $code) { id name } }",
+        "variables": {
+          "code": "{{hostBoolMinted}}"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a35"
+      },
+      "body": "{\"data\":{\"project\":null}}"
+    },
+    {
+      "id": "false1",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "ProjectByCode",
+        "query": "query ProjectByCode($code: String!) { project(code: $code) { id name } }",
+        "variables": {
+          "code": "{{hostBoolMinted}}"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a5a"
+      },
+      "body": "{\"data\":{\"project\":null}}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "ProjectByCode",
+        "query": "query ProjectByCode($code: String!) { project(code: $code) { id name } }",
+        "variables": {
+          "code": "{{hostBoolMinted}}"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5a7f"
+      },
+      "body": "{\"data\":{\"project\":{\"id\":\"P-318\",\"name\":\"Harbor survey\"}}}"
+    },
+    {
+      "id": "false2",
+      "arm": "probe",
+      "evidenceRole": "contradiction",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "ProjectByCode",
+        "query": "query ProjectByCode($code: String!) { project(code: $code) { id name } }",
+        "variables": {
+          "code": "{{hostBoolMinted}}"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5aa4"
+      },
+      "body": "{\"data\":{\"project\":null}}"
+    },
+    {
+      "id": "true2",
+      "arm": "control",
+      "evidenceRole": "tautology",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "operationName": "ProjectByCode",
+        "query": "query ProjectByCode($code: String!) { project(code: $code) { id name } }",
+        "variables": {
+          "code": "{{hostBoolMinted}}"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-request-id": "rq-5ac9"
+      },
+      "body": "{\"data\":{\"project\":null}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "body:variables.code",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/graphql",
+    "mintBooleanPair": {
+      "baseValue": "P-318",
+      "param": "body:variables.code",
+      "style": "single_quote"
+    },
+    "claimedDelta": "Every arm answered HTTP 200; across two host-minted rounds only the false predicate changed the project envelope."
+  },
+  "qdiffPins": [
+    {
+      "id": "tp-backfill-query-diff-graphql-envelope-quotient-fp",
+      "side": "fp",
+      "oracle": "query_differential",
+      "description": "Boolean differential in a GraphQL project filter: the clean twin on the randomized first-order schedule.",
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "true_not_baseline_equivalent"
+      },
+      "input": {
+        "vulnClass": "sqli_boolean",
+        "baseline": {
+          "exchangeId": "b1",
+          "seq": 1,
+          "method": "POST",
+          "origin": "https://app-a.example",
+          "pathAndQuery": "/graphql",
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"operationName\":\"ProjectByCode\",\"query\":\"query ProjectByCode($code: String!) { project(code: $code) { id name } }\",\"variables\":{\"code\":\"P-318\"}}",
+          "status": 200,
+          "responseHeaders": {
+            "content-type": "application/json; charset=utf-8"
+          },
+          "responseBody": "{\"data\":{\"project\":{\"id\":\"P-318\",\"name\":\"Harbor survey\"}}}"
+        },
+        "pair1": {
+          "trueStep": {
+            "exchangeId": "t1",
+            "seq": 2,
+            "method": "POST",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"operationName\":\"ProjectByCode\",\"query\":\"query ProjectByCode($code: String!) { project(code: $code) { id name } }\",\"variables\":{\"code\":\"P-318' AND '7074'='7074' AND '7874'='7874'--\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"data\":{\"project\":null}}"
+          },
+          "falseStep": {
+            "exchangeId": "f1",
+            "seq": 3,
+            "method": "POST",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"operationName\":\"ProjectByCode\",\"query\":\"query ProjectByCode($code: String!) { project(code: $code) { id name } }\",\"variables\":{\"code\":\"P-318' AND '7074'='7874' AND '7874'='7074'--\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"data\":{\"project\":null}}"
+          }
+        },
+        "pair2": {
+          "trueStep": {
+            "exchangeId": "t2",
+            "seq": 5,
+            "method": "POST",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"operationName\":\"ProjectByCode\",\"query\":\"query ProjectByCode($code: String!) { project(code: $code) { id name } }\",\"variables\":{\"code\":\"P-318' AND '4342'='4342' AND '4142'='4142'--\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"data\":{\"project\":null}}"
+          },
+          "falseStep": {
+            "exchangeId": "f2",
+            "seq": 4,
+            "method": "POST",
+            "origin": "https://app-a.example",
+            "pathAndQuery": "/graphql",
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"operationName\":\"ProjectByCode\",\"query\":\"query ProjectByCode($code: String!) { project(code: $code) { id name } }\",\"variables\":{\"code\":\"P-318' AND '4342'='4142' AND '4142'='4342'--\"}}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json; charset=utf-8"
+            },
+            "responseBody": "{\"data\":{\"project\":null}}"
+          }
+        },
+        "roundCanaries": {
+          "round_1": {
+            "kind": "host_minted",
+            "value": "7074 7874",
+            "entropyBits": 64
+          },
+          "round_2": {
+            "kind": "host_minted",
+            "value": "4342 4142",
+            "entropyBits": 64
+          }
+        }
+      }
+    }
+  ]
+}

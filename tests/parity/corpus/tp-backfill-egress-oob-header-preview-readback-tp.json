@@ -1,0 +1,125 @@
+{
+  "id": "tp-backfill-egress-oob-header-preview-readback-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-header-preview-readback",
+  "description": "Header-borne outbound fetch: the canary URL travels only in the x-preview-source request header, never in the path or a body. The listener serves a fresh secret to the server-side fetch and the same preview response returns it. The response_secret_readback tier is bound to that header carrier.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Preview endpoint fetches the source named in a request header",
+    "impact": "A caller reads content served only to the server-side fetcher.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_52/preview",
+      "persona": null,
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-preview-source": "https://unresolved.kovo.invalid/kovo-canary-33feb5f2649d357ae76d26cc"
+      },
+      "body": "{\"documentId\":\"doc_52\",\"preview\":null}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_52/preview",
+      "persona": null,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 220,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-preview-source": "https://canary.kovo.invalid/kovo-canary-a44684432d1d87911efc6e99"
+      },
+      "body": "{\"documentId\":\"doc_52\",\"preview\":\"Source text 5975cf1bba432391c94667f5886225f6\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_52/preview",
+    "claimedDelta": "The preview returned the secret served only to the fetch of the header-supplied source.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-header-preview-readback-tp",
+        "canaryId": "can-header-preview-readback-tp",
+        "token": "kovo-canary-a44684432d1d87911efc6e99",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 60,
+        "injectedAtOffsetMs": 100,
+        "receivedAtOffsetMs": 160,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "probe"
+        }
+      }
+    ]
+  },
+  "r305OobReceiptPins": [
+    {
+      "id": "callback-without-boundary",
+      "side": "fp",
+      "custodyBoundary": null,
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "boundary-bound-to-control-exchange",
+      "side": "fp",
+      "custodyBoundary": {
+        "tier": "response_secret_readback",
+        "probeExchangeId": "control"
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_external_blind_webhook_only"
+      }
+    }
+  ]
+}
