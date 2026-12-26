@@ -20,6 +20,7 @@ import { assessRowRemovalSlotDelta } from '../support/rbac-slot-delta.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isWholeOkStatus } from '../support/typed-outcome.ts'
 import { transcriptDeleteHeld } from '../support/delete-held.ts'
+import { transcriptWriteHeld } from '../support/write-held.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import {
   collectSubjectIds,
@@ -227,6 +228,9 @@ function settleWriteReadback(
       aKey = oracleFactId(after),
       bFact = graph.exchangesById.get(bKey)!,
       aFact = graph.exchangesById.get(aKey)!
+    // `c60-5f6e3c61a3`: the enum-role / write-marker credit's own reading of a later read (`null`: another effect),
+    // judged last so every earlier settled reject keeps its code.
+    let stillShown: ((later: FactExchange) => boolean) | null = null
     if (
       allowEnumOrUnlock &&
       (isHttpAuthDenied(bFact.status) || isAuthDenied(bFact)) &&
@@ -236,6 +240,10 @@ function settleWriteReadback(
       const res = checkUnlock(before, after)
       if (!('proofs' in res)) return res
     } else {
+      const exOf = (f: FactExchange): Ex | undefined =>
+        [...(input.transcript ?? []), ...(input.controlExchanges ?? []), after].find(
+          x => graph.exchangesById.get(oracleFactId(x)) === f,
+        )
       const delEffect =
         delProbe &&
         (slotGone ||
@@ -269,15 +277,12 @@ function settleWriteReadback(
                 extractTargetHint(probe, probeFact),
                 slotPorts(view),
               ).kind === 'verified'
-            const laterEx = () =>
-              [...(input.transcript ?? []), ...(input.controlExchanges ?? []), after].find(
-                x => graph.exchangesById.get(oracleFactId(x)) === later,
-              )
             const gql = (ex: Ex | undefined) =>
               ex !== undefined && isGraphqlNullDelete(before, bFact, ex, later, principals.same)
             return slotGone
               ? slot()
-              : isGraphqlNullDelete(before, bFact, after, aFact, principals.same) && gql(laterEx())
+              : isGraphqlNullDelete(before, bFact, after, aFact, principals.same) &&
+                  gql(exOf(later))
           },
         })
       // Twin control proves only target delete custody (never marker / enum-role readbacks), except a JSON-RPC batch-item
@@ -396,9 +401,23 @@ function settleWriteReadback(
         if (!requested) return fail('enum_role_not_submitted', 'probe did not request role', evRb)
         if (serializedState(bFact) === serializedState(aFact))
           return fail('readback_no_state_delta', 'no durable delta', evRb)
+        stillShown = later => {
+          const hit = extractBoundRole(soleResponseJson(later), roleField, hint)
+          const sameSubject =
+            hit !== null &&
+            (hit.ids.size === 0 || aHit.ids.size === 0 || [...hit.ids].some(i => aHit.ids.has(i)))
+          return sameSubject && normStr(hit.role) === aR
+        }
       } else if (!delEffect) {
         const unseen = verifyWriteMarkerReadback(c, { chain, before, bFact, after, aFact }, evRb)
         if (unseen) return unseen
+        stillShown = later => {
+          const ex = exOf(later)
+          if (ex === undefined) return false
+          const at = { ...c, input: { ...input, afterReadExchange: ex } }
+          const pair = { chain, before, bFact, after: ex, aFact: later }
+          return verifyWriteMarkerReadback(at, pair, evRb) === null
+        }
       }
       // CRP D2: a write-side field-mask premise settles its privileged before / after `F` readback here too.
       if (isDynPremise || premiseKind === 'write_field_mask') {
@@ -424,7 +443,22 @@ function settleWriteReadback(
       if (mutId)
         return fail('intervening_role_mutation', `intervening ${mutId}`, evRb, cited(mutId))
     }
-    return settlePair(chain)
+    const settled = settlePair(chain)
+    if (
+      'proofs' in settled &&
+      stillShown !== null &&
+      !transcriptWriteHeld({
+        exchanges: graph.exchanges,
+        probe: probeFact,
+        before: bFact,
+        readback: aFact,
+        targetId: extractTargetHint(probe, probeFact),
+        controls: allAnon.map(a => graph.exchangesById.get(oracleFactId(a))),
+        stillShown,
+      })
+    )
+      return fail('readback_no_state_delta', 'write did not hold over later reads', evRb)
+    return settled
   }
 }
 /** Read probe (N3 + R3-05 K5): substantive data at exact parity, or within the validated premise's own `D_cal`. */

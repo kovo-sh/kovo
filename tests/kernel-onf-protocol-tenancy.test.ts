@@ -48,7 +48,8 @@ const ownerB = { actorPersona: 'org-b:owner', actorTenant: 'org-b', actorRole: '
 function tex(
   over: Partial<TenancyCanaryExchange> & Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
 ): TenancyCanaryExchange {
-  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, ...over }
+  // An empty but recorded request header plane, as host custody keeps it (an unrecorded one decodes no operation).
+  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, requestHeaders: {}, ...over }
 }
 function rex(
   over: Partial<IntraTenantRbacExchange> & Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
