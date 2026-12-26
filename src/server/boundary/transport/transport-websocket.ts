@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Socket as NetSocket } from 'node:net'
 import type { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { hasFieldValueCtl, parseStatusLine } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -70,6 +71,9 @@ type ParsedWsFrame = { fin: boolean; opcode: number; payload: Buffer }
 
 /** Target-triggered frame-protocol violation (e.g. a declared length above the session cap). */
 export class WebSocketFrameError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'WebSocketFrameError')
+  }
   override readonly name = 'WebSocketFrameError'
 }
 
@@ -78,6 +82,9 @@ export class WebSocketFrameError extends Error {
  * than `maxBufferedBytes`. Reading stopped and the socket was destroyed; the buffered bytes were released.
  */
 export class WebSocketBudgetError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'WebSocketBudgetError')
+  }
   override readonly name = 'WebSocketBudgetError'
   /** Received payload bytes released unrecorded (queued frames + open fragments + the refused frame). */
   readonly bufferedBytes: number
