@@ -595,6 +595,67 @@ test('cookies stay unproven beside a header the sign-in issued, or one a private
   assert.match(headerOnly.message, /repeated_value/)
 })
 
+test('a harmless cookie never stands in for a session header a second request issued, whatever signed-out GETs answer', async t => {
+  /** Signs in in two steps; only `x-app-session` is ever a credential. `probe` answers `GET /api/me` without it. */
+  const signIn = async (probe: number | 'no_get' | 'dropped', issue = session) => {
+    let trades = 0
+    const live = new Set<string>()
+    const { origin } = await listenDisposable(t, (req, res) => {
+      req.resume()
+      const allowed = live.has(String(req.headers['x-app-session']))
+      if (req.url === '/api/trade') live.add(issue((trades += 1)))
+      // The page's own request is answered; every replay of it (which carries no `x-page`) loses its connection.
+      if (probe === 'dropped' && req.url === '/api/me' && !req.headers['x-page'])
+        return void req.socket.destroy()
+      const refusal = typeof probe === 'number' ? probe : 401
+      const status = req.url === '/api/me' && !allowed ? refusal : 200
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(req.url === '/api/trade' ? { session: issue(trades) } : {}))
+    })
+    const jar = { cookie: 'locale=en' }
+    const held = await signInAt(origin, {
+      launchBrowser: scriptedSignInBrowser(origin, {
+        cookies: JUNK,
+        signedIn: async send => {
+          const { body } = await send('POST', '/api/trade', jar, '{}')
+          const { session: value } = JSON.parse(body) as { session: string }
+          const sent = { ...jar, 'x-app-session': value, 'x-page': '1' }
+          await send('POST', '/rpc', sent, '{}')
+          if (probe !== 'no_get') await send('GET', '/api/me', sent)
+        },
+      }),
+    })
+    return { held, trades }
+  }
+  const refuses = async (
+    probe: Parameters<typeof signIn>[0],
+    reason: RegExp,
+    signIns: number,
+    issue = session,
+  ) => {
+    const { held, trades } = await signIn(probe, issue)
+    assert.ok(held instanceof Error, String(probe))
+    assert.match(held.message, reason)
+    assert.equal(trades, signIns, String(probe))
+  }
+  await Promise.all([
+    // The page opens to the header and not to the cookie: no second sign-in is needed to refuse the cookie.
+    ...[403, 404, 400].map(status => refuses(status, /no_private_witness/, 1)),
+    // A value that repeats changes nothing about that, and a replay that failed told nothing.
+    refuses(403, /no_private_witness/, 1, () => PROJECT),
+    refuses('dropped', /replay_failed/, 1),
+    // No replay at all, or only of a public page: the second sign-in shows that the header is minted.
+    refuses('no_get', /no_private_witness/, 2),
+    refuses(200, /no_private_witness/, 2),
+  ])
+  // The twin only a repeated value tells from it: a workspace id, so the cookies are the session.
+  const { held, trades } = await signIn('no_get', () => PROJECT)
+  if (held instanceof Error) throw held
+  assert.equal(trades, 2)
+  assert.equal(held.headerType, 'cookie')
+  assert.deepEqual(held.headerCustody?.minted, {})
+})
+
 test('a page that retries a refused write for as long as it is open leaves room for the next session header', async () => {
   const recorder = createCustodyExchangeRecorder()
   const refuse = (url: string, headers: Record<string, string>) =>

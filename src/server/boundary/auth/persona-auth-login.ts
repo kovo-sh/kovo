@@ -635,11 +635,13 @@ export async function browserLoginStrategy(
       candidates.size === 0
         ? bearerToken !== null || cookieRecords.length > 0
         : provenOrigins.size > 0 ||
-          settled.cookieStands ||
+          settled.cookies === 'stand' ||
           selectLoginWireTruthBearers(targetOrigin, wireBearers, []).primary !== null
-    const first = { byOrigin: candidateHeaders(candidates), usedTotpStep }
+    const { cookies } = settled
+    const first = { byOrigin: candidateHeaders(candidates), usedTotpStep, cookies }
     if (!stands) {
-      if (settled.needsSecondSignIn) return { kind: 'needs_second_sign_in', first, standing: null }
+      if (settled.needsSecondSignIn || cookies === 'undecided')
+        return { kind: 'needs_second_sign_in', first, standing: null }
       await assertNoDroppedSecureCookie()
       if (candidates.size > 0)
         throw new UnprovenSessionHeadersError(
