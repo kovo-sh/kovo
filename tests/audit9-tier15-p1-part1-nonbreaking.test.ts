@@ -242,6 +242,7 @@ test('F15: a verdict beside any other tool call never settles; its admission sti
     leadId: 'lead-1',
     system: '',
     caseFile: '',
+    priorBodies: [],
     verdictTool: submitVerdictTool(offerOf(labels)),
     ...offerOf(labels),
   }

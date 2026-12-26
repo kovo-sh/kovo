@@ -42,6 +42,8 @@ export type ProviderFailureKind =
   | 'context_overflow'
   /** The provider refused the request's shape in-stream (a schema wire code): the same request fails again. */
   | 'request_rejected'
+  /** Kovo refused to send the request: it is over Kovo's own size limit, on every profile. */
+  | 'request_size_limit'
 
 /** Typed provider failure surfaced to the judge (the runtime's `ProviderFailureError`, rethrown as-is). */
 export interface LlmJudgeFailure extends Error {

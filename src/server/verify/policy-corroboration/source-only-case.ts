@@ -11,6 +11,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { defenseCaseDocOf, projectDefenseCaseFile, reviewStandardOf } from './case-file.ts'
+import { priorExchangeBodiesOf, type PriorExchangeBody } from './prior-exchange-bodies.ts'
 import type { HostDraw } from './host-draw.ts'
 import {
   buildReviewPrompt,
@@ -115,7 +116,11 @@ export interface SourceCaseContext {
  * no probe exchange, so it can not be reviewed. A claim has no probe, and only a prompt without the rules about recorded
  * exchanges types as its `system`.
  */
-export type ProjectedSourceCase = { readonly caseFile: string } & (
+export type ProjectedSourceCase = {
+  readonly caseFile: string
+  /** The recorded bodies `caseFile` names by path. */
+  readonly priorBodies: readonly PriorExchangeBody[]
+} & (
   | {
       readonly system: ReviewPrompt<'source_claim'>
       readonly review: Extract<SpanClaimReview, { kind: 'source_claim' }>
@@ -161,7 +166,7 @@ export function projectSourceCase(
         'No HTTP exchange was recorded for this claim.',
       ].join('\n')
       const system = sourceReviewerSystemPromptOf(scope, 'source_claim')
-      return { system, caseFile, review: { kind: 'source_claim', operation } }
+      return { system, caseFile, priorBodies: [], review: { kind: 'source_claim', operation } }
     }
     case 'kernel_reject':
     case 'explore_wire': {
@@ -180,7 +185,7 @@ export function projectSourceCase(
       const probe = spanClaimProbeOf(doc)
       const review =
         probe === null ? null : ({ kind: 'recorded_wire_unproved', operation, probe } as const)
-      return { system, caseFile, review }
+      return { system, caseFile, priorBodies: priorExchangeBodiesOf(doc.exchanges), review }
     }
     default:
       return assertNever(origin, 'SourceOnlyOrigin')

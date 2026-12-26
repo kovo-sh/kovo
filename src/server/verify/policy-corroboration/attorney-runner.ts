@@ -102,6 +102,7 @@ import {
   type LeadJudgedOutcome,
   type SourceAbstention,
 } from './attorney-outcomes.ts'
+import { priorExchangeBodiesOf, type PriorExchangeBody } from './prior-exchange-bodies.ts'
 import { packetOf, sha256Of } from './review-packet.ts'
 import { reviewPlanOf } from './review-plan.ts'
 import {
@@ -124,7 +125,7 @@ export type {
 } from './attorney-outcomes.ts'
 
 /**
- * The attorney's ENTIRE input: the shared system prompt, the case file, and this call's verdict tool. The
+ * The attorney's ENTIRE input: the shared system prompt, the case file with the files it names, and this call's verdict tool. The
  * `VerdictOffer` half (label order, fact scope, decoded operation) is what the decoder checks the call against. No field
  * can carry what an earlier judge or worker said about the lead (`WithholdsPriorJudgment`).
  */
@@ -132,6 +133,8 @@ export interface AttorneyBrief extends VerdictOffer, WithholdsPriorJudgment {
   readonly leadId: string
   readonly system: string
   readonly caseFile: string
+  /** The recorded bodies the case file names by path, put on the pass's shared plane before the conversation opens. */
+  readonly priorBodies: readonly PriorExchangeBody[]
   readonly verdictTool: SubmitVerdictToolSchema
 }
 
@@ -298,6 +301,7 @@ export function briefOfCase(
     leadId: call.leadId,
     system: defenseAttorneySystemPromptOf(offer.scope),
     caseFile: projectDefenseCaseFile(doc),
+    priorBodies: priorExchangeBodiesOf(doc.exchanges),
     verdictTool: submitVerdictTool(offer),
     ...offer,
   }
@@ -423,14 +427,15 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedPass {
   const sources = sourceCases.flatMap((entry): SourceBrief[] => {
     const sourceCase = entry.case
     const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-    const { system, caseFile, review } = projectSourceCase(sourceCase, { secrets, draw })
+    const projected = projectSourceCase(sourceCase, { secrets, draw })
+    const { system, caseFile, priorBodies, review } = projected
     if (review === null) {
       decided.push(PROBE_UNRESOLVED)
       return []
     }
     const leadId = sourceCase.subject.sourceLeadRef
     const verdictTool = submitVerdictTool(offer)
-    const brief: AttorneyBrief = { leadId, system, caseFile, verdictTool, ...offer }
+    const brief: AttorneyBrief = { leadId, system, caseFile, priorBodies, verdictTool, ...offer }
     return [{ kind: 'source_only', ...packetOf(brief), entry, case: sourceCase, brief, review }]
   })
   return { intake, decided, briefed: attorneyLaneOrder(sealed, sources), witnessesSettled }

@@ -415,6 +415,7 @@ test('every message to a reviewer is byte-identical with recording on and off', 
     assert.ok(reviewer.kind === 'bound')
     const brief = {
       ...{ leadId: 'lead-1', system: 'Review the source.', caseFile: 'One case.' },
+      priorBodies: [],
       verdictTool: {
         ...{ name: 'submit_verdict', description: 'Submit.' },
         parameters: { type: 'object', properties: {} },

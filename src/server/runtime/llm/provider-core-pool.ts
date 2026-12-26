@@ -391,7 +391,8 @@ export function openProviderPool(
       lastAttempt = attempt
     },
     noteCandidateFailure: (candidate, typed, session) => {
-      if (typed.kind === 'context_overflow') return // the prompt's size, never the profile's health
+      // The prompt's size, never the profile's health.
+      if (typed.kind === 'context_overflow' || typed.kind === 'request_size_limit') return
       const { kind, status, retryAfterMs, hard } = typed
       const cooldownUntilMs = poolFailureCooldownUntilMs(typed, runtime.wallNow())
       circuitRouter.recordFailure(candidate.id, { kind, status, retryAfterMs, hard }, session)

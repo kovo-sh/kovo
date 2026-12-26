@@ -21,6 +21,11 @@ import {
   projectDefenseCaseFile,
 } from '../../../src/server/verify/policy-corroboration/case-file.ts'
 import {
+  priorBodyPathOf,
+  priorExchangeBodiesOf,
+  type PriorExchangeBody,
+} from '../../../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
+import {
   type HostDraw,
   hostDrawOf,
   shuffled,
@@ -112,10 +117,17 @@ function labelsOf(draw: HostDraw): VerdictOffer['labels'] {
   return [a!, b!, c!]
 }
 
-const promptOf = (caseFile: string, offer: VerdictOffer, app: string): string => {
+/** One prompt and no shell: the bodies a case file names by path are given beside it. */
+const promptOf = (
+  caseFile: string,
+  priorBodies: readonly PriorExchangeBody[],
+  offer: VerdictOffer,
+  app: string,
+): string => {
   const tool = submitVerdictTool(offer)
   return [
     caseFile,
+    ...priorBodies.map(b => `${priorBodyPathOf(b.name)}: ${JSON.stringify(b.text)}`),
     '',
     `${tool.name}: ${tool.description}`,
     `arguments JSON schema: ${JSON.stringify(tool.parameters)}`,
@@ -196,7 +208,12 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
     role: 'tier2',
     item,
     offer,
-    prompt: promptOf(projectDefenseCaseFile(doc), offer, item.app),
+    prompt: promptOf(
+      projectDefenseCaseFile(doc),
+      priorExchangeBodiesOf(doc.exchanges),
+      offer,
+      item.app,
+    ),
     convicted: ({ citations }, repo) => {
       if (citations.length === 0) return fail('unverifiable_citation', 'no citations')
       const dead = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, citations).flatMap(v =>
@@ -271,8 +288,8 @@ export function tier3Decision(
   const { vulnClass, premise, unproved } = sourceCase
   const draw = drawOf(id)
   const offer: VerdictOffer = { labels: labelsOf(draw), ...sourceCase.premise }
-  const { system, caseFile } = projectSourceCase(sourceCase, { secrets: [], draw })
-  const prompt = promptOf(caseFile, offer, item.app)
+  const { system, caseFile, priorBodies } = projectSourceCase(sourceCase, { secrets: [], draw })
+  const prompt = promptOf(caseFile, priorBodies, offer, item.app)
   return reviewDecision({
     id,
     role: 'tier3',
