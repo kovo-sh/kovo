@@ -94,7 +94,7 @@ ${pathConditionsOf(scope)}`
 
 /** The system prompt of a source-only review, per fact scope. */
 export const sourceReviewerSystemPromptOf = (scope: FactScope): string =>
-  `${defenseAttorneySystemPromptOf(scope)}\n${sourceOnlyRulesOf(scope)}`
+  `${defenseAttorneySystemPromptOf(scope, 'source_only')}\n${sourceOnlyRulesOf(scope)}`
 
 export interface SourceCaseContext {
   readonly secrets: readonly NamedSecret[]

@@ -276,6 +276,11 @@ test('both reviewers read one fail-closed rule for config roles', () => {
   ]) {
     assert.ok(prompt.includes(WIRE_READING_GUIDE))
     assert.ok(prompt.includes(RESTRICTION_BASIS_GUIDE))
-    assert.ok(flat(prompt).includes('the label MUST be INSUFFICIENT_EVIDENCE, however plainly'))
   }
+  // A sealed effect has a recorded actor; a source claim has none, so production code must prove the principal class.
+  const wireRule = 'the label MUST be INSUFFICIENT_EVIDENCE, however plainly'
+  assert.ok(flat(defenseAttorneySystemPromptOf('access_control')).includes(wireRule))
+  const source = flat(sourceReviewerSystemPromptOf('access_control'))
+  assert.ok(!source.includes(wireRule))
+  assert.ok(source.includes('production code proving that a concrete role or non-owner principal'))
 })
