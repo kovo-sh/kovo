@@ -662,14 +662,7 @@ export async function openTwoRoleRun(
         },
         () => void order.push('clones'),
         null,
-        (s, leads, parent, released) =>
-          startPostLoopReview(
-            s,
-            leads,
-            pass,
-            parent,
-            released,
-          ),
+        (s, leads, parent, released) => startPostLoopReview(s, leads, pass, parent, released),
       )
       const [report] = storage.runDetail(run.id).reports
       order.push(
