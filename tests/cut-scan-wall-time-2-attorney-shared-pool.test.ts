@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { type HostRuntime, liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
+import { RELAY_DIRNAME } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import {
   createWorkerShellPool,
   type WorkerShellPool,
@@ -36,6 +37,7 @@ const SOURCES = {
   'service.ts':
     "import { loadRecord } from './repo.ts'\nexport function readRecord(id: string) {\n  return loadRecord(id)\n}\n",
   // Past the inline reply ceiling (16 KiB), and past one transfer chunk.
+  'hits.ts': Array.from({ length: 200 }, (_, i) => `export function hit${i}() {}\n`).join(''),
   'long.txt': Array.from({ length: 9_000 }, (_, i) => `line ${i + 1}\n`).join(''),
 }
 
@@ -108,7 +110,7 @@ test('(a) concurrent leads share pooled containers: none is dedicated, none moun
 test('(b) a plain host builtin opens no container', async t => {
   const { shell, pool } = await lab(t, 1)
   const bash = await shell.open()
-  assert.match(await bash('kovo-graph overview', signal), /2 files/)
+  assert.match(await bash('kovo-graph overview', signal), /3 files/)
   assert.match(await bash('kovo-graph symbols loadRecord', signal), /repo\.ts:1/)
   assert.match(await bash('cd /repos && kovo-graph callers loadRecord', signal), /readRecord/)
   assert.match(await bash('kovo-graph callees readRecord', signal), /loadRecord/)
@@ -118,7 +120,7 @@ test('(b) a plain host builtin opens no container', async t => {
   assert.equal(pool.stats().created, 0)
 })
 
-test('(b) inside shell syntax the same answers arrive, with no socket and no writable mount', async t => {
+test('(b) inside shell syntax the same answers arrive, with no writable mount', async t => {
   const { shell, opened, mounts } = await lab(t, 1)
   const bash = await shell.open()
   const direct = await bash('kovo-graph callers loadRecord', signal)
@@ -141,16 +143,28 @@ test('(b) inside shell syntax the same answers arrive, with no socket and no wri
       new RegExp(`${name}: not served in this review[^]*exit=2`),
     )
   assert.ok(opened.flatMap(c => c.commands).every(c => !c.includes('/kovo-scratch')))
-  assert.deepEqual(readdirSync(join(mounts[0]!.sharedDir!, 'bin')).sort(), [
+  assert.deepEqual(readdirSync(join(mounts[0]!.sharedDir!, RELAY_DIRNAME, 'bin')).sort(), [
     ...['kovo-board', 'kovo-graph', 'kovo-run'],
   ])
 })
 
-test('(b) a command that asks something new on every run ends at the shell ceiling', async t => {
+test('(b) a command whose query differs on every run is answered in its one execution', async t => {
+  // Every clock read is 20 s later: a command that had to run again until its queries repeat would end timed out.
   let now = 0
   const runtime = { ...liveHostRuntime, wallNow: () => (now += 20_000) }
-  const bash = await (await lab(t, 1, runtime)).shell.open()
-  assert.match(await bash('kovo-graph symbols "s$RANDOM$RANDOM" | cat', signal), /timed out/)
+  const { shell, opened } = await lab(t, 1, runtime)
+  const bash = await shell.open()
+  // Multi-threaded `rg` lists files in no stable order; `sort -R` plays that order for 200 hits.
+  const hits = "cd /repos && grep -rn 'function hit' . | sort -R | kovo-graph symbols -"
+  const answer = await bash(`${hits}; echo "exit=$?"`, signal)
+  assert.match(answer, /hits\.ts:\d+[^]*exit=0/)
+  assert.doesNotMatch(answer, /timed out/)
+  assert.match(
+    await bash('kovo-graph symbols "s$RANDOM$RANDOM" | cat', signal),
+    /no symbols matching s/,
+  )
+  const runs = (text: string) => opened[0]!.commands.filter(c => c.includes(text)).length
+  assert.deepEqual([runs('sort -R'), runs('$RANDOM')], [1, 1])
 })
 
 test('(c) what lead A leaves in a warm container is gone when lead B runs in it', async t => {

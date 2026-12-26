@@ -1,12 +1,22 @@
 /**
  * A worker container played by a real host `bash` (test helper: no Docker). Every path a reviewer container has is
  * substituted by a host directory: its two read-only mounts, and its own `/tmp`, `/dev/shm`, `/kovo-ipc` and `/proc`, so a
- * command that empties or inspects one never reaches the host's. Output past the inline ceiling spills as in the worker.
+ * command that empties or inspects one never reaches the host's. The builtin relay's shims are played by copies whose
+ * paths are substituted too, and reach its socket through a short link (`sun_path`). Output past the inline ceiling spills as in the worker.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
+import { RELAY_DIRNAME } from '../../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import type {
   WorkerSession,
   WorkerSessionOptions,
@@ -32,17 +42,27 @@ export function hostBashSession(t: TestContext, options: WorkerSessionOptions): 
   const own = { '/tmp': 'tmp', '/dev/shm': 'shm', '/kovo-ipc': 'ipc', '/proc': 'proc' } as const
   const dirOf: HostBashSession['dirOf'] = path => join(root, own[path])
   for (const name of Object.values(own)) mkdirSync(join(root, name))
+  const plane = join(root, 'p')
+  symlinkSync(sharedDir, plane)
+  const shims = join(root, 'bin')
+  mkdirSync(shims)
   const mounts = new Map([
     ['/repos', reposDir],
     ['/kovo-shared', sharedDir],
+    [`/kovo-shared/${RELAY_DIRNAME}/bin`, shims],
     ...(['/tmp', '/dev/shm', '/kovo-ipc', '/proc'] as const).map(p => [p, dirOf(p)] as const),
   ])
   // One pass, whole path segments only: a host path is never rewritten again.
   const inHost = (text: string): string =>
     text.replace(
-      /(?<![\w./-])(\/repos|\/kovo-shared|\/tmp|\/dev\/shm|\/kovo-ipc|\/proc)(?![\w.-])/g,
+      /(?<![\w./-])(\/repos|\/kovo-shared\/\.kovo-relay\/bin|\/kovo-shared|\/tmp|\/dev\/shm|\/kovo-ipc|\/proc)(?![\w.-])/g,
       m => mounts.get(m)!,
     )
+  const relayBin = join(sharedDir, RELAY_DIRNAME, 'bin')
+  for (const name of readdirSync(relayBin)) {
+    const shim = readFileSync(join(relayBin, name), 'utf8').replaceAll('/kovo-shared', plane)
+    writeFileSync(join(shims, name), shim, { mode: 0o755 })
+  }
   const shell = createShellExecRunner({ scratchDir: join(dirOf('/tmp'), 'kovo-scratch') })
   const commands: string[] = []
   let closed = false
