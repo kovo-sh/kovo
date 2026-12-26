@@ -11,10 +11,16 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
+import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { handleUniverseOf, onForeignFork } from '../../kernel/support/tenancy-foreign-fork.ts'
+import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
+import {
+  NonAuthzLeafDepthExceededError,
+  scalarLeaves,
+} from '../coding-prove/support/json-leaves.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
-import { emptyJsonRootOf, requestTextOf, responseLeavesOf } from './wire-facts.ts'
+import { requestTextOf, responseLeavesOf } from './wire-facts.ts'
 
 type Universe = NonNullable<KisFact['stateUniverse']>
 
@@ -78,24 +84,40 @@ function tokensOf(text: string): ReadonlySet<string> {
 /** The prefix every sealed credential shares, whichever spelling sealed it (`kis-fp:` / `kis-fp-`). */
 const SEALED_CREDENTIAL = 'kis-fp'
 
+/** Every string and number an answer shows, folded (a bare `{"ok":true}` shows none); `null`: it cannot be read whole. */
+function shownValuesOf(f: KisFact): readonly string[] | null {
+  if (carriesBrokerCutMark(f.responseHeaders) || f.responseBinary !== undefined) return null
+  const parsed =
+    f.responseBody === undefined && f.responseJson !== undefined
+      ? { ok: true as const, value: f.responseJson }
+      : parseJsonSafe(f.responseBody)
+  if (parsed.ok) {
+    try {
+      return scalarLeaves(parsed.value).flatMap(([, value]) =>
+        typeof value === 'boolean' ? [] : [String(value).toLowerCase()],
+      )
+    } catch (err) {
+      if (err instanceof NonAuthzLeafDepthExceededError) return null
+      throw err
+    }
+  }
+  if (f.responseBody?.trim() === '' || statusFramesNoContent(f.status)) return []
+  const answer = responseLeavesOf(f)
+  return answer.kind === 'markup' ? [...answer.leaves.values()] : null
+}
+
 /**
  * Whether `f` may have handed one of `reads` a value it sent: a token of the answer that `f` itself never sent. An answer
  * that cannot be read whole, or that issued a credential (a sealed one no longer compares), counts as handing one. A
  * `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar (`forkSessionKey`).
  */
 function mayHandValueTo(f: KisFact, reads: readonly KisFact[]): boolean {
-  if (carriesBrokerCutMark(f.responseHeaders)) return true
   if ([...CREDENTIAL_HEADERS].some(name => headerCI(f.responseHeaders, name) !== '')) return true
-  const answer = responseLeavesOf(f)
-  const isRead = answer.kind === 'json' || answer.kind === 'markup'
-  const isEmpty =
-    f.responseBinary === undefined &&
-    f.responseJson === undefined &&
-    f.responseBody?.trim() === ''
-  if (!isRead && !isEmpty && f.status !== 204 && emptyJsonRootOf(f) === null) return true
+  const values = shownValuesOf(f)
+  if (values === null) return true
   const sent = requestTextOf(f)
   const location = headerCI(f.responseHeaders, 'location').toLowerCase()
-  const shown = [...(isRead ? answer.leaves.values() : []), location]
+  const shown = [...values, location]
   if (shown.some(v => v.includes(REDACTED) || (v.includes(SEALED_CREDENTIAL) && !sent.includes(v))))
     return true
   const own = tokensOf(sent)
