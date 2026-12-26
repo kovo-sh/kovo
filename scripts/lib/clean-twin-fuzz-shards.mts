@@ -307,8 +307,10 @@ export function fuzzScopedSeeds(
     {
       lane: 'role-order',
       fixtures: corpus.roleOrder,
-      mutators: CLEAN_TWIN_MUTATORS.filter(
-        m => mutatorCategoryOf(m.name) === 'r305_ax_peer_create_answer',
+      mutators: CLEAN_TWIN_MUTATORS.filter(m =>
+        ['r305_ax_peer_create_answer', 'r305_bg_unrecorded_peer_plane'].includes(
+          mutatorCategoryOf(m.name),
+        ),
       ),
       evaluate: evaluateFuzzSubject,
     },

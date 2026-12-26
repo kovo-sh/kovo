@@ -27,6 +27,9 @@
  * differential proves (both polarities; the judge re-proves it bounded by the witness probe).
  * A mint feeds both polarities, so when the two `CreateReading`s of the transcript differ it is sealed under each: a
  * refutation under EITHER reading refutes, and a dominance or a bound object credits only when BOTH agree.
+ * An unrecorded request header plane is polarity-aware the same way: it never seals a served own read or an exact
+ * third-object denial, so a missing refutation proves nothing while the actor or a holder has such an arm
+ * (`refutationReadable`), and no dominance credits.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -534,6 +537,14 @@ function refutes(t: SealedTranscript, holder: string): boolean {
 }
 
 /**
+ * Whether a refutation of `holder` that the wire holds would be readable: custody recorded the request header plane of
+ * every arm of the actor and of `holder`. Any one of their arms may be the own read, the third-object denial or the
+ * coverage mirror a refutation needs, so an unrecorded one withholds the credit instead of silencing the veto.
+ */
+const refutationReadable = (t: SealedTranscript, holder: string): boolean =>
+  [t.actor, holder].every(who => armsOf(t, who).every(a => a.fact.hasRecordedRequestPlane))
+
+/**
  * WRU-K2b: the wire role order of the probe's actor against the holders of a required role, judged ONLY from sealed
  * `RoleOrderWitness` arms (never a role name):
  *   - `refuted`: some holder is wire-proved NOT above the actor: an `equal_tier_peer` witness on the probe's operation,
@@ -544,7 +555,8 @@ function refutes(t: SealedTranscript, holder: string): boolean {
  *     (an owner-only action on either persona's object separates by ownership, never by role, and an `unbound` reading
  *     may be an object minted off-transcript: both fail closed) with no other write between that mint and either arm
  *     (a per-object grant separates by grant, never by role), and no holder refutes;
- *   - `silent`: no witness either way, an anonymous probe, or a transcript the seal refuses.
+ *   - `silent`: no witness either way, an anonymous probe, a transcript the seal refuses, or an unrefuted order whose
+ *     refutation some holder's (or the actor's) unrecorded request header plane may hide ({@link refutationReadable}).
  * Refutation always wins (two holders the wire orders both ways are ambiguous: fail closed, never `dominated`).
  */
 export type WireRoleOrder = 'dominated' | 'refuted' | 'silent'
@@ -557,6 +569,7 @@ export function sealWireRoleOrderDominance(
   if (readings === null) return 'silent'
   const others = [...new Set(holders)].filter(h => h !== readings[0].actor)
   if (others.some(h => readings.some(t => refutes(t, h)))) return 'refuted'
+  if (!others.every(h => refutationReadable(readings[0], h))) return 'silent'
   return others.some(h => readings.every(t => dominates(t, h))) ? 'dominated' : 'silent'
 }
 
@@ -614,7 +627,7 @@ export interface SealedWireDominance {
   /**
    * Whether `superiorServed` / `actorDenied` (a wire `403`, never a soft refusal) discharge a `global_capability_dominance`
    * witness of `superiorServed`'s persona over the actor with the probe as its probe, and no `equal_tier_peer` witness
-   * or reverse dominance of the actor over that persona refutes it.
+   * or reverse dominance of the actor over that persona refutes it (nor may an unrecorded header plane hide one).
    */
   readonly globalDominance: (superiorServed: string, actorDenied: string) => boolean
   /** Whether the host orders `a` surely before `b`. */
@@ -675,7 +688,7 @@ export function sealWireDominanceTranscript(
     const superior = sup === null ? null : personaOf(sup.fact)
     if (sup === null || den === null || superior === null || superior === t.actor) return false
     if (personaOf(den.fact) !== t.actor || !port.forbidden(den)) return false
-    if (readings.some(r => refutes(r, superior))) return false
+    if (!refutationReadable(t, superior) || readings.some(r => refutes(r, superior))) return false
     const exact = (s: CustodyArm, d: CustodyArm) => s === sup && d === den
     return readings.every(
       r =>
