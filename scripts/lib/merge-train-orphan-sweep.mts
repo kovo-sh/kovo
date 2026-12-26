@@ -517,6 +517,11 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
           say,
           processes,
         })
+        if (prepared.kind === 'escalate' && prepared.reason === 'red_main_lock') {
+          settleOrphanRepair(file, entry, { kind: 'failed' }) // a fact about main, not this head: the next sweep retries
+          say(`merge-train: ORPHAN_REPAIR_DEFERRED branch=${entry.branch} reason=red_main_lock`)
+          continue
+        }
         if (prepared.kind === 'escalate') {
           escalateOrphan(entry, prepared) // under the claim: concurrent sweepers escalate once
           continue

@@ -289,21 +289,20 @@ const HANDED_OFF = new Set(['merged', 'enqueued'])
 
 const clip = (s, n = MAX_LINE_CHARS) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
-/** Extract failing test identities from a block of log messages. Pure, bounded. */
+/** The first MAX_FAILING_TESTS failing test identities in a block of log messages; exactly that many = there may be more. Pure. */
 export function extractFailingTests(messages) {
   const out = new Set()
+  const refined = new Set() // files with a listed case: `file :: case` replaces the bare file line
   let file = ''
   for (const raw of messages) {
     const m = redact(raw)
     let hit
-    if ((hit = /^\s*FAIL (tests\/\S+\.test\.tsx?)\b/.exec(m))) { file = hit[1]; out.add(file) } else if ((hit = /^\s*- \[unlisted\] (.+?)(?: \([^()]*\))?$/.exec(m))) out.add(file ? `${file} :: ${hit[1]}` : hit[1])
+    if ((hit = /^\s*FAIL (tests\/\S+\.test\.tsx?)\b/.exec(m))) { file = hit[1]; out.add(file) } else if ((hit = /^\s*- \[unlisted\] (.+?)(?: \([^()]*\))?$/.exec(m))) { out.add(file ? `${file} :: ${hit[1]}` : hit[1]); refined.add(file) }
     else if ((hit = /^\s*not ok \d+ - (.+?)(?:\s+#.*)?$/.exec(m))) out.add(hit[1])
     else if ((hit = /^\s*✖ (.+?)(?: \([\d.]+m?s\))?$/.exec(m))) out.add(hit[1])
-    if (out.size >= MAX_FAILING_TESTS) break
   }
-  // Prefer file::case tuples over the bare file line they refine.
-  const list = [...out].map((t) => clip(t.trim(), 200)).filter(Boolean)
-  return list.filter((t) => !list.some((u) => u !== t && u.startsWith(`${t} :: `)))
+  // Cap last: dropping a refined bare file after the cap made a truncated list look complete.
+  return [...out].filter((t) => !refined.has(t)).map((t) => clip(t.trim(), 200)).filter(Boolean).slice(0, MAX_FAILING_TESTS)
 }
 
 /** Pick <= maxLines error-signal lines (with one line of context after each). Pure. */
@@ -901,7 +900,7 @@ export function runCiAutoHeal(opts, deps = {}) {
       }
       // Green main (no lock to waive): the merge train lands and pushes it; never wait on its merge-queue.lock.
       if (healLandingFor(waiveLock).kind === 'enqueue') {
-        const q = enqueueHealBranch({ exec, root, branch: healBranch, priority: job.priority })
+        const q = enqueueHealBranch({ exec, root, branch: healBranch, priority: job.priority, placementLane: 'critical' })
         if (q.kind === 'failed') {
           const reason = redact(q.output).slice(-MAX_DISPATCH_STDERR_TAIL_CHARS)
           return job.finish('enqueue_failed', { step: q.step, exitCode: q.code, reason })

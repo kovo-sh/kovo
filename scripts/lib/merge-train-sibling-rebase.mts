@@ -232,6 +232,7 @@ function publishRebase(
       sha: to,
       state: 'queued',
       attempts: 0,
+      infraFaults: 0, // the old head's faults are not the new head's (RETRY_BUDGET is per head)
       status: null,
       reason: `merge-train rebased ${short(claim.sha)} onto main ${short(mainSha)}`,
       logPath: null,

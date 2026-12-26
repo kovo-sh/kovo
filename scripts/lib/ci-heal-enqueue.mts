@@ -7,6 +7,7 @@
  * gates, lands and pushes it), and the heal job ends handed off. Only merge-stream can waive a red lock, so a lock id
  * keeps the merge-stream landing. One path per case, no fallback between them.
  */
+import type { TicketPriority } from './merge-train-priority.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
 
 export const MERGE_TRAIN_QUEUE_CLI = 'scripts/lib/merge-train-queue.mjs'
@@ -75,11 +76,14 @@ export function enqueueHealBranch({
   root,
   branch,
   priority,
+  placementLane,
 }: {
   exec: Exec
   root: string
   branch: string
   priority: string
+  /** Fleet lane of the pre-enqueue check: `critical` for a red-main heal, whose merge lane is capped (GitHub never locks main). */
+  placementLane: TicketPriority
 }): HealEnqueue {
   const rev = exec(
     'git',
@@ -94,8 +98,7 @@ export function enqueueHealBranch({
   const r = exec('node', enqueueArgv(branch, sha, priority), {
     cwd: root,
     maxBuffer: 8 * 1024 * 1024,
-    // The merge lane is capped (GitHub red never locks main); its pre-enqueue check still takes the next free node.
-    env: withPlacementLane(process.env, 'critical'),
+    env: withPlacementLane(process.env, placementLane),
   })
   if (r.code !== 0) return { kind: 'failed', step: 'enqueue', code: r.code, output: tailOf(r) }
   return { kind: 'enqueued', sha, ticket: ticketOf(r.stdout) }
