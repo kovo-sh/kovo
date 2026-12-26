@@ -1,7 +1,7 @@
 /** The runs list: one line per run, newest first, filtered by app, benchmark, result and date. */
 import { Link } from '@tanstack/react-router'
-import { useMemo } from 'react'
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { Notice } from './run-timeline/page-frame.tsx'
 import {
   fmtDate,
@@ -39,6 +39,13 @@ const COLUMNS = [
   ['From', SHORT_CELL],
 ] as const
 const FIELD = 'h-[26px] rounded-control border border-line-2 bg-raise px-2 text-[12.5px] text-fg'
+
+/** The list as it was last seen, for coming back from a run; unfiltered at the top until it is first shown. */
+let lastSeen: { filters: RunFilters; scrollTop: number } = { filters: {}, scrollTop: 0 }
+export const lastSeenFilters = (): RunFilters => lastSeen.filters
+
+const isSameFilters = (a: RunFilters, b: RunFilters): boolean =>
+  (['app', 'benchmark', 'result', 'since', 'until'] as const).every(name => a[name] === b[name])
 
 export function RunsPage({
   filters,
@@ -100,6 +107,16 @@ function LoadedRuns({
   onFilter: (change: RunFilters) => void
 }) {
   const shown = useMemo(() => filterRuns(list.runs, filters), [list, filters])
+  const scroller = useRef<HTMLDivElement>(null)
+  const isPlaced = useRef(false)
+  // The rows are in the page by now, so the old position exists again.
+  useLayoutEffect(() => {
+    const element = scroller.current!
+    if (!isPlaced.current && isSameFilters(lastSeen.filters, filters))
+      element.scrollTop = lastSeen.scrollTop
+    isPlaced.current = true
+    lastSeen = { filters, scrollTop: element.scrollTop }
+  }, [filters])
   const valuesOf = (of: (run: RunRow) => string | null) =>
     [...new Set(list.runs.map(run => of(run) ?? NOT_RECORDED))].sort()
   const pick = (name: 'app' | 'benchmark' | 'result', label: string, values: string[]) => (
@@ -184,7 +201,13 @@ function LoadedRuns({
           ))}
         </dl>
       )}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-auto"
+        onScroll={event => {
+          lastSeen = { ...lastSeen, scrollTop: event.currentTarget.scrollTop }
+        }}
+      >
         <RunsTable runs={shown} />
         {shown.length === 0 && (
           <p className="m-0 px-[18px] py-4 text-[12.5px] text-fg-subtle">
@@ -236,18 +259,45 @@ function Time({ at }: { at: number }) {
 
 const Missing = () => <span className="text-fg-faint">{NOT_RECORDED}</span>
 
+/**
+ * A click beside a row's link is handed to that link, so the router and the browser treat both alike. The link does not
+ * cover the row instead, because then the row's text could not be selected.
+ */
+function clickRowLink(event: MouseEvent<HTMLTableRowElement>, isNewTab: boolean) {
+  if (event.target instanceof Element && event.target.closest('a')) return
+  if (window.getSelection()?.toString().trim()) return // the end of a drag that selected text
+  const { ctrlKey, metaKey, shiftKey, altKey } = event
+  const keys = isNewTab ? { ctrlKey: true, metaKey: true } : { ctrlKey, metaKey, shiftKey, altKey }
+  event.currentTarget
+    .querySelector('a')
+    ?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, ...keys }))
+}
+
+const OPENABLE_ROW = {
+  className: 'cursor-pointer hover:bg-hover',
+  onClick: (event: MouseEvent<HTMLTableRowElement>) => clickRowLink(event, false),
+  onAuxClick: (event: MouseEvent<HTMLTableRowElement>) => {
+    if (event.button === 1) clickRowLink(event, true)
+  },
+  // Some browsers start scrolling on a middle press and then send no click.
+  onMouseDown: (event: MouseEvent<HTMLTableRowElement>) => {
+    if (event.button === 1) event.preventDefault()
+  },
+}
+
 function Row({ run }: { run: RunRow }) {
   const { runId, startedAt, state, folder } = run
   const started = startedAt === null ? NOT_RECORDED : <Time at={startedAt} />
+  const openId = state.kind === 'open' ? runId : null
   return (
-    <tr className={cn(state.kind === 'open' ? 'hover:bg-hover' : 'text-fg-subtle')}>
+    <tr {...(openId === null ? { className: 'text-fg-subtle' } : OPENABLE_ROW)}>
       <td className={cn(SHORT_CELL, 'pl-[18px] tabular-nums')}>
-        {state.kind === 'open' && runId !== null ? (
+        {openId !== null ? (
           <Link
             to="/runs/$runId"
-            params={{ runId }}
-            title={runId}
-            className="text-accent-text no-underline hover:underline"
+            params={{ runId: openId }}
+            title={openId}
+            className="text-fg no-underline"
           >
             {started}
           </Link>
