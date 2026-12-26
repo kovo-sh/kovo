@@ -271,11 +271,11 @@ function listBoardLeads(board: SwarmBoard, rest: readonly string[]): CodingSwarm
   return { exitCode: 0, text: rows.map(leadLine).join('\n') || none }
 }
 
-/** Each distinct answer the host recorded on a route, with the first round that drew it. */
+/** Each distinct answer the host recorded on a route (`lab_fork`: a fork's, never the live target's), with the first round that drew it. */
 function observedWireOf(rows: readonly LeadWireRow[]): string {
   const first = new Map<string, string>()
-  for (const { persona, status, workerId, roundId } of rows) {
-    const answer = `${persona} ${status}`
+  for (const { persona, answer: a, universe, workerId, roundId } of rows) {
+    const answer = `${persona} ${a.status}${universe.kind === 'fork' ? ' lab_fork' : ''}`
     if (!first.has(answer)) first.set(answer, `${answer} ${workerId}:${roundId}`)
   }
   return [...first.values()].join(', ') || 'unprobed'

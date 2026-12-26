@@ -10,7 +10,8 @@
  * Every transition is one synchronous step on the host, so two workers never both win a claim. An acquittal retires
  * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
  * (`LEXICAL_SPAN_LIVENESS`) and no standing wire anomaly on the route; a wire basis needs host-recorded exchanges the
- * holder's own explore round sent to the route after the claim, and never a round whose proof the kernel judged and left
+ * holder's own explore round sent to the route after the claim, at least one of them answered with a decision (a `5xx`,
+ * `408` or `429` decides nothing: `LeadWireAnswer`), and never a round whose proof the kernel judged and left
  * open (`observeProof`): that verdict refuted nothing.
  *
  * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays,
@@ -24,9 +25,11 @@
  *
  * Every live lead a session authored has one host Prover slot, keyed by its seq alone (two leads on one `(origin, route, oracle)` are two
  * hypotheses and two slots): `queued` until a Prover is spawned on it, `held` while that Prover has the claim, then
- * `spent`, so a lead whose Prover stopped without settling it reopens but never queues a second one. `proverQueue()`
+ * `spent`, so a lead whose Prover stopped without settling it reopens but never queues a second one. Only a Prover lost to
+ * an infra outage (`WorkerStopCause`) judged nothing: its lead waits once more (`requeued_after_infra`), and the Prover that
+ * takes it (`held_retry`) is the last, however it stops. `proverQueue()`
  * lists the waiting leads, `claimForSpawn` takes one, and `onProverCancelled` reports each lead that closed with its slot
- * queued or held. A wire-fact lead is a raw host observation, no hypothesis: its slot is `none`, so the host never starts
+ * waiting or held. A wire-fact lead is a raw host observation, no hypothesis: its slot is `none`, so the host never starts
  * a Prover on it (`claimForSpawn` on one trips `engine.swarm.wire_lead_in_prover_queue`). A session that reads a flaw in
  * one posts its own lead (or claims the fact itself).
  *
@@ -40,6 +43,7 @@ import {
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical-liveness.ts'
 import { loadJailedSourceLines } from '../source-tools.ts'
@@ -49,11 +53,33 @@ import { operationMatchesLeadRoute, type LeadAnchor, type SwarmBoardEvent } from
 import { leadMissingFromBoard, proverLeadIsNoWireFact } from './swarm-contracts.ts'
 import type { WireAnomalyKind } from './seam-surface-anomaly.ts'
 import { confirmationSettlesLead } from './worker-prefix-fork.ts'
+import type { WorkerStopCause } from './worker-stop-cause.ts'
 
 /** Who a lead rests on: a worker's reading, or a host-recorded wire anomaly. */
 type LeadOrigin =
   | { readonly kind: 'board_lead' }
   | { readonly kind: 'wire_fact'; readonly anomaly: WireAnomalyKind }
+
+/** Whether the target decided the request, or never got to (its status says nothing about access). */
+export type LeadWireAnswer =
+  | { readonly kind: 'decided'; readonly status: number }
+  | {
+      readonly kind: 'undecided'
+      readonly status: number
+      readonly why: 'server_error' | 'rate_limited' | 'timeout'
+    }
+
+/** Read a recorded status; one below `200` is no final answer (`0`: the hop got none). */
+export function leadWireAnswerOf(status: number): LeadWireAnswer {
+  if (status < 200 || status === 408 || status === 504)
+    return { kind: 'undecided', status, why: 'timeout' }
+  if (status === 429) return { kind: 'undecided', status, why: 'rate_limited' }
+  if (status >= 500) return { kind: 'undecided', status, why: 'server_error' }
+  return { kind: 'decided', status }
+}
+
+/** The state a recorded exchange ran against (`unattested`: its hop named none). */
+export type LeadWireUniverse = EgressUniverse | { readonly kind: 'unattested' }
 
 /** One exchange the host recorded on a route (a `route-ledger.jsonl` row). */
 export interface LeadWireRow {
@@ -64,7 +90,8 @@ export interface LeadWireRow {
   /** `METHOD /path[?dispatch][#protocol-op]`. */
   readonly op: string
   readonly persona: string
-  readonly status: number
+  readonly universe: LeadWireUniverse
+  readonly answer: LeadWireAnswer
 }
 
 /** The host's recorded exchanges from one cursor on; `cursor` is where the next read starts. */
@@ -83,16 +110,56 @@ type LeadAcquittalBasis =
       readonly summary: string
     }
 
-/**
- * The lead's one host Prover: not spawned yet, holding the claim, or gone (never spawned twice). `none`: a wire-fact lead,
- * which never gets one.
- */
-type ProverSlot = 'queued' | 'held' | 'spent' | 'none'
+/** A Prover is due: the lead's first, or the one retry after an infra outage took the first. */
+type WaitingProver = 'queued' | 'requeued_after_infra'
+/** The Prover running on the claim: the first, or that retry. */
+type HeldProver = 'held' | 'held_retry'
+/** The lead's one host Prover; `spent`: gone for good. `none`: a wire-fact lead, which never gets one. */
+type ProverSlot = WaitingProver | HeldProver | 'spent' | 'none'
+type OpenProverSlot = Exclude<ProverSlot, HeldProver>
+
+const isWaiting = (p: ProverSlot): p is WaitingProver =>
+  p === 'queued' || p === 'requeued_after_infra'
+const isHeld = (p: ProverSlot): p is HeldProver => p === 'held' || p === 'held_retry'
+
+/** The slot once the host starts a Prover on the lead: only the first one leaves a retry behind. */
+function takenSlot(p: ProverSlot): ProverSlot {
+  switch (p) {
+    case 'queued':
+    case 'held':
+      return 'held'
+    case 'requeued_after_infra':
+    case 'held_retry':
+    case 'spent':
+      return 'held_retry'
+    case 'none':
+      return 'none'
+    default:
+      return assertNever(p, 'ProverSlot')
+  }
+}
+
+/** The slot once the claim's holder stopped; a holder that is not the lead's Prover leaves it as it was. */
+function releasedSlot(p: ProverSlot, cause: WorkerStopCause): OpenProverSlot {
+  switch (p) {
+    case 'held':
+      return cause.kind === 'infra_outage' ? 'requeued_after_infra' : 'spent'
+    case 'held_retry':
+      return 'spent'
+    case 'queued':
+    case 'requeued_after_infra':
+    case 'spent':
+    case 'none':
+      return p
+    default:
+      return assertNever(p, 'ProverSlot')
+  }
+}
 
 type BoardLeadState =
   | {
       readonly kind: 'open'
-      readonly prover: Exclude<ProverSlot, 'held'>
+      readonly prover: OpenProverSlot
       /** The board event that opened it: its own post, or the `stopped` event that gave its claim back. */
       readonly openRevision: number
     }
@@ -101,7 +168,7 @@ type BoardLeadState =
       readonly workerId: string
       /** The host's wire record at the claim: only later exchanges can falsify the lead. */
       readonly wireCursor: number
-      /** `held`: `workerId` is the Prover spawned on this lead; any other holder leaves the slot as it was. */
+      /** Held: `workerId` is the Prover spawned on this lead; any other holder leaves the slot as it was. */
       readonly prover: ProverSlot
     }
   | {
@@ -201,7 +268,7 @@ export type LeadProverCancellation = {
 
 type ProverCancelListener = (cancelled: LeadProverCancellation) => void
 
-const open = (openRevision: number, prover: Exclude<ProverSlot, 'held'>) =>
+const open = (openRevision: number, prover: OpenProverSlot) =>
   ({ kind: 'open', openRevision, prover }) as const
 
 const isLive = (s: BoardLeadState): s is LiveLeadState => s.kind === 'open' || s.kind === 'claimed'
@@ -295,7 +362,7 @@ export class BoardLeadLifecycle {
       this.confirmations.push(e)
       this.settle(e)
     } else if (e.kind === 'lifecycle' && e.phase === 'stopped')
-      this.releaseWorkerClaims(e.workerId, e.seq)
+      this.releaseWorkerClaims(e.workerId, e.seq, e.cause)
     this.notifyCancelled()
   }
 
@@ -307,11 +374,11 @@ export class BoardLeadLifecycle {
     this.proverCancelListener = listener
   }
 
-  /** The open leads still waiting for their one host Prover, board order (never a wire-fact lead). */
+  /** The open leads waiting for a host Prover, board order (never a wire-fact lead). */
   proverQueue(): readonly ProvableLeadRow[] {
     return this.rows()
       .filter(isProvable)
-      .filter(r => r.state.kind === 'open' && r.state.prover === 'queued')
+      .filter(r => r.state.kind === 'open' && isWaiting(r.state.prover))
   }
 
   /**
@@ -334,7 +401,7 @@ export class BoardLeadLifecycle {
     if (row === undefined) return leadMissingFromBoard(seq)
     const { state } = row
     const unqueued: BoardLeadState =
-      isLive(state) && state.prover === 'queued' ? { ...state, prover: 'none' } : state
+      isLive(state) && isWaiting(state.prover) ? { ...state, prover: 'none' } : state
     this.leads.set(seq, { ...row, origin: { kind: 'wire_fact', anomaly }, state: unqueued })
   }
 
@@ -370,7 +437,11 @@ export class BoardLeadLifecycle {
     if (row !== undefined) proverLeadIsNoWireFact(row)
     const claim = this.claim(seq, workerId, host)
     if (claim.kind === 'refused' || claim.row.state.kind !== 'claimed') return claim
-    return { ...claim, row: this.move(claim.row, { ...claim.row.state, prover: 'held' }) }
+    const { state } = claim.row
+    return {
+      ...claim,
+      row: this.move(claim.row, { ...state, prover: takenSlot(state.prover) }),
+    }
   }
 
   /** Take an open lead (its holder's re-claim is a no-op that keeps the first claim's wire cursor). */
@@ -498,7 +569,7 @@ export class BoardLeadLifecycle {
       return this.close(row, closed, workerId)
     this.move(row, closed)
     // Each lead keeps its own slot, unless this one's Prover came along with the claim.
-    const prover = state.prover === 'held' ? 'held' : routed.state.prover
+    const prover = isHeld(state.prover) ? state.prover : routed.state.prover
     this.move(routed, { ...state, prover })
   }
 
@@ -549,6 +620,15 @@ export class BoardLeadLifecycle {
         `the host recorded no exchange of your explore round ${roundId} on ${at.route} since you claimed the lead: ` +
           'send the probe with kovo-run and cite its [r<N>]',
       )
+    if (!exchanges.some(r => r.answer.kind === 'decided')) {
+      const drawn = exchanges.map(({ persona, answer: a }) =>
+        a.kind === 'undecided' ? `${persona} ${a.status} ${a.why}` : `${persona} ${a.status}`,
+      )
+      return refused(
+        `the target decided nothing on ${at.route} in round ${roundId} (${[...new Set(drawn)].join(', ')}), so that ` +
+          'round rules nothing out: send the probe again with kovo-run and cite the [r<N>] it answers',
+      )
+    }
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const
   }
 
@@ -574,23 +654,25 @@ export class BoardLeadLifecycle {
     }
   }
 
-  private releaseWorkerClaims(workerId: string, revision: number): void {
+  private releaseWorkerClaims(workerId: string, revision: number, cause: WorkerStopCause): void {
     for (const row of this.rows()) {
       if (row.state.kind !== 'claimed' || row.state.workerId !== workerId) continue
-      const { prover } = row.state
-      this.move(row, open(revision, prover === 'held' ? 'spent' : prover))
+      const prover = releasedSlot(row.state.prover, cause)
+      if (isHeld(row.state.prover) && isWaiting(prover))
+        this.count('board.prover_requeued_after_infra')
+      this.move(row, open(revision, prover))
       this.count('board.lead_claim_released')
     }
   }
 
-  /** Settle a lead; a Prover it still had queued or running is cancelled when the step ends. */
+  /** Settle a lead; a Prover it still had waiting or running is cancelled when the step ends. */
   private close(row: BoardLeadRow, closed: ClosedLeadState, closedBy: string): void {
     const { state: prior, lead } = row
     this.move(row, closed)
-    if (!isLive(prior) || prior.prover === 'spent' || prior.prover === 'none') return
+    if (!isLive(prior) || !(isWaiting(prior.prover) || isHeld(prior.prover))) return
     const fact = { seq: lead.seq, closedBy, reason: leadStateLabel(closed) }
     this.cancelled.push(
-      prior.kind === 'claimed' && prior.prover === 'held'
+      prior.kind === 'claimed' && isHeld(prior.prover)
         ? { ...fact, kind: 'active', workerId: prior.workerId }
         : { ...fact, kind: 'queued' },
     )

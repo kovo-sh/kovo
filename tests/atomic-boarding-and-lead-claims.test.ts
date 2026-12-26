@@ -26,6 +26,7 @@ import {
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
 const agentic = (workerId: string, receiptId: string, op: string): SwarmConfirmationInput => ({
@@ -92,7 +93,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       },
     )
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src' })
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
     board.markConfirmed(agentic('w2', 'r1', 'GET /billing'))
     board.postLead(
       'w1',
@@ -176,7 +177,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
     assert.match(root.hostFacts(), / board_leads=1 /)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/api' })
     board.markConfirmed(agentic('w1', 'r1', 'GET /api'))
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
     assert.match(root.hostFacts(), / board_leads=1 /)
     assert.equal(counters.filter(n => n === 'board.lead_settled_structural').length, 0)
   })
