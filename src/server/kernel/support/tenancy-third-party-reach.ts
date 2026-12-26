@@ -67,6 +67,7 @@ import {
 } from './tenancy-handover-planes.ts'
 import { handsNoCredential, onForeignFork } from './tenancy-foreign-fork.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
+import { isWireIdentityValue } from './wire-identity-floor.ts'
 
 export type { HostUniverseStamp } from './tenancy-foreign-fork.ts'
 
@@ -909,7 +910,8 @@ function shownValues(
  *
  * P49: a carrier that is a plain read on a foreign fork (`foreignForkRead`: `GET /transactions` beside a displayed word
  * `Transactions`) changed nothing the proof reads, so it hands `g`'s value on only through what it was itself shown. The
- * scan follows those displayed values, fork read by fork read, and vetoes once one rides any other carrier.
+ * scan follows those displayed values, fork read by fork read, and vetoes once one rides any other carrier or reaches the
+ * owner side of the round (`relayedToOwner`: the owner may have addressed the record to what the read displayed).
  */
 function handsOverValue(
   g: OracleExchangeLike,
@@ -928,6 +930,8 @@ function handsOverValue(
       reads = carriers.filter(y => foreignForkRead(y, ctx))
     const others = carriers.filter(y => !reads.includes(y))
     if (rides(values, from, others, ctx, forkSent !== null)) return true
+    // The oracle judges what `g` itself displayed against the owner side (`shownValueReachesOwner`); a relay's is judged here.
+    if (from !== g && relayedToOwner(values, from, ctx)) return true
     for (const y of reads) {
       if (seen.has(y) || !rides(values, from, [y], ctx, false)) continue
       seen.add(y)
@@ -946,6 +950,58 @@ function handsOverValue(
  */
 const foreignForkRead = (y: OracleExchangeLike, ctx: ScopeCtx): boolean =>
   onForeignFork(y, [ctx.probe, ...ctx.proof]) && !mayRedeem(y, ctx.cv.fact(y), ctx)
+
+/** A wall-clock hour (`2026-12-25T10`), the run a `:` cuts off a timestamp: it names no one. */
+function clockHour(v: string): boolean {
+  const at = Date.parse(`${v}:00Z`)
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 13) === v.toUpperCase()
+}
+
+/**
+ * R3-05 P0 10c87e2c54: one of `values`, displayed by the foreign-fork read `from`, reaches the owner side of the round: any
+ * request plane of an owner write that may have shaped it, or, for an identity-shaped value, the response of such a write or
+ * of an owner read in the settling proof (the app may do the addressing itself). `handoverCarriers` never holds these hops.
+ * Digit runs of 1-3 chars, clock hours and a header the app serves an anonymous caller verbatim name no one; an unreadable
+ * plane fails closed.
+ */
+function relayedToOwner(
+  values: ReadonlySet<string>,
+  from: OracleExchangeLike,
+  ctx: ScopeCtx,
+): boolean {
+  const { cv } = ctx,
+    round = [ctx.probe, ...ctx.proof],
+    all = [...new Set([...ctx.proof, ...ctx.run])],
+    own = proberOwnOf(ctx.probe)
+  const writes = (y: OracleExchangeLike): boolean =>
+    !cv.fact(y).isReadOperation || isMethodOverridden(cv.fact(y))
+  const hops = all.filter(
+    y =>
+      normStr(y.actorTenant) === normStr(ctx.owner) &&
+      !own(y) &&
+      (writes(y) || ctx.proof.includes(y)) &&
+      !onForeignFork(y, round) &&
+      !cv.before(ctx.probe, y),
+  )
+  const naming = [...values].filter(v => !(allDigits(v) && v.length <= 3) && !clockHour(v))
+  if (rides(new Set(naming), from, hops.filter(writes), ctx, false)) return true
+  const issued = naming.filter(isWireIdentityValue).map(normStr)
+  if (issued.length === 0) return false
+  const pair = ([k, v]: readonly [string, string]): string => `${normStr(k)}:${v.trim()}`
+  const common = new Set(
+    all
+      .filter(x => isAnonExchange(x) && cv.fact(x).isAnonymous)
+      .flatMap(x => Object.entries(cv.fact(x).responseHeaders).map(pair)),
+  )
+  return hops.some(y => {
+    const fy = cv.fact(y),
+      kept = Object.entries(fy.responseHeaders).filter(e => !common.has(pair(e)))
+    const served = shownValues(y, { ...fy, responseHeaders: Object.fromEntries(kept) }, cv, null)
+    return (
+      served === null || foldedTexts([...served]).some(t => issued.some(v => boundedContains(t, v)))
+    )
+  })
+}
 
 /** One of `values`, displayed by `from`, rides a request plane of `carriers` (an unreadable carrier: yes, fail closed). */
 function rides(
