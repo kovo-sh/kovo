@@ -542,8 +542,7 @@ export type SealedAuthorityTaint =
       readonly code: typeof SEALED_GRANT_BEFORE_PROBE
       /** The attempt's effective grants not provably sent after its own probe (`grantCandidatesOf`). */
       readonly grants: readonly KisFact[]
-      /** Host completion stamps of the attempt's exchanges, on the axis of `grants[].sentOrder`. */
-      readonly doneOrderOf: ReadonlyMap<string, number>
+      readonly completed: CompletionStamps
     }
   | {
       readonly kind: 'exchanges'
@@ -552,17 +551,44 @@ export type SealedAuthorityTaint =
       readonly writes: readonly KisFact[]
       /** Plain reads that issued a handle this attempt's own probe carried: they reach only a read they overlap. */
       readonly handleIssuers: readonly KisFact[]
-      /** Host completion stamps of the attempt's exchanges, on the axis of `writes[].sentOrder`. */
-      readonly doneOrderOf: ReadonlyMap<string, number>
+      readonly completed: CompletionStamps
     }
 
 /** The kernel's own words for a token overlap (never a grant); any other text keeps the cited exchange a grant. */
 const HANDLE_OVERLAP_TEXT = 'victim-issued handle'
 
-const doneOrdersOf = (facts: readonly KisFact[]): ReadonlyMap<string, number> =>
-  new Map(
-    facts.flatMap(f => (typeof f.doneOrder === 'number' ? [[f.exchangeId, f.doneOrder]] : [])),
-  )
+/**
+ * Host completion stamps of one attempt's exchanges by id, one map per axis: `run` holds each `KisFact.runSpan`, `own`
+ * the capsule's plain stamps. Stamps of two axes never compare.
+ */
+interface CompletionStamps {
+  readonly own: ReadonlyMap<string, number>
+  readonly run: ReadonlyMap<string, number>
+}
+
+function completionStampsOf(facts: readonly KisFact[]): CompletionStamps {
+  const own = new Map<string, number>()
+  const run = new Map<string, number>()
+  for (const { exchangeId, doneOrder, runSpan } of facts) {
+    if (runSpan !== undefined) run.set(exchangeId, runSpan.doneOrder)
+    else if (typeof doneOrder === 'number') own.set(exchangeId, doneOrder)
+  }
+  return { own, run }
+}
+
+/** The host sent `f` after every one of `reads` completed, by stamps on the axis of `f` for all of them. */
+function sentAfterAll(
+  { sentOrder, runSpan }: KisFact,
+  reads: readonly KisFact[],
+  { own, run }: CompletionStamps,
+): boolean {
+  const [sent, doneOf] = runSpan === undefined ? [sentOrder, own] : [runSpan.sentOrder, run]
+  if (typeof sent !== 'number') return false
+  return reads.every(read => {
+    const done = doneOf.get(read.exchangeId)
+    return done !== undefined && done < sent
+  })
+}
 
 /** The sealed exchanges the kernel verdict cites, by raw id or by fact-graph id (`<id>#<seq>`). */
 function citedFactsOf({ facts, verdict }: KernelInputSnapshotV1): KisFact[] {
@@ -586,7 +612,7 @@ export function sealedAuthorityTaintOf(
       kind: 'window_grants',
       code: SEALED_GRANT_BEFORE_PROBE,
       grants,
-      doneOrderOf: doneOrdersOf(facts),
+      completed: completionStampsOf(facts),
     }
   }
   const cited = new Set(citedFactsOf(snapshot))
@@ -602,7 +628,7 @@ export function sealedAuthorityTaintOf(
   }
   const writes = facts.filter(f => (cited.has(f) && !isOverlap) || isWrite(f))
   const handleIssuers = [...cited].filter(f => !writes.includes(f))
-  return { kind: 'exchanges', code, writes, handleIssuers, doneOrderOf: doneOrdersOf(facts) }
+  return { kind: 'exchanges', code, writes, handleIssuers, completed: completionStampsOf(facts) }
 }
 
 /**
@@ -640,12 +666,7 @@ function taintReaches(
   sharesState: (f: KisFact) => boolean,
 ): boolean {
   if (taint.kind === 'run_wide') return true
-  const sentAfterReads = ({ sentOrder }: KisFact): boolean =>
-    typeof sentOrder === 'number' &&
-    explore.facts.every(read => {
-      const done = taint.doneOrderOf.get(read.exchangeId)
-      return done !== undefined && done < sentOrder
-    })
+  const sentAfterReads = (f: KisFact): boolean => sentAfterAll(f, explore.facts, taint.completed)
   if (taint.kind === 'window_grants')
     return taint.grants.some(
       g => !sentAfterReads(g) && windowGrantTouches(g, explore) && sharesState(g),

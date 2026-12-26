@@ -97,9 +97,13 @@ function factOf(e: RawFactExchangeInput): KisFact {
 
 /**
  * An earlier exchange of the run beside the round. Its host span is on the run-wide axis and the round's facts keep the
- * round ticks the core judged, so the two never compare: unstamped, it is never read as provably after the probe.
+ * round ticks the core judged, so the two never compare: it moves to `runSpan`, which orders the earlier exchanges among
+ * themselves (a grant sent after an explore read) and is never read as provably after the probe.
  */
-const besideRound = ({ sentOrder: _sent, doneOrder: _done, ...fact }: KisFact): KisFact => fact
+const besideRound = ({ sentOrder, doneOrder, ...fact }: KisFact): KisFact =>
+  typeof sentOrder === 'number' && typeof doneOrder === 'number'
+    ? { ...fact, runSpan: { sentOrder, doneOrder } }
+    : fact
 
 /** The exact inverse of {@link factOf}. */
 const rawOf = (f: KisFact, seq: number): RawFactExchangeInput => ({
