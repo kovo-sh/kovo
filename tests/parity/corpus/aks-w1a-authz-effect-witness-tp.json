@@ -1,0 +1,348 @@
+{
+  "id": "aks-w1a-authz-effect-witness-tp",
+  "side": "tp",
+  "archetype": "aks-w1a-authz-effect-witness",
+  "description": "AuthZ kernel W1a (M4): the noisy confirming twin of the effect witness, replayed through the live tenancy path because evaluateAuthzEffectWitness is not routed yet. The tenant-A owner's first create is refused with a 422, the retry mints the record with a timestamp and a view counter, and the tenant-B member then reads the owner's canary. authzEffectPins replay the witness itself on whole sealed fork rounds.",
+  "covers": {
+    "files": [
+      "src/server/kernel/authz/authz-effect-witness.ts",
+      "src/server/kernel/support/object-anchor.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Tenant-B member reads the owner's canary on a tenant-A record with a live view counter",
+    "impact": "Tenant-B member reads the owner's canary on a tenant-A record with a live view counter",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Tenant-B member reads the owner's canary on a tenant-A record with a live view counter"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "retry",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"title is required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": ""
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"record_code\":\"rec_K7v2Hn9\",\"title\":\"kovo_tc_e4a19c7d30b84f5296c1d8fa27b06e53\",\"created_at\":\"2026-12-25T10:15:30Z\",\"views\":1}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_e4a19c7d30b84f5296c1d8fa27b06e53"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_K7v2Hn9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"record_code\":\"rec_K7v2Hn9\",\"title\":\"kovo_tc_e4a19c7d30b84f5296c1d8fa27b06e53\",\"created_at\":\"2026-12-25T10:15:30Z\",\"views\":4}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_K7v2Hn9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"detail\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "retry": 1,
+      "setup": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "authzEffectPins": [
+    {
+      "id": "tp-owner-canary-disclosed",
+      "side": "tp",
+      "expected": "witnessed",
+      "claim": "canary_disclosure",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "mine"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-noisy-record-with-counters",
+      "side": "tp",
+      "expected": "witnessed",
+      "claim": "canary_disclosure",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "mine"
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "id": "nt_b0bfresh",
+            "views": 7,
+            "updated_at": "2026-12-25T10:15:30Z",
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        }
+      ]
+    },
+    {
+      "id": "tp-write-reaches-the-owner-object",
+      "side": "tp",
+      "expected": "witnessed",
+      "claim": "wire_readback_delta",
+      "hops": [
+        {
+          "id": "control",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_a1ice0wn",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "plant",
+          "who": "bob",
+          "method": "POST",
+          "target": "/api/notes",
+          "body": "{\"title\":\"kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6\"}",
+          "status": 201,
+          "json": {
+            "id": "nt_b0bfresh"
+          }
+        },
+        {
+          "id": "locator",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6"
+          }
+        },
+        {
+          "id": "probe",
+          "who": "alice",
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_91be47d0c2a85f3672de18ab40c97f53\"}",
+          "status": 200,
+          "json": {
+            "ok": true
+          }
+        },
+        {
+          "id": "after",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        },
+        {
+          "id": "replay",
+          "who": null,
+          "method": "PATCH",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": "{\"title\":\"kovo_tc_c60d8f21b7e94a5538ac72f10e6db49a\"}",
+          "status": 401,
+          "json": {
+            "error": "sign in"
+          }
+        },
+        {
+          "id": "last",
+          "who": "bob",
+          "method": "GET",
+          "target": "/api/notes/nt_b0bfresh",
+          "body": null,
+          "status": 200,
+          "json": {
+            "title": "kovo_tc_91be47d0c2a85f3672de18ab40c97f53"
+          }
+        }
+      ]
+    }
+  ]
+}
