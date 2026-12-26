@@ -13,6 +13,8 @@
  *   never baselined); a TP cell recorded as surviving that drops is a regression the baseline refuses to record.
  * - FP identity miss: an untransformed clean twin that confirms is reported whatever its transformed replays do, and the
  *   real CLI exits 1 on it.
+ * - `--update-baseline` fails closed: the real CLI over a small checkout never touches the baseline on a clean-twin
+ *   confirmation, a regression (exit 1), or an incomplete gate draw or exhaustive lane (exit 2).
  * - Shared entry builder: broker wire facts reach the kernel verbatim and the replay reproduces the parity pin signatures.
  * - `--cassettes`: the CLI fuzzes a real-process Proof-GT cassette pair (confirmed RBAC TP + rejecting clean twin) through
  *   the write-back view at `mirrorDecoyFp === 0`; unreadable cassettes / `--update-baseline` exit 2.
@@ -70,6 +72,12 @@ import {
 } from '../scripts/lib/tp-invariance-transforms.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import {
+  corpusCase,
+  miniCheckout,
+  REPLAY_TP,
+  SEALER_CASE,
+} from './helpers/tp-invariance-checkout.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(ROOT, 'scripts/kernel-tp-invariance-fuzzer.mts')
@@ -326,6 +334,83 @@ test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTI
   assert.match(res.stderr, / mirrorDecoyFp=0 .* fpIdentityMisses=1 /)
   // With no other fixture the run is also vacuous: the false positive still decides the exit code.
   assert.equal(lone.status, 1)
+})
+
+// ---------------------------------------------------------------- --update-baseline fails closed
+const HUM = 'return { applied: true, mutated: subject }'
+const NOT_A_CAPSULE = `{ applied: true, mutated: { kind: 'oracle_input', oracle: 'x', input: {} } }`
+
+test('real process: --update-baseline writes a complete run, then refuses a regression against it', async t => {
+  const mini = miniCheckout(tmp, 'update-ok', HUM)
+  const wrote = await mini.update(t)
+  assert.equal(wrote.status, 0, wrote.stderr)
+  const { fn, ok } = parseBaseline(JSON.parse(readFileSync(mini.baseline, 'utf8')) as unknown)
+  assert.ok(ok.some(c => c.startsWith(`noise.hum::${SEALER_CASE}#`)))
+  assert.ok(fn.length > 0, 'the fixture has a dropped cell to forge as surviving')
+  const refused = await mini.update(t, [...ok, fn[0]!])
+  assert.equal(refused.status, 1, refused.stderr)
+  assert.match(refused.stderr, /baseline not written: refusing to record 1 TP regression/)
+  assert.ok(refused.unchanged)
+})
+
+test('real process: --update-baseline refuses an INCOMPLETE or idle noise lane with exit 2', async t => {
+  const cases = [
+    ['unjudged', `return ${NOT_A_CAPSULE}`, /^INCOMPLETE \{"cell":"noise\.hum::/m],
+    // The gate draws one capsule per side (two calls): only the exhaustive lane meets the broken mutants.
+    [
+      'unjudged-exhaustive',
+      `return calls > 2 ? ${NOT_A_CAPSULE} : { applied: true, mutated: subject }`,
+      /^INCOMPLETE \{"cell":"noise\.hum::/m,
+    ],
+    [
+      'idle',
+      `return { applied: false, reason: 'never' }`,
+      /VACUOUS noise mutator\(s\) \[hum\] realized no capsule/,
+    ],
+  ] as const
+  await Promise.all(
+    cases.map(async ([name, mutate, shown]) => {
+      const res = await miniCheckout(tmp, name, mutate).update(t)
+      assert.equal(res.status, 2, `${name}: ${res.stderr}`)
+      assert.match(res.stderr, shown, name)
+      assert.match(res.stderr, /baseline not written: incomplete run: \d+ noise mut/, name)
+      assert.ok(res.unchanged, name)
+      const gateUnjudged = / noise_unjudged=(\d+) /.exec(res.stderr)?.[1]
+      assert.equal(gateUnjudged === '0', name !== 'unjudged', name)
+    }),
+  )
+})
+
+test('real process: --update-baseline refuses a confirming clean twin with exit 1, even under --fail-on-fp=false', async t => {
+  const relabeled: CorpusCase = {
+    ...corpusCase(REPLAY_TP),
+    id: 'confirming-twin',
+    side: 'fp',
+    expected: { confirmed: false },
+  }
+  const identity = miniCheckout(tmp, 'identity-fp', HUM, [relabeled])
+  // Every mutant is the first drawn capsule (the confirming one), so a clean twin's mutant confirms.
+  const decoy = miniCheckout(tmp, 'decoy-fp', 'return { applied: true, mutated: first }')
+  const downgraded = miniCheckout(
+    tmp,
+    'decoy-fp-downgraded',
+    'return { applied: true, mutated: first }',
+  )
+  const [miss, mirror, reported] = await Promise.all([
+    identity.update(t),
+    decoy.update(t),
+    downgraded.update(t, [], ['--fail-on-fp=false']),
+  ])
+  assert.match(miss.stderr, /^FP_IDENTITY_MISS .*"confirming-twin"/m)
+  assert.match(miss.stderr, /baseline not written: .*confirming untransformed clean twin/)
+  for (const res of [mirror, reported]) {
+    assert.match(res.stderr, /^MIRROR_DECOY_FP .*noise\.hum::/m)
+    assert.match(res.stderr, /baseline not written: .*mirror-decoy FP/)
+  }
+  for (const res of [miss, mirror, reported]) {
+    assert.equal(res.status, 1, res.stderr)
+    assert.ok(res.unchanged)
+  }
 })
 
 // ---------------------------------------------------------------- shared corpus entry builder

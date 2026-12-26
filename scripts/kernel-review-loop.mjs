@@ -16,6 +16,7 @@
  *          verifies: the corpus case, its pin (fail fast), the git trailer(s), that the reviewer's commits touch ONLY
  *          parity-corpus files, a clean tree, `node scripts/check-kernel-review.ts --base <base>`, with `--review-id`
  *          that `check-kernel-review.ts --list-pending --json` reports the review CLOSED, and
+ *          (when `<base>..HEAD` adds a `side: "tp"` corpus case, after a host commit of the refreshed TP-invariance baseline)
  *          `bash scripts/worker-gate.sh --preflight` ON A POOL NODE at HEAD (`--recut-from M`: M..HEAD recut onto main,
  *          lib/kernel-review-closer-preflight.mts; no pool node = inconclusive, never a local run). All green -> exit 0.
  *        - REJECTED: typed findings (classification -> P0/P1, lib/kernel-review-verdict.mts). The host runs each P0's inline
@@ -83,6 +84,9 @@ export const DEFAULT_REVIEWER_MODEL = 'claude-opus-5-6'
 export { CORPUS_DIR, FORMAT_RETRY_BUDGET, buildAuthorPrompt, buildReviewerPrompt }
 /** Files an independent reviewer may commit (negative-control corpus + the parity ratchet it may have to prune). */
 export const REVIEWER_WRITABLE_RE = /^tests\/(?:parity\/|path-parity\.test\.ts$)/
+/** Host-refreshed for a new TP corpus case (never reviewer-writable). */
+const TP_BASELINE = 'scripts/tp-invariance-baseline.json'
+const TP_BASELINE_UPDATE = ['scripts/kernel-tp-invariance-fuzzer.mts', '--update-baseline']
 export const BYPASS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$/
 export const SUMMARY_MAX_LINES = 10
 /** Operator wall-clock budget per dispatch-worker session (one Opus review / fix); `--dispatch-timeout-ms`. */
@@ -320,6 +324,7 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
       'reviewer commits touch only tests/parity/** or tests/path-parity.test.ts',
       'clean worktree',
       `node scripts/check-kernel-review.ts --base ${opts.base}`,
+      `node ${TP_BASELINE_UPDATE.join(' ')} + host commit, only when ${opts.base}..HEAD adds a side=tp corpus case`,
       `${POOL_PREFLIGHT_GATE} on a pool node at ${opts.recutFrom ? `${opts.recutFrom}..HEAD recut onto main` : 'HEAD'} (never this host)`,
     ],
     exitCodes: { approved: 0, notApproved: 1, usage: USAGE_EXIT_CODE, handoff: HANDOFF_EXIT_CODE },
@@ -504,7 +509,8 @@ export async function runRedBlueLoop(options, deps = {}) {
   /**
    * Independent post-approval verification; returns human-readable failures (empty = approved), each typed:
    * `format` (corpus JSON / pin signature / trailers / their check-kernel-review provenance + closure scan),
-   * `breach` (reviewer touched non-parity files or left the tree dirty), `preflight` (the pool preflight's tests).
+   * `breach` (reviewer touched non-parity files or left the tree dirty), `preflight` (the pool preflight's tests, or a
+   * refused TP-invariance baseline refresh: both are the author's to fix).
    */
   const verifyApproval = async (preReviewHead) => {
     const failures = []
@@ -545,6 +551,11 @@ export async function runRedBlueLoop(options, deps = {}) {
     }
     const pinFailure = checkPinSignature(worktree, opts.bypassId, readFile)
     if (pinFailure) { fail(pinFailure, 'format'); return gateResult() }
+    // Every reviewer gate passed: only now may the host add its own commit (a failed approval keeps the reviewer's HEAD).
+    if (failures.length === 0) {
+      const refused = await refreshTpBaseline()
+      if (refused) { fail(refused, 'preflight'); return gateResult() }
+    }
     // Pool node only: no node / a transport fault is inconclusive (exit 75), never a local run or a rejection.
     const recut = opts.recutFrom ? recutCloserPreflightTip({ worktree, env, from: opts.recutFrom }) : null
     if (recut?.kind === 'failed') throw new RedBlueStepError(`closer recut onto main for the preflight: ${recut.detail}`, 'inconclusive')
@@ -560,6 +571,34 @@ export async function runRedBlueLoop(options, deps = {}) {
       fail(`${POOL_PREFLIGHT_GATE} exited ${preflightCode} on ${preflight.node}: ${why}`, 'preflight')
     }
     return gateResult()
+  }
+
+  /**
+   * When the branch adds a TP corpus case, refresh the TP-invariance baseline and commit that one file. Returns the
+   * refusal (the fuzzer wrote nothing), or null; exit 2 (incomplete run) is no verdict and stops the loop.
+   */
+  const refreshTpBaseline = async () => {
+    const added = (await gitFull(['diff', '--name-only', '--no-renames', '--diff-filter=A', `${opts.base}..HEAD`, '--', `${CORPUS_DIR}/*.json`],
+      `added-corpus-r${reviewRounds}.log`)).split('\n').filter(Boolean)
+    let hasTp
+    try { hasTp = added.some((f) => JSON.parse(readFile(join(worktree, f)))?.side === 'tp') } catch (err) {
+      return `cannot read the added parity corpus cases: ${err?.message ?? err}`
+    }
+    if (!hasTp) return null
+    const label = `node ${TP_BASELINE_UPDATE.join(' ')}`
+    note(`round ${reviewRounds}: new TP corpus case; ${label}`)
+    const update = await run(process.execPath, TP_BASELINE_UPDATE,
+      { cwd: worktree, env, logPath: join(logDir, `tp-baseline-r${reviewRounds}.log`), timeoutMs: opts.stepTimeoutMs })
+    const code = checkStep(update, label, opts.stepTimeoutMs, PASS_FAIL_EXITS)
+    event('tp_baseline', { round: reviewRounds, code })
+    if (code !== 0) {
+      const why = update.output.split('\n').find((l) => l.includes('baseline not written:')) ?? 'see log'
+      return `${label} exited ${code}: ${sanitizeText(why)}`
+    }
+    const diff = await run('git', ['diff', '--quiet', '--', TP_BASELINE], { cwd: worktree, env, timeoutMs: GIT_STEP_TIMEOUT_MS })
+    if (checkStep(diff, 'git diff --quiet', GIT_STEP_TIMEOUT_MS, PASS_FAIL_EXITS) === 0) return null
+    await git(['commit', '-q', '-m', 'chore(tp-invariance): refresh the baseline for the new TP corpus case', '--', TP_BASELINE])
+    return null
   }
 
   /** The gate's own backlog scan is the closure authority: the review must be listed CLOSED at HEAD. */

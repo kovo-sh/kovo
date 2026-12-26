@@ -11,7 +11,11 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { createV9DurableTranscriptWriter } from '../../src/server/engine/live-transcript-writer.ts'
-import { openLoopTimeline } from '../../src/server/observability/loop-timeline.ts'
+import {
+  openLoopTimeline,
+  type LoopAgentLife,
+  type StartedAgent,
+} from '../../src/server/observability/loop-timeline.ts'
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
@@ -205,7 +209,84 @@ function loopRecorder(
   return { record, close: () => transcript.close() }
 }
 
-/** The Root's transcript of a run older than the loop's records. */
+/** The Root starts a finder, whose lead Kovo gives a prover; the prover dies while the finder is stopped by the Root. */
+async function recordAgents(
+  sink: Parameters<typeof openLoopTimeline>[0],
+  dataDir: string,
+  runId: string,
+) {
+  let now = Date.now()
+  const clock = { wallNow: () => now, monotonicNow: () => now }
+  const file = randomUUID()
+  const loop = openLoopTimeline(sink, runId, file, clock)
+  const transcript = createV9DurableTranscriptWriter({ directory: dataDir, sessionId: file })
+  const { signal } = new AbortController()
+  const usage = { inputTokens: 900, cachedInputTokens: 0, outputTokens: 80, costUsd: 0.001 }
+  const turnOf = async (
+    agent: ReturnType<typeof loop.openAgent>,
+    [branchId, id, name]: readonly [branch: string, callId: string, tool: string],
+    during: () => void = () => {},
+  ) => {
+    const call = { id, function: { name } }
+    agent.beginTurn(1)
+    await agent.ask(1, async () => {
+      now += 700
+      return { model: 'mock-model', finishReason: 'tool_calls', toolCalls: [call], usage }
+    })
+    await agent.tool(call, async () => {
+      now += 300
+      during()
+    })
+    transcript.recordTurn({
+      ...{ assetId: branchId, branchId, turn: 1, turnsExecuted: 1, text: `${branchId} speaking` },
+      entries: [{ callId: id, tool: name, arguments: { area: 'src/items' }, result: 'started' }],
+    })
+  }
+  const start = (agentId: string, more: Pick<StartedAgent, 'role' | 'route' | 'start' | 'lead'>) =>
+    loop.startAgent({
+      ...{ agentId, sessionId: agentId, signal, area: 'src/items', scrub: String, ...more },
+      brief: `The brief of ${agentId}\n${'Read every handler. '.repeat(40)}END OF BRIEF`,
+      cutOffBy: () => 'run_stopped',
+      savePrompt: text => {
+        const path = 'sub-agent-system-prompt.md'
+        const scratch = join(dataDir, 'scratch', runId)
+        mkdirSync(scratch, { recursive: true })
+        writeFileSync(join(scratch, path), text)
+        return { path, bytes: text.length }
+      },
+    })
+  const open = async (agentId: string, life: LoopAgentLife) => {
+    await life.workspace(
+      async () => void (now += 40),
+      () => `/scratch/${agentId}`,
+    )
+    const text = () => 'You are a sub-agent.'
+    loop.hostMessage({ sessionId: agentId, role: 'system', text })
+    return loop.openAgent({ kind: 'subworker', sessionId: agentId, signal, scrub: String })
+  }
+  const root = loop.openAgent({ kind: 'root', sessionId: 'root', signal, scrub: String })
+  const lives: LoopAgentLife[] = []
+  await turnOf(root, ['root', 'call_spawn', 'spawn_worker'], () => {
+    const by = { by: 'root', toolCallId: 'call_spawn' } as const
+    lives.push(start('w1', { role: 'finder', route: null, start: by, lead: null }))
+  })
+  const [finder] = lives
+  await turnOf(await open('w1', finder!), ['w1', 'call_lead', 'bash'])
+  const route = 'POST /api/orgs/:id/members/:id/roles'
+  const lead = { seq: 12, postedBy: 'w1' }
+  const prover = start('w2', { role: 'prover', route, start: { by: 'kovo' }, lead })
+  await turnOf(await open('w2', prover), ['w2', 'call_probe', 'bash'])
+  const none = { confirmed: [], unsettled: [] }
+  prover.stopped(() => ({
+    ...{ cause: { kind: 'worker_error', status: 'unexpected' }, confirmed: [] },
+    ...{ report: 'TypeError: cannot read the reply', unsettled: [{ seq: 12, route }] },
+  }))
+  now += 400
+  finder!.stopped(() => ({ ...none, cause: { kind: 'stopped_by_root' }, report: 'Half done.' }))
+  await transcript.close()
+}
+
+/** The Root's and one sub-agent's transcript of a run older than the loop's records. */
 async function saveOldTranscript(store: Store, runId: string) {
   const { sessionId } = store.makeWorker(
     ...([store.run(runId), 'investigation', undefined, 'scan', 'scan'] as const),
@@ -220,6 +301,10 @@ async function saveOldTranscript(store: Store, runId: string) {
         ...{ result: `old output ${turn} ${name}`, isError: name === 'b' },
       })),
     })
+  transcript.recordTurn({
+    ...{ assetId: 'src', branchId: `${runId}:w1`, turn: 1, turnsExecuted: 4 },
+    ...{ text: 'The old reply of w1', entries: [] },
+  })
   await transcript.close()
 }
 
@@ -325,6 +410,8 @@ test('run timeline page', async t => {
   recordChosenLeads(store, reviewedRunId)
   const transcriptRunId = createRun(store, projectId, 'An older run with a transcript')
   await saveOldTranscript(store, transcriptRunId)
+  const agentsRunId = createRun(store, projectId, 'A run with sub-agents')
+  await recordAgents(store, dataDir, agentsRunId)
   store.close() // the server takes the data directory's lock
   const shared = join(dataDir, 'scratch', runId, 'shared')
   mkdirSync(shared, { recursive: true })
@@ -657,8 +744,57 @@ test('run timeline page', async t => {
       await page.goBack()
       await card.waitFor()
       assert.equal(await card.evaluate(el => el === document.activeElement), true)
+      await row('w1 (1 turn)').getByText('times not recorded').waitFor()
+      await row('w1 (1 turn)').click()
+      await turn(1).getByText('The old reply of w1').waitFor()
     },
   )
+
+  await t.test('sub-agents have rows and chats, linked to each other', async () => {
+    await page.goto(`${server.origin}/runs/${agentsRunId}/timeline?open=continuous_loop`)
+    const names = page.locator('[data-row][aria-level="2"] [role=gridcell]:first-child')
+    await names.first().waitFor()
+    const prover = 'w2 prover: lead #12 POST /api/orgs/:id/members/:id/roles'
+    assert.deepEqual(await names.allTextContents(), [
+      'Root (1 turn)',
+      'w1 finder: src/items',
+      prover,
+    ])
+    await row('w1 finder').getByText('stopped by the Root').waitFor()
+    await row('w2 prover').getByText('has failure').waitFor()
+    assert.equal(await page.locator('[data-row] [data-bar]').count(), 4)
+    await checkLayout('agents')
+
+    await row('Root (1 turn)').click()
+    await chat.getByRole('link', { name: 'w1 finder: src/items' }).click()
+    await turn(1).getByText('w1 speaking').waitFor()
+    assert.equal(inUrl()[0], 'w1')
+    assert.equal(await names.count(), 3, 'the table stayed open')
+    const lines = turns.locator('[data-system]')
+    assert.deepEqual(
+      await lines.evaluateAll(all => all.map(line => (line as HTMLElement).dataset.system)),
+      ['agent_started', 'workspace_opened', 'agent_stopped'],
+    )
+    assert.equal(await lines.locator('visible=true').count(), 3)
+    await checkLayout('finder-chat')
+
+    await row('w2 prover').click()
+    await turn(1).getByText('w2 speaking').waitFor()
+    const started = lines.first()
+    await started.getByText('Kovo, which starts one prover on each open lead').waitFor()
+    await started.getByRole('button', { name: 'Brief' }).click()
+    await started.getByText('END OF BRIEF').waitFor()
+    assert.equal(await turns.locator('[data-system][data-failed]').count(), 1)
+    await turns.evaluate(el => void (el.scrollTop = 0))
+    await checkLayout('prover-chat')
+    await started.getByRole('link', { name: /^lead #12/ }).click()
+    await page.getByRole('heading', { name: 'start the agent' }).waitFor()
+    await page.getByText('You are a sub-agent.').waitFor()
+    await checkLayout('agent-start')
+    await page.goBack()
+    await started.getByRole('link', { name: 'w1 finder: src/items' }).click()
+    await turn(1).getByText('w1 speaking').waitFor()
+  })
 
   await t.test('the post-loop review opens to how the leads were chosen', async () => {
     await page.goto(`${server.origin}/runs/${reviewedRunId}/timeline`)

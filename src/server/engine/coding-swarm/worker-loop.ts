@@ -127,7 +127,7 @@ export interface MinimalSwarmRuntime extends KovoScanRuntime, SwarmHostFacts {
   readonly runScratchDir?: string | null
   /** Where this session records its Turn-0 steps. */
   readonly timeline: Turn0Timeline
-  /** Where the Root records each turn of its loop. */
+  /** Where every agent records the turns of its loop, and the host each sub-worker's start and stop. */
   readonly loopTimeline: LoopTimeline
 }
 

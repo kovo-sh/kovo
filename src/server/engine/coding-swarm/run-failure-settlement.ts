@@ -35,13 +35,13 @@ import {
   sandboxDeadShellOf,
   type ShellHealthTally,
 } from './shell-health.ts'
+import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import {
   aggregateLeaves,
   describeFailure,
   type FailureCause,
   failureCausesOf,
-  isolatableOutageStatus,
-} from './swarm-worker-loop.ts'
+} from './worker-failure.ts'
 
 export type SwarmRunFailureSettlement =
   | {

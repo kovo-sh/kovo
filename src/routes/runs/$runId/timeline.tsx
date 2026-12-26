@@ -22,10 +22,11 @@ export const Route = createFileRoute('/runs/$runId/timeline')({
   component: TimelineRoute,
 })
 
-function stepHrefOf(runId: string, stepId: string, search: TimelineSearch): string {
+function hrefOf(runId: string, search: TimelineSearch, stepId?: string): string {
   const given = Object.entries(search).filter(([, value]) => value !== undefined)
   const query = new URLSearchParams(given.map(([name, value]) => [name, String(value)]))
-  return `/runs/${runId}/timeline/${stepId}${query.size ? `?${query}` : ''}`
+  const step = stepId === undefined ? '' : `/${stepId}`
+  return `/runs/${runId}/timeline${step}${query.size ? `?${query}` : ''}`
 }
 
 const runRoute = getRouteApi('/runs/$runId')
@@ -89,7 +90,7 @@ function LoadedTimeline({
     [navigate, runId],
   )
   const chatStepHref = useCallback(
-    (stepId: string, turn: number) => stepHrefOf(runId, stepId, { open: openRows, agent, turn }),
+    (stepId: string, turn: number) => hrefOf(runId, { open: openRows, agent, turn }, stepId),
     [runId, openRows, agent],
   )
   const openChatStep = useCallback(
@@ -99,6 +100,16 @@ function LoadedTimeline({
       await openStep(stepId, { turn })
     },
     [onActivate, update, openStep],
+  )
+  const chatHref = useCallback(
+    (agentId: string) => hrefOf(runId, { open: openRows, agent: agentId }),
+    [runId, openRows],
+  )
+  const openChat = useCallback(
+    (agentId: string) => {
+      if (agentId !== agent) void update({ agent: agentId, turn: undefined })
+    },
+    [agent, update],
   )
   const closeChat = useCallback(() => void update({ agent: undefined, turn: undefined }), [update])
   const showTurn = useCallback((turn: number) => void update({ turn }), [update])
@@ -119,12 +130,10 @@ function LoadedTimeline({
           activeId={activeId}
           chatAgentId={agent ?? null}
           onActivate={onActivate}
-          stepHref={stepId => stepHrefOf(runId, stepId, search)}
+          stepHref={stepId => hrefOf(runId, search, stepId)}
           onOpenChange={next => void update({ open: serializeOpen(next) })}
           onOpenStep={stepId => void openStep(stepId, {})}
-          onOpenChat={agentId => {
-            if (agentId !== agent) void update({ agent: agentId, turn: undefined })
-          }}
+          onOpenChat={openChat}
         />
         {agent !== undefined && (
           <AgentChat
@@ -138,6 +147,8 @@ function LoadedTimeline({
             focusStepId={activeId}
             stepHref={chatStepHref}
             onOpenStep={openChatStep}
+            agentHref={chatHref}
+            onOpenAgent={openChat}
             onTurnChange={showTurn}
             onClose={closeChat}
           />

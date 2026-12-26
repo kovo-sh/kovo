@@ -18,8 +18,10 @@
  *   - FN death-map: every TP drop ranked by transform, oracle family and reject reason.
  *   - Shrink-only baseline (`scripts/tp-invariance-baseline.json`): a TP cell the baseline records as surviving that now
  *     drops, or whose fixture no longer confirms untransformed (a rejection or no verdict at all), fails closed; recorded
- *     FNs never block; `--update-baseline` refuses to record a regression. It records the noise lane exhaustively (~30s
- *     more), so the clean-twin fuzzer's `--soak` and redrawn seeds tell a recorded drop from a new one.
+ *     FNs never block. `--update-baseline` records the noise lane exhaustively (~30s more), so the clean-twin fuzzer's
+ *     `--soak` and redrawn seeds tell a recorded drop from a new one. It leaves the file untouched when the gate draw or
+ *     the exhaustive run regresses or loses a TP cell, confirms a clean twin (whatever `--fail-on-fp` says; exit 1), or
+ *     has an `INCOMPLETE` mutant or an idle noise mutator (exit 2).
  *   - Clean twins are never baselined: `--fail-on-fp=false` only downgrades a confirming decoy (transformed or not) to a report.
  *   - `--exhaustive`: every single transform on every applicable fixture (off the merge train; never writes a baseline).
  *   - `--cassettes <path>`: fuzz real recorded Proof-GT cassettes (confirmed TPs + clean-twin decoys) instead of the
@@ -205,17 +207,34 @@ function fixtureSource(args: Args): FixtureSource {
   }
 }
 
-/** The run a baseline records: the gate's transforms, and every noise mutator on every capsule instead of its draw. */
-function recordedRun(fuzzed: FuzzRun, source: FixtureSource): FuzzRun {
-  const noise = runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, {
+/** The noise lane a baseline records: every noise mutator on every capsule instead of the gate's draw. */
+const recordedNoise = (source: FixtureSource): NoiseLane =>
+  runNoiseLane(source.noiseSeeds, NOISE_PRESERVE_MUTATORS, observeCapsule, {
     exhaustive: true,
     seed: GATE_SEED,
   })
-  if (noise.unjudged.length > 0)
-    throw new Error(
-      `${noise.unjudged.length} noise mutant(s) without a verdict: ${JSON.stringify(noise.unjudged)}`,
-    )
-  return withNoise(fuzzed, source, noise)
+
+/** Why a run may not become the baseline: `broken` (exit 1) or `incomplete` (no full verdict, exit 2). */
+interface Refusal {
+  readonly kind: 'broken' | 'incomplete'
+  readonly why: string
+}
+
+/** The refusal of one run (gate draw or exhaustive), or `null` when it may be recorded. */
+function refusalOf(r: TpInvarianceReport, d: BaselineDiff, noise: NoiseLane): Refusal | null {
+  const reasons = (rows: readonly (readonly [number, string])[]): string =>
+    rows.flatMap(([n, what]) => (n > 0 ? [`${n} ${what}`] : [])).join(', ')
+  const broken = reasons([
+    [d.regressions.length + d.lost.length, 'TP regression(s) into the shrink-only baseline'],
+    [r.fpIdentityMisses, 'confirming untransformed clean twin(s)'],
+    [r.mirrorDecoyFp, 'mirror-decoy FP(s)'],
+  ])
+  if (broken !== '') return { kind: 'broken', why: `refusing to record ${broken}` }
+  const incomplete = reasons([
+    [noise.unjudged.length, 'noise mutant(s) without a verdict'],
+    [noise.idle.length, 'noise mutator(s) that realized no capsule'],
+  ])
+  return incomplete === '' ? null : { kind: 'incomplete', why: `incomplete run: ${incomplete}` }
 }
 
 const withNoise = (fuzzed: FuzzRun, source: FixtureSource, noise: NoiseLane): FuzzRun => ({
@@ -284,13 +303,36 @@ function main(): number {
         `TP_INVARIANCE_REGRESSION ${JSON.stringify({ cell, reason: 'fixture_identity_lost' })}\n`,
       )
   }
-  let failed = false
-  if (report.fpIdentityMisses > 0) {
-    for (const m of report.identityMisses)
+  const reportFps = (r: TpInvarianceReport): void => {
+    for (const m of r.identityMisses)
       if (m.side === 'fp' && m.confirmed)
         process.stderr.write(
           `FP_IDENTITY_MISS ${JSON.stringify({ ...m, id: source.nameOf(m.id) })}\n`,
         )
+    for (const c of r.mirrorDecoyCounterexamples)
+      process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(named(c))}\n`)
+  }
+  // A corpus mutator nothing realized is a dead lane; recorded cassettes need not reach every one.
+  const idleOf = (lane: NoiseLane): readonly string[] => (args.cassettes === null ? lane.idle : [])
+  const reportIncomplete = (lane: NoiseLane): void => {
+    for (const u of lane.unjudged) {
+      const [key, id] = [
+        u.cell.slice(0, u.cell.indexOf('::')),
+        u.cell.slice(u.cell.indexOf('::') + 2),
+      ]
+      process.stderr.write(
+        `INCOMPLETE ${JSON.stringify({ cell: `${key}::${source.nameOf(id)}`, why: u.why })}\n`,
+      )
+    }
+    const idle = idleOf(lane)
+    if (idle.length > 0)
+      process.stderr.write(
+        `${TAG}: VACUOUS noise mutator(s) [${idle.join(',')}] realized no capsule\n`,
+      )
+  }
+  let failed = false
+  reportFps(report)
+  if (report.fpIdentityMisses > 0) {
     process.stderr.write(
       `${TAG}: FAIL ${report.fpIdentityMisses} untransformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
@@ -303,8 +345,6 @@ function main(): number {
     return failed ? 1 : 2
   }
   if (report.mirrorDecoyFp > 0) {
-    for (const c of report.mirrorDecoyCounterexamples)
-      process.stderr.write(`MIRROR_DECOY_FP ${JSON.stringify(named(c))}\n`)
     process.stderr.write(
       `${TAG}: FAIL ${report.mirrorDecoyFp} transformed clean twin(s) confirmed (0.0% FP contract broken)\n`,
     )
@@ -324,43 +364,37 @@ function main(): number {
     )
     failed = true
   }
+  reportIncomplete(noise)
+  let incomplete = noise.unjudged.length > 0 || idleOf(noise).length > 0
+  // `--update-baseline` never runs with `--cassettes`, so every idle mutator counts in a refusal.
   if (args.updateBaseline) {
-    try {
-      // A gate draw that already lost a cell is refused as it stands, before the exhaustive lane runs.
-      const refused = diff.regressions.length + diff.lost.length > 0
-      const recorded = refused ? run : recordedRun(fuzzed, source)
-      const change = refused ? diff : diffBaseline(recorded, baseline)
-      if (!refused) {
+    // A gate draw that may not be recorded is refused as it stands, before the exhaustive lane runs.
+    let refusal = refusalOf(report, diff, noise)
+    if (refusal === null) {
+      const lane = recordedNoise(source)
+      const recorded = withNoise(fuzzed, source, lane)
+      const change = diffBaseline(recorded, baseline)
+      const recordedReport = buildReport(recorded, change)
+      refusal = refusalOf(recordedReport, change, lane)
+      if (refusal === null) {
+        writeOut(args.baseline, `${JSON.stringify(nextBaseline(recorded, change), null, 2)}\n`)
+        process.stderr.write(`${TAG}: wrote ${args.baseline}\n`)
+      } else {
         reportRegressions(change)
         reportLost(change)
+        reportFps(recordedReport)
+        reportIncomplete(lane)
       }
-      writeOut(args.baseline, `${JSON.stringify(nextBaseline(recorded, change), null, 2)}\n`)
-      process.stderr.write(`${TAG}: wrote ${args.baseline}\n`)
-    } catch (err) {
-      process.stderr.write(
-        `${TAG}: baseline not written: ${err instanceof Error ? err.message : String(err)}\n`,
-      )
-      failed = true
+    }
+    if (refusal !== null) {
+      process.stderr.write(`${TAG}: baseline not written: ${refusal.why}\n`)
+      if (refusal.kind === 'broken') failed = true
+      else incomplete = true
     }
   }
-  // A corpus mutator nothing realized is a dead lane; recorded cassettes need not reach every one.
-  const idle = args.cassettes === null ? noise.idle : []
-  for (const u of noise.unjudged) {
-    const [key, id] = [
-      u.cell.slice(0, u.cell.indexOf('::')),
-      u.cell.slice(u.cell.indexOf('::') + 2),
-    ]
-    process.stderr.write(
-      `INCOMPLETE ${JSON.stringify({ cell: `${key}::${source.nameOf(id)}`, why: u.why })}\n`,
-    )
-  }
-  if (idle.length > 0)
-    process.stderr.write(
-      `${TAG}: VACUOUS noise mutator(s) [${idle.join(',')}] realized no capsule\n`,
-    )
   process.stderr.write(`${summaryLine(report, noise, source, args.seed, ms)}\n`)
   if (failed) return 1
-  return noise.unjudged.length > 0 || idle.length > 0 ? 2 : 0
+  return incomplete ? 2 : 0
 }
 
 process.exitCode = main()

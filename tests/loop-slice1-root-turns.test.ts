@@ -213,7 +213,7 @@ test('each Root turn shows its updates, model call and overlapping tool calls, l
     phase.agents.map(agent => [agent.id, agent.name]),
     [['root', 'Root (2 turns)']],
   )
-  assert.deepEqual(Object.keys(phase.agents[0]!).sort(), ['id', 'name', 'state'])
+  assert.deepEqual(Object.keys(phase.agents[0]!).sort(), ['id', 'name', 'state', 'stop'])
 
   assert.deepEqual(
     turns.map(({ turn }) => [turn.name, ...turn.steps.map(({ row }) => row.name)]),
@@ -462,7 +462,7 @@ test('a failed trace write is counted and never reaches the loop', async () => {
   assert.equal(loopOf(timeline).agents[0]?.state.outcome, 'failed')
 })
 
-test('sub-workers are not recorded, and a fresh conversation drops messages the model never read', async () => {
+test('a sub-worker nobody announced is not recorded, and a fresh conversation drops messages the model never read', async () => {
   const { events, loop, open } = recorder()
   const signal = new AbortController().signal
   const child = loop.openAgent({ kind: 'subworker', sessionId: 'w1', signal, scrub: String })
@@ -539,7 +539,11 @@ test('an agent row never expands: Enter opens its chat, and a failed call marks 
 
 const call = (startedAt: number, state: LoopStepRow['state']): ChatStep => ({
   row: { stepId: `at-${startedAt}`, kind: 'tool_called', name: 'bash', startedAt, state },
-  detail: { kind: 'tool_called', saved: { kind: 'saved', value: { arguments: '{}' } } },
+  detail: {
+    kind: 'tool_called',
+    startedAgent: null,
+    saved: { kind: 'saved', value: { arguments: '{}' } },
+  },
 })
 const took = (durationMs: number) => ({ kind: 'succeeded', durationMs }) as const
 
@@ -579,7 +583,11 @@ test('the chat loads in unbroken pieces, says what is missing, and follows a gro
         asked.push([start, end])
         if (down) throw new Error('The server answered 500.')
         const all = Array.from({ length: count }, (_, index) => turnAt(index + 1))
-        return { turnCount: count, turns: all.slice(start, end ?? undefined) }
+        return {
+          ...{ opening: [], closing: [] },
+          turnCount: count,
+          turns: all.slice(start, end ?? undefined),
+        }
       },
       onChange: state => void states.push(state),
     })

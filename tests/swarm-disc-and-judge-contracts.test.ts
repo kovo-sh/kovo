@@ -299,7 +299,10 @@ describe('worker sessions', () => {
     const lead = { origin: null, route: null, oracle: null }
     const scope = enforce()
     await withContractScope(scope, async () => {
-      pool.launch({ workerId: 'w1', area: 'src', mode: 'finder', brief: 'b', lead })
+      pool.launch({
+        ...{ workerId: 'w1', area: 'src', mode: 'finder', brief: 'b', lead },
+        start: { by: 'root', toolCallId: 'call_1', lead: null },
+      })
       await pool.drain()
     })
     assert.equal(turns, 1, 'the session ends on the turn that hit the breach')

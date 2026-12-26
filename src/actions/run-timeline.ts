@@ -1,6 +1,7 @@
 /** Response shapes of the team-only run timeline API, for the pages that fetch it. */
 export type {
   AgentChat,
+  AgentLifeStep,
   ChatStep,
   ChatTurn,
   LoopSpan,

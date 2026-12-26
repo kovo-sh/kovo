@@ -90,10 +90,14 @@ export function atomStatus({ state }: Pick<StepRow, 'state'>): RowStatus {
   }
 }
 
-const STOPS = {
+type StopReason = Extract<LoopStepRow['state'], { kind: 'stopped' }>['reason']
+const STOPS: Record<StopReason, string> = {
   run_stopped: 'stopped with the run',
   budget_spent: 'stopped: budget spent',
-} as const
+  deadline_passed: 'stopped: deadline passed',
+  stopped_by_root: 'stopped by the Root',
+  empty_replies: 'stopped: empty replies',
+}
 
 const SAVED_OUTCOMES = {
   returned: { tone: 'ok', label: 'ok' },
@@ -188,6 +192,10 @@ const spanTime = (state: LoopPhase['state']): RowTime =>
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
+/** An agent that was cut off says by what. */
+const agentStatus = ({ state, stop }: LoopPhase['agents'][number]): RowStatus =>
+  stop === null ? groupStatus(state) : { tone: 'partial', label: STOPS[stop] }
+
 /** The loop's phase and one row per agent. An agent does not expand: its turns are a chat beside the table. */
 function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
   const { key, name, state, agents } = phase
@@ -199,7 +207,7 @@ function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
   if (!open.has(key)) return [phaseRow]
   const agentRows = agents.map((agent): TimelineRow => ({
     ...{ id: agent.id, level: 2, parentId: key, name: agent.name },
-    ...{ status: groupStatus(agent.state), time: spanTime(agent.state) },
+    ...{ status: agentStatus(agent), time: spanTime(agent.state) },
     action: { kind: 'open_chat', agentId: agent.id },
   }))
   return [phaseRow, ...agentRows]

@@ -47,11 +47,7 @@ import {
   SWARM_DRAIN_FLUSH_GRACE_MS,
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../../core/budgets/run-safety-budgets-swarm.ts'
-import { ContractViolationError } from '../../core/contracts/index.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
-import { ProviderFailureError } from '../../runtime/llm/provider-core-errors.ts'
-import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
-import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import {
   errorSummary,
   finderLeasesOf,
@@ -72,17 +68,17 @@ import type {
   RootWorkerSpec,
 } from './root-orchestration.ts'
 import { assertNever } from './seam-contracts.ts'
-import { sandboxDeadShellOf } from './shell-health.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import { stoppedWorkerHoldsNoClaim } from './swarm-contracts.ts'
-import { isContextLengthRejection } from './swarm-llm-types.ts'
 import {
   isRootConversationId,
   PEAK_CONCURRENCY_COUNTER,
   SWARM_COORDINATOR_CONVERSATION_ID,
 } from './types.ts'
+import { childFailureDisposition, describeFailure, failureCausesOf } from './worker-failure.ts'
 import { AttemptGroupForks } from './worker-prefix-fork.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
+import { startWorkerTimeline, type WorkerTimeline } from './worker-timeline.ts'
 import { countWorkerModes, type WorkerMode, type WorkerModeCounts } from './worker-mode.ts'
 import { withWorkerIdentity } from './seam-worker-identity.ts'
 import {
@@ -96,106 +92,6 @@ import type { MinimalSwarmRuntime, SwarmLlmPort, SwarmRunLedger } from './worker
 
 /** Board identity of the Root (its own posts and messages never wake its own `wait_for_workers`). */
 export const COORDINATOR_BOARD_ID = SWARM_COORDINATOR_CONVERSATION_ID
-
-/** The outage classifier the Root / sub-workers isolate on (shared with the turn driver's exhausted-turn throw). */
-export { isolatableOutageStatus }
-
-/** One unwrapped cause of a failure: typed fields, then its verbatim message. */
-export interface FailureCause {
-  readonly name: string
-  readonly code: string | null
-  readonly status: number | null
-  readonly message: string
-}
-
-/** The failures an `AggregateError` bundles (recursively); any other value is its own single leaf. */
-export function aggregateLeaves(err: unknown, seen: Set<unknown> = new Set()): unknown[] {
-  if (seen.has(err)) return []
-  seen.add(err)
-  if (!(err instanceof AggregateError) || err.errors.length === 0) return [err]
-  return err.errors.flatMap(e => aggregateLeaves(e, seen))
-}
-
-function causeOf(e: unknown): FailureCause {
-  if (typeof e !== 'object' || e === null)
-    return { name: typeof e, code: null, status: null, message: String(e) }
-  const f = e as {
-    name?: unknown
-    message?: unknown
-    code?: unknown
-    status?: unknown
-    statusCode?: unknown
-  }
-  const code = typeof f.code === 'string' || typeof f.code === 'number' ? String(f.code) : null
-  const status = [f.status, f.statusCode].find((v): v is number => typeof v === 'number') ?? null
-  const name = typeof f.name === 'string' && f.name.length > 0 ? f.name : 'Error'
-  return { name, code, status, message: typeof f.message === 'string' ? f.message : String(e) }
-}
-
-/**
- * Every cause of `err`, unwrapped: `AggregateError.errors[]` recursively, then each error's `cause` chain (cycle-safe:
- * every object is visited once). A bare `AggregateError` with an empty message never erases its children.
- */
-export function failureCausesOf(err: unknown): FailureCause[] {
-  const seen = new Set<unknown>()
-  const out: FailureCause[] = []
-  const visit = (e: unknown): void => {
-    for (const leaf of aggregateLeaves(e, seen)) {
-      out.push(causeOf(leaf))
-      const cause =
-        typeof leaf === 'object' && leaf !== null ? (leaf as { cause?: unknown }).cause : undefined
-      if (cause !== undefined && !seen.has(cause)) visit(cause)
-    }
-  }
-  visit(err)
-  return out
-}
-
-/** `Name[code] (status N): message` (empty parts omitted). */
-function renderFailureCause(c: FailureCause): string {
-  const code = c.code !== null ? `[${c.code}]` : ''
-  const status = c.status !== null ? ` (status ${c.status})` : ''
-  return `${c.name}${code}${status}${c.message.length > 0 ? `: ${c.message}` : ''}`
-}
-
-/** A failure rendered with every unwrapped cause (an `AggregateError` keeps its own head before its children). */
-export function describeFailure(err: unknown): string {
-  const causes = failureCausesOf(err).map(renderFailureCause).join('; ')
-  return err instanceof AggregateError && err.errors.length > 0
-    ? `${errorSummary(err)} [${causes}]`
-    : causes
-}
-
-/** How a child throw settles: retired alone (outage / unexpected), or the run's shared provider is unusable. */
-type ChildFailureDisposition =
-  | { readonly kind: 'provider_outage'; readonly status: number }
-  | { readonly kind: 'unexpected' }
-  | { readonly kind: 'isolated_sandbox' }
-  | { readonly kind: 'fatal_provider' }
-  | { readonly kind: 'fatal_contract' }
-  | { readonly kind: 'fatal_sandbox' }
-
-/**
- * Typed fields only: a dead run sandbox (never started, or shells dead run-wide: `shell-health.ts`) and any non-isolatable
- * typed provider leaf fail the run; every other child throw is isolated. A context overflow says nothing about the shared
- * provider (only this child's prompt was too long), so it is no provider leaf: a 401 bundled with it still fails the run.
- */
-function childFailureDisposition(err: unknown): ChildFailureDisposition {
-  if (err instanceof ContractViolationError) return { kind: 'fatal_contract' }
-  if (workerSandboxStartupFailureOf(err) !== null) return { kind: 'fatal_sandbox' }
-  const dead = sandboxDeadShellOf(err)
-  if (dead !== null) return { kind: dead.scope === 'run' ? 'fatal_sandbox' : 'isolated_sandbox' }
-  const leaves = aggregateLeaves(err)
-  const provider = leaves.filter(
-    l => l instanceof ProviderFailureError && !isContextLengthRejection(l),
-  )
-  const statuses = provider.map(isolatableOutageStatus)
-  if (statuses.some(s => s === null)) return { kind: 'fatal_provider' }
-  const status = statuses[0]
-  if (status !== null && status !== undefined && provider.length === leaves.length)
-    return { kind: 'provider_outage', status }
-  return { kind: 'unexpected' }
-}
 
 /** Resolve when `work` settles or `signal` aborts, whichever is first (the abort listener is always removed). */
 function settledOrAborted(work: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -326,6 +222,8 @@ interface PoolWorker {
   /** Live count of this child's board `confirmed` events (the pool's `listen()` binding is its only writer). */
   confirmed: number
   summary: string
+  /** What the run timeline records of its start, workspace and stop (observes only). */
+  readonly timeline: WorkerTimeline
   done: Promise<void>
 }
 
@@ -409,6 +307,8 @@ export class SwarmWorkerPool {
         cancel: reason => void this.stop(spec.workerId, reason),
       })
     const controller = new AbortController()
+    const signal = AbortSignal.any([this.o.signal, controller.signal])
+    const sessionId = this.sessionIdOf(spec.workerId)
     const w: PoolWorker = {
       spec,
       stopped: null,
@@ -416,13 +316,14 @@ export class SwarmWorkerPool {
       endedMs: null,
       turns: 0,
       controller,
-      signal: AbortSignal.any([this.o.signal, controller.signal]),
+      signal,
       stopReason: null,
       grace: new WorkerSettlementGrace(counter, this.runtime),
       wireHops: 0,
       proves: 0,
       confirmed: 0,
       summary: '',
+      timeline: startWorkerTimeline(this.o, spec, sessionId, signal),
       done: Promise.resolve(),
     }
     this.workers.set(spec.workerId, w)
@@ -537,6 +438,8 @@ export class SwarmWorkerPool {
     if (await settledWithin(this.runtime, this.settleRunning(), SWARM_DRAIN_FLUSH_GRACE_MS)) return
     // Abandoned once: a later drain (the engine's `finally`) never waits a second grace on the same wedged child.
     counter('worker.drain_grace_expired', this.running.size)
+    for (const w of this.running)
+      w.timeline.stopped(this.abortCause(w), w.summary, w.timeline.heldLeads())
     this.running.clear()
   }
 
@@ -602,7 +505,8 @@ export class SwarmWorkerPool {
     try {
       if (abortedAtLaunch()) return
       // Opens no container: a white-box workspace runs over the shared pool until a command needs private state.
-      workspace = await openSwarmWorkspace(o.rt.workspaces, workerId, w.signal)
+      const opening = () => openSwarmWorkspace(o.rt.workspaces, workerId, w.signal)
+      workspace = await w.timeline.openWorkspace(opening)
       if (abortedAtLaunch()) return
       const scratchDir = workspace?.scratchDir ?? join(o.scratchRoot, workerId)
       const result = await runMinimalCodingWorker({
@@ -626,7 +530,7 @@ export class SwarmWorkerPool {
         area,
         target: o.target,
         role: { kind: 'subworker', brief: renderRootWorkerBrief(workerId, w.spec) },
-        sessionId: `${o.sessionPrefix}:${workerId}`,
+        sessionId: this.sessionIdOf(workerId),
         scratchDir,
         executionPlane: workspace
           ? { kind: 'workspace', workspace }
@@ -693,6 +597,10 @@ export class SwarmWorkerPool {
     }
   }
 
+  private sessionIdOf(workerId: string): string {
+    return `${this.o.sessionPrefix}:${workerId}`
+  }
+
   /** An aborted child: `stopped_by_root` when only the Root's `stop_worker` fired, else the run's `aborted`. */
   private abortCause(w: PoolWorker): WorkerStopCause {
     return w.stopReason !== null && !this.o.signal.aborted
@@ -706,6 +614,7 @@ export class SwarmWorkerPool {
     const { workerId } = w.spec
     o.board.releaseAttempt(workerId)
     this.forks.leave(workerId)
+    const held = w.timeline.heldLeads()
     w.stopped = cause
     w.endedMs = this.runtime.wallNow()
     o.board.recordWorkerLifecycle(workerId, { phase: 'stopped', cause })
@@ -714,6 +623,7 @@ export class SwarmWorkerPool {
     o.counter(`worker.stop.${workerStatusOf(cause)}`)
     if (w.spec.mode === 'prover') o.counter('worker.prover_settled')
     this.noteUndeliveredMessages(w)
+    w.timeline.stopped(cause, w.summary, held)
     this.unreported.push(this.report(w))
     this.notify('worker_exit', Number.POSITIVE_INFINITY)
     try {

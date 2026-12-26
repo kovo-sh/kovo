@@ -88,11 +88,8 @@ import {
 import { SharedReceiptCapsules } from './shared-plane-receipts.ts'
 import { buildBoardVaultScrubber, SwarmBoard, WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
-import {
-  COORDINATOR_BOARD_ID,
-  isolatableOutageStatus,
-  SwarmWorkerPool,
-} from './swarm-worker-loop.ts'
+import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
+import { COORDINATOR_BOARD_ID, SwarmWorkerPool } from './swarm-worker-loop.ts'
 import { bindTargetCollapseWatchdog } from './target-collapse-watchdog.ts'
 import {
   createSwarmRoleMeter,

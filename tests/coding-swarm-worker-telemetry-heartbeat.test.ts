@@ -162,6 +162,7 @@ test(
         mode: 'prover',
         brief: 'verify',
         lead: UNANCHORED_LEAD,
+        start: { by: 'root', toolCallId: 'call_1', lead: null },
       })
       const result = await pool.wait(controller.signal)
       assert.deepEqual(result.wokeOn, ['heartbeat'])
@@ -336,6 +337,7 @@ test(
         mode: 'prover',
         brief: 'brief',
         lead: UNANCHORED_LEAD,
+        start: { by: 'root', toolCallId: 'call_1', lead: null },
       })
       const until = Date.now() + 4000
       while ((pool.activeFacts()[0]?.proves ?? 0) < 1 && Date.now() < until)

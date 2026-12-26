@@ -202,6 +202,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       mode: 'prover',
       brief: 'brief',
       lead: UNANCHORED_LEAD,
+      start: { by: 'root', toolCallId: 'call_1', lead: null },
     })
     // Let the worker run its explore + prove turns and block on the gate (still active).
     const waitUntil = Date.now() + 10_000

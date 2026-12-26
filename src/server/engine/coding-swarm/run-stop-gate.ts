@@ -81,6 +81,15 @@ function tripEffect(trip: RunStopTrip): 'drain' | 'settle' | 'abort' {
   }
 }
 
+/** The reason of the gate's abort signal. */
+export class RunStoppedError extends Error {
+  readonly why: SwarmGateStopReason
+  constructor(why: SwarmGateStopReason) {
+    super(`coding-swarm-coordinator stopped: ${why}`)
+    this.why = why
+  }
+}
+
 export class RunStopGate {
   readonly controller = new AbortController()
   /** The run's first trip (its recorded stop reason); `null` while the gate is open or after a plain `dispose()`. */
@@ -204,8 +213,7 @@ export class RunStopGate {
   }
   private abort(why: SwarmGateStopReason): void {
     this.clearTimer()
-    if (!this.signal.aborted)
-      this.controller.abort(new Error(`coding-swarm-coordinator stopped: ${why}`))
+    if (!this.signal.aborted) this.controller.abort(new RunStoppedError(why))
   }
   /** The run's USD budget remains (a pure read; `open()` trips `usd_budget` when it does not). */
   withinBudget(): boolean {

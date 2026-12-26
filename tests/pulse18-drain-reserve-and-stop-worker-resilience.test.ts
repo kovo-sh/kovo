@@ -314,6 +314,7 @@ function settlementPool(deadlineMs: () => number | null) {
     mode: 'prover',
     brief: 'prove items',
     lead: UNANCHORED_LEAD,
+    start: { by: 'root', toolCallId: 'call_1', lead: null },
   })
   const round: RoundProbe = {
     started: startedRound.promise,

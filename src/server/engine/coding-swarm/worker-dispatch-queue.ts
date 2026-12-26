@@ -130,7 +130,9 @@ export class WorkerDispatchQueue {
         throw new Error(`WorkerDispatchQueue: queued lead #${lead.seq} refused: ${claim.reason}`)
       const focus = { mode: 'prover', attempt: null, lead, packet } as const
       const brief = focusedWorkerBrief(focus, null, heldLeadLine(lead))
-      return { workerId, area, mode: 'prover', brief, lead: { origin, route, oracle } }
+      const anchor = { origin, route, oracle }
+      const start = { by: 'kovo', lead: { seq: lead.seq, postedBy: lead.workerId } } as const
+      return { workerId, area, mode: 'prover', brief, lead: anchor, start }
     })
   }
 
