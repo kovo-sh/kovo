@@ -1,55 +1,19 @@
 /**
- * The recall contracts on the virtual clock: 64 seeds over every fault app and the forking records lab. No clean twin
- * confirms or trips a contract, the vulnerable twin confirms, and a repeat in another process is byte-identical. Then
- * each of six guards is taken out in memory, and exactly its contract trips.
+ * The recall contracts on the virtual clock. Their 64 seeds run in the `recall-contracts-virtual-shard-<k>.test.ts`
+ * files, pinned complete here. Then each of six guards is taken out in memory, and exactly its contract trips.
  *
  * @recall-contracts-lane virtual
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
-import { type CellOutcome, LANES, SWARM } from './recall-contracts.ts'
+import { runCell, SWARM } from './recall-contracts.ts'
 import { runCells } from './recall-contracts-cli.ts'
-import { SEAM_CELLS } from './recall-contracts-seams.ts'
+import { assertLaneCovered } from './recall-contracts-shards.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
 import { faultTripsOf } from './sim-scan.ts'
 
-const SEEDS = Array.from({ length: 64 }, (_, i) => i + 1)
-const SCANS = LANES.virtual.filter(scenario => !SEAM_CELLS.has(scenario))
-const HALVES = [SEEDS.slice(0, 32), SEEDS.slice(32)]
-
-const allHeld = (cells: readonly CellOutcome[]): void =>
-  assert.deepEqual(
-    cells.filter(c => c.failure !== null),
-    [],
-  )
-
-describe('recall contracts, virtual clock', { concurrency: true }, () => {
-  for (const [nth, scenario] of SCANS.entries())
-    test(`${scenario}: 64 clean-twin seeds, and a byte-identical repeat`, async t => {
-      // Every seed is repeated on one scenario, both builds.
-      const seeds = SEEDS.filter(seed => seed % SCANS.length === nth)
-      const [first, second, both, again] = await Promise.all([
-        ...HALVES.map(half => runCells(t, { scenario, twins: ['hardened'], seeds: half })),
-        runCells(t, { scenario, twins: ['vulnerable', 'hardened'], seeds }),
-        runCells(t, { scenario, twins: ['vulnerable'], seeds }),
-      ])
-      const clean = [...first!, ...second!]
-      for (const cells of [clean, both!, again!]) allHeld(cells)
-      const repeated = [...clean.filter(c => seeds.includes(c.seed)), ...again!]
-      const at = (c: CellOutcome): string => `${c.twin} ${c.seed}`
-      const byCell = (cells: readonly CellOutcome[]) =>
-        cells.toSorted((a, b) => at(a).localeCompare(at(b)))
-      assert.deepEqual(byCell(repeated), byCell(both!))
-      assert.ok(both!.every(c => c.trace !== null))
-      assert.equal(new Set(clean.map(c => c.trace)).size, SEEDS.length, 'every seed is a schedule')
-      if (scenario === SWARM)
-        assert.ok(
-          [...clean, ...both!].every(c => c.checkouts > 0),
-          'the pool served every scan',
-        )
-    })
-})
+test('the shard files own every virtual seed', () => assertLaneCovered('virtual'))
 
 interface Mutant {
   /** The contract that must trip, and nothing else. */
@@ -116,16 +80,14 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
   },
 }
 
-describe('each guard taken out trips its own contract', { concurrency: true }, () => {
+describe('each guard taken out trips its own contract', () => {
   for (const [name, { contract, scenario, twin, fault }] of Object.entries(MUTANTS))
     test(`${name}: ${contract}`, async t => {
-      const cell = { scenario, twins: [twin], seeds: [1] }
-      const [intact, broken] = await Promise.all([
-        runCells(t, cell),
-        runCells(t, { ...cell, fault: { id: contract, ...fault } }),
-      ])
-      allHeld(intact)
-      assert.deepEqual(faultTripsOf(broken[0]!.trips), [contract], broken[0]!.failure ?? 'held')
-      assert.notEqual(broken[0]!.failure, null)
+      const intact = await runCell('virtual', { scenario, twin, seed: 1 })
+      assert.equal(intact.failure, null)
+      const planted = { id: contract, ...fault }
+      const [broken] = await runCells(t, { scenario, twins: [twin], seeds: [1], fault: planted })
+      assert.deepEqual(faultTripsOf(broken!.trips), [contract], broken!.failure ?? 'held')
+      assert.notEqual(broken!.failure, null)
     })
 })
