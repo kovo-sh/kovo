@@ -6,12 +6,17 @@ import type {
 } from '../custody/vault.ts'
 import { bearerOf, cookieCodec, earliestJwtExpMs, getJsonPath } from './auth-credential-codec.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import { selectLoginToken, discoverLoginTokenCandidates } from './persona-token-discovery.ts'
+import {
+  selectLoginToken,
+  discoverLoginTokenCandidates,
+  type TokenReplayPurpose,
+} from './persona-token-discovery.ts'
 
 /** Allowlist-bound replay of a GET on the probe target; `cookies` (when set) is scoped to that target by the caller. */
 export type JsonLoginReplayProbe = (
   bearer: string | null,
   cookies: PersonaCredentialBundle | undefined,
+  purpose: TokenReplayPurpose,
 ) => Promise<{ status: number; body: string } | null>
 
 function buildJsonBearerSession(
@@ -128,8 +133,8 @@ async function readLoginToken(
   const { probe } = inputs
   const replay =
     probe &&
-    ((bearer: string | null, withSession: boolean) =>
-      probe(bearer, withSession ? bundle : undefined))
+    ((bearer: string | null, withSession: boolean, purpose: TokenReplayPurpose) =>
+      probe(bearer, withSession ? bundle : undefined, purpose))
   // A candidate replay cannot confirm never becomes the bearer: with a cookie session the login keeps that session;
   // without one it fails closed.
   const selection = await selectLoginToken(discovery, { hasCookieSession, probe: replay })

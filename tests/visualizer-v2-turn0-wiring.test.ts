@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import { proveSessionHeaders } from '../src/server/boundary/auth/issued-session-header-proof.ts'
 import { LoginRequestLog } from '../src/server/boundary/auth/login-request-log.ts'
 import type { PersonaAuthStrategyDeps } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
@@ -383,11 +384,73 @@ test('a browser sign-in records each request it sends, without query, token path
   now = 20
   emit('requestfailed', lost)
   const sent = log.close()
+  const browser = { purpose: 'browser_sign_in' as const }
   assert.deepEqual(sent, [
-    { method: 'GET', path: '/login', status: 200, durationMs: 12 },
-    { method: 'GET', path: '/verify/:id', status: 302, durationMs: 3 },
-    { method: 'POST', path: '/session', status: null, durationMs: 5 },
+    { ...browser, method: 'GET', path: '/login', status: 200, durationMs: 12 },
+    { ...browser, method: 'GET', path: '/verify/:id', status: 302, durationMs: 3 },
+    { ...browser, method: 'POST', path: '/session', status: null, durationMs: 5 },
   ])
   emit('request', request('GET', `${ORIGIN}/refresh`))
   assert.equal(log.close().length, 3, 'a renewal after the sign-in is not part of it')
+})
+
+test('each replay of issued headers records its purpose, and every negative control is refused', async () => {
+  const email = 'user_a@app-a.example'
+  const live: Record<string, string> = {
+    ...{ 'x-session': `${TOKEN}-2`, 'x-key': 'planted-second-part-2', 'x-user': email },
+  }
+  const log = new LoginRequestLog({ monotonicNow: () => 0 })
+  const deps = log.observing({
+    timeoutMs: 5_000,
+    assertCredentialTarget: async (url: string) => ({ url: new URL(url) }),
+    credentialFetch: async (_url: string, init: RequestInit) => {
+      const got = new Headers(init.headers)
+      const signedIn = Object.entries(live).every(([name, value]) => got.get(name) === value)
+      return new Response(null, { status: signedIn ? 200 : 401 })
+    },
+  } as unknown as PersonaAuthStrategyDeps)
+  const proof = await proveSessionHeaders({
+    deps,
+    candidates: {
+      headers: new Map([...Object.entries(live), ['x-build', '7']]),
+      witnesses: [`${ORIGIN}/api/me`],
+      issuedBySignIn: true,
+    },
+    compared: {
+      kind: 'pair',
+      values: new Map([
+        ...[['x-session', `${TOKEN}-1`] as const, ['x-key', 'planted-second-part-1'] as const],
+        ...[['x-user', email] as const, ['x-build', '7'] as const],
+      ]),
+    },
+    ...{ identifier: email, verifyUrl: null, pages: [], cookieFor: () => 'theme=dark' },
+    ...{ scope: { allowlist: [ORIGIN], plaintext: 'local_lab' as const }, signal: undefined },
+    tenantId: null,
+  })
+  assert.equal(proof.kind, 'proven')
+  const sent = log.close()
+  assert.deepEqual(
+    [...new Set(sent.map(({ method, path }) => `${method} ${path}`))],
+    ['GET /api/me'],
+  )
+  assert.deepEqual(
+    sent.map(({ purpose, status }) => [purpose, status]),
+    [
+      ['session_replay', 200],
+      ['unauthenticated_baseline', 401],
+      ['cookies_only', 401],
+      ['header_left_out', 401],
+      ['header_left_out', 200],
+      ['header_left_out', 401],
+      ['header_left_out', 401],
+      ['forged_credential', 401],
+      ['forged_credential', 401],
+      ['stale_credential', 401],
+      ['stale_credential', 401],
+      ['forged_identifier', 401],
+      ['session_recheck', 200],
+      ['credential_missing', 401],
+    ],
+  )
+  assert.equal(JSON.stringify(sent).includes('planted'), false)
 })

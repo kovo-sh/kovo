@@ -14,6 +14,11 @@ type SurfaceResult = Extract<Detail, { kind: 'endpoint_map_saved' }>['result']
 type Skipped = Extract<SurfaceResult, { kind: 'skipped' }>
 type Probe = Extract<Detail, { kind: 'origin_probed' }>
 type StopReason = Extract<Probe['result'], { kind: 'stopped' }>['reason']
+type SentRequest = Probe['requests'][number]
+type LoginRequest = Extract<
+  Extract<Detail, { kind: 'persona_login' }>['requests'],
+  { kind: 'recorded' }
+>['requests'][number]
 type FactRow = readonly [string, ReactNode]
 type WrittenFile = Extract<Detail, { kind: 'sdk_docs_written' }>['files'][number]
 /** Shows one written file's content; rendered only once its row is opened. */
@@ -144,7 +149,7 @@ function DetailBody({ detail, renderFile }: { detail: Detail; renderFile: Render
               ['Result', probeResult(detail.result)],
             ]}
           />
-          <Requests requests={detail.requests} />
+          <Requests requests={detail.requests} purposeOf={null} />
         </>
       )
     case 'endpoint_map_saved':
@@ -282,7 +287,7 @@ function LoginBody({ detail }: { detail: Extract<Detail, { kind: 'persona_login'
         ]}
       />
       {requests.kind === 'recorded' ? (
-        <Requests requests={requests.requests} />
+        <Requests requests={requests.requests} purposeOf={purposeOf} />
       ) : (
         <Block title="Requests">
           <p className={NOTE}>The requests of this sign-in were not recorded.</p>
@@ -292,15 +297,47 @@ function LoginBody({ detail }: { detail: Extract<Detail, { kind: 'persona_login'
   )
 }
 
-function Requests({ requests }: { requests: Probe['requests'] }) {
+const REFUSAL_EXPECTED = '(401 or login redirect expected)'
+const LOGIN_PURPOSES: Record<NonNullable<LoginRequest['purpose']>, string> = {
+  browser_sign_in: 'Browser sign-in',
+  csrf_prefetch: 'Get a CSRF token',
+  sign_in: 'Sign in',
+  token_refresh: 'Refresh the token',
+  token_replay: 'Check the new token',
+  token_baseline: `Baseline without the new token ${REFUSAL_EXPECTED}`,
+  forged_token: `Made-up token ${REFUSAL_EXPECTED}`,
+  session_replay: 'Session check: issued headers only',
+  session_with_cookies: 'Session check: issued headers and cookies',
+  session_recheck: 'Final session check',
+  cookies_only: 'Session check: cookies only',
+  header_left_out: 'One header left out (a 401 means the app needs it)',
+  unauthenticated_baseline: `Unauthenticated baseline ${REFUSAL_EXPECTED}`,
+  forged_credential: `Made-up credential ${REFUSAL_EXPECTED}`,
+  stale_credential: `Credential from the earlier sign-in ${REFUSAL_EXPECTED}`,
+  forged_identifier: `Made-up account identifier ${REFUSAL_EXPECTED}`,
+  credential_missing: `Credential left out ${REFUSAL_EXPECTED}`,
+}
+
+const purposeOf = ({ purpose }: LoginRequest): string =>
+  purpose === null ? 'not recorded' : LOGIN_PURPOSES[purpose]
+
+/** `purposeOf` is null for requests that record no purpose: their table has no such column. */
+function Requests<R extends SentRequest>({
+  requests,
+  purposeOf,
+}: {
+  requests: readonly R[]
+  purposeOf: ((request: R) => string) | null
+}) {
   return (
     <Block title="Requests">
       {requests.length ? (
         <Table
-          head={['Method', 'Path', 'Status', 'Time']}
+          head={['Method', 'Path', ...(purposeOf ? ['Purpose'] : []), 'Status', 'Time']}
           rows={requests.map(request => [
             request.method,
             request.path,
+            ...(purposeOf ? [purposeOf(request)] : []),
             request.status === null ? 'no response' : String(request.status),
             fmtSpan(request.durationMs),
           ])}
