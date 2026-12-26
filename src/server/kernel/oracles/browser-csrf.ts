@@ -43,6 +43,7 @@ import {
   type RecordedBody,
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
+import { decodeMultipartEnvelope, type MultipartPart } from '../../protocol/multipart-envelope.ts'
 import {
   bindEvidence,
   operationRequirement,
@@ -271,10 +272,74 @@ function recordedRequest(ex: SealedCdpWireExchange): RecordedRequest | null {
   }
 }
 
-const sameEntity = (a: RecordedBody, b: RecordedBody): boolean => {
-  const [ta, tb] = [losslessBodyText(a), losslessBodyText(b)]
-  if (ta === null || ta !== tb || a.kind !== 'lossless' || b.kind !== 'lossless') return false
-  return a.mediaType === b.mediaType
+/**
+ * What makes two request entities the same one. A browser picks a fresh random boundary for every `multipart/form-data`
+ * submission, so that body is its ordered parts; any other body is its exact bytes under its exact media type.
+ */
+export type EntityIdentity =
+  | { readonly kind: 'exact_bytes'; readonly mediaType: string; readonly text: string }
+  | { readonly kind: 'multipart_parts'; readonly parts: readonly MultipartPart[] }
+  | { readonly kind: 'unreadable' }
+
+const MULTIPART_FORM = 'multipart/form-data'
+const UNREADABLE: EntityIdentity = { kind: 'unreadable' }
+
+/**
+ * A multipart body as its parts, only when it reads one way: the `Content-Type` is exactly the media type and its one
+ * boundary, and the body is byte for byte its parts re-framed under that boundary (CRLF, no preamble, no padding, nothing
+ * after the close delimiter but one CRLF), no part value spelling the delimiter. Chromium reports a posted file's name but
+ * never its bytes, so a named file with no content is an unread part, not an empty file.
+ */
+function multipartIdentity(mediaType: string, text: string): EntityIdentity {
+  const env = decodeMultipartEnvelope(mediaType, text)
+  if (env === null || env.boundarySource !== 'header' || env.parts.length === 0) return UNREADABLE
+  const declared = mediaType.slice(mediaType.indexOf(';') + 1).trim()
+  if (declared !== `boundary=${env.boundary}` && declared !== `boundary="${env.boundary}"`)
+    return UNREADABLE
+  if (env.epilogue !== '' && env.epilogue !== '\r\n') return UNREADABLE
+  const marker = `--${env.boundary}`
+  const framed = env.parts.map(p => `${marker}\r\n${p.rawHeaders}\r\n\r\n${p.rawBody}\r\n`)
+  if (text !== `${framed.join('')}${marker}--${env.epilogue}`) return UNREADABLE
+  const unread = (p: MultipartPart): boolean =>
+    p.name === null ||
+    p.rawBody.includes(marker) ||
+    (p.filename !== undefined && p.filename !== '' && p.rawBody === '')
+  return env.parts.some(unread) ? UNREADABLE : { kind: 'multipart_parts', parts: env.parts }
+}
+
+function entityIdentity(entity: RecordedBody): EntityIdentity {
+  const text = losslessBodyText(entity)
+  if (text === null || entity.kind !== 'lossless' || typeof entity.mediaType !== 'string')
+    return UNREADABLE
+  const { mediaType } = entity
+  const essence = (mediaType.split(';', 1)[0] ?? '').trim().toLowerCase()
+  return essence === MULTIPART_FORM
+    ? multipartIdentity(mediaType, text)
+    : { kind: 'exact_bytes', mediaType, text }
+}
+
+const samePart = (a: MultipartPart, b: MultipartPart | undefined): boolean =>
+  b !== undefined &&
+  a.name === b.name &&
+  a.filename === b.filename &&
+  a.partContentType === b.partContentType &&
+  a.rawHeaders === b.rawHeaders &&
+  a.rawBody === b.rawBody
+
+function sameEntity(x: RecordedBody, y: RecordedBody): boolean {
+  const [a, b] = [entityIdentity(x), entityIdentity(y)]
+  switch (a.kind) {
+    case 'exact_bytes':
+      return b.kind === 'exact_bytes' && a.mediaType === b.mediaType && a.text === b.text
+    case 'multipart_parts':
+      return (
+        b.kind === 'multipart_parts' &&
+        a.parts.length === b.parts.length &&
+        a.parts.every((part, i) => samePart(part, b.parts[i]))
+      )
+    case 'unreadable':
+      return false
+  }
 }
 
 const chain = (

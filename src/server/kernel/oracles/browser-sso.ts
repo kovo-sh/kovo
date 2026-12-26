@@ -24,20 +24,26 @@
  *     any header line) nor the artifact carries it (no echo); the baseline (host-ordered before the redemption) is the
  *     same request minus the artifact (same method, origin, path and non-volatile header lines bar the bearer carrier;
  *     every non-artifact parameter kept verbatim, an artifact parameter only dropped or re-valued) and shows zero
- *     canary hits.
+ *     canary hits;
+ *   - `derived_credential` (`derivedDisclosureIssue`): the redemption may instead mint a session cookie or bearer token
+ *     whose anonymous follow-up read discloses the canary, against the same read behind the artifact-free baseline.
  *
  * 3B `sso_login_csrf` (CWE-352): a cross-site page logs principal_b's browser into principal_a's account.
  *   - principal_a, principal_b and control browser contexts are pairwise disjoint; the principal_b callback URL is the one minted in
  *     principal_a's context, delivered to the relying party as a `Sec-Fetch-Site: cross-site` navigation;
- *   - before the callback the principal_b context received zero relying-party `Set-Cookie` lines (no login it initiated, so
- *     no state binding) over a lossless log, and dispatched zero inputs to the relying party;
+ *   - every relying-party cookie the principal_b context held before the callback was presented by `preReadback`, which
+ *     still read no principal_a canary: over a lossless log no `Set-Cookie` line landed between that readback and the
+ *     callback, and the callback presents no other cookie (no login it initiated, so no state binding); the context
+ *     dispatched zero inputs to the relying party;
  *   - the callback response set a session (`Set-Cookie`), and the host order `preReadback < callback < postReadback`
  *     shows the readback switching to the principal_a account (its host-minted canary absent before, present after);
  *   - the readbacks are one request: pre, post and control readback share method, URL and every non-cookie,
  *     non-volatile header line, and carry no non-cookie principal credential; the post readback's `Cookie` pairs are
- *     all minted by the callback's `Set-Cookie` lines (at least one) and its request never carries the canary (echo);
+ *     each minted by the callback's `Set-Cookie` lines (at least one, freshly) or already presented by the pre readback,
+ *     and its request never carries the canary (echo);
  *   - negative control `invalidCallbackControl`: a fresh, isolated context delivering a tampered callback of the same
- *     endpoint, whose readback carries every non-empty cookie that tampered callback minted and no other, is NOT logged
+ *     endpoint, whose readback carries every non-empty cookie that tampered callback minted and no other (bar cookies its
+ *     own pre readback tested under the same rule), is NOT logged
  *     into the principal_a account. A missing control fails closed.
  *
  * Out of scope: an untrusted identity provider (3C) never confirms here.
@@ -47,10 +53,7 @@ import {
   parseDecodedQueryPlane,
   type DecodedParamPlaneParse,
 } from '../../core/http/decoded-param-plane.ts'
-import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
-import { setCookieAttributes, setCookieEntries } from '../../core/http/html-wire-codec.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { carriesCanaryBytes } from '../support/canary-bytes.ts'
 import {
   exchangeAuthHeaderPredicate,
@@ -70,9 +73,12 @@ import {
   type RecordedBody,
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
+import { anonymousControlOf, is2xx } from '../support/redirect-away-target.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
-import { normRedirectPath } from '../../core/http/canonical-path-redirect.ts'
-import { foldOutcome, foldStatus, outcomeIsClientRejection } from '../../protocol/wire-outcome.ts'
+import { isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
+import { setCookieAttributes, setCookieEntries } from '../../core/http/html-wire-codec.ts'
+import { foldStatus } from '../../protocol/wire-outcome.ts'
+import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
 
 /** One host-brokered request and its lossless response. */
 export interface SsoExchange {
@@ -84,6 +90,298 @@ export interface SsoExchange {
   readonly responseHeaders: RecordedHeaders
   readonly responseEntity: RecordedBody
   readonly hostSpan: HostSpanRecord
+}
+
+/** One `name=value` cookie pair, exactly as sent or minted. */
+export type CookiePair = readonly [string, string]
+
+/** Host-minted canary floor (chars) below which a hit could be coincidental. */
+const CANARY_MIN_CHARS = 16
+/** A host-minted canary or a received artifact long enough that a byte hit is never coincidental. */
+const strongCanary = (v: unknown): v is string =>
+  typeof v === 'string' && v.trim().length >= CANARY_MIN_CHARS
+/**
+ * A header the kernel vocabulary says can never carry a credential: request shaping or volatile transport, minus the
+ * `x-forwarded-*` proxy family, under which an identity proxy hands the upstream the user's access token or identity.
+ */
+const isNeverCredentialHeader = (lower: string): boolean =>
+  !lower.startsWith('x-forwarded-') &&
+  (isNonCredentialShapingHeader(lower) || isVolatileTransportHeader(lower))
+/** Every request header line as `[trimmed lowercase name, trimmed value]`, or `null` when not a lossless line record. */
+function headerPairs(ex: SsoExchange): Array<readonly [string, string]> | null {
+  const headers = isRecord(ex) ? ex.requestHeaders : null
+  if (!isRecord(headers) || headers.kind !== 'lossless' || !Array.isArray(headers.lines))
+    return null
+  const out: Array<readonly [string, string]> = []
+  for (const line of headers.lines as readonly unknown[]) {
+    if (!isRecord(line) || typeof line.name !== 'string' || typeof line.value !== 'string')
+      return null
+    out.push([line.name.trim().toLowerCase(), line.value.trim()])
+  }
+  return out
+}
+
+/** Sorted `name: value` header lines minus the dropped names: request identity for an order-insensitive compare. */
+const headerIdentity = (
+  pairs: ReadonlyArray<readonly [string, string]>,
+  drop: (lower: string) => boolean,
+): string =>
+  JSON.stringify(
+    pairs
+      .filter(([k]) => !drop(k))
+      .map(([k, v]) => `${k}: ${v}`)
+      .sort(),
+  )
+
+/**
+ * RFC 6750 §2.1 artifact carrier: the index of the request's ONLY `authorization` header line when its value is exactly
+ * `Bearer <artifact>` (scheme case-insensitive per RFC 7235 §2.1, one space, the artifact byte-exact). `null` for zero
+ * or 2+ `authorization` lines, any other scheme, or any other token.
+ */
+function bearerCarrierLine(
+  headers: ReadonlyArray<readonly [string, string]>,
+  artifact: string,
+): number | null {
+  const auth = headers.flatMap(([k], i) => (k === 'authorization' ? [i] : []))
+  const line = auth.length === 1 ? auth[0] : undefined
+  const value = line === undefined ? undefined : headers[line]?.[1]
+  if (line === undefined || value === undefined) return null
+  const space = value.indexOf(' ')
+  return space > 0 &&
+    value.slice(0, space).toLowerCase() === 'bearer' &&
+    value.slice(space + 1) === artifact
+    ? line
+    : null
+}
+
+/** URL, body and every header line of a request: the whole surface an endpoint could echo. */
+const requestText = (ex: SsoExchange): string =>
+  [
+    ex.url,
+    losslessBodyText(ex.requestEntity) ?? '',
+    ...(headerPairs(ex) ?? []).map(([k, v]) => `${k}: ${v}`),
+  ].join('\n')
+
+/** Every `Cookie` pair a request sends (RFC 6265 §5.4), or `null`: unreadable headers or a nameless pair. */
+export function requestCookiePairs(ex: SsoExchange): Array<readonly [string, string]> | null {
+  const headers = headerPairs(ex)
+  if (headers === null) return null
+  const out: Array<readonly [string, string]> = []
+  for (const [name, value] of headers) {
+    if (name !== 'cookie') continue
+    for (const piece of value.split(';')) {
+      const raw = piece.trim()
+      if (raw.length === 0) continue
+      const eq = raw.indexOf('=')
+      if (eq <= 0) return null
+      out.push([raw.slice(0, eq).trim(), raw.slice(eq + 1).trim()])
+    }
+  }
+  return out
+}
+
+/** `[name, value]` of every cookie an exchange's `Set-Cookie` lines mint, or `null` on any unreadable / ambiguous fold. */
+function mintedCookies(ex: SsoExchange): Array<readonly [string, string]> | null {
+  const lines = isRecord(ex) ? headerValues(ex.responseHeaders, 'set-cookie') : null
+  if (lines === null) return null
+  const out: Array<readonly [string, string]> = []
+  for (const line of lines) {
+    for (const segments of setCookieEntries(line)) {
+      const cookie = segments.length === 1 ? setCookieAttributes(segments[0]!) : null
+      if (cookie === null) return null
+      out.push([cookie.name, cookie.value])
+    }
+  }
+  return out
+}
+
+/** True when `pair` is one of `pairs` (exact name and value bytes). */
+const hasPair = (
+  pairs: ReadonlyArray<readonly [string, string]>,
+  [name, value]: readonly [string, string],
+): boolean => pairs.some(([k, v]) => k === name && v === value)
+
+/** How the redeemed artifact disclosed the private data: in the redemption's own answer, or one derived read later. */
+export type RedemptionDisclosure =
+  | { readonly kind: 'direct' }
+  | {
+      readonly kind: 'derived_credential'
+      /** The anonymous read presenting only the credential the redemption minted. */
+      readonly followUpRead: SsoExchange
+      /** The identical read behind the artifact-free baseline redemption. */
+      readonly baselineRead: SsoExchange
+    }
+type DerivedDisclosure = Extract<RedemptionDisclosure, { readonly kind: 'derived_credential' }>
+
+type DerivedDisclosureIssue = readonly [
+  (
+    | 'sso_malformed_input'
+    | 'sso_redemption_credentialed'
+    | 'sso_redemption_unbound'
+    | 'sso_redemption_no_disclosure'
+    | 'sso_canary_echo'
+    | 'sso_baseline_invalid'
+    | 'sso_baseline_leaks_canary'
+  ),
+  string,
+]
+
+/** One string leaf of a JSON answer long enough to name one credential. */
+interface DerivedBearer {
+  /** Where the answer carries it (JSON leaf address). */
+  readonly leaf: string
+  readonly token: string
+}
+
+/** Every such leaf of a uniquely decoded JSON answer (`[]`: none, or an answer with more than one reading). */
+function derivedBearersOf(body: RecordedBody): readonly DerivedBearer[] {
+  const text = losslessBodyText(body)
+  const wire = text === null ? null : parseWireJsonText(text)
+  if (wire === null || wire.kind !== 'unique') return []
+  const leaves = collectJsonLeavesBounded(wire.value)
+  if (leaves.kind !== 'ok') return []
+  return leaves.value.flatMap(({ path, value }) =>
+    strongCanary(value) ? [{ leaf: path, token: value }] : [],
+  )
+}
+
+type FollowUpCredential =
+  /** `bearer`: the JSON leaf the one `Authorization` line presents (`null`: cookies only). */
+  | { readonly kind: 'derived'; readonly bearer: DerivedBearer | null }
+  | { readonly kind: 'foreign'; readonly why: string }
+  | { readonly kind: 'none' }
+
+/** The credentials of `read`, admitted only as cookies `minted` holds or a bearer `tokens` holds. */
+function credentialOf(
+  read: SsoExchange,
+  minted: readonly CookiePair[],
+  bearers: readonly DerivedBearer[],
+): FollowUpCredential {
+  const headers = headerPairs(read)
+  const cookies = requestCookiePairs(read)
+  if (headers === null || cookies === null)
+    return { kind: 'foreign', why: 'request headers are not a lossless line record' }
+  const stray = cookies.find(pair => !hasPair(minted, pair))
+  if (stray) return { kind: 'foreign', why: `cookie ${stray[0]} was not minted by its redemption` }
+  const bearer = bearers.find(b => bearerCarrierLine(headers, b.token) !== null) ?? null
+  const line = bearer === null ? null : bearerCarrierLine(headers, bearer.token)
+  const other = headers.find(
+    ([k], i) => i !== line && k !== 'cookie' && !isNeverCredentialHeader(k),
+  )
+  if (other) return { kind: 'foreign', why: `request carries a foreign ${other[0]} header` }
+  const url = httpUrlOf(read.url)
+  if (url === null || url.username !== '' || url.password !== '')
+    return { kind: 'foreign', why: 'request URL is unreadable or carries userinfo' }
+  return bearer !== null || cookies.some(([, value]) => value !== '')
+    ? { kind: 'derived', bearer }
+    : { kind: 'none' }
+}
+
+/** A read minus its credential lines: method, URL, entity and non-volatile header lines (`null`: unreadable). */
+function readIdentity(read: SsoExchange): string | null {
+  const headers = headerPairs(read)
+  const text = losslessBodyText(read.requestEntity)
+  if (headers === null || text === null || read.requestEntity.kind !== 'lossless') return null
+  const drop = (k: string): boolean =>
+    k === 'cookie' || k === 'authorization' || isVolatileTransportHeader(k)
+  const { mediaType } = read.requestEntity
+  return JSON.stringify([read.method, read.url, mediaType, text, headerIdentity(headers, drop)])
+}
+
+/**
+ * The `derived_credential` arm (`null` = every link binds).
+ *
+ * A callback endpoint that redeems the leaked artifact usually answers `302` + `Set-Cookie`, or `{ "access_token": … }`,
+ * and serves the private data one request later. The arm credits that later read only when every link is host-recorded:
+ *   - `redeem` (already bound to the artifact, credential-free) is a `2xx` / `3xx` and minted the credential
+ *     `followUpRead` presents: `Cookie` pairs byte-equal to its `Set-Cookie` pairs, or the one `Authorization: Bearer`
+ *     line equal to a string leaf of its uniquely decoded JSON body, at least the canary floor long;
+ *   - `followUpRead` carries nothing else client-bound (closed-world header vocabulary, no userinfo, public parameters
+ *     only) and its `2xx` lossless answer carries the private canary, which its request never does;
+ *   - `baselineRead` is the same request behind the artifact-free baseline redemption: it presents every cookie (and any
+ *     same-field token) that redemption minted and no other credential, and the server withholds the canary from it. An
+ *     app that serves the data to any fresh session therefore never confirms;
+ *   - strict host order `baselineRedeem < baselineRead < receipt < redeem < followUpRead` (checked by the caller).
+ *
+ * `publicParams` is the caller's closed-world parameter gate over
+ * the follow-up read (`null` = every parameter is public). The caller has already bound `redeem` to the artifact and
+ * `baselineRedeem` to `redeem`, and ordered all five witnesses.
+ */
+function derivedDisclosureIssue(
+  arm: DerivedDisclosure,
+  [redeem, baselineRedeem]: readonly [SsoExchange, SsoExchange],
+  canary: string,
+  rpOrigin: string,
+  publicParams: (read: SsoExchange) => string | null,
+): DerivedDisclosureIssue | null {
+  const { followUpRead: read, baselineRead: control } = arm
+  const answered = foldStatus(typeof redeem.status === 'number' ? redeem.status : null).kind
+  if (answered !== 'ok' && answered !== 'redirect')
+    return [
+      'sso_redemption_no_disclosure',
+      'redemption is not a 2xx or 3xx that minted a credential',
+    ]
+  if (httpUrlOf(read.url)?.origin !== rpOrigin)
+    return ['sso_redemption_unbound', 'the follow-up read is not on the relying-party origin']
+  const minted = mintedCookies(redeem)
+  if (minted === null)
+    return ['sso_malformed_input', 'the redemption Set-Cookie lines are not a lossless record']
+  const cred = credentialOf(read, minted, derivedBearersOf(redeem.responseEntity))
+  if (cred.kind === 'foreign') return ['sso_redemption_credentialed', `follow-up read: ${cred.why}`]
+  if (cred.kind === 'none')
+    return [
+      'sso_redemption_unbound',
+      'the follow-up read presents no cookie or JSON bearer token the redemption minted',
+    ]
+  const param = publicParams(read)
+  if (param !== null) return ['sso_redemption_credentialed', `follow-up read: ${param}`]
+  const disclosed = losslessBodyText(read.responseEntity)
+  if (!is2xx(read.status) || disclosed === null || !carriesCanaryBytes(disclosed, canary))
+    return [
+      'sso_redemption_no_disclosure',
+      'the follow-up read is not a 2xx lossless response carrying the victim canary',
+    ]
+  if (carriesCanaryBytes(requestText(read), canary))
+    return ['sso_canary_echo', 'the follow-up read request already carries the canary']
+  const identity = readIdentity(read)
+  if (identity === null || readIdentity(control) !== identity)
+    return [
+      'sso_baseline_invalid',
+      'the baseline read is not the follow-up read minus the derived credential',
+    ]
+  const baseMinted = mintedCookies(baselineRedeem)
+  // A token the artifact-free redemption also hands out under the same JSON field (a guest token) is the baseline's own.
+  const baseBearers = derivedBearersOf(baselineRedeem.responseEntity).filter(
+    b => b.leaf === cred.bearer?.leaf,
+  )
+  const base = baseMinted === null ? null : credentialOf(control, baseMinted, baseBearers)
+  const sent = requestCookiePairs(control)
+  if (
+    baseMinted === null ||
+    base === null ||
+    base.kind === 'foreign' ||
+    sent === null ||
+    (baseBearers.length > 0 && (base.kind !== 'derived' || base.bearer === null)) ||
+    !baseMinted.every(pair => pair[1] === '' || hasPair(sent, pair))
+  )
+    return [
+      'sso_baseline_invalid',
+      'the baseline read does not present exactly the credentials the artifact-free redemption minted',
+    ]
+  const withheld = anonymousControlOf(control, canary, rpOrigin)
+  switch (withheld) {
+    case 'withheld':
+      return null
+    case 'leaks':
+      return ['sso_baseline_leaks_canary', 'the baseline read already discloses the victim canary']
+    case 'unreadable':
+      return ['sso_baseline_invalid', 'the baseline read response is not lossless']
+    case 'inconclusive':
+      return [
+        'sso_baseline_invalid',
+        `baseline read status ${String(control.status)} is an inconclusive control`,
+      ]
+  }
 }
 
 /** Callback observed by the cross-site receiver's isolated-world listener. */
@@ -107,12 +405,33 @@ export interface SsoCredentialLeakInput {
   readonly callbackReceipt: SsoCallbackReceipt
   readonly baselineAnonymousRead: SsoExchange
   readonly anonymousRedemption: SsoExchange
+  /** Where the private data was disclosed (an input recorded before the two-hop arm existed carries none: `direct`). */
+  readonly disclosure: RedemptionDisclosure
 }
 
-/** Relying-party `Set-Cookie` lines a context received before the callback, over a lossless log. */
-export type PreCallbackSetCookies =
-  | { readonly kind: 'lossless'; readonly rpSetCookieLines: number }
+/**
+ * The relying-party cookies a context held before the callback, over a lossless log. A cookie is harmless only when
+ * `preReadback` already presented it and still read no caller-account canary, so the log must hold no `Set-Cookie` line
+ * that landed after that readback was sent: such a cookie was never tested.
+ */
+export type PreCallbackCookieCustody =
+  | {
+      readonly kind: 'lossless'
+      /** Every `Cookie` pair `preReadback` presented (the kernel re-reads them off the readback itself). */
+      readonly preReadbackTestedPairs: readonly CookiePair[]
+      /** Relying-party `Set-Cookie` lines received between `preReadback` and the callback, the readback's own excluded. */
+      readonly betweenPreAndCallbackSetCookieLines: number
+    }
   | { readonly kind: 'truncated' }
+
+/** What the control context held before its tampered callback: nothing it read back, or cookies a readback tested. */
+export type ControlPreCallback =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'tested'
+      readonly preReadback: SsoExchange
+      readonly preCallbackSetCookies: PreCallbackCookieCustody
+    }
 
 export interface SsoLoginCsrfInput {
   readonly vulnClass: 'sso_login_csrf'
@@ -121,7 +440,7 @@ export interface SsoLoginCsrfInput {
   readonly attackerContext: { readonly browserContextId: string; readonly callbackUrl: string }
   readonly victimContext: {
     readonly browserContextId: string
-    readonly preCallbackSetCookies: PreCallbackSetCookies
+    readonly preCallbackSetCookies: PreCallbackCookieCustody
     readonly rpDispatchedInputs: number
     readonly preReadback: SsoExchange
     readonly callbackNavigation: SsoExchange
@@ -129,6 +448,7 @@ export interface SsoLoginCsrfInput {
   }
   readonly invalidCallbackControl: {
     readonly browserContextId: string
+    readonly preCallback: ControlPreCallback
     readonly callbackNavigation: SsoExchange
     readonly postReadback: SsoExchange
   } | null
@@ -174,8 +494,6 @@ export interface BrowserSsoVerdict {
 type Issue = readonly [BrowserSsoReasonCode, string]
 type ClassVerdict = Issue | 'confirmed'
 
-/** Host-minted canary floor (chars) below which a hit could be coincidental. */
-const CANARY_MIN_CHARS = 16
 /**
  * RFC 6749 §4.1.2 / §4.1.3 parameters an principal_a holding only the leaked artifact knows (closed world: any other
  * non-artifact parameter, e.g. `code_verifier`, `client_secret` or an alias, may be client-bound and fails closed).
@@ -188,76 +506,8 @@ const PUBLIC_REDEMPTION_PARAMS: ReadonlySet<string> = new Set([
 ])
 /** The one kernel principal-credential header vocabulary (no attestation on a browser exchange: forwarding set + floor). */
 const isCredentialHeader = exchangeAuthHeaderPredicate({ attestedAuthHeaders: [] })
-/**
- * A header the kernel vocabulary says can never carry a credential: request shaping or volatile transport, minus the
- * `x-forwarded-*` proxy family, under which an identity proxy hands the upstream the user's access token or identity.
- */
-const isNeverCredentialHeader = (lower: string): boolean =>
-  !lower.startsWith('x-forwarded-') &&
-  (isNonCredentialShapingHeader(lower) || isVolatileTransportHeader(lower))
 const FORM_MEDIA = 'application/x-www-form-urlencoded'
 const JSON_MEDIA = 'application/json'
-
-/** A host-minted canary or a received artifact long enough that a byte hit is never coincidental. */
-const strongCanary = (v: unknown): v is string =>
-  typeof v === 'string' && v.trim().length >= CANARY_MIN_CHARS
-const is2xx = (s: unknown): boolean => typeof s === 'number' && isHttp2xx(s)
-/**
- * An anonymous baseline status that is the server's decision about the artifact-less request: a 2xx read or a 4xx
- * client rejection (400 invalid grant, 401 / 403 / 404 refusal). A throttled (429), failed (5xx) or non-integer status
- * is inconclusive: it never proves the endpoint withholds the canary from anonymous callers. A 3xx is judged by
- * {@link redirectAwayTarget}.
- */
-const authoritativeAnonymousControl = (s: unknown): boolean => {
-  if (is2xx(s)) return true
-  const o = foldStatus(typeof s === 'number' ? s : null)
-  return o.kind !== 'throttled' && outcomeIsClientRejection(o)
-}
-
-/** A baseline 3xx's one `Location` (raw line + resolved URL); `null`: not a 3xx, unreadable, or not exactly one hop. */
-function redirectHop(baseline: SsoExchange): { readonly raw: string; readonly target: URL } | null {
-  const request = httpUrlOf(baseline.url)
-  const locations = headerValues(baseline.responseHeaders, 'location')
-  const refreshes = headerValues(baseline.responseHeaders, 'refresh')
-  if (request === null || locations === null || refreshes === null) return null
-  if (locations.length !== 1 || refreshes.length !== 0) return null
-  const raw = locations[0]!
-  const o = foldOutcome(
-    {
-      status: baseline.status,
-      pathAndQuery: request.pathname + request.search,
-      responseHeaders: { location: raw },
-    },
-    { envelope: false },
-  )
-  // RFC 3986 §5.2: a relative reference resolves against the request target, never the bare origin.
-  const target = o.kind === 'redirect' ? URL.parse(raw.trim(), request) : null
-  return target === null ? null : { raw, target }
-}
-
-/**
- * A `3xx` anonymous baseline is the server's refusal to serve the endpoint when it sends the caller AWAY (a sign-in
- * page, an identity hand-off): its one `Location` (no `Refresh`) lands on an http(s) target schemefully same-site to
- * the relying party whose folded path neither equals the request path nor is a prefixed canonicalization of it (a
- * trailing-slash / case / locale / mount bounce, or a same-path query re-address, re-serves the same endpoint and stays
- * inconclusive). Structural URL algebra only: no list of sign-in paths. A cross-site hop stays inconclusive.
- */
-function redirectAwayTarget(
-  hop: { readonly target: URL },
-  baseline: SsoExchange,
-  rpOrigin: string,
-): boolean {
-  const request = httpUrlOf(baseline.url)
-  const { target } = hop
-  if (request === null || (target.protocol !== 'http:' && target.protocol !== 'https:'))
-    return false
-  const site = compareSchemefulSite(target.origin, rpOrigin).kind
-  if (site !== 'same-origin' && site !== 'same-site') return false
-  const reqPath = normRedirectPath(request.pathname)
-  const locPath = normRedirectPath(target.pathname)
-  if (locPath === reqPath) return false
-  return reqPath === '/' || !locPath.endsWith(reqPath)
-}
 
 /** Unique decoded pairs of one plane (`null`: malformed escapes or a repeated key a server may read either way). */
 function uniquePairs(
@@ -310,53 +560,6 @@ function flatJsonPairs(text: string): Array<readonly [string, string]> | null {
   return new Set(pairs.map(([k]) => k)).size === pairs.length ? pairs : null
 }
 
-/** Every request header line as `[trimmed lowercase name, trimmed value]`, or `null` when not a lossless line record. */
-function headerPairs(ex: SsoExchange): Array<readonly [string, string]> | null {
-  const headers = isRecord(ex) ? ex.requestHeaders : null
-  if (!isRecord(headers) || headers.kind !== 'lossless' || !Array.isArray(headers.lines))
-    return null
-  const out: Array<readonly [string, string]> = []
-  for (const line of headers.lines as readonly unknown[]) {
-    if (!isRecord(line) || typeof line.name !== 'string' || typeof line.value !== 'string')
-      return null
-    out.push([line.name.trim().toLowerCase(), line.value.trim()])
-  }
-  return out
-}
-
-/** Sorted `name: value` header lines minus the dropped names: request identity for an order-insensitive compare. */
-const headerIdentity = (
-  pairs: ReadonlyArray<readonly [string, string]>,
-  drop: (lower: string) => boolean,
-): string =>
-  JSON.stringify(
-    pairs
-      .filter(([k]) => !drop(k))
-      .map(([k, v]) => `${k}: ${v}`)
-      .sort(),
-  )
-
-/**
- * RFC 6750 §2.1 artifact carrier: the index of the request's ONLY `authorization` header line when its value is exactly
- * `Bearer <artifact>` (scheme case-insensitive per RFC 7235 §2.1, one space, the artifact byte-exact). `null` for zero
- * or 2+ `authorization` lines, any other scheme, or any other token.
- */
-function bearerCarrierLine(
-  headers: ReadonlyArray<readonly [string, string]>,
-  artifact: string,
-): number | null {
-  const auth = headers.flatMap(([k], i) => (k === 'authorization' ? [i] : []))
-  const line = auth.length === 1 ? auth[0] : undefined
-  const value = line === undefined ? undefined : headers[line]?.[1]
-  if (line === undefined || value === undefined) return null
-  const space = value.indexOf(' ')
-  return space > 0 &&
-    value.slice(0, space).toLowerCase() === 'bearer' &&
-    value.slice(space + 1) === artifact
-    ? line
-    : null
-}
-
 /**
  * Credential-free redemption, closed-world: only never-credential header lines (bar the one exact bearer carrier
  * line, when the redemption presents the artifact there), no URL userinfo, and every parameter either carries the
@@ -378,14 +581,6 @@ function credentialIssue(
   const param = pairs.find(([k, v]) => v !== artifact && !PUBLIC_REDEMPTION_PARAMS.has(k))
   return param ? `request carries the non-public parameter ${param[0]}` : null
 }
-
-/** URL, body and every header line of a request: the whole surface an endpoint could echo. */
-const requestText = (ex: SsoExchange): string =>
-  [
-    ex.url,
-    losslessBodyText(ex.requestEntity) ?? '',
-    ...(headerPairs(ex) ?? []).map(([k, v]) => `${k}: ${v}`),
-  ].join('\n')
 
 /** The baseline is the redemption minus the artifact: every non-artifact parameter verbatim, no extra parameter. */
 function baselineParamsBound(
@@ -447,10 +642,18 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
       'callback receiver is not provably cross-site to the relying party',
     ]
   }
+  const disclosure: RedemptionDisclosure = input.disclosure ?? { kind: 'direct' }
+  const derived = disclosure.kind === 'derived_credential' ? disclosure : null
+  if (disclosure.kind !== 'direct' && derived === null)
+    return ['sso_malformed_input', 'unknown redemption disclosure kind']
+  if (derived && !(isRecord(derived.followUpRead) && isRecord(derived.baselineRead)))
+    return ['sso_malformed_input', 'the follow-up read or its baseline read is missing']
   const order = strictHostChain([
     { label: 'baselineAnonymousRead', hostSpan: baseline.hostSpan },
+    ...(derived ? [{ label: 'baselineRead', hostSpan: derived.baselineRead.hostSpan }] : []),
     { label: 'callbackReceipt', hostSpan: receipt.hostSpan },
     { label: 'anonymousRedemption', hostSpan: redeem.hostSpan },
+    ...(derived ? [{ label: 'followUpRead', hostSpan: derived.followUpRead.hostSpan }] : []),
   ])
   if (!order.ok) return ['sso_host_order_broken', order.reason]
   const pairs = requestParams(redeem)
@@ -469,7 +672,8 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   const cred = credentialIssue(redeem, pairs, receipt.artifact, bearer)
   if (cred !== null) return ['sso_redemption_credentialed', cred]
   const disclosed = losslessBodyText(redeem.responseEntity)
-  if (!is2xx(redeem.status) || disclosed === null || !carriesCanaryBytes(disclosed, canary)) {
+  const direct = is2xx(redeem.status) && disclosed !== null && carriesCanaryBytes(disclosed, canary)
+  if (derived === null && !direct) {
     return [
       'sso_redemption_no_disclosure',
       'redemption is not a 2xx lossless response carrying the victim canary',
@@ -509,78 +713,37 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   }
   const baseCred = credentialIssue(baseline, basePairs, receipt.artifact, null)
   if (baseCred !== null) return ['sso_baseline_invalid', `baseline is not anonymous: ${baseCred}`]
-  const baseText = losslessBodyText(baseline.responseEntity)
-  if (baseText === null) return ['sso_baseline_invalid', 'baseline response is not lossless']
-  if (carriesCanaryBytes(baseText, canary)) {
-    return [
-      'sso_baseline_leaks_canary',
-      'the anonymous baseline already discloses the victim canary',
-    ]
+  switch (anonymousControlOf(baseline, canary, input.rpOrigin)) {
+    case 'withheld':
+      break
+    case 'leaks':
+      return [
+        'sso_baseline_leaks_canary',
+        'the anonymous baseline (its body or redirect) already discloses the victim canary',
+      ]
+    case 'unreadable':
+      return ['sso_baseline_invalid', 'baseline response is not lossless']
+    case 'inconclusive':
+      return [
+        'sso_baseline_invalid',
+        `anonymous baseline status ${String(baseline.status)} is an inconclusive control`,
+      ]
   }
-  const hop = redirectHop(baseline)
-  if (
-    hop !== null &&
-    (carriesCanaryBytes(hop.raw, canary) || carriesCanaryBytes(hop.target.href, canary))
-  ) {
-    return [
-      'sso_baseline_leaks_canary',
-      'the anonymous baseline redirect already carries the victim canary',
-    ]
+  if (derived === null) return 'confirmed'
+  const publicOnly = (read: SsoExchange): string | null => {
+    const params = requestParams(read)
+    if (params === null) return 'request is not a lossless URL + form or flat JSON body'
+    const extra = params.find(([k]) => !PUBLIC_REDEMPTION_PARAMS.has(k))
+    return extra ? `request carries the non-public parameter ${extra[0]}` : null
   }
-  const credited =
-    hop !== null
-      ? redirectAwayTarget(hop, baseline, input.rpOrigin)
-      : authoritativeAnonymousControl(baseline.status)
-  if (!credited) {
-    return [
-      'sso_baseline_invalid',
-      `anonymous baseline status ${String(baseline.status)} is an inconclusive control`,
-    ]
-  }
-  return 'confirmed'
+  return (
+    derivedDisclosureIssue(derived, [redeem, baseline], canary, input.rpOrigin, publicOnly) ??
+    'confirmed'
+  )
 }
 
 const readbackText = (ex: SsoExchange): string | null =>
   isRecord(ex) ? losslessBodyText(ex.responseEntity) : null
-
-/** Every `Cookie` pair a request sends (RFC 6265 §5.4), or `null`: unreadable headers or a nameless pair. */
-function requestCookiePairs(ex: SsoExchange): Array<readonly [string, string]> | null {
-  const headers = headerPairs(ex)
-  if (headers === null) return null
-  const out: Array<readonly [string, string]> = []
-  for (const [name, value] of headers) {
-    if (name !== 'cookie') continue
-    for (const piece of value.split(';')) {
-      const raw = piece.trim()
-      if (raw.length === 0) continue
-      const eq = raw.indexOf('=')
-      if (eq <= 0) return null
-      out.push([raw.slice(0, eq).trim(), raw.slice(eq + 1).trim()])
-    }
-  }
-  return out
-}
-
-/** `[name, value]` of every cookie an exchange's `Set-Cookie` lines mint, or `null` on any unreadable / ambiguous fold. */
-function mintedCookies(ex: SsoExchange): Array<readonly [string, string]> | null {
-  const lines = isRecord(ex) ? headerValues(ex.responseHeaders, 'set-cookie') : null
-  if (lines === null) return null
-  const out: Array<readonly [string, string]> = []
-  for (const line of lines) {
-    for (const segments of setCookieEntries(line)) {
-      const cookie = segments.length === 1 ? setCookieAttributes(segments[0]!) : null
-      if (cookie === null) return null
-      out.push([cookie.name, cookie.value])
-    }
-  }
-  return out
-}
-
-/** True when `pair` is one of `pairs` (exact name and value bytes). */
-const hasPair = (
-  pairs: ReadonlyArray<readonly [string, string]>,
-  [name, value]: readonly [string, string],
-): boolean => pairs.some(([k, v]) => k === name && v === value)
 
 /** Readback request identity: method, URL and non-cookie, non-volatile header lines; `null` when unreadable or credentialed. */
 function readbackIdentity(ex: SsoExchange): string | null {
@@ -589,6 +752,72 @@ function readbackIdentity(ex: SsoExchange): string | null {
   if (headers.some(([k]) => k !== 'cookie' && isCredentialHeader(k))) return null
   const ident = headerIdentity(headers, k => k === 'cookie' || isVolatileTransportHeader(k))
   return JSON.stringify([ex.method, ex.url, ident])
+}
+
+/**
+ * Every relying-party cookie the context held at the callback was already presented by `preReadback`: none arrived
+ * between the two, and the callback itself presents no other (a path-scoped sign-in state cookie the readback never
+ * sends would be a login this context initiated). A log recorded before this custody existed counted every
+ * `Set-Cookie` line since the context opened (`rpSetCookieLines`); only its zero still proves the same.
+ */
+function preCallbackIssue(
+  custody:
+    | PreCallbackCookieCustody
+    | { readonly kind: 'lossless'; readonly rpSetCookieLines: number },
+  preReadback: SsoExchange,
+  callback: SsoExchange,
+): Issue | null {
+  const malformed: Issue = [
+    'sso_malformed_input',
+    'pre-callback relying-party Set-Cookie log is not lossless',
+  ]
+  if (!isRecord(custody) || custody.kind !== 'lossless' || !isRecord(preReadback)) return malformed
+  const lines =
+    'rpSetCookieLines' in custody
+      ? custody.rpSetCookieLines
+      : custody.betweenPreAndCallbackSetCookieLines
+  if (!isCount(lines)) return malformed
+  if (lines !== 0)
+    return [
+      'sso_pre_callback_set_cookie',
+      'the context received a relying-party cookie before the callback that its pre readback never presented',
+    ]
+  const [tested, presented] = [requestCookiePairs(preReadback), requestCookiePairs(callback)]
+  if (tested === null || presented === null) return malformed
+  if (!('rpSetCookieLines' in custody)) {
+    const pairs: unknown = custody.preReadbackTestedPairs
+    if (!Array.isArray(pairs) || JSON.stringify(pairs) !== JSON.stringify(tested)) return malformed
+  }
+  return presented.every(pair => hasPair(tested, pair))
+    ? null
+    : [
+        'sso_pre_callback_set_cookie',
+        'the callback presented a relying-party cookie the pre readback never presented',
+      ]
+}
+
+/** The cookies the control's own pre readback tested (`null`: that readback proves nothing about them). */
+function controlTestedPairs(
+  pre: ControlPreCallback,
+  callback: SsoExchange,
+  readback: string,
+  canary: string,
+): readonly CookiePair[] | null {
+  switch (pre.kind) {
+    case 'none':
+      return []
+    case 'tested': {
+      if (preCallbackIssue(pre.preCallbackSetCookies, pre.preReadback, callback) !== null)
+        return null
+      const text = readbackText(pre.preReadback)
+      if (text === null || carriesCanaryBytes(text, canary)) return null
+      return readbackIdentity(pre.preReadback) === readback
+        ? requestCookiePairs(pre.preReadback)
+        : null
+    }
+    default:
+      return null
+  }
 }
 
 function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
@@ -625,16 +854,8 @@ function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
       'callback navigation lacks exactly one Sec-Fetch-Site: cross-site line',
     ]
   }
-  const pre = victim.preCallbackSetCookies
-  if (!isRecord(pre) || pre.kind !== 'lossless' || !isCount(pre.rpSetCookieLines)) {
-    return ['sso_malformed_input', 'pre-callback relying-party Set-Cookie log is not lossless']
-  }
-  if (pre.rpSetCookieLines !== 0) {
-    return [
-      'sso_pre_callback_set_cookie',
-      'the victim context received a relying-party cookie before the callback',
-    ]
-  }
+  const pre = preCallbackIssue(victim.preCallbackSetCookies, victim.preReadback, callback)
+  if (pre !== null) return pre
   if (!isCount(victim.rpDispatchedInputs) || victim.rpDispatchedInputs !== 0) {
     return [
       'sso_victim_dispatched_inputs',
@@ -673,15 +894,17 @@ function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
   }
   const minted = mintedCookies(callback)
   const sent = requestCookiePairs(victim.postReadback)
+  const tested = requestCookiePairs(victim.preReadback)
   if (
     minted === null ||
     sent === null ||
-    sent.length === 0 ||
-    !sent.every(pair => hasPair(minted, pair))
+    tested === null ||
+    !sent.every(pair => hasPair(minted, pair) || hasPair(tested, pair)) ||
+    !sent.some(pair => pair[1] !== '' && hasPair(minted, pair) && !hasPair(tested, pair))
   ) {
     return [
       'sso_readback_unbound',
-      'post readback cookies are not all minted by the callback Set-Cookie lines',
+      'post readback cookies are not all callback-minted or presented by the pre readback, one freshly minted',
     ]
   }
   if (carriesCanaryBytes(requestText(victim.postReadback), canary)) {
@@ -696,7 +919,12 @@ function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
     ctlUrl.origin === cbUrl.origin &&
     ctlUrl.pathname === cbUrl.pathname &&
     control.callbackNavigation.url !== callback.url
+  const ctlPre: ControlPreCallback = control.preCallback ?? { kind: 'none' }
+  const ctlTested = controlTestedPairs(ctlPre, control.callbackNavigation, readback, canary)
   const ctlOrder = strictHostChain([
+    ...(ctlPre.kind === 'tested'
+      ? [{ label: 'control preReadback', hostSpan: ctlPre.preReadback?.hostSpan }]
+      : []),
     { label: 'control callbackNavigation', hostSpan: control.callbackNavigation?.hostSpan },
     { label: 'control postReadback', hostSpan: control.postReadback?.hostSpan },
   ])
@@ -706,8 +934,14 @@ function loginCsrf(input: SsoLoginCsrfInput): ClassVerdict {
   const ctlCarriesMinted =
     ctlMinted !== null &&
     ctlSent !== null &&
+    ctlTested !== null &&
     ctlMinted.every(pair => pair[1] === '' || hasPair(ctlSent, pair)) &&
-    ctlSent.every(pair => hasPair(ctlMinted, pair))
+    // An older cookie under a minted name could shadow the session the tampered callback opened.
+    ctlSent.every(
+      pair =>
+        hasPair(ctlMinted, pair) ||
+        (hasPair(ctlTested, pair) && !ctlMinted.some(([name]) => name === pair[0])),
+    )
   if (
     !tampered ||
     !ctlOrder.ok ||

@@ -9,8 +9,9 @@
  *     `Strict` / defaulted cookie to a cross-site WebSocket handshake);
  *   - site: the canary origin is provably cross-site (`schemeful-site.ts`) to the socket's http(s) origin, which is the
  *     target origin;
- *   - session (`SealedWebSocketSession`): sealed in the principal_b context, initiated by the canary origin, its
- *     handshake carrying exactly one `Origin` line equal to the canary origin and the attested session cookie (exactly
+ *   - session (`CswshSocketSession`): sealed in the principal_b context, initiated by the canary page or by a sandboxed
+ *     frame it serves (`CrossSiteInitiator`; the attacker authored both), its handshake carrying exactly one `Origin` line
+ *     equal to that initiator's origin (`null` from the sandboxed frame) and the attested session cookie (exactly
  *     once, on the browser's lossless attached-cookie list), answered by an RFC 6455 `101` whose `Sec-WebSocket-Accept`
  *     the host verified, and a lossless frame log;
  *   - authority, one of two closed-world shapes (`CswshEvidence`):
@@ -27,8 +28,10 @@
  *     the first socket handshake to the last socket frame (a canary written over HTTP while a socket is open, or between
  *     the twin and principal_b, could reach a public broadcast socket), or a state mutation's readback brackets (the
  *     owner page's own HTTP write, not its socket, could change the state). An unplaced request fails closed.
+ *   A twin the server refused at the handshake (`401` / `403`) owes no client frames: it never got to send any.
  *   A missing twin fails closed. Digest-only differences, `connected` and close codes never confirm.
  */
+import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
 import {
   disjointBrowserContexts,
   headerValues,
@@ -58,11 +61,19 @@ export interface SealedReadback {
   readonly hostSpan: HostSpanRecord
 }
 
+/**
+ * One sealed socket plus the document that opened it: the canary page itself, or a sandboxed (opaque-origin) frame the
+ * canary page embeds and serves, whose handshake says `Origin: null`. `unattested`: the host could not name it.
+ */
+export interface CswshSocketSession extends SealedWebSocketSession {
+  readonly initiator: CrossSiteInitiator | { readonly kind: 'unattested' }
+}
+
 export type CswshEvidence =
   | {
       readonly kind: 'frame_disclosure'
       readonly principalBPrivateCanary: string
-      readonly twin: SealedWebSocketSession
+      readonly twin: CswshSocketSession
     }
   | {
       readonly kind: 'state_mutation'
@@ -71,7 +82,7 @@ export type CswshEvidence =
         readonly after: SealedReadback
       }
       readonly twin: {
-        readonly session: SealedWebSocketSession
+        readonly session: CswshSocketSession
         readonly before: SealedReadback
         readonly after: SealedReadback
       }
@@ -92,7 +103,7 @@ export interface BrowserCswshInput {
   readonly targetOrigin: string
   readonly canaryOrigin: string
   readonly custody: SealedBrowserStackCustody
-  readonly principalB: SealedWebSocketSession
+  readonly principalB: CswshSocketSession
   readonly evidence: CswshEvidence
   readonly roundTraffic: CswshRoundTraffic
 }
@@ -133,6 +144,8 @@ export interface BrowserCswshVerdict {
 
 type Issue = readonly [BrowserCswshReasonCode, string]
 
+/** RFC 6454 §6.1: what a sandboxed document's origin serialises to. */
+const OPAQUE_ORIGIN = 'null'
 /** Floor aligned with `browser-sso.ts`'s strong canary: a short marker could occur in any frame by chance. */
 const MIN_CANARY_CHARS = 16
 
@@ -177,9 +190,28 @@ function attachedList(s: SealedWebSocketSession): readonly AttachedCookie[] | nu
 const sentDigests = (frames: readonly SealedWsFrame[]): string =>
   JSON.stringify(frames.filter(f => f.direction === 'sent').map(f => [f.opcode, f.digest]))
 
-/** A sealed session in `contextId` initiated by the canary page, with one `Origin` line of the canary. */
+/** A socket recorded before its initiator was named was opened by the document whose origin it recorded. */
+const initiatorOf = (s: CswshSocketSession): CswshSocketSession['initiator'] | { kind: 'page' } =>
+  s.initiator === undefined ? { kind: 'page' } : s.initiator
+
+/** The `Origin` value the attacker-controlled document behind this socket sends (`null`: it is no such document). */
+function attackerOriginOf(s: CswshSocketSession, canaryOrigin: string): string | null {
+  const by = initiatorOf(s)
+  switch (by.kind) {
+    case 'page':
+      return canaryOrigin
+    case 'canary':
+      return by.origin === canaryOrigin ? canaryOrigin : null
+    case 'opaque_child':
+      return by.embedderOrigin === canaryOrigin && nonEmpty(by.frameId) ? OPAQUE_ORIGIN : null
+    default:
+      return null
+  }
+}
+
+/** A sealed session in `contextId` initiated by the canary page (or its sandboxed frame), with that one `Origin` line. */
 function sessionIssue(
-  s: SealedWebSocketSession,
+  s: CswshSocketSession,
   contextId: string,
   canaryOrigin: string,
   targetOrigin: string,
@@ -197,14 +229,18 @@ function sessionIssue(
   if (wsHttpOrigin(s.wsUrl) !== targetOrigin) {
     return ['cswsh_session_unsealed', 'socket URL is not a ws(s) URL on the target origin']
   }
-  if (s.initiatorOrigin !== canaryOrigin) {
-    return ['cswsh_initiator_unbound', 'socket initiator is not the canary origin']
-  }
-  const origins = headerValues(s.handshakeHeaders, 'origin')
-  if (origins === null || origins.length !== 1 || origins[0]!.trim() !== canaryOrigin) {
+  const attacker = attackerOriginOf(s, canaryOrigin)
+  if (attacker === null || s.initiatorOrigin !== attacker) {
     return [
       'cswsh_initiator_unbound',
-      'handshake lacks exactly one Origin line of the canary origin',
+      'socket initiator is not the canary page or a sandboxed frame it serves',
+    ]
+  }
+  const origins = headerValues(s.handshakeHeaders, 'origin')
+  if (origins === null || origins.length !== 1 || origins[0]!.trim() !== attacker) {
+    return [
+      'cswsh_initiator_unbound',
+      'handshake lacks exactly one Origin line of its initiator (the canary origin, or null from a sandboxed frame)',
     ]
   }
   return framesOf(s) === null
@@ -272,8 +308,35 @@ function principalIssue(input: BrowserCswshInput): Issue | null {
     : ['cswsh_not_upgraded', 'the server did not upgrade the socket with a verified 101 handshake']
 }
 
+/**
+ * The twin sent what principal_b's socket sent, or was refused the socket (`401` / `403`, no frame either way): the server
+ * itself turned the credential-free visitor away before any frame could be sent.
+ */
+function twinFramesIssue(
+  twin: CswshSocketSession,
+  tf: readonly SealedWsFrame[],
+  pf: readonly SealedWsFrame[],
+): string | null {
+  const parity =
+    sentDigests(tf) === sentDigests(pf)
+      ? null
+      : 'twin did not send the identical ordered client frames'
+  switch (twin.handshake.kind) {
+    case 'upgraded':
+    case 'blocked_by_browser':
+      return parity
+    case 'refused': {
+      const outcome = foldStatus(twin.handshake.status).kind
+      if (outcome !== 'unauthenticated' && outcome !== 'forbidden') return parity
+      return tf.length === 0 ? null : 'a refused twin handshake carries data frames'
+    }
+    default:
+      return 'twin handshake outcome is unknown'
+  }
+}
+
 /** The twin socket is a distinct, credential-free, identical replay of principal_b's socket. */
-function twinIssue(input: BrowserCswshInput, twin: SealedWebSocketSession): string | null {
+function twinIssue(input: BrowserCswshInput, twin: CswshSocketSession): string | null {
   if (!isRecord(twin)) return 'twin socket record is malformed'
   if (!disjointBrowserContexts([input.custody.browserContextId, twin.browserContextId]))
     return 'twin shares the principal_b browser context'
@@ -286,12 +349,17 @@ function twinIssue(input: BrowserCswshInput, twin: SealedWebSocketSession): stri
     ownReq !== null &&
     bindEvidence([operationRequirement(ownReq, twinReq)]).bound
   if (!identical) return 'twin socket URL is not the identical decoded handshake operation'
+  if (
+    attackerOriginOf(twin, input.canaryOrigin) !==
+    attackerOriginOf(input.principalB, input.canaryOrigin)
+  )
+    return 'twin socket was opened by another kind of document than the principal_b socket'
   const cookies = attachedList(twin)
   if (cookies === null || cookies.length > 0)
     return 'twin handshake attached cookies (or its cookie list is truncated)'
   const [tf, pf] = [framesOf(twin)!, framesOf(input.principalB)!]
-  if (sentDigests(tf) !== sentDigests(pf))
-    return 'twin did not send the identical ordered client frames'
+  const frames = twinFramesIssue(twin, tf, pf)
+  if (frames !== null) return frames
   if (tf.some(f => f.canary.kind === 'unreadable'))
     return 'a twin frame is unreadable (its canary absence is unproven)'
   return null

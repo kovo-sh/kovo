@@ -22,13 +22,13 @@ import {
   wsHttpOrigin,
   type HostSpanRecord,
   type SealedBrowserStackCustody,
-  type SealedWebSocketSession,
   type SealedWsHandle,
 } from '../../kernel/support/browser-stack-custody.ts'
 import {
   type CswshEvidence,
   type CswshRoundRequest,
   type CswshRoundTraffic,
+  type CswshSocketSession,
 } from '../../kernel/oracles/browser-cswsh.ts'
 import type { CrossSiteSessionCookie } from '../../boundary/browser/cross-site-browser-session.ts'
 import { assertNever } from '../../run-status.ts'
@@ -126,7 +126,7 @@ export type CrossSiteCswshOutcome =
 export function sealedCswshSession(
   capture: CrossSiteWsCapture,
   canary: string | null,
-): SealedWebSocketSession {
+): CswshSocketSession {
   const sealed = sealCrossSiteWsSession(capture, canary)
   return { ...sealed, handle: sealed.handle as SealedWsHandle }
 }

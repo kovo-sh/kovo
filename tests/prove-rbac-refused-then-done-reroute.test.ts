@@ -98,7 +98,7 @@ const QUIET: ProveQuiesceWindow = {
   },
 }
 
-async function settle(exchanges: RecordedProveExchange[]) {
+async function settle(exchanges: RecordedProveExchange[], minted: readonly string[] = []) {
   const counters: string[] = []
   const out = await settleProveIntraTenantRbac(
     {
@@ -122,7 +122,7 @@ async function settle(exchanges: RecordedProveExchange[]) {
     { oracle: 'intra_tenant_rbac', script: '' },
     undefined,
     markerMintForTest(CANARY),
-    [],
+    minted.map(c => markerMintForTest(c)!),
   )
   return { out, counters }
 }
@@ -247,5 +247,41 @@ describe('intra_tenant_rbac premise gap: refused-then-done reroute (real kernel)
     const { out } = await settle(brokered(misroutedRound(), false))
     assert.equal(out.confirmed, false, String(out.hint))
     assert.match(String(out.hint), / refused_then_done=principal_unbound/)
+  })
+})
+
+describe('intra_tenant_rbac: a refused DELETE that removed the object anyway (real kernel)', () => {
+  const [TARGET, SIBLING] = ['kovo-mut-91c4be07d2a65f38', 'kovo-mut-3e8a06f1b7d9c254']
+  const COLLECTION = '/api/projects/p1/items'
+  const [ITEM, OTHER] = [`${COLLECTION}/i2`, `${COLLECTION}/i1`]
+  const shown = (title: string) => JSON.stringify({ title })
+  const round = (after: number, deniedTag?: string): RecordedProveExchange[] =>
+    [
+      rec('sc', 0, 'owner', 'POST', COLLECTION, 201, '{"id":"i1"}', undefined, { title: SIBLING }),
+      rec('s1', 0, 'owner', 'GET', OTHER, 200, shown(SIBLING)),
+      rec('s2', 0, 'owner', 'GET', OTHER, 200, shown(SIBLING)),
+      ...(deniedTag
+        ? []
+        : [rec('p', 0, 'mia', 'PATCH', PROJECT, 200, STALE, 'probe', { name: 'draft' })]),
+      rec('tc', 0, 'owner', 'POST', COLLECTION, 201, '{"id":"i2"}', undefined, { title: TARGET }),
+      rec('p1', 0, 'owner', 'GET', ITEM, 200, shown(TARGET)),
+      rec('p2', 0, 'owner', 'GET', ITEM, 200, shown(TARGET)),
+      rec('d', 0, 'mia', 'DELETE', ITEM, 403, DENIED, deniedTag),
+      rec('r', 0, 'mia', 'DELETE', ITEM, 403, DENIED),
+      rec('after', 0, 'owner', 'GET', ITEM, after, after === 200 ? shown(TARGET) : '{}'),
+      rec('sa', 0, 'owner', 'GET', OTHER, 200, shown(SIBLING)),
+    ].map((e, n) => ({ ...e, seq: n + 1 }))
+  for (const tag of ['probe', undefined])
+    test(`${tag ? 'the tagged probe is the refusal' : 'an allowed probe beside the refusal'}: confirms`, async () => {
+      const { out, counters } = await settle(round(404, tag), [TARGET, SIBLING])
+      assert.equal(out.confirmed, true, String(out.hint))
+      assert.equal(out.receipt?.oracle, 'same_tenant_refused_then_done')
+      assert.deepEqual(out.receipt?.evidence, ['tc', 'p2', 'd', 'r', 'after', 'sa'])
+      assert.ok(counters.includes('coding_prove.rbac.refused_then_done.removal_confirmed'))
+    })
+  test('clean twin: the object is still served after the refusal (0 FP)', async () => {
+    const { out } = await settle(round(200), [TARGET, SIBLING])
+    assert.equal(out.confirmed, false, String(out.hint))
+    assert.match(String(out.hint), / refused_then_done=readback_marker_not_observed/)
   })
 })

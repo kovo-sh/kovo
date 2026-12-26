@@ -15,9 +15,11 @@
  *   repaired); credential values never leave this module;
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
+import type { CrossSiteInitiator } from '../../core/ports/browser-witness.ts'
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { LoginUniverse } from '../../broker-session-isolation.ts'
+import { assertNever } from '../../run-status.ts'
 import { schemefulSite } from '../../public-suffix.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
@@ -331,6 +333,8 @@ export interface CrossOriginReadRequest {
   readonly persona: string
   /** Host-minted canary origin (`https://kovo-cors-<hex>.invalid`); its host names the virtual origin. */
   readonly canaryOrigin: string
+  /** The attacker document that reads: the canary page, or a sandboxed (opaque-origin, `Origin: null`) frame of it. */
+  readonly from: CrossSiteInitiator['kind']
   /** Absolute target URL (the credentialed variant's exact URL). */
   readonly targetUrl: string
   /** Only a bodiless no-preflight read is replayed: the probe never re-sends a mutation. */
@@ -353,6 +357,8 @@ export type CorsCrossOriginReadOutcome =
       readonly seededCookies: number
       /** Cookies Chromium itself attached to the read (CDP ExtraInfo); `null` = not observed. */
       readonly attachedCookies: number | null
+      /** The document that read the body, as Chromium and the CDP witness named it. */
+      readonly initiator: CrossSiteInitiator
     }
   | {
       readonly kind: 'blocked'
@@ -392,6 +398,108 @@ async function pageCrossOriginRead(arg: { url: string; method: string }): Promis
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
     return { ok: false, origin, detail }
+  }
+}
+
+/** The page-side handle of the sandboxed reader frame, installed by {@link pageOpenOpaqueReader}. */
+const OPAQUE_READER = '__kovoOpaqueReader'
+
+/**
+ * The sandboxed reader's whole document (host-authored): it announces itself, runs each job its embedder posts through the
+ * same credentialed read as the canary page, and posts the result back.
+ */
+const OPAQUE_READER_DOCUMENT = `<!doctype html><script>
+const read = ${pageCrossOriginRead.toString()};
+addEventListener('message', async e => {
+  if (e.source !== parent) return;
+  parent.postMessage({ job: e.data.job, result: await read(e.data.arg) }, '*');
+});
+parent.postMessage({ job: 'ready' }, '*');
+</script>`
+
+/** Runs inside Chromium on the canary page: embed the sandboxed reader and wait until its script runs. */
+async function pageOpenOpaqueReader(arg: { handle: string; html: string }): Promise<void> {
+  const frame = document.createElement('iframe')
+  frame.setAttribute('sandbox', 'allow-scripts')
+  frame.setAttribute('allow', 'local-network-access')
+  frame.srcdoc = arg.html
+  Reflect.set(globalThis, arg.handle, frame)
+  await new Promise<void>(resolve => {
+    addEventListener('message', function ready(e) {
+      if (e.source !== frame.contentWindow || e.data?.job !== 'ready') return
+      removeEventListener('message', ready)
+      resolve()
+    })
+    document.body.append(frame)
+  })
+}
+
+/** Runs inside Chromium on the canary page: hand the reader one job; only that frame's own answer is taken. */
+async function pageRunOpaqueReader(arg: {
+  handle: string
+  job: string
+  read: { url: string; method: string }
+}): Promise<PageReadResult> {
+  const frame: unknown = Reflect.get(globalThis, arg.handle)
+  if (!(frame instanceof HTMLIFrameElement) || frame.contentWindow === null)
+    throw new Error('cross_site_opaque_reader_missing')
+  const reader = frame.contentWindow
+  return await new Promise<PageReadResult>(resolve => {
+    addEventListener('message', function answer(e) {
+      if (e.source !== reader || e.origin !== 'null' || e.data?.job !== arg.job) return
+      removeEventListener('message', answer)
+      resolve(e.data.result)
+    })
+    reader.postMessage({ job: arg.job, arg: arg.read }, '*')
+  })
+}
+
+/** One read by the requested document, and the host's attestation of who that document was. */
+type AttestedRead =
+  | {
+      readonly kind: 'done'
+      readonly result: PageReadResult
+      readonly initiator: CrossSiteInitiator
+    }
+  | { readonly kind: 'unattested'; readonly reason: string }
+
+async function readFrom(
+  session: CrossSiteBrowserSession,
+  from: CrossSiteInitiator['kind'],
+  read: { url: string; method: string },
+  signal: AbortSignal,
+): Promise<AttestedRead> {
+  const canary = requireCanonicalOrigin(session.canaryOrigin)
+  switch (from) {
+    case 'canary': {
+      const result = await session.page.evaluate(pageCrossOriginRead, read)
+      return { kind: 'done', result, initiator: { kind: 'canary', origin: canary } }
+    }
+    case 'opaque_child': {
+      const opened = { handle: OPAQUE_READER, html: OPAQUE_READER_DOCUMENT }
+      await session.page.evaluate(pageOpenOpaqueReader, opened)
+      // Chromium starts a sandboxed `srcdoc` on its own: only once it is instrumented are its message and request seen.
+      await session.witness.drain(signal)
+      signal.throwIfAborted()
+      const job = randomUUID()
+      const result = await session.page.evaluate(pageRunOpaqueReader, {
+        ...{ handle: OPAQUE_READER, job, read },
+      })
+      await session.witness.drain(signal)
+      // The frame the isolated-world listener saw receive this very job, from the canary page.
+      const receivers = session.witness
+        .postMessages()
+        .filter(m => m.isTrusted && m.origin === canary && m.data?.includes(job) === true)
+        .map(m => m.receiver)
+      const [receiver, ...others] = receivers
+      if (receiver?.kind !== 'bound' || others.length > 0 || receiver.selfOrigin !== 'null')
+        return { kind: 'unattested', reason: 'cors_probe_opaque_frame_unattested' }
+      const { frameId } = receiver
+      const initiator = { kind: 'opaque_child' as const, embedderOrigin: canary, frameId }
+      return { kind: 'done', result, initiator }
+    }
+    default:
+      return assertNever(from, 'CrossSiteInitiator')
   }
 }
 
@@ -478,15 +586,17 @@ export async function runCrossSiteRead(
   const channel = openCrossSiteChannel(grant, req.persona)
   try {
     req.signal.throwIfAborted()
-    const r = await session.page.evaluate(pageCrossOriginRead, {
-      url: target.href,
-      method: req.method,
-    })
-    // Fail closed unless the observed page origin (the `Origin` Chromium sent) IS the requested canary.
-    if (session.canaryOrigin !== canary.origin || r.origin !== canary.origin)
+    const job = { url: target.href, method: req.method }
+    const read = await readFrom(session, req.from, job, req.signal)
+    if (read.kind === 'unattested') return { kind: 'unavailable', reason: read.reason }
+    const { result: r, initiator } = read
+    // Fail closed unless the reader's own origin (the `Origin` Chromium sent) is the one it was asked to read from: the
+    // requested canary, or the opaque origin of its sandboxed frame.
+    const expected = initiator.kind === 'canary' ? canary.origin : 'null'
+    if (session.canaryOrigin !== canary.origin || r.origin !== expected)
       return {
         kind: 'unavailable',
-        reason: `cors_probe_canary_origin_mismatch: page ran on ${r.origin}, not ${canary.origin}`,
+        reason: `cors_probe_canary_origin_mismatch: page ran on ${r.origin}, not ${expected}`,
       }
     // The read's CDP events may trail its settled promise: the cookies are read once its request settled.
     const drained = await session.witness.drain(req.signal)
@@ -506,6 +616,7 @@ export async function runCrossSiteRead(
       body: r.body,
       seededCookies: seeds.length,
       attachedCookies,
+      initiator,
     }
   } finally {
     await session.close()

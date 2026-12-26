@@ -37,6 +37,7 @@ import {
   cdpHeaderLines,
   crossSiteCookieHmac,
   crossSiteHostNow,
+  type CdpWitnessSession,
 } from './browser-witness-wire-ledger.ts'
 import type { PlaywrightBrowserContext, PlaywrightLivePage } from './launch.ts'
 import { BrowserWsCloseLedger, type WsCloseEnd } from './browser-ws-witness.ts'
@@ -45,16 +46,28 @@ import type {
   CrossSiteAttachedCookies,
   CrossSiteHeaderLine,
   CrossSiteHostSpan,
+  CrossSiteInitiator,
   CrossSiteRecordedHeaders,
   CrossSiteRecordedWireExchange,
   CrossSiteWireLog,
 } from '../../core/ports/browser-witness.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 
 /** The handshake outcome: an RFC 6455 upgrade, a refused handshake, or a socket that closed with no status. */
 export type CrossSiteWsHandshake =
   | { readonly kind: 'upgraded'; readonly status: 101; readonly acceptVerified: boolean }
   | { readonly kind: 'refused'; readonly status: number }
   | { readonly kind: 'blocked_by_browser' }
+
+/** The document that opened a socket (`unattested`: its origin was never reported). */
+export type CrossSiteWsInitiator = CrossSiteInitiator | { readonly kind: 'unattested' }
+
+/** A sandboxed frame of the page, on an opaque origin, whose document the page's own origin served. */
+export interface OpaqueChildDocument {
+  readonly origin: 'null'
+  readonly embedder: CdpMainDocument
+  readonly frameId: string
+}
 
 /** The host's canary scan of one frame payload (`unreadable`: over the retention ceiling, proves nothing). */
 export type CrossSiteWsCanaryHit =
@@ -77,6 +90,7 @@ export interface CrossSiteSealedWsSession {
   readonly handle: string
   readonly browserContextId: string
   readonly initiatorOrigin: string
+  readonly initiator: CrossSiteWsInitiator
   readonly wsUrl: string
   readonly handshakeHeaders: CrossSiteRecordedHeaders
   readonly attachedCookies: CrossSiteAttachedCookies
@@ -108,6 +122,7 @@ export interface CrossSiteWsCapture {
   readonly requestId: string
   readonly browserContextId: string
   readonly initiatorOrigin: string
+  readonly initiator: CrossSiteWsInitiator
   readonly wsUrl: string
   readonly handshakeHeaders: CrossSiteRecordedHeaders
   readonly attachedCookies: CrossSiteAttachedCookies
@@ -129,13 +144,16 @@ export type CrossSiteWsRecord =
 export interface CrossSiteWsRecorder {
   /**
    * Feed one CDP event of the page's session (non-WebSocket events are ignored). A created socket keeps `mainDocument` as
-   * its initiator, whose origin is read with the record: a socket may precede the frame tree that names it.
+   * its initiator (for a sandboxed frame's own session, that frame), whose origin is read with the record: a socket may
+   * precede the frame tree that names it.
    */
   ingest(
     method: string,
     params: Readonly<Record<string, unknown>>,
-    mainDocument: CdpMainDocument,
+    mainDocument: CdpMainDocument | OpaqueChildDocument,
   ): void
+  /** The sandboxed frame `frameId` is gone: Chromium closed every socket its document held. */
+  frameGone(frameId: string): void
   /** `requestId` names a WebSocket (its HTTP-side events belong to no HTTP exchange record). */
   isWebSocket(requestId: string): boolean
   /** Sockets still awaiting their handshake outcome (an open or half-closed socket is not pending). */
@@ -154,7 +172,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 interface MutableSocket {
   readonly requestId: string
   readonly wsUrl: string
-  readonly initiator: CdpMainDocument
+  readonly initiator: CdpMainDocument | OpaqueChildDocument
   sendHeaders: Json | null
   wireHeaders: Json | null
   responseHeaders: Json | null
@@ -163,6 +181,18 @@ interface MutableSocket {
   sent: number | null
   done: number | null
   readonly ledger: BrowserWsCloseLedger<CapturedFrame>
+}
+
+/** The kernel's name for a socket's document, by the origin CDP reported for it (or for the page embedding it). */
+function initiatorOf(doc: CdpMainDocument | OpaqueChildDocument): CrossSiteWsInitiator {
+  if ('embedder' in doc) {
+    const embedderOrigin = toCanonicalOrigin(doc.embedder.origin)
+    return embedderOrigin === null
+      ? { kind: 'unattested' }
+      : { kind: 'opaque_child', embedderOrigin, frameId: doc.frameId }
+  }
+  const origin = toCanonicalOrigin(doc.origin)
+  return origin === null ? { kind: 'unattested' } : { kind: 'canary', origin }
 }
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -208,7 +238,7 @@ function wireHandshakeOf(
 /**
  * The cookies the session proxy read off the wire. An upgrade joins only once the host verified its
  * `Sec-WebSocket-Accept` for that key; a handshake that never upgraded has none to verify and joins on the key alone
- * (it can never confirm: the kernel requires a verified `101`).
+ * (it never proves a session rode the socket: that needs a verified `101`; it can only show a refused visitor sent none).
  */
 function wireAttachedOf(
   handshake: CrossSiteWsHandshake,
@@ -297,7 +327,11 @@ export function createCrossSiteWsRecorder(deps: {
       hostSpan: { sent: at, done: at },
     })
   }
-  const ingest = (method: string, p: Json, mainDocument: CdpMainDocument): void => {
+  const ingest = (
+    method: string,
+    p: Json,
+    mainDocument: CdpMainDocument | OpaqueChildDocument,
+  ): void => {
     const id = str(p.requestId)
     if (id === null) return
     if (method === 'Network.webSocketCreated') {
@@ -355,6 +389,7 @@ export function createCrossSiteWsRecorder(deps: {
         requestId: s.requestId,
         browserContextId: deps.browserContextId,
         initiatorOrigin: s.initiator.origin,
+        initiator: initiatorOf(s.initiator),
         wsUrl: s.wsUrl,
         handshakeHeaders:
           raw === null ? { kind: 'truncated' } : { kind: 'lossless', lines: deps.headerLines(raw) },
@@ -370,8 +405,16 @@ export function createCrossSiteWsRecorder(deps: {
       },
     }
   }
+  const frameGone = (frameId: string): void => {
+    for (const s of sockets.values()) {
+      if (!('embedder' in s.initiator) || s.initiator.frameId !== frameId) continue
+      s.ledger.closeBoth('unattributed', null, null)
+      s.done ??= deps.hostNow()
+    }
+  }
   return {
     ingest,
+    frameGone,
     isWebSocket: requestId => sockets.has(requestId),
     pendingCount: () =>
       [...sockets.values()].filter(
@@ -411,6 +454,7 @@ export function sealCrossSiteWsSession(
     handle: `${capture.browserContextId}:${capture.requestId}`,
     browserContextId: capture.browserContextId,
     initiatorOrigin: capture.initiatorOrigin,
+    initiator: capture.initiator,
     wsUrl: capture.wsUrl,
     handshakeHeaders: capture.handshakeHeaders,
     attachedCookies: capture.attachedCookies,
@@ -437,6 +481,70 @@ export interface CrossSiteWireRecorder {
   teardown(): void
   /** Wait for every started load, issued request and WebSocket handshake of this page to settle. */
   drain(signal: AbortSignal): Promise<WitnessDrain>
+}
+
+/** The committed document of one OOPIF: its URL, and whether it runs on an opaque origin. */
+interface FrameDocument {
+  readonly url: string
+  readonly opaque: boolean
+}
+
+function frameDocumentOf(raw: unknown): FrameDocument {
+  const frame = obj(raw)
+  const url = str(frame.url) ?? ''
+  return { url, opaque: toCanonicalOrigin(str(frame.securityOrigin) ?? url) === null }
+}
+
+/**
+ * Feeds the recorder the page's own sockets and those of its sandboxed frames. A frame counts only when the page's main
+ * document embeds it directly, it runs on an opaque origin, and the page's own origin served its document (or the page
+ * wrote it, `srcdoc`): every byte such a frame sends is the cross-site author's. Any other frame's sockets are its own
+ * site's, a sandboxed application page's included, and are not recorded.
+ */
+function socketConsumer(ws: CrossSiteWsRecorder): CdpWitnessConsumer {
+  let page: CdpWitnessSession | null = null
+  const parents = new Map<string, string>()
+  const documents = new Map<string, FrameDocument>()
+  const opaqueChildOf = (
+    source: CdpWitnessSession,
+    embedder: CdpMainDocument,
+  ): OpaqueChildDocument | null => {
+    const { frameId } = source
+    const doc = documents.get(source.key)
+    if (frameId === null || doc === undefined || !doc.opaque) return null
+    const main = page?.frameId ?? null
+    if (main === null || parents.get(frameId) !== main) return null
+    const served = doc.url === 'about:srcdoc' || URL.parse(doc.url)?.origin === embedder.origin
+    return served ? { origin: 'null', embedder, frameId } : null
+  }
+  return {
+    instrument: async session => {
+      // A page's frames are named by its own events: a popup must not be kept waiting for one more answer.
+      if (session.target === 'page') page = session
+      else if (!documents.has(session.key)) {
+        const { frame } = obj((await session.send('Page.getFrameTree')).frameTree)
+        if (!documents.has(session.key)) documents.set(session.key, frameDocumentOf(frame))
+      }
+    },
+    onEvent: (source, method, params, mainDocument) => {
+      if (method === 'Page.frameAttached' && source.target === 'page') {
+        const [id, parent] = [str(params.frameId), str(params.parentFrameId)]
+        if (id !== null && parent !== null) parents.set(id, parent)
+      } else if (method === 'Page.frameNavigated') {
+        const frame = obj(params.frame)
+        const own = source.frameId === null || str(frame.id) === source.frameId
+        if (source.target === 'oopif' && own) documents.set(source.key, frameDocumentOf(frame))
+      } else if (source.target === 'page') ws.ingest(method, params, mainDocument)
+      else {
+        const child = opaqueChildOf(source, mainDocument)
+        if (child !== null) ws.ingest(method, params, child)
+      }
+    },
+    onDetached: session => {
+      documents.delete(session.key)
+      if (session.frameId !== null) ws.frameGone(session.frameId)
+    },
+  }
 }
 
 /** Open `page`'s witness bus and record its wire. Call after the page exists and before it navigates. */
@@ -473,14 +581,7 @@ export async function recordCrossSiteWire(
   })
   // On the bus before it opens: a popup already running may open sockets while the attach is still in flight.
   const bus = await attachCdpWitnessBus(session, browserContextId, hmac, [
-    {
-      instrument: () => Promise.resolve(),
-      // A frame's own sockets are not the page's: the recorder names the main document as every socket's initiator.
-      onEvent: (source, method, params, mainDocument) => {
-        if (source.target === 'page') ws.ingest(method, params, mainDocument)
-      },
-      onDetached: () => undefined,
-    },
+    socketConsumer(ws),
     ...readers,
   ])
   return {

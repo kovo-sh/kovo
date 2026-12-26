@@ -3,8 +3,9 @@
  * cross-site recording — the owner page's CDP witness (host-dispatched click, two-stage OOPIF hit test, isolated-world
  * activation, dialog and frame-survival facts), its sealed wire exchanges, the host-stamped `observe()` readbacks, and
  * the unauthenticated `control` page as `unauthFramedTwin` — onto `BrowserClickjackingInput` and judges it through the
- * kernel oracle `evaluateBrowserClickjacking`. Each arm carries its host-recorded `actionSite` (CDP embedder document
- * URL and dispatched point of its click plus the page's canonical action transcript), so the kernel binds the twin to
+ * kernel oracle `evaluateBrowserClickjacking`. A target that refuses the framed document to a signed-out visitor leaves the
+ * `control` page nothing to click: that arm is its sealed refusal instead of a click. Each clicking arm carries its
+ * host-recorded `actionSite` (CDP embedder document URL and dispatched point of its click plus the page's canonical action transcript), so the kernel binds the twin to
  * the owner's exact framed click instead of trusting whatever the `control` page clicked. Every missing fact becomes
  * an unsealed / NaN-spanned value the kernel rejects (never synthesized evidence).
  */
@@ -154,17 +155,57 @@ function actionSiteOf(
   }
 }
 
-function unauthFramedTwinOf(arm: CrossSiteClickjackingArm, targetOrigin: string): UnauthFramedTwin {
-  const { click, framedDoc, inputsInContext } = armFacts(arm.session, targetOrigin)
+/**
+ * The twin's ONE answer to the framed document the owner clicked into, when the target refused it (a redirect, `401` or
+ * `403`; the kernel judges which). Any other load of that URL in the context, served or not, returns `null`: the refusal
+ * is then not the whole story.
+ */
+function refusedDocumentOf(
+  session: CrossSiteOriginPageSession,
+  framedUrl: string,
+): SealedFramedDocument | null {
+  const log = session.wireLog()
+  if (log.kind !== 'lossless') return null
+  const loads = log.exchanges
+    .map(e => e.exchange)
+    .filter(ex => ex.resourceType === 'document' && ex.url === framedUrl)
+  const [only, ...rest] = loads
+  if (only === undefined || rest.length > 0 || only.frameId === null) return null
+  if (only.status < 300 || only.status >= 500) return null
   return {
+    sealed: only.sealed,
+    frameId: only.frameId,
+    url: only.url,
+    status: only.status,
+    requestHeaders: only.requestHeaders,
+    responseHeaders: only.responseHeaders,
+    hostSpan: only.hostSpan,
+  }
+}
+
+/** The control arm: refused the framed document with no input dispatched, else its framed click. */
+function unauthFramedTwinOf(
+  arm: CrossSiteClickjackingArm,
+  targetOrigin: string,
+  framedUrl: string | null,
+): UnauthFramedTwin {
+  const { click, framedDoc, inputsInContext } = armFacts(arm.session, targetOrigin)
+  const context = {
     browserContextId: arm.session.browserContextId,
     authenticated: arm.session.authenticated,
-    actionSite: actionSiteOf(click, arm.actions()),
-    framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
-    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
     dispatchedClicksInContext: inputsInContext,
     beforeReadback: arm.beforeReadback,
     afterReadback: arm.afterReadback,
+  }
+  const refused =
+    inputsInContext === 0 && framedUrl !== null ? refusedDocumentOf(arm.session, framedUrl) : null
+  if (refused !== null) return { kind: 'document_refused', ...context, framedDocumentCdp: refused }
+  return {
+    kind: 'clicked',
+    ...context,
+    actionSite: actionSiteOf(click, arm.actions()),
+    framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
+    clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
   }
 }
 
@@ -207,7 +248,9 @@ export function judgeCrossSiteClickjacking(
             embedderTopLevelNavigations: 0,
           },
     unauthFramedTwin:
-      record.twin === null ? null : unauthFramedTwinOf(record.twin, record.targetOrigin),
+      record.twin === null
+        ? null
+        : unauthFramedTwinOf(record.twin, record.targetOrigin, framedDoc?.url ?? null),
   }
   const v = evaluateBrowserClickjacking(input)
   return {
