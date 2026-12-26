@@ -20,6 +20,7 @@ import {
 } from '../src/server/kernel/wire-leaves.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
@@ -171,7 +172,7 @@ function persist(evaluations: readonly KisScenarioEvaluation[]): KernelInputSnap
       return row as KernelInputSnapshotRow
     },
   }
-  const taps = liveKernelKisTaps(() => ({ store, runId: 'run-scenario' }), new Map())
+  const taps = liveKernelKisTaps(() => liveKisSink(store, 'run-scenario'), new Map())
   for (const e of evaluations) taps.onScenarioOracleEvaluated(e)
   return rows
 }

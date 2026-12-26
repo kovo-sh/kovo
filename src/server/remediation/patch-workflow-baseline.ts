@@ -25,7 +25,7 @@ function sanitizeBaselineHeaders(
   headers: Record<string, string> | undefined,
 ): Record<string, string> | undefined {
   if (!headers) return undefined
-  const out: Record<string, string> = {}
+  const out = new Map<string, string>()
   for (const [k, v] of Object.entries(headers)) {
     const lower = k.trim().toLowerCase()
     // Credentials never ride a baseline control; transport framing is recomputed by the broker per send.
@@ -35,9 +35,9 @@ function sanitizeBaselineHeaders(
       typeof v === 'string' &&
       !/[\r\n\0]/.test(v)
     )
-      out[k] = v
+      out.set(k, v)
   }
-  return Object.keys(out).length > 0 ? out : undefined
+  return out.size > 0 ? Object.fromEntries(out) : undefined
 }
 
 /**

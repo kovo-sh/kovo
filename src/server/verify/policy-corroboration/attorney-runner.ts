@@ -716,8 +716,8 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
   } finally {
     pass.signal.removeEventListener('abort', onAbort)
   }
-  const outcomes: Record<string, number> = {}
-  for (const o of settled) outcomes[outcomeKey(o)] = (outcomes[outcomeKey(o)] ?? 0) + 1
+  const outcomes = new Map<string, number>()
+  for (const o of settled) outcomes.set(outcomeKey(o), (outcomes.get(outcomeKey(o)) ?? 0) + 1)
   const effectCount = (hit: (e: SealedEffectCase['effect']) => boolean): number =>
     briefed.filter(c => c.kind === 'sealed_effect' && hit(c.effect)).length
   const claimsOf = (kind: SpanClaimFinding['kind']): number =>
@@ -730,7 +730,7 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     sourceEvidenced: countOf('source_evidenced'),
     wallExhausted: countOf('unsettled'),
     faulted: countOf('faulted'),
-    outcomes,
+    outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
     sourceAbstentions: settled.flatMap(o => (o.kind === 'source_abstain' ? [o.abstention] : [])),
     sourceOnly: briefed.flatMap(c =>
