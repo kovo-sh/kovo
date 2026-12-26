@@ -69,7 +69,14 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import {
   createSecretMask,
   redactLine,
@@ -107,10 +114,7 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPORT_SCHEMA = 'kovo.run-babysitter/v1'
 /** Shared with scripts/velocity-watchdog.mjs. */
 export { redactLine } from './lib/log-redact.mts'
-export {
-  CELL_TICK_THRESHOLDS,
-  classifyCellTick,
-} from './lib/run-babysitter-classify.mts'
+export { CELL_TICK_THRESHOLDS, classifyCellTick } from './lib/run-babysitter-classify.mts'
 /** Verdict / exit-code authority (`scripts/lib/run-babysitter-exit.mts`). */
 export {
   ABORT_EXIT_CODE,
