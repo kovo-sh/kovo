@@ -73,7 +73,7 @@ const GRANT = [
 ]
 
 /**
- * P25-3b: a sidecar-less admin (`shared_any`, declared `admin`) beside a `shared_any` member, the dedicated recon
+ * A sidecar-less admin (`shared_any`, declared `admin`) beside a `shared_any` member, the dedicated recon
  * pair, and an explicit `prove_lane` owner seat.
  */
 const ELEVATED_GRANT = [
@@ -318,7 +318,7 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
     )
   })
 
-  it('a canonical-plane hop of a forkable round admits the shared_any admin as an unforkable round does', async () => {
+  it('a canonical-plane hop of a forkable round reserves the shared_any admin as an unforkable round does', async () => {
     const lab = labOf('forkable', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
@@ -327,22 +327,24 @@ describe('DJBLH S1: runExploreScript auto-forks on a forkable lab', () => {
           return /shared_recon_destructive_refused/.test(e.message) ? 'shared_recon_destructive_refused' : e.reasonCode ?? e.message } }
         return {
           admin: await code('admin_a1', '${ASSETS}/app.js'),
-          adminDelete: await code('admin_a1', { method: 'DELETE', url: '${ASSETS}/api/v1/notes/1' }),
+          recon: await code('recon_r1', '${ASSETS}/app.js'),
+          reconDelete: await code('recon_r1', { method: 'DELETE', url: '${ASSETS}/api/v1/notes/1' }),
           reserved: await code('prove_p2', '${ASSETS}/app.js'),
         }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const got = out.returnValue as Record<string, string | number>
-    assert.equal(got.admin, 200)
+    assert.equal(got.admin, 'persona_reserved_for_prove')
+    assert.equal(got.recon, 200)
     assert.notEqual(
-      got.adminDelete,
+      got.reconDelete,
       204,
       'the shared recon judge still refuses a canonical destructive write',
     )
     assert.equal(got.reserved, 'persona_reserved_for_prove')
     assert.deepEqual(
       lab.sent.map(h => [h.persona, h.hopCustody]),
-      [['admin_a1', 'shared_explore']],
+      [['recon_r1', 'shared_explore']],
     )
   })
 
@@ -425,7 +427,7 @@ describe('DJBLH S1: an unforkable target keeps shared_recon_readonly explore cus
   })
 })
 
-describe('P25-3b: an unforkable explore round admits elevated shared_any personas under the shared recon judge', () => {
+describe('an unforkable explore round reserves elevated shared_any personas; the shared recon judge guards the lane', () => {
   const SCRIPT = `
     const views = kovo.personas.filter(p => p.exploreSendable).map(p => p.id)
     const code = async (persona, req) => {
@@ -434,22 +436,24 @@ describe('P25-3b: an unforkable explore round admits elevated shared_any persona
     }
     return {
       views,
-      read: await code('admin_a1', '/api/v1/notes/1'),
+      admin: await code('admin_a1', '/api/v1/notes/1'),
+      read: await code('recon_r1', '/api/v1/notes/1'),
       member: await code('member_m1', '/api/v1/notes/1'),
       proveSeat: await code('prove_p2', '/api/v1/notes/1'),
-      create: await code('admin_a1', { method: 'POST', url: '/api/invoices' }),
-      deleteCreated: await code('admin_a1', { method: 'DELETE', url: '/api/invoices/9001' }),
-      deleteSeeded: await code('admin_a1', { method: 'DELETE', url: '/api/v1/notes/1' }),
-      privilege: await code('admin_a1', { method: 'POST', url: '/api/roles' }),
-      credential: await code('admin_a1', { method: 'POST', url: '/api/users/reset-password' }),
+      create: await code('recon_r1', { method: 'POST', url: '/api/invoices' }),
+      deleteCreated: await code('recon_r1', { method: 'DELETE', url: '/api/invoices/9001' }),
+      deleteSeeded: await code('recon_r1', { method: 'DELETE', url: '/api/v1/notes/1' }),
+      privilege: await code('recon_r1', { method: 'POST', url: '/api/roles' }),
+      credential: await code('recon_r1', { method: 'POST', url: '/api/users/reset-password' }),
     }`
 
-  it('the admin reads, creates and deletes its own disposable row; seeded / privilege / credential writes stay refused', async () => {
+  it('a recon seat reads, creates and deletes its own disposable row, the admin is reserved; seeded / privilege / credential writes stay refused', async () => {
     const lab = labOf('unforkable', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({ script: SCRIPT, timeoutMs: 4_000 })
     assert.equal(out.ok, true, JSON.stringify(out.error ?? out.consoleLines))
     assert.deepEqual(out.returnValue, {
-      views: ['admin_a1', 'recon_r1', 'recon_r2', 'anonymous'],
+      views: ['recon_r1', 'recon_r2', 'anonymous'],
+      admin: 'persona_reserved_for_prove',
       read: 200,
       // A non-elevated shared_any account beside dedicated recon seats stays reserved (unchanged custody).
       member: 'persona_reserved_for_prove',
@@ -464,16 +468,16 @@ describe('P25-3b: an unforkable explore round admits elevated shared_any persona
     assert.deepEqual(
       lab.sent.map(h => [h.persona, h.method, new URL(h.url).pathname, h.hopCustody]),
       [
-        ['admin_a1', 'GET', '/api/v1/notes/1', 'shared_explore'],
-        ['admin_a1', 'POST', '/api/invoices', 'shared_explore'],
-        ['admin_a1', 'DELETE', '/api/invoices/9001', 'shared_explore'],
+        ['recon_r1', 'GET', '/api/v1/notes/1', 'shared_explore'],
+        ['recon_r1', 'POST', '/api/invoices', 'shared_explore'],
+        ['recon_r1', 'DELETE', '/api/invoices/9001', 'shared_explore'],
       ],
     )
     assert.ok(lab.counters.includes('coding_prove.explore.reserved_persona_refused'))
     assert.deepEqual(lab.forks.checkedOut, [])
   })
 
-  it('a bound port whose checkout fails admits the admin too, and the prove_lane seat stays reserved', async () => {
+  it('a bound port whose checkout fails reserves the admin and the prove_lane seat', async () => {
     const lab = labOf('checkout_fails', ELEVATED_GRANT)
     const out = await lab.host.runExploreScript({
       timeoutMs: 4_000,
@@ -482,7 +486,10 @@ describe('P25-3b: an unforkable explore round admits elevated shared_any persona
         return { admin: await code('admin_a1'), proveSeat: await code('prove_p2') }`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
-    assert.deepEqual(out.returnValue, { admin: 200, proveSeat: 'persona_reserved_for_prove' })
+    assert.deepEqual(out.returnValue, {
+      admin: 'persona_reserved_for_prove',
+      proveSeat: 'persona_reserved_for_prove',
+    })
   })
 
   it('an auto-forked round on the same roster keeps every persona explore-sendable (DJBLH S1 unchanged)', async () => {

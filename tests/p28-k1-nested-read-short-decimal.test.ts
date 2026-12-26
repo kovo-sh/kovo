@@ -141,17 +141,19 @@ function runHosts(origin: string) {
       body,
     }
   }
-  const host = () => {
+  const host = (personas: CodingProveHostOptions['personas']) => {
     const recording = bindRecordedEvidence(factLog, send)
     return createCodingProveHost({
       ...proveHostTestPorts(recording.evidence),
       runId: 'run-p28-k1-nested-read-short-decimal',
       targetOrigin: origin,
       send: recording.send,
-      personas: attestedPersonas(PERSONAS),
+      personas: attestedPersonas(personas),
     })
   }
-  return { sibling: host(), prover: host() }
+  // Every account of the sibling explore host sits on a dedicated recon seat, so each may send its explore read.
+  const seats = PERSONAS.map(p => ({ ...p, custody: 'recon_only' as const }))
+  return { sibling: host(seats), prover: host(PERSONAS) }
 }
 
 /** principal_b seeds a doc carrying `productId`; owner_a (tenant-a) reads it cross-tenant. */

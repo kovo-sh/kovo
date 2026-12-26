@@ -271,34 +271,30 @@ describe('clean twin: the prober own explore read or a real in-lane grant still 
   })
 })
 
-// P25-3b: on an unforkable target (`shared_recon_readonly`) the elevated `shared_any` admin explores beside the recon
-// seats; the shared recon judge guards its writes and its reads reach the kernel as unfiltered prior run grants.
-describe('P25-3b: an unforkable explore round admits shared_any admins beside dedicated recon_only seats', () => {
-  it('explore lists and sends as the recon_only seats and the shared_any admin; a prove_lane send is refused', async () => {
+// One recon lane on every shared target: an elevated `shared_any` admin explores only when the two-account
+// differential floor needs it, so its reads never become prior run grants of its own prove window.
+describe('an unforkable explore round reserves shared_any admins beside a full recon pair', () => {
+  it('explore lists and sends as the recon_only seats alone; the shared_any admin and a prove_lane send are refused', async () => {
     const { listed, direct, sent } = await interactiveExplore(RECON, 'admin_c')
-    assert.deepEqual([...listed].sort(), ['admin_c', 'anonymous', 'recon_r1', 'recon_r2'])
-    assert.equal(direct, 'sent')
-    assert.deepEqual([...new Set(sent.map(e => e.actorPersona))].sort(), [
-      'admin_c',
-      'recon_r1',
-      'recon_r2',
-    ])
+    assert.deepEqual([...listed].sort(), ['anonymous', 'recon_r1', 'recon_r2'])
+    assert.equal(direct, 'persona_reserved_for_prove')
+    assert.deepEqual([...new Set(sent.map(e => e.actorPersona))].sort(), ['recon_r1', 'recon_r2'])
     const reserved = await interactiveExplore(RECON, 'prove_p1')
     assert.equal(reserved.direct, 'persona_reserved_for_prove')
     const v = await settle(sent)
     assert.equal(v.confirmed, true, `${v.rejectedBy} (${v.reason})`)
   })
 
-  it('with no recon_only seat the shared_any admins stay sendable in explore', async () => {
+  it('with no other recon actor the differential floor keeps the shared_any admins sendable in explore', async () => {
     const { listed, direct } = await interactiveExplore(GRANT, 'admin_c')
     assert.ok(listed.includes('admin_c') && listed.includes('admin_d'))
     assert.equal(direct, 'sent')
   })
 
-  it('a sidecar-less roster explores as the admin beside two non-elevated members', async () => {
+  it('a sidecar-less roster explores as its two non-elevated members; the admin is reserved', async () => {
     const { listed, direct } = await interactiveExplore(SIDECARLESS, 'admin_c')
-    assert.deepEqual([...listed].sort(), ['admin_c', 'anonymous', 'member_e', 'member_f'])
-    assert.equal(direct, 'sent')
+    assert.deepEqual([...listed].sort(), ['anonymous', 'member_e', 'member_f'])
+    assert.equal(direct, 'persona_reserved_for_prove')
   })
 
   for (const [label, roster] of [

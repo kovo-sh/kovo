@@ -16,6 +16,7 @@
  *                                 (`run-safety-budgets.ts`), plus the run's emit-time `VerifyResultLinkage` ledger
  *                                 (decisive probe exchange -> `KisSnapshotId`; once the ceiling clips, an unlinked
  *                                 probe links as `storage_ceiling_clipped`).
+ *   - `reportPreflightRefusal` -> one 0-send static refusal -> `coding_prove.preflight_refused` (never a verdict row).
  *   - `reportSeamVerdict`      -> one final verdict -> `v9.option7.verify_result` + its linkage record.
  */
 import { defineContract, invariant, tokenFact } from '../../core/contracts/index.ts'
@@ -340,11 +341,34 @@ export function verifyResultLinkageOf(
   }
 }
 
+/** Counter and event kind of a proof script the host refused before any request. */
+const PREFLIGHT_REFUSED = 'coding_prove.preflight_refused'
+
 /** The seam surface one verdict report writes to (`seam.onEvent` + the bridge counter sink). */
 export interface SeamVerdictSink {
   readonly seam: Pick<V9Option7ExecutionSeam, 'onEvent'>
   readonly kis: SeamKisLinkage
   bump(name: string): void
+}
+
+/**
+ * One static preflight refusal (`ProofScriptOutcome.preflightRefused`: no round ran, zero requests sent) -> its own
+ * `coding_prove.preflight_refused` event + counter, never a `v9.option7.verify_result` row: live-round readers count
+ * only proofs that reached the wire. Codes only.
+ */
+export function reportPreflightRefusal(
+  sink: Pick<SeamVerdictSink, 'seam' | 'bump'>,
+  source: VerifySettlementSource,
+  v: { readonly oracle: string; readonly reasonCode: string; readonly failedStage: string },
+): void {
+  const { oracle: oracleId, reasonCode, failedStage } = v
+  sink.bump(PREFLIGHT_REFUSED)
+  sink.seam.onEvent?.(PREFLIGHT_REFUSED, `${oracleId} ${reasonCode}`, {
+    source,
+    oracleId,
+    failedStage,
+    reasonCode,
+  })
 }
 
 /**

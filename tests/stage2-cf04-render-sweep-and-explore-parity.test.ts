@@ -467,10 +467,11 @@ describe('(d) explore persona parity on the canonical plane', () => {
     return sendablePersonasOf(core, state, 'canonical_only').map(p => p.id)
   }
 
-  it('a forkable round admits the elevated persona an unforkable round admits; the prove seat stays reserved', () => {
+  it('a forkable round reserves the elevated persona an unforkable round reserves; the prove seat stays reserved', () => {
     const forkable = canonicalLane(true)
     assert.deepEqual(forkable, canonicalLane(false))
-    assert.ok(forkable.includes('admin_1'))
+    assert.deepEqual([...forkable].sort(), ['recon_1', 'recon_2'])
+    assert.ok(!forkable.includes('admin_1'))
     assert.ok(!forkable.includes('prove_1'))
   })
 })

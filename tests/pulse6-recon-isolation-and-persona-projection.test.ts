@@ -3,10 +3,10 @@
  *
  *   Isolation   a roster with `>= 2` dedicated `recon_only` seats explores (and boots) ONLY as them: every `shared_any`
  *               tenant principal stays pristine for prove rounds; a proof round still admits the whole roster.
- *   Fallback    a sidecar-less roster keeps the recon lane; P25-3b also admits the elevated `shared_any` admin.
+ *   Fallback    a sidecar-less roster explores as the non-elevated recon lane; its `shared_any` admin stays reserved.
  *   Slots       `kovo.users.admin` is never a mid-tier lead; `kovo.user(reservedId)` fails `persona_reserved_for_prove`.
- *   Projection  `personas.json` stamps `custody` + `exploreSendable` (`sharedReconExplorePersonasOf`: elevated
- *               `shared_any` true, explicit `prove_lane` / `round_disposable_pool` seats false); `kovo.personas` in
+ *   Projection  `personas.json` stamps `custody` + `exploreSendable` (`exploreReconPersonasOf`: a reserved
+ *               `shared_any` account, `prove_lane` and `round_disposable_pool` seats false); `kovo.personas` in
  *               explore lists only sendables.
  */
 import assert from 'node:assert/strict'
@@ -151,19 +151,17 @@ function proveRoundSendable(grant: readonly ResolvedPersona[]) {
 describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () => {
   it('explore lists and sends only as the 2 recon_only seats (0 shared_any traffic)', async () => {
     const r = await explore(STRICT, 'shared_s1')
-    // P25-3b: an unforkable round also admits the elevated `shared_any` admin (the shared recon judge guards it).
     assert.deepEqual(r.views, [
-      ['admin', 'shared_any', true],
       ['recon_r1', 'recon_only', true],
       ['recon_r2', 'recon_only', true],
       ['anonymous', 'shared_any', true],
     ])
-    assert.deepEqual(r.sent, ['admin', 'recon_r1', 'recon_r2'])
+    assert.deepEqual(r.sent, ['recon_r1', 'recon_r2'])
     assert.equal(r.http, 'persona_reserved_for_prove')
     assert.equal(r.user.code, 'persona_reserved_for_prove')
     assert.match(
       r.user.message,
-      /kovo\.user: persona shared_s1 is reserved for prove rounds \(excluded in explore\); use a sendable explore persona: admin, recon_r1, recon_r2, anonymous/,
+      /kovo\.user: persona shared_s1 is reserved for prove rounds \(excluded in explore\); use a sendable explore persona: recon_r1, recon_r2, anonymous/,
     )
   })
 
@@ -183,16 +181,16 @@ describe('PULSE6: >= 2 recon_only seats isolate explore to the seats alone', () 
 })
 
 describe('PULSE6: sidecar-less roster keeps the non-elevated recon lane; no mid-tier admin rebind', () => {
-  it('explores as lead + members + the elevated admin (P25-3b); kovo.users.admin never binds the lead', async () => {
+  it('explores as lead + members, never the elevated admin; kovo.users.admin never binds the lead', async () => {
     const r = await explore(SIDECARLESS, 'admin')
     assert.deepEqual(
       r.views.map(v => v[0]),
-      ['admin', 'lead', 'member_a', 'member_b', 'anonymous'],
+      ['lead', 'member_a', 'member_b', 'anonymous'],
     )
-    assert.deepEqual(r.sent, ['admin', 'lead', 'member_a', 'member_b', 'admin'])
+    assert.deepEqual(r.sent, ['lead', 'member_a', 'member_b'])
     assert.notEqual(r.admin, 'lead')
-    assert.equal(r.http, 'sent')
-    assert.equal(r.user.code, 'returned')
+    assert.equal(r.http, 'persona_reserved_for_prove')
+    assert.equal(r.user.code, 'persona_reserved_for_prove')
   })
 
   it('a member-owned view never binds the outranking mid-tier lead as admin; a real admin binds', () => {
@@ -220,7 +218,7 @@ describe('PULSE6: sidecar-less roster keeps the non-elevated recon lane; no mid-
 })
 
 describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
-  it('reserved seats carry exploreSendable: false; elevated shared_any admins true (P25-3b)', () => {
+  it('reserved seats carry exploreSendable: false, elevated shared_any admins included', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pulse6-personas-'))
     try {
       const { hostPath } = publishPlanePersonas(dir, provePersonasOf(STRICT))
@@ -238,7 +236,7 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
           prove_p2: ['prove_lane', false],
           prove_p3: ['prove_lane', false],
           prove_p4: ['prove_lane', false],
-          admin: ['shared_any', true],
+          admin: ['shared_any', false],
           anonymous: ['shared_any', true],
         },
       )
@@ -250,7 +248,7 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
     assert.deepEqual(
       sidecarless.map(v => [v.id, v.exploreSendable]),
       [
-        ['admin', true],
+        ['admin', false],
         ['lead', true],
         ['member_a', true],
         ['member_b', true],
@@ -259,7 +257,7 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
     )
   })
 
-  it('an elevated admin on an explicit prove_lane / round_disposable_pool seat stays exploreSendable: false', () => {
+  it('an elevated admin stays reserved on every custody (shared_any, prove_lane, round_disposable_pool): exploreSendable: false', () => {
     const views = sandboxPersonaViews(
       provePersonasOf([
         grantPersona('member_a', 'tenant-a', 'shared_any', 'member'),
@@ -272,7 +270,7 @@ describe('PULSE6: personas.json stamps custody and exploreSendable', () => {
     assert.deepEqual(
       views.map(v => [v.id, v.custody, v.exploreSendable]),
       [
-        ['admin', 'shared_any', true],
+        ['admin', 'shared_any', false],
         ['lane_admin', 'prove_lane', false],
         ['member_a', 'shared_any', true],
         ['member_b', 'shared_any', true],

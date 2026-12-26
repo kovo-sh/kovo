@@ -27,7 +27,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { personaInfoOf } from './prove-persona-info.ts'
 import { rosterPersonasOf } from './support/host-persona-directory.ts'
 import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
-import { sharedReconExplorePersonasOf } from './support/boot-persona-custody.ts'
+import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
   hostPersonaIncarnationAt,
   hostPersonaSessionSend,
@@ -484,7 +484,7 @@ export interface SandboxPersonaView {
   readonly label: string | null
   /** The grant's custody policy (`personaCustodyOf`); `anonymous` is `shared_any`. */
   readonly custody: PersonaCustodyPolicy
-  /** An explore round may send as it (`sharedReconExplorePersonasOf`); `false` = reserved for prove rounds. */
+  /** An explore round may send as it (`exploreReconPersonasOf`); `false` = reserved for prove rounds. */
   readonly exploreSendable: boolean
   /** Sealed planted rows it owns (`plantedRowCountOf`: a count, never a marker / table / pk); `0` = mint fresh. */
   readonly plantedRowCount: number
@@ -503,7 +503,7 @@ export function sandboxPersonasOf(
   const sendable = new Set(sendablePersonasOf(core, round, 'round_dial').map(p => p.id))
   // The round's own external sign-in is explore-sendable in the round that created it (`roundExternalSignInsOf`);
   // in an explore round so is every persona its own sendable view admits (all of them on a DJBLH S1 auto-fork, the
-  // elevated `shared_any` accounts on an unforkable `shared_recon_readonly` round).
+  // recon lane on an unforkable `shared_recon_readonly` round).
   const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
   const sendsNow = (id: string) => ownSignIns.has(id) || (round.explore && sendable.has(id))
   return sandboxPersonaViews(core.personaMap.values())
@@ -512,12 +512,12 @@ export function sandboxPersonasOf(
 }
 
 /**
- * The roster ids an explore round may send as (`sharedReconExplorePersonasOf`, P25-3b: the recon lane plus the elevated
- * `shared_any` accounts an unforkable lab explores as); explicit `prove_lane` / `round_disposable_pool` seats stay out.
+ * The roster ids an explore round may send as on the shared target (`exploreReconPersonasOf`, the one recon lane the boot
+ * crawls as); explicit `prove_lane` / `round_disposable_pool` seats stay out.
  */
 export const exploreSendableIdsOf = (
   roster: Iterable<CodingProvePersonaInfo>,
-): ReadonlySet<string> => new Set(sharedReconExplorePersonasOf([...roster]).map(p => p.id))
+): ReadonlySet<string> => new Set(exploreReconPersonasOf([...roster]).map(p => p.id))
 
 /** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
 export function sandboxPersonaViews(

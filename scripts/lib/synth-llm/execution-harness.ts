@@ -183,6 +183,8 @@ export interface SynthExecutionResult {
   readonly turnsUsed: number
   readonly durableTranscriptTurns: number
   readonly verifyRejections: number
+  /** Proofs the host refused in static preflight (`coding_prove.preflight_refused`: 0 requests, no verdict row). */
+  readonly preflightRefusals: number
   readonly verifyConfirmations: number
   readonly eventKinds: Readonly<Record<string, number>>
   /** Secret-free `failedStage|errorCode` tuples of rejected verdicts (structured failure evidence). */
@@ -245,7 +247,12 @@ export async function waitSynthRunTerminal(
 
 type EventSnapshot = Pick<
   SynthExecutionResult,
-  'eventKinds' | 'verifyRejections' | 'verifyConfirmations' | 'topRejected' | 'verifyBySource'
+  | 'eventKinds'
+  | 'verifyRejections'
+  | 'preflightRefusals'
+  | 'verifyConfirmations'
+  | 'topRejected'
+  | 'verifyBySource'
 > &
   LeadEventCounts
 
@@ -255,6 +262,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
     .all(runId) as Array<{ kind: string; detail: string | null }>
   const eventKinds: Record<string, number> = {}
   let verifyRejections = 0
+  let preflightRefusals = 0
   let verifyConfirmations = 0
   const topRejected: Record<string, number> = {}
   const verifyBySource = Object.fromEntries(
@@ -265,6 +273,13 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
   ) as Record<VerifySettlementSource | 'untagged', { confirmed: number; rejected: number }>
   for (const row of rows) {
     eventKinds[row.kind] = (eventKinds[row.kind] ?? 0) + 1
+    if (row.kind === 'coding_prove.preflight_refused' && row.detail) {
+      const { failedStage, reasonCode } = JSON.parse(row.detail) as Record<string, unknown>
+      const key = `${String(failedStage)}|${String(reasonCode)}`
+      preflightRefusals += 1
+      topRejected[key] = (topRejected[key] ?? 0) + 1
+      continue
+    }
     if (row.kind !== 'v9.option7.verify_result' || !row.detail) continue
     const d = JSON.parse(row.detail) as Record<string, unknown>
     const bySource = verifyBySource[verifySettlementSourceOf(d)]
@@ -283,6 +298,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
   return {
     eventKinds,
     verifyRejections,
+    preflightRefusals,
     verifyConfirmations,
     topRejected,
     verifyBySource,
