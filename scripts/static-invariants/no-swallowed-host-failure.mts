@@ -131,7 +131,10 @@ function violationsOf(file: string, sf: ts.SourceFile): string[] {
     if (ts.isCatchClause(node) && node.block.statements.length === 0 && swallowScoped && !inPage)
       flag(node, 'empty `catch {}` swallows a host custody failure; report or return its typed arm')
     if (receiptReader && isSkippedDecode(node))
-      flag(node, 'undecodable persisted receipt skipped silently; return it as an `undecodable` arm')
+      flag(
+        node,
+        'undecodable persisted receipt skipped silently; return it as an `undecodable` arm',
+      )
     if (
       ts.isPropertyAssignment(node) &&
       file.startsWith(VERIFY) &&

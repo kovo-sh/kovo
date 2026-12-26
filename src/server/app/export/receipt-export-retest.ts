@@ -146,7 +146,8 @@ export function extractStoreCompositeReceipts(
   const receipts: CompositeReceiptExportInput[] = []
   const undecodable: UndecodableCompositeProof[] = []
   for (const specRow of specRows) {
-    const decoded = decodeStoredCompositeProof(specRow.proofReceipt)
+    const rawProof: unknown = specRow.proofReceipt
+    const decoded = decodeStoredCompositeProof(rawProof)
     switch (decoded.kind) {
       case 'absent':
         break
@@ -160,7 +161,7 @@ export function extractStoreCompositeReceipts(
       case 'decoded': {
         const findingMeta = findingsById?.get(specRow.findingId)
         const latestRetest = (retestsByFinding.get(specRow.findingId) ?? [])[0]
-        const proofObj = specRow.proofReceipt as unknown as Record<string, unknown>
+        const proofObj = rawProof as Record<string, unknown>
         const meta = resolveCompositeRetestMeta(proofObj, latestRetest, retestArtifactsById)
         receipts.push({
           findingId: specRow.findingId,
