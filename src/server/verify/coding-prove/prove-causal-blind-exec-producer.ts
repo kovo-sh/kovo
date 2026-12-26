@@ -144,25 +144,36 @@ const observationsOf = (listings: readonly FsDropListing[]): BlindExecObservatio
     }),
   )
 
-/**
- * The host instant the watch must reach for the kernel's control window to cover this pair (strictly past
- * `2 * firstHit - probeSent`, one probe latency past the first listing holding the product), or `null` when no listing
- * holds it yet or the probe is unrecorded / untimed (nothing to wait for: the kernel judges the round as recorded).
- */
-export function blindExecWatchDueMs(
+/** What the open host watch still needs for one pair. */
+export type WatchDue =
+  /** No listing holds the evaluated product yet: an async worker may still write it. */
+  | { readonly kind: 'product_pending' }
+  /**
+   * The host instant the watch must reach for the kernel's control window to cover the pair: strictly past
+   * `2 * firstHit - probeSent`, one probe latency past the first listing holding the product.
+   */
+  | { readonly kind: 'due_at'; readonly dueMs: number }
+  /** The probe is unrecorded or has no host window: nothing to wait for, the kernel judges the round as recorded. */
+  | { readonly kind: 'untimed' }
+
+/** Reads what the watch still needs for `pair` from the listings taken so far (pure). */
+export function blindExecWatchDue(
   ledger: readonly HostMsLedgerRow[],
   pair: BlindExecCausalPair,
   listings: readonly FsDropListing[],
-): number | null {
+): WatchDue {
   const probe = ledger.find(r => r.exchangeId === pair.exchangeId)
   const span = probe === undefined ? null : clockSpanOf.host_ms(probe)
+  if (span === null) return { kind: 'untimed' }
   const needle = pair.evaluated.toLowerCase()
   const hit = listings.find(l =>
     l.entries.some(
       e => e.content.kind === 'whole' && e.content.text.toLowerCase().includes(needle),
     ),
   )
-  return span === null || hit === undefined ? null : 2 * hit.atMs - span.startedAtMs + 1
+  return hit === undefined
+    ? { kind: 'product_pending' }
+    : { kind: 'due_at', dueMs: 2 * hit.atMs - span.startedAtMs + 1 }
 }
 
 /** Builds one pair's `blind_exec` causal request from host custody alone (pure). */

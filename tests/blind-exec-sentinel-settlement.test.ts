@@ -36,6 +36,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/custody-session.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 
@@ -66,6 +67,9 @@ async function readJson(req: IncomingMessage): Promise<Record<string, string>> {
   for await (const c of req) chunks.push(c as Buffer)
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, string>
 }
+
+/** The silent clean twin waits 200 ms for an async product instead of the production 15 s (restored in `after`). */
+const drainWindow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
 
 let echoSeq = 0
 const HANDLERS: Readonly<Record<string, (body: Record<string, string>) => void>> = {
@@ -116,6 +120,7 @@ before(async () => {
 })
 
 after(async () => {
+  drainWindow[Symbol.dispose]()
   await rt?.dispose()
   for (const close of closers.reverse()) await close()
 })

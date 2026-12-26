@@ -21,7 +21,7 @@ import { FRESH_TENANTS_UNATTESTED } from '../src/server/kernel/support/tenancy-g
 import { ensureMemberAlive } from '../src/server/verify/coding-prove/choreography/families/rbac-witnesses.choreography.ts'
 import { newRoleWitnessAttempts } from '../src/server/verify/coding-prove/choreography/role-witness-attempts.ts'
 import {
-  blindExecWatchDueMs,
+  blindExecWatchDue,
   hostMsLedger,
 } from '../src/server/verify/coding-prove/prove-causal-blind-exec-producer.ts'
 import type {
@@ -178,7 +178,7 @@ describe('host clocks: a host-ms ledger row is never a round-tick row', () => {
   test('a tick-stamped row does not type-check as the host-ms ledger', () => {
     const { pair, listings } = causalRound()
     // @ts-expect-error a round-tick row carries no host-ms stamps
-    assert.equal(blindExecWatchDueMs([row], pair, listings), null)
+    assert.deepEqual(blindExecWatchDue([row], pair, listings), { kind: 'untimed' })
   })
 })
 
