@@ -199,7 +199,10 @@ export class DerivedCapabilityVault {
     if (!parts.length) return []
     const minLen = typeof input.minLength === 'number' && Number.isFinite(input.minLength) ? Math.max(1, Math.floor(input.minLength)) : DEFAULT_AUTOBIND_MIN_LENGTH
     let targetOrigin: CanonicalOrigin | null = null
-    if (input.targetOrigin) { try { targetOrigin = normalizeOrigin(input.targetOrigin) } catch { targetOrigin = null /* off-grammar: matches no origin-bound handle */ } }
+    if (input.targetOrigin) {
+      try { targetOrigin = normalizeOrigin(input.targetOrigin) }
+      catch { targetOrigin = null /* off-grammar: matches no origin-bound handle */ }
+    }
     const nowMs = state.now()
     const matches: MatchedSealedHandle[] = []
     for (const entry of state.entries.values()) {
