@@ -36,6 +36,7 @@ import {
 } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import {
   captureHostGapSnapshot,
+  captureKernelCapsuleLostSnapshot,
   captureKernelDirectSnapshot,
   type HostGapRound,
 } from '../../verify/replay/kis-host-gap-capsule.ts'
@@ -121,11 +122,48 @@ export interface SeamKernelSnapshots {
   readonly linkage: SeamKisLinkage
   /**
    * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
-   * it; `host_gap`: none did), unless a kernel capsule already holds the round. Called once per final verdict, never
-   * from inside a settlement arm.
+   * it; `kernel_capsule_lost`: a kernel judged it, but its capsule was not saved; `host_gap`: none did), unless a kernel
+   * capsule already holds the round. Called once per final verdict, never from inside a settlement arm.
    */
   readonly captureHostGap: (round: HostGapRound) => void
 }
+
+/** What the run holds of the kernel evaluations on one exchange, or on one round's exchanges. */
+type RoundKernelCustody =
+  /** The store kept a capsule of it. */
+  | { readonly kind: 'capsule'; readonly kisId: KisSnapshotId }
+  /** A kernel oracle with no capsule codec judged it. */
+  | { readonly kind: 'kernel_direct' }
+  /** A kernel oracle judged it, and its capsule was not saved. */
+  | { readonly kind: 'kernel_capsule_lost' }
+  /** No kernel oracle judged it. */
+  | { readonly kind: 'host_gap' }
+
+function custodyRank({ kind }: RoundKernelCustody): number {
+  switch (kind) {
+    case 'capsule':
+      return 3
+    case 'kernel_direct':
+      return 2
+    case 'kernel_capsule_lost':
+      return 1
+    case 'host_gap':
+      return 0
+    default:
+      return assertNever(kind, 'RoundKernelCustody')
+  }
+}
+
+/** How a rejected round with no capsule of its own is sealed. */
+const NON_CODEC_CAPTURES = {
+  kernel_direct: captureKernelDirectSnapshot,
+  kernel_capsule_lost: captureKernelCapsuleLostSnapshot,
+  host_gap: captureHostGapSnapshot,
+} satisfies Record<Exclude<RoundKernelCustody['kind'], 'capsule'>, typeof captureHostGapSnapshot>
+
+/** The stronger custody of two evaluations; the later one on a tie (the latest capsule is the linked one). */
+const strongerCustody = (a: RoundKernelCustody, b: RoundKernelCustody): RoundKernelCustody =>
+  custodyRank(b) >= custodyRank(a) ? b : a
 
 /**
  * The run's KIS store as the prove host's kernel-snapshot tap: each host kernel evaluation the port exposes (confirmed
@@ -141,11 +179,13 @@ export function seamKernelSnapshotPort(
   bump: (name: string) => void,
   ceilingBytes: number,
 ): SeamKernelSnapshots {
-  // Run-scoped: owned by the run's kernel port and released with it; entries bounded by `ceilingBytes`.
-  const byProbe = new Map<string, KisSnapshotId>()
-  // Probes a codec-less kernel evaluation judged (one per evaluation, released with the port). No kernel capsule exists
-  // for them: `captureHostGap` seals their rejected round under `kernel_direct` custody.
-  const directEvaluatedProbes = new Set<string>()
+  // Every probe a kernel evaluation judged. Run-scoped: owned by the run's kernel port and released with it, one entry
+  // per evaluated probe. An absent probe was never judged.
+  const custodyByProbe = new Map<string, RoundKernelCustody>()
+  const custodyOf = (probe: string): RoundKernelCustody =>
+    custodyByProbe.get(probe) ?? { kind: 'host_gap' }
+  const recordCustody = (probe: string, custody: RoundKernelCustody): void =>
+    void custodyByProbe.set(probe, strongerCustody(custodyOf(probe), custody))
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
   let persistedBytes = 0
@@ -153,8 +193,8 @@ export function seamKernelSnapshotPort(
   const linkage: SeamKisLinkage = {
     linkOf: probe => {
       if (probe === null) return { kind: 'uncaptured', reason: 'no_decisive_probe' }
-      const linked = byProbe.get(probe)
-      if (linked) return { kind: 'linked', kisId: linked }
+      const custody = custodyOf(probe)
+      if (custody.kind === 'capsule') return { kind: 'linked', kisId: custody.kisId }
       // Once the ceiling clipped a capsule, an unlinked probe is never claimed as a plain capture gap.
       return {
         kind: 'uncaptured',
@@ -195,7 +235,7 @@ export function seamKernelSnapshotPort(
         if (result.saved) {
           const { probe, parity } = result.readBack
           if (probe === null) bump('kis.snapshot_probe_unreadable')
-          else byProbe.set(probe, result.snapshotId)
+          else recordCustody(probe, { kind: 'capsule', kisId: result.snapshotId })
           bump('kis.parity.evaluated')
           bump(`kis.parity.${parity.kind}`)
         }
@@ -224,7 +264,22 @@ export function seamKernelSnapshotPort(
       },
     }
   }
-  const taps = liveKernelKisTaps(getSink, personas)
+  /** The sink of a kernel evaluation: a capsule it fails to save still leaves the probe judged. */
+  const getKernelSink = (): V11KisSink | undefined => {
+    const sink = getSink()
+    if (!sink) return undefined
+    return {
+      ...sink,
+      onResult: result => {
+        if (!result.saved) {
+          if (result.probe === null) bump('kis.kernel_capsule_lost.probe_unknown')
+          else recordCustody(result.probe, { kind: 'kernel_capsule_lost' })
+        }
+        sink.onResult(result)
+      },
+    }
+  }
+  const taps = liveKernelKisTaps(getKernelSink, personas)
   const port: ProveKernelSnapshotPort = {
     kind: 'bound',
     onRbacKernel: taps.onRbacKernel,
@@ -233,25 +288,21 @@ export function seamKernelSnapshotPort(
     onCausalProofEvaluated: taps.onCausalProofEvaluated,
     onScenarioOracleEvaluated: taps.onScenarioOracleEvaluated,
     onDirectKernelEvaluated: probeIds => {
-      for (const id of probeIds) directEvaluatedProbes.add(id)
+      for (const id of probeIds) recordCustody(id, { kind: 'kernel_direct' })
     },
   }
   const captureHostGap = (round: HostGapRound): void => {
     // A kernel may judge a round on another of its exchanges than the decisive probe: that round is no host gap either.
-    const judgedIn = (probes: { has(id: string): boolean }): boolean =>
-      round.claims.transcript?.some(id => probes.has(id)) ?? false
-    const hasCapsule = judgedIn(byProbe)
-    const isDirect = judgedIn(directEvaluatedProbes)
+    const { kind } = (round.claims.transcript ?? [])
+      .map(custodyOf)
+      .reduce(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
-    if (hasCapsule || isDirect) bump('kis.host_gap.kernel_sealed')
-    if (hasCapsule) return
-    const [custody, capture] = isDirect
-      ? (['kernel_direct', captureKernelDirectSnapshot] as const)
-      : (['host_gap', captureHostGapSnapshot] as const)
-    persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>
-      capture(round, { personas: ps }),
+    if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
+    if (kind === 'capsule') return
+    const result = persistV11Kis({ kisSink: getSink(), personas }, round.oracle, ps =>
+      NON_CODEC_CAPTURES[kind](round, { personas: ps }),
     )
-    bump(`kis.${custody}.${byProbe.has(round.claims.probe) ? 'captured' : 'not_persisted'}`)
+    bump(`kis.${kind}.${result?.saved ? 'captured' : 'not_persisted'}`)
   }
   return { port, linkage, captureHostGap }
 }

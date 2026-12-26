@@ -41,6 +41,8 @@ export type V11KisPersistResult =
   }
   | {
     readonly saved: false; readonly oracle: KisOracle
+    /** The decisive probe of the capsule that was lost; `null`: the capture itself failed, so none is known. */
+    readonly probe: string | null
     readonly reason: 'snapshot_over_cap' | 'run_storage_ceiling_clipped' | 'persist_failed'
     readonly bytes?: number; readonly errorName?: string
   }
@@ -85,14 +87,15 @@ function reportableErrorName(err: unknown): string {
 /**
  * Best-effort diagnostic capture: a capture / sanitize / persist failure is reported structurally (never swallowed,
  * never thrown) so diagnostic persistence can never fail an adjudication. The one exception is a `soundness` contract:
- * a live rejection whose saved copy confirms (`kis-live-parity.ts`) throws, after the row was reported.
+ * a live rejection whose saved copy confirms (`kis-live-parity.ts`) throws, after the row was reported. Returns the
+ * reported result; `null`: no sink is bound.
  */
 export function persistV11Kis(
   ctx: { readonly kisSink: V11KisSink | undefined; readonly personas: KisPersonas }, oracle: KisOracle,
   capture: (personas: readonly KisPersona[]) => KernelInputSnapshotV1,
-): void {
+): V11KisPersistResult | null {
   const sink = ctx.kisSink
-  if (!sink) return
+  if (!sink) return null
   let result: V11KisPersistResult
   let live: KernelInputSnapshotV1 | null = null
   try {
@@ -103,9 +106,11 @@ export function persistV11Kis(
     const saved = saveKernelInputSnapshot(sink.store, live, { runId: sink.runId })
     result = saved.saved
       ? { saved: true, oracle, snapshotId: kisSnapshotIdOf(saved.row), readBack: readBackPersistedKis(sink.store, saved.row, live) }
-      : { saved: false, oracle, reason: saved.reason, bytes: saved.bytes }
+      : { saved: false, oracle, probe: live.claims.probe, reason: saved.reason, bytes: saved.bytes }
   } catch (err) {
-    result = { saved: false, oracle, reason: 'persist_failed', errorName: reportableErrorName(err) }
+    result = {
+      saved: false, oracle, probe: live?.claims.probe ?? null, reason: 'persist_failed', errorName: reportableErrorName(err),
+    }
   }
   try {
     sink.onResult(result)
@@ -113,6 +118,7 @@ export function persistV11Kis(
     process.emitWarning(`KIS onResult callback threw (${reportableErrorName(err)})`, { code: 'KOVO_KIS_PERSIST' })
   }
   if (live !== null && result.saved) checkKisParity(live, result.readBack.parity)
+  return result
 }
 
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */

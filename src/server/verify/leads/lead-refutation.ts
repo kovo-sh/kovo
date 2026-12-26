@@ -6,11 +6,27 @@ import type { LeadRejectClass } from '../../../lead.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import { kisOracleIdentityOf, type KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
+import { kernelJudgmentOf } from '../replay/kis-host-gap-capsule.ts'
 import { integrityReadingOf, refutedReadingOf } from './reject-lattice.ts'
 import type { StageEReading } from './stage-e-reading.ts'
 
 export const isAccessControlCapsule = (s: KernelInputSnapshotV1): boolean =>
   factScopeOf(kisOracleIdentityOf(s)) === 'access_control'
+
+/** Whether a kernel oracle evaluated the round, replayable or not. */
+export function isKernelJudged(s: KernelInputSnapshotV1): boolean {
+  const judgment = kernelJudgmentOf(s)
+  switch (judgment) {
+    case 'judged_replayable':
+    case 'judged_direct':
+    case 'judged_capsule_lost':
+      return true
+    case 'unjudged_host_gap':
+      return false
+    default:
+      return assertNever(judgment, 'KernelJudgment')
+  }
+}
 
 /** Which oracles' attempts on the object a rejection speaks for. */
 export type RefutationReach = 'none' | 'own_oracle' | 'every_oracle'
@@ -60,8 +76,8 @@ function codeRefutationOf(
  * sink custody (a browser binding, a callback window), which says nothing about any claim. A defect of the attempt
  * itself (`attempt_defect`, `script_defect`) and a Stage E gap refute nothing (`leadHoldOf`).
  *
- * A round the host rejected before any oracle ran refutes nothing. One sealed outside the snapshot codec
- * (`kernel_direct`) never reaches a sibling, but may still show the target safe on its own.
+ * A round the host rejected before any oracle ran refutes nothing. One a kernel oracle judged refutes alike whether its
+ * capsule replays, has no codec (`kernel_direct`) or was not saved (`kernel_capsule_lost`).
  */
 export function refutationOf(
   s: KernelInputSnapshotV1,
@@ -69,14 +85,12 @@ export function refutationOf(
   code: string,
   stageE: StageEReading,
 ): RowRefutation {
-  if (s.outcome !== 'rejected' || s.custody === 'host_gap') return REFUTES_NOTHING
+  if (s.outcome !== 'rejected' || !isKernelJudged(s)) return REFUTES_NOTHING
   // Broken or unjudged evidence never vetoes alone, whatever Stage E reads in it.
-  const isJudged = cls !== 'integrity' && cls !== 'inconclusive'
-  const read: RowRefutation =
-    stageE === 'refuted'
-      ? { reach: 'every_oracle', alone: isJudged }
-      : codeRefutationOf(s, cls, code)
-  return s.custody === undefined ? read : { reach: 'none', alone: read.alone }
+  const isSettled = cls !== 'integrity' && cls !== 'inconclusive'
+  return stageE === 'refuted'
+    ? { reach: 'every_oracle', alone: isSettled }
+    : codeRefutationOf(s, cls, code)
 }
 
 /**
@@ -88,6 +102,6 @@ export function leadHoldOf(
   refutes: RowRefutation,
   stageE: StageEReading,
 ): RefutationReach {
-  const isGap = s.outcome === 'rejected' && s.custody === undefined && stageE === 'unsettled'
+  const isGap = s.outcome === 'rejected' && isKernelJudged(s) && stageE === 'unsettled'
   return isGap ? 'every_oracle' : refutes.reach
 }
