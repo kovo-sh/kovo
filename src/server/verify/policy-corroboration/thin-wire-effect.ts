@@ -327,7 +327,8 @@ function settledWireOf(
 
 /**
  * What a settled effect shows of the claim. No sealed fact ties the effect to another site's page, so a cross-site claim
- * is reviewed from source alone. Asked last: the plane never lifts a refusal.
+ * is reviewed from source alone; so is a defect claim on state whose write changed it, as its safe twin's does
+ * (`BareDeltaWitness`). Asked last: neither ever lifts a refusal.
  */
 function claimedEffectOf(
   snapshot: KernelInputSnapshotV1,
@@ -340,8 +341,19 @@ function claimedEffectOf(
     case 'cross_site_boundary':
       return servedOnlyOf(probe)
     case 'sink_boundary':
-    case 'state':
       return settled
+    case 'state':
+      return settled.effect.kind === 'state_delta' && isDefectClaim(snapshot)
+        ? {
+            kind: 'source_only',
+            witness: {
+              kind: 'bare_delta',
+              probeExchangeId: probe.exchangeId,
+              status: probe.status,
+            },
+            bearing: settled.bearing,
+          }
+        : settled
     default:
       return assertNever(plane, 'RouteEffectPlane')
   }
@@ -472,15 +484,8 @@ function stateEffectOf(
       return mayStandOnSource(snapshot, probe)
         ? { kind: 'source_only', witness: effect, bearing }
         : notServed()
-    case 'state_delta': {
-      if (!isDefectClaim(snapshot)) return { kind: 'live_effect', effect, bearing }
-      const { probeExchangeId } = effect
-      return {
-        kind: 'source_only',
-        witness: { kind: 'bare_delta', probeExchangeId, status: probe.status },
-        bearing,
-      }
-    }
+    case 'state_delta':
+      return { kind: 'live_effect', effect, bearing }
     case 'disclosure': {
       const { bearing: disclosed, ...read } = effect
       if (disclosed.kind === 'answer') {
