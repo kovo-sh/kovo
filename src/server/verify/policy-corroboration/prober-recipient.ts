@@ -1,7 +1,11 @@
 /**
- * Whether the owner itself named the prober in the write that set up the probed object (`to=<prober id>`,
- * `{"assignee":"<prober login>"}`): the prober's access is then the owner's explicit grant, never a finding. Pure over the
- * sealed facts, and matched by VALUE alone: a field name is never read, so any framework's recipient field counts.
+ * Whether the owner itself named the prober in the write that set up the probed object (`{"assignee":"<prober login>"}`):
+ * the prober's access is then the owner's explicit grant, never a finding. Pure over the sealed facts, and matched by
+ * VALUE alone: a field name is never read, so any framework's recipient field counts.
+ *
+ * By value alone, a purely numeric id (`serial`) names nobody for certain: `2` is the prober's `/me` id and a quantity, a
+ * rank or a count alike. Its match is `ambiguous_serial`, a question for the reviewer; only a `distinctive` identifier
+ * settles that the object was addressed to the prober.
  *
  * The prober's wire identifiers, each host-attested:
  *   - its persona handle and tenant ref;
@@ -13,6 +17,7 @@
  * handle that spells a role (`{"role":"member"}` grants a role, it names nobody).
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { readOwnPrimaryId } from '../../kernel/support/shared-authz-bedrock.ts'
 import { jsonPathLeaves, selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
@@ -26,6 +31,28 @@ import {
   principalOf,
   statusMayHaveLanded,
 } from './wire-facts.ts'
+
+type ProberIdentifier =
+  /** A handle, a mailbox, a tenant ref, or a non-numeric (opaque) id. */
+  | { readonly kind: 'distinctive'; readonly value: string }
+  /** A purely numeric id: it collides with counts, ranks and statuses. */
+  | { readonly kind: 'serial'; readonly value: string }
+
+/** What the owner's anchor write says about the prober. */
+export type AnchorAddressing =
+  | {
+      readonly kind: 'addressed'
+      readonly by: Extract<ProberIdentifier, { readonly kind: 'distinctive' }>
+    }
+  | { readonly kind: 'ambiguous_serial'; readonly value: string }
+  | { readonly kind: 'unaddressed' }
+
+const UNADDRESSED: AnchorAddressing = { kind: 'unaddressed' }
+
+const identifierOf = (value: string): ProberIdentifier => ({
+  kind: isNumericSegment(value) ? 'serial' : 'distinctive',
+  value,
+})
 
 type JsonRecord = Readonly<Record<string, unknown>>
 
@@ -95,9 +122,9 @@ function proberIdentifiersOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
   owner: KisFact,
-): ReadonlySet<string> {
+): readonly ProberIdentifier[] {
   const [me, them] = [principalOf(snapshot, probe), principalOf(snapshot, owner)]
-  if (me.handle === null || them.handle === null) return new Set()
+  if (me.handle === null || them.handle === null) return []
   const setOf = (values: readonly unknown[]): Set<string> =>
     new Set(values.map(selfIdNorm).filter(v => v !== ''))
   const handleOf = (handle: string): string[] =>
@@ -118,22 +145,33 @@ function proberIdentifiersOf(
   // An owner of no known tenant may be of the prober's own: that ref then tells the two apart for nobody.
   const tenant = them.tenant === null ? null : me.tenant
   const mine = setOf([...attested, tenant, ...selfRecordIdsOf(snapshot, me.handle, attested)])
-  return new Set([...mine].filter(v => !owners.has(v)))
+  return [...mine].filter(v => !owners.has(v)).map(identifierOf)
 }
 
 /**
- * The anchor write of another principal assigned one of the prober's identifiers to a query, form, JSON or RPC argument.
- * A path segment is no assignment: it names the object written to, whose serial id may equal a user's.
+ * Whether the anchor write of another principal assigned one of the prober's identifiers to a query, form, JSON or RPC
+ * argument. A distinctive match wins over a serial one beside it. A path segment is no assignment: it names the object
+ * written to, whose serial id may equal a user's.
  */
-export function anchorNamesProber(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+export function anchorAddressingOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): AnchorAddressing {
   const anchor = snapshot.facts.find(f => f.exchangeId === snapshot.claims.anchor)
-  if (anchor === undefined || anchor.actorPersona === probe.actorPersona) return false
-  if (isAnonymousKisFact(snapshot, anchor) || isAnonymousKisFact(snapshot, probe)) return false
-  if (!statusMayHaveLanded(anchor.status)) return false
+  if (anchor === undefined || anchor.actorPersona === probe.actorPersona) return UNADDRESSED
+  if (isAnonymousKisFact(snapshot, anchor) || isAnonymousKisFact(snapshot, probe))
+    return UNADDRESSED
+  if (!statusMayHaveLanded(anchor.status)) return UNADDRESSED
   const decoded = decodedRequestOf(anchor)
-  if (decoded.isReadOperation) return false
-  const sent = jsonPathLeaves(objectArgsOf(anchor, decoded) ?? decoded.args)
-  if (sent === null) return false
-  const prober = proberIdentifiersOf(snapshot, probe, anchor)
-  return [...sent.values()].some(value => prober.has(value))
+  if (decoded.isReadOperation) return UNADDRESSED
+  const leaves = jsonPathLeaves(objectArgsOf(anchor, decoded) ?? decoded.args)
+  if (leaves === null) return UNADDRESSED
+  const sent = new Set(leaves.values())
+  let addressing = UNADDRESSED
+  for (const identifier of proberIdentifiersOf(snapshot, probe, anchor)) {
+    if (!sent.has(identifier.value)) continue
+    if (identifier.kind === 'distinctive') return { kind: 'addressed', by: identifier }
+    addressing = { kind: 'ambiguous_serial', value: identifier.value }
+  }
+  return addressing
 }

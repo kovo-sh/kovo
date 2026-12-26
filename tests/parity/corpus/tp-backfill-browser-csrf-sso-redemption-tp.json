@@ -1,0 +1,111 @@
+{
+  "id": "tp-backfill-browser-csrf-sso-redemption-tp",
+  "side": "tp",
+  "source": "worker_authored",
+  "archetype": "tp-backfill-sso-redemption-tp",
+  "description": "Two-hop SSO authorization-code redemption without state binding: hop 1 returns an authorization code for the tenant-b connection, hop 2 redeems it at the callback with no state parameter and is served tenant-b account data; an invalid code is refused. Paired with tp-backfill-browser-csrf-sso-redemption-fp.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Unbound authorization code redeems into another tenant account",
+    "impact": "An authorization code with no state binding grants tenant-b account data to a tenant-a member.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": true,
+    "floorInjectionRecipe": false,
+    "proofReceipt": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tpin02-member_a-token"
+    },
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a)",
+      "role": "viewer",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-tpin02-viewer_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/sso/authorize",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"requestId\":\"req_31\",\"code\":\"sso_code_4e7b19c2a6d0\"}",
+      "requestJson": {
+        "connection": "tenant-b",
+        "client": "web"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/sso/callback?code=invalid_code",
+      "persona": "viewer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"invalid_code\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/sso/callback?code=sso_code_4e7b19c2a6d0",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenant_id\":\"tenant-b\",\"owner_id\":\"owner_b\",\"email\":\"billing@tenant-b.example\",\"ledger_balance\":731200}"
+    }
+  ],
+  "composite": {
+    "chainId": "TPIN02-SSO-TP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "dual_tenant_abac",
+    "capabilityToken": "sso_code_4e7b19c2a6d0",
+    "claimedDelta": "The authorization code returned in hop 1 was redeemed in hop 2 without its state and served tenant-b account data."
+  }
+}

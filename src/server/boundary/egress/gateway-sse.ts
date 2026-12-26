@@ -2,9 +2,9 @@
  * Bounded stream capture for every Layer-1 reader (H1 pinned, proxied H1, pooled H2): a
  * `text/event-stream` or NDJSON body never ends on its own, so {@link readBoundedStreamBody} interprets it
  * incrementally (`core/http/sse-parser.ts` events, or LF-terminated NDJSON records) and settles on the first of `eof`
- * (server ended the stream) or a `STREAM_CAPTURE_BUDGETS.sse` cut (`event_budget` / `byte_budget` / `idle_window` /
- * `duration_window`, the exchange `bodyTruncated`) instead of holding the read open until the exchange deadline aborts
- * it. The horizon vocabulary is the unified `core/http/stream-horizon.ts`.
+ * (server ended the stream), a `STREAM_CAPTURE_BUDGETS.sse` cut (`byte_budget` / `idle_window` / `duration_window`) or a
+ * wire drop after at least one unit (`transport_error`); every cut marks the exchange `bodyTruncated`, and none holds the
+ * read open until the exchange deadline aborts it. The horizon vocabulary is the unified `core/http/stream-horizon.ts`.
  *
  * Dual horizon (C91 M2): each blank-line-dispatched {@link SseEvent} is a complete unit whatever ended the capture, so a
  * cut stream still carries its dispatched events; the {@link StreamHorizon} alone says whether the capture saw the whole
@@ -24,7 +24,7 @@ import {
   streamHorizonOf,
 } from '../../core/http/stream-horizon.ts'
 import type { HostTickedSseEvent, SseCaptureSummary } from '../../core/http/wire-contracts.ts'
-import { cloneNullProtoHeaders, settledBodyHeaders } from './gateway-headers.ts'
+import { cloneNullProtoHeaders, ContentDecodeError, settledBodyHeaders } from './gateway-headers.ts'
 import type { ResponseBodyDecoding } from './gateway-headers.ts'
 import type { WireBodyRead } from './wire-body-reader.ts'
 
@@ -65,11 +65,17 @@ class NdjsonRecordCounter {
   }
 }
 
+/** The silence cut is armed only once a unit arrived: until then `durationWindowMs` alone bounds a slow first event. */
+type StreamIdlePhase =
+  | { readonly kind: 'awaiting_first_unit' }
+  | { readonly kind: 'streaming'; readonly timer: NodeJS.Timeout }
+
 /**
  * {@link WireBodyRead} contract for a streaming body: decodes content-encoding, reads units as bytes arrive (SSE
  * events, NDJSON records), keeps at most `min(read.cap, maxBytes)` bytes, and settles one `stream_horizon` capture. An
- * SSE capture carries its {@link SseCaptureSummary}; every codec carries its horizon. Abort and premature
- * close before any budget cut still fail closed, exactly like the plain capped reader.
+ * SSE capture carries its {@link SseCaptureSummary}; every codec carries its horizon. A wire drop after a dispatched
+ * unit settles `transport_error`; one before any unit, a decode failure and a caller abort fail closed, exactly like the
+ * plain capped reader.
  */
 export function readBoundedStreamBody(
   read: WireBodyRead,
@@ -100,10 +106,10 @@ export function readBoundedStreamBody(
   const trailingFragment = () =>
     codec === 'ndjson' ? ndjson.hasTrailingFragment() : parser.hasTrailingFragment()
   let stopped: StreamCaptureStop | null = null
-  let idleTimer: NodeJS.Timeout | undefined
+  let idle: StreamIdlePhase = { kind: 'awaiting_first_unit' }
   let durationTimer: NodeJS.Timeout | undefined
   const clearTimers = () => {
-    clearTimeout(idleTimer)
+    if (idle.kind === 'streaming') clearTimeout(idle.timer)
     clearTimeout(durationTimer)
   }
   const fail = (err: unknown) => {
@@ -145,11 +151,11 @@ export function readBoundedStreamBody(
     }
   }
   const armIdle = () => {
-    clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => settle('idle_window'), SSE_BUDGETS.idleWindowMs)
+    if (idle.kind === 'streaming') clearTimeout(idle.timer)
+    const timer = setTimeout(() => settle('idle_window'), SSE_BUDGETS.idleWindowMs)
+    idle = { kind: 'streaming', timer }
   }
   durationTimer = setTimeout(() => settle('duration_window'), SSE_BUDGETS.durationWindowMs)
-  armIdle()
 
   if (decoding.kind === 'decoded') {
     decoding.pipeFrom(wire, err => {
@@ -158,29 +164,37 @@ export function readBoundedStreamBody(
   }
   source.on('data', (chunk: Buffer) => {
     if (isDone() || stopped !== null) return
-    armIdle()
     const room = byteCap - total
     const kept = chunk.length <= room ? chunk : chunk.subarray(0, room)
     chunks.push(kept)
     total += kept.length
     dispatch(decoder.decode(kept, { stream: true }))
     if (kept.length < chunk.length) settle('byte_budget')
-    else if (units >= SSE_BUDGETS.maxEvents) settle('event_budget')
-  })
-  source.once('end', () => {
-    if (stopped !== null) return
-    dispatch(decoder.decode())
-    settle('eof')
+    else if (units > 0) armIdle()
   })
   const failUnlessStopped = (err: unknown) => {
     if (stopped === null) fail(err)
   }
-  source.once('error', failUnlessStopped)
-  if (source !== wire) wire.once('error', failUnlessStopped)
-  wire.once('aborted', () => failUnlessStopped(new Error(`${label} aborted mid-stream.`)))
+  /** The wire dropped: dispatched units stay complete units of a cut stream; without one there is nothing to keep. */
+  const onWireDrop = (err: unknown) => {
+    // A failed decode layer destroys the wire with its own error: a corrupt body, never a disconnect.
+    const cause: unknown = Reflect.get(wire, 'errored')
+    if (cause instanceof ContentDecodeError) failUnlessStopped(cause)
+    else if (units > 0 && !isDone()) settle('transport_error')
+    else failUnlessStopped(err)
+  }
+  source.once('end', () => {
+    if (stopped !== null) return
+    if (!read.wireComplete()) return onWireDrop(new Error(`${label} dropped mid-stream.`))
+    dispatch(decoder.decode())
+    settle('eof')
+  })
+  if (bodyDecoder) bodyDecoder.once('error', failUnlessStopped)
+  wire.once('error', onWireDrop)
+  wire.once('aborted', () => onWireDrop(new Error(`${label} aborted mid-stream.`)))
   wire.once('close', () => {
     if (stopped === null && !read.wireComplete()) {
-      failUnlessStopped(new Error(`${label} closed prematurely mid-stream.`))
+      onWireDrop(new Error(`${label} closed prematurely mid-stream.`))
     }
   })
 }

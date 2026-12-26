@@ -200,6 +200,8 @@ export interface Scoreboard {
   readonly verifyResults: { readonly total: number; readonly new: number }
   readonly distill: {
     readonly projected: number
+    /** Confirmed cases without a credited clean twin (never distilled as `active`). */
+    readonly twinGated: number
     readonly mapped: number
     readonly scenarios: number
     readonly alreadyPresent: number
@@ -245,6 +247,7 @@ function buildScoreboard(
     verifyResults: { total, new: fresh.length },
     distill: {
       projected: tally.projected,
+      twinGated: tally.twinGated,
       mapped: tally.mapped,
       scenarios: tally.scenarios,
       alreadyPresent: tally.alreadyPresent,
@@ -262,7 +265,7 @@ function scoreboardLine(s: Scoreboard): string {
   const d = s.distill
   return (
     `flywheel fp=0 results=${s.verifyResults.total} new=${s.verifyResults.new} projected=${d.projected} ` +
-    `mapped=${d.mapped} new_active=${d.newActive} new_tdd_target=${d.newTddTarget} buckets=${s.buckets.length}\n`
+    `twin_gated=${d.twinGated} mapped=${d.mapped} new_active=${d.newActive} new_tdd_target=${d.newTddTarget} buckets=${s.buckets.length}\n`
   )
 }
 

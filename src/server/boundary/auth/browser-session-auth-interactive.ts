@@ -20,6 +20,7 @@ import {
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { CaptureSummary, InteractiveCaptureMetadata } from './browser-session-auth-types.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
+import type { SignInGeneration } from './issued-session-header-proof.ts'
 import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { credentialMintingOrigins } from './observed-custody-manifest.ts'
 import type { ObservedCustodyManifest } from './observed-custody-manifest.ts'
@@ -253,7 +254,8 @@ export function assertNoSessionLostToSecureCookie(
 
 export function summarizeCapture(
   capture: CaptureSnapshot,
-  metadata?: Partial<InteractiveCaptureMetadata>,
+  metadata: Partial<InteractiveCaptureMetadata> | undefined,
+  secondSignIn: SignInGeneration | null,
 ): CaptureSummary {
   const origins = Object.keys(capture.origins).sort()
   const headerNames = Object.keys(capture.observedHeaders).sort()
@@ -283,5 +285,6 @@ export function summarizeCapture(
     verifyPath,
     capturedAppOrigins,
     capturedIdpOrigins,
+    needsSecondSignIn: secondSignIn !== null,
   }
 }

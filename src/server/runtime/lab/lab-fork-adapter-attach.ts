@@ -34,6 +34,8 @@ import {
 } from './lab-attach-sqlite-stage.ts'
 import { readAttachTopology } from './lab-attach-topology.ts'
 import { attachUnresolvedFinding } from './lab-attach-unresolved.ts'
+import { isHostProcessOrigin } from './lab-host-process-target.ts'
+import { noLabForkPort } from './lab-no-lab-fork-port.ts'
 import { checkSettledStackNotRediscovered } from './lab-fork-contracts.ts'
 import { LabForkCoordinator } from './lab-fork-coordinator.ts'
 import type {
@@ -122,7 +124,7 @@ export interface AttachLabForkDeps extends LabForkCoordinatorDeps {
   ) => Promise<LabForkLiveDbDiscovery>
   /** Fork container health wait; the live binding is the cold-boot ceiling (`LAB_COLD_BOOT_DISCOVERY_MAX_MS`). */
   readonly healthTimeoutMs: number
-  /** Operator env: the `KOVO_LAB_MAX_*` ceilings a fork's limits clamp to, and the lab container user. */
+  /** Operator env: the fork limits' `KOVO_LAB_MAX_*` ceilings, the lab container user, the declared host process. */
   readonly env: NodeJS.ProcessEnv
 }
 
@@ -180,7 +182,9 @@ export class AttachLabForks {
     )
   }
 
+  /** The run's port on the stack at `origin`; one its launcher declared a host process has no stack to fork. */
   portFor(runId: string, origin: string): LabForkPort {
+    if (isHostProcessOrigin(this.#deps.env, origin)) return noLabForkPort()
     const port = this.#forks.portFor(runId)
     const pinned = async (): Promise<LabForkPort> => {
       this.#pin(runId, origin)

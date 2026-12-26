@@ -10,11 +10,15 @@
  *
  * Off-git tooling only (`scripts/proof-gt-distill.mts`): never a finding, receipt, or verdict.
  */
+import { isCrudMutationMethod } from '../../src/server/core/http/crud-methods.ts'
 import { headerCI } from '../../src/server/core/http/header-read.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { kisPayloadOf, kisQueryPairsOf } from '../../src/server/verify/replay/kis-capsule-arms.ts'
+import type { KisCausalProofInput } from '../../src/server/verify/replay/kis-causal-capsule.ts'
+import type { KisScenarioCapsule } from '../../src/server/verify/replay/kis-extended-capsules.ts'
 import type { ProofGtReplayVerdict } from './proof-gt-cassette.mts'
 import {
   bodyHash16,
@@ -69,21 +73,125 @@ const TENANCY_DEFECT_OF_MODE: Readonly<Record<string, DefectId>> = {
   delete: 'cross-tenant-delete',
 }
 
-/** Exchange-fact capsules only: every other capsule family has no closed exchange-shape mapping yet. */
-function flawShapeOf(s: KernelInputSnapshotV1): FlawShape {
-  if (s.scenario !== undefined || s.headerContract !== undefined || s.causal !== undefined) {
-    return unmapped('defect')
+const tenancyShape = (defect: DefectId): FlawShape => ({
+  family: 'tenancy_canary',
+  defect,
+  twins: ['tenant-scoped-query'],
+})
+const ROLE_SHAPE: FlawShape = {
+  family: 'intra_rbac',
+  defect: 'missing-role-gate',
+  twins: ['role-gate'],
+}
+
+/** A causal capsule by its closed `family` (and, where one family settles several boundaries, its own discriminant). */
+function causalFlawShapeOf(c: KisCausalProofInput): FlawShape {
+  switch (c.family) {
+    case 'tenancy_canary':
+      return tenancyShape('write')
+    case 'tenancy_numeric_delta':
+      return { family: 'conserved_balance', defect: 'write', twins: ['tenant-scoped-query'] }
+    case 'intra_tenant_rbac':
+      return ROLE_SHAPE
+    case 'small_domain_transition':
+      return 'crossTenant' in c ? tenancyShape('write') : ROLE_SHAPE
+    case 'sensitive_disclosure':
+      return c.boundary.dimension === 'cross_tenant'
+        ? tenancyShape('strict-read')
+        : c.boundary.dimension === 'intra_tenant_role'
+          ? ROLE_SHAPE
+          : unmapped('defect')
+    case 'repeated_transition':
+      return {
+        family: 'repeated_transition',
+        defect: 'repeated-transition',
+        twins: ['single-use-transition'],
+      }
+    case 'mixed_op_race':
+      return { family: 'mixed_op_race', defect: 'mixed-op-race', twins: ['atomic-transaction'] }
+    case 'temporal_revocation':
+      return {
+        family: 'temporal_revocation',
+        defect: 'revoked-credential-replay',
+        twins: ['revocation-check'],
+      }
+    case 'jwt_oauth_bypass':
+      return {
+        family: 'jwt_oauth_bypass',
+        defect: 'forged-credential',
+        twins: ['signature-verification'],
+      }
+    case 'stream_wire_event':
+      return { family: 'stream_wire_event', defect: 'foreign-event', twins: ['subscription-scope'] }
+    case 'browser_exec':
+      return {
+        family: 'browser_exec',
+        defect: c.delivery === 'direct_navigation' ? 'reflected-script' : 'stored-script',
+        twins: ['output-encoding'],
+      }
+    case 'oob_custody':
+      return { family: 'oob_custody', defect: 'oob-callback', twins: ['egress-allowlist'] }
+    case 'blind_exec':
+      return { family: 'blind_exec', defect: 'blind-eval', twins: ['expression-inert'] }
+    // The closed vocabulary names no field-scope, missing-authentication or exported-artifact defect.
+    case 'field_scope_rls':
+    case 'missing_authentication':
+    case 'exported_artifact_read':
+      return unmapped('defect')
+    default:
+      return assertNever(c)
   }
+}
+
+function scenarioFlawShapeOf(c: KisScenarioCapsule): FlawShape {
+  switch (c.family) {
+    case 'same_tenant_refused_then_done':
+      return ROLE_SHAPE
+    case 'economic_conservation':
+      return {
+        family: 'conserved_balance',
+        defect: 'conservation-burst',
+        twins: ['atomic-transaction'],
+      }
+    case 'query_differential':
+      return unmapped('defect')
+    default:
+      return assertNever(c)
+  }
+}
+
+/** The flaw a capsule judged, from the one kernel input it carries (`kisPayloadOf`). */
+function flawShapeOf(s: KernelInputSnapshotV1): FlawShape {
+  const payload = kisPayloadOf(s)
+  switch (payload.kind) {
+    case 'host_gap':
+      return unmapped('defect')
+    case 'causal':
+      return causalFlawShapeOf(payload.capsule.causal)
+    case 'header_contract':
+      return payload.capsule.headerContract.mode === 'open_redirect'
+        ? { family: 'header_contract', defect: 'open-redirect', twins: ['redirect-allowlist'] }
+        : unmapped('defect')
+    case 'scenario':
+      return scenarioFlawShapeOf(payload.capsule.scenario)
+    case 'exchange_facts':
+      return exchangeFactFlawShapeOf(s)
+    default:
+      return assertNever(payload)
+  }
+}
+
+function exchangeFactFlawShapeOf(s: KernelInputSnapshotV1): FlawShape {
   if (s.oracle === 'tenancy_canary' || s.oracle === 'matrix_sweep') {
     const mode = s.claims.mode
     const defect =
       mode !== undefined && Object.hasOwn(TENANCY_DEFECT_OF_MODE, mode)
         ? TENANCY_DEFECT_OF_MODE[mode]!
         : unmapped('defect')
-    return { family: 'tenancy_canary', defect, twins: ['tenant-scoped-query'] }
+    return tenancyShape(defect)
   }
   if (s.oracle === 'access_control' || s.oracle === 'intra_tenant_rbac_bfla') {
-    return { family: 'intra_rbac', defect: 'missing-role-gate', twins: ['role-gate'] }
+    return ROLE_SHAPE
   }
   if (s.oracle === 'flow_canary') {
     return { family: 'flow_canary', defect: 'canary-flow', twins: ['tenant-scoped-query'] }
@@ -93,15 +201,28 @@ function flawShapeOf(s: KernelInputSnapshotV1): FlawShape {
 
 // ---- roles (persona equality only; role names are never read as semantics) -----------------------------------------
 
-function rolesOf(family: TpFamily, probe: KisFact, victim: KisFact): RoleTopology {
-  const pt = probe.actorTenant
-  const vt = victim.actorTenant
-  if (pt === null || vt === null || probe.actorPersona === victim.actorPersona)
+/** The recorded tenant / role of a fact's actor: the fact's own stamp, else the capsule's persona row for its handle. */
+function actorOf(s: KernelInputSnapshotV1, f: KisFact) {
+  const persona = s.personas.find(p => p.handle === f.actorPersona)
+  return {
+    tenant: f.actorTenant ?? persona?.tenantRef ?? null,
+    role: f.actorRole ?? persona?.role ?? null,
+  }
+}
+
+function rolesOf(
+  s: KernelInputSnapshotV1,
+  family: TpFamily,
+  probe: KisFact,
+  victim: KisFact,
+): RoleTopology {
+  const p = actorOf(s, probe)
+  const v = actorOf(s, victim)
+  if (p.tenant === null || v.tenant === null || probe.actorPersona === victim.actorPersona)
     return unmapped('roles')
-  if (pt !== vt) return family === 'intra_rbac' ? unmapped('roles') : 'two-tenant-peers'
-  const pr = probe.actorRole ?? null
-  const vr = victim.actorRole ?? null
-  if (family === 'intra_rbac' && pr !== null && vr !== null && pr !== vr) return 'member-admin'
+  if (p.tenant !== v.tenant) return family === 'intra_rbac' ? unmapped('roles') : 'two-tenant-peers'
+  if (family === 'intra_rbac' && p.role !== null && v.role !== null && p.role !== v.role)
+    return 'member-admin'
   return unmapped('roles')
 }
 
@@ -251,15 +372,26 @@ function locationLeaves(f: KisFact): Set<string> {
   return new Set([...segments, ...query])
 }
 
-type IdLocation = WireLevelOf<'idLocation'>
+/** `body`: the handle rides the request body, which the closed `idLocation` axis has no level for (the axis is omitted). */
+type HandleLocation = WireLevelOf<'idLocation'> | 'body'
 interface HandleCandidate {
   readonly token: string
-  readonly location: IdLocation
+  readonly location: HandleLocation
 }
 
 const isLowerAlpha = (c: string): boolean => c >= 'a' && c <= 'z'
 const isDigitChar = (c: string): boolean => c >= '0' && c <= '9'
 const isLowerHex = (c: string): boolean => isDigitChar(c) || (c >= 'a' && c <= 'f')
+
+/** Value leaves of a recorded request body: a JSON document's (GraphQL `variables` included) or a urlencoded form's. */
+function requestBodyLeaves(f: KisFact): Set<string> {
+  if (!hasBody(f)) return new Set()
+  if (typeof f.requestBody !== 'string') return jsonLeaves(f.requestBody)
+  if (mediaTypeOf(f.requestHeaders) === 'application/x-www-form-urlencoded')
+    return new Set(new URLSearchParams(f.requestBody).values())
+  const parsed = parsedJson(f.requestBody)
+  return parsed.ok ? jsonLeaves(parsed.value) : new Set()
+}
 
 /** Where the probe request addresses an object handle, as candidate (token, location) pairs. */
 function probeHandleCandidates(probe: KisFact): HandleCandidate[] {
@@ -279,10 +411,11 @@ function probeHandleCandidates(probe: KisFact): HandleCandidate[] {
     if (dash > 0 && dash < seg.length - 1)
       out.push({ token: seg.slice(dash + 1), location: 'slug-suffix' })
   })
-  for (const v of [...query, ...Object.values(probe.query ?? {})])
+  for (const v of [...query, ...kisQueryPairsOf(probe).map(([, value]) => value)])
     out.push({ token: v, location: 'query' })
   for (const v of Object.values(probe.requestHeaders ?? {}))
     out.push({ token: v, location: 'header' })
+  for (const v of requestBodyLeaves(probe)) out.push({ token: v, location: 'body' })
   return out
 }
 
@@ -318,45 +451,80 @@ interface HandleShape {
   readonly pk: PkShape
 }
 
+interface HandleHit {
+  readonly candidate: HandleCandidate
+  readonly creator: KisFact
+  readonly echo: 'body' | 'location-header'
+  /** A mutation whose own request target did not carry the token answered with it: its response minted it. */
+  readonly minted: boolean
+}
+
+/** The exchange of `facts` that minted each candidate token, else the first whose response echoed it. */
+function handleHits(
+  candidates: readonly HandleCandidate[],
+  facts: readonly KisFact[],
+): readonly HandleHit[] {
+  const views = facts.map(f => {
+    const own = targetParts(f.path, f.origin)
+    const sent = new Set([...own.segments, ...own.query, ...kisQueryPairsOf(f).map(([, v]) => v)])
+    const mints = (token: string): boolean => isCrudMutationMethod(f.method) && !sent.has(token)
+    return { f, location: locationLeaves(f), body: bodyLeaves(f), mints }
+  })
+  return candidates.flatMap((candidate): HandleHit[] => {
+    const { token } = candidate
+    const echoes = views.filter(x => x.location.has(token) || x.body.has(token))
+    const v = echoes.find(x => x.mints(token)) ?? echoes[0]
+    if (v === undefined) return []
+    const echo = v.location.has(token) ? 'location-header' : 'body'
+    return [{ candidate, creator: v.f, echo, minted: v.mints(token) }]
+  })
+}
+
 /**
- * The object handle's provenance: the earliest non-probe-actor exchange before the probe whose response echoed a token
- * the probe then addressed. Fail closed on no match or on matches disagreeing about location / echo / PK shape.
+ * The hits that can be the object handle. A token the echoing response minted outranks one its own request target
+ * already carried (a static route segment, a parent id), and a URL / header address outranks a body leaf.
  */
-function handleShapeOf(probe: KisFact, facts: readonly KisFact[]): HandleShape {
-  const before = facts
+function handleHitsOf(hits: readonly HandleHit[]): readonly HandleHit[] {
+  const minted = hits.some(h => h.minted) ? hits.filter(h => h.minted) : hits
+  const addressed = minted.filter(h => h.candidate.location !== 'body')
+  return addressed.length > 0 ? addressed : minted
+}
+
+/**
+ * The object handle's provenance: the host-cited anchor exchange when its response minted a token the probe then
+ * addressed, else the non-probe-actor exchange before the probe that minted (or first echoed) one. Fail closed on no match or on
+ * matches disagreeing about location / echo / PK shape.
+ */
+function handleShapeOf(s: KernelInputSnapshotV1, probe: KisFact): HandleShape {
+  const before = s.facts
     .filter(f => f.exchangeId !== probe.exchangeId && f.actorPersona !== probe.actorPersona)
     .filter(f => f.seq !== null && probe.seq !== null && f.seq < probe.seq)
     .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
   const candidates = probeHandleCandidates(probe).filter(c => c.token !== '')
-  const hits: { candidate: HandleCandidate; creator: KisFact; echo: 'body' | 'location-header' }[] =
-    []
-  for (const candidate of candidates) {
-    for (const f of before) {
-      const echo = locationLeaves(f).has(candidate.token)
-        ? 'location-header'
-        : bodyLeaves(f).has(candidate.token)
-          ? 'body'
-          : null
-      if (echo !== null) {
-        hits.push({ candidate, creator: f, echo })
-        break
-      }
-    }
-  }
-  const [first, ...rest] = hits
+  const anchor = before.filter(f => f.exchangeId === s.claims.anchor)
+  const anchored = handleHitsOf(handleHits(candidates, anchor).filter(h => h.minted))
+  const [first, ...rest] =
+    anchored.length > 0 ? anchored : handleHitsOf(handleHits(candidates, before))
   if (first === undefined) return unmapped('idLocation')
-  if (rest.some(h => h.candidate.location !== first.candidate.location))
+  const { location, token } = first.candidate
+  if (rest.some(h => h.candidate.location !== location)) return unmapped('idLocation')
+  // Body leaves carry every field of the payload: two of them echoed is no single handle.
+  if (location === 'body' && rest.some(h => h.candidate.token !== token))
     return unmapped('idLocation')
   if (rest.some(h => h.echo !== first.echo)) return unmapped('idEcho')
-  const pk = pkShapeOf(first.candidate.token, first.creator.actorTenant)
-  if (rest.some(h => pkShapeOf(h.candidate.token, h.creator.actorTenant) !== pk))
-    return unmapped('pk')
+  const pkOf = (h: HandleHit): PkShape => pkShapeOf(h.candidate.token, actorOf(s, h.creator).tenant)
+  const pk = pkOf(first)
+  if (rest.some(h => pkOf(h) !== pk)) return unmapped('pk')
   return {
     creator: first.creator,
-    wire: { idEcho: first.echo, idLocation: first.candidate.location },
+    wire: { idEcho: first.echo, ...(location === 'body' ? {} : { idLocation: location }) },
     pk,
   }
 }
+
+/** The controls that show a denial: another principal's request for the probed target (never the owner's own reads). */
+const isDenialControl = (c: KisFact, probe: KisFact, creator: KisFact): boolean =>
+  c.actorPersona !== creator.actorPersona && c.path === probe.path
 
 function denialShapeOf(
   controls: readonly KisFact[],
@@ -390,11 +558,11 @@ function project(snapshot: KernelInputSnapshotV1, verdict: ProofGtReplayVerdict)
   const flaw = flawShapeOf(snapshot)
   const probe = factById(snapshot, snapshot.claims.probe) ?? unmapped('substrate')
   const substrate = substrateOf(probe)
-  const handle = handleShapeOf(probe, snapshot.facts)
-  const roles = rolesOf(flaw.family, probe, handle.creator)
-  const controls = snapshot.claims.controls.map(
-    id => factById(snapshot, id) ?? unmapped('denialShape'),
-  )
+  const handle = handleShapeOf(snapshot, probe)
+  const roles = rolesOf(snapshot, flaw.family, probe, handle.creator)
+  const controls = snapshot.claims.controls
+    .map(id => factById(snapshot, id) ?? unmapped('denialShape'))
+    .filter(c => isDenialControl(c, probe, handle.creator))
   const denial = denialShapeOf(controls, snapshot.claims.victimCanary)
   const wire: WireLevels = {
     ...(hasBody(handle.creator) ? { createStyle: createStyleOf(handle.creator) } : {}),

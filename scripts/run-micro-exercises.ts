@@ -542,6 +542,7 @@ function engineTwinRunner(
         services,
         engine: codingSwarmEngine,
         target: app.origin,
+        targetHosting: 'host_process', // `launchExercise` serves it from a plain host process
         environment: 'local-lab',
         capabilityTier: opts.capabilityTier,
         goal: exerciseGoal(ex),

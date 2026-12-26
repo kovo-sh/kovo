@@ -37,6 +37,7 @@ async function loopbackLogin(): Promise<{ origin: string; session: MintedPersona
       loginUrl,
       csrfCookies: [],
       tokenJsonPath: undefined,
+      tokenCarrier: undefined,
       refreshToken: null,
       submittedSecrets: [],
       probe: null,

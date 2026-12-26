@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { classifyHostLiteral, isPublicIpAddress } from '../../boundary/egress/gateway-address.ts'
-import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
+import { isSensitiveRepoDir, isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
 import { validateLabRunId } from './lab-proxy-relay.ts'
 import {
   forEachFromRef,
@@ -58,7 +58,8 @@ function findUnsanitizedEntry(dir: string, relDir: string): string | null {
   for (const entry of readdirSync(dir)) {
     const relPath = relDir ? `${relDir}/${entry}` : entry
     const st = lstatSync(join(dir, entry))
-    if (st.isSymbolicLink() || isSensitiveRepoPath(relPath)) return relPath
+    const sensitive = st.isDirectory() ? isSensitiveRepoDir(relPath) : isSensitiveRepoPath(relPath)
+    if (st.isSymbolicLink() || sensitive) return relPath
     if (st.isDirectory()) {
       const nested = findUnsanitizedEntry(join(dir, entry), relPath)
       if (nested !== null) return nested

@@ -8,6 +8,10 @@
  * pin routes through its pin tables (tenancy / intra-tenant RBAC / field-scope) or that need host-minted oracle inputs are
  * not replayable here; the fuzzer's identity gate (untransformed replay must reproduce `expected.confirmed`) never fuzzes a
  * case whose verdict this replay cannot reproduce: a dropped TP is reported and a confirming clean twin fails the run.
+ *
+ * KIS-native seeds ({@link kisSeedsOf}): every `causalSealerPins` request of the same corpus files, captured as the
+ * `schemaVersion: 3` causal capsule a live settlement persists and judged by `observeCapsule` (`clean-twin-obligation.mts`) through both kernel
+ * entrypoints. They carry the benign-noise lane and share nothing with the two receipt paths.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +26,9 @@ import {
   type ReceiptOobEvent,
 } from '../../src/server/proof-receipt.ts'
 import '../../src/server/terminal-oracle-registry.ts'
+import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
+import { captureCausalProofSnapshot } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { withSinkCustody } from '../../tests/helpers/browser-sink-custody.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../../tests/helpers/composite-grant-test-options.ts'
 import {
   BASE_TS,
@@ -31,6 +38,7 @@ import {
   type CorpusExchange,
   type CorpusPersona,
 } from './corpus-entry-builder.mts'
+import type { FuzzSubject } from './clean-twin-subject.mts'
 
 export { REPLAY_ORIGIN, type CorpusExchange, type CorpusPersona }
 
@@ -85,6 +93,11 @@ export interface CorpusProofReceipt {
   oobEvents?: CorpusOobEvent[]
   oobEventIds?: string[]
 }
+export interface CausalSealerPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly request: CausalProofRequest
+}
 /** The replayable subset of a parity corpus case (every field the two receipt paths read). */
 export interface CorpusCase {
   id: string
@@ -98,6 +111,8 @@ export interface CorpusCase {
   composite?: CorpusComposite
   proofReceipt?: CorpusProofReceipt
   tenancyPin?: unknown
+  /** Recorded `kernel.evaluateCausalProof` requests, each with its pinned side (the KIS-native seeds). */
+  causalSealerPins?: readonly CausalSealerPin[]
   /** Declared canary tokens (the cassette view carries its KIS canaries; corpus cases declare them in oracle inputs). */
   canaryValues?: string[]
   /**
@@ -368,4 +383,32 @@ export function loadCorpus(root: string): CorpusCase[] {
     .filter(f => f.endsWith('.json'))
     .sort()
     .map(f => JSON.parse(readFileSync(join(dir, f), 'utf8')) as CorpusCase)
+}
+
+// ---------------------------------------------------------------- KIS-native causal seeds
+const kernel = createKernel()
+
+/** One recorded causal proof; `capture` seals its capsule on demand (a sampled run captures only the seeds it draws). */
+export interface KisSeed {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly family: string
+  readonly capture: () => FuzzSubject
+}
+
+/** Every causal sealer pin of `cases`, in corpus order. A `browser_exec` pin gets its host sink custody attached. */
+export function kisSeedsOf(cases: readonly CorpusCase[]): KisSeed[] {
+  return cases.flatMap(c =>
+    (c.causalSealerPins ?? []).map(pin => ({
+      id: `${c.id}#${pin.id}`,
+      side: pin.side,
+      family: pin.request.family,
+      capture: (): FuzzSubject => {
+        const request =
+          pin.request.family === 'browser_exec' ? withSinkCustody(pin.request) : pin.request
+        const snapshot = captureCausalProofSnapshot(request, kernel.evaluateCausalProof(request))
+        return { kind: 'kis', snapshot }
+      },
+    })),
+  )
 }

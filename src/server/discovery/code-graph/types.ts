@@ -4,6 +4,7 @@
  */
 
 import type { ChildProcess } from 'node:child_process'
+import type { WithheldTally } from '../../core/fs/secret-workspace-path.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { RepoWalkSkipReason } from '../repo-walk.ts'
 
@@ -157,6 +158,8 @@ export interface BuildStats {
   readonly oversizeSkipped: number
   /** Skipped paths per reason (absent reason = none). */
   readonly skipped: Readonly<Partial<Record<SkipReason, number>>>
+  /** Source files path custody kept out, per cause (counts only). */
+  readonly withheld: WithheldTally
   /** Parser threads whose files were all accounted for (one per shard, plus one per restart after a failed file). */
   readonly workerShards: number
   /** Indexed files holding at least one syntax-error region (the region itself is not extracted). */

@@ -48,6 +48,7 @@ import { validateRemoteRepoDir } from './pool-scheduler.mjs'
 import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
 import { offlineStreakPass, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
+import { onReleaseOrAfter, poolReleaseMark, recheckMs } from './lib/pool-release-wait.mts'
 import { createFailoverRegistry } from './lib/run-batch-failover-registry.mts'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
@@ -411,7 +412,7 @@ export function runBatch(opts, deps = {}) {
       offLedger?.()
       board.close()
       for (const j of jobs) clearJobTimers(j)
-      if (waitTimer) clearTimeout(waitTimer)
+      cancelWait?.()
       const running = jobs.filter((j) => j.state === 'running')
       if (running.length > 0) {
         for (const j of running) {
@@ -453,15 +454,15 @@ export function runBatch(opts, deps = {}) {
     signalTarget.on?.('SIGINT', onSigint)
 
     // ---- pool mode: load-aware placement with admission backpressure ----
-    let waitTimer
+    let cancelWait // a saturated pass waiting for a lease release (or its timed re-check)
     let scheduling = false
     let again = false
     const reporter = createWaitReporter({ stderr })
     const running = () => jobs.filter((j) => j.state === 'running')
     const offLedger = ledger?.onRelease(() => {
       if (!reporter.waiting || finished) return
-      if (waitTimer) clearTimeout(waitTimer)
-      waitTimer = undefined
+      cancelWait?.()
+      cancelWait = undefined
       pool.invalidate()
       schedulePool()
     })
@@ -537,11 +538,13 @@ export function runBatch(opts, deps = {}) {
         return
       }
       if (running().length >= opts.maxParallel) return
+      const since = poolReleaseMark(env) // before the probe: a release during it still wakes
       const state = await pool.state(pending)
       if (finished) return
       // No head-of-line stall: an unplaceable job RESERVES its eligible nodes; later jobs backfill only the rest.
       const reserved = new Set()
       let blocked
+      let releaseEnds = true // every blocked job waits for capacity alone
       for (const job of pending) {
         if (finished || job.state !== 'pending') continue
         const live = running()
@@ -571,7 +574,7 @@ export function runBatch(opts, deps = {}) {
         if (!node) {
           for (const n of eligible) reserved.add(n.name)
           blocked ??= { job, decision, activeLeases }
-          waitTimer ??= setTimeout(() => ((waitTimer = undefined), pool.invalidate(), schedulePool()), pool.pollMs)
+          releaseEnds &&= CAPACITY_WAIT_REASONS.includes(decision.reason) && wait.offline === null && !job.spill
           continue
         }
         if (blocked) stderr.write(`[run-batch] POOL_BACKFILL job=${job.name} node=${node} behind=${blocked.job.name}\n`)
@@ -580,7 +583,10 @@ export function runBatch(opts, deps = {}) {
       }
       // The head blocked job's wait streak is reported after backfills so a ledger release still re-runs placement.
       const pendingN = jobs.filter((j) => j.state === 'pending').length
-      if (blocked && !finished) reporter.wait(blocked.job, blocked.decision, { ...blocked, pending: pendingN, pollMs: pool.pollMs })
+      if (!blocked || finished) return
+      const pollMs = recheckMs(since, pool.pollMs, releaseEnds)
+      cancelWait ??= onReleaseOrAfter(since, pollMs, () => ((cancelWait = undefined), pool.invalidate(), schedulePool()))
+      reporter.wait(blocked.job, blocked.decision, { ...blocked, pending: pendingN, pollMs })
     }
     const schedulePool = async () => {
       if (finished) return

@@ -7,7 +7,7 @@
  * verdict is recorded on the persona (`PersonaSignInCheck`): account coverage counts only accounts whose last check was `ok`.
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import { isLocalLabEnvEnabled } from '../../../domain.ts'
+import { isLocalLabEnvEnabled, loginTargetsOf } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
 import type { RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
@@ -58,7 +58,7 @@ function resolveSameOriginRedirectPath(origin: string, location: string): string
 
 /**
  * The sign-in page this persona's dead session redirects to: its own recorded `loginUrl`, else the one login URL the
- * project's personas record on `origin` (a cookie / bearer / header persona records none of its own). Several distinct
+ * project's personas record on `origin` (a cookie, token or JSON-login persona records no page of its own). Several distinct
  * recorded URLs on that origin leave it unknown (never a guess).
  */
 function recordedLoginUrl(
@@ -70,7 +70,7 @@ function recordedLoginUrl(
   if (own) return own
   const recorded = new Set<string>()
   for (const sibling of storage.session.listProjectPersonas(projectId)) {
-    const url = sibling.loginConfig?.loginUrl
+    const url = loginTargetsOf(sibling.loginConfig).loginUrl
     if (url && URL.canParse(url) && new URL(url).origin === origin) recorded.add(url)
   }
   return recorded.size === 1 ? [...recorded][0] : undefined
@@ -559,7 +559,8 @@ async function checkSession(
   const onRawResponse = (capture: BrokerRawCapture) => {
     raw.check = { headers: capture.headers, body: readCompleteBrokerBody(capture) }
   }
-  const loginUrl = recordedLoginUrl(storage, project.id, persona.loginConfig?.loginUrl, origin)
+  const { loginUrl: ownPage, loginApiUrl } = loginTargetsOf(persona.loginConfig)
+  const loginUrl = recordedLoginUrl(storage, project.id, ownPage, origin)
   const firstAuthRes = await broker.executeHttp(
     {
       origin,
@@ -588,7 +589,7 @@ async function checkSession(
     body: firstAuthRes.body,
     bodyIncomplete: firstAuthRes.bodyTruncated,
     requestOrigin: origin,
-    loginUrl,
+    ...{ loginUrl, loginApiUrl },
   })
 
   // Follow at most 1 same-origin non-login redirect (e.g. GET / -> 302 /dashboard).
@@ -643,7 +644,7 @@ async function checkSession(
           body: res.body,
           bodyIncomplete: res.bodyTruncated,
           requestOrigin: origin,
-          loginUrl,
+          ...{ loginUrl, loginApiUrl },
         })
 
   let limited = rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now())
@@ -659,7 +660,7 @@ async function checkSession(
   if (res.status >= 300 && res.status < 400 && location) {
     hints.push(`redirect -> ${redact(location, secrets).slice(0, 80)}`)
   }
-  if (finalExpiry.redirectTarget) {
+  if (finalExpiry.expired && finalExpiry.redirectTarget) {
     hints.push('Session expired (redirected to login)')
   } else if (finalExpiry.reason === 'http_403_session_expired') {
     hints.push('Session expired (HTTP 403)')

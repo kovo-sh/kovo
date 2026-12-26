@@ -1,0 +1,99 @@
+/**
+ * The one table of files that live beside a persona credential (`<credentialId><suffix>`, owner-only), and the only
+ * code that removes or moves them as a set. Every deletion covers the whole table, so a new sidecar never outlives its
+ * persona. `ENOENT` alone means "never written"; any other failure reaches the caller or the log.
+ */
+import { chmodSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+
+export type PersonaSidecar =
+  | 'headers'
+  | 'routing'
+  | 'planted_rows'
+  | 'lifecycle'
+  | 'principal'
+  | 'retired'
+  | 'session_legacy'
+  | 'session_v3'
+
+interface PersonaSidecarSpec {
+  readonly suffix: string
+  /**
+   * What a credential rotation does with the file: `move` it to the new credential, `carry` it through its owner's
+   * rewrite (an edit may patch it), or `drop` it with the old credential it is bound to.
+   */
+  readonly onRotate: 'move' | 'carry' | 'drop'
+}
+
+export const PERSONA_SIDECARS = {
+  headers: { suffix: '.headers', onRotate: 'move' },
+  routing: { suffix: '.routing', onRotate: 'move' },
+  planted_rows: { suffix: '.planted-rows', onRotate: 'move' },
+  lifecycle: { suffix: '.lifecycle', onRotate: 'carry' },
+  // A rotated credential may belong to another principal.
+  principal: { suffix: '.principal', onRotate: 'drop' },
+  // The edit writes the new credential's retired needles itself.
+  retired: { suffix: '.retired', onRotate: 'drop' },
+  session_legacy: { suffix: '.session', onRotate: 'drop' },
+  session_v3: { suffix: '.v3.session', onRotate: 'drop' },
+} as const satisfies Readonly<Record<PersonaSidecar, PersonaSidecarSpec>>
+
+const SPECS: readonly PersonaSidecarSpec[] = Object.values(PERSONA_SIDECARS)
+
+const isMissing = (err: unknown): boolean => (err as NodeJS.ErrnoException).code === 'ENOENT'
+
+/** Unlink the credential and every sidecar; one failure never stops the rest. */
+function unlinkAll(credentialPath: string): { removed: number; failures: Error[] } {
+  let removed = 0
+  const failures: Error[] = []
+  for (const suffix of ['', ...SPECS.map(spec => spec.suffix)]) {
+    try {
+      unlinkSync(credentialPath + suffix)
+      removed += 1
+    } catch (err) {
+      if (!isMissing(err)) failures.push(err as Error)
+    }
+  }
+  return { removed, failures }
+}
+
+/** Remove a credential with all its sidecars; throws, after trying every file, when one could not be removed. */
+export function unlinkCredentialFiles(credentialPath: string): void {
+  const { failures } = unlinkAll(credentialPath)
+  if (failures.length > 0)
+    throw new AggregateError(
+      failures,
+      `Persona credential files could not be removed: ${failures.map(f => f.message).join('; ')}`,
+    )
+}
+
+/**
+ * {@link unlinkCredentialFiles} for a caller that can no longer fail (its rows are committed, or it is already
+ * reporting another error): a file left on disk is logged. Returns the number of files removed.
+ */
+export function discardCredentialFiles(credentialPath: string): number {
+  const { removed, failures } = unlinkAll(credentialPath)
+  if (failures.length > 0)
+    console.warn(
+      JSON.stringify({
+        type: 'custody.credential_files.left_on_disk',
+        errors: failures.map(f => f.message),
+      }),
+    )
+  return removed
+}
+
+/**
+ * Rotate `fromPath` to `toPath`: give the new credential every `move` sidecar. The originals stay until the caller
+ * discards the old credential as its last step, so a rotation that fails midway leaves the old persona whole.
+ */
+export function moveSidecarsOnRotate(fromPath: string, toPath: string): void {
+  for (const { suffix, onRotate } of SPECS) {
+    if (onRotate !== 'move') continue
+    try {
+      writeFileSync(toPath + suffix, readFileSync(fromPath + suffix), { mode: 0o600, flag: 'wx' })
+      chmodSync(toPath + suffix, 0o600)
+    } catch (err) {
+      if (!isMissing(err)) throw err
+    }
+  }
+}

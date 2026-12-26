@@ -115,6 +115,26 @@ export function spawnAsync(
   })
 }
 
+/** A long-running child of the test: its merged output so far, and the handle to signal it. Killed in `t.after`. */
+export interface RunningChild {
+  readonly child: ChildProcess
+  output(): string
+}
+
+export function startForTest(
+  t: Pick<TestContext, 'after'>,
+  file: string,
+  args: readonly string[],
+  options: { readonly cwd: string; readonly env: NodeJS.ProcessEnv },
+): RunningChild {
+  const child = spawnGroupForTest(t, file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] })
+  let text = ''
+  child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
+  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (text += chunk))
+  child.once('error', error => (text += String(error)))
+  return { child, output: () => text }
+}
+
 /** `execFileSync` semantics: resolves with stdout and rejects (with stderr) unless the child exits 0. */
 export async function execFileAsync(
   t: Pick<TestContext, 'after'>,

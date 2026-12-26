@@ -1,0 +1,40 @@
+/**
+ * Whether a redirect no known login page explains is the bounce of a dead session (`unattributed_redirect`,
+ * `session-liveness.ts`). Only a `GET` template the persona was already answered `2xx` on is asked again, and only its
+ * anonymous control decides: a persona sent exactly where a signed-out visitor is sent answered as one. An app redirect of
+ * a live session goes elsewhere (or the page answers `2xx` again), so no path is ever read as a login page.
+ */
+import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
+import type { SessionExpirySignal } from '../auth/session-liveness.ts'
+import type { CustodyExchange } from './persona-auth-custody-types.ts'
+import { vaultCarried } from './persona-caller-carrier.ts'
+import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
+import type { PersonaLivenessGate } from './persona-liveness-gate.ts'
+
+/** The custody's stores this reads (`personaKey\0template` keys for `okGets`). */
+interface RedirectAttributionStores {
+  readonly gate: PersonaLivenessGate
+  readonly okGets: ReadonlyMap<string, LivenessTemplate>
+  /** Shared with the death confirmation, so a persona just proven alive is not probed again on every redirect. */
+  readonly lastAliveProbeAt: Map<string, number>
+}
+
+/** `signal` with an unattributed redirect settled: an expiry when the persona was bounced like a signed-out visitor. */
+export async function settleUnattributedRedirect(
+  s: RedirectAttributionStores,
+  x: CustodyExchange,
+  signal: SessionExpirySignal,
+  host: CustodyHost,
+): Promise<SessionExpirySignal> {
+  if (signal.expired || signal.inconclusive !== 'unattributed_redirect') return signal
+  const known = s.okGets.get(`${x.personaKey}\0${x.template}`)
+  if (x.method.toUpperCase() !== 'GET' || known === undefined || !vaultCarried(x)) return signal
+  const last = s.lastAliveProbeAt.get(x.personaKey)
+  const interval = PERSONA_SESSION_KEEPER_LIMITS.minSoftRefreshIntervalMs
+  if (last !== undefined && host.now() - last < interval) return signal
+  const verdict = await s.gate.probe(x, known, null, host)
+  if (verdict === 'alive') s.lastAliveProbeAt.set(x.personaKey, host.now())
+  return verdict === 'dead'
+    ? { expired: true, reason: 'login_redirect', redirectTarget: signal.redirectTarget }
+    : signal
+}

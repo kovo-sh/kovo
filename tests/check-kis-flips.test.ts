@@ -4,7 +4,7 @@
  * reject, exit 1 under `--fail-on-regression`), the remaining veto code, and a clean zero-snapshot run.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -294,7 +294,7 @@ test('zero snapshots (missing table or empty runs dir) is a clean exit 0', async
   assert.deepEqual(j.changes, [])
 })
 
-test('default input is the newest ~/runs/org-bench/*-canary* dir; none present fails with exit 2', async t => {
+test('default input is the newest canary dir of either root that kept a kovo.sqlite; none present fails with exit 2', async t => {
   const home = mkdtempSync(join(tmpdir(), 'kis-flips-home-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const env = { ...process.env, HOME: home }
@@ -333,4 +333,22 @@ test('default input is the newest ~/runs/org-bench/*-canary* dir; none present f
     report.changes.map(c => c.kind),
     ['flip'],
   )
+  assert.equal((await cli(t, ['--fail-on-regression'], env)).status, 0)
+  assert.equal((await cli(t, ['--fail-on-drift'], env)).status, 1, 'a flip is drift')
+
+  // The recall canary's own root is searched too; a newer dir that kept only its race reports is passed over.
+  const canaries = join(home, '.cache', 'kovo', 'canaries')
+  const kept = join(canaries, 'canary-1')
+  mkdirSync(join(kept, 'cell'), { recursive: true })
+  copyFileSync(join(fresh, 'app', 'data', 'kovo.sqlite'), join(kept, 'cell', 'kovo.sqlite'))
+  mkdirSync(join(canaries, 'canary-2'))
+  utimesSync(kept, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000))
+  utimesSync(
+    join(canaries, 'canary-2'),
+    new Date(Date.now() + 120_000),
+    new Date(Date.now() + 120_000),
+  )
+  const newest = await cli(t, ['--json'], env)
+  assert.equal(newest.status, 0, newest.stderr)
+  assert.equal((JSON.parse(newest.stdout) as { runsDir: string }).runsDir, kept)
 })

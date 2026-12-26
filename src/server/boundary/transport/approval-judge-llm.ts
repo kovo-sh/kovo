@@ -106,6 +106,8 @@ function judgeFailSafeReasonForKind(kind: ProviderFailureKind): ApprovalFailSafe
       return 'judge_provider_stream_drop'
     case 'context_overflow':
       return 'judge_provider_context_overflow'
+    case 'request_rejected':
+      return 'judge_provider_request_rejected'
   }
 }
 

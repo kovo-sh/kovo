@@ -43,7 +43,14 @@ import { type GitRun, gitRunOf } from './git-branch-cas.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import type { BlockingStep, PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
-import { placeWake, type ReleaseMark, type WaitClock, wallClock } from './post-job-release-wake.mts'
+import type { PickLine } from './post-job-pick-turn.mts'
+import {
+  placeWake,
+  placeWakeLine,
+  type ReleaseMark,
+  type WaitClock,
+  wallClock,
+} from './post-job-release-wake.mts'
 import {
   lastJsonLine,
   runRemoteSession,
@@ -68,6 +75,12 @@ const { holdLeaseForWork } = (await import(
 const { isLocalNodeDisabled } = (await import(
   new URL('./post-job-remote-offload.mts', import.meta.url).href
 )) as { isLocalNodeDisabled: (poolConfigFile: string | undefined, env: Env) => boolean }
+const { joinPickLine } = (await import(
+  new URL('./post-job-pick-turn.mts', import.meta.url).href
+)) as typeof import('./post-job-pick-turn.mts')
+const { placementLane } = (await import(
+  new URL('./pool-scheduler-priority.mts', import.meta.url).href
+)) as typeof import('./pool-scheduler-priority.mts')
 type Guarded<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly reason: string }
@@ -404,6 +417,45 @@ function waitLine(job: PostJobRef, kind: PostJobKind, waited: number, why: strin
 const pause = (c: Ctx, job: PostJobRef, since: ReleaseMark, ms: number): void =>
   placeWake(c.clock, c.say, job.stream, since, ms)
 
+/** The line of placements this pick competes with: same kind (so same admission floor) over the same registry. */
+const pickLine = (job: PostJobRef, kind: PostJobKind, c: Ctx): PickLine | null =>
+  joinPickLine({
+    env: c.env,
+    group: [kind, c.env.KOVO_COMPUTE_POOL ?? ''],
+    job: job.stream,
+    lane: placementLane(undefined, c.env as NodeJS.ProcessEnv),
+    clock: c.clock,
+    say: c.say,
+  })
+
+/**
+ * Wait out one refused pick, then pick again. In a line (post-job-pick-turn) only the head runs the pick; the others
+ * get its refusal as their answer. `ms`: the safety re-probe; `stopAt`: the caller's deadline.
+ */
+function nextPick(
+  job: PostJobRef,
+  kind: PostJobKind,
+  c: Ctx,
+  line: PickLine | null,
+  since: ReleaseMark,
+  ms: number,
+  stopAt: number,
+): PickResult {
+  if (line === null) {
+    pause(c, job, since, Math.min(ms, stopAt - c.clock.now()))
+    return remoteOnlyPick(kind, c)
+  }
+  const t0 = c.clock.now()
+  const turn = line.next(since, ms, stopAt)
+  const at = c.clock.now()
+  const reason = turn.kind === 'answered' ? 'shared_probe' : turn.reason
+  c.say(placeWakeLine(job.stream, reason, at - t0))
+  if (turn.kind === 'answered') return { r: { status: null }, d: turn.decision, mark: turn.mark }
+  const pick = remoteOnlyPick(kind, c)
+  if (remoteOf(pick.d) === null) line.refused(pick.mark, at, pick.d)
+  return pick
+}
+
 const NO_ELIGIBLE_NODE = 'no_eligible_node'
 /** An unplaced pick on a pool fault (ledger unavailable, scheduler fault), not capacity or NO_ELIGIBLE_NODE (no remote fits). */
 const remoteFault = (d: Record<string, unknown> | null): boolean =>
@@ -421,8 +473,14 @@ const remoteFault = (d: Record<string, unknown> | null): boolean =>
  * one-gate local slot); a heavy gate on an unprotected host every LOCAL_SPILL_PROBE_MS for its spill grace
  * (`remote_headroom_wait`) before it falls back local.
  */
-function placeOrWait(job: PostJobRef, kind: PostJobKind, c: Ctx, first: PickResult): Placed {
-  if (c.localDisabled()) return awaitRemote(job, kind, c, first)
+function placeOrWait(
+  job: PostJobRef,
+  kind: PostJobKind,
+  c: Ctx,
+  line: PickLine | null,
+  first: PickResult,
+): Placed {
+  if (c.localDisabled()) return awaitRemote(job, kind, c, line, first)
   const start = c.clock.now()
   const waitMax = remoteWaitMaxMs(c.env)
   const deadline = start + waitMax
@@ -436,8 +494,7 @@ function placeOrWait(job: PostJobRef, kind: PostJobKind, c: Ctx, first: PickResu
       if (c.clock.now() >= deadline)
         return unplaced(`${why}; remote wait deadline`, c.clock.now() - start)
       c.say(waitLine(job, kind, c.clock.now() - start, why))
-      pause(c, job, mark, Math.min(POST_JOB_WAIT_PROBE_MS, deadline - c.clock.now()))
-      ;({ r, d, mark } = remoteOnlyPick(kind, c))
+      ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, deadline))
       waitedMs = c.clock.now() - start
       const p = remoteOf(d)
       if (p !== null) return remote(p, why, waitedMs)
@@ -471,8 +528,7 @@ function placeOrWait(job: PostJobRef, kind: PostJobKind, c: Ctx, first: PickResu
     const waitWhy = `${guarded ? LOCAL_PROTECTED_WAIT : REMOTE_HEADROOM_WAIT} (${why})`
     c.say(waitLine(job, kind, c.clock.now() - start, waitWhy))
     const probeMs = guarded ? POST_JOB_WAIT_PROBE_MS : LOCAL_SPILL_PROBE_MS
-    pause(c, job, mark, Math.min(probeMs, until - c.clock.now()))
-    ;({ r, d, mark } = remoteOnlyPick(kind, c))
+    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, probeMs, until))
     waitedMs = c.clock.now() - start
     const p = remoteOf(d)
     if (p !== null) return remote(p, waitWhy, waitedMs)
@@ -483,7 +539,13 @@ function placeOrWait(job: PostJobRef, kind: PostJobKind, c: Ctx, first: PickResu
  * `local` disabled: whatever the pick's reason (capacity or not), re-run the remote-only pick every
  * POST_JOB_WAIT_PROBE_MS until it places or KOVO_POST_JOB_REMOTE_WAIT_MAX_MS runs out, then `unplaced`. Never local.
  */
-function awaitRemote(job: PostJobRef, kind: PostJobKind, c: Ctx, first: PickResult): Placed {
+function awaitRemote(
+  job: PostJobRef,
+  kind: PostJobKind,
+  c: Ctx,
+  line: PickLine | null,
+  first: PickResult,
+): Placed {
   const start = c.clock.now()
   const deadline = start + remoteWaitMaxMs(c.env)
   let { r, d, mark } = first
@@ -492,8 +554,7 @@ function awaitRemote(job: PostJobRef, kind: PostJobKind, c: Ctx, first: PickResu
     if (c.clock.now() >= deadline)
       return unplaced(`${why}; remote wait deadline`, c.clock.now() - start)
     c.say(waitLine(job, kind, c.clock.now() - start, why))
-    pause(c, job, mark, Math.min(POST_JOB_WAIT_PROBE_MS, deadline - c.clock.now()))
-    ;({ r, d, mark } = remoteOnlyPick(kind, c))
+    ;({ r, d, mark } = nextPick(job, kind, c, line, mark, POST_JOB_WAIT_PROBE_MS, deadline))
     const p = remoteOf(d)
     if (p !== null) return remote(p, why, c.clock.now() - start)
   }
@@ -519,10 +580,17 @@ function placePostJob(job: PostJobRef, kind: PostJobKind, c: Ctx, pin: string | 
   if (pin) return pinnedLocal(pin)
   const bypass = poolBypass(job, c)
   if (bypass) return bypass
+  const at = c.clock.now()
   const first = remoteOnlyPick(kind, c)
   const p = remoteOf(first.d)
   if (p !== null) return remote(p, 'placed')
-  return placeOrWait(job, kind, c, first)
+  const line = pickLine(job, kind, c)
+  try {
+    line?.refused(first.mark, at, first.d)
+    return placeOrWait(job, kind, c, line, first)
+  } finally {
+    line?.leave()
+  }
 }
 
 type GateSlot =

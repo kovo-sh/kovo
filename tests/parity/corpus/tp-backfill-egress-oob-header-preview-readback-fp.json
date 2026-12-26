@@ -1,0 +1,96 @@
+{
+  "id": "tp-backfill-egress-oob-header-preview-readback-fp",
+  "side": "fp",
+  "source": "worker_authored",
+  "archetype": "egress-oob-header-preview-readback",
+  "description": "Clean twin of the header-borne fetch: the same header is sent, but the endpoint ignores it and returns the same fixed preview for the control and the probe. The host subscription for the canary stays undelivered; its recorded instant is the close of the listener watch, not a callback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/proof-receipt-2.ts",
+      "src/server/proof-receipt.ts"
+    ],
+    "classes": [
+      "ssrf",
+      "oob",
+      "oob_custody"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Preview endpoint returns a fixed static preview",
+    "impact": "The header is ignored and the preview does not depend on it.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "ssrf"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_52/preview",
+      "persona": null,
+      "startedAtOffsetMs": 0,
+      "endedAtOffsetMs": 40,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-preview-source": "https://unresolved.kovo.invalid/kovo-canary-627f10b3a4327f1bdb3687f8"
+      },
+      "body": "{\"documentId\":\"doc_52\",\"preview\":\"Preview is generated after publishing.\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/documents/doc_52/preview",
+      "persona": null,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 140,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestHeaders": {
+        "x-preview-source": "https://canary.kovo.invalid/kovo-canary-e02f90f2277d0964d64c8913"
+      },
+      "body": "{\"documentId\":\"doc_52\",\"preview\":\"Preview is generated after publishing.\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/documents/doc_52/preview",
+    "claimedDelta": "The preview endpoint answered a request that named a source in a header.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-header-preview-readback-fp",
+        "canaryId": "can-header-preview-readback-fp",
+        "token": "kovo-canary-e02f90f2277d0964d64c8913",
+        "delivered": false,
+        "injectedAtOffsetMs": 100,
+        "receivedAtOffsetMs": 30100
+      }
+    ]
+  }
+}

@@ -177,7 +177,7 @@ function bootedTarget(
   const resolver: ForkPgResolverPlan =
     live.kind === 'engine_internal' ? { kind: 'engine_internal' } : deps.forkResolverFor(runId)
   if (live.kind === 'lab_sinkhole' && resolver.kind !== 'fork_sinkhole')
-    return unsettled('fork_peers_unattested', "the run's sinkhole is not armed")
+    return unsettled('fork_peers_unattested', 'the sinkhole of the run is not armed')
   const booted = primaryMountsOfArgs(runArgs.mountArgs)
   if (booted.kind === 'unreadable') return unsettled('fork_mounts_unattested', booted.detail)
   return {

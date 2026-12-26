@@ -17,7 +17,11 @@ import {
   getJsonPath,
   sanitizeErrorText,
 } from './auth-credential-codec.ts'
-import { assembleJsonLoginSession, rotateJsonSession } from './persona-auth-json-bundle.ts'
+import {
+  assembleJsonLoginSession,
+  readSourcedToken,
+  rotateJsonSession,
+} from './persona-auth-json-bundle.ts'
 import { rejectRateLimitedResponse } from './sign-in-rate-limit.ts'
 import { SESSION_LIVENESS_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { loginInterstitialOf, normalizeVerifyPath } from './session-liveness.ts'
@@ -28,7 +32,7 @@ import {
   doubleSubmitHeaderNameOf,
   extractCsrfFromBody,
 } from '../../core/http/csrf-extract.ts'
-import type { JsonLoginReplayProbe } from './persona-auth-json-bundle.ts'
+import type { JsonLoginReplayProbe, JsonLoginSessionResult } from './persona-auth-json-bundle.ts'
 import { cookiePathMatches, recordedCookieAdmitsHost } from '../../core/http/cookie-scope.ts'
 import { defaultUserAgent } from '../transport/transport-config.ts'
 import {
@@ -73,7 +77,7 @@ function rejectUnexpectedRedirect(res: Response, label: string): void {
 }
 
 /** Login-scoped inputs a JSON login session needs to persist itself and drive its refresh loop. */
-interface JsonRefreshContext {
+interface JsonRefreshContext extends Pick<JsonLoginSessionResult, 'tokenSource' | 'carrier'> {
   readonly deps: PersonaAuthStrategyDeps
   readonly persona: ResolvedPersona
   readonly credentialScope: CredentialTargetScope
@@ -82,7 +86,6 @@ interface JsonRefreshContext {
   readonly tenantId: string | null | undefined
   readonly runId: string | undefined
   readonly refreshToken: string | null
-  readonly tokenPath: string
   readonly refreshTokenPath: string
 }
 
@@ -192,7 +195,7 @@ function jsonSessionRefresh(
   session: MintedPersonaSession,
 ): PersonaSessionRenewer | null {
   const { deps, persona, credentialScope, config, password, tenantId, runId, refreshToken } = ctx
-  const { tokenPath, refreshTokenPath } = ctx
+  const { tokenSource, carrier, refreshTokenPath } = ctx
   const { refreshUrl } = config
   if (!refreshUrl || !refreshGrantOf(config, refreshToken)) return null
   const flightKey = personaRefreshFlightKey('json', persona)
@@ -268,7 +271,8 @@ function jsonSessionRefresh(
         const rotated = rotateJsonSession(refreshPersonaSession(persona) ?? session, {
           headers: rr.headers,
           url: refreshTarget.url,
-          accessToken: getJsonPath(rb, tokenPath),
+          accessToken: readSourcedToken(tokenSource, rr.headers, rb),
+          carrier,
           refreshToken: currentRefreshToken,
         })
         commitPersonaSessionSnapshot(persona.sessionPath!, rotated)
@@ -509,7 +513,7 @@ export async function jsonLoginStrategy(
     normalizeVerifyPath(config.verifyPath),
     config.verifyOrigin ?? loginTarget.url,
   ).href
-  const probe: JsonLoginReplayProbe = async (bearer, cookieBundle, purpose) => {
+  const probe: JsonLoginReplayProbe = async (credential, cookieBundle, purpose) => {
     const probeTarget = await deps.assertCredentialTarget(
       probeUrl,
       credentialScope,
@@ -530,7 +534,7 @@ export async function jsonLoginStrategy(
       Accept: '*/*',
       ...credentialUserAgent(config.headers),
     }
-    if (bearer) headers.Authorization = `Bearer ${bearer}`
+    if (credential) setHeader(headers, credential.name, credential.value)
     if (frameCookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(frameCookies)
     const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
@@ -546,28 +550,30 @@ export async function jsonLoginStrategy(
     // kovo-cap: physical:SESSION_LIVENESS_BUDGET — replay evidence body bound shared with session liveness.
     return {
       status: probeRes.status,
+      wwwAuthenticate: probeRes.headers.get('www-authenticate'),
       body: (await probeRes.text()).slice(0, SESSION_LIVENESS_BUDGET.maxBodyChars),
     }
   }
-  const { session: minted, tokenPath: discoveredTokenPath } = await assembleJsonLoginSession(
-    res,
-    body,
-    {
-      loginUrl: loginTarget.url,
-      csrfCookies,
-      tokenJsonPath: config.tokenJsonPath,
-      refreshToken,
-      submittedSecrets: [email, password],
-      probe,
-    },
-  )
+  const {
+    session: minted,
+    tokenSource,
+    carrier,
+  } = await assembleJsonLoginSession(res, body, {
+    loginUrl: loginTarget.url,
+    csrfCookies,
+    tokenJsonPath: config.tokenJsonPath,
+    tokenCarrier: config.tokenCarrier,
+    refreshToken,
+    submittedSecrets: [email, password],
+    probe,
+  })
   const session = deps.finishSession(persona.sessionPath, minted, persist)
   const { headerType, expiresAt } = session
+  const holdsToken = tokenSource.kind !== 'cookie_only'
   // A cookie session has a refresh of its own only when the operator declared the cookie grant.
   const refreshable =
     persist &&
-    (headerType === 'bearer' ||
-      (config.refreshGrantKind === 'cookie_only' && config.refreshUrl !== undefined))
+    (holdsToken || (config.refreshGrantKind === 'cookie_only' && config.refreshUrl !== undefined))
   const renewer = refreshable
     ? jsonSessionRefresh(
         {
@@ -579,7 +585,8 @@ export async function jsonLoginStrategy(
           tenantId,
           runId,
           refreshToken,
-          tokenPath: config.tokenJsonPath || discoveredTokenPath || 'access_token',
+          tokenSource,
+          carrier,
           refreshTokenPath,
         },
         session,
@@ -590,10 +597,9 @@ export async function jsonLoginStrategy(
     ? refreshIntervalSecOf(
         'json',
         resolveRefreshCadence('json', {
-          credentials:
-            headerType === 'bearer'
-              ? [session.value]
-              : (session.bundle?.cookies ?? []).map(({ value }) => value),
+          credentials: holdsToken
+            ? [session.value]
+            : (session.bundle?.cookies ?? []).map(({ value }) => value),
           configuredSec: config.refreshIntervalSec,
           nowMs: Date.now(),
         }),
@@ -606,7 +612,7 @@ export async function jsonLoginStrategy(
     headerType,
     pageGets: [],
     session,
-    ...(headerType === 'bearer' ? { expiresAt } : {}),
+    ...(holdsToken ? { expiresAt } : {}),
     ...(renewer ? { refresh: renewer, refreshIntervalSec } : {}),
   }
 }

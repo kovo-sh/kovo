@@ -74,6 +74,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
     timeline: UNRECORDED_TURN0,
     runtime: liveHostRuntime,
     repoRoot,
+    origins: ['http://127.0.0.1:9'],
     externalReport: null,
     runtimeSpecRows: [],
     listTemplates: () => [],

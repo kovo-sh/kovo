@@ -21,6 +21,7 @@ import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { bareRefusal } from './helpers/bare-refusal.ts'
 
 const idOf = (name: string): string =>
   name
@@ -371,13 +372,13 @@ test('every own-run fork helper role is skipped; another run, role or an unstamp
       { 'dev.kovo.run': 'run-a', 'dev.kovo.role': role },
     ])
       assert.deepEqual(
-        (await admit({ others: [helper(foreign)] })).admission,
+        bareRefusal((await admit({ others: [helper(foreign)] })).admission),
         UNATTESTED,
         JSON.stringify(foreign),
       )
   }
   for (const labels of [own, { ...own, 'dev.kovo.role': 'db-tap' }, {}])
-    assert.deepEqual((await admit({ others: [helper(labels)] })).admission, UNATTESTED)
+    assert.deepEqual(bareRefusal((await admit({ others: [helper(labels)] })).admission), UNATTESTED)
 })
 
 test('a vanished unprotected container takes its removed volume along: the fork is admitted', async () => {
@@ -400,7 +401,7 @@ async function assertUnattested(
 ): Promise<void> {
   const warned: string[] = []
   const warn = t.mock.method(console, 'warn', (line: string) => void warned.push(line))
-  assert.deepEqual((await admitted()).admission, UNATTESTED)
+  assert.deepEqual(bareRefusal((await admitted()).admission), UNATTESTED)
   warn.mock.restore()
   assert.match(warned.join('\n'), detail)
 }

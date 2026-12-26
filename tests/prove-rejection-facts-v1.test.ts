@@ -254,6 +254,7 @@ describe('ProveRejectionDiff v1: truncation telemetry and threshold-free repeatC
           probeIsReadOperation: false,
           probePath: '/fixture-a/flags',
           probePersona: 'member',
+          probeServed: true,
           denialWitnessCount: 0,
           unresolved: 'no_denial_witnesses',
           writeDenialWitnesses: 1,

@@ -130,14 +130,14 @@ test('H1: a server-ended stream settles complete_eof and its trailing fragment i
   assert.equal(res.body, 'id: 1\ndata: first\n\ndata: second\n\ndata: unfinished')
 })
 
-test('H1: an open stream past the event budget settles event_budget and cancels the wire', async t => {
+test('H1: an open busy stream has no event-count cut: every event is kept until the wire goes quiet', async t => {
   const { url, closed } = await sseServer(t, res => {
-    for (let i = 0; i < SSE.maxEvents + 5; i++) res.write(`data: ${i}\n\n`)
+    for (let i = 0; i < 200; i++) res.write(`data: ${i}\n\n`)
   })
   const res = await dial(url)
-  assert.equal(res.sseCapture?.horizon.kind, 'event_budget')
+  assert.equal(res.sseCapture?.horizon.kind, 'idle_window')
   assert.equal(res.sseCapture?.horizon.linksTruncated, true)
-  assert.ok((res.sseCapture?.events.length ?? 0) >= SSE.maxEvents)
+  assert.equal(res.sseCapture?.events.length, 200)
   assert.equal(res.bodyTruncated, true)
   await closed
 })
@@ -183,7 +183,7 @@ test('H2: the shared reader bounds an h2c event stream the same way', async t =>
   const server = createH2Server()
   server.on('stream', (stream: ServerHttp2Stream) => {
     stream.respond({ ':status': 200, ...SSE_HEADERS })
-    for (let i = 0; i < SSE.maxEvents; i++) stream.write(`event: n\ndata: ${i}\n\n`)
+    for (let i = 0; i < 200; i++) stream.write(`event: n\ndata: ${i}\n\n`)
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -204,8 +204,8 @@ test('H2: the shared reader bounds an h2c event stream the same way', async t =>
     1 << 20,
     null,
   )
-  assert.equal(body.sseCapture?.horizon.kind, 'event_budget')
-  assert.equal(body.sseCapture?.events.length, SSE.maxEvents)
+  assert.equal(body.sseCapture?.horizon.kind, 'idle_window')
+  assert.equal(body.sseCapture?.events.length, 200)
   assert.equal(body.sseCapture?.horizon.trailingFragment, false)
   assert.equal(body.bodyTruncated, true)
 })

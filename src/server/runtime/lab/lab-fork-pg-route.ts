@@ -49,7 +49,7 @@ import { hasSharedPgMount, otherContainerMounts, primaryMountDrift } from './lab
 import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer, PgForkPeerAttestation } from './lab-fork-pg-peers.ts'
-import { checkoutFaultOf, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
+import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
   LabForkFault,
   RefusedFinding,
@@ -154,7 +154,11 @@ async function dropAll(
 /** An isolated fork's admission: the live peers its bridge carries, or the typed reason it is refused. */
 export type IsolatedForkAdmission =
   | { readonly kind: 'admitted'; readonly peers: readonly PgForkBridgePeer[] }
-  | { readonly kind: 'unavailable'; readonly reason: StandingUnforkableReason | LabForkFault }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: StandingUnforkableReason | LabForkFault
+      readonly detail: string
+    }
 
 /** One admission; a refusal is not standing until the containers it cites are attested ({@link standingOnPrimary}). */
 type ForkIsolationSurvey =
@@ -229,8 +233,9 @@ export async function admitIsolatedFork(
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
   const finding =
     survey.kind === 'refused' ? await settleRefusal(io, input, survey.refusal) : survey
-  const reason = finding.kind === 'standing' ? finding.reason : finding.fault
-  return { kind: 'unavailable', reason }
+  return finding.kind === 'standing'
+    ? { kind: 'unavailable', reason: finding.reason, detail: survey.detail }
+    : { kind: 'unavailable', reason: finding.fault, detail: finding.detail }
 }
 
 /** The same admission as an `S_0` finding: a standing refusal carries the containers that prove it. */
@@ -260,7 +265,7 @@ const settleRefusal = (
 /** Whether an admitted fork still holds: the same admission, with exactly the peers its bridge already carries. */
 export type ForkReadmission =
   | { readonly kind: 'admitted' }
-  | { readonly kind: 'unavailable'; readonly reason: LabForkFault }
+  | { readonly kind: 'unavailable'; readonly reason: LabForkFault; readonly detail?: string }
 
 /**
  * Re-run {@link admitIsolatedFork} for a fork admitted with `peers`. Whatever it now refuses arrived after that
@@ -272,11 +277,10 @@ export async function readmitIsolatedFork(
   peers: readonly PgForkBridgePeer[],
 ): Promise<ForkReadmission> {
   const again = await admitIsolatedFork(io, input)
-  if (again.kind === 'unavailable')
-    return { kind: 'unavailable', reason: checkoutFaultOf(again.reason) }
+  if (again.kind === 'unavailable') return forkRefusal(checkoutFaultOf(again.reason), again.detail)
   return isDeepStrictEqual(again.peers, peers)
     ? { kind: 'admitted' }
-    : { kind: 'unavailable', reason: 'fork_peers_unattested' }
+    : forkRefusal('fork_peers_unattested', 'the peers of its bridge changed after its admission')
 }
 
 /** Every registered engine's packaged socket dirs: a fork of ANY universe refuses a mount at or from one of them. */

@@ -25,7 +25,6 @@ import { canaryListenerHosts, canaryUrlHost } from '../../core/config/canary-hos
 import {
   extractTokenFromRequest,
   formatHostForUrl,
-  secondOrderPattern,
   tokenPattern,
 } from './canary-broker-callback.ts'
 import {
@@ -48,7 +47,8 @@ import {
 import {
   buildDnsResponse,
   buildDnsResponseWithAnswer,
-  dnsTypeNames,
+  dnsCallbackTokenOf,
+  dnsTypeNameOf,
   parseDnsQuery,
 } from './canary-broker-dns.ts'
 import {
@@ -588,9 +588,9 @@ export abstract class CanaryBrokerListenerBase {
     try {
       const parsed = parseDnsQuery(msg)
       if (!parsed) return
-      const match = tokenPattern.exec(parsed.qname) ?? secondOrderPattern.exec(parsed.qname)
-      const token = match ? match[0].toLowerCase() : null
-      const queryType = dnsTypeNames[parsed.qtype] ?? `TYPE${parsed.qtype}`
+      const { rawQname, canonicalQname } = parsed
+      const token = dnsCallbackTokenOf(canonicalQname)
+      const queryType = dnsTypeNameOf(parsed.qtype)
       if (token) {
         const now = this.now()
         const rate = this.admitIngress(remoteIp, now)
@@ -598,9 +598,10 @@ export abstract class CanaryBrokerListenerBase {
           respond(buildDnsResponse(msg, parsed, false, this.dnsSinkIp))
           return
         }
-        const source = { kind: 'dns', token, qname: parsed.qname, queryType } as const
+        const peer = { kind: 'unattested', reason: 'missing' } as const
+        const source = { kind: 'dns', token, rawQname, queryType, peer } as const
         const hit = captureEvaluatedProductHit(
-          { ...source, remoteIp: remoteIp ?? '', receivedAtMs: now },
+          { ...source, plans: this.responsePlans, remoteIp: remoteIp ?? '', receivedAtMs: now },
           this.callbackRunId(token),
         )
         this.appendHit(hit, { ipRateLimitChecked: true })
@@ -609,7 +610,7 @@ export abstract class CanaryBrokerListenerBase {
       if (provider) {
         Promise.resolve()
           .then(() =>
-            provider.resolve({ name: parsed.qname, type: parsed.qtype, typeName: queryType }),
+            provider.resolve({ name: canonicalQname, type: parsed.qtype, typeName: queryType }),
           )
           .then(answer => {
             respond(

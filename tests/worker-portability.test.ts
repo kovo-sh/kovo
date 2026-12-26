@@ -18,6 +18,7 @@ import {
   classifyContainerRuntime,
   workerPortabilityPlan,
   type ContainerRuntimeProfile,
+  type ProbeDoc,
 } from '../src/server/runtime/sandbox/container-runtime-profile.ts'
 import { toMountArg, WORKER_UID } from '../src/server/runtime/sandbox/mount-manifest.ts'
 import {
@@ -111,49 +112,78 @@ function realCreateArgs(ipcDir: string): string[] {
   })
 }
 
+const answered = (doc: Record<string, unknown>): ProbeDoc => ({ kind: 'answered', doc })
+const UNANSWERED: ProbeDoc = { kind: 'unanswered', reason: 'timeout' }
+
+function classifiedProfile(
+  info: ProbeDoc,
+  version: ProbeDoc,
+  host = LINUX,
+): ContainerRuntimeProfile {
+  const runtime = classifyContainerRuntime(info, version, host)
+  assert.ok(runtime.kind === 'classified', JSON.stringify(runtime))
+  return runtime.profile
+}
+
 describe('container runtime profile classification', () => {
-  test('Docker-API and Podman documents classify by structure; unreachable / unknown are unprofiled', () => {
-    assert.deepEqual(classifyContainerRuntime(DOCKER_INFO, null, LINUX), profile({}))
+  const docker = answered(DOCKER_ENGINE_VERSION)
+
+  test('Docker-API and Podman documents classify by structure', () => {
+    assert.deepEqual(classifiedProfile(answered(DOCKER_INFO), docker), profile({}))
     assert.deepEqual(
-      classifyContainerRuntime(
-        { ...DOCKER_INFO, SecurityOptions: ['name=rootless', 'name=selinux'] },
-        DOCKER_ENGINE_VERSION,
-        LINUX,
+      classifiedProfile(
+        answered({ ...DOCKER_INFO, SecurityOptions: ['name=rootless', 'name=selinux'] }),
+        docker,
       ),
       profile({ rootless: true, selinux: true }),
     )
     assert.deepEqual(
-      classifyContainerRuntime(PODMAN_ROOTLESS_SELINUX_INFO, null, LINUX),
+      classifiedProfile(answered(PODMAN_ROOTLESS_SELINUX_INFO), UNANSWERED),
       profile({ engine: 'podman', rootless: true, selinux: true }),
+      'a native Podman info names its engine without /version',
     )
-    assert.equal(classifyContainerRuntime(null, PODMAN_ENGINE_VERSION, LINUX), null)
-    assert.equal(classifyContainerRuntime({ ServerVersion: '1' }, null, LINUX), null)
+  })
+
+  test('an unanswered probe or an unknown shape never selects an engine', () => {
+    const classify = (info: ProbeDoc, version: ProbeDoc) =>
+      classifyContainerRuntime(info, version, LINUX)
+    assert.deepEqual(classify(UNANSWERED, answered(PODMAN_ENGINE_VERSION)), {
+      kind: 'unclassified',
+      reason: 'info_unanswered',
+    })
+    assert.deepEqual(classify(answered({ ServerVersion: '1' }), docker), {
+      kind: 'unclassified',
+      reason: 'unrecognized_shape',
+    })
+    assert.deepEqual(classify(answered(DOCKER_INFO), UNANSWERED), {
+      kind: 'unclassified',
+      reason: 'version_unanswered',
+      engineDecidesMounts: false,
+    })
+    assert.deepEqual(classify(answered(DOCKER_STYLE_ROOTLESS_INFO), UNANSWERED), {
+      kind: 'unclassified',
+      reason: 'version_unanswered',
+      engineDecidesMounts: true,
+    })
   })
 
   test('macOS hosts and kernel-mismatched servers are VM-backed', () => {
-    assert.equal(
-      classifyContainerRuntime(DOCKER_INFO, null, { ...LINUX, platform: 'darwin' })?.vmBacked,
-      true,
-    )
-    assert.equal(
-      classifyContainerRuntime({ ...DOCKER_INFO, KernelVersion: '6.10.14-linuxkit' }, null, LINUX)
-        ?.vmBacked,
-      true,
-    )
+    const darwin = { ...LINUX, platform: 'darwin' }
+    assert.equal(classifiedProfile(answered(DOCKER_INFO), docker, darwin).vmBacked, true)
+    const linuxkit = answered({ ...DOCKER_INFO, KernelVersion: '6.10.14-linuxkit' })
+    assert.equal(classifiedProfile(linuxkit, docker).vmBacked, true)
   })
 })
 
 describe('Podman detection via /version (Docker CLI talking to a Podman socket)', () => {
+  const rootlessInfo = answered(DOCKER_STYLE_ROOTLESS_INFO)
+
   test('Docker-style rootless info + `Podman Engine` /version is rootless Podman: keep-id on the podman CLI', () => {
-    const podman = classifyContainerRuntime(
-      DOCKER_STYLE_ROOTLESS_INFO,
-      PODMAN_ENGINE_VERSION,
-      LINUX,
-    )
+    const podman = classifiedProfile(rootlessInfo, answered(PODMAN_ENGINE_VERSION))
     assert.deepEqual(podman, profile({ engine: 'podman', rootless: true, selinux: true }))
     // A raw `/version` body (the socket's own answer, as `kovo doctor` reads it) classifies the same.
     assert.deepEqual(
-      classifyContainerRuntime(DOCKER_STYLE_ROOTLESS_INFO, PODMAN_ENGINE_VERSION.Server, LINUX),
+      classifiedProfile(rootlessInfo, answered(PODMAN_ENGINE_VERSION.Server)),
       podman,
     )
     const plan = workerPortabilityPlan(podman, false)
@@ -161,8 +191,8 @@ describe('Podman detection via /version (Docker CLI talking to a Podman socket)'
   })
 
   test('the identical rootless info from real Docker (or an unknown /version) still fails closed', () => {
-    for (const version of [DOCKER_ENGINE_VERSION, null, { Server: { Components: 'x' } }]) {
-      const docker = classifyContainerRuntime(DOCKER_STYLE_ROOTLESS_INFO, version, LINUX)
+    for (const version of [DOCKER_ENGINE_VERSION, { Server: { Components: 'x' } }]) {
+      const docker = classifiedProfile(rootlessInfo, answered(version))
       assert.deepEqual(docker, profile({ rootless: true, selinux: true }))
       const plan = workerPortabilityPlan(docker, false)
       assert.equal(plan.cli, 'docker')

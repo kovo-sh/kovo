@@ -46,6 +46,7 @@
     "src/server/host-fact-custody-seal.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
+    "src/server/kernel/authz/authz-effect-witness.ts",
     "src/server/kernel/authz/types.ts",
     "src/server/kernel/authz/universe-isolation.ts",
     "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
@@ -382,6 +383,7 @@
     "src/server/kernel/support/negotiation-binding.ts",
     "src/server/kernel/support/object-address-planes.ts",
     "src/server/kernel/support/object-address.ts",
+    "src/server/kernel/support/object-anchor.ts",
     "src/server/kernel/support/object-binding-audience.ts",
     "src/server/kernel/support/object-binding-bracket-credit.ts",
     "src/server/kernel/support/object-binding-bracket.ts",
@@ -1675,6 +1677,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/authz/authz-effect-witness.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/authz/types.ts",
@@ -5888,6 +5898,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/support/object-anchor.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/object-binding-audience.ts",

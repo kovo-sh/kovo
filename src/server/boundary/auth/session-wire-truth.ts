@@ -4,20 +4,25 @@
  * access > unknown > `id_token`. A credential observed for one origin never binds to another.
  *
  * Header classes read the one canonical credential vocabulary (`core/http/credential-headers.ts`) by exact lowercase
- * equality; `Authorization` values parse through the RFC 6750 `bearerToken68` grammar (`core/http/auth-credentials.ts`).
+ * equality; `Authorization` values parse through the one bearer reader (`bearerOf`, `auth-credential-codec.ts`).
  */
 import {
   ANTI_FORGERY_HEADER_NAMES,
   CREDENTIAL_HEADERS,
 } from '../../core/http/credential-headers.ts'
 import { PERSONA_TOKEN_DISCOVERY_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { bearerToken68 } from '../../core/http/auth-credentials.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { indexedDbEntries } from '../custody/indexeddb-records.ts'
 import type { PlaywrightStorageState } from '../custody/vault-types.ts'
-import { bindBearerToOrigin, decodeJwtClaims, isJwtShaped } from './auth-credential-codec.ts'
+import {
+  bearerOf,
+  bindBearerToOrigin,
+  decodeJwtClaims,
+  isJwtShaped,
+} from './auth-credential-codec.ts'
+import { bearerCredentialValue } from './credential-values.ts'
 
 export { isJwtShaped }
 
@@ -50,8 +55,6 @@ function isWireSessionHeader(name: string): boolean {
   return lower === 'cookie' || ANTI_FORGERY_HEADER_NAMES.includes(lower)
 }
 
-/** token68-shaped value of at least 16 chars; no upper bound, so a large bearer is held (and scrubbed) whole. */
-export const OPAQUE_TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,}$/
 export const KIND_RANK: Record<StorageTokenKind, number> = { access: 0, unknown: 1, id: 2 }
 const byKindRank = (a: StorageTokenCandidate, b: StorageTokenCandidate) =>
   KIND_RANK[a.kind] - KIND_RANK[b.kind]
@@ -126,7 +129,7 @@ export function collectStorageTokenCandidates(
       } else if (typeof value === 'string') {
         const trimmed = value.trim()
         const opaqueAccess = () =>
-          classifyStorageToken(keyPath, '') === 'access' && OPAQUE_TOKEN_RE.test(trimmed)
+          classifyStorageToken(keyPath, '') === 'access' && bearerCredentialValue(trimmed) !== null
         if (isJwtShaped(trimmed) || opaqueAccess()) {
           push(keyPath, trimmed)
         } else if (/^[{["]/.test(trimmed)) {
@@ -186,7 +189,7 @@ export function selectWireTruthCredential(
     )
     const bearer = present.find(([name]) => isWireBearerHeader(name))
     if (bearer) {
-      const token = bearerToken68(bearer[1]) ?? bearer[1].trim()
+      const token = bearerOf(bearer[1]) ?? bearer[1].trim()
       out.set(origin, {
         origin,
         source: 'wire_bearer',
@@ -223,7 +226,7 @@ export function wireTruthStorageBearer(params: {
   )
   const priorBearer = headerCI(params.priorHeaders, 'authorization')
   const priorFromStorage = Boolean(
-    priorBearer && priorStorageTokens.has(bearerToken68(priorBearer) ?? ''),
+    priorBearer && priorStorageTokens.has(bearerOf(priorBearer) ?? ''),
   )
   const wire: Record<string, string> = priorFromStorage
     ? Object.fromEntries(
@@ -250,8 +253,8 @@ export function observeWireBearer(
   headers: HeaderBag,
   inScope: (origin: string) => boolean,
 ): string | null {
-  const token = bearerToken68(headerCI(headers, 'authorization'))
-  if (!token || !OPAQUE_TOKEN_RE.test(token)) return null
+  const token = bearerCredentialValue(bearerOf(headerCI(headers, 'authorization')) ?? '')
+  if (token === null) return null
   const origin = URL.canParse(reqUrl) ? new URL(reqUrl).origin : null
   if (origin && inScope(origin))
     sink.set(origin, { ...sink.get(origin), Authorization: `Bearer ${token}` })

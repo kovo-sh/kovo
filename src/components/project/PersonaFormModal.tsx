@@ -179,6 +179,7 @@ export function PersonaFormModal({
     setSelectedStartOrigin,
     setVerifyPath,
     setIdpOriginsText,
+    capturedToken,
     setCapturedToken,
     setImportedStorageStateJson,
     setImportJsonText,

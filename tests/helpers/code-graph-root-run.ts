@@ -43,6 +43,7 @@ export async function runRootOverCorpus(
     timeline,
     runtime: liveHostRuntime,
     repoRoot: rootDir,
+    origins: ['http://127.0.0.1:9'],
     externalReport: null,
     runtimeSpecRows: [],
     listTemplates: () => [],
