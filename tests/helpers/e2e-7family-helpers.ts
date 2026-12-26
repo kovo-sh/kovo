@@ -367,7 +367,7 @@ function castOf(family: Family) {
       outputs.finder = seen
       return finder(family)[seen.length] ?? textReply('report', 'finder done')
     }
-    // The host starts a prover on every open lead, its own wire facts included: only the finder's lead is scripted.
+    // The host starts a prover on every session-authored lead: only the finder's lead is scripted.
     const [board, ...proved] = seen
     if (board === undefined) return bashReply('leads', 'kovo-board leads')
     const id = view.sessionKey.split(':').at(-1)
