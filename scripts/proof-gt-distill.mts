@@ -31,10 +31,12 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
+  DISTILL_RBAC_SUBSTRATES,
   MIGRATED_RBAC_SUBSTRATES,
   RBAC_SUBSTRATES,
 } from '../tests/helpers/quirk-kit/substrates/rbac.ts'
 import {
+  DISTILL_RECORD_SUBSTRATES,
   MIGRATED_RECORD_SUBSTRATES,
   RECORD_SUBSTRATES,
 } from '../tests/helpers/quirk-kit/substrates/records.ts'
@@ -90,6 +92,8 @@ const ACCESS_SUBSTRATES: readonly Substrate[] = [
   ...MIGRATED_RBAC_SUBSTRATES,
   ...OOB_BROWSER_ACCESS_SUBSTRATES,
   ...PROOF_GT_AUTHZ_BUCKET_SUBSTRATES,
+  ...DISTILL_RECORD_SUBSTRATES,
+  ...DISTILL_RBAC_SUBSTRATES,
 ]
 
 // ---- realization + fidelity -----------------------------------------------------------------------------------------
@@ -308,7 +312,9 @@ export async function distill(opts: {
     mapped += 1
     const r = realizeScenario(p.scenario)
     if (r.kind === 'unrealized') bump(outcomes, r.outcome)
-    else realized.set(r.entry.stem, r.entry)
+    // One stem can be recorded confirmed and rejected (the stem excludes status): the credited confirmation decides.
+    else if (realized.get(r.entry.stem)?.scenario.status.kind !== 'active')
+      realized.set(r.entry.stem, r.entry)
   }
   let written = 0
   let alreadyPresent = 0

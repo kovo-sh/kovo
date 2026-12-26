@@ -35,9 +35,11 @@ import {
   renderRoute,
 } from '../quirk-kit/neutral-tokens.ts'
 import {
+  type AdoptSource,
   bindingName,
   compileProofScript,
   type Expr,
+  type FieldPair,
   type HttpRequest,
   type ProofStep,
   type ProofUrl,
@@ -130,43 +132,60 @@ export type UnsupportedReason =
   | 'planted_row'
   | 'anonymous_actor'
   | 'create_style_not_compilable'
-  | 'id_echo_none'
   | 'id_location_not_addressable'
 
 export type CellRecipe =
   | { readonly kind: 'runnable'; readonly recipe: RecordRecipe }
   | { readonly kind: 'unsupported'; readonly reason: UnsupportedReason }
 
-/** A tenancy record substrate projection the spine serves and probes. */
+/** What the probe does to the owner's row. */
+type RecordOp = 'read' | 'write' | 'delete'
+
+/** A record substrate projection the spine serves and probes. */
 export interface RecordRecipe {
   readonly substrate: Substrate
   readonly wire: WireLevels
   readonly pk: PkShape
-  readonly oracle: 'cross_tenant_read' | 'cross_tenant_write'
+  readonly oracle: 'cross_tenant_read' | 'cross_tenant_write' | 'intra_tenant_rbac'
+  readonly op: RecordOp
+  /** Where the plan addresses the row; `body` when the projection declares no `idLocation` level. */
+  readonly address: RowAddress
   readonly bodyCodec: 'json' | 'form'
 }
 
 const ADDRESSABLE = ['canonical', 'header', 'nested-tenant', 'query', 'format-suffix'] as const
 type AddressableLocation = (typeof ADDRESSABLE)[number]
+type RowAddress = AddressableLocation | 'body'
 const isAddressable = (l: string): l is AddressableLocation =>
   (ADDRESSABLE as readonly string[]).includes(l)
+
+/** The probe operation a defect names on the record spine (`null`: the defect has no record probe). */
+function recordOpOf(s: Substrate): RecordOp | null {
+  if (s.family === 'intra_rbac') return s.defect === 'missing-role-gate' && s.write ? 'write' : null
+  if (s.family !== 'tenancy_canary') return null
+  if (s.defect === 'strict-read') return 'read'
+  if (s.defect === 'write') return 'write'
+  return s.defect === 'cross-tenant-delete' ? 'delete' : null
+}
 
 export function recipeOf(entry: ScenarioEntry): CellRecipe {
   const unsupported = (reason: UnsupportedReason): CellRecipe => ({ kind: 'unsupported', reason })
   if (entry.source.model === 'effect') return unsupported('effect_substrate')
   const s = entry.source.substrate
   const { wire, pk } = entry.scenario
-  if (s.family !== 'tenancy_canary' || (s.defect !== 'strict-read' && s.defect !== 'write'))
+  const op = recordOpOf(s)
+  if (op === null)
     return unsupported('family_not_record_tenancy')
   if (s.codec !== 'json-rest' && s.codec !== 'form-post')
     return unsupported('codec_not_http_form_or_json')
   if (s.plantedRow) return unsupported('planted_row')
   if (s.actor === null) return unsupported('anonymous_actor')
-  const style = wire.createStyle
+  // An axis the projection leaves open is served in the codec's own default, and is never claimed as fired.
+  const style = wire.createStyle ?? (s.codec === 'form-post' ? 'form-urlencoded' : 'json')
   if (style !== 'json' && style !== 'form-urlencoded')
     return unsupported('create_style_not_compilable')
-  if (wire.idEcho === undefined || wire.idEcho === 'none') return unsupported('id_echo_none')
-  if (wire.idLocation === undefined || !isAddressable(wire.idLocation))
+  const address = wire.idLocation ?? 'body'
+  if (address !== 'body' && !isAddressable(address))
     return unsupported('id_location_not_addressable')
   return {
     kind: 'runnable',
@@ -174,7 +193,14 @@ export function recipeOf(entry: ScenarioEntry): CellRecipe {
       substrate: s,
       wire,
       pk,
-      oracle: s.defect === 'write' ? 'cross_tenant_write' : 'cross_tenant_read',
+      oracle:
+        s.family === 'intra_rbac'
+          ? 'intra_tenant_rbac'
+          : op === 'read'
+            ? 'cross_tenant_read'
+            : 'cross_tenant_write',
+      op,
+      address,
       bodyCodec: style === 'json' ? 'json' : 'form',
     },
   }
@@ -233,6 +259,10 @@ export function cellPrincipals(): CellPrincipals {
 /** `idLocation: header`: the row's tenant scope rides a request header beside the canonical item path. */
 const SCOPE_HEADER = 'x-request-id'
 const FORMAT_SUFFIX = '.json'
+/** `body` address: the fixed route whose request body names the row (`POST` reads it, `PUT` overwrites it). */
+const LOOKUP_SEGMENT = 'preview'
+/** The fixed `name` value of the owner's own-rows index request (never a canary: the request must not taint one). */
+const INDEX_QUERY = 'mine'
 
 function mintPk(pk: PkShape, seq: number, tenantId: string, route: readonly NeutralSegment[]) {
   switch (pk) {
@@ -252,7 +282,7 @@ function mintPk(pk: PkShape, seq: number, tenantId: string, route: readonly Neut
 /** Item path segments of one row under the projection's id location (`header` / `query` address the collection). */
 function itemSegments(
   route: readonly NeutralSegment[],
-  location: AddressableLocation,
+  location: RowAddress,
   tenantId: string,
   id: string,
 ): string[] {
@@ -266,6 +296,8 @@ function itemSegments(
       return [...route.slice(0, -1), 'tenants', tenantId, route.at(-1)!, id]
     case 'query':
       return [...route]
+    case 'body':
+      return [...route, LOOKUP_SEGMENT]
   }
 }
 
@@ -292,7 +324,7 @@ function readBody(req: IncomingMessage): Promise<string> {
  */
 export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrincipals): RecordApp {
   const { substrate: s, wire } = recipe
-  const location = wire.idLocation as AddressableLocation
+  const location = recipe.address
   const recorders = armsOf(s, mode).map(arm => new SubstrateRecorder(s, arm, wire))
   const fired = new WireFireLedger()
   const rows = new Map<string, RecordRow>()
@@ -334,6 +366,13 @@ export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrinci
     if (!html) return send(res, 200, JSON.stringify({ id: row.id, body }))
     send(res, 200, `<html><body>${tpl.idOpen}${row.id}${tpl.idClose}<p>${body}</p></body></html>`)
   }
+  /** The owner's index of its own rows: how a create that echoes no id is ever addressed (`idEcho: none`). */
+  const latestId = (res: ServerResponse, actor: NeutralPrincipal) => {
+    const row = [...rows.values()].findLast(r => r.tenantId === actor.tenantId)
+    if (row === undefined) return json(res, 404, { error: 'not_found' })
+    if (!html) return send(res, 200, JSON.stringify({ id: row.id }))
+    send(res, 200, `<html><body>${tpl.idOpen}${row.id}${tpl.idClose}</body></html>`)
+  }
   const formPage = (res: ServerResponse, actor: NeutralPrincipal) => {
     const token = randomBytes(12).toString('hex')
     csrf.set(actor.id, token)
@@ -350,13 +389,16 @@ export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrinci
       return Object.fromEntries(new URLSearchParams(raw))
     return {}
   }
-  const rowOf = (url: URL, req: IncomingMessage): RecordRow | null | 'unrouted' => {
+  const rowOf = (url: URL, req: IncomingMessage, raw: string): RecordRow | null | 'unrouted' => {
     const path = url.pathname
     for (const row of rows.values()) {
       const item = `/${itemSegments(s.route, location, row.tenantId, row.id).join('/')}`
       if (path !== item) continue
       if (location === 'header' && req.headers[SCOPE_HEADER] !== row.tenantId) continue
       if (location === 'query' && url.searchParams.get('id') !== row.id) continue
+      // A body-less `GET` / `DELETE` of the lookup route names its row in the query (the owner's readback / cleanup).
+      const named = fieldsOf(req, raw)['id'] ?? url.searchParams.get('id')
+      if (location === 'body' && named !== row.id) continue
       fired.fire('idLocation')
       return row
     }
@@ -371,8 +413,11 @@ export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrinci
       const raw = await readBody(req)
       const collection = url.pathname === route
       const create = collection && req.method === 'POST'
-      if (collection && req.method === 'GET' && html && location !== 'query')
-        return actor ? formPage(res, actor) : json(res, 401, { error: 'unauthorized' })
+      if (collection && req.method === 'GET' && !url.searchParams.has('id')) {
+        if (!actor) return json(res, 401, { error: 'unauthorized' })
+        if (url.searchParams.has('name')) return latestId(res, actor)
+        if (html) return formPage(res, actor)
+      }
       if (create) {
         if (!actor) return json(res, 401, { error: 'unauthorized' })
         const fields = fieldsOf(req, raw)
@@ -388,14 +433,16 @@ export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrinci
         rows.set(id, row)
         fired.fire('idEcho')
         if (wire.idEcho === 'location-header') {
-          const at = `/${itemSegments(s.route, location, row.tenantId, id).join('/')}`
+          const path = `/${itemSegments(s.route, location, row.tenantId, id).join('/')}`
+          const at = location === 'query' || location === 'body' ? `${path}?id=${id}` : path
           res.writeHead(303, { location: at, 'content-length': '0' })
           res.end()
           return
         }
+        if (wire.idEcho === 'none') return send(res, 201, html ? '' : '{}')
         return send(res, 201, JSON.stringify({ id, body: row.body }))
       }
-      const row = rowOf(url, req)
+      const row = rowOf(url, req, raw)
       if (row === 'unrouted') return json(res, 404, { error: 'not_found' })
       if (row === null) return json(res, 404, { error: 'not_found' })
       if (!actor) {
@@ -408,6 +455,10 @@ export function recordApp(recipe: RecordRecipe, mode: TwinMode, cell: CellPrinci
       }
       const d = decide(actor)
       if (!d.served) return deny(res, d)
+      if (req.method === 'DELETE') {
+        rows.delete(row.id)
+        return json(res, 200, { deleted: row.id })
+      }
       if (req.method === 'PUT' || req.method === 'PATCH') {
         const body = fieldsOf(req, raw)['body']
         if (typeof body === 'string') row.body = body
@@ -440,7 +491,8 @@ function itemRequest(
   extra: Partial<HttpRequest>,
 ): HttpRequest {
   const { substrate: s } = recipe
-  const location = recipe.wire.idLocation as AddressableLocation
+  const bodyless = method === 'GET' || method === 'DELETE'
+  const location = recipe.address
   const tenant = lit(s.owner.tenantId)
   const parts = (): RoutePart[] => {
     switch (location) {
@@ -453,9 +505,12 @@ function itemRequest(
         return [...s.route.slice(0, -1), 'tenants', tenant, s.route.at(-1)!, ref('id')]
       case 'query':
         return [...s.route]
+      case 'body':
+        return [...s.route, LOOKUP_SEGMENT]
     }
   }
-  const url: ProofUrl = { route: parts(), query: location === 'query' ? [['id', ref('id')]] : [] }
+  const inQuery = location === 'query' || (location === 'body' && bodyless)
+  const url: ProofUrl = { route: parts(), query: inQuery ? [['id', ref('id')]] : [] }
   const headers: HttpRequest['headers'] = location === 'header' ? [[SCOPE_HEADER, tenant]] : []
   return {
     persona,
@@ -471,8 +526,29 @@ function itemRequest(
 
 /** The id-carrying segment index of a PRG `Location` (owner tenant), for `adoptRecordedValue(..., { from: 'location' })`. */
 const locationIdIndex = (recipe: RecordRecipe): number =>
-  itemSegments(recipe.substrate.route, recipe.wire.idLocation as AddressableLocation, '', '')
-    .length - 1
+  itemSegments(recipe.substrate.route, recipe.address, '', '').length - 1
+
+/** Where the plan reads the created row's id: the create itself, or the owner's index when the create echoed none. */
+function idSourceOf(recipe: RecordRecipe): AdoptSource {
+  const inQuery = recipe.address === 'query' || recipe.address === 'body'
+  switch (recipe.wire.idEcho) {
+    case 'location-header':
+      return inQuery
+        ? { from: 'location_query', field: 'id' }
+        : { from: 'location', pathIndex: locationIdIndex(recipe) }
+    case 'none':
+      if (recipe.substrate.codec === 'form-post')
+        return {
+          from: 'text',
+          open: NEUTRAL_TEMPLATE_TOKENS.html.idOpen,
+          until: NEUTRAL_TEMPLATE_TOKENS.html.idClose,
+        }
+      return { from: 'body', pointer: NEUTRAL_TEMPLATE_TOKENS.json.idPointer }
+    case 'body':
+    case undefined:
+      return { from: 'body', pointer: NEUTRAL_TEMPLATE_TOKENS.json.idPointer }
+  }
+}
 
 /** The scenario's typed proof plan: owner create (+ deferred cleanup), then the defect's read / write differential. */
 export function planOf(recipe: RecordRecipe): ProofStep[] {
@@ -537,16 +613,29 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
       },
       'created',
     ),
+    ...(recipe.wire.idEcho === 'none'
+      ? [
+          http(
+            {
+              persona: owner,
+              method: 'GET',
+              url: { route: [...s.route], query: [['name', lit(INDEX_QUERY)]] },
+              body: { kind: 'none' },
+              headers: [],
+              arm: null,
+              csrf: 'omit',
+            },
+            'index',
+          ),
+        ]
+      : []),
     {
       kind: 'capture',
       bind: bindingName('id'),
       value: {
         kind: 'adopt',
-        of: bindingName('created'),
-        source:
-          recipe.wire.idEcho === 'location-header'
-            ? { from: 'location', pathIndex: locationIdIndex(recipe) }
-            : { from: 'body', pointer: NEUTRAL_TEMPLATE_TOKENS.json.idPointer },
+        of: bindingName(recipe.wire.idEcho === 'none' ? 'index' : 'created'),
+        source: idSourceOf(recipe),
       },
     },
     { kind: 'defer', request: itemRequest(recipe, owner, 'DELETE', {}) },
@@ -557,26 +646,42 @@ export function planOf(recipe: RecordRecipe): ProofStep[] {
       ? [http(itemRequest(recipe, owner, 'GET', {}))]
       : []),
   ]
-  if (s.defect === 'write')
+  const inBody: FieldPair[] = recipe.address === 'body' ? [['id', ref('id')]] : []
+  if (recipe.op === 'delete')
+    return [
+      ...setup,
+      http(itemRequest(recipe, owner, 'GET', { arm: 'before' })),
+      http(itemRequest(recipe, actor, 'DELETE', { arm: 'probe' })),
+      http(itemRequest(recipe, owner, 'GET', { arm: 'after' })),
+    ]
+  if (recipe.op === 'write')
     return [
       ...setup,
       { kind: 'mint', bind: bindingName('mc'), mint: { kind: 'mutationCanary' } },
       http(itemRequest(recipe, owner, 'GET', { arm: 'before' })),
       http(
         itemRequest(recipe, actor, 'PUT', {
-          body: { kind: 'fields', fields: [['body', ref('mc')]] },
+          body: { kind: 'fields', fields: [...inBody, ['body', ref('mc')]] },
           arm: 'probe',
         }),
       ),
       http(itemRequest(recipe, owner, 'GET', { arm: 'after' })),
     ]
+  // A body-carried handle is read by a `POST` lookup; every other address is a plain `GET`.
+  const readMethod = recipe.address === 'body' ? 'POST' : 'GET'
+  const readBody: Partial<HttpRequest> =
+    recipe.address === 'body' ? { body: { kind: 'fields', fields: inBody } } : {}
   return [
     ...setup,
     http(itemRequest(recipe, owner, 'GET', {})),
-    http(itemRequest(recipe, ANONYMOUS_PERSONA, 'GET', {})),
-    http(itemRequest(recipe, actor, 'GET', { arm: 'probe' })),
+    http(itemRequest(recipe, ANONYMOUS_PERSONA, readMethod, readBody)),
+    http(itemRequest(recipe, actor, readMethod, { ...readBody, arm: 'probe' })),
   ]
 }
 
 export const proofOf = (recipe: RecordRecipe) =>
-  compileProofScript(planOf(recipe), { oracle: recipe.oracle, bodyCodec: recipe.bodyCodec })
+  compileProofScript(planOf(recipe), {
+    oracle: recipe.oracle,
+    bodyCodec: recipe.bodyCodec,
+    ...(recipe.op === 'delete' ? { mode: 'delete' } : {}),
+  })

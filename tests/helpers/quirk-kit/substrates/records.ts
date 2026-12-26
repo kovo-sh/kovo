@@ -448,6 +448,43 @@ export const RECORD_SUBSTRATES: readonly Substrate[] = [
 ]
 
 /**
+ * Record shapes recorded Proof-GT captures project onto that no registry substrate serves. Distiller-only: they seed
+ * no registry record until `proof-gt-distill --write` publishes a fidelity-passing scenario.
+ */
+export const DISTILL_RECORD_SUBSTRATES: readonly Substrate[] = [
+  // A form row the foreign peer overwrites (the HTML twin of `CROSS_TENANT_WRITE`).
+  {
+    ...PRG_ROTATING_CSRF,
+    defect: DEFECT.write,
+    write: true,
+    twins: [DELTA.tenant_scoped_query],
+  },
+  // A foreign peer (no tenant-admin escalation) deletes the owner's row.
+  {
+    ...CROSS_TENANT_DELETE,
+    roles: TOPOLOGY.two_tenant_peers,
+    twins: [DELTA.tenant_scoped_query],
+  },
+  // A same-tenant outsider reads / overwrites a resource-scoped form row.
+  {
+    ...PRG_ROTATING_CSRF,
+    roles: TOPOLOGY.owner_outsider,
+    actor: PRINCIPAL.a_member,
+    ownerOnly: true,
+    twins: [DELTA.owner_predicate],
+  },
+  {
+    ...PRG_ROTATING_CSRF,
+    defect: DEFECT.write,
+    roles: TOPOLOGY.owner_outsider,
+    actor: PRINCIPAL.a_member,
+    write: true,
+    ownerOnly: true,
+    twins: [DELTA.owner_predicate],
+  },
+]
+
+/**
  * The kernel-confirmed record patterns of the retired legacy OSS TP corpus, one closed projection each (in order:
  * cross-tenant write delta, draft visibility denied on the wire, JSON cross-tenant read, PRG HTML cross-tenant read,
  * PRG numeric-prefix Location).

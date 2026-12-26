@@ -249,6 +249,17 @@ export const RBAC_SUBSTRATES: readonly Substrate[] = [
   MISSING_AUTH,
 ]
 
+/** Distiller-only role shape no registry substrate serves: the admin-only write of `RBAC_TWO_ROLE` over HTML forms. */
+export const DISTILL_RBAC_SUBSTRATES: readonly Substrate[] = [
+  {
+    ...RBAC_TWO_ROLE,
+    codec: CODEC.form_post,
+    route: [SEG.admin, SEG.forms],
+    fields: [FIELD.csrf, FIELD.body],
+    twins: [DELTA.role_gate],
+  },
+]
+
 /**
  * The kernel-confirmed RBAC patterns of the retired legacy OSS TP corpus, one closed projection each (in order:
  * intra-tenant role self-elevation write, same-tenant refused-then-done on an alternate form route).
