@@ -119,7 +119,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
       assert.deepEqual(req.forkDial, {
         forkId: h.forks[0],
         loopbackOrigin: FORK_ORIGIN,
-        canonicalOrigin: ORIGIN,
+        canonicalOrigin: ORIGIN, s0Epoch: null,
       })
     }
   })
@@ -185,7 +185,7 @@ describe('P5C fork wire scope: every round send rides the fork or fails closed',
     const forkDial = {
       forkId: 'kovo_fork_a1',
       loopbackOrigin: FORK_ORIGIN,
-      canonicalOrigin: ORIGIN,
+      canonicalOrigin: ORIGIN, s0Epoch: null,
     }
     assert.ok(brokerForkDialOf({ origin: ORIGIN, forkDial }))
     assert.throws(() => brokerForkDialOf({ origin: SECOND, forkDial }), /canonical target origin/)

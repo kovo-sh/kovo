@@ -45,6 +45,8 @@ import {
   RUN_SHARED_COOLDOWN_POLICY,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
+import { checkStreamDropEpisode } from './provider-contracts.ts'
+import { latencyMedian, latencyP99 } from './provider-latency.ts'
 
 export type ProviderCircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN'
 
@@ -311,21 +313,6 @@ function classifyFailure(
   )
     return 'stall'
   return 'retryable'
-}
-
-/** Nearest-rank p99 of latency samples (`null` when none were observed). */
-function latencyP99(samples: readonly number[]): number | null {
-  if (!samples.length) return null
-  const sorted = [...samples].sort((a, b) => a - b)
-  return sorted[Math.max(0, Math.ceil(sorted.length * 0.99) - 1)] ?? null
-}
-
-/** Median of latency samples (`null` when none were observed). */
-function latencyMedian(samples: readonly number[]): number | null {
-  if (!samples.length) return null
-  const sorted = [...samples].sort((a, b) => a - b)
-  const mid = sorted.length >> 1
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
 }
 
 function emptyRecord(): ProviderCircuitRecord {
@@ -862,6 +849,12 @@ export class ProviderCircuitBreakerRouter {
       now,
     )
     const streak = prior ? prior.count + 1 : 1
+    if (streakKind === 'stream_drop')
+      checkStreamDropEpisode({
+        strikes: streak - (prior?.count ?? 0),
+        demotions: events.filter(e => e.kind === 'demoted').length,
+        failbackPolicy: this.config.failback !== null,
+      })
     rec.kindStreak = { kind: streakKind, count: streak, lastAtMs: now }
     if (rec.state === 'OPEN') return events
     // The one-stall p99 bypass needs a stall that reached `stallTimeoutMs`: a shorter transient blip only demotes.

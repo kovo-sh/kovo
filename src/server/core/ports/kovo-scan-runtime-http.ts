@@ -117,6 +117,8 @@ export interface RuntimeForkDial {
   readonly forkId: string
   readonly loopbackOrigin: string
   readonly canonicalOrigin: string
+  /** The attested `S_0` the fork was cloned from, shared by its sibling forks; `null`: its attestation was not read. */
+  readonly s0Epoch: string | null
 }
 
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */

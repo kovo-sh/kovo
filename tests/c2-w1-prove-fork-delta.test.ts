@@ -401,7 +401,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
     fork: {
       forkId: fork.forkId,
       loopbackOrigin: fork.origin,
-      canonicalOrigin: 'http://127.0.0.1:4201',
+      canonicalOrigin: 'http://127.0.0.1:4201', s0Epoch: null,
     },
   } as const
 
@@ -415,7 +415,7 @@ describe('RoundUniverseState: one exhaustive universe per round', () => {
 
   it('a proof fork settles on its own dial and DB, then is spent: no hop reaches live again', async () => {
     const state = { fork: newSharedRoundForkLedger() }
-    const checkout = Promise.resolve({ kind: 'forked', fork } as const)
+    const checkout = Promise.resolve({ kind: 'forked', fork, s0Epoch: null } as const)
     state.fork.explore = { kind: 'fork_on_first_hop', checkout }
     state.fork.universe = {
       ...{ kind: 'prove_auto_fork', entry: 'auto', fork, dial },
@@ -462,7 +462,7 @@ describe('warm pods serve explore rounds only', () => {
     const state = { fork: newSharedRoundForkLedger(), exchanges: [] }
     state.fork.explore = {
       kind: 'fork_on_first_hop',
-      checkout: Promise.resolve({ kind: 'forked', fork: warm } as const),
+      checkout: Promise.resolve({ kind: 'forked', fork: warm, s0Epoch: null } as const),
     }
     const core = {
       ...{ forkUniverse: { kind: 'unavailable', reason: 'test' }, onCounter: undefined },

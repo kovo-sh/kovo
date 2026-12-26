@@ -69,7 +69,7 @@ async function openRun(t: TestContext) {
   const app = await startApp(t, 'live')
   const fork = await startApp(t, 'fork')
   const { origin } = app
-  const forkDial = { forkId: 'fork-a', loopbackOrigin: fork.origin, canonicalOrigin: origin }
+  const forkDial = { forkId: 'fork-a', loopbackOrigin: fork.origin, canonicalOrigin: origin, s0Epoch: null }
   let logins = 0
   const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],

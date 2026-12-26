@@ -9,6 +9,7 @@
  * learns it as before.
  */
 import type { SessionExpirySignal } from '../auth/session-liveness.ts'
+import { lostInClone, noteForkLogin } from '../auth/fork-session-contracts.ts'
 import type { PersonaRecoveryOutcome } from './broker-reauth-recovery.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
 import type { PersonaSessionSentinel } from './persona-session-sentinel.ts'
@@ -17,6 +18,9 @@ import { exchangeSessionEnd, sessionExpiryTrigger } from './persona-custody-host
 
 /** Storage event: a fork's own re-login failed; the exchange is no evidence and the live session is untouched. */
 const FORK_RELOGIN_FAILED_EVENT = 'broker.fork_session.relogin_failed'
+
+/** Storage event and counter: the run's other forks of this `S_0` sign the persona in before its first hop. */
+export const FORK_LOGIN_LATCHED_EVENT = 'broker.persona_auth.fork_epoch_login_latched'
 
 /** Recover an expired fork login (single-flighted per fork, persona and origin); `null` when no refresh applies. */
 export async function runForkSessionSentinel(
@@ -37,6 +41,7 @@ export async function runForkSessionSentinel(
   if (flight.kind === 'aborted') return { kind: 'aborted' }
   const { result, joined } = flight
   if (result.kind === 'recovered' && joined) x.clearJar(result.rebuilt)
+  noteBounceOutcome(x, signal, result)
   if (result.kind === 'failed' && result.errorClass !== null)
     host.event(
       FORK_RELOGIN_FAILED_EVENT,
@@ -44,6 +49,28 @@ export async function runForkSessionSentinel(
       { persona: exchange.handle, template: exchange.template, error: result.errorClass },
     )
   return result
+}
+
+/** Teach the fork's siblings what its settled re-login says about the clone (`forkRefreshTrigger` admitted the hop). */
+function noteBounceOutcome(
+  x: PersonaSessionSentinel,
+  signal: SessionExpirySignal,
+  result: PersonaRecoveryOutcome,
+): void {
+  const { exchange, forkLogin, host } = x
+  if (result.kind === 'aborted') return
+  const healed = result.kind === 'recovered'
+  const error = result.kind === 'failed' ? result.errorClass : null
+  noteForkLogin({ healed, latched: false, status: exchange.status, error })
+  if (!healed || forkLogin === null || !forkLogin.rodeShared) return
+  if (x.callerRevocation || !lostInClone(signal)) return
+  const { latches, s0Epoch } = forkLogin
+  if (latches.latch({ runId: exchange.runKey, s0Epoch, personaHandle: exchange.handle }))
+    host.event(
+      FORK_LOGIN_LATCHED_EVENT,
+      `Forks of this target drop the session of persona "${exchange.handle}": siblings sign in first.`,
+      { persona: exchange.handle, status: exchange.status, reason: signal.reason },
+    )
 }
 
 function forkRefreshTrigger(x: PersonaSessionSentinel, signal: SessionExpirySignal) {

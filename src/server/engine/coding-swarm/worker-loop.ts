@@ -667,7 +667,7 @@ class MinimalCodingWorker {
         const where = url.origin === targetOrigin ? '' : url.origin
         op = `${ex.method.toUpperCase()} ${where}${url.pathname}`
       } else this.counter('kovo_run.unparsable_exchange_path')
-      tallyLedgerSend(ledger, ex.persona, ex.status, op)
+      tallyLedgerSend(ledger, ex.persona, ex.status, op, ex.redirectLocationTemplate ?? null)
     }
   }
 

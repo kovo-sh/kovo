@@ -113,7 +113,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       exchangeId: 'x1',
       req: {
         roundMints: [SLUG],
-        forkDial: { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:9', canonicalOrigin: APP },
+        forkDial: { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:9', canonicalOrigin: APP, s0Epoch: null },
       },
     })
     assert.deepEqual(hop, {

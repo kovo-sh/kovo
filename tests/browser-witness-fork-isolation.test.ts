@@ -108,7 +108,7 @@ async function startCopy(t: TestContext, name: string, sibling = 'http://127.0.0
 const dialOf = (forkId: string, fork: string, live: string): RuntimeForkDial => ({
   forkId,
   loopbackOrigin: fork,
-  canonicalOrigin: live,
+  canonicalOrigin: live, s0Epoch: null,
 })
 const forkOf = (dial: RuntimeForkDial): LoginUniverse => ({ kind: 'fork', dial })
 

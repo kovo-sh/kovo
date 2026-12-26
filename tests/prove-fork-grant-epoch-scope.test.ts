@@ -353,7 +353,7 @@ describe('the epoch filter reads one universe', () => {
         kind: 'fork_settling',
         entry: 'auto',
         fork,
-        dial: forkHopDialOf('probe', fork, ORIGIN),
+        dial: forkHopDialOf('probe', fork, ORIGIN, null),
         roles: { witnesses, close: () => undefined },
         epochs: new OriginStateEpochLedger(() => undefined),
       },

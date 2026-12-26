@@ -88,7 +88,7 @@ describe('P5C canonical-origin fork dial on the broker', () => {
   const dial = {
     forkId: 'kovo_fork_00000000000000a1',
     loopbackOrigin: 'http://127.0.0.1:4200',
-    canonicalOrigin: logical,
+    canonicalOrigin: logical, s0Epoch: null,
   }
 
   it('dials the fork forwarder while Host / Origin / Referer stay canonical', () => {

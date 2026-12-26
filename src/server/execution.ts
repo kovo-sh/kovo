@@ -166,7 +166,7 @@ export function createBroker(options: {
       const method = (options?.method ?? 'GET').toUpperCase()
       return exchangeHttp1({
         open: onResponse => httpRequest(fixture, { method, headers, signal, agent: false }, onResponse),
-        method, body: options?.body, signal, abortReason: wireAbortReason, tlsOf: null, label: 'Fixture HTTP/1.1 response',
+        method, body: options?.body, signal, abortReason: wireAbortReason, tlsOf: null, pinned: null, label: 'Fixture HTTP/1.1 response',
         read: options?.readBody === false
           ? { kind: 'skip' }
           : {

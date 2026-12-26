@@ -128,7 +128,7 @@ async function harness(t: TestContext) {
   const dial: RuntimeForkDial = {
     forkId: 'fork-9f2c',
     loopbackOrigin: forkServer.origin,
-    canonicalOrigin: origin,
+    canonicalOrigin: origin, s0Epoch: null,
   }
   const send = async (who: Who, universe: 'canonical' | 'fork') => {
     const req: V9EngineHttpRequest = {

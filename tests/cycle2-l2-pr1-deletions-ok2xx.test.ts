@@ -101,9 +101,9 @@ describe('surviving attempt groups', () => {
 describe('one ok2xxOps writer', () => {
   it('tallyLedgerSend records an op only on a 2xx that names one', () => {
     const ledger = createSwarmRunLedger()
-    assert.equal(tallyLedgerSend(ledger, 'alice', 200, 'GET /a'), true)
-    assert.equal(tallyLedgerSend(ledger, 'alice', 201, null), true)
-    assert.equal(tallyLedgerSend(ledger, 'bob', 403, 'GET /b'), false)
+    assert.equal(tallyLedgerSend(ledger, 'alice', 200, 'GET /a', null), true)
+    assert.equal(tallyLedgerSend(ledger, 'alice', 201, null, null), true)
+    assert.equal(tallyLedgerSend(ledger, 'bob', 403, 'GET /b', null), false)
     assert.deepEqual([ledger.sends, ledger.sends2xx, ledger.sends403], [3, 2, 1])
     assert.deepEqual([...ledger.ok2xxOps], ['GET /a'])
   })

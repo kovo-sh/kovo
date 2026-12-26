@@ -17,7 +17,7 @@ import {
   resolveOracleRoute,
   routeSettlesNonAuthz,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
-import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { foldOutcome, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from './swarm-proof-api-preamble.ts'
 
 /** Host broker exchange-id response header (the fact-log id of the recorded hop). */
@@ -67,7 +67,7 @@ export interface SwarmFloorLedger {
   sends2xx: number
   /** Sends the target answered HTTP 403 (the Root's `status_403` share). */
   sends403: number
-  /** Sends per persona and their HTTP 401 answers (the Root's `persona_auth_401_rate` fact). */
+  /** Sends per persona, their HTTP 401 answers and their sign-in redirects (`persona_401`, `persona_login_redirect`). */
   readonly sendsByPersona: Map<string, PersonaStatusCount>
   readonly ok2xxOps: Set<string>
   readonly confirmedByOracle: Record<string, number>
@@ -87,17 +87,19 @@ export const emptySendTally = (): Pick<
 
 /**
  * Fold one brokered send into the run ledger's send tallies; true when it was a 2xx, which also records `op` (its
- * `METHOD /path` key; `null`: a send that names no surface op) in `ok2xxOps`.
+ * `METHOD /path` key; `null`: a send that names no surface op) in `ok2xxOps`. `location` is the scrubbed target of a `3xx`.
  */
 export function tallyLedgerSend(
   ledger: SwarmFloorLedger,
   persona: string,
   status: number,
   op: string | null,
+  location: string | null,
 ): boolean {
   ledger.sends += 1
-  foldPersonaSend(ledger.sendsByPersona, persona, status)
-  const outcome = foldStatus(status)
+  const responseHeaders = location === null ? null : { location }
+  const outcome = foldOutcome({ status, responseHeaders }, { envelope: false })
+  foldPersonaSend(ledger.sendsByPersona, persona, outcome)
   if (outcome.kind === 'forbidden') ledger.sends403 += 1
   const ok = outcomeIsOk(outcome)
   if (ok) {

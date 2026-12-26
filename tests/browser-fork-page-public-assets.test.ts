@@ -57,7 +57,7 @@ async function loadScript(origin: string) {
     abort: async () => void (answer = 'refused'),
     fulfill: async res => void (answer = String(res.body)),
   }
-  const forkDial = { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:41001', canonicalOrigin: LIVE }
+  const forkDial = { forkId: 'f1', loopbackOrigin: 'http://127.0.0.1:41001', canonicalOrigin: LIVE, s0Epoch: null }
   const site: WireTapSite = {
     ...{ broker, tier: 3, allowLocalLab: true, assetScope: { origins: [CDN, ALIAS] } },
     grant: {
@@ -93,7 +93,7 @@ test('a page may fork exactly where the proxy can dial a fork of its target', ()
     ['https://app-a.test', false],
   ] as const) {
     const canonicalOrigin = `${host}:4100`
-    const dial = { forkId: 'f1', loopbackOrigin: `${host}:41001`, canonicalOrigin }
+    const dial = { forkId: 'f1', loopbackOrigin: `${host}:41001`, canonicalOrigin, s0Epoch: null }
     assert.equal(forkServableOrigin(canonicalOrigin), servable, host)
     assert.equal(createLoopbackTargetDial(dial) !== null, servable, host)
   }

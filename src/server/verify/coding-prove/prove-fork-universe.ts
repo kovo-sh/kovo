@@ -43,6 +43,7 @@ import {
   FORK_COUNTER,
   hasServedFork,
   heldForForkWait,
+  s0EpochOf,
   type ForkCheckout,
 } from './prove-fork-checkout.ts'
 import { enterForkSentinels, leaveForkSentinels } from './prove-fork-sentinel.ts'
@@ -350,7 +351,7 @@ async function exploreHopDialOf(
     enterForkSentinels(ledger.sentinels, out.fork)
     ledger.universe = {
       kind: 'explore_fork',
-      dial: forkHopDialOf('explore', out.fork, core.targetOrigin),
+      dial: forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch),
     }
   }
   return roundHopDialOf(state, origin)
@@ -366,9 +367,11 @@ async function checkoutExploreFork(
     core.warmExploreForks.take(state.caller, signal),
   )
   const out =
-    idle === null ? await checkoutFork(core, state) : ({ kind: 'forked', fork: idle } as const)
+    idle === null
+      ? await checkoutFork(core, state)
+      : ({ kind: 'forked', fork: idle, s0Epoch: await s0EpochOf(core, signal) } as const)
   if (out.kind !== 'forked') return out
-  return { kind: 'forked', fork: await core.warmExploreForks.leaseTo(state, out.fork, signal) }
+  return { ...out, fork: await core.warmExploreForks.leaseTo(state, out.fork, signal) }
 }
 
 /**
@@ -482,9 +485,9 @@ async function onFork<T>(
     core.onCounter?.(`${FORK_COUNTER}.unavailable`)
     throw forkMisuse(entry, `fork_unavailable — ${checkout.reason}`, usage, 'fork_unavailable')
   }
-  const { fork } = checkout
+  const { fork, s0Epoch } = checkout
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
-  const dial = forkHopDialOf(role, fork, core.targetOrigin)
+  const dial = forkHopDialOf(role, fork, core.targetOrigin, s0Epoch)
   try {
     enterForkSentinels(state.fork.sentinels, fork)
     setScopeDial(state.fork, dial)
