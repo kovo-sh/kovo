@@ -14,6 +14,7 @@ import {
   type CrossSitePageRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const ORIGIN = 'http://kovo-xs-0a1b2c3d.invalid'
@@ -57,9 +58,11 @@ async function deliveryAfter(twinDrain: WitnessDrain) {
     page: { goto: async () => null },
     drain: async () => twinDrain,
     close: async () => void (closed += 1),
-    exchanges: () => [],
-    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [] }) },
-    popupWitnesses: () => [],
+    wireLog: losslessWire([]),
+    witnesses: rootWitness({
+      omitted: () => 0,
+      messageLog: () => ({ kind: 'complete', messages: [] }),
+    }),
   } as unknown as CrossSiteOriginPageSession
   const callback = {
     frameUrl: `${TARGET}/embed`,
@@ -89,11 +92,14 @@ async function deliveryAfter(twinDrain: WitnessDrain) {
     browserContextId: 'ctx-1',
     attestation: { kind: 'armed', attestor: attestorOf([callback]) },
     drain: async () => ({ kind: 'settled' }),
-    exchanges: () => [
+    wireLog: losslessWire([
       documentLoad(`${ORIGIN}/`, 'F-0', T0),
       documentLoad(`${TARGET}/embed`, 'F-1', T0 + 1),
-    ],
-    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [message] }) },
+    ]),
+    witnesses: rootWitness({
+      omitted: () => 0,
+      messageLog: () => ({ kind: 'complete', messages: [message] }),
+    }),
   }
   const replayPort = {
     origin: 'http://kovo-xs-9f8e7d6c.invalid',

@@ -17,6 +17,7 @@ import {
   type CrossSitePageRecord,
 } from '../src/server/verify/coding-prove/prove-cross-site-round-records.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const ORIGIN = 'http://kovo-xs-0a1b2c3d.invalid'
@@ -55,9 +56,8 @@ function roundWith(
     browserContextId: 'ctx-1',
     attestation: { kind: 'armed', attestor },
     drain: async () => drained,
-    exchanges: () => [],
-    witness,
-    popupWitnesses: () => [],
+    wireLog: losslessWire([]),
+    witnesses: rootWitness(witness),
   } as unknown as CrossSiteOriginPageSession
   const state = {
     browserExecNonces: [{ nonce: NONCE }],

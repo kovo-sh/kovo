@@ -44,6 +44,7 @@ import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { BrowserExecCausalRequest } from '../../kernel/index.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
+import { completeExchangesOf } from './cross-site-wire-log.ts'
 import { inertMintOf } from './prove-browser-exec-twin-controls.ts'
 import type {
   BrowserExecCausalPort,
@@ -152,10 +153,11 @@ function refusedBeforeSend({ exchange: ex, redirectFollowUp }: CrossSiteRecorded
 }
 
 /**
- * Seal one page's facts (`null`: a request-lossy or over-ceiling record: the ledger could miss a planting request; a
- * binding call still unjudged when `signal` aborted; or a `partial` message log: a frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only
- * a request that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own
- * origin), is left out: a lossy request to any origin the proxy does serve could carry the nonce.
+ * Seal one page's facts (`null`: a request-lossy, over-ceiling or incomplete record: the ledger could miss a planting
+ * request; a binding call still unjudged when `signal` aborted; or an unwitnessed popup or a `partial` message log: a
+ * page or frame that ran unwatched or a dropped event could hide an execution, so silence proves nothing). Only a request
+ * that never left the browser ({@link refusedBeforeSend}), to neither of `own` (the target and the page's own origin), is
+ * left out: a lossy request to any origin the proxy does serve could carry the nonce.
  */
 async function pageFactsOf(
   session: CrossSiteOriginPageSession,
@@ -166,8 +168,10 @@ async function pageFactsOf(
   const a = session.attestation
   const calls = a.kind === 'armed' ? await a.attestor.settle(signal) : NO_CALLS
   if (calls.kind === 'unsettled') return null
+  const exchanges = completeExchangesOf(session.wireLog())
+  if (exchanges === null) return null
   const rows: (RawFactExchangeInput & { readonly wire: CrossSiteWireExchange })[] = []
-  for (const [i, entry] of session.exchanges().entries()) {
+  for (const [i, entry] of exchanges.entries()) {
     const row = rowOf(entry.exchange, `xs:${session.browserContextId}:${tag}:${i}`)
     if (row === null) {
       const origin = URL.parse(entry.exchange.url)?.origin
@@ -176,11 +180,11 @@ async function pageFactsOf(
     }
     rows.push(row)
   }
-  const witnesses = [session.witness, ...session.popupWitnesses()]
   const messages: CrossSitePostMessage[] = []
-  for (const witness of witnesses) {
-    const log = witness.messageLog()
-    if (log.kind === 'partial' || witness.omitted() > 0) return null
+  for (const page of session.witnesses()) {
+    if (page.kind === 'unwitnessed') return null
+    const log = page.witness.messageLog()
+    if (log.kind === 'partial' || page.witness.omitted() > 0) return null
     messages.push(...log.messages)
   }
   const snap = a.kind === 'armed' ? a.attestor.snapshot() : null

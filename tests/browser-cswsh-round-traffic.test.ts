@@ -30,6 +30,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { losslessWire } from './helpers/cross-site-session-fake.ts'
 
 const CANARY = 'https://kovo-xs-0123456789abcdef.invalid'
 const TARGET = 'https://app-a.example'
@@ -47,7 +48,7 @@ const page = (hops: readonly CrossSiteRecordedWireExchange[]) =>
   ({
     origin: CANARY,
     targetOrigin: TARGET,
-    session: { exchanges: () => hops, wireLog: () => ({ kind: 'lossless', exchanges: hops }) },
+    session: { wireLog: losslessWire(hops) },
     actions: () => [],
   }) as unknown as CrossSitePageRecord
 

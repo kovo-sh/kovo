@@ -22,6 +22,7 @@ import {
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { attestorHelper, leasePage } from './helpers/live-witness-round.ts'
 import { FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const NONCE = 'kovo-nonce-0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const INERT = inertMintOf(NONCE)
@@ -141,9 +142,11 @@ function sessionOver(page: ArmedPage, origin: string, data: string, run: () => v
     page: { goto: async () => run() },
     drain: async () => ({ kind: 'settled' }),
     close: async () => undefined,
-    exchanges: () => [documentLoad(`${origin}/`, 'F-0', at), documentLoad(EMBED, FRAME, at)],
-    witness: { omitted: () => 0, messageLog: () => ({ kind: 'complete', messages: [message] }) },
-    popupWitnesses: () => [],
+    wireLog: losslessWire([documentLoad(`${origin}/`, 'F-0', at), documentLoad(EMBED, FRAME, at)]),
+    witnesses: rootWitness({
+      omitted: () => 0,
+      messageLog: () => ({ kind: 'complete', messages: [message] }),
+    }),
   } as unknown as CrossSiteOriginPageSession
 }
 

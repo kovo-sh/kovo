@@ -23,6 +23,7 @@ import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-si
 import type { CrossSiteDispatchedClick } from '../../boundary/browser/cross-site-cdp-witness.ts'
 import type { KernelWitnessRelay } from '../inline/kernel-witness-relay.ts'
 import { evaluateBrowserClickjacking } from '../../kernel/index.ts'
+import { completeExchangesOf, unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 
 /** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
 export interface CrossSiteClickjackingArm {
@@ -94,8 +95,9 @@ const hitFrameOf = (click: CrossSiteDispatchedClick | undefined): string | null 
 
 /**
  * The ONE target-origin document load into `frameId` that completed before `click` was sent (redirect hops excluded).
- * Zero or several such loads return `null` (fail closed: the displayed document is never guessed). A load Chromium
- * failed (framing or embedder policy refusal, cut body) was answered but never displayed whole: it is unsealed here.
+ * Zero or several such loads return `null` (fail closed: the displayed document is never guessed), and so does a log
+ * that may miss a request sent before the click: the load it shows need not be the only one. A load Chromium failed
+ * (framing or embedder policy refusal, cut body) was answered but never displayed whole: it is unsealed here.
  */
 function framedDocumentBefore(
   session: CrossSiteOriginPageSession,
@@ -103,7 +105,9 @@ function framedDocumentBefore(
   frameId: string,
   click: CrossSiteDispatchedClick,
 ): SealedFramedDocument | null {
-  const loads = session.exchanges().filter(({ exchange: ex }) => {
+  const log = session.wireLog()
+  if (!(unseenSinceOf(log) > click.hostSpan.sent)) return null
+  const loads = witnessedExchangesOf(log).filter(({ exchange: ex }) => {
     // The frame's own subresources and fetches carry its id too: only a document load displays anything.
     if (ex.resourceType !== 'document') return false
     if (ex.frameId !== frameId || URL.parse(ex.url)?.origin !== targetOrigin) return false
@@ -164,9 +168,9 @@ function refusedDocumentOf(
   session: CrossSiteOriginPageSession,
   framedUrl: string,
 ): SealedFramedDocument | null {
-  const log = session.wireLog()
-  if (log.kind !== 'lossless') return null
-  const loads = log.exchanges
+  const exchanges = completeExchangesOf(session.wireLog())
+  if (exchanges === null) return null
+  const loads = exchanges
     .map(e => e.exchange)
     .filter(ex => ex.resourceType === 'document' && ex.url === framedUrl)
   const [only, ...rest] = loads

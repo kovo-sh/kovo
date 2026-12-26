@@ -31,6 +31,7 @@ import type {
 } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { losslessWire, rootWitness } from './helpers/cross-site-session-fake.ts'
 
 const RP = 'http://127.0.0.1:4100'
 const RECEIVER = 'https://receiver.example.invalid'
@@ -103,8 +104,8 @@ function page(
   entries: readonly CrossSiteRecordedWireExchange[] = [],
 ): SsoPageRef {
   const session = {
-    witness: { messageLog: () => ({ kind: 'complete', messages }) },
-    exchanges: () => entries,
+    witnesses: rootWitness({ messageLog: () => ({ kind: 'complete', messages }) }),
+    wireLog: losslessWire(entries),
   } as unknown as CrossSiteOriginPageSession
   return { origin: RECEIVER, targetOrigin: RP, session }
 }
