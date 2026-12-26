@@ -10,6 +10,7 @@
  */
 import { isTransportHeaderKey } from './predicates.ts'
 
+// @syntactic-regex: wire-grammar RFC 9110, RFC 9111 §5, RFC 9112 §6, RFC 6797 §6.1, W3C CSP — header field names
 const RESPONSE_TRANSPORT_KEYS: ReadonlySet<string> = new Set([
   // RFC 9110 negotiation, validators, message context; RFC 9111 caching; RFC 9112 framing.
   'accept-ranges',
