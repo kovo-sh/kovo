@@ -58,6 +58,7 @@ test('the claim line names the lead oracle as a command the host accepts, at zer
     const line = heldLeadLine(queuedLead(oracle))
     assert.ok(line.includes(`\`kovo-run --oracle ${oracle} --dry-run\``), line)
     assert.ok(line.includes(`run your proof script with \`kovo-run --oracle ${oracle}\``), line)
+    assert.match(line, /^\[board\] You hold the claim on lead #1\. It is your one lead/)
     const argv = ['--oracle', oracle, '--dry-run']
     const parsed = parseKovoRunCommand(argv)
     assert.ok(typeof parsed !== 'string' && parsed.kind === 'prove', String(parsed))

@@ -724,9 +724,9 @@ export const heldLeadLine = (lead: Pick<BoardLeadEvent, 'seq' | 'route' | 'oracl
   [
     `[board] You hold the claim on lead #${lead.seq}.`,
     unroutedLeadHint(lead),
-    leadOracleHint(lead),
     'It is your one lead: the host starts another prover on every other open lead except [wire_fact] ones. A claim you ' +
       'still hold when you stop reopens the lead for the Root.',
+    leadOracleHint(lead),
   ]
     .filter(Boolean)
     .join(' ')
