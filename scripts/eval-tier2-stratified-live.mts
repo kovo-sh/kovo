@@ -26,6 +26,7 @@
  * Exit: 0 dry run valid / an arm passes Gate G1, 1 no arm passes (failed or incomplete), 2 usage / setup error.
  */
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import {
   brandPhase1AbortSignal,
   brandPhase2AbortSignal,
@@ -420,6 +421,7 @@ async function runTrial(
       })),
     },
     signal,
+    UNWATCHED_FACT_CHECK,
   )
   const settled = settleTier2Assessment({
     operation: `${c.item.method} ${c.item.pathTemplate}`,

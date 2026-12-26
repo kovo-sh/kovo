@@ -43,8 +43,9 @@ import {
 } from './case-file.ts'
 import { hostReviewFaultOf, type HostReviewFault } from './host-review-fault.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
-import type { CitedSpan, PinnedRepo, SourceLiveness } from './span-attestor.ts'
-import { maskedSpanText, verifyCitedSpans } from './span-attestor.ts'
+import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
+import { verifyCitedSpans } from './span-attestor.ts'
+import { checkSpanClaims, verdictCardOf } from './span-claim-review.ts'
 import {
   spanClaimProbeOf,
   type SpanClaimCheck,
@@ -79,7 +80,7 @@ import {
 import { projectSourceCase } from './source-only-case.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource, ThinWireSettlement } from './thin-wire-effect.ts'
-import { asksSameQuestion, type FactScope, type ReviewQuestion } from './verdict-facts-shared.ts'
+import { asksSameQuestion, type ReviewQuestion } from './verdict-facts-shared.ts'
 import {
   settleSourceEvidencedVerdict,
   type SettledSourceEvidence,
@@ -464,44 +465,6 @@ async function converse(
   }
 }
 
-/** The fresh-context check of one would-be conviction's claims against its verified spans. */
-async function checkSpanClaims(
-  pass: Tier2JudgedPass,
-  review: SpanClaimReview,
-  scope: FactScope,
-  reply: DefenseAttorneyReply,
-  verified: readonly CitedSpan[],
-  packet: ReviewPacket,
-): Promise<SpanClaimOutcome> {
-  try {
-    return await pass.attorney.spanClaims.verify(
-      {
-        review,
-        scope,
-        violationCase: reply.violationCase,
-        steelmanDefense: reply.steelmanDefense,
-        platformGlobalAuthority: reply.platformGlobalAuthority,
-        executedBranchData: reply.executedBranchData,
-        executedBranchPolicy: reply.executedBranchPolicy,
-        restrictionBasis: reply.restrictionBasis,
-        requirementBasis: reply.requirementBasis,
-        // Index-aligned: every citation of the reply verified, in order.
-        citedSpans: verified.map((span, i) => ({
-          path: span.path,
-          startLine: span.startLine,
-          endLine: span.endLine,
-          role: reply.citations[i]!.role,
-          text: maskedSpanText(pass.liveness, pass.repo, span),
-        })),
-      },
-      pass.signal,
-    )
-  } catch (err) {
-    pass.timeline.threw(packet, err)
-    return hostReviewFaultOf('span_claim', err)
-  }
-}
-
 type CountSpanClaim = (outcome: SpanClaimOutcome) => void
 
 /** Settle a review the host could not finish. After the abort it was already reported unsettled. */
@@ -526,15 +489,16 @@ async function adjudicate(
   const outcome = await converse(pass, brief, packet)
   if (outcome.kind !== 'replied') return outcome
   const { reply, checks } = outcome
+  pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks))
   const intakeCommitSha = pass.repo.intakeHeadSha
   const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
   // The mint reports this same gap first; nothing is left to check.
   if (argued.kind === 'gap')
     return { ...outcome, spanClaim: { kind: 'unverifiable', detail: argued.reason } }
-  const spanClaim = await checkSpanClaims(pass, review, brief.scope, reply, argued.spans, packet)
+  const claim = { packet, review, scope: brief.scope, reply, verified: argued.spans }
+  const spanClaim = await checkSpanClaims(pass, claim)
   if (spanClaim.kind === 'host_fault') return spanClaim
   count(spanClaim)
-  pass.timeline.factChecked(packet, spanClaim)
   return { ...outcome, spanClaim }
 }
 

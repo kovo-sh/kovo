@@ -21,6 +21,8 @@ import {
   type PostLoopPass,
   type ReviewFailureKind,
 } from './post-loop-review.ts'
+import { buildReviewPage, type PostLoopReviewPage } from './post-loop-review-page.ts'
+import { posterOf } from './post-loop-verdict-records.ts'
 import {
   describeError,
   NOT_RECORDED,
@@ -379,17 +381,6 @@ const savedLeadOf = (lead: StoredLead): SavedLead => ({
   kisSnapshotId: lead.kisSnapshotId,
 })
 
-/**
- * The agent a board lead's row names. The host posts every lead under its own handle and writes the agent into the
- * first line: `[board_lead w1 (prover) @ area]` (`bindSwarmLeadPersistence`).
- */
-function posterOf(body: string | undefined): string | null {
-  const opening = '[board_lead '
-  if (body === undefined || !body.startsWith(opening)) return null
-  const end = body.indexOf(' @ ')
-  return end < 0 ? null : body.slice(opening.length, end)
-}
-
 // --- Reading -----------------------------------------------------------------------------------------------------
 
 interface PostLoopAtomicRow {
@@ -514,14 +505,17 @@ export function buildPostLoopPhase(
   }
 }
 
-/** One atomic step with its full detail, or null when the post-loop review recorded no such step. */
+/**
+ * One atomic step with its full detail, or one lead's review when `stepId` is its row's `reviewId`. Null when the
+ * post-loop review recorded neither.
+ */
 export function buildPostLoopStepPage(
   events: readonly RunTimelineEvent[],
   stepId: string,
   clean: Clean,
-): PostLoopStepPage | null {
+): PostLoopStepPage | PostLoopReviewPage | null {
   const record = readRecords(events).records.find(candidate => candidate.stepId === stepId)
-  if (!record) return null
+  if (!record) return buildReviewPage(events, stepId, clean)
   return {
     phase: 'post_loop_review',
     row: rowOf(record, clean),

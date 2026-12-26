@@ -14,19 +14,35 @@ import { z } from 'zod'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import {
   describeError,
+  NOT_RECORDED,
   stepErrorSchema,
   TEXT_WITHHELD,
+  type NotRecorded,
   type RunTimelineEvent,
   type RunTimelineSink,
 } from './step-record.ts'
+import { observed, recordFactCheck, type FactCheckTimeline } from './post-loop-fact-check.ts'
+import {
+  bare,
+  factCheckSchema,
+  failed,
+  packetFields,
+  servedFields,
+  timed,
+  transcriptSchema,
+  UNWATCHED_FACT_CHECK,
+  VERDICT_RECORDS,
+  type CitedLines,
+  type FactCheck,
+  type LeadOrigin,
+  type SentBackVerdict,
+  type TranscriptRow,
+  type VerdictCard,
+} from './post-loop-verdict-records.ts'
 
 export const REVIEW_EVENT = 'timeline.post_loop_review'
 
 const count = z.number().int().nonnegative()
-/** Epoch milliseconds, and a monotonic duration: a wall-clock jump never bends a bar. */
-const timed = { startedAt: z.number(), durationMs: z.number().nonnegative() }
-const failed = z.strictObject({ kind: z.literal('failed'), error: stepErrorSchema })
-const bare = <K extends string>(kind: K) => z.strictObject({ kind: z.literal(kind) })
 
 /** In the order the close runs them. */
 const DISCONNECT_STEPS = [
@@ -75,13 +91,6 @@ export type ReviewFailureKind =
   | 'failed_timeout'
   | 'interrupted'
 
-const factCheckSchema = z.discriminatedUnion('kind', [
-  bare('consistent'),
-  z.strictObject({ kind: z.literal('contradicted'), detail: z.string() }),
-  z.strictObject({ kind: z.literal('unverifiable'), detail: z.string() }),
-])
-type FactCheck = z.infer<typeof factCheckSchema>
-
 const plannedLeadSchema = z.strictObject({
   /** The stored lead or the board post. */
   leadId: z.string(),
@@ -102,8 +111,6 @@ const plannedLeadSchema = z.strictObject({
 })
 export type PlannedLead = z.infer<typeof plannedLeadSchema>
 
-/** One brief: `packetSha256` names it in every record, because one board post can be argued as two cases. */
-const packetFields = { packetSha256: z.string(), leadId: z.string() }
 export interface ReviewPacket {
   readonly packetSha256: string
   readonly leadId: string
@@ -117,18 +124,7 @@ export interface ReviewPlan {
   })[]
 }
 
-/** A reviewer turn's row in its transcript. No key may be called `sessionId`: the event redactor blanks it. */
-const transcriptSchema = z.strictObject({ file: z.string(), branch: z.string(), index: count })
-const servedSchema = z.strictObject({
-  kind: z.literal('served'),
-  model: z.string(),
-  finishReason: z.string().nullable(),
-  toolCallCount: count,
-  inputTokens: count,
-  cachedInputTokens: count,
-  outputTokens: count,
-  costUsd: z.number().nonnegative(),
-})
+const servedSchema = z.strictObject({ ...servedFields, toolCallCount: count })
 const turnFields = {
   ...packetFields,
   ...timed,
@@ -139,7 +135,7 @@ const turnFields = {
 interface ReviewTurn extends ReviewPacket {
   readonly startedAt: number
   readonly durationMs: number
-  readonly transcript: z.infer<typeof transcriptSchema>
+  readonly transcript: TranscriptRow
   readonly hostMessages: readonly string[]
   readonly outcome:
     | z.infer<typeof servedSchema>
@@ -174,6 +170,7 @@ const skipFacts = z.record(
 )
 
 const bodySchema = z.discriminatedUnion('kind', [
+  ...VERDICT_RECORDS,
   z.strictObject({
     kind: z.literal('disconnect_step'),
     step: z.enum(DISCONNECT_STEPS.map(({ key }) => key)),
@@ -241,7 +238,7 @@ const bodySchema = z.discriminatedUnion('kind', [
     outcome: z.discriminatedUnion('kind', [bare('completed'), failed]),
   }),
 ])
-type ReviewBody = z.infer<typeof bodySchema>
+export type ReviewBody = z.infer<typeof bodySchema>
 type BodyOf<K extends ReviewBody['kind']> = Extract<ReviewBody, { kind: K }>
 
 const recordSchema = z.strictObject({
@@ -351,7 +348,14 @@ export interface ReviewTimeline {
   turn(turn: ReviewTurn): void
   /** The host error that is about to fault this review. */
   threw(packet: ReviewPacket, error: unknown): void
-  factChecked(packet: ReviewPacket, finding: FactCheck): void
+  /** The verdict the review settles on, read only when it is recorded. */
+  verdictGiven(packet: ReviewPacket, cardOf: () => VerdictCard): void
+  /** A verdict the reviewer has to correct. */
+  sentBack(packet: ReviewPacket, verdict: Omit<SentBackVerdict, 'at'>): void
+  /** Starts the clock of a fact check over the cited lines. */
+  factChecking(packet: ReviewPacket, citations: readonly CitedLines[]): FactCheckTimeline
+  /** For the team only: no review pass is ever handed what `read` returns. */
+  leadOrigins(read: () => readonly LeadOrigin[]): void
   settled(packet: ReviewPacket, end: ReviewEnd): void
   /** The pass is over; `fault` when it broke as a whole. */
   ended(fault: { readonly error: unknown } | null): void
@@ -370,7 +374,10 @@ export const UNRECORDED_REVIEW: ReviewTimeline = {
   opened: () => {},
   turn: () => {},
   threw: () => {},
-  factChecked: () => {},
+  verdictGiven: () => {},
+  sentBack: () => {},
+  factChecking: () => ({ watch: UNWATCHED_FACT_CHECK, ended: () => {}, failed: () => {} }),
+  leadOrigins: () => {},
   settled: () => {},
   ended: () => {},
   lostWrite: () => {},
@@ -497,9 +504,39 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
     if (review) review.threw = { error }
   }
 
-  factChecked({ packetSha256 }: ReviewPacket, finding: FactCheck): void {
-    const review = this.open.get(packetSha256)
-    if (review) review.factCheck = finding
+  verdictGiven({ packetSha256, leadId }: ReviewPacket, cardOf: () => VerdictCard): void {
+    if (!this.open.has(packetSha256)) return // the abort already settled this review
+    this.write(() => ({
+      ...{ kind: 'verdict_given', packetSha256, leadId, at: this.now(), verdict: cardOf() },
+    }))
+  }
+
+  sentBack({ packetSha256, leadId }: ReviewPacket, verdict: Omit<SentBackVerdict, 'at'>): void {
+    this.write(() => ({
+      ...{ kind: 'verdict_sent_back', packetSha256, leadId, at: this.now(), ...verdict },
+    }))
+  }
+
+  factChecking(
+    { packetSha256, leadId }: ReviewPacket,
+    citations: readonly CitedLines[],
+  ): FactCheckTimeline {
+    return recordFactCheck({ packetSha256, leadId }, citations, {
+      timer: () => this.trace.timer(),
+      failedBy: error => this.failedBy(error),
+      // A check the abort left behind writes nothing after its review was settled.
+      write: bodyOf => {
+        if (this.open.has(packetSha256)) this.write(bodyOf)
+      },
+      found: finding => {
+        const review = this.open.get(packetSha256)
+        if (review) review.factCheck = finding
+      },
+    })
+  }
+
+  leadOrigins(read: () => readonly LeadOrigin[]): void {
+    this.write(() => ({ kind: 'lead_origins', at: this.now(), leads: [...read()] }))
   }
 
   settled({ packetSha256, leadId }: ReviewPacket, end: ReviewEnd): void {
@@ -560,16 +597,6 @@ export class PostLoopReviewRecorder implements ReviewTimeline {
   }
 }
 
-/** Watches the promise on the side: the caller keeps the original, so its rejection stays the caller's to handle. */
-function observed<T>(
-  run: () => Promise<T>,
-  on: { readonly settled: (value: T) => void; readonly failed: (error: unknown) => void },
-): Promise<T> {
-  const result = run()
-  void result.then(on.settled, on.failed)
-  return result
-}
-
 // --- Reading -----------------------------------------------------------------------------------------------------
 
 type StepState =
@@ -587,18 +614,31 @@ interface PassStep {
 }
 
 /** One lead of the plan. No lead is left out: a skipped or merged one is a row with its reason. */
-interface LeadReviewRow extends Omit<PlannedLead, 'decision'> {
+export interface LeadReviewRow extends Omit<PlannedLead, 'decision'> {
+  /** Names the page of this review (`buildPostLoopStepPage`); null when no reviewer was asked. */
+  readonly reviewId: string | null
   readonly packetSha256: string | null
   readonly result:
     | ReviewResult
     | { readonly kind: 'merged'; readonly into: string }
     | { readonly kind: 'not_reached' | 'did_not_finish' }
+  /** What a reported flaw rests on. It is advice from a reviewer, never a finding the loop proved. Null: no flaw. */
+  readonly advisoryFlaw: 'source_and_live_traffic' | 'source_only' | null
   readonly startedAt: number | null
   readonly durationMs: number | null
   readonly factCheck: FactCheck | null
   /** Where each turn of the reviewer's conversation is saved, oldest first. */
-  readonly turns: readonly z.infer<typeof transcriptSchema>[]
+  readonly turns: readonly TranscriptRow[]
+  /** For the team only: the reviewer never saw it. */
+  readonly teamOnly: { readonly origin: Omit<LeadOrigin, 'leadId'> | NotRecorded }
 }
+
+const advisoryFlawOf = (kind: LeadReviewRow['result']['kind']): LeadReviewRow['advisoryFlaw'] =>
+  kind === 'flaw_seen_live'
+    ? 'source_and_live_traffic'
+    : kind === 'flaw_source_only'
+      ? 'source_only'
+      : null
 
 /** One close and its review. A resumed run closes again, and that pass has its own rows. */
 export interface PostLoopPass {
@@ -622,10 +662,12 @@ const unreached = (name: string): PassStep => ({
 })
 
 type Bodies = readonly ReviewBody[]
-const allOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K>[] =>
+export const allOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K>[] =>
   bodies.filter((body): body is BodyOf<K> => body.kind === kind)
-const lastOf = <K extends ReviewBody['kind']>(bodies: Bodies, kind: K): BodyOf<K> | undefined =>
-  allOf(bodies, kind).at(-1)
+export const lastOf = <K extends ReviewBody['kind']>(
+  bodies: Bodies,
+  kind: K,
+): BodyOf<K> | undefined => allOf(bodies, kind).at(-1)
 
 function disconnectRow(bodies: Bodies, { key, name }: (typeof DISCONNECT_STEPS)[number]): PassStep {
   const body = allOf(bodies, 'disconnect_step').findLast(candidate => candidate.step === key)
@@ -679,20 +721,27 @@ function prepareRows(bodies: Bodies): PassStep[] {
   ]
 }
 
-function leadRows(bodies: Bodies): LeadReviewRow[] {
+export function leadRows(attemptId: string, bodies: Bodies): LeadReviewRow[] {
   const settled = new Map(allOf(bodies, 'review_settled').map(body => [body.packetSha256, body]))
   const opened = new Map(allOf(bodies, 'review_opened').map(body => [body.packetSha256, body]))
   const turns = Map.groupBy(allOf(bodies, 'review_turn'), turn => turn.packetSha256)
+  const origins = new Map(
+    lastOf(bodies, 'lead_origins')?.leads.map(({ leadId, ...origin }) => [leadId, origin]),
+  )
   return (lastOf(bodies, 'leads_planned')?.leads ?? []).map(({ decision, ...lead }) => {
+    const known = { ...lead, teamOnly: { origin: origins.get(lead.leadId) ?? NOT_RECORDED } }
+    const unasked = { reviewId: null, packetSha256: null, advisoryFlaw: null }
     const untimed = { startedAt: null, durationMs: null, factCheck: null, turns: [] }
-    if (decision.kind !== 'reviewed')
-      return { ...lead, packetSha256: null, result: decision, ...untimed }
+    if (decision.kind !== 'reviewed') return { ...known, ...unasked, result: decision, ...untimed }
     const { packetSha256 } = decision
     const end = settled.get(packetSha256)
     const startedAt = opened.get(packetSha256)?.startedAt ?? null
+    const result: LeadReviewRow['result'] = end?.result ?? {
+      kind: startedAt === null ? 'not_reached' : 'did_not_finish',
+    }
     return {
-      ...{ ...lead, packetSha256 },
-      result: end?.result ?? { kind: startedAt === null ? 'not_reached' : 'did_not_finish' },
+      ...{ ...known, reviewId: `${attemptId}.${packetSha256}`, packetSha256, result },
+      advisoryFlaw: advisoryFlawOf(result.kind),
       ...(end?.timing.kind === 'ran' ? timesOf(end.timing) : { startedAt, durationMs: null }),
       factCheck: end?.factCheck ?? null,
       turns: (turns.get(packetSha256) ?? []).map(turn => turn.transcript),
@@ -713,15 +762,8 @@ function reviewState(bodies: Bodies, leads: readonly LeadReviewRow[]): StepState
   return ended ? { kind: 'succeeded' } : NOT_REACHED
 }
 
-/** Every close that recorded one of these steps, oldest first. `clean` redacts once more before a record is served. */
-export function buildPostLoopPasses(
-  events: readonly RunTimelineEvent[],
-  clean: Clean,
-): {
-  readonly passes: readonly PostLoopPass[]
-  readonly lostByAttempt: ReadonlyMap<string, number>
-  readonly unreadableRecords: number
-} {
+/** The records of every close, oldest first. */
+export function readReviewBodies(events: readonly RunTimelineEvent[]) {
   const attempts = new Map<string, ReviewBody[]>()
   const lostByAttempt = new Map<string, number>()
   let unreadableRecords = 0
@@ -738,8 +780,21 @@ export function buildPostLoopPasses(
     bodies.push(body)
     lostByAttempt.set(attemptId, Math.max(lostByAttempt.get(attemptId) ?? 0, lostWrites))
   }
+  return { attempts, lostByAttempt, unreadableRecords }
+}
+
+/** Every close that recorded one of these steps, oldest first. `clean` redacts once more before a record is served. */
+export function buildPostLoopPasses(
+  events: readonly RunTimelineEvent[],
+  clean: Clean,
+): {
+  readonly passes: readonly PostLoopPass[]
+  readonly lostByAttempt: ReadonlyMap<string, number>
+  readonly unreadableRecords: number
+} {
+  const { attempts, lostByAttempt, unreadableRecords } = readReviewBodies(events)
   const passes = [...attempts].map(([attemptId, bodies]): PostLoopPass => {
-    const leads = leadRows(bodies)
+    const leads = leadRows(attemptId, bodies)
     const skipped = lastOf(bodies, 'review_skipped')
     const pass: PostLoopPass = {
       attemptId,

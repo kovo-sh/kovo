@@ -38,6 +38,7 @@ import type { GridRoute } from '../engine/proxy-grid.ts'
 import { resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { observedDenialIndexOf } from './judged-observed-denials.ts'
+import { reviewLeadOriginsOf } from './review-lead-origins.ts'
 import { judgedSpanClaimMessagesOf } from './run-session-span-claims.ts'
 import { answersReview } from '../storage/repos/source-evidenced-findings.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
@@ -454,6 +455,8 @@ export async function startTier2JudgedPass(
         },
       }
     })
+    const { storage } = session.graph
+    timeline.leadOrigins(() => reviewLeadOriginsOf(storage, session.run.id, leads, plan.boardLeads))
     session.graph.trace.count('policy.blind_judge.offline_only')
     let recording = true
     // Built once, on first use inside the pass (a store fault settles the pass `failed`), released with the evidence.

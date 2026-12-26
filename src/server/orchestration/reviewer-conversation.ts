@@ -30,6 +30,8 @@ interface ReviewerConversation {
   ask(run: () => Promise<SwarmLlmResponse>): Promise<SwarmLlmResponse>
   toolResult(call: SwarmLlmToolCall, content: string): void
   accepted(call: SwarmLlmToolCall): void
+  /** A verdict to correct: `reason` is its tool result. */
+  sentBack(call: SwarmLlmToolCall, reason: string): void
   /** Saves the last turn. */
   end(): void
 }
@@ -46,6 +48,7 @@ const UNSAVED: ReviewerConversations = {
     ask: run => run(),
     toolResult: () => {},
     accepted: () => {},
+    sentBack: () => {},
     end: () => {},
   }),
   close: async () => {},
@@ -153,6 +156,11 @@ export function openReviewerConversations(input: {
           ...{ toolCallId: call.id, toolName: call.function.name, content, isError: false },
         }),
       accepted: call => conversation.toolResult(call, VERDICT_ACCEPTED),
+      sentBack: (call, reason) => {
+        conversation.toolResult(call, reason)
+        const transcript = { file, branch, index: index - 1 } // the turn asked last
+        timeline.sentBack(packet, { transcript, callId: call.id, reason })
+      },
       end: () => {
         commit()
         live.delete(conversation)

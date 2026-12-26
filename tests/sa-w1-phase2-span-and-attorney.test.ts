@@ -6,6 +6,7 @@
  * The reviewer cases run the real `bindPinnedRepoReviewer` (store, git intake, turn driver, provider transport) against
  * a loopback `/v1/responses` server: only the model and the container exec boundary are stand-ins.
  */
+import { UNWATCHED_FACT_CHECK } from '../src/server/observability/post-loop-verdict-records.ts'
 import { UNRECORDED_REVIEW } from '../src/server/observability/post-loop-review.ts'
 import {
   brandPhase1AbortSignal,
@@ -332,7 +333,11 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
   test('`required` reaches the provider', async t => {
     const run = await reviewerOver(t, () => ({ call: 'report_span_check' }))
     const check = run.spanCheck()
-    const finding = await check.verify(inputOf('not_access_control'), run.signal)
+    const finding = await check.verify(
+      inputOf('not_access_control'),
+      run.signal,
+      UNWATCHED_FACT_CHECK,
+    )
     assert.deepEqual(finding, { kind: 'consistent' })
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
@@ -349,7 +354,9 @@ describe('F-12: the span check asks for a tool call on the wire', () => {
     })
     const check = run.spanCheck()
     for (const scope of ['not_access_control', 'access_control'] as const)
-      assert.deepEqual(await check.verify(inputOf(scope), run.signal), { kind: 'consistent' })
+      assert.deepEqual(await check.verify(inputOf(scope), run.signal, UNWATCHED_FACT_CHECK), {
+        kind: 'consistent',
+      })
     assert.deepEqual(
       run.bodies.map(b => b.tool_choice),
       ['required', undefined, undefined],

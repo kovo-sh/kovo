@@ -462,8 +462,11 @@ export function bindPinnedRepoReviewer(
               conversation.accepted(call)
               return checked.end
             }
-            content = checked.toolResult
-          } else if (name === bashTool.function.name) {
+            messages.push({ role: 'tool', tool_call_id: call.id, content: checked.toolResult })
+            conversation.sentBack(call, checked.toolResult)
+            continue
+          }
+          if (name === bashTool.function.name) {
             const parsed = attorneyCommandOf(raw)
             content =
               typeof parsed === 'string'
