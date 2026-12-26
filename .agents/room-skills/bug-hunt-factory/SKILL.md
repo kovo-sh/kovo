@@ -19,11 +19,11 @@ meaningful changed and stays **100% silent on green**.
 node scripts/bug-hunt-gate.mjs --json
 ```
 
-| `action`         | Fires when                                                                          | Do                                                                                                                                               |
-| :--------------- | :---------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `YIELD_RED_MAIN` | `main-red.lock` exists                                                              | Stop **100% silent** — no audit, no soak, no ledger write.                                                                                       |
-| `SOAK_ONLY`      | `< 3` non-test commits **and** `< 250` non-test LOC since `lastAuditedSha`          | Run Lens D soak only (Step 2). Green → silent, do NOT `--mark-audited`. Red → treat soak violations as candidates.                               |
-| `RUN_FULL`       | initial run, unreachable `lastAuditedSha`, `>= 3` non-test commits, or `>= 250` LOC | Run Steps 2, 3b, 3c, 4, 5 using `headSha`, `range`, `lenses`, `deltaShards`, `hotspotLenses`, `siblingSweeps`, `activeLeaseFiles`, fingerprints. |
+| `action`         | Fires when                                                                          | Do                                                                                                                                                   |
+| :--------------- | :---------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `YIELD_RED_MAIN` | `main-red.lock` exists                                                              | Stop **100% silent** — no audit, no soak, no ledger write.                                                                                           |
+| `SOAK_ONLY`      | `< 3` non-test commits **and** `< 250` non-test LOC since `lastAuditedSha`          | Run Lens D soak only (Step 2). Green → silent, do NOT `--mark-audited`. Red → treat soak violations as candidates.                                   |
+| `RUN_FULL`       | initial run, unreachable `lastAuditedSha`, `>= 3` non-test commits, or `>= 250` LOC | Run Steps 2, 3b, 3c, 3d, 4, 5 using `headSha`, `range`, `lenses`, `deltaShards`, `hotspotLenses`, `siblingSweeps`, `activeLeaseFiles`, fingerprints. |
 
 ## Step 2 — Wide fan-out cadence dispatch (`RUN_FULL`)
 
@@ -37,7 +37,7 @@ First precompute the delta files on the **host** (`--mode research` has no shell
 SCRATCH="scratch/bug-hunt/<short-sha>" && mkdir -p "$SCRATCH"
 git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$SCRATCH/delta-commits.txt"
 # One diff file per shard in gate output `deltaShards`:
-git diff -w <range> -- <shard-paths> ':!**/*.test.*' ':!tests' > "$SCRATCH/delta-shard-<id>.diff"
+git diff -w <range> -- <each quoted entry of the shard's `pathspec`> > "$SCRATCH/delta-shard-<id>.diff"
 ```
 
 Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); each Lens A job sets `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` because remote workers cannot see untracked scratch files.
