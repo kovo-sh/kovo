@@ -71,6 +71,10 @@ const leadMoveSchema = z.strictObject({
 /** What a call did to one lead of the board. */
 export type LeadMove = z.infer<typeof leadMoveSchema>
 
+export const heldLeadSchema = z.strictObject({ seq: count, route: z.string().nullable() })
+/** A board lead left unsettled: by the agent that held it, or by the whole loop. */
+export type HeldLead = z.infer<typeof heldLeadSchema>
+
 const callDetailSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('shell') }),
   z.strictObject({

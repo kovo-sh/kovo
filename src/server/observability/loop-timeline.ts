@@ -15,12 +15,14 @@ import {
   CallFacts,
   callFactsSchema,
   callResultSchema,
+  heldLeadSchema,
   savedFileSchema,
   type CallDetail,
   type CallOutput,
   type RecordedCallFacts,
   type SavedFile,
 } from './loop-call-facts.ts'
+import { END_ENDED_EVENT, END_STARTED_EVENT, LoopEndRecorder, type LoopEnd } from './loop-end.ts'
 import {
   cleanTexts,
   describeError,
@@ -32,7 +34,10 @@ import {
 export const STARTED_EVENT = 'timeline.loop_step_started'
 export const ENDED_EVENT = 'timeline.loop_step_ended'
 export const SYSTEM_PROMPT_EVENT = 'timeline.loop_system_prompt'
-export const LOOP_EVENT_KINDS: readonly string[] = [STARTED_EVENT, ENDED_EVENT, SYSTEM_PROMPT_EVENT]
+export const LOOP_EVENT_KINDS: readonly string[] = [
+  ...[STARTED_EVENT, ENDED_EVENT, SYSTEM_PROMPT_EVENT],
+  ...[END_STARTED_EVENT, END_ENDED_EVENT],
+]
 export const ROOT_AGENT_ID = 'root'
 
 const count = z.number().int().nonnegative()
@@ -46,10 +51,6 @@ const transcriptRefSchema = z.strictObject({
   index: count,
 })
 export type TranscriptRef = z.infer<typeof transcriptRefSchema>
-
-const heldLeadSchema = z.strictObject({ seq: count, route: z.string().nullable() })
-/** A board lead an agent held without settling it. */
-export type HeldLead = z.infer<typeof heldLeadSchema>
 
 const agentStartSchema = z.strictObject({
   kind: z.literal('agent_started'),
@@ -98,6 +99,10 @@ const agentStopSchema = z.strictObject({
 })
 export type AgentStop = z.infer<typeof agentStopSchema>
 
+/** Why an agent went on in a fresh conversation. */
+const restartReasonSchema = z.enum(['context_overflow', 'empty_response_retries'])
+export type RestartReason = z.infer<typeof restartReasonSchema>
+
 const stepSchema = z.discriminatedUnion('kind', [
   agentStartSchema,
   z.strictObject({ kind: z.literal('workspace_opened') }),
@@ -111,6 +116,7 @@ const stepSchema = z.discriminatedUnion('kind', [
     /** The model turn that asked for the call. */
     turn: transcriptRefSchema,
   }),
+  z.strictObject({ kind: z.literal('context_restarted'), reason: restartReasonSchema }),
   /** A host builtin a shell command called. */
   z.strictObject({
     kind: z.literal('relayed_tool_called'),
@@ -144,6 +150,8 @@ const resultSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('model_asked'), served: servedSchema }),
   z.strictObject({ kind: z.literal('tool_called'), ...callFields }),
   z.strictObject({ kind: z.literal('relayed_tool_called'), ...callFields }),
+  /** The pointers to its checkpoint the fresh conversation opens with. */
+  z.strictObject({ kind: z.literal('context_restarted'), carriedOver: z.string() }),
   z.strictObject({ kind: z.literal('agent_started') }),
   z.strictObject({ kind: z.literal('workspace_opened'), folder: z.string() }),
   z.strictObject({ kind: z.literal('agent_stopped') }),
@@ -238,6 +246,8 @@ export interface LoopAgentRecorder {
     call: RelayedCall,
     run: (facts: CallFacts) => Promise<T>,
   ): Promise<T>
+  /** `run` archives the conversation, opens a fresh one, and answers what that one carries over. */
+  restart(reason: RestartReason, run: () => Promise<string>): Promise<string>
 }
 
 export interface LoopAgent {
@@ -284,6 +294,7 @@ export interface LoopTimeline {
   /** Opened after the agent's opening message: Turn-0 records the Root's, `startAgent` a sub-worker's brief. */
   openAgent(agent: LoopAgent): LoopAgentRecorder
   hostMessage(message: HostMessage): void
+  readonly end: LoopEnd
 }
 
 /** The recorder of a sub-worker session that was never announced with `startAgent`. */
@@ -292,6 +303,7 @@ export const UNRECORDED_AGENT: LoopAgentRecorder = {
   ask: (_replyIndex, run) => run(),
   tool: (_call, run) => run(new CallFacts()),
   relayed: (_call, run) => run(new CallFacts()),
+  restart: (_reason, run) => run(),
 }
 
 type Clock = Pick<HostRuntime, 'wallNow' | 'monotonicNow'>
@@ -308,7 +320,11 @@ export function openLoopTimeline(
   let systemPromptSaved = false
   /** The live agents by session: a sub-worker leaves when it stops. */
   const agents = new Map<string, AgentRecorder>()
+  const end = new LoopEndRecorder(writer, () =>
+    [...agents.values()].map(({ agentId }) => agentId).filter(id => id !== ROOT_AGENT_ID),
+  )
   return {
+    end,
     startAgent: agent => {
       const { sessionId } = agent
       const recorder = new AgentRecorder(writer, transcriptFile, agent)
@@ -320,6 +336,7 @@ export function openLoopTimeline(
           if (agents.get(sessionId) !== recorder) return
           agents.delete(sessionId)
           recorder.stopped(facts)
+          end.agentStopped(recorder.agentId)
         },
       }
     },
@@ -358,7 +375,8 @@ class RecordWriter {
   private readonly sink: RunTimelineSink
   private readonly runId: string
   private readonly clock: Clock
-  private lostWrites = 0
+  /** Trace writes, and facts, lost so far. */
+  lost = 0
 
   constructor(sink: RunTimelineSink, runId: string, clock: Clock) {
     this.sink = sink
@@ -379,14 +397,14 @@ class RecordWriter {
     this.write(() => {
       const started = startedOf()
       const outcome = outcomeOf()
-      const ended: EndedRecord = { ...started, durationMs, outcome, lostWrites: this.lostWrites }
+      const ended: EndedRecord = { ...started, durationMs, outcome, lostWrites: this.lost }
       return [ENDED_EVENT, `${labelOf(started)}: ${outcome.kind}`, ended]
     })
   }
 
   /** Facts a record had to go without. */
   noteLost(count: number): void {
-    this.lostWrites += count
+    this.lost += count
   }
 
   /** False when the record was lost. */
@@ -395,7 +413,7 @@ class RecordWriter {
       this.sink.event(this.runId, ...record())
       return true
     } catch {
-      this.lostWrites += 1 // reported by the attempt's next record; a trace write never fails the run
+      this.lost += 1 // reported by the attempt's next record; a trace write never fails the run
       return false
     }
   }
@@ -542,6 +560,14 @@ class AgentRecorder implements LoopAgentRecorder {
     const settled = (): void => void this.calls.delete(serving)
     void result.then(settled, settled)
     return result
+  }
+
+  restart(reason: RestartReason, run: () => Promise<string>): Promise<string> {
+    return this.observe({ kind: 'context_restarted', reason }, this.turn, run, carriedOver => {
+      this.turnFrom = this.writer.now() // what the model reads next was added by the restart
+      const text = this.scrubbed(() => carriedOver)
+      return succeededWith({ kind: 'context_restarted', carriedOver: text })
+    })
   }
 
   relayed<T extends CallOutput>(
@@ -711,6 +737,8 @@ export function nameOf(step: LoopStep, detail: CallDetail | null): string {
       return 'read updates from Kovo'
     case 'model_asked':
       return 'ask the model'
+    case 'context_restarted':
+      return 'restart with a fresh context'
     case 'tool_called':
     case 'relayed_tool_called':
       return detail ? callNameOf(detail) : toolNameOf(step.toolName)

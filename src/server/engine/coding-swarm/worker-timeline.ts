@@ -4,7 +4,8 @@
  */
 import { join } from 'node:path'
 import { writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
-import type { AgentCutOff, HeldLead } from '../../observability/loop-timeline.ts'
+import type { HeldLead } from '../../observability/loop-call-facts.ts'
+import type { AgentCutOff } from '../../observability/loop-timeline.ts'
 import { redact } from '../../redact.ts'
 import type { RootWorkerSpec } from './root-orchestration.ts'
 import type { SwarmWorkspace } from './run-artifacts.ts'

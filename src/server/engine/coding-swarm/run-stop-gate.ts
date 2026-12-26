@@ -28,6 +28,7 @@ import type {
   KovoScanRuntime,
   TerminalDisposition,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import { OpenProofs } from './loop-end-facts.ts'
 import { assertNever, type RunTimeHorizon } from './seam-contracts.ts'
 import {
   STOP_GATE_TRIPPED_COUNTER_PREFIX,
@@ -94,6 +95,9 @@ export class RunStopGate {
   readonly controller = new AbortController()
   /** The run's first trip (its recorded stop reason); `null` while the gate is open or after a plain `dispose()`. */
   first: RunStopTrip | null = null
+  /** The proof attempts in flight. */
+  readonly proofs = new OpenProofs()
+  private firstTripSeen: (() => void) | null = null
   private readonly rt: KovoScanRuntime
   private readonly cfg: KovoEngineConfig
   private readonly budget: OperatorBudget
@@ -128,6 +132,7 @@ export class RunStopGate {
     if (this.first === null) {
       this.first = reason
       this.rt.telemetry.recordCounter(`${STOP_GATE_TRIPPED_COUNTER_PREFIX}${reason}`)
+      this.firstTripSeen?.()
     }
     const effect = tripEffect(reason)
     switch (effect) {
@@ -144,6 +149,11 @@ export class RunStopGate {
     }
     return false
   }
+  /** `seen` runs at the first trip, before the trip cancels anything; now when the gate already tripped. */
+  onFirstTrip(seen: () => void): void {
+    if (this.first === null) this.firstTripSeen = seen
+    else seen()
+  }
   /** `rt` whose real proof and explore rounds the deadline waits for, and which it no longer admits once passed. */
   observe<R extends KovoScanRuntime>(rt: R): R {
     const { kernel: k } = rt
@@ -153,7 +163,7 @@ export class RunStopGate {
       runExploreScript: input => this.trackRound(() => k.runExploreScript(input)),
       runProofScript: async input => {
         if (input.dryRun === true) return k.runProofScript(input) // static preflight, not a round
-        return this.trackRound(() => k.runProofScript(input))
+        return this.trackRound(() => this.proofs.watch(input, () => k.runProofScript(input)))
       },
     }
     return { ...rt, kernel }

@@ -7,12 +7,20 @@ import { fmtN, plural } from '../run/format.ts'
 import { Icon } from '../run/icons.tsx'
 import { cn } from '../run/tw.ts'
 import { Block, Facts, NOTE, PRE, Table, type FactRow } from './detail-parts.tsx'
+import { LoopEndBody } from './loop-end-body.tsx'
 import { LoopStepBody } from './loop-step-body.tsx'
 import { PostLoopStepBody } from './post-loop-step-body.tsx'
-import { atomStatus, fmtSpan, reasonOf, resultLabel, stepTimeTexts } from './model.ts'
+import {
+  atomStatus,
+  endResultLabel,
+  fmtSpan,
+  reasonOf,
+  resultLabel,
+  stepTimeTexts,
+} from './model.ts'
 import { StatusLabel } from './timeline-table.tsx'
 
-type Detail = NonNullable<Exclude<TimelineStepPage, { phase: 'post_loop_review' }>['detail']>
+type Detail = NonNullable<Exclude<TimelineStepPage, { phase: string }>['detail']>
 type SurfaceResult = Extract<Detail, { kind: 'endpoint_map_saved' }>['result']
 type Skipped = Extract<SurfaceResult, { kind: 'skipped' }>
 type Probe = Extract<Detail, { kind: 'origin_probed' }>
@@ -62,7 +70,11 @@ export function StepDetailView({
       {'turn' in page ? (
         <LoopStepBody page={page} renderFile={renderFile} />
       ) : 'phase' in page ? (
-        <PostLoopStepBody page={page} />
+        page.phase === 'end_the_loop' ? (
+          <LoopEndBody detail={page.detail} />
+        ) : (
+          <PostLoopStepBody page={page} />
+        )
       ) : (
         page.detail && <DetailBody detail={page.detail} renderFile={renderFile} />
       )}
@@ -70,8 +82,12 @@ export function StepDetailView({
   )
 }
 
-/** Only a tool call of the continuous loop has a result. */
+/** Only a tool call of the continuous loop, and a step of its end, has a result. */
 function resultRows(page: TimelineStepPage | LoopStepPage): readonly FactRow[] {
+  if ('phase' in page && page.phase === 'end_the_loop') {
+    const ended = endResultLabel(page.row.result)
+    return ended === null ? [] : [['Result', ended]]
+  }
   if (!('turn' in page)) return []
   const { kind, result } = page.row
   if (kind !== 'tool_called' && kind !== 'relayed_tool_called') return []

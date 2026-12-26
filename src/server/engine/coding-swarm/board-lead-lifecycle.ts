@@ -415,6 +415,11 @@ export class BoardLeadLifecycle {
     return this.rows().filter(r => r.state.kind === 'open')
   }
 
+  /** The leads no agent settled, claimed ones included, board order. */
+  unsettledRows(): readonly BoardLeadRow[] {
+    return this.rows().filter(r => isLive(r.state))
+  }
+
   /** The live open leads, and which of them a reader at `cursor` has not been shown open. */
   openSnapshot({ delivered, read }: OpenLeadCursor): OpenLeadSnapshot {
     const rows = this.openRows()

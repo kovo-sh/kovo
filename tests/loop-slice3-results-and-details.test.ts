@@ -5,14 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import {
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
@@ -23,7 +16,6 @@ import {
   type RunTimelineQuery,
 } from '../src/server/api/routes/run-timeline.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { RELAY_DIRNAME } from '../src/server/engine/coding-swarm/builtin-sandbox-relay.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import type {
   SwarmLlmRequest,
@@ -39,7 +31,8 @@ import {
 import type { RunTimeline } from '../src/server/observability/run-timeline-tracer.ts'
 import type { RunTimelineEvent } from '../src/server/observability/step-record.ts'
 import type { Store } from '../src/server/store.ts'
-import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { hostShell } from './helpers/host-relay-shell.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -103,41 +96,6 @@ const PROVE = 'kovo-run --oracle query_differential --mode sqli_boolean'
 const PROBE = `
   console.log('looking with ${SECRET}');
   await kovo.http('anonymous', { method: 'GET', url: '/api/safe/filters/none' });`
-
-/** A shell session on the host whose `/kovo-scratch` is the workspace's own folder. */
-function hostShell(t: TestContext, scratchDir: string | undefined) {
-  const real = (text: string) => text.replaceAll('/kovo-scratch', scratchDir ?? '/nowhere')
-  return async ({ command }: { command: string }) => {
-    const bin = mkdtempSync(join(tmpdir(), 'kovo-shims-'))
-    if (scratchDir !== undefined) {
-      const shims = join(scratchDir, RELAY_DIRNAME, 'bin')
-      for (const name of readdirSync(shims))
-        writeFileSync(join(bin, name), real(readFileSync(join(shims, name), 'utf8')), {
-          mode: 0o700,
-        })
-    }
-    const env = { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` }
-    try {
-      const { child } = spawnDisposable(t, 'bash', ['-c', real(command)], {
-        ...{ env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 4_000 },
-      })
-      const texts = ['', '']
-      child.stdout?.on('data', chunk => (texts[0] += String(chunk)))
-      child.stderr?.on('data', chunk => (texts[1] += String(chunk)))
-      const exitCode = await new Promise<number>((resolve, reject) => {
-        child.on('error', reject)
-        child.on('close', code => resolve(code ?? 1))
-      })
-      const [stdout = '', stderr = ''] = texts
-      return {
-        ...{ exitCode, stdout, stderr, signal: null, timedOut: false, durationMs: 1 },
-        ...{ truncated: false as const, totalBytes: Buffer.byteLength(stdout + stderr) },
-      }
-    } finally {
-      rmSync(bin, { recursive: true, force: true })
-    }
-  }
-}
 
 type Turn = (sent: SwarmLlmRequest['messages']) => SwarmLlmResponse
 

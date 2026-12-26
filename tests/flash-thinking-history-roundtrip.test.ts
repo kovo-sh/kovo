@@ -319,6 +319,7 @@ describe('WorkerSession overflow accounting', () => {
       counter: () => {},
       swarmCounter: () => {},
       stats: () => ({ turns: 1, toolCalls: 0, spills: 0 }),
+      observeRestart: (_reason, restart) => restart(),
     })
   }
   /** Reasoning whose serialized blocks are exactly `bytes` long. */
