@@ -16,8 +16,13 @@ import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import { hasReflectionInRequest } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { assertNever } from '../wire-body-dispatch.ts'
-import { extractWireLeafSet } from '../wire-leaves.ts'
-import { isMaskedWireValue, isVolatileTransportHeader, principalCredParity } from './request-credentials.ts'
+import { extractWireLeafSet, wireHeaderValues } from '../wire-leaves.ts'
+import { decodeUrlencodedPlane } from './decoded-request-plane.ts'
+import {
+  isMaskedWireValue,
+  isVolatileTransportHeader,
+  principalCredParity,
+} from './request-credentials.ts'
 
 const MIN_ATOM_LEN = 8
 /** Shortest credential value one raw-text match may bind. */
@@ -42,16 +47,21 @@ export type CredentialPlane =
 /** Whether an exchange shows a credential: `unobserved` never proves it absent. */
 export type CredentialSighting = 'seen' | 'absent' | 'unobserved'
 
+/** Every recorded value of one header (never a folded last-wins one). */
+const headerValues = (
+  headers: Readonly<Record<string, string>>,
+  name: string,
+): readonly string[] => wireHeaderValues(headers).values.get(name) ?? []
+
 /** Raw-header credentials: bearer / api-key tokens and cookie values (>= 8 chars). */
 function headerAtoms(ex: FactExchange): string[] {
   const out: string[] = []
   for (const h of CRED_HDRS) {
-    const v = ex.requestHeaders[h]
-    if (typeof v !== 'string' || !v.trim()) continue
-    const parts =
+    const parts = headerValues(ex.requestHeaders, h).flatMap(v =>
       h === 'cookie'
         ? v.split(';').map(p => p.slice(p.indexOf('=') + 1))
-        : [v.trim().split(/\s+/).pop() ?? '']
+        : [v.trim().split(/\s+/).pop() ?? ''],
+    )
     for (const p of parts) if (p.trim().length >= MIN_ATOM_LEN) out.push(p.trim())
   }
   return out
@@ -59,9 +69,7 @@ function headerAtoms(ex: FactExchange): string[] {
 
 /** Credential text readable on the fact: a masked placeholder on a sealed exchange names no value. */
 export const readableCredAtoms = (ex: FactExchange): string[] =>
-  ex.wireAuthCustody === null
-    ? headerAtoms(ex)
-    : headerAtoms(ex).filter(a => !isMaskedWireValue(a))
+  ex.wireAuthCustody === null ? headerAtoms(ex) : headerAtoms(ex).filter(a => !isMaskedWireValue(a))
 
 export function credentialPlaneOf(ex: FactExchange): CredentialPlane {
   const c = ex.wireAuthCustody
@@ -77,7 +85,7 @@ export function credentialPlaneOf(ex: FactExchange): CredentialPlane {
   // A masked caller credential the vault does not own has no readable origin (it may be handed over in a body).
   const maskedCaller = CRED_HDRS.some(
     h =>
-      isMaskedWireValue(ex.requestHeaders[h] ?? '') &&
+      headerValues(ex.requestHeaders, h).some(isMaskedWireValue) &&
       c.wireCredentialAtoms.some(
         a =>
           (h === 'cookie' ? a.carrier === 'cookie' : a.carrier === 'header' && a.name === h) &&
@@ -99,7 +107,8 @@ const mintedHmacs = (ex: FactExchange): readonly WireBindingHmac[] =>
   )
 const sentHmacs = (ex: FactExchange): readonly WireBindingHmac[] =>
   (ex.wireAuthCustody?.wireCredentialAtoms ?? []).map(a => a.valueHmac)
-const meets = (xs: readonly string[], ys: readonly string[]): boolean => xs.some(x => ys.includes(x))
+const meets = (xs: readonly string[], ys: readonly string[]): boolean =>
+  xs.some(x => ys.includes(x))
 
 /**
  * R's plane holds a credential worth binding: readable text of token length, a persona-vault atom, or a jar atom some
@@ -176,7 +185,7 @@ export function mayIssueCredential(
 }
 
 const headerCredKey = (ex: FactExchange): string =>
-  CRED_HDRS.map(h => ex.requestHeaders[h] ?? '').join('\u0000')
+  JSON.stringify(CRED_HDRS.map(h => headerValues(ex.requestHeaders, h).filter(v => v !== '')))
 
 /** Two exchanges' credentials: raw header equality with no custody on either side, else sealed principal parity. */
 export function credentialRelation(
@@ -191,7 +200,9 @@ export function credentialRelation(
 
 /** The recorded value of the cookie `name` that `ex` minted; `null` when the record masks, cuts or lacks it. */
 function recordedMint(ex: FactExchange, name: string): string | null {
-  const minted = setCookieLines(ex.responseHeaders['set-cookie'] ?? '').flatMap(line => {
+  const minted = headerValues(ex.responseHeaders, 'set-cookie')
+    .flatMap(setCookieLines)
+    .flatMap(line => {
     const cookie = setCookieAttributes(line)
     return cookie?.name === name ? [cookie.value] : []
   })
@@ -199,16 +210,19 @@ function recordedMint(ex: FactExchange, name: string): string | null {
   return value === '' || isMaskedWireValue(value) ? null : value
 }
 
-/** `ex`'s request submits a value that could be a session token (token-sized, masked, or in a body no decoder reads). */
-function submitsOpaqueValue(ex: FactExchange): boolean {
+/** `ex`'s request submits a value that could be a session token (token-sized, masked, or in a body no decoder reads;
+ * `body`: its sealed request text, `null` = unobserved). */
+function submitsOpaqueValue(ex: FactExchange, body: string | null): boolean {
   const tokenSized = (v: string): boolean =>
     v.trim().length >= STRONG_ATOM_LEN || isMaskedWireValue(v)
-  const body = extractWireLeafSet({ body: ex.requestBody, headers: ex.requestHeaders })
-  if (body.truncated || body.kind === 'opaque') return true
-  if (body.leaves.some(l => l.format !== 'hdr' && l.format !== 'cookie' && tokenSized(l.value)))
+  if (body === null) return true
+  const sent = extractWireLeafSet({ body, headers: ex.requestHeaders })
+  if (sent.truncated || sent.kind === 'opaque') return true
+  if (sent.leaves.some(l => l.format !== 'hdr' && l.format !== 'cookie' && tokenSized(l.value)))
     return true
   const [path = '', ...query] = (ex.pathAndQuery.split('#', 1)[0] ?? '').split('?')
-  if ([...new URLSearchParams(query.join('?')).values()].some(tokenSized)) return true
+  const params = decodeUrlencodedPlane(query.join('?'), 'literal')
+  if (params.kind !== 'pairs' || params.pairs.some(([, v]) => tokenSized(v))) return true
   const template = ex.pathTemplate.split('/')
   if (path.split('/').some((s, i) => s !== template[i] && tokenSized(s))) return true
   return Object.entries(ex.requestHeaders).some(
@@ -231,7 +245,10 @@ export function sealedRotationAttested(
   f: FactExchange,
   r: FactExchange,
   before: (a: FactExchange, b: FactExchange) => boolean,
-  responseText: (ex: FactExchange) => string,
+  text: {
+    readonly request: (ex: FactExchange) => string | null
+    readonly response: (ex: FactExchange) => string
+  },
 ): boolean {
   const minting = f.wireAuthCustody,
     carried = r.wireAuthCustody
@@ -254,14 +271,14 @@ export function sealedRotationAttested(
     )
       return false
     const value = recordedMint(f, a.name)
-    if (value === null) return !submitsOpaqueValue(f)
+    if (value === null) return !submitsOpaqueValue(f, text.request(f))
     return (
       value.length >= STRONG_ATOM_LEN &&
       !prior.some(
         x =>
           hasReflectionInRequest(x, value) ||
           JSON.stringify(x.requestHeaders).includes(value) ||
-          (x !== f && responseText(x).includes(value)),
+          (x !== f && text.response(x).includes(value)),
       )
     )
   })
@@ -282,6 +299,7 @@ export function mayMintSealedCredential(
   if (ex.wireAuthCustody === null) return true
   const sent = sentHmacs(ex)
   return (
-    mintedHmacs(ex).some(h => held.includes(h) && !sent.includes(h)) || !meets(sent, sentHmacs(used))
+    mintedHmacs(ex).some(h => held.includes(h) && !sent.includes(h)) ||
+    !meets(sent, sentHmacs(used))
   )
 }

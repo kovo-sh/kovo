@@ -8,7 +8,7 @@
     "src/server/kernel/fact-graph/builder.ts": 1,
     "src/server/kernel/fact-graph/predicates.ts": 7,
     "src/server/kernel/oracles/auth-state-machine.ts": 1,
-    "src/server/kernel/oracles/identity-binding.ts": 6,
+    "src/server/kernel/oracles/identity-binding.ts": 4,
     "src/server/kernel/oracles/tenancy-context-swap.ts": 2,
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts": 2,
     "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts": 2,

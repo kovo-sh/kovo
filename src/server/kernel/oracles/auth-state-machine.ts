@@ -663,9 +663,7 @@ export function evaluateAuthStateMachineOracle(
   // (`mayMintSealedCredential`) and a value the broker masked in a field is an attacker-held secret.
   const own = graph.exchanges.filter(x => x.canonicalActor === attacker),
     sealed = own.some(x => x.wireAuthCustody !== null)
-  const atoms = own
-    .flatMap(readableCredAtoms)
-    .filter(a => a.length >= STRONG_ATOM_LEN)
+  const atoms = own.flatMap(readableCredAtoms).filter(a => a.length >= STRONG_ATOM_LEN)
   // Token sets ([\w-]+ runs, built once per exchange) answer word-only values in O(1); other values pre-check their runs.
   const toks = (x: string): Set<string> => new Set(x.match(/[\w-]+/g) ?? [])
   const prior = graph.exchanges

@@ -13,7 +13,10 @@ import type {
   WireBindingHmac,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { MintedCanaryInput, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import type {
+  MintedCanaryInput,
+  RawFactExchangeInput,
+} from '../src/server/kernel/fact-graph/types.ts'
 import {
   evaluateAuthStateMachineOracle,
   type AuthStateMachineClaim,
@@ -43,10 +46,7 @@ type Verdict = { confirmed: boolean; rejectedBy: string | null; reason: string }
 const load = (side: 'fp' | 'tp'): Doc =>
   JSON.parse(
     readFileSync(
-      new URL(
-        `./parity/corpus/fn6-k3-sealed-credential-cross-actor-${side}.json`,
-        import.meta.url,
-      ),
+      new URL(`./parity/corpus/fn6-k3-sealed-credential-cross-actor-${side}.json`, import.meta.url),
       'utf8',
     ),
   ) as Doc
@@ -123,7 +123,8 @@ const ex = (id: string, method: string, path: string, over: Partial<Ex>): Ex => 
   responseJson: { ok: true },
   ...over,
 })
-const confirms = (v: Verdict): void => assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+const confirms = (v: Verdict): void =>
+  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
 const rejects = (v: Verdict, by: string): void => {
   assert.equal(v.confirmed, false, `expected ${by}`)
   assert.equal(v.rejectedBy, by, v.reason)
@@ -176,7 +177,10 @@ test('FP cross-actor: a rotation never launders a pre-rotation session another p
 
 test('FP credential_victim_derived: a sign-in naming the victim that minted the session rejects', () => {
   const signIn = (wireAuthCustody: NonNullable<Ex['wireAuthCustody']>): Edit =>
-    before('mint', ex('login', 'POST', '/login', { ...body({ user: 'u_alice_k3' }), wireAuthCustody }))
+    before(
+      'mint',
+      ex('login', 'POST', '/login', { ...body({ user: 'u_alice_k3' }), wireAuthCustody }),
+    )
   rejects(
     ib('own-vault-session', signIn(custody(null, null, [mint('mallory')]))),
     'credential_victim_derived',
@@ -277,13 +281,7 @@ test('FP held secret: a step-up that needs the sign-in password is no flawed tra
   })
   const stepUp = patch('step', body({ code: 'inv-1', password }))
   const edit: Edit = exs => before('base', login)(stepUp(exs))
-  rejects(
-    asm('own-vault-session', edit, 'password'),
-    'transition_missing_flawed_parameter',
-  )
+  rejects(asm('own-vault-session', edit, 'password'), 'transition_missing_flawed_parameter')
   const masked = patch('step', body({ code: 'inv-1', session: '[redacted]' }))
-  rejects(
-    asm('own-vault-session', masked, 'session'),
-    'transition_missing_flawed_parameter',
-  )
+  rejects(asm('own-vault-session', masked, 'session'), 'transition_missing_flawed_parameter')
 })

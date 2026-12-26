@@ -365,7 +365,10 @@ function rotationIn(
   r: FactExchange,
 ): boolean {
   if (f.wireAuthCustody !== null || r.wireAuthCustody !== null)
-    return sealedRotationAttested(graph.exchanges, f, r, k.before, x => resText(k, x))
+    return sealedRotationAttested(graph.exchanges, f, r, k.before, {
+      request: x => k.wire(x).req,
+      response: x => resText(k, x),
+    })
   const held = new Set(readableCredAtoms(f)),
     fresh = readableCredAtoms(r).filter(a => !held.has(a))
   const prior = (x: FactExchange, a: string): boolean =>
@@ -562,7 +565,9 @@ function handedIn(
 /** Token-shaped artifacts (>= 2 digits and letters) an exchange holds or was issued. */
 export const artifacts = (ex: FactExchange): Set<string> => artifactsIn(custodyOf([ex]), ex)
 const artifactsIn = (k: Custody, ex: FactExchange): Set<string> =>
-  new Set([...readableCredAtoms(ex), ...(resText(k, ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact))
+  new Set(
+    [...readableCredAtoms(ex), ...(resText(k, ex).match(/[\w-]{8,}/g) ?? [])].filter(isArtifact),
+  )
 
 /** Victim identifiers (claim custody, host-ledger ids, identifier-keyed victim JSON leaves); `null` when a victim JSON
  * body exceeds the kernel walk budget (the caller fails closed). */
@@ -791,7 +796,8 @@ export function evaluateIdentityBindingOracle(input: IdentityBindingInput): Iden
     relation = credentialRelation(f, r),
     rotated = relation === 'distinct'
   const own = graph.exchanges.filter(x => x.canonicalActor === attacker)
-  if (!holdsStrongCredential(plane, own, rotated)) return reject('credential_weak', 'R lacks strong C', ctx)
+  if (!holdsStrongCredential(plane, own, rotated))
+    return reject('credential_weak', 'R lacks strong C', ctx)
   if (relation !== 'same' && (!rotated || !rotationIn(k, graph, f, r)))
     return reject('binding_credential_mismatch', 'F not under C and C not minted by F', ctx)
   // A sealed credential is no text artifact, so the hand-off scan below never sees F's: both arms are held to custody.
