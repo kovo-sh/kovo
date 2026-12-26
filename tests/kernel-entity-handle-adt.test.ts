@@ -217,7 +217,7 @@ test('C79-K4 victim-setup IDOR: a worker-claimed setup entityId never binds the 
   assert.equal(unclaimed.confirmed, false, unclaimed.reason)
 })
 
-test('C79-K4 victim-setup IDOR clean twin: a wire-minted setup id in the slot still binds the denied control', () => {
+test('TP twin: a wire-minted setup id in the slot still binds the denied control', () => {
   const twin = run('rev_51d0b3', 'rev_9a07ce', 'drf_77c1a0')
   assert.equal(twin.confirmed, true, twin.reason)
 })
