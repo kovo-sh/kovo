@@ -35,11 +35,9 @@ const HEADER_VALUE_OWNER = 'src/server/kernel/evidence-view/wire-leaf-primitives
 const WALK_DEBT: ReadonlySet<string> = new Set([
   'src/server/kernel/invariants/credential-provenance.ts#affirmativeLeafPaths',
   'src/server/kernel/oracles/effect-typing.ts#collectEcho',
-  'src/server/kernel/oracles/family-1.ts#extractTenantMarkers/walk',
   'src/server/kernel/oracles/field-scope-rls.ts#findObjectNodes/walk',
   'src/server/kernel/oracles/protocol-state-helpers.ts#leafPathsEqual/walk',
   'src/server/kernel/receipts/proof-receipt-2.ts#extractNumericFields',
-  'src/server/kernel/receipts/proof-receipt-3.ts#collectSubstantiveAuthDataFields',
   'src/server/kernel/support/hydrate-2.ts#collectLeaves',
   'src/server/kernel/support/hydrate-4.ts#serverEchoedEntityId/walk',
   'src/server/kernel/support/hydrate-5.ts#collectMintedEntityIds/walk',
