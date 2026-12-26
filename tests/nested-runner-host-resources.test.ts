@@ -18,7 +18,12 @@ const ROOT = resolve(import.meta.dirname, '..')
 
 test('a nested runner finishes while every host slot is held, and leaves the inherited compile cache alone', async t => {
   const home = mkdtempSync(join(tmpdir(), 'nested-runner-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const slots = hostTestSlotCount({ nproc: availableParallelism() })
+  const pool = createTestSlotPool({ dir: join(home, '.cache/kovo/test-slots'), slots })
+  t.after(() => {
+    pool.releaseAll()
+    rmSync(home, { recursive: true, force: true })
+  })
   const suites = join(home, 'tests')
   const compileCache = join(home, 'compile-cache')
   for (const d of [suites, compileCache]) mkdirSync(d)
@@ -27,9 +32,6 @@ test('a nested runner finishes while every host slot is held, and leaves the inh
     "import { test } from 'node:test'\ntest('ok', () => {})\n",
   )
 
-  const slots = hostTestSlotCount({ nproc: availableParallelism() })
-  const pool = createTestSlotPool({ dir: join(home, '.cache/kovo/test-slots'), slots })
-  t.after(() => pool.releaseAll())
   assert.equal((await pool.acquire(slots)).indices.length, slots, 'every host slot is held')
 
   const env: NodeJS.ProcessEnv = {
