@@ -169,6 +169,17 @@ export function makeFetch(
   const noteGroupedToolReplayInterleaved = (): void =>
     emitTelemetry?.({ groupedToolReplayInterleaved: 1, countCall: false })
 
+  /** Recorded on the attempt before it is thrown: the SDK above `fetch` rethrows any error as its own connection error. */
+  const assertRequestSize = (body: string): void => {
+    if (Buffer.byteLength(body) <= maxRequestBytes) return
+    const failure = new ProviderFailureError(KOVO_MSG.requestSizeLimit, {
+      kind: 'request_size_limit',
+      profileId,
+    })
+    attempt.failure = failure
+    throw failure
+  }
+
   const send: typeof fetch = async (input, init) => {
     const request = new Request(input, init)
     const actual = new URL(request.url)
@@ -201,8 +212,7 @@ export function makeFetch(
     applySessionAffinityHeaders(headers, internal.affinity) // hooks already ran once in `makeCallContext`
 
     const raw = await request.text()
-    if (Buffer.byteLength(raw) > maxRequestBytes)
-      throw new Error('The model request exceeded Kovo’s size limit.')
+    assertRequestSize(raw)
     const payload = JSON.parse(raw) as Record<string, unknown>
     // R3-H-10 / H-8: Scrub live registered/rotated secrets EXCLUSIVELY from content-bearing leaves.
     const currentSecrets = getSecrets()
@@ -216,8 +226,7 @@ export function makeFetch(
     const locallyMutated = scrubbedPayload !== payload
     let wire = prepareOutboundPayload(settings, { raw, payload }, scrubbedPayload)
     if (wire.groupedReplay === 'interleaved') noteGroupedToolReplayInterleaved()
-    if (wire.body !== raw && Buffer.byteLength(wire.body) > maxRequestBytes)
-      throw new Error('The model request exceeded Kovo’s size limit.')
+    if (wire.body !== raw) assertRequestSize(wire.body)
     // Prompt spend of an attempt aborted before a usage frame; the session's served prefix bills at the cached rate.
     const abortUsage = estimateAbortUsage(
       Buffer.byteLength(wire.body, 'utf8'),

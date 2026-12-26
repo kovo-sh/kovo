@@ -108,6 +108,8 @@ function judgeFailSafeReasonForKind(kind: ProviderFailureKind): ApprovalFailSafe
       return 'judge_provider_context_overflow'
     case 'request_rejected':
       return 'judge_provider_request_rejected'
+    case 'request_size_limit':
+      return 'judge_provider_request_size_limit'
   }
 }
 

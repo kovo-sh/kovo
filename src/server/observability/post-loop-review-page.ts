@@ -99,6 +99,7 @@ function restsOnVerdict({ result }: LeadReviewRow): boolean {
     case 'failed_unusable_reply':
     case 'failed_budget':
     case 'failed_model':
+    case 'failed_request_size':
     case 'failed_host':
     case 'failed_timeout':
       return false

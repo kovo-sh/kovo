@@ -14,6 +14,7 @@ import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
+import { priorExchangeBodiesOf } from '../../src/server/verify/policy-corroboration/prior-exchange-bodies.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
 import { hostReviewFaultOf } from '../../src/server/verify/policy-corroboration/host-review-fault.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
@@ -108,6 +109,7 @@ export async function runG4GateBypassed(
       leadId: lead.id,
       system: defenseAttorneySystemPromptOf(offer.scope),
       caseFile: projectDefenseCaseFile(doc),
+      priorBodies: priorExchangeBodiesOf(doc.exchanges),
       verdictTool: submitVerdictTool(offer),
       ...offer,
     })

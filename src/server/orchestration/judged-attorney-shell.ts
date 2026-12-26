@@ -8,6 +8,7 @@
  *     once. The relay lives on the plane: the read-only mount lets a container connect to its socket, never replace it.
  * An output past the inline ceiling is kept by the host for its own lead, and put back when that lead names `/tmp`.
  */
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DEFAULT_SHELL_INLINE_BYTES } from '../core/budgets/run-safety-budgets-shell.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
@@ -50,6 +51,10 @@ import {
   PROVE_SDK_DOCS_DIRNAME,
   renderProveSdkDocs,
 } from '../verify/coding-prove/prove-sdk-docs.ts'
+import {
+  PRIOR_EXCHANGES_DIRNAME,
+  type PriorExchangeBody,
+} from '../verify/policy-corroboration/prior-exchange-bodies.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import { createAttorneySandbox } from './judged-attorney-sandbox.ts'
 
@@ -120,13 +125,23 @@ const relayDispatchOf =
     return { outcome: 'relay_builtin', exitCode: r.exitCode, text: r.text }
   }
 
+function publishFile(planeDir: string, file: string, text: string): void {
+  const path = join(planeDir, file)
+  mkdirShared(dirname(path))
+  writeFileAtomic(path, text, SHARED_FILE_MODE)
+}
+
+/** The recorded bodies one case file names. A file is named by its content, so one another lead published is the same. */
+function publishPriorBodies(planeDir: string, bodies: readonly PriorExchangeBody[]): void {
+  for (const { name, text } of bodies) {
+    const file = join(PRIOR_EXCHANGES_DIRNAME, name)
+    if (!existsSync(join(planeDir, file))) publishFile(planeDir, file, text)
+  }
+}
+
 /** The verifier's SDK vocabulary the prompt names. */
 function publishPlane(planeDir: string): void {
-  const publish = (file: string, text: string): void => {
-    const path = join(planeDir, file)
-    mkdirShared(dirname(path))
-    writeFileAtomic(path, text, SHARED_FILE_MODE)
-  }
+  const publish = (file: string, text: string): void => publishFile(planeDir, file, text)
   for (const [file, render] of Object.entries(KOVO_SDK_DOCS))
     publish(join(RUN_SHARED_SDK_DIRNAME, file), render())
   publish(KOVO_SDK_DTS_FILE, renderSlimKovoSdkDts())
@@ -146,8 +161,11 @@ type ShellRun =
 export type LeadShell = (command: string, signal: AbortSignal) => Promise<string>
 
 export interface AttorneyShell {
-  /** Prepare the pass's plane (once; a failed preparation is retried) and open one lead's shell over it. */
-  readonly open: () => Promise<LeadShell>
+  /**
+   * Prepare the pass's plane (once; a failed preparation is retried), put the bodies the lead's case file names on it, and
+   * open the lead's shell over it.
+   */
+  readonly open: (priorBodies: readonly PriorExchangeBody[]) => Promise<LeadShell>
   /** Join every running command, close the containers and the relay, then remove the plane. */
   readonly close: () => Promise<void>
 }
@@ -261,13 +279,16 @@ export function createAttorneyShell(input: AttorneyShellInput): AttorneyShell {
   }
 
   return {
-    async open() {
+    async open(priorBodies) {
       signalOfPass.throwIfAborted()
       preparing ??= preparePlane().catch((err: unknown) => {
         preparing = null
         throw err
       })
-      return leadShellOf(await preparing)
+      const prepared = await preparing
+      signalOfPass.throwIfAborted() // a closing pass is removing its plane
+      publishPriorBodies(prepared.plane.hostDir, priorBodies)
+      return leadShellOf(prepared)
     },
     async close() {
       closing.abort(new Error('the review is closing'))

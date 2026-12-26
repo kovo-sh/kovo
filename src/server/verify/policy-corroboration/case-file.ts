@@ -20,8 +20,8 @@
  * Claim-referenced facts only: an exchange the snapshot carries ONLY as a run-wide sibling (`claims.priorRunGrants`,
  * the kernel's veto timeline) and that no other claim field cites is left out (a run can seal hundreds of them per
  * lead) unless it is a served state change touching the probed object or actor (`priorRunExchangesOf`): it may be the
- * active grant that explains the access, so it is shown under the neutral slot `prior`. Every exchange any other claim
- * field cites stays verbatim.
+ * active grant that explains the access, so it is shown under the neutral slot `prior`, its longer bodies as files on the
+ * pass's shared plane (`prior-exchange-bodies.ts`). Every exchange any other claim field cites stays verbatim.
  *
  * Blindness firewall (G4 P2): the `DefenseCaseDoc` type admits ONLY the fields above, so no verifier reject code,
  * `why` / `fix` / `docs` / error card / `hint` / `repeatCount` / disposition kind / hypothesis / severity / board note
@@ -56,6 +56,7 @@ import {
   type ReviewerFacts,
   type ReviewerPersona,
 } from './blindness.ts'
+import { priorBodyLine } from './prior-exchange-bodies.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 import {
   buildReviewPrompt,
@@ -112,6 +113,12 @@ the label MUST be INSUFFICIENT_EVIDENCE.
 `),
 ]
 
+/** Where a `prior` row's longer bodies are (`prior-exchange-bodies.ts`). */
+const PRIOR_BODIES_GUIDE = wireReview(`\
+/kovo-shared/prior-exchanges/ holds recorded HTTP bodies whole: a slot=prior row names the file of each body it does not
+show. Read the ones that may bear on this actor's access.
+`)
+
 /** The symmetric policy question, stated once for every access-control contract (never per-oracle). */
 const ACCESS_CONTROL_REVIEW: readonly PromptSection[] = [
   everyReview(`\
@@ -123,6 +130,9 @@ The application repository is mounted read-only at /repos. Use bash (rg, sed -n,
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
 verifier's SDK if you need its vocabulary. There is no network.
+`),
+  PRIOR_BODIES_GUIDE,
+  everyReview(`\
 ${UNTRUSTED_DATA_RULE}
 Question: does the source explicitly restrict this operation so that the actor should NOT have obtained what the
 timeline shows, or is the observed access intended or simply unspecified by the source?
@@ -219,6 +229,9 @@ The application repository is mounted read-only at /repos. Use bash (rg, sed -n,
 to read the source that serves this operation: its routes, middleware, handlers, helpers, libraries and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
 verifier's SDK if you need its vocabulary. There is no network.
+`),
+  PRIOR_BODIES_GUIDE,
+  everyReview(`\
 ${UNTRUSTED_DATA_RULE}
 Question: does production code on this operation's path carry untrusted input into a dangerous sink, or break a safety
 invariant that code relies on, with no layer on the path preventing it?
@@ -270,14 +283,22 @@ export interface CaseParty {
   readonly tenant: string
 }
 
-export interface CaseExchangeRow {
+export type CaseExchangeRow = {
   readonly step: number
-  readonly slot: CaseSlot
   readonly party: CaseParty
   readonly status: number
   readonly request: CaseBody
   readonly response: CaseBody
-}
+} & (
+  | { readonly slot: Exclude<CaseSlot, 'prior'> }
+  | {
+      readonly slot: 'prior'
+      /** The broker's record order over the whole run. */
+      readonly seq: number | null
+      readonly requestContentType: string | null
+      readonly responseContentType: string | null
+    }
+)
 
 /** One side of an observed denial as shown to the attorney: neutral party, redacted path, raw status. */
 export interface CaseObservedExchange {
@@ -626,14 +647,22 @@ function caseDocOf(
     status: f.status,
     diverged: null,
   }))
-  const rows: CaseExchangeRow[] = facts.map((f, i) => ({
-    step: i + 1,
-    slot: slotOf(f.exchangeId),
-    party: partyOf(f),
-    status: f.status,
-    request: redactedBodyOf(f.request, secrets, canaries),
-    response: redactedBodyOf(f.response, secrets, canaries),
-  }))
+  const typeOf = (contentType: string | null): string | null =>
+    contentType === null ? null : redact(contentType, secrets)
+  const rows = facts.map((f, i): CaseExchangeRow => {
+    const slot = slotOf(f.exchangeId)
+    const recorded = {
+      step: i + 1,
+      party: partyOf(f),
+      status: f.status,
+      request: redactedBodyOf(f.request, secrets, canaries),
+      response: redactedBodyOf(f.response, secrets, canaries),
+    }
+    if (slot !== 'prior') return { ...recorded, slot }
+    const requestContentType = typeOf(f.requestContentType)
+    const responseContentType = typeOf(f.responseContentType)
+    return { ...recorded, slot, seq: f.seq, requestContentType, responseContentType }
+  })
   // A multiplexed lead's route already ends in its `#<opId>`.
   const named = splitOperationSuffix(lead.pathTemplate).opId === reviewed.opId
   const opId = reviewed.opId === null || named ? '' : `#${reviewed.opId}`
@@ -675,6 +704,19 @@ function bodyLine(side: 'request' | 'response', b: CaseBody): string {
   }
 }
 
+/** A `prior` row repeats its timeline entry, so it can be weighed without opening a file. */
+function exchangeLines(r: CaseExchangeRow, at: ProveTimelineRow | undefined): readonly string[] {
+  const row = `  step=#${r.step} slot=${r.slot} ${partyLine(r.party)} status=${r.status}`
+  if (r.slot !== 'prior')
+    return [row, bodyLine('request', r.request), bodyLine('response', r.response)]
+  const target = at === undefined ? '' : ` ${at.method} ${JSON.stringify(at.path)}`
+  return [
+    `${row} exchange=x${r.step} seq=${r.seq ?? 'none'}${target}`,
+    priorBodyLine('request', r.request, r.requestContentType),
+    priorBodyLine('response', r.response, r.responseContentType),
+  ]
+}
+
 const observedLine = (label: string, x: CaseObservedExchange): string =>
   `    ${label}: ${partyLine(x.party)} path=${JSON.stringify(x.path)} status=${x.status}`
 
@@ -712,8 +754,12 @@ function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
   ]
 }
 
-/** The plain-text case file (the attorney's first user message). */
+/**
+ * The plain-text case file (the attorney's first user message). It names the files of `priorExchangeBodiesOf`, which its
+ * reader needs beside it.
+ */
 export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
+  const timelineAt = new Map(doc.timeline.map(t => [t.step, t]))
   return [
     'CLAIM UNDER REVIEW',
     `contract: ${doc.contract}`,
@@ -724,11 +770,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...renderProveTimelineLines(doc.timeline),
     '',
     'exchanges (host-shuffled order; step = timeline position):',
-    ...doc.exchanges.flatMap(r => [
-      `  step=#${r.step} slot=${r.slot} ${partyLine(r.party)} status=${r.status}`,
-      bodyLine('request', r.request),
-      bodyLine('response', r.response),
-    ]),
+    ...doc.exchanges.flatMap(r => exchangeLines(r, timelineAt.get(r.step))),
     ...observedDenialLines(doc.observedDenials),
   ].join('\n')
 }

@@ -94,7 +94,7 @@ const { signal } = new AbortController()
 
 test('(a) concurrent leads share pooled containers: none is dedicated, none mounts a scratch', async t => {
   const { shell, pool, opened, mounts } = await lab(t, 2)
-  const leads = await Promise.all(Array.from({ length: 5 }, () => shell.open()))
+  const leads = await Promise.all(Array.from({ length: 5 }, () => shell.open([])))
   assert.equal(pool.stats().created, 0, 'an open review holds no container')
   const outputs = await Promise.all(leads.map(bash => bash('cat /repos/repo.ts', signal)))
   for (const output of outputs) assert.equal(output, SOURCES['repo.ts'])
@@ -111,7 +111,7 @@ test('(a) concurrent leads share pooled containers: none is dedicated, none moun
 
 test('(b) a plain host builtin opens no container', async t => {
   const { shell, pool } = await lab(t, 1)
-  const bash = await shell.open()
+  const bash = await shell.open([])
   assert.match(await bash('kovo-graph overview', signal), /3 files/)
   assert.match(await bash('kovo-graph symbols loadRecord', signal), /repo\.ts:1/)
   assert.match(await bash('cd /repos && kovo-graph callers loadRecord', signal), /readRecord/)
@@ -124,7 +124,7 @@ test('(b) a plain host builtin opens no container', async t => {
 
 test('(b) inside shell syntax the same answers arrive, with no writable mount', async t => {
   const { shell, opened, mounts } = await lab(t, 1)
-  const bash = await shell.open()
+  const bash = await shell.open([])
   const direct = await bash('kovo-graph callers loadRecord', signal)
   assert.equal(await bash('kovo-graph callers loadRecord | cat', signal), `${direct}\n`)
   assert.match(
@@ -155,7 +155,7 @@ test('(b) a command whose query differs on every run is answered in its one exec
   let now = 0
   const runtime = { ...liveHostRuntime, wallNow: () => (now += 20_000) }
   const { shell, opened } = await lab(t, 1, runtime)
-  const bash = await shell.open()
+  const bash = await shell.open([])
   // Multi-threaded `rg` lists files in no stable order; `sort -R` plays that order for 200 hits.
   const hits = "cd /repos && grep -rn 'function hit' . | sort -R | kovo-graph symbols -"
   const answer = await bash(`${hits}; echo "exit=$?"`, signal)
@@ -171,7 +171,7 @@ test('(b) a command whose query differs on every run is answered in its one exec
 
 test('(c) what lead A leaves in a warm container is gone when lead B runs in it', async t => {
   const { shell, pool, opened } = await lab(t, 1)
-  const [a, b] = [await shell.open(), await shell.open()]
+  const [a, b] = [await shell.open([]), await shell.open([])]
   const marks =
     'echo A > /tmp/mark; mkdir -p /tmp/.d/e; echo A > /dev/shm/mark; echo A > /kovo-ipc/mark'
   assert.equal(await a(`${marks}; cat /tmp/mark`, signal), 'A\n')
@@ -183,7 +183,7 @@ test('(c) what lead A leaves in a warm container is gone when lead B runs in it'
 
 test('(c) a spilled output stays readable to its own lead alone', async t => {
   const { shell, pool, opened } = await lab(t, 1)
-  const [a, b] = [await shell.open(), await shell.open()]
+  const [a, b] = [await shell.open([]), await shell.open([])]
   const spilled = await a('cat /repos/long.txt', signal)
   assert.match(spilled, /^line 1\n/)
   assert.match(spilled, /full output: \/tmp\/output-1\.txt/)
@@ -220,7 +220,7 @@ for (const { name, spoil } of [
 ])
   test(`(c) ${name} breaks the lease: the next lead gets a fresh container`, async t => {
     const { shell, pool, opened, counts } = await lab(t, 1)
-    const [a, b] = [await shell.open(), await shell.open()]
+    const [a, b] = [await shell.open([]), await shell.open([])]
     assert.equal(await a('echo one', signal), 'one\n')
     spoil(opened[0]!)
     assert.equal(await a('echo two', signal), 'two\n', 'the finished command keeps its result')
@@ -233,7 +233,7 @@ for (const { name, spoil } of [
 
 test('(c) a container that dies under a command is replaced once', async t => {
   const { shell, opened, counts } = await lab(t, 1)
-  const bash = await shell.open()
+  const bash = await shell.open([])
   await bash('true', signal)
   opened[0]!.session.shellExec = () => Promise.reject(new Error('container died'))
   assert.equal(await bash('echo again', signal), 'again\n')

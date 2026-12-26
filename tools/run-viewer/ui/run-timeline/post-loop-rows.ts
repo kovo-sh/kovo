@@ -39,6 +39,7 @@ export function leadStatus({ kind }: LeadResult): RowStatus {
     case 'failed_unusable_reply':
     case 'failed_budget':
     case 'failed_model':
+    case 'failed_request_size':
     case 'failed_host':
     case 'failed_timeout':
     case 'interrupted':
@@ -77,6 +78,8 @@ export function leadResult(result: LeadResult, leadName: (leadId: string) => str
       return 'budget spent'
     case 'failed_model':
       return 'model error'
+    case 'failed_request_size':
+      return 'request over size limit'
     case 'failed_host':
       return 'host error'
     case 'failed_timeout':

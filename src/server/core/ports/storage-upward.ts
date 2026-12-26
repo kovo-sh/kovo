@@ -37,6 +37,7 @@ export type ApprovalFailSafeReason =
   | 'judge_provider_stream_drop'
   | 'judge_provider_context_overflow'
   | 'judge_provider_request_rejected'
+  | 'judge_provider_request_size_limit'
   | 'judge_invalid_response'
   | 'judge_provider_unavailable'
 
