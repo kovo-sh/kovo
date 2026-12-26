@@ -6,13 +6,16 @@
  *   (b) a round queued behind another worker's exclusive origin quiesce hold is not charged for the queue wait: its
  *       clock pauses (credit bounded by `ORIGIN_QUIESCE_WAIT_MAX_MS`), so it never fails as `sandbox_timeout`;
  *   (c) a hop in flight to the target pauses the clock the same way from its own `http_wait` bucket (credit bounded by
- *       `ORIGIN_QUIESCE_HOLD_MAX_MS`): a slow target completes, a stalled one still ends the round at that ceiling.
+ *       `ORIGIN_QUIESCE_HOLD_MAX_MS`): a slow target completes, a stalled one still ends the round at that ceiling;
+ *   (d) a settlement inside a running drain schedules no second (empty) drain, and every host-queue settlement,
+ *       late subscription and expiry callback still gets its own.
  */
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { describe, it, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { Script } from 'node:vm'
 import { OriginQuiesceBarrierRegistry } from '../src/server/boundary/transport/origin-quiesce-barrier.ts'
 import { BrokerThrottled } from '../src/server/boundary/transport/broker-types.ts'
 import {
@@ -25,7 +28,13 @@ import {
   createCodingProveHost,
   type CodingProveHostOptions,
 } from '../src/server/verify/coding-prove/index.ts'
-import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
+import {
+  callInRealm,
+  openProveRealm,
+  ProveRoundClock,
+  scheduleRealmDrain,
+  settleFromRealm,
+} from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import {
   attestedPersonas,
@@ -115,6 +124,146 @@ describe('proof realm microtask custody', () => {
     assert.deepEqual(expired, ['realm_microtasks', 'deadline'])
     assert.equal(clock.drainTimeoutMs(), 1, 'a past deadline bounds straggler drains to 1ms')
   })
+})
+
+/** A proof host whose target answers every request at once; `sent` lists the request paths. */
+function instantHost(sent: string[]) {
+  return createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'esa-nested-drain',
+    targetOrigin: ORIGIN,
+    personas: attestedPersonas(PERSONAS),
+    send: async (_persona, req) => {
+      sent.push(new URL(req.url).pathname)
+      return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'a' }
+    },
+  })
+}
+
+/** Counts realm drains (one `drainTimeoutMs()` read each) at the `node:vm` edge: every drain runs ONE shared `Script`. */
+async function countRealmDrains(t: TestContext): Promise<() => number> {
+  const run = t.mock.method(Script.prototype, 'runInContext')
+  scheduleRealmDrain(openProveRealm(new ProveRoundClock(liveHostRuntime)).realm)
+  while (run.mock.callCount() === 0) await sleep(1)
+  const drain = run.mock.calls[0]!.this
+  run.mock.resetCalls()
+  return () => run.mock.calls.filter(c => c.this === drain).length
+}
+
+describe('a running realm drain schedules no second drain', () => {
+  it('a round of three kovo.http calls and one kovo.prove makes 5 drains (7 when an in-drain settlement scheduled another)', async t => {
+    const sent: string[] = []
+    const host = instantHost(sent)
+    const drains = await countRealmDrains(t)
+    await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.http('alice', '/a'); await kovo.http('alice', '/b')
+        const probe = await kovo.http('alice', '/c'); await kovo.prove({ probe })`,
+      timeoutMs: 5_000,
+    })
+    assert.deepEqual(sent.slice(0, 3), ['/a', '/b', '/c'])
+    // n + 2 for n calls: the script start, one per call, and the round's last settlement (it was 2n + 1).
+    assert.equal(drains(), 5)
+  })
+
+  it('a params function runs, and afterEach still runs after a terminated drain', async () => {
+    const sent: string[] = []
+    const host = instantHost(sent)
+    const params = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.prove({
+        setup: () => kovo.http('alice', '/setup'),
+        probe: () => kovo.http('alice', '/probe'),
+        params: async () => { await kovo.http('alice', '/params'); return { objectId: '1' } },
+      })`,
+      timeoutMs: 5_000,
+    })
+    assert.notEqual(params.reasonCode, 'sandbox_timeout')
+    assert.ok(sent.includes('/params') && sent.includes('/probe'), sent.join())
+    sent.length = 0
+    const spun = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `afterEach(async () => { await kovo.http('alice', '/cleanup-1'); await kovo.http('alice', '/cleanup-2') })
+        await kovo.http('alice', '/a'); for (;;) {}`,
+      timeoutMs: 200,
+    })
+    assert.equal(spun.reasonCode, 'sandbox_timeout')
+    assert.deepEqual(sent, ['/a', '/cleanup-1', '/cleanup-2'])
+  })
+
+  it('a job spinning inside a drain is cut at the round clock; the next round of the process works', async () => {
+    const sent: string[] = []
+    const host = instantHost(sent)
+    const started = performance.now()
+    const spun = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.http('alice', '/a'); await kovo.http('alice', '/b'); for (;;) await 0`,
+      timeoutMs: 200,
+    })
+    assert.equal(spun.reasonCode, 'sandbox_timeout')
+    assert.ok(performance.now() - started >= 190, 'cut before the round clock')
+    sent.length = 0
+    const next = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      script: `await kovo.http('alice', '/c'); await kovo.http('alice', '/d')`,
+      timeoutMs: 5_000,
+    })
+    assert.notEqual(next.reasonCode, 'sandbox_timeout')
+    assert.deepEqual(sent.slice(0, 2), ['/c', '/d'])
+  })
+
+  /** A live realm whose `release()` settles a host promise from inside the drain that calls it. */
+  function releasingRealm(t: TestContext, budgetMs: number, onExpired: () => void) {
+    const clock = new ProveRoundClock(liveHostRuntime)
+    const { realm, drain } = openProveRealm(clock)
+    clock.arm(budgetMs, onExpired)
+    t.after(() => clock.end())
+    const gate = Promise.withResolvers<void>()
+    realm['release'] = () => {
+      drain() // the membrane's in-drain settlement: this checkpoint already runs its continuation
+      gate.resolve()
+    }
+    const evaluate = (source: string): unknown => new Script(source).runInContext(realm)
+    return { realm, drain, evaluate, released: gate.promise }
+  }
+
+  it('a host capability settling on the host queue while a drain runs still gets its own drain', async t => {
+    const r = releasingRealm(t, 5_000, () => assert.fail('the continuation was never drained'))
+    const resolveCapability = r.evaluate(
+      'var resolveCap; const cap = new Promise(r => { resolveCap = r }); () => resolveCap(7)',
+    ) as () => void
+    const settledByHost = r.released.then(() => {
+      resolveCapability()
+      r.drain()
+    })
+    const script = r.evaluate('(async () => { await 0; release(); return (await cap) + 1 })')
+    const value = await callInRealm(r.realm, script as () => unknown, [])
+    await settledByHost
+    assert.equal(value, 8)
+  })
+
+  it('a host subscription made after the settling drain schedules its own (settleFromRealm)', async t => {
+    const r = releasingRealm(t, 5_000, () => assert.fail('the late subscription was never drained'))
+    const settled = r.evaluate('const done = Promise.resolve(9); done')
+    const late = r.released.then(() => settleFromRealm(r.realm, settled))
+    await callInRealm(r.realm, r.evaluate('() => release()') as () => unknown, [])
+    assert.equal(await late, 9)
+  })
+
+  // Hang guard only: a suppressed drain leaves `again` pending forever.
+  it(
+    'an expiry callback of a terminated drain can enter the realm again at once',
+    { timeout: 10_000 },
+    async t => {
+      const again = Promise.withResolvers<unknown>()
+      const r = releasingRealm(t, 50, () => {
+        again.resolve(callInRealm(r.realm, answer, []))
+      })
+      const answer = r.evaluate('() => 5') as () => unknown
+      void callInRealm(r.realm, r.evaluate('() => { for (;;) {} }') as () => unknown, [])
+      assert.equal(await again.promise, 5)
+    },
+  )
 })
 
 describe('origin quiesce queue wait', () => {
