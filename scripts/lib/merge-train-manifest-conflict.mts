@@ -45,6 +45,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { identityEnv } from './merge-batch-landing.mts'
 import { withTempWorktree } from './merge-infra-temp-worktree.mts'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { blobAt, gitOut, gitStepFault, trainGit } from './merge-infra-git.mts'
@@ -633,6 +634,45 @@ export function resolveManifestConflictDetached(opts: DetachedMerge): ManifestRe
           }),
     reason => noVerdict('setup', reason),
   )
+}
+
+/**
+ * The generated-JSON resolution of a cherry-pick: `own` (a child of `base`) replayed onto `onto`. It runs `git merge`,
+ * which picks its merge base from history, so `onto`'s tree is committed on (`onto`, `base`): exactly `base` is common
+ * and nothing between `base` and `onto` reads as `own`'s change. Returns the resolved tree, never a commit to land.
+ */
+export type GeneratedReplay =
+  | { readonly kind: 'resolved'; readonly tree: string }
+  | { readonly kind: 'violation' | 'fault'; readonly why: string }
+
+export function resolveGeneratedReplayDetached(o: {
+  readonly repo: string
+  readonly base: string
+  readonly onto: string
+  readonly own: string
+  readonly branch: string
+  readonly env: Env
+}): GeneratedReplay {
+  const { repo, base, onto, own, branch } = o
+  const env = { ...o.env, ...identityEnv(repo, o.env) }
+  try {
+    const parents = ['-p', onto, '-p', base]
+    const message = `replay base of ${branch}`
+    const args = ['commit-tree', `${onto}^{tree}`, ...parents, '-m', message]
+    const head = gitOut(repo, args, env).trim()
+    const r = resolveManifestConflictDetached({
+      ...{ repo, head, env, branch: { name: branch, sha: own } },
+      message: `Merge ${branch} (replay)`,
+    })
+    if (!r.ok) {
+      const kind = r.outcome.kind === 'violation' ? 'violation' : 'fault'
+      return { kind, why: `generated-JSON resolution failed: ${r.reason}` }
+    }
+    const tree = gitOut(repo, ['rev-parse', '--verify', `${r.sha}^{tree}`], env).trim()
+    return { kind: 'resolved', tree }
+  } catch (err) {
+    return { kind: 'fault', why: err instanceof Error ? err.message : String(err) }
+  }
 }
 
 /** A detached resolution that never reached a verdict (worktree setup, merge-tree disagreement). */

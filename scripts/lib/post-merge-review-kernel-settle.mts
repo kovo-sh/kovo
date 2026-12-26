@@ -16,6 +16,10 @@ import { fileURLToPath } from 'node:url'
 import { type BacklogInput, BACKLOG_FILENAME, addItem, mutateBacklog } from './coord-backlog.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { assertNever, foldInfraVerdict, verdictExits } from './merge-infra-verdict.mts'
+import {
+  isGeneratedJsonOnlyConflict,
+  resolveGeneratedReplayDetached,
+} from './merge-train-manifest-conflict.mts'
 import { kernelP0Id } from './post-merge-p0-id.mts'
 import {
   type FindingRecord,
@@ -119,7 +123,9 @@ export type CloserRecut =
  * corpus pin, pin signature and trailer commits) are then replayed onto the current local `main` with git plumbing
  * (`merge-tree --write-tree --merge-base` + `commit-tree`, messages and authors verbatim, no worktree) and the branch
  * ref moves by compare-and-swap. The merge train then gates exactly the closer's own additive diff on main instead
- * of a stale M base. A merge commit, a conflict or any git fault fails (fail closed; the next landing re-runs).
+ * of a stale M base. The loop records a new true-positive case in the shared invariance baseline, so two closers cut in
+ * parallel conflict there: a generated-JSON-only conflict is regenerated on the replayed tree by the train's own
+ * resolver. A merge commit, any other conflict or a git fault fails (fail closed; the next landing re-runs).
  */
 export function recutCloserOnMain(
   o: { readonly repoDir: string; readonly env: NodeJS.ProcessEnv },
@@ -157,23 +163,46 @@ export function recutCloserOnMain(
   if (!commits.length) return failed(`${at.slice(0, 12)}..${branch} holds no reviewer commit`)
   if (commits.some(c => c.length !== 2))
     return failed(`${at.slice(0, 12)}..${branch} holds a merge commit`)
+  const replayTree = (at: { base: string; onto: string; sha: string }) => {
+    const { base, onto, sha } = at
+    const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages']
+    const r = spawnSync('git', [...args, `--merge-base=${base}`, onto, sha], {
+      ...{ cwd: o.repoDir, env: o.env, encoding: 'utf8' },
+    })
+    type Tree = { readonly ok: boolean; readonly out: string }
+    const exits = verdictExits({ 0: 'clean', 1: 'conflict' })
+    return foldInfraVerdict<'clean' | 'conflict', Tree>(
+      syncGateVerdict(r, 'git merge-tree', exits),
+      {
+        conclusive: verdict => {
+          const [tree = '', ...files] = String(r.stdout).split('\n').filter(Boolean)
+          if (verdict === 'clean') return { ok: true, out: tree }
+          if (!isGeneratedJsonOnlyConflict(files))
+            return { ok: false, out: `conflict in ${files.join(', ')}` }
+          const regen = resolveGeneratedReplayDetached({
+            ...{ repo: o.repoDir, base, onto, own: sha, branch, env: o.env },
+          })
+          return regen.kind === 'resolved'
+            ? { ok: true, out: regen.tree }
+            : { ok: false, out: `conflict in ${files.join(', ')}: ${regen.why}` }
+        },
+        inconclusive: (_fault, detail) => ({ ok: false, out: detail }),
+      },
+    )
+  }
   let parent = main.out
   for (const [sha, base] of commits as [string, string][]) {
-    const tree = run(['merge-tree', '--write-tree', '--merge-base', base, parent, sha])
+    const tree = replayTree({ base, onto: parent, sha })
     if (!tree.ok) return failed(`replay ${sha.slice(0, 12)} onto main: ${tree.out}`)
     const meta = run(['log', '-1', '--format=%an%x00%ae%x00%aI', sha])
     const body = run(['log', '-1', '--format=%B', sha])
     if (!meta.ok || !body.ok) return failed(meta.ok ? body.out : meta.out)
     const [name, email, date] = meta.out.split('\0')
     const author = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date }
-    const made = run(
-      ['commit-tree', tree.out.split('\n')[0]!, '-p', parent, '-F', '-'],
-      `${body.out}\n`,
-      {
-        ...o.env,
-        ...author,
-      },
-    )
+    const made = run(['commit-tree', tree.out, '-p', parent, '-F', '-'], `${body.out}\n`, {
+      ...o.env,
+      ...author,
+    })
     if (!made.ok) return failed(made.out)
     parent = made.out
   }
