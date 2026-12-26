@@ -14,7 +14,13 @@ import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
 import { repoRefusalIo } from '../scripts/lib/merge-train-head-refusal.mts'
 import { rearmConflictRepairs } from '../scripts/lib/merge-train-orphan-budget.mts'
 import { defaultRedRevertDeps } from '../scripts/lib/merge-train-red-revert.mts'
-import { rebaseConflictSiblings } from '../scripts/lib/merge-train-sibling-rebase.mts'
+import {
+  rebaseConflictSiblings,
+  type SiblingRebaseQueue,
+} from '../scripts/lib/merge-train-sibling-rebase.mts'
+import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
+import * as q from '../scripts/lib/merge-train-queue.mjs'
+import type { MergeTrainTicket } from '../scripts/lib/merge-train-queue.mjs'
 import type { BatchRow, Settled } from '../scripts/lib/merge-train-speculative.mts'
 
 const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
@@ -254,5 +260,42 @@ test('sibling rebase: a checked-out branch is never moved, but its real conflict
     failed: ['agents/clash'],
     stale: [],
   })
-  assert.match(lines[0]!, /branch=agents\/clean outcome=kept .*branch checked out at /)
+  assert.match(lines[0]!, /branch=agents\/clean outcome=batch_mate .*branch checked out at /)
+})
+
+test('sibling rebase: conflicts with batch mates alone never spend the re-queue budget; main is still the judge', t => {
+  const { repo, git, commit } = setup(t)
+  git('checkout', '-q', '-b', 'agents/sib')
+  const sha = commit('both.txt', 'sibling\n', 'sibling')
+  git('checkout', '-q', 'main')
+  git('worktree', 'add', '-q', join(repo, '..', 'sib'), 'agents/sib')
+  let mainSha = commit('m.txt', 'main\n', 'main moves elsewhere')
+  const file = join(repo, '..', 'queue.json')
+  q.enqueueBranch({ branch: 'agents/sib', sha }, { file })
+  /** One consume cycle whose batch deferred the sibling: claim it, then settle through the real queue. */
+  const deferOnce = () => {
+    const claims = q.dequeueReadyBatch({ file })
+    assert.deepEqual(
+      claims.map(c => c.branch),
+      ['agents/sib'],
+    )
+    rebaseConflictSiblings(
+      claims,
+      [{ branch: 'agents/sib', status: MERGE_STATUS.CONFLICT_DEFERRED }],
+      rows => q.applyBatchResults(claims, rows, { file, mainSha }),
+      { queue: q as unknown as SiblingRebaseQueue, repo, file, mainSha, log: () => {} },
+    )
+    const [e] = q.readQueue(file).entries as readonly (MergeTrainTicket & { reason?: string })[]
+    return { state: e?.state, attempts: e?.attempts, status: e?.status, reason: e?.reason }
+  }
+  for (let i = 0; i <= RETRY_BUDGET; i++) {
+    const { reason, ...rest } = deferOnce()
+    assert.deepEqual(rest, { state: 'queued', attempts: 0, status: 'CONFLICT_BATCH_MATE' })
+    assert.match(String(reason), /^conflicts only with a branch of its batch: merges onto main /)
+  }
+  // The mate lands: the same conflict is now with main, so the ticket fails at once and its repair starts.
+  mainSha = commit('both.txt', 'mate\n', 'the batch mate lands')
+  const after = deferOnce()
+  assert.deepEqual([after.state, after.status], ['failed', 'CONFLICT_DEFERRED'])
+  assert.match(String(after.reason), /^conflicts with main \w+: both\.txt$/)
 })

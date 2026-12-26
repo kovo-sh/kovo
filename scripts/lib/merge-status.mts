@@ -5,6 +5,8 @@ export const MERGE_STATUS = Object.freeze({
   BLOCKED_OPUS_REVIEW: 'BLOCKED_OPUS_REVIEW',
   BLOCKED_RED_MAIN: 'BLOCKED_RED_MAIN',
   CONFLICT: 'CONFLICT',
+  /** Conflicts only with a branch of its own batch: it merges onto main as it is (merge-train-sibling-rebase.mts). */
+  CONFLICT_BATCH_MATE: 'CONFLICT_BATCH_MATE',
   CONFLICT_DEFERRED: 'CONFLICT_DEFERRED',
   FAIL: 'FAIL',
   FF_FAILED: 'FF_FAILED',
@@ -76,9 +78,11 @@ export const RETRY_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.UNRESOLVED,
 ])
 /** Queue outcomes that do not spend a ticket's retry attempt (MAIN_RED: the gate's failing tests fail on base too).
- *  Only merge-batch verdicts (BATCH_STATUSES) reach the queue's settlement. */
+ *  Only merge-batch verdicts (BATCH_STATUSES) reach the queue's settlement, plus the sibling rebase's own
+ *  CONFLICT_BATCH_MATE: the mate's landing or failure decides it, so it never spends the budget. */
 export const NEUTRAL_STATUSES: readonly MergeStatus[] = Object.freeze([
   S.BLOCKED_RED_MAIN,
+  S.CONFLICT_BATCH_MATE,
   S.MAIN_RED,
   S.WOULD_MERGE,
 ])

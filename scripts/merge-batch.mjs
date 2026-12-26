@@ -369,7 +369,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
           resolve: resolveManifestConflictInChild })
         if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
         if (pm.kind === 'conflict') {
-          set(b.name, 'CONFLICT_DEFERRED', b.sha, `conflicts with an earlier batch branch (${pm.reason}); re-queue after this batch`)
+          set(b.name, 'CONFLICT_DEFERRED', b.sha, `conflicts with ${pre === startBase ? `main ${short(startBase)}` : 'main or an earlier batch branch'} (${pm.reason}); re-queue after this batch`)
           continue
         }
         const review = reviewOutcome(await timing.timeAsync(timing.shared, 'preflight_review',
