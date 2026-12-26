@@ -53,6 +53,8 @@ function tally() {
     hostGapSnapshots: 0,
     /** `custody: 'kernel_direct'` rows: rounds a codec-less kernel judged, so there is no recorded input to replay. */
     kernelDirectSnapshots: 0,
+    /** `custody: 'kernel_capsule_lost'` rows: rounds a kernel judged whose own capsule the store did not keep. */
+    kernelCapsuleLostSnapshots: 0,
     remainingVetoes: {} as Record<string, number>,
   }
 }
@@ -113,6 +115,7 @@ function replayDatabase(path: string, t: Tally, changes: KisFlipChange[]): void 
     if (after === null) {
       if (s.custody === 'host_gap') ++t.hostGapSnapshots
       else if (s.custody === 'kernel_direct') ++t.kernelDirectSnapshots
+      else if (s.custody === 'kernel_capsule_lost') ++t.kernelCapsuleLostSnapshots
       else ++t.unsupportedSnapshots
       continue
     }
@@ -243,6 +246,10 @@ function render(report: Report): string {
   if (totals.kernelDirectSnapshots > 0)
     lines.push(
       `Codec-less kernel rounds (no recorded input to replay): ${totals.kernelDirectSnapshots} snapshots.`,
+    )
+  if (totals.kernelCapsuleLostSnapshots > 0)
+    lines.push(
+      `Kernel rounds whose capsule was not saved: ${totals.kernelCapsuleLostSnapshots} snapshots.`,
     )
   for (const c of report.changes) {
     lines.push(

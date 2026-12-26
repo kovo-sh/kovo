@@ -156,12 +156,15 @@ test('clean twin: a provenance taint suppresses the siblings of every oracle and
   }
 })
 
-test('a host gap refutes nothing; a round sealed outside the codec only vetoes alone', () => {
+test('a host gap refutes nothing; a kernel-judged round sealed outside the codec refutes like any other', () => {
   const code = 'canary_absent_from_probe_data'
   assert.deepEqual(vetoesOf(select({ code, custody: 'host_gap' })), [])
   assert.deepEqual(vetoesOf(select({ code, custody: 'kernel_direct' })), ['access_control'])
-  for (const custody of ['host_gap', 'kernel_direct'] as const)
-    assert.equal(select({ code, custody }, { code: ADMIT }).leads.length, 1, custody)
+  for (const [custody, leads] of [
+    ['host_gap', 1],
+    ['kernel_direct', 0],
+  ] as const)
+    assert.equal(select({ code, custody }, { code: ADMIT }).leads.length, leads, custody)
 })
 
 test('every registered code reads as its table says, and stays classified as before', () => {
