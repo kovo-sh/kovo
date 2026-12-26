@@ -51,7 +51,8 @@ function purityFence(ctx: RepoInvariantContext): string[] {
   const protocol = ctx.files(PROTOCOL).filter(rel => TS_FILE.test(rel))
   return [...new Set([...manifest, ...protocol])].flatMap(rel => {
     const why = manifest.has(rel) ? `is in ${MANIFEST}` : `is under ${PROTOCOL}/`
-    if (rel.startsWith(CONTRACTS)) return [`${rel} ${why}; the kernel must not reach core/contracts`]
+    if (rel.startsWith(CONTRACTS))
+      return [`${rel} ${why}; the kernel must not reach core/contracts`]
     return ctx
       .imports(rel)
       .filter(edge => edge.resolved?.startsWith(CONTRACTS))
@@ -137,7 +138,8 @@ const CLEAN = {
   [MANIFEST]: JSON.stringify({ files: ['src/server/kernel/sample.ts'] }),
   'src/server/kernel/sample.ts': "import { decode } from '../protocol/sample-codec.ts'\n",
   [PURE]: 'export const decode = 1 // core/contracts stays out\n',
-  [`${CONTRACTS}index.ts`]: 'export const defineContract = (id: string, sev: string) => ({ id, sev })\n',
+  [`${CONTRACTS}index.ts`]:
+    'export const defineContract = (id: string, sev: string) => ({ id, sev })\n',
   'src/server/core/hooks-note.ts': "export const note = 'async_hooks.createHook is banned'\n",
   [DECLARING]: `${IMPORT}export const C = defineContract('engine.sample.rule', 'diagnostic')\n`,
   'tests/sim/sample.ts': "assert.equal(trip.id, 'engine.sample.rule')\n",
@@ -156,8 +158,11 @@ export const invariant: RepoInvariant = {
       const text = ctx.read(rel)
       if (text.includes('async_hooks') && text.includes('createHook'))
         for (const line of createHookLines(ctx.sourceFile(rel)))
-          out.push(`${rel}:${line} uses async_hooks.createHook, which proof realms refuse to run under`)
-      if (text.includes('defineContract')) declared.push(...declarationsIn(ctx.sourceFile(rel), rel))
+          out.push(
+            `${rel}:${line} uses async_hooks.createHook, which proof realms refuse to run under`,
+          )
+      if (text.includes('defineContract'))
+        declared.push(...declarationsIn(ctx.sourceFile(rel), rel))
     }
     return [...out, ...prefixViolations(ctx, declared), ...untripped(ctx, declared)]
   },
@@ -165,7 +170,8 @@ export const invariant: RepoInvariant = {
     clean: CLEAN,
     violating: {
       ...CLEAN,
-      [PURE]: "import type { Contract } from '../core/contracts/index.ts'\nexport type C = Contract\n",
+      [PURE]:
+        "import type { Contract } from '../core/contracts/index.ts'\nexport type C = Contract\n",
       'src/server/core/hooks-note.ts':
         "import * as hooks from 'node:async_hooks'\nhooks.createHook({}).enable()\n",
       [DECLARING]: `${IMPORT}export const C = defineContract('runtime.sample.rule', 'diagnostic')\n`,

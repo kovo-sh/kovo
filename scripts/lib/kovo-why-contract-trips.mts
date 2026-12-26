@@ -5,7 +5,10 @@
  */
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  describeViolation, parseViolation, type ContractSeverity, type ContractViolation,
+  describeViolation,
+  parseViolation,
+  type ContractSeverity,
+  type ContractViolation,
 } from '../../src/server/core/contracts/contract.ts'
 
 const CONTRACT_VIOLATION_KIND = 'contract.violation'
@@ -25,7 +28,11 @@ export interface ContractTripSummary {
   readonly rows: readonly ContractTripRow[]
 }
 
-const SEVERITY_ORDER: Readonly<Record<ContractSeverity, number>> = { soundness: 0, hard_abort: 1, diagnostic: 2 }
+const SEVERITY_ORDER: Readonly<Record<ContractSeverity, number>> = {
+  soundness: 0,
+  hard_abort: 1,
+  diagnostic: 2,
+}
 
 function violationOfDetail(raw: unknown): ContractViolation | null {
   if (typeof raw !== 'string') return null
@@ -39,23 +46,43 @@ function violationOfDetail(raw: unknown): ContractViolation | null {
 
 /** Trips of `runId` (every run when absent); a table without the needed columns cannot attribute a trip and has none. */
 export function contractTripSummary(db: DatabaseSync, runId?: string): ContractTripSummary {
-  const cols = new Set(db.prepare('PRAGMA table_info(events)').all().map(c => String(c.name)))
+  const cols = new Set(
+    db
+      .prepare('PRAGMA table_info(events)')
+      .all()
+      .map(c => String(c.name)),
+  )
   const needed = ['id', 'kind', 'detail', ...(runId === undefined ? [] : ['run_id'])]
   if (!needed.every(c => cols.has(c))) return { trips: 0, malformed: 0, rows: [] }
   const sql = `SELECT detail FROM events WHERE kind = ?${runId === undefined ? '' : ' AND run_id = ?'} ORDER BY id`
   const byContract = new Map<string, ContractTripRow>()
-  let trips = 0, malformed = 0
-  for (const row of db.prepare(sql).iterate(CONTRACT_VIOLATION_KIND, ...(runId === undefined ? [] : [runId]))) {
+  let trips = 0,
+    malformed = 0
+  for (const row of db
+    .prepare(sql)
+    .iterate(CONTRACT_VIOLATION_KIND, ...(runId === undefined ? [] : [runId]))) {
     trips++
     const violation = violationOfDetail(row.detail)
-    if (violation === null) { malformed++; continue }
+    if (violation === null) {
+      malformed++
+      continue
+    }
     const { id, severity } = violation
     const key = `${severity}|${id}`
     const seen = byContract.get(key)
-    byContract.set(key, { id, severity, count: (seen?.count ?? 0) + 1, first: seen?.first ?? describeViolation(violation) })
+    byContract.set(key, {
+      id,
+      severity,
+      count: (seen?.count ?? 0) + 1,
+      first: seen?.first ?? describeViolation(violation),
+    })
   }
-  const rows = [...byContract.values()].sort((a, b) =>
-    SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || b.count - a.count || (a.id < b.id ? -1 : 1))
+  const rows = [...byContract.values()].sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+      b.count - a.count ||
+      (a.id < b.id ? -1 : 1),
+  )
   return { trips, malformed, rows }
 }
 
