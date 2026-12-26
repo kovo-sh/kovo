@@ -21,7 +21,7 @@ import {
 } from './model.ts'
 import type { RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
-/** The minimum widths fit beside the chat panel in a 1440px window (`agent-chat.tsx`). */
+/** The minimum widths fit beside the side panel's default width in a 1440px window (`side-panel.tsx`). */
 const COLUMNS =
   'grid min-w-[850px] grid-cols-[minmax(230px,1.5fr)_minmax(124px,.6fr)_minmax(150px,.8fr)_104px_92px_minmax(150px,2fr)]'
 const CELL = 'flex min-w-0 items-center px-2.5'
@@ -52,7 +52,8 @@ export function TimelineTable({
   open,
   now,
   activeId,
-  chatAgentId,
+  panelRowId,
+  isStepOpen,
   stepHref,
   onActivate,
   onOpenChange,
@@ -62,10 +63,12 @@ export function TimelineTable({
   timeline: Pick<RunTimeline, 'phases'>
   open: ReadonlySet<string>
   now: number
-  /** The row the keyboard is on; null, or a row that is no longer visible, means the open chat's agent, then the first row. */
+  /** The row the keyboard is on; null, or a row that is no longer visible, means the open panel's row, then the first row. */
   activeId: string | null
-  /** The agent whose chat is open beside the table. */
-  chatAgentId: string | null
+  /** The row whose chat or details are open beside the table; for a step opened from a chat, the chat's agent. */
+  panelRowId: string | null
+  /** Whether the panel shows a step, which then follows the keyboard from step to step. */
+  isStepOpen: boolean
   stepHref: (stepId: string) => string
   onActivate: (id: string) => void
   onOpenChange: (open: ReadonlySet<string>) => void
@@ -75,33 +78,39 @@ export function TimelineTable({
   const rows = timelineRows(timeline.phases, open)
   const axis = timeAxis(timeline.phases, now)
   const active =
-    rows.find(row => row.id === activeId) ?? rows.find(row => row.id === chatAgentId) ?? rows[0]
+    rows.find(row => row.id === activeId) ?? rows.find(row => row.id === panelRowId) ?? rows[0]
   const elements = useRef(new Map<string, HTMLElement>())
-  // Coming back from a step page puts the keyboard where it was.
+  // The keyboard starts in the table.
   useEffect(() => {
     if (active) elements.current.get(active.id)?.focus()
   }, [])
-  // Closing the chat puts it back on the agent.
-  const lastChat = useRef(chatAgentId)
+  // Closing the panel puts it back on the panel's row, or where it was if that row is not visible.
+  const lastPanelRow = useRef(panelRowId)
   useEffect(() => {
-    if (chatAgentId === null && lastChat.current !== null)
-      elements.current.get(lastChat.current)?.focus()
-    lastChat.current = chatAgentId
-  }, [chatAgentId])
+    if (panelRowId === null && lastPanelRow.current !== null) {
+      const row = elements.current.get(lastPanelRow.current)
+      ;(row ?? (active && elements.current.get(active.id)))?.focus()
+    }
+    lastPanelRow.current = panelRowId
+  }, [panelRowId])
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (!active || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
     const action = keyAction(rows, active.id, event.key)
     if (!action) return
     event.preventDefault()
-    if (action.kind === 'focus') elements.current.get(action.id)?.focus()
-    else if (action.kind === 'set_open') onOpenChange(withRowOpen(open, action.id, action.open))
+    if (action.kind === 'focus') {
+      elements.current.get(action.id)?.focus()
+      const target = rows.find(row => row.id === action.id)?.action
+      if (isStepOpen && target?.kind === 'open_step') onOpenStep(target.stepId)
+    } else if (action.kind === 'set_open') onOpenChange(withRowOpen(open, action.id, action.open))
     else if (action.kind === 'open_chat') onOpenChat(action.agentId)
     else onOpenStep(action.stepId)
   }
   const onRowClick = (event: MouseEvent, { id, action }: TimelineRow) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return // the browser opens the link in a new tab
     event.preventDefault()
+    elements.current.get(id)?.focus() // and not the link in it
     if (action.kind === 'toggle') onOpenChange(withRowOpen(open, id, !action.expanded))
     else if (action.kind === 'open_step') onOpenStep(action.stepId)
     else if (action.kind === 'open_chat') onOpenChat(action.agentId)
@@ -145,7 +154,11 @@ export function TimelineTable({
           role="row"
           aria-level={row.level}
           aria-expanded={row.action.kind === 'toggle' ? row.action.expanded : undefined}
-          aria-selected={row.action.kind === 'open_chat' ? row.id === chatAgentId : undefined}
+          aria-selected={
+            row.action.kind === 'open_chat' || row.action.kind === 'open_step'
+              ? row.id === panelRowId
+              : undefined
+          }
           tabIndex={row === active ? 0 : -1}
           data-row={row.id}
           className={cn(
@@ -153,7 +166,7 @@ export function TimelineTable({
             'h-[26px] border-b border-line outline-none hover:bg-hover',
             'focus:bg-sel focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]',
             row.action.kind !== 'none' && 'cursor-pointer',
-            row.id === chatAgentId && 'bg-sel',
+            row.id === panelRowId && 'bg-sel',
             row.status.tone === 'failed' ? 'text-danger' : 'text-fg',
           )}
           onFocus={() => onActivate(row.id)}

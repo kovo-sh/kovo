@@ -4,12 +4,13 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  redirect,
   RouterProvider,
 } from '@tanstack/react-router'
-import { StrictMode, useCallback, useState } from 'react'
+import { StrictMode, useCallback } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { RunFilters } from '../shared.ts'
-import { RunPage, StepPage, WithRun, type RunSearch } from './run-page.tsx'
+import { RunPage, WithRun, type RunSearch } from './run-page.tsx'
 import { RunsPage } from './runs-page.tsx'
 import './viewer.css'
 
@@ -46,14 +47,21 @@ const runsRoute = createRoute({
   },
 })
 
-/** The step page is a child route, so it keeps the view in its URL and Back restores it. */
 const runRoute = createRoute({
   getParentRoute: () => root,
   path: '/runs/$runId',
-  validateSearch: ({ open, agent, turn, view, file }: Record<string, unknown>): RunSearch => ({
+  validateSearch: ({
+    open,
+    agent,
+    turn,
+    step,
+    view,
+    file,
+  }: Record<string, unknown>): RunSearch => ({
     ...(typeof open === 'string' ? { open } : {}),
     ...(typeof agent === 'string' ? { agent } : {}),
     ...(typeof turn === 'number' && Number.isSafeInteger(turn) && turn > 0 ? { turn } : {}),
+    ...(typeof step === 'string' ? { step } : {}),
     ...(view === 'files' ? { view } : {}),
     ...(typeof file === 'string' ? { file } : {}),
   }),
@@ -63,9 +71,6 @@ const runRoute = createRoute({
   },
 })
 
-/** Where the keyboard was in each run's timeline, for coming back from a step page. */
-const lastActive = new Map<string, string>()
-
 const timelineRoute = createRoute({
   getParentRoute: () => runRoute,
   path: '/',
@@ -73,14 +78,7 @@ const timelineRoute = createRoute({
     const { runId } = runRoute.useParams()
     const search = runRoute.useSearch()
     const navigate = runRoute.useNavigate()
-    const [activeId, setActiveId] = useState(lastActive.get(runId) ?? null)
-    const activate = useCallback(
-      (id: string) => {
-        lastActive.set(runId, id)
-        setActiveId(id)
-      },
-      [runId],
-    )
+    // Always in place: the browser's Back leaves the run, however many panels were opened.
     const update = useCallback(
       (change: RunSearch) =>
         navigate({
@@ -92,43 +90,25 @@ const timelineRoute = createRoute({
         }),
       [navigate, runId],
     )
-    const openStep = useCallback(
-      (stepId: string, change: RunSearch) =>
-        navigate({
-          to: '/runs/$runId/steps/$stepId',
-          params: { runId, stepId },
-          search: (previous: RunSearch) => ({ ...previous, ...change }),
-        }),
-      [navigate, runId],
-    )
     return (
       <WithRun runId={runId}>
-        {run => (
-          <RunPage
-            run={run}
-            search={search}
-            activeId={activeId}
-            onActivate={activate}
-            onSearch={update}
-            onOpenStep={openStep}
-          />
-        )}
+        {run => <RunPage run={run} search={search} onSearch={update} />}
       </WithRun>
     )
   },
 })
 
+/** The address a step had as a page of its own: the timeline, with the step in the side panel. */
 const stepRoute = createRoute({
   getParentRoute: () => runRoute,
   path: '/steps/$stepId',
-  component: function Step() {
-    const { runId, stepId } = stepRoute.useParams()
-    const search = runRoute.useSearch()
-    return (
-      <WithRun runId={runId}>
-        {run => <StepPage key={stepId} run={run} stepId={stepId} search={search} />}
-      </WithRun>
-    )
+  beforeLoad: ({ params: { runId, stepId }, search }) => {
+    throw redirect({
+      to: '/runs/$runId',
+      params: { runId },
+      search: { ...search, step: stepId, view: undefined },
+      replace: true,
+    })
   },
 })
 

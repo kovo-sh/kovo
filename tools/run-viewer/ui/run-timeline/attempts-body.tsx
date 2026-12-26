@@ -11,6 +11,7 @@ import {
   type Attempt,
 } from './attempt-reasons.ts'
 import { Block, Facts, NOTE, Table } from './detail-parts.tsx'
+import { AgentLink } from './panel-links.tsx'
 
 type AttemptContext = Extract<TimelineStepPage, { about: unknown }>['about']
 type Detail = Extract<
@@ -96,8 +97,13 @@ export function AttemptsBody({
                     code={attempt.reasonCode || 'none given'}
                   />,
                   <span key="agent" className="[overflow-wrap:normal]">
-                    {(attempt.probeExchangeId && about.agents[attempt.probeExchangeId]?.name) ||
-                      NOT_RECORDED}
+                    <AgentName
+                      agent={
+                        attempt.probeExchangeId === null
+                          ? undefined
+                          : about.agents[attempt.probeExchangeId]
+                      }
+                    />
                   </span>,
                   attempt.operationKey === null
                     ? NOT_RECORDED
@@ -152,13 +158,21 @@ const Code = ({ text }: { text: string }) => (
   </span>
 )
 
-/** The attempt's recorded request on the run page. */
+/** Who sent the attempt's request, linked to its chat. */
+function AgentName({ agent }: { agent: AttemptContext['agents'][string] | undefined }) {
+  if (!agent) return NOT_RECORDED
+  return <AgentLink agentId={agent.id}>{agent.name}</AgentLink>
+}
+
+/** The attempt's recorded request on the run page, in its own tab so that the panel stays. */
 function RequestLink({ runId, exchangeId }: { runId: string; exchangeId: string | null }) {
   if (exchangeId === null) return NOT_RECORDED
   const query = new URLSearchParams({ view: 'exchanges', sel: `exchange:${exchangeId}` })
   return (
     <a
       href={`/runs/${encodeURIComponent(runId)}?${query}`}
+      target="_blank"
+      rel="noreferrer"
       title={exchangeId}
       className="text-accent-text no-underline hover:underline"
     >

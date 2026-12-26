@@ -1,6 +1,6 @@
-/** One run: its timeline with an agent's chat beside it, its working files, and the page of one step. */
+/** One run: its timeline with an agent's chat or a step's details beside it, and its working files. */
 import { Link } from '@tanstack/react-router'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   LoopStepPage,
@@ -19,10 +19,13 @@ import {
   Notice,
   TimelineFrame,
 } from './run-timeline/page-frame.tsx'
+import { isKeyboardInTable, SidePanel } from './run-timeline/side-panel.tsx'
 import { StepDetailView } from './run-timeline/step-detail.tsx'
 import { TimelineTable } from './run-timeline/timeline-table.tsx'
 import { useLiveJson, useTicker } from './run-timeline/use-live-json.ts'
 import { plural, runLabel } from '../../../src/components/run/format.ts'
+import { Icon } from '../../../src/components/run/icons.tsx'
+import { runBtn, runIconBtn } from '../../../src/components/run/tw.ts'
 import { StatePanel } from '../../../src/components/ui/state-panel.tsx'
 import type { RunHeader, RunPage as RunAnswer } from '../shared.ts'
 import { FileView, RunFilesView } from './run-files.tsx'
@@ -30,13 +33,15 @@ import { lastSeenFilters } from './runs-page.tsx'
 import { useJson } from './use-json.ts'
 
 /**
- * `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. `view`
- * and `file`: the working files, and the one being read.
+ * `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. `step`:
+ * the step whose details are open; with an `agent`, over that agent's chat. `view` and `file`: the working files, and the
+ * one being read.
  */
 export interface RunSearch {
   open?: string
   agent?: string
   turn?: number
+  step?: string
   view?: 'files'
   file?: string
 }
@@ -47,9 +52,8 @@ function hrefOf(path: string, search: RunSearch): string {
   return `${path}${query.size ? `?${query}` : ''}`
 }
 const stepHrefOf = (runId: string, stepId: string, search: RunSearch): string =>
-  hrefOf(`/runs/${runId}/steps/${encodeURIComponent(stepId)}`, search)
+  hrefOf(`/runs/${runId}`, { ...search, step: stepId })
 
-const Slash = () => <span className="flex-none text-fg-faint">/</span>
 const PLAIN_LINK = 'flex-none text-fg-subtle hover:text-fg'
 /** To the list as it was left. A link and not a step back in history, where the list may be far away or missing. */
 const RunsLink = () => (
@@ -93,11 +97,8 @@ export function WithRun({
 interface RunPageProps {
   readonly run: RunHeader
   readonly search: RunSearch
-  /** The row to put the keyboard on, kept while a step page is open. */
-  readonly activeId: string | null
-  readonly onActivate: (id: string) => void
+  /** Changes the URL in place, without a new entry in the browser's history. */
   readonly onSearch: (change: RunSearch) => Promise<void>
-  readonly onOpenStep: (stepId: string, change: RunSearch) => Promise<void>
 }
 
 export function RunPage(props: RunPageProps) {
@@ -162,42 +163,43 @@ function TimelineView(props: RunPageProps) {
 }
 
 function LoadedTimeline({
-  run: { runId, text },
+  run,
   timeline,
   search,
-  activeId,
-  onActivate,
   onSearch,
-  onOpenStep,
 }: RunPageProps & { timeline: RunTimeline }) {
+  const { runId, text } = run
   const now = useTicker(hasRunningRow(timeline.phases))
-  const { open: openRows, agent } = search
+  /** The row the keyboard is on. */
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const { open: openRows, agent, step } = search
+  const hasChat = agent !== undefined && text.kind === 'shown'
   const chatStepHref = useCallback(
     (stepId: string, turn: number) => stepHrefOf(runId, stepId, { open: openRows, agent, turn }),
     [runId, openRows, agent],
   )
   const openChatStep = useCallback(
-    async (stepId: string, turn: number) => {
-      onActivate(stepId) // Back puts the keyboard on this card
-      await onSearch({ turn })
-      await onOpenStep(stepId, { turn })
-    },
-    [onActivate, onSearch, onOpenStep],
+    (stepId: string, turn: number) => void onSearch({ step: stepId, turn }),
+    [onSearch],
   )
   const chatHref = useCallback(
     (agentId: string) => hrefOf(`/runs/${runId}`, { open: openRows, agent: agentId }),
     [runId, openRows],
   )
   const openChat = useCallback(
-    (agentId: string) => {
-      if (agentId !== agent) void onSearch({ agent: agentId, turn: undefined })
-    },
+    (agentId: string) =>
+      void onSearch(
+        agentId === agent
+          ? { step: undefined }
+          : { agent: agentId, turn: undefined, step: undefined },
+      ),
     [agent, onSearch],
   )
-  const closeChat = useCallback(
-    () => void onSearch({ agent: undefined, turn: undefined }),
+  const closePanel = useCallback(
+    () => void onSearch({ agent: undefined, turn: undefined, step: undefined }),
     [onSearch],
   )
+  const backToChat = useCallback(() => void onSearch({ step: undefined }), [onSearch])
   const showTurn = useCallback((turn: number) => void onSearch({ turn }), [onSearch])
   const missing = timeline.lostWrites + timeline.unreadableRecords
   return (
@@ -207,103 +209,125 @@ function LoadedTimeline({
           {plural(missing, 'timeline record')} could not be saved or read, so rows may be missing.
         </Notice>
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1">
         <TimelineTable
           timeline={timeline}
           open={parseOpen(openRows)}
           now={now}
           activeId={activeId}
-          chatAgentId={agent ?? null}
-          onActivate={onActivate}
-          stepHref={stepId => stepHrefOf(runId, stepId, search)}
+          panelRowId={agent ?? step ?? null}
+          isStepOpen={step !== undefined}
+          onActivate={setActiveId}
+          stepHref={stepId => stepHrefOf(runId, stepId, { open: openRows })}
           onOpenChange={next => void onSearch({ open: serializeOpen(next) })}
-          onOpenStep={stepId => void onOpenStep(stepId, {})}
+          onOpenStep={stepId => void onSearch({ step: stepId, agent: undefined, turn: undefined })}
           onOpenChat={openChat}
         />
-        {agent !== undefined && text.kind === 'shown' && (
-          <AgentChat
-            key={agent}
-            runId={runId}
-            agentId={agent}
-            title={chatTitleOf(timeline.phases, agent)}
-            timeline={timeline}
-            now={now}
-            turn={search.turn ?? null}
-            focusStepId={activeId}
-            stepHref={chatStepHref}
-            onOpenStep={openChatStep}
-            agentHref={chatHref}
-            onOpenAgent={openChat}
-            onTurnChange={showTurn}
-            onClose={closeChat}
-          />
+        {(hasChat || step !== undefined) && (
+          <SidePanel onClose={closePanel}>
+            {hasChat && (
+              <AgentChat
+                key={agent}
+                runId={runId}
+                agentId={agent}
+                title={chatTitleOf(timeline.phases, agent)}
+                timeline={timeline}
+                now={now}
+                turn={search.turn ?? null}
+                coveredBy={step ?? null}
+                stepHref={chatStepHref}
+                onOpenStep={openChatStep}
+                agentHref={chatHref}
+                onOpenAgent={openChat}
+                onTurnChange={showTurn}
+                onClose={closePanel}
+              />
+            )}
+            {step !== undefined && (
+              <StepPanel
+                key={step}
+                run={run}
+                stepId={step}
+                onBack={hasChat ? backToChat : null}
+                onClose={closePanel}
+              />
+            )}
+          </SidePanel>
         )}
       </div>
     </>
   )
 }
 
-export function StepPage({
+/** One step's details, over the chat they were opened from, if any. */
+function StepPanel({
   run,
   stepId,
-  search,
+  onBack,
+  onClose,
 }: {
   run: RunHeader
   stepId: string
-  search: RunSearch
+  /** Back to the chat under it; null when the step was not opened from a chat. */
+  onBack: (() => void) | null
+  onClose: () => void
 }) {
-  const { runId, text } = run
-  const [name, setName] = useState('Step')
+  const scroller = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!isKeyboardInTable()) scroller.current?.focus({ preventScroll: true })
+  }, [])
   return (
-    <TimelineFrame
-      back={<RunsLink />}
-      runId={runId}
-      runName={runLabel(run.name)}
-      trail={
-        <>
-          <Link to="/runs/$runId" params={{ runId }} search={search} className={PLAIN_LINK}>
-            Timeline
-          </Link>
-          <Slash />
-          <span className="min-w-0 truncate font-medium text-fg">{name}</span>
-        </>
-      }
+    <section
+      aria-label="Step details"
+      data-testid="step-panel"
+      className="absolute inset-0 z-[3] flex flex-col bg-panel"
     >
-      {text.kind === 'withheld' ? (
-        <Notice>This step’s text is hidden: {text.reason}.</Notice>
-      ) : (
-        <StepContent run={run} stepId={stepId} onName={setName} />
-      )}
-    </TimelineFrame>
+      <header className="flex h-9 flex-none items-center gap-2 border-b border-line-2 bg-sunk pl-3.5 pr-1.5 text-[12.5px]">
+        {onBack && (
+          <button type="button" className={runBtn({ size: 'xs' })} onClick={onBack}>
+            <span aria-hidden="true">← </span>
+            Back to chat
+          </button>
+        )}
+        <span className="min-w-0 flex-1 truncate font-medium text-fg">Step details</span>
+        <button
+          type="button"
+          aria-label="Close step"
+          className={runIconBtn({ size: 'sm' })}
+          onClick={onClose}
+        >
+          <Icon name="x" size={13} />
+        </button>
+      </header>
+      <div
+        ref={scroller}
+        role="region"
+        aria-label="Details of the step"
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-auto outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]"
+      >
+        {run.text.kind === 'withheld' ? (
+          <Notice>This step’s text is hidden: {run.text.reason}.</Notice>
+        ) : (
+          <StepContent run={run} stepId={stepId} />
+        )}
+      </div>
+    </section>
   )
 }
 
-function StepContent({
-  run: { runId, cursor },
-  stepId,
-  onName,
-}: {
-  run: RunHeader
-  stepId: string
-  onName: (name: string) => void
-}) {
+function StepContent({ run: { runId, cursor }, stepId }: { run: RunHeader; stepId: string }) {
   const path = `/api/runs/${runId}/timeline/${encodeURIComponent(stepId)}`
   const state = useLiveJson<TimelineStepPage | LoopStepPage>(runId, path, cursor)
   const now = useTicker(state.kind === 'ready' && state.data.row.state.kind === 'running')
-  const name = state.kind === 'ready' ? state.data.row.name : null
-  useEffect(() => {
-    if (name !== null) onName(name)
-  }, [name, onName])
   return (
     <LiveContent state={state} missing="This run recorded no such step">
       {page => (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <StepDetailView
-            page={page}
-            now={now}
-            renderFile={file => <FileView runId={runId} path={`scratch/${runId}/${file}`} />}
-          />
-        </div>
+        <StepDetailView
+          page={page}
+          now={now}
+          renderFile={file => <FileView runId={runId} path={`scratch/${runId}/${file}`} />}
+        />
       )}
     </LiveContent>
   )

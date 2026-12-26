@@ -116,8 +116,9 @@ host name is refused with a link to the first name in the list, so put the addre
 
 ## Links
 
-`/runs/<run>`, `/runs/<run>?agent=<agent>`, `/runs/<run>?agent=<agent>&turn=<turn>`, `/runs/<run>/steps/<step>` and
-`/runs/<run>?view=files&file=<path>` can be shared with anyone who can open the viewer. So can a filtered list.
+`/runs/<run>`, `/runs/<run>?agent=<agent>`, `/runs/<run>?agent=<agent>&turn=<turn>`, `/runs/<run>?step=<step>` and
+`/runs/<run>?view=files&file=<path>` can be shared with anyone who can open the viewer. So can a filtered list. An older
+`/runs/<run>/steps/<step>` link opens the timeline with that step beside it.
 
 ## Checks
 

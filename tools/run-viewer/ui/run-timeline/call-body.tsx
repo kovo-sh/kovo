@@ -1,5 +1,4 @@
 /** What the page of one tool call shows below its times, by what the call was. */
-import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { LoopStepPage } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
@@ -14,6 +13,7 @@ import {
   resultLabel,
   stepTimeTexts,
 } from './model.ts'
+import { StepLink } from './panel-links.tsx'
 import { StatusLabel } from './timeline-table.tsx'
 
 type Detail = Extract<LoopStepPage['detail'], { kind: 'tool_called' | 'relayed_tool_called' }>
@@ -312,22 +312,5 @@ function Relayed({ rows }: { rows: readonly RelayedRow[] }) {
         ])}
       />
     </Block>
-  )
-}
-
-/**
- * Another step's page, with the timeline's own search kept so that Back still finds the chat. Relative, and its params
- * untyped, because the typed links know the addresses of Kovo's own web app only.
- */
-function StepLink({ stepId, children }: { stepId: string; children: ReactNode }) {
-  return (
-    <Link
-      to="."
-      params={(previous: object): object => ({ ...previous, stepId })}
-      search={(previous: object) => previous}
-      className="text-accent-text no-underline hover:underline"
-    >
-      {children}
-    </Link>
   )
 }

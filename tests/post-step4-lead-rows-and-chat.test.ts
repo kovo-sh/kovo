@@ -9,6 +9,12 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from '@tanstack/react-router'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript-v6'
@@ -107,10 +113,15 @@ const says = (phases: RunTimeline['phases'], level: 1 | 2 | 3 = 2) =>
 const leadsIn = (phases: RunTimeline['phases'], group = 'review_leads') =>
   rowsOf(phases).filter(row => row.parentId === group)
 
+/** The details link to other steps and agents through the viewer's router. */
+const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() })
 const page = async (s: Scan, stepId: string) => {
   const data = await get<TimelineStepPage | LoopStepPage>(s, { stepId })
   const html = renderToStaticMarkup(
-    createElement(StepDetailView, { page: data, now: 0, renderFile: () => null }),
+    createElement(RouterContextProvider, {
+      router,
+      children: createElement(StepDetailView, { page: data, now: 0, renderFile: () => null }),
+    }),
   )
   return { data, html, text: html.replace(/<[^>]*>/g, '') }
 }
