@@ -153,8 +153,13 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
     })
   })
 
-  test('TP: a state-plane write whose row change a sensor attested stays a live effect', () => {
+  test('a state-plane write whose row change a sensor attested is source_only: a safe app writes it too', () => {
     const settled = settle('protocol_state', 'json', 'POST', SENSOR_SAW_MUTATION)
+    assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'bare_delta')
+  })
+
+  test('TP: the same attested row change stays a live effect under an access-control claim', () => {
+    const settled = settle('tenancy_canary', 'json', 'POST', SENSOR_SAW_MUTATION)
     assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'state_delta')
   })
 

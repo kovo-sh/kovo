@@ -217,14 +217,13 @@ describe('sink-boundary non-authz claims', () => {
 })
 
 describe('clean twins keep their vetoes', () => {
-  test('TP twin: the same CRUD write stays a live effect under a state-plane claim', () => {
-    for (const [oracle, reader] of [
-      ['tenancy_canary', 'owner-a'],
-      ['protocol_state', 'member-a'],
-    ] as const) {
-      const s = crudWrite(oracle, WIRE_ONLY, {}, reader)
-      assert.ok(s.kind === 'live_effect' && s.effect.kind === 'state_delta', oracle)
-    }
+  test('TP twin: the same CRUD write stays a live effect under an access-control claim', () => {
+    const s = crudWrite('tenancy_canary', WIRE_ONLY, {}, 'owner-a')
+    assert.ok(s.kind === 'live_effect' && s.effect.kind === 'state_delta')
+  })
+
+  test('the same CRUD write under a state-plane defect claim is reviewed from source', () => {
+    assert.equal(crudWrite('protocol_state', WIRE_ONLY).kind, 'source_only')
   })
 
   test('tenancy_canary: own mint and a no-op POST are refused', () => {

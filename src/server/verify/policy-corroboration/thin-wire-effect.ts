@@ -26,7 +26,8 @@
  *     principal's host mint the request never sent) or `state_delta` (below): reviewed as Tier 2, except a disclosure
  *     that bears on no principal (`bearing: 'answer'`, a claim that is no access-control question, `isDefectClaim`). That
  *     is a `bare_answer`: a safe implementation serves the same ordinary `2xx` body, so it settles nothing and is reviewed
- *     from source alone (Tier 3);
+ *     from source alone (Tier 3). A `state_delta` of such a claim is a `bare_delta` for the same reason: a safe
+ *     implementation persists an ordinary write too, whoever reads it back and whichever plane attests it;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
@@ -106,7 +107,13 @@ export interface BareAnswerWitness {
   readonly probeExchangeId: string
   readonly status: number
 }
-export type SourceOnlyWitness = ServedOnlyWitness | BareAnswerWitness
+/** The state a defect claim's write changed (`isDefectClaim`): its safe twin persists the same write, so it proves no defect. */
+export interface BareDeltaWitness {
+  readonly kind: 'bare_delta'
+  readonly probeExchangeId: string
+  readonly status: number
+}
+export type SourceOnlyWitness = ServedOnlyWitness | BareAnswerWitness | BareDeltaWitness
 
 /** What the wire of a source-only witness leaves unproved. */
 export function unprovedWireOf(witness: SourceOnlyWitness): string {
@@ -115,6 +122,8 @@ export function unprovedWireOf(witness: SourceOnlyWitness): string {
       return `${witness.status}, and nothing recorded shows the claimed effect`
     case 'bare_answer':
       return `${witness.status} with an ordinary body, which a safe implementation serves as well`
+    case 'bare_delta':
+      return `${witness.status} and the write changed state, which a safe implementation does as well`
     default:
       return assertNever(witness, 'SourceOnlyWitness')
   }
@@ -463,8 +472,15 @@ function stateEffectOf(
       return mayStandOnSource(snapshot, probe)
         ? { kind: 'source_only', witness: effect, bearing }
         : notServed()
-    case 'state_delta':
-      return { kind: 'live_effect', effect, bearing }
+    case 'state_delta': {
+      if (!isDefectClaim(snapshot)) return { kind: 'live_effect', effect, bearing }
+      const { probeExchangeId } = effect
+      return {
+        kind: 'source_only',
+        witness: { kind: 'bare_delta', probeExchangeId, status: probe.status },
+        bearing,
+      }
+    }
     case 'disclosure': {
       const { bearing: disclosed, ...read } = effect
       if (disclosed.kind === 'answer') {
