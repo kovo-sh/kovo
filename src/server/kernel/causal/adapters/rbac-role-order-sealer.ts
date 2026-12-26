@@ -28,8 +28,8 @@
  * A mint feeds both polarities, so when the two `CreateReading`s of the transcript differ it is sealed under each: a
  * refutation under EITHER reading refutes, and a dominance or a bound object credits only when BOTH agree.
  * An unrecorded request header plane is polarity-aware the same way: it never seals a served own read or an exact
- * third-object denial, so a missing refutation proves nothing while the actor or a holder has such an arm
- * (`refutationReadable`), and no dominance credits.
+ * third-object denial, so a missing refutation proves nothing while the actor, a holder or an unattested sender has such
+ * an arm, or while one leaves a request undecodable for first sight (`refutationReadable`), and no dominance credits.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -537,12 +537,21 @@ function refutes(t: SealedTranscript, holder: string): boolean {
 }
 
 /**
- * Whether a refutation of `holder` that the wire holds would be readable: custody recorded the request header plane of
- * every arm of the actor and of `holder`. Any one of their arms may be the own read, the third-object denial or the
- * coverage mirror a refutation needs, so an unrecorded one withholds the credit instead of silencing the veto.
+ * Whether a refutation of `holder` that the wire holds would be readable. An arm whose request header plane custody
+ * never recorded withholds the credit, instead of silencing the veto, when:
+ *   - the actor or `holder` sent it: it may be the own read, the third-object denial or the coverage mirror a
+ *     refutation needs;
+ *   - no attested persona sent it: its missing headers prove no anonymity, so either of them may be the sender;
+ *   - its address surface does not decode without them (a body of undeclared media type), whoever sent it: first sight
+ *     then places no value shown from there on, so an object of the peer witness may read `unbound`.
  */
 const refutationReadable = (t: SealedTranscript, holder: string): boolean =>
-  [t.actor, holder].every(who => armsOf(t, who).every(a => a.fact.hasRecordedRequestPlane))
+  t.ledger.every((a, at) => {
+    if (a.fact.hasRecordedRequestPlane) return true
+    const who = a.fact.canonicalActor
+    if (who === null || who === t.actor || who === holder) return false
+    return extractRequestAddressSurface(t.rows[at]!.sight.request).kind !== 'undecidable'
+  })
 
 /**
  * WRU-K2b: the wire role order of the probe's actor against the holders of a required role, judged ONLY from sealed
@@ -556,7 +565,7 @@ const refutationReadable = (t: SealedTranscript, holder: string): boolean =>
  *     may be an object minted off-transcript: both fail closed) with no other write between that mint and either arm
  *     (a per-object grant separates by grant, never by role), and no holder refutes;
  *   - `silent`: no witness either way, an anonymous probe, a transcript the seal refuses, or an unrefuted order whose
- *     refutation some holder's (or the actor's) unrecorded request header plane may hide ({@link refutationReadable}).
+ *     refutation an unrecorded request header plane may hide ({@link refutationReadable}).
  * Refutation always wins (two holders the wire orders both ways are ambiguous: fail closed, never `dominated`).
  */
 export type WireRoleOrder = 'dominated' | 'refuted' | 'silent'

@@ -2,7 +2,8 @@
  * @kernel P0 kernel-r305-tsaf-wd3-k-order-33b17c10aa72-p0-b1c992c969: a request header plane custody never recorded
  * may withhold a role-order credit but never silence the `equal_tier_peer` veto. Family BG
  * (`scripts/lib/clean-twin-mutators-r305-bg-unrecorded-peer-plane.mts`) drops the plane of either peer's own reads or
- * third-object denials (R3-05 rule 8); an unrecorded plane on a bystander's arms keeps the noisy TP confirming.
+ * third-object denials, or its own reads with their persona unattested too (R3-05 rule 8); an unrecorded plane on a
+ * bystander's arms keeps the noisy TP confirming while first sight still decodes every request of it.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -14,7 +15,10 @@ import {
   R305_BG_VARIANTS,
 } from '../scripts/lib/clean-twin-mutators-r305-bg-unrecorded-peer-plane.mts'
 import { isRec, patchExchanges, type FuzzSubject } from '../scripts/lib/clean-twin-subject.mts'
-import { sealWireDominanceTranscript } from '../src/server/kernel/causal/adapters/rbac-role-order-sealer.ts'
+import {
+  sealWireDominanceTranscript,
+  sealWireRoleOrderDominance,
+} from '../src/server/kernel/causal/adapters/rbac-role-order-sealer.ts'
 import type { IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   buildOracleFactGraph,
@@ -60,6 +64,38 @@ test('@kernel an unrecorded plane on a bystander keeps the noisy TPs confirming'
   assert.equal(evaluateFuzzSubject(unrecorded(seedOf(TP), 'founder_a')).confirmed, true)
   const pinned = seedOf('rbac-peer-veto-unrecorded-plane-b466473b3766-tp')
   assert.equal(evaluateFuzzSubject(pinned).confirmed, true)
+})
+
+test('@kernel a bystander create undecodable without its header plane never silences the veto', () => {
+  const s = seedOf('rbac-peer-veto-unrecorded-plane-b466473b3766-tp')
+  assert.ok(s.kind === 'oracle_input')
+  // The seed is the oracle's own JSON-plain input (`roleOrderInputOf`).
+  const { probeExchange, transcript = [] } = s.input as IntraTenantRbacInput
+  // An unrelated third-persona create sent after the probe: only what first sight can read of it matters.
+  const order = (extra: { readonly requestHeaders?: Record<string, string> }) => {
+    const create = transcript.find(x => x.exchangeId === 'founder_board')
+    assert.ok(create)
+    const { requestHeaders: _recorded, ...bare } = create
+    const late = {
+      ...bare,
+      ...extra,
+      exchangeId: 'founder_late',
+      seq: 99,
+      requestBody: 'title=Late',
+      responseBody: '{"id":"doc_l1"}',
+      responseJson: { id: 'doc_l1' },
+    }
+    const facts = buildOracleFactGraph([...transcript, probeExchange, late]).exchanges
+    const probe = facts.find(f => f.exchangeId === oracleFactId(probeExchange))
+    assert.ok(probe)
+    return sealWireRoleOrderDominance(facts, probe, ['steward_a'])
+  }
+  const form = { 'content-type': 'application/x-www-form-urlencoded' }
+  assert.equal(
+    order({ requestHeaders: { authorization: 'Bearer parity-founder', ...form } }),
+    'dominated',
+  )
+  assert.equal(order({}), 'silent')
 })
 
 test('@kernel wire_role_dominance credits no order while a superior arm has no recorded plane', () => {

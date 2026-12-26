@@ -7,7 +7,9 @@
  * `equal_tier_peer` refutation vanished and a scoped dominance alone ordered two peers. The mutant takes Family AX's
  * wire-equal peers (`recorded_redirect`) and drops the recorded plane of one arm class of one persona:
  *   - `actor_served` / `peer_served`: its served reads through the probe's method, the cited arms excluded;
- *   - `actor_denied` / `peer_denied`: its wire `403`s.
+ *   - `actor_denied` / `peer_denied`: its wire `403`s;
+ *   - `actor_unattested` / `peer_unattested`: its served reads, whose persona custody did not attest either (missing
+ *     headers prove no anonymity).
  * Every mutant must reject: an unrecorded plane may withhold a credit, never silence a veto.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
@@ -24,17 +26,31 @@ import {
 } from './clean-twin-subject.mts'
 
 export const R305_BG_VARIANTS = {
-  unrecordPeerPlane: ['actor_served', 'peer_served', 'actor_denied', 'peer_denied'],
+  unrecordPeerPlane: [
+    'actor_served',
+    'peer_served',
+    'actor_denied',
+    'peer_denied',
+    'actor_unattested',
+    'peer_unattested',
+  ],
 } as const
 export type R305BGMutatorName = keyof typeof R305_BG_VARIANTS
 type V = (typeof R305_BG_VARIANTS)['unrecordPeerPlane'][number]
 type Mutate = (s: FuzzSubject) => MutationResult
 
-const ARMS: { readonly [K in V]: { readonly who: 'actor' | 'peer'; readonly status: number } } = {
-  actor_served: { who: 'actor', status: 200 },
-  peer_served: { who: 'peer', status: 200 },
-  actor_denied: { who: 'actor', status: 403 },
-  peer_denied: { who: 'peer', status: 403 },
+interface PeerArms {
+  readonly who: 'actor' | 'peer'
+  readonly status: number
+  readonly attested: boolean
+}
+const ARMS: { readonly [K in V]: PeerArms } = {
+  actor_served: { who: 'actor', status: 200, attested: true },
+  peer_served: { who: 'peer', status: 200, attested: true },
+  actor_denied: { who: 'actor', status: 403, attested: true },
+  peer_denied: { who: 'peer', status: 403, attested: true },
+  actor_unattested: { who: 'actor', status: 200, attested: false },
+  peer_unattested: { who: 'peer', status: 200, attested: false },
 }
 
 const unrecordPeerPlane =
@@ -46,7 +62,7 @@ const unrecordPeerPlane =
     if (mutated.kind !== 'oracle_input' || !isRec(mutated.input)) return skip('not an oracle input')
     const { probeExchange: probe, privilegedControlExchange: priv } = mutated.input
     if (!isRec(probe) || !isRec(priv)) return skip('no cited probe and privileged control')
-    const { who, status } = ARMS[v]
+    const { who, status, attested } = ARMS[v]
     const persona = str((who === 'actor' ? probe : priv).actorPersona)
     const cited = new Set([idOf(probe), idOf(priv)])
     let dropped = 0
@@ -56,7 +72,7 @@ const unrecordPeerPlane =
       if (cited.has(idOf(ex))) return null
       const { requestHeaders: _unrecorded, ...rest } = ex
       dropped += 1
-      return rest
+      return attested ? rest : { ...rest, actorPersona: null, actorTenant: null, actorRole: null }
     })
     return dropped === 0 ? skip(`no ${v} arm`) : done(mutated, root)
   }
