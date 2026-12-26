@@ -7,7 +7,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import type { Finding } from '../domain.ts'
 import { projectRunFindings } from '../findings-view.ts'
 import type { ExportedTierCounts } from '../lead.ts'
-import type { CompositeProofReceipt } from './composite-receipt.ts'
+import type { CompositeProofReceipt } from './core/receipts/receipt-schemas.ts'
 import {
   buildPortableCompositeReceiptRecord,
   extractStoreCompositeReceipts,

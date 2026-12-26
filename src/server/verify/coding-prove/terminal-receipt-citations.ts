@@ -14,7 +14,7 @@
  *     schema's length with an in-band `[clamped from N chars]` marker (visible truncation, never silent).
  */
 import { z } from 'zod'
-import { proofReceiptSchema } from '../../proof-receipt.ts'
+import { proofReceiptSchema } from '../../core/receipts/receipt-schemas.ts'
 
 /** The kernel schema's `maxItems` on one citation list (fails closed at load if the schema stops bounding it). */
 function schemaMaxItems(field: 'exchangeIds' | 'oobEventIds'): number {

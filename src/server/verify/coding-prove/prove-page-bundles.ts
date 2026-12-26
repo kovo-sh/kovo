@@ -31,7 +31,7 @@ import {
   readCompleteBrokerBody,
 } from '../../boundary/transport/broker-response-custody.ts'
 import type { PageBundleArchive, PageBundleFile } from '../../core/ports/kovo-scan-runtime.ts'
-import { decodeHtmlAndNumericEntities } from '../../proof-kernel/reflection.ts'
+import { decodeHtmlAndNumericEntities } from '../../kernel/support/wire-carrier-primitives.ts'
 import { htmlAttributeOf, htmlTokens, type HtmlToken } from '../../core/http/html-wire-codec.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'

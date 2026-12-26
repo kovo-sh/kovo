@@ -209,6 +209,12 @@ export type InProcessRepoBinding =
   | { readonly kind: 'whitebox'; readonly repoDir: string }
   | { readonly kind: 'blackbox' }
 
+/**
+ * What the caller knows of how the target runs: `host_process`, a loopback server it started itself in no container
+ * (nothing to fork: the standing `run_has_no_lab`), or `unattested`, which proves nothing of a lab target.
+ */
+export type CellTargetHosting = 'host_process' | 'unattested'
+
 export interface InProcessExecutionSeamOptions {
   readonly storage: Store
   readonly repo: InProcessRepoBinding
@@ -235,6 +241,8 @@ export interface InProcessExecutionSeamOptions {
    * target). Omitted declares the target host-colocated (`host_local_tmp`, counted `seam.in_process.fs_sentinel_*`).
    */
   readonly fsSentinel?: SeamFsSentinelBinding
+  /** Omitted resolves explicitly to `unattested`: a lab target's live writes stay sealed. */
+  readonly targetHosting?: CellTargetHosting
   /**
    * Operator wire templates (`--templates-json`) seeded as session routes on the target origin: the seam vault, the
    * `/surface/` read and the projection list them beside the broker-observed catalog. A malformed template throws.
@@ -451,20 +459,33 @@ function cellFsSentinel(opts: InProcessExecutionSeamOptions): SeamFsSentinelBind
  * P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.prove({ twins })` fail closed as
  * `fork_unavailable`; a live session checks out the run's LabRunner forks). The rule of `runForkUniverseBinding`: only
  * a remote target attests that it has no lab. A lab target (declared so, on loopback, or with a mounted sentinel) may
- * well be forkable, just not by this cell, so nothing is attested and its live writes stay sealed.
+ * well be forkable, just not by this cell, so nothing is attested and its live writes stay sealed, unless the caller
+ * runs the target itself as a plain host process ({@link CellTargetHosting}).
  */
 function cellForkUniverse(
-  opts: Pick<InProcessExecutionSeamOptions, 'environment' | 'target'>,
+  opts: Pick<InProcessExecutionSeamOptions, 'environment' | 'target' | 'targetHosting'>,
   fsSentinel: SeamFsSentinelBinding,
 ): V9Option7ExecutionSeam['v9ForkUniverse'] {
   const reason = 'in_process_cell_no_lab_fork'
-  const labTarget =
-    opts.environment === 'local-lab' ||
-    isAttachableOrigin(opts.target) ||
-    fsSentinel.kind === 'mounted_lab'
-  return labTarget
-    ? { kind: 'unavailable', reason }
-    : { kind: 'no_lab', reason, forkability: noLabForkPort().forkability }
+  const noLab = { kind: 'no_lab', reason, forkability: noLabForkPort().forkability } as const
+  const hosting: CellTargetHosting = opts.targetHosting ?? 'unattested'
+  switch (hosting) {
+    case 'host_process':
+      if (!isAttachableOrigin(opts.target) || fsSentinel.kind === 'mounted_lab')
+        throw new Error(
+          'in-process cell: a host_process target is a loopback origin without a mounted lab sentinel',
+        )
+      return noLab
+    case 'unattested': {
+      const labTarget =
+        opts.environment === 'local-lab' ||
+        isAttachableOrigin(opts.target) ||
+        fsSentinel.kind === 'mounted_lab'
+      return labTarget ? { kind: 'unavailable', reason } : noLab
+    }
+    default:
+      return assertNever(hosting, 'CellTargetHosting')
+  }
 }
 
 /** Seed templates as non-authoritative session routes on the target origin (fail fast on a malformed template). */

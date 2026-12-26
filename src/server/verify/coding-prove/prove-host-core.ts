@@ -11,7 +11,10 @@ import type {
   RuntimeHttpResponse,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import { defaultHostMintedOracle, type HostMintedOracle } from '../../proof-receipt.ts'
+import {
+  defaultHostMintedOracle,
+  type HostMintedOracle,
+} from '../../kernel/support/host-mint-oracle.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
@@ -277,7 +280,7 @@ export interface ProveHostCore {
   readonly planeCaptures: ProvePlaneCapturePort
   readonly forkUniverse: ProveForkUniversePort
   readonly statementJournal: ProveStatementJournalPort
-  /** Each swarm worker's idle explore fork (bounded by live workers, emptied at run close). */
+  /** The run's idle explore forks, shared by its workers (at most one left per live worker, emptied at run close). */
   readonly warmExploreForks: WarmExploreForks
   /**
    * Council 2 M6: seals the run's host-signed probe row deltas (one per bracketed probe) under a run-scoped host key.

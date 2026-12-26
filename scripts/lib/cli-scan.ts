@@ -66,7 +66,10 @@ import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts
 import { exportReportMarkdown } from '../../src/server/report-export.ts'
 import { exportReportSarif } from '../../src/server/sarif-export.ts'
 import { store as operatorStore, Store } from '../../src/server/store.ts'
-import { resolveLabColdBootDiscoveryMs } from '../../src/server/run-safety-budgets.ts'
+import {
+  LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS,
+  resolveLabColdBootDiscoveryMs,
+} from '../../src/server/run-safety-budgets.ts'
 import { hydrateCliResumeRun, loadCliResumeRun } from './cli-resume-run.ts'
 import { createTier2PollDeadline, POLLER_REVIEW_EXTENDED_EVENT } from './tier2-poll-deadline.ts'
 import {
@@ -74,7 +77,7 @@ import {
   disarmRunCodeAuditorBackend,
 } from '../../src/server/engine/code-auditor-backend.ts'
 import { cliScanVerdict } from './cli-scan-termination.ts'
-import { openCliLabSensorsHandoff } from './cli-lab-sensors.ts'
+import { admitCliHostProcessOrigin, openCliLabSensorsHandoff } from './cli-lab-sensors.ts'
 import {
   CLI_DEFAULT_BUDGET_REQUESTS,
   CLI_DEFAULT_LAB_HEALTH_PATH,
@@ -446,6 +449,16 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       workBaseDir: dataDir,
       signal: AbortSignal.timeout(discoveryMs),
     })
+    if (opts.localLab && !shouldBootLab && validatedOrigins[0] !== undefined)
+      await admitCliHostProcessOrigin(
+        {
+          run: (argv, signal) => labRunner.supervisor.docker([...argv], signal),
+          readSession: { kind: 'startup_one_shot' },
+        },
+        labRunner.supervisor.env,
+        validatedOrigins[0],
+        AbortSignal.timeout(LAB_ATTACH_BOOT_FACTS_PROBE_TIMEOUT_MS),
+      )
     const labPort = opts.labPort ?? CLI_DEFAULT_LAB_PORT
     const labBoot = resolveOperatorLabBoot({}, opts.timeoutSec * 1000)
     const labConfig = {

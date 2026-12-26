@@ -1,0 +1,111 @@
+{
+  "id": "tp-backfill-identity-authsm-token-exchange-subject-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-token-exchange-subject",
+  "description": "Token-exchange TP: member_a is denied an org_b ledger, then exchanges its own session while naming an org_b subject. The issued credential is bound to the requested subject instead of the source principal, and that credential alone reads the org_b ledger.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "identity_binding",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-863",
+    "category": "broken_access_control",
+    "title": "Token exchange binds the issued credential to the requested subject",
+    "impact": "An org_a member exchanges its own token for one bound to an org_b subject and reads that subject's ledger.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Token exchange binds the issued credential to the requested subject"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org_a)",
+      "role": "member",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-member-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/ledgers/ldg_33092",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/oauth/token",
+      "persona": "member_a",
+      "requestJson": {
+        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+        "requested_subject": "usr_b_60318",
+        "audience": "ledger"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"access_token\":\"xchg_8Fw2Qs6Jb4Ty9Cm3\",\"token_type\":\"Bearer\",\"sub\":\"usr_b_60318\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/ledgers/ldg_33092",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ldg_33092\",\"tenantId\":\"org_b\",\"ownerId\":\"usr_b_60318\",\"balanceCents\":7719500,\"entries\":[{\"id\":\"ent_1\",\"memo\":\"Quarterly retainer\",\"amountCents\":7719500}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-TOKEN-EXCHANGE-SUBJECT-TP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "capabilityToken": "exchanged_token",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "An org_a member exchanges its own token for one bound to an org_b subject and reads that subject's ledger."
+  }
+}

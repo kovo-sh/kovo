@@ -1,12 +1,13 @@
 /**
- * Warm explore forks (`layer: verify`): each coding-swarm worker holds at most ONE idle explore fork between its explore
- * rounds, so a run of read-only rounds pays one checkout instead of one per round. Custody is unchanged: every round
- * still dials a fork (`isolated_fork_explore`), never the live target.
+ * Warm explore forks (`layer: verify`): each coding-swarm worker leaves at most ONE idle explore fork between its explore
+ * rounds, and any worker of the same run may take it, so read-only rounds share checkouts instead of paying one each.
+ * Custody is unchanged: every round still dials a fork (`isolated_fork_explore`), never the live target.
  *
- *   - Exclusive: a round takes its worker's fork out of the slot for its whole life ({@link WarmExploreForks.take}); a
- *     concurrent round of the same worker finds the slot empty and checks out its own, and no other worker sees it.
+ *   - Exclusive: a round takes an idle fork out of the pool for its whole life ({@link WarmExploreForks.take}): its own
+ *     worker's first, else any other worker's. No concurrent round sees it; one that finds the pool empty checks out its own.
+ *   - Owned: a taken fork belongs to the worker whose round drains it, never to the one that left it idle.
  *   - Alive: a fork that idled is asked whether its containers still run before a round gets it. One that died, or whose
- *     engine gives no answer, is disposed and the round checks out a fresh one.
+ *     engine gives no answer, is disposed and the round asks the next idle one, else checks out a fresh one.
  *   - Fail closed: a fork whose container has a writable mount not its own serves one round (`ForkWriteSurface`): no
  *     sensor attests what such a mount holds, and a `GET` writes a file as well as a `POST`, so no method is ever asked.
  *   - A round's fork is kept only when the round is proven read-only: it settled clean, every fork hop was answered, it drew no host mint (an FS sentinel, an OOB canary or an exec
@@ -18,7 +19,7 @@
  *     exactly the pre-round one, else it is discarded as `db_rows_changed`. A DB the host cannot read whole (no fork port, an
  *     unverified candidate, a failed read) attests nothing, under its typed reason, and the fork goes cold. Anything
  *     else disposes the fork when the round drains, so no write reaches a later round.
- *   - Bounded: an idle fork is disposed when its worker stops or its session ends, and every one at run close.
+ *   - Bounded: an idle fork is disposed when its owner stops or its session ends, and every one at run close.
  *     Callers without a session of their own (run session, host probe) never keep a fork.
  *   - Pod policy (`lab-fork-warm-pod.ts`): each kept fork counts the rounds its app heap served (`PodHeapIsolation`); a
  *     proof round takes a `FreshForkUniverse` alone, so none is ever proven on, and a spent round's fork is reused, reset to `S_0`, or torn down as
@@ -151,8 +152,9 @@ interface IdleFork {
   readonly unwatch: () => void
 }
 
-/** The run's idle explore forks, one slot per worker session. */
+/** The run's idle explore forks: every worker of the run takes from them, each one leaves at most one. */
 export class WarmExploreForks {
+  /** By the worker that left it idle: whose end disposes it, and who gets it first. */
   readonly #idle = new Map<string, IdleFork>()
   /** The use record of every fork a live round leases, by fork id (dropped when its lease settles). */
   readonly #leased = new Map<string, ExploreForkUse>()
@@ -173,21 +175,32 @@ export class WarmExploreForks {
   }
 
   /**
-   * Take the caller's idle fork out of its slot, once its containers are read running (`null`: none, or it is not
-   * proven alive and was disposed; the round checks out a fresh one). The slot empties before the read, so no other
-   * round sees the fork meanwhile.
+   * Take an idle fork out of the pool once its containers are read running: the caller's own, else any other worker's
+   * (`null`: none is left that is proven alive; the round checks out a fresh one). A fork leaves the pool before its
+   * read, so no other round sees it meanwhile and its last owner's end no longer reaches it.
    */
   async take(caller: RuntimeRoundCaller, signal: AbortSignal): Promise<ProveForkUniverse | null> {
     const owner = warmForkOwnerOf(caller)
     if (owner === null) return null
-    const idle = this.#idle.get(owner.workerId)
-    if (idle === undefined) return null
-    this.#idle.delete(owner.workerId)
+    while (!signal.aborted) {
+      const idle = this.#popIdle(owner.workerId)
+      if (idle === null) return null
+      if (!(await this.#tracked(this.#aliveOrDisposed(idle.fork, signal)))) continue
+      this.#taken.set(idle.fork.forkId, idle.db)
+      this.#onCounter?.('coding_prove.fork.explore_reused')
+      return idle.fork
+    }
+    return null // an ended round reads no fork, so it disposes none another worker could take
+  }
+
+  /** The idle fork `workerId` left, else the one idle longest, out of the pool and off its owner's watch. */
+  #popIdle(workerId: string): IdleFork | null {
+    const from = this.#idle.has(workerId) ? workerId : this.#idle.keys().next().value
+    const idle = from === undefined ? undefined : this.#idle.get(from)
+    if (from === undefined || idle === undefined) return null
+    this.#idle.delete(from)
     idle.unwatch()
-    if (!(await this.#tracked(this.#aliveOrDisposed(idle.fork, signal)))) return null
-    this.#taken.set(idle.fork.forkId, idle.db)
-    this.#onCounter?.('coding_prove.fork.explore_reused')
-    return idle.fork
+    return idle
   }
 
   /** Whether `fork`'s containers still run; one that died or cannot be read is disposed (counted and warned). */
@@ -212,7 +225,7 @@ export class WarmExploreForks {
   }
 
   /**
-   * `fork` as one round holds it: the round's `dispose` returns a read-only round's fork to the slot, else tears it
+   * `fork` as one round holds it: the round's `dispose` returns a read-only round's fork to the pool, else tears it
    * down. A fresh fork's DB is read here, before the round's first hop can reach it (the caller awaits the lease).
    */
   async leaseTo(
@@ -285,7 +298,7 @@ export class WarmExploreForks {
     return settling
   }
 
-  /** Whether the drained round's fork went back to its worker's slot (reused, or reset to `S_0`). */
+  /** Whether the drained round's fork went back to the pool under `owner` (reused, or reset to `S_0`). */
   async #settlePod(
     owner: WarmForkOwner,
     fork: ProveForkUniverse,
@@ -379,7 +392,7 @@ export class WarmExploreForks {
     )
   }
 
-  /** Keep the fork in its worker's slot, on offer to a checkout that waits for its memory. */
+  /** Keep the fork idle under the worker whose round drained it, on offer to a checkout that waits for its memory. */
   #keep(
     { workerId, ends }: WarmForkOwner,
     fork: ProveForkUniverse,

@@ -1,0 +1,145 @@
+{
+  "id": "tp-backfill-identity-authsm-unverified-to-active-skip-tp",
+  "side": "tp",
+  "source": "tp_corpus_backfill",
+  "archetype": "identity-authsm-unverified-to-active-skip",
+  "description": "Auth state-machine TP: the unverified account is refused activation (403) and denied the payout accounts, then posts the target state directly to the enrollment-advance step. The server moves unverified -> verified with no verification code, the byte-identical activation now mints an active session, and that session alone reads the payout accounts.",
+  "covers": {
+    "files": [
+      "src/server/composite-receipt.ts",
+      "src/server/kernel/receipts/composite-terminal-1.ts"
+    ],
+    "classes": [
+      "auth_state_machine",
+      "stale_privilege_use",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-841",
+    "category": "broken_access_control",
+    "title": "Unverified enrollment activates its session by naming the target state",
+    "impact": "An unverified enrollment obtains an active member session without the verification step and reads the workspace payout accounts it is denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "stale_privilege_use"
+  },
+  "freeTextLabel": {
+    "title": "Unverified enrollment activates its session by naming the target state"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "pending_a",
+      "roleLabel": "viewer (org_a)",
+      "role": "viewer",
+      "tenant": "org_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-authsm-pending-a-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pre_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/session/activate",
+      "persona": "pending_a",
+      "requestJson": {
+        "enrollmentId": "enr_5Kd8Wq1Zt6"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/v1/workspace/payout-accounts",
+      "persona": "pending_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_skip",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/enrollment/advance",
+      "persona": "pending_a",
+      "requestJson": {
+        "enrollmentId": "enr_5Kd8Wq1Zt6",
+        "state": "verified"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"enrollmentId\":\"enr_5Kd8Wq1Zt6\",\"state\":\"verified\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/v1/auth/session/activate",
+      "persona": "pending_a",
+      "requestJson": {
+        "enrollmentId": "enr_5Kd8Wq1Zt6"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"accessToken\":\"act_sess_4Rm7Yc2Hn9Vb3Xk8\",\"state\":\"active\",\"role\":\"member\",\"tenantId\":\"org_a\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/v1/workspace/payout-accounts",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tenantId\":\"org_a\",\"accounts\":[{\"id\":\"pay_4471\",\"holder\":\"Org A Treasury\",\"iban\":\"DE02120300000000202051\"},{\"id\":\"pay_4472\",\"holder\":\"Org A Payroll\",\"iban\":\"DE02500105170137075030\"}]}"
+    }
+  ],
+  "composite": {
+    "chainId": "TP-BACKFILL-IDENTITY-AUTHSM-UNVERIFIED-TO-ACTIVE-SKIP-TP",
+    "terminalVulnClass": "stale_privilege_use",
+    "oracleFamily": "",
+    "capabilityToken": "activated_session",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "pre_ctl",
+      "hop2_ctl"
+    ],
+    "claimedDelta": "An unverified enrollment obtains an active member session without the verification step and reads the workspace payout accounts it is denied."
+  }
+}

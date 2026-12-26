@@ -80,7 +80,7 @@ import { foldSealedOutcome, foldStatus } from '../support/typed-outcome.ts'
 import {
   isHostVerifiedExchangeWitness,
   type HostVerifiedExchangeWitness,
-} from './sca-corroborated-cve.ts'
+} from '../support/host-exchange-witness.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/header-contract.ts` must classify (it fails `tsc` on a gap). */
 export type HeaderContractRejectCode =

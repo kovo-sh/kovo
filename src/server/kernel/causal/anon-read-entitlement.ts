@@ -76,7 +76,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { formattedMintTokenOf, reservedDomainMintsIn } from '../support/formatted-canary-custody.ts'
 import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
-import { stepRequestBody } from '../support/v8-family-evidence.ts'
+import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { asJson, readStepJson, repeatsJsonKey } from '../support/json-leaves.ts'
 
 /** The transcript entry fields this judge reads (structurally a `ReceiptTranscriptEntry`). */

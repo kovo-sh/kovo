@@ -23,6 +23,7 @@ export type ProviderFailureCode =
   | 'stall'
   | 'stream_drop'
   | 'context_overflow'
+  | 'request_rejected'
 
 /** Every `ProviderFailureCode` exactly once: a new union member is a compile error until it is listed here. */
 const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
@@ -33,6 +34,7 @@ const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
   stall: true,
   stream_drop: true,
   context_overflow: true,
+  request_rejected: true,
 }
 
 export function isProviderFailureCode(value: unknown): value is ProviderFailureCode {

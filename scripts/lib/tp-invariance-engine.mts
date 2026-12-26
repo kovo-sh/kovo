@@ -68,6 +68,13 @@ export interface IdentityMiss {
   readonly reason: string
 }
 
+/** A noise seed whose unmutated capsule got no kernel verdict: it threw, was refused as malformed or split the entrypoints. */
+export interface UnreadableSeed {
+  readonly id: string
+  readonly side: FixtureSide
+  readonly why: string
+}
+
 /** One transformed replay. `cell` = `<transformKey>::<fixtureId>` (the baseline ratchet key). */
 export interface CellResult {
   readonly cell: string
@@ -171,6 +178,8 @@ export interface FuzzRun {
   readonly inapplicablePairs: readonly string[]
   /** Fixtures whose untransformed replay disagrees with the label (never fuzzed); an `fp` one is a false positive. */
   readonly identityMisses: readonly IdentityMiss[]
+  /** Noise seeds that reached no verdict (never fuzzed); a `tp` one loses its surviving baseline cells. */
+  readonly unreadable: readonly UnreadableSeed[]
 }
 
 /** Runs every single transform, the deterministic pairwise matrix and the top-10 stacks over the fixtures. */
@@ -269,6 +278,7 @@ export function runFuzz(
     cells,
     inapplicablePairs,
     identityMisses,
+    unreadable: [], // a wire replay always settles; only the noise lane's capsules can go unread
   }
 }
 
@@ -285,7 +295,7 @@ export interface NoiseLane {
   /** Seeds whose unmutated capsule the kernel judges against its label (an `fp` one is a false positive). */
   readonly identityMisses: readonly IdentityMiss[]
   /** Seeds with no kernel verdict of their own (unreadable or malformed as recorded): never fuzzed. */
-  readonly unreadable: readonly string[]
+  readonly unreadable: readonly UnreadableSeed[]
   /** Mutants the kernel reached no verdict on: the lane is incomplete. */
   readonly unjudged: readonly { readonly cell: string; readonly why: string }[]
   /** Mutators no seed realized: their silence proves nothing. */
@@ -305,7 +315,7 @@ export function runNoiseLane(
   opts: { readonly exhaustive: boolean; readonly seed: number },
 ): NoiseLane {
   const identityMisses: IdentityMiss[] = []
-  const unreadable: string[] = []
+  const unreadable: UnreadableSeed[] = []
   const unjudged: { cell: string; why: string }[] = []
   const cells: CellResult[] = []
   const ready = new Map<string, ReadySeed | null>()
@@ -320,12 +330,13 @@ export function runNoiseLane(
       const v = jointVerdict(baseline)
       const falsePositive = s.side === 'fp' && baseline.some(o => o.kind === 'confirmed')
       if (falsePositive) identityMisses.push(missOf(s, true, 'confirmed'))
-      else if (v.kind === 'none') unreadable.push(`${s.id}: ${v.why}`)
+      else if (v.kind === 'none') unreadable.push({ id: s.id, side: s.side, why: v.why })
       else if (v.kind === 'rejected' && s.side === 'tp')
         identityMisses.push(missOf(s, false, v.guard))
       else out = { subject, baseline }
     } catch (err) {
-      unreadable.push(`${s.id}: ${err instanceof Error ? err.message : String(err)}`)
+      const why = err instanceof Error ? err.message : String(err)
+      unreadable.push({ id: s.id, side: s.side, why })
     }
     ready.set(s.id, out)
     return out
@@ -404,7 +415,10 @@ export interface BaselineDiff {
   readonly healed: readonly CellResult[]
   /** FN cells the baseline never evaluated (new fixture / transform / pair): reported, recorded on the next update. */
   readonly unbaselined: readonly CellResult[]
-  /** Surviving cells of a TP fixture whose UNtransformed replay now drops: the fixture left the pool, and its cells with it. */
+  /**
+   * Surviving cells of a TP fixture that no longer confirms UNtransformed (it drops, or reaches no verdict at all): the
+   * fixture left the pool, and its cells with it.
+   */
   readonly lost: readonly string[]
 }
 
@@ -420,7 +434,9 @@ export function diffBaseline(run: FuzzRun, baseline: TpInvarianceBaseline | null
     else if (!c.confirmed && !fn.has(c.cell)) unbaselined.push(c)
     else if (c.confirmed && fn.has(c.cell)) healed.push(c)
   }
-  const dropped = new Set(run.identityMisses.filter(m => m.side === 'tp').map(m => m.id))
+  const dropped = new Set(
+    [...run.identityMisses, ...run.unreadable].filter(m => m.side === 'tp').map(m => m.id),
+  )
   const lost = [...ok].filter(cell => dropped.has(cell.slice(cell.indexOf('::') + 2)))
   return { regressions, healed, unbaselined, lost }
 }
