@@ -13,7 +13,9 @@
  * way). A located row names its database (`plantIndex`), and `capturePlant` reads a bracket there.
  * The owner-create span reads every verified database holding a table (`captureCreatePre` / `captureCreatePost`)
  * and then only the one its canary landed in (`capturePlant`), so two databases sharing a table name never blur it; its
- * caller settles discovery first (`discover`), outside the per-read bound. A failed discovery is not cached: the next read retries it. The port never throws: every failure is a typed
+ * caller settles discovery first (`discover`), outside the per-read bound. Only a settled discovery is kept: a failed one, or a provisional one (a transient gap: a
+ * neighbour that exited mid-inspect, a server still starting), is retried by the next read, which introspects only what
+ * is not verified yet. A verified database keeps its catalog and its `plantIndex` for the run. The port never throws: every failure is a typed
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
  * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
  * refuses both, since the second addressed row, or the grant, may sit there.
@@ -51,9 +53,19 @@ import {
   type DbSnapshotReadOutcome,
   type OwnedRowKeys,
 } from './db-row-snapshot.ts'
-import { connKey, expandServerSiblingDatabases, redactSecrets } from './lab-db-anchor.ts'
+import {
+  connKey,
+  expandServerSiblingDatabases,
+  type LabDbGap,
+  redactSecrets,
+  unlistedGaps,
+} from './lab-db-anchor.ts'
 import type { KovoLabDbDiscovery } from './lab-db-scope-kovo.ts'
-import { introspectCandidate, surveyDbCandidates } from './lab-db-server-candidates.ts'
+import {
+  introspectCandidate,
+  surveyDbCandidates,
+  type VerifiedDbCandidate,
+} from './lab-db-server-candidates.ts'
 import { sharedWork } from './until-aborted.ts'
 
 /** The run's lab DB discovery plus the sandbox-ruled engine executor its reads ride. */
@@ -66,6 +78,8 @@ export interface LabDbSnapshotBindingArgs {
 }
 
 interface Resolved {
+  /** `provisional`: a transient gap stands, so this answers the reads waiting on it and is never kept. */
+  readonly kind: 'settled' | 'provisional'
   readonly plants: readonly {
     readonly plant: DbPlant
     readonly graph: DbSchemaGraph
@@ -73,7 +87,7 @@ interface Resolved {
   }[]
   /**
    * Candidates discovery could not reach (`<gap reason>: <detail>`), then those whose catalog introspection failed
-   * (`<engine>: <error>`): a read no verified database answers (or every
+   * (`<engine>: <error>`) and servers only an app login listed: a read no verified database answers (or every
    * read, when no candidate verified) refuses `database_unverified` naming them.
    */
   readonly skipped: readonly string[]
@@ -120,37 +134,55 @@ function onlyOf<T>(resolved: Resolved, held: readonly T[]): { readonly one: T } 
 
 /** The bound snapshot port over the run's lab databases (module doc). */
 export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
-  const discover = async (signal: AbortSignal): Promise<Resolved> => {
+  /** One discovery; `verified` holds every database verified so far, in `plantIndex` order, and only ever grows. */
+  const discover = async (
+    signal: AbortSignal,
+    verified: Map<string, VerifiedDbCandidate>,
+  ): Promise<Resolved> => {
     signal.throwIfAborted()
     const found = await args.connections(signal)
-    const candidates = await surveyDbCandidates(found.conns, args.exec, signal)
+    const candidates = await surveyDbCandidates(found.conns, args.exec, signal, verified)
     // Every verified DB server's sibling databases too (an app schema outside the image's default database); a verified
     // server whose databases cannot all be read is a failed discovery, so a table there never hides an ambiguous match.
-    const verified = candidates.flatMap(c => (c.kind === 'verified' ? [c.conn] : []))
-    const expanded = await expandServerSiblingDatabases(verified, args.exec, signal)
-    if (expanded.gaps.length > 0) throw new Error(expanded.gaps.join('; '))
+    // One listed by its app login only still answers what that login sees, beside a gap that refuses whole-lab reads.
+    const servers = candidates.flatMap(c => (c.kind === 'verified' ? [c.conn] : []))
+    const expanded = await expandServerSiblingDatabases(servers, args.exec, signal)
+    const unlisted = unlistedGaps(expanded.gaps)
+    if (unlisted.length > 0) throw new Error(unlisted.map(g => g.detail).join('; '))
     const surveyed = new Set(candidates.map(c => connKey(c.conn)))
     const siblings = await Promise.all(
       expanded.conns
         .filter(conn => !surveyed.has(connKey(conn)))
-        .map(conn => introspectCandidate(conn, args.exec, signal)),
+        .map(conn => verified.get(connKey(conn)) ?? introspectCandidate(conn, args.exec, signal)),
     )
+    // An abandoned discovery never grows `verified` beside the one that replaced it.
+    signal.throwIfAborted()
     const all = [...candidates, ...siblings]
+    for (const c of all)
+      if (c.kind === 'verified' && !verified.has(connKey(c.conn))) verified.set(connKey(c.conn), c)
+    const silent = all.flatMap(c => (c.kind === 'skipped' ? [c.gap] : []))
+    const named = [...found.gaps, ...expanded.gaps]
+    const isTransient = (gap: LabDbGap): boolean => gap.permanence === 'transient'
     return {
-      plants: all.flatMap(c =>
-        c.kind === 'verified'
-          ? [{ plant: c.plant, graph: c.graph, tables: new Set(c.graph.tables.keys()) }]
-          : [],
-      ),
+      kind: [...named, ...silent].some(isTransient) ? 'provisional' : 'settled',
+      plants: [...verified.values()].map(({ plant, graph }) => ({
+        plant,
+        graph,
+        tables: new Set(graph.tables.keys()),
+      })),
       skipped: [
-        ...found.gaps.map(g => redactSecrets(`${g.reason}: ${g.detail}`, found.conns)),
-        ...all.flatMap(c => (c.kind === 'skipped' ? [c.why] : [])),
+        ...named.map(g => redactSecrets(`${g.reason}: ${g.detail}`, found.conns)),
+        ...silent.map(g => g.detail),
       ],
     }
   }
-  const resolve = sharedWork(discover)
+  const runVerified = new Map<string, VerifiedDbCandidate>()
+  const resolve = sharedWork(
+    signal => discover(signal, runVerified),
+    resolved => resolved.kind === 'settled',
+  )
   const prewarm = args.prewarmSignal
-  // A failed prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
+  // A failed or provisional prewarm is not cached (`sharedWork`): the first read retries discovery and names its failure.
   if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
   const unverified = 'database_unverified'
   type Failed = { readonly kind: 'refused'; readonly reason: string } | { readonly kind: 'aborted' }
@@ -200,7 +232,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
   // candidate (it may be the one the app writes) still attests nothing. The discovery is the digest's own, never the
   // run's: a table or database a round created is a change too, never one hidden behind the first read's catalog.
   const digestScope = scopeDigester(async signal => {
-    const r = await resolvedUnder(signal, discover)
+    const r = await resolvedUnder(signal, s => discover(s, new Map()))
     if (r.kind === 'aborted') return unattestedDigest('read_aborted', 'lab_db_discovery')
     if (r.kind === 'refused') return unattestedDigest('lab_db_discovery_failed', r.reason)
     const { skipped, plants } = r.resolved
@@ -261,7 +293,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       const r = await resolvedUnder(signal)
       return r.kind === 'resolved' ? { kind: 'ready' } : failedKeys(r)
     },
-    // The index stays valid for the run: a successful resolution is kept, never re-run.
+    // The index stays valid for the run: a later discovery only appends databases (`discover`).
     capturePlant: async (
       plantIndex,
       targets,
