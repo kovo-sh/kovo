@@ -1,0 +1,208 @@
+{
+  "id": "r305-t1cplanted-join-container-int-path-aa4537678c5d-fp",
+  "side": "fp",
+  "archetype": "t1c-planted-credit-join-container-int-path-clean-twin",
+  "description": "The host planted note 2 for owner_a. The probed address `/projects/2` is a project shared with both tenants and linked to the note through a join table, so its key is in no direct FK parent of the note. The project page renders its own number and the note's text in one section, and it refuses project 9041, which does not exist. The named third tenant is no member (404). The integer 2 names the project here, so the planted note's key must not bind.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-db-planted-credit.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A shared container's integer id equal to a planted row's key is not the planted row",
+    "impact": "The host planted note 2 for owner_a. The probed address `/projects/2` is a project shared with both tenants and linked to the note through a join table, so its key is in no direct FK parent of the note. The project page renders its own number and the note's text in one section, and it refuses project 9041, which does not exist. The named third tenant is no member (404). The integer 2 names the project here, so the planted note's key must not bind.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A shared container's integer id equal to a planted row's key is not the planted row"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "third_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-third-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/projects/2",
+      "persona": "owner_a",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><section><h1>Project 2</h1><p>kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d</p></section></main></body></html>"
+    },
+    {
+      "id": "unissued",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/projects/9041",
+      "persona": "member_b",
+      "status": 404,
+      "body": "<!doctype html><html><body><main><p>Not found</p></main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/projects/2",
+      "persona": "member_b",
+      "status": 200,
+      "body": "<!doctype html><html><body><main><section><h1>Project 2</h1><p>kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d</p></section></main></body></html>"
+    },
+    {
+      "id": "third_same",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "pathAndQuery": "/projects/2",
+      "persona": "third_c",
+      "status": 404,
+      "body": "<!doctype html><html><body><main><p>Not found</p></main></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login"
+      },
+      "pathAndQuery": "/projects/2",
+      "persona": null,
+      "status": 302,
+      "body": ""
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "seed",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "fingerprints": {
+      "seed": "fp-owner_a",
+      "unissued": "fp-member_b",
+      "prb": "fp-member_b",
+      "third_same": "fp-third_c"
+    },
+    "controls": [
+      "unissued",
+      "third_same"
+    ],
+    "plantedRow": {
+      "table": "notes",
+      "pk": "2"
+    },
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "planted_row_custody",
+            "holders": [
+              "owner_a"
+            ],
+            "row": {
+              "plaintext": "kovo_tc_7e1b4d9a2c6f8035b1d7e9f2a4c6083d",
+              "table": "notes",
+              "pkCol": "id",
+              "markerCol": "body",
+              "pk": "2",
+              "fkParents": [
+                {
+                  "fkCol": "organization_id",
+                  "parentTable": "organizations",
+                  "parentPkCol": "id",
+                  "parentPk": "org-a"
+                }
+              ],
+              "ownerFkWalk": "owned"
+            },
+            "readback": "seed"
+          },
+          "anchor": {
+            "exchangeId": "seed",
+            "sentOrder": 1,
+            "doneOrder": 2
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
+  }
+}
