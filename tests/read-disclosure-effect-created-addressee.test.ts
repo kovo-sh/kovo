@@ -13,6 +13,7 @@ import { evaluateFuzzSubject } from '../scripts/lib/clean-twin-fuzz-shards.mts'
 import { CLEAN_TWIN_MUTATORS, mutatorCategoryOf } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_BM_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-bm-created-record-addressee.mts'
 import { kisSeedsOf, type CausalSealerPin } from '../scripts/lib/clean-twin-noise-lane.mts'
+import type { ReadDisclosureReject } from '../src/server/kernel/causal/effects/read-disclosure-effect.ts'
 import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
@@ -24,7 +25,7 @@ const settle = (request: CausalProofRequest): string => {
   if (r.ok) return 'confirmed'
   return String('reason' in r.unsat ? r.unsat.reason : r.unsat.code)
 }
-const NAMED = 'plant_names_viewer'
+const NAMED: ReadDisclosureReject = 'plant_names_viewer'
 const me = (body: unknown, over: Partial<Row> = {}): Row => ({
   id: 'me',
   who: 'viewer',
