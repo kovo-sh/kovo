@@ -134,6 +134,7 @@ import {
   type P0TrainPresence,
   p0AttemptSlice,
   p0BranchProgress,
+  p0ClaimingTicket,
   p0StalledLine,
   p0TrainPresence,
   presenceText,
@@ -402,6 +403,12 @@ async function dispatchOne(
   if (live?.kind === 'live') return { id: f.id, stream, status: 'owned', pid: live.pid }
   if (live?.kind === 'unreadable')
     return unowned(`claimant pid ${holder} is gone; supervisor probe failed: ${live.reason}`)
+  try {
+    const claiming = await p0ClaimingTicket(f.id, ctx.env)
+    if (claiming) return { id: f.id, status: 'progressed', ...claiming }
+  } catch (err) {
+    return unowned(`merge-train queue unreadable: ${message(err)}`)
+  }
   const spent = (owner?.reclaims ?? 0) >= MAX_RECLAIMS
   // Past MAX_RECLAIMS the retry schedule paces reclaims (P0-UNOWNED-RETRY): never parked for good.
   const backoff = spent ? retryBackoff(f.id, ctx) : null
