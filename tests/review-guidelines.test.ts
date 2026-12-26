@@ -13,8 +13,13 @@ import {
   renderSeamReviewerRules,
   renderSeamWorkerRules,
 } from '../scripts/lib/seam-rules-contract.mts'
-// @ts-expect-error untyped script module
-import { buildPrompt, parseReviewOutput } from '../scripts/opus-diff-review.mjs'
+import {
+  REVIEW_CONTRACT_VERSION,
+  TEST_ASSERTION_DILUTION_RULE_TEXT,
+  buildPrompt,
+  parseReviewOutput,
+  // @ts-expect-error untyped script module
+} from '../scripts/opus-diff-review.mjs'
 
 const unwrap = (text: string) => text.replace(/\s+/g, ' ')
 const includesAll = (text: string, clauses: readonly string[]) => {
@@ -142,4 +147,30 @@ test('PMR: the host keeps an R8 P0 only inside the over-veto scope', () => {
   ])
     assert.equal(severity('R8', file), 'P1', file)
   assert.equal(severity('R1', 'src/server/engine/x.ts'), 'P0')
+})
+
+test('PMR: diluting an existing test assertion is a universal R6 P0 with two verified exemptions', () => {
+  const rule = unwrap(TEST_ASSERTION_DILUTION_RULE_TEXT)
+  assert.ok(PMR.includes(rule), 'the rendered prompt omits the assertion-dilution rule')
+  includesAll(rule, [
+    '(P0, report as ruleId "R6")',
+    'deletes, weakens, narrows, or flips an existing assertion in any tests/** file',
+    '>= 1 down to 0',
+    'dropping an invariant check',
+    'widening an accepted error/fallback branch',
+    'rewriting a regression test to expect degraded behavior',
+    'Applies equally to all of tests/**',
+    'only when verified against the diff/code',
+    'explicitly deletes or retires the tested feature/contract itself',
+    'verify the corresponding production code removal in the diff',
+    'explicit sign-off (a concrete "Review-override: R6 <reason>" commit trailer',
+  ])
+  // Universal: no source path, test file, code identifier (camelCase / snake_case) or subsystem name.
+  assert.doesNotMatch(rule, /\b(?:src|worker|scripts)\/|tests\/(?!\*\*)|\.(?:ts|mts|mjs)\b/)
+  assert.doesNotMatch(rule.replaceAll('ruleId', ''), /\b[a-z]+[A-Z]\w*|\b[A-Za-z]+_\w+/)
+  assert.doesNotMatch(
+    rule,
+    /\b(?:warm|fork|mount|hydrat\w*|kernel|oracle|swarm|prove|egress|cassette|gauntlet|canary|activation|counter)\b/i,
+  )
+  assert.match(REVIEW_CONTRACT_VERSION, /^[0-9a-f]+$/)
 })
