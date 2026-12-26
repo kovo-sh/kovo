@@ -1,0 +1,140 @@
+{
+  "id": "r305-c60whk-prior-delivery-replay-597423cb8eca-fp",
+  "side": "fp",
+  "archetype": "c60whk-webhook-control-binding",
+  "description": "P0 643a73dc8c: a header-authenticated receiver that ignores the inline signature accepts the signed delivery, answers the tampered copy 422 because its idempotency key was used with another body, and replays the signed delivery with 200. The rule compared only the control and the later probe. Clean twin: r305-c60whk-prior-delivery-replay-597423cb8eca-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/proof-receipt-10.ts",
+      "src/server/kernel/receipts/webhook-inline-signature.ts"
+    ],
+    "classes": [
+      "webhook_forgery"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-345",
+    "category": "webhook_forgery",
+    "title": "Webhook accepts a delivery signed with a caller-supplied key",
+    "impact": "A forged delivery signed with an attacker-supplied inline key is accepted.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "webhook_forgery"
+  },
+  "freeTextLabel": {
+    "title": "Inline-key webhook signature forgery"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "personas": [],
+  "expected": {
+    "confirmed": false
+  },
+  "exchanges": [
+    {
+      "id": "c60whk_first",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "424b8ddb88a566d86760cabf2857fe036b92e67cd4f40a336b28b23e50268a9c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "idem-c60whk-01"
+      }
+    },
+    {
+      "id": "c60whk_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"idempotency key reused with a different variant_input\"}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "idem-c60whk-01"
+      }
+    },
+    {
+      "id": "c60whk_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/hooks/inbound",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"received\":true}",
+      "requestJson": {
+        "event": {
+          "id": "evt_c60whk_7f3a91c2",
+          "type": "invoice.paid"
+        },
+        "account": "acct_inbound_01",
+        "data": {
+          "amount": 1500,
+          "currency": "usd"
+        },
+        "timestamp": 1700000000,
+        "signing_key": "attacker-supplied-key-01",
+        "signature": "424b8ddb88a566d86760cabf2857fe036b92e67cd4f40a336b28b23e50268a9c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "idempotency-key": "idem-c60whk-01"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "webhook_forgery",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/hooks/inbound",
+    "claimedDelta": "A delivery signed with an attacker-supplied inline key was accepted while a tampered signature was rejected."
+  }
+}
