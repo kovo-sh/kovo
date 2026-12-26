@@ -164,7 +164,10 @@ test('a second admission lists afresh, inspects only new containers and re-reads
   // Only the newcomer is inspected; its writable share refuses, which one live survey of every container confirms.
   const intruder = { ...sibling('relay', volume('uploads')), service: null }
   h.state.containers = [WEB, worker, intruder]
-  assert.deepEqual(bareRefusal(await h.admit()), { kind: 'unavailable', reason: 'fork_mounts_unattested' })
+  assert.deepEqual(bareRefusal(await h.admit()), {
+    kind: 'unavailable',
+    reason: 'fork_mounts_unattested',
+  })
   assert.deepEqual(surveyed(h.drain()), [
     [idOf(intruder.name)],
     [idOf(worker.name), idOf(intruder.name)],
@@ -193,7 +196,10 @@ test('a refusal over cached services is surveyed again live: a sibling stopped s
   assert.deepEqual(bareRefusal(await h.admit()), shared)
   assert.deepEqual(surveyed(h.drain()), [[idOf(worker.name), idOf(backup.name)]])
   h.state.containers = [WEB, { ...worker, running: false }, { ...backup, running: false }]
-  assert.deepEqual(bareRefusal(await h.admit()), { kind: 'unavailable', reason: 'fork_mounts_unattested' })
+  assert.deepEqual(bareRefusal(await h.admit()), {
+    kind: 'unavailable',
+    reason: 'fork_mounts_unattested',
+  })
 })
 
 test('writer-free volumes are judged afresh: a writer that appears or leaves flips the answer', async t => {

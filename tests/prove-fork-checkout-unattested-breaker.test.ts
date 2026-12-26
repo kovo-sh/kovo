@@ -127,7 +127,10 @@ describe('an unattested topology', { concurrency: true }, () => {
 
   it('keeps the detail of a refused launch too, and masks credentials in it', async t => {
     const lab = labOf(t, FORKABLE)
-    lab.engine.refusal = { reason: PEERS, detail: 'peer at postgres://app:hunter2pw@db/app is gone' }
+    lab.engine.refusal = {
+      reason: PEERS,
+      detail: 'peer at postgres://app:hunter2pw@db/app is gone',
+    }
     const out = await lab.checkout()
     assert.ok(out.kind === 'failed')
     const text = checkoutFailureText(out.failure)

@@ -178,9 +178,7 @@ export type BootGate =
   | { readonly kind: 'open' }
   | { readonly kind: 'paused'; readonly cause: BootFault }
 
-export type BootFault =
-  | ForkCheckoutRefusal
-  | { readonly kind: 'failed'; readonly error: unknown }
+export type BootFault = ForkCheckoutRefusal | { readonly kind: 'failed'; readonly error: unknown }
 
 /** How long the run's fastest fork boot took: the window its checkout arrivals are counted over. */
 export type BootEvidence =

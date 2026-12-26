@@ -449,10 +449,13 @@ test('a fork of an https primary is probed over TLS and keeps the live scheme an
 
 test('bootedLabForks launches an isolated fork behind fork.sock and tears every piece down', async t => {
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' })
-  assert.deepEqual(bareRefusal(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000))), {
-    kind: 'unavailable',
-    reason: 'template_retargeting',
-  })
+  assert.deepEqual(
+    bareRefusal(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000))),
+    {
+      kind: 'unavailable',
+      reason: 'template_retargeting',
+    },
+  )
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked')
   if (outcome.kind !== 'forked') return
@@ -543,10 +546,13 @@ test('bootedLabForks refuses a primary sharing a PostgreSQL socket dir or mount 
   for (const [reason, mount] of shared) {
     const mountArgs = ['--mount', mount]
     const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, mountArgs)
-    assert.deepEqual(bareRefusal(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000))), {
-      kind: 'unavailable',
-      reason,
-    })
+    assert.deepEqual(
+      bareRefusal(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000))),
+      {
+        kind: 'unavailable',
+        reason,
+      },
+    )
     assert.deepEqual(h.engine.networks, [], 'no fork bridge')
     assert.deepEqual(h.engine.forkApps, [], 'no fork launched')
     await h.router.disposeRun('run-fork-a')
@@ -833,7 +839,9 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   assert.equal(closes, 1)
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
   assert.deepEqual(
-    bareRefusal(await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000))),
+    bareRefusal(
+      await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)),
+    ),
     {
       kind: 'unavailable',
       reason: 'template_retargeting',

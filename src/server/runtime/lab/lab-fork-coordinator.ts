@@ -70,12 +70,7 @@ import { LabVolumeCloneError } from './lab-fork-volume-clone.ts'
 import type { CleanS0Heap, ForkWriteSurface, WarmPodResetPort } from './lab-fork-warm-pod.ts'
 import type { LabPrimaryVolume } from './lab-runner-base.ts'
 import type { LabFsSentinelMount, LabUniverseMembers } from './lab-runner-types.ts'
-import {
-  checkoutFaultOf,
-  forkRefusal,
-  standingOnPrimary,
-  unsettled,
-} from './lab-s0-forkability.ts'
+import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
   ContainerSpawnMeter,
   RefusedFinding,

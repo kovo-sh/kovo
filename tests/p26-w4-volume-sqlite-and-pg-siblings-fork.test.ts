@@ -516,10 +516,13 @@ test('bootedLabForks refuses a multi-DB fork whose primary mounts a PostgreSQL s
     },
     template: templateOf({ DATABASE_URL: 'postgres://app:pw@db/appdb' }, [], { kind: 'none' }),
   })
-  assert.deepEqual(bareRefusal(await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))), {
-    kind: 'unavailable',
-    reason: 'db_sibling_discovery_gap',
-  })
+  assert.deepEqual(
+    bareRefusal(await gap.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))),
+    {
+      kind: 'unavailable',
+      reason: 'db_sibling_discovery_gap',
+    },
+  )
   assert.deepEqual(gap.engine.dumps, [], 'no server is dumped either')
   await refused.router.disposeRun('run-fork-a')
   assert.deepEqual(refused.engine.removedVolumes, refused.engine.volumes, 'the run S_0 is removed')

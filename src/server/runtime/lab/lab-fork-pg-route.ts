@@ -49,12 +49,7 @@ import { hasSharedPgMount, otherContainerMounts, primaryMountDrift } from './lab
 import type { LiveMountShare } from './lab-fork-pg-mounts.ts'
 import { attestPgForkPeers, refusedOtherNetworkPeers } from './lab-fork-pg-peers.ts'
 import type { PgForkBridgePeer, PgForkPeerAttestation } from './lab-fork-pg-peers.ts'
-import {
-  checkoutFaultOf,
-  forkRefusal,
-  standingOnPrimary,
-  unsettled,
-} from './lab-s0-forkability.ts'
+import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
   LabForkFault,
   RefusedFinding,
@@ -282,8 +277,7 @@ export async function readmitIsolatedFork(
   peers: readonly PgForkBridgePeer[],
 ): Promise<ForkReadmission> {
   const again = await admitIsolatedFork(io, input)
-  if (again.kind === 'unavailable')
-    return forkRefusal(checkoutFaultOf(again.reason), again.detail)
+  if (again.kind === 'unavailable') return forkRefusal(checkoutFaultOf(again.reason), again.detail)
   return isDeepStrictEqual(again.peers, peers)
     ? { kind: 'admitted' }
     : forkRefusal('fork_peers_unattested', 'the peers of its bridge changed after its admission')

@@ -355,7 +355,9 @@ describe('a fork checkout that broke never routes a write to the live target', (
         script,
         timeoutMs: 4_000,
       })
-      const refused = UNATTESTED.has(reason) ? `fork_unavailable — ${reason}` : 'fork_scope_unsupported'
+      const refused = UNATTESTED.has(reason)
+        ? `fork_unavailable — ${reason}`
+        : 'fork_scope_unsupported'
       assert.ok(JSON.stringify(out).includes(refused), JSON.stringify(out))
       assert.deepEqual(lab.live.writes, [])
     })

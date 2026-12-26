@@ -1023,7 +1023,10 @@ test("admitIsolatedFork admits a mutually read-only share, the live primary itse
     UNATTESTED,
   )
   const ownProxy = sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso' })
-  assert.deepEqual(bareRefusal((await admit(t, [SOCKETS], { others: [ownProxy] })).admission), UNATTESTED)
+  assert.deepEqual(
+    bareRefusal((await admit(t, [SOCKETS], { others: [ownProxy] })).admission),
+    UNATTESTED,
+  )
 })
 
 test("admitIsolatedFork fails closed when the engine cannot attest every running container's mounts", async t => {

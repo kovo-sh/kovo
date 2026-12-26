@@ -371,10 +371,13 @@ test('attach fork (Postgres) fails closed on a primary sharing a socket dir or m
     const env = ['DATABASE_URL=postgres://app:pw@db:5432/appdb']
     const engine = fakeEngine(t, { env, user: 'node', mounts: [mount], networks: ['n'] }, 1)
     const h = harness(t, engine, LIVE_PG)
-    assert.deepEqual(bareRefusal(await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000))), {
-      kind: 'unavailable',
-      reason,
-    })
+    assert.deepEqual(
+      bareRefusal(await h.router.portFor('run-sock', ORIGIN).fork(AbortSignal.timeout(2_000))),
+      {
+        kind: 'unavailable',
+        reason,
+      },
+    )
     assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
     assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
     await h.router.disposeRun('run-sock')
@@ -417,10 +420,13 @@ test("attach fork (Postgres) refuses a stack whose network holds another Kovo ru
   const peers = [{ container: 'kovo-lab-ext-ffff', aliases: ['kovo-ext'], labels }]
   const engine = fakeEngine(t, { env, user: 'node', mounts: [], networks: ['n'] }, 1, { peers })
   const h = harness(t, engine, LIVE_PG)
-  assert.deepEqual(bareRefusal(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000))), {
-    kind: 'unavailable',
-    reason: 'fork_peers_unattested',
-  })
+  assert.deepEqual(
+    bareRefusal(await h.router.portFor('run-peer', ORIGIN).fork(AbortSignal.timeout(2_000))),
+    {
+      kind: 'unavailable',
+      reason: 'fork_peers_unattested',
+    },
+  )
   assert.equal(forkRunOf(engine.calls), undefined, 'nothing launched')
   assert.deepEqual(engine.pg.networks, [], 'no fork bridge')
   await h.router.disposeRun('run-peer')
@@ -504,10 +510,13 @@ test('attach fork (Postgres sibling cluster) fails closed: a sibling listing gap
       port,
     )
     const h1 = harness(t, gapped, { kind: 'gaps', reason, gaps: [`${DB_ID}: permission denied`] })
-    assert.deepEqual(bareRefusal(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000))), {
-      kind: 'unavailable',
-      reason,
-    })
+    assert.deepEqual(
+      bareRefusal(await h1.router.portFor('run-gap', ORIGIN).fork(AbortSignal.timeout(2_000))),
+      {
+        kind: 'unavailable',
+        reason,
+      },
+    )
     assert.deepEqual(h1.ledger().frozen, [], `${reason}: no universe starts over an unattested set`)
     assert.ok(
       !gapped.calls.some(a => a[0] === 'run'),
@@ -810,7 +819,9 @@ test('LabRunner: attach scope rides the attach forks and binds eBPF sensors to t
   assert.deepEqual(labRunAttachScope(false, 'https://app.example.test'), { kind: 'no_lab' })
 
   assert.deepEqual(
-    bareRefusal(await runner.forkPortFor('run-a', { kind: 'lab' }).fork(AbortSignal.timeout(2_000))),
+    bareRefusal(
+      await runner.forkPortFor('run-a', { kind: 'lab' }).fork(AbortSignal.timeout(2_000)),
+    ),
     {
       kind: 'unavailable',
       reason: 'template_retargeting',
@@ -1068,9 +1079,12 @@ test('attach fork (multi-DB Postgres): each server forks onto its own clone; a m
   // A SQLite DB among several is reachable without any env value: refused, whatever container holds it.
   const mixed = fakeEngine(t, PG_SHAPE, port)
   const h4 = harness(t, mixed, [LIVE_PG, LIVE_SQLITE])
-  assert.deepEqual(bareRefusal(await h4.router.portFor('run-m4', ORIGIN).fork(AbortSignal.timeout(2_000))), {
-    kind: 'unavailable',
-    reason: 'db_discovery_incomplete', // the server's container is no attested compose service
-  })
+  assert.deepEqual(
+    bareRefusal(await h4.router.portFor('run-m4', ORIGIN).fork(AbortSignal.timeout(2_000))),
+    {
+      kind: 'unavailable',
+      reason: 'db_discovery_incomplete', // the server's container is no attested compose service
+    },
+  )
   assert.ok(!mixed.calls.some(a => a[0] === 'run'), 'an ambiguous stack never launches')
 })

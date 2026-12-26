@@ -318,11 +318,12 @@ export const topologyUnattested = (checkout: ForkCheckout): boolean =>
  * same `(reason, detail)` read again trips the breaker: that checkout stops there. Every later checkout still asks the
  * lab once, so a changed reading or a served fork closes the breaker by itself.
  */
-function refusalRetries(core: ForkCheckoutCore, { reason, detail }: LabRefusal): boolean {
+function refusalRetries(core: ForkCheckoutCore, refusal: LabRefusal): boolean {
+  const { reason, detail } = refusal
   const history = historyOf(core.forkUniverse)
   const before = history.unattested
   const persistence = refusalPersistenceOf(reason)
-  history.unattested = persistence === 'unattested_topology' ? { reason, detail } : null
+  history.unattested = persistence === 'unattested_topology' ? refusal : null
   switch (persistence) {
     case 'passing':
       return true

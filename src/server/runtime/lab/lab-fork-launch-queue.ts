@@ -431,9 +431,7 @@ export class LabForkLaunchQueue<
       }
       case 'unavailable':
         // Its own boot launched nothing: the failure thrown while it waited stays the cause.
-        return waiter.failed.length > 0
-          ? waiter.reject(waiter.failed[0])
-          : waiter.resolve(fault)
+        return waiter.failed.length > 0 ? waiter.reject(waiter.failed[0]) : waiter.resolve(fault)
       default:
         return assertNever(fault)
     }

@@ -689,7 +689,10 @@ test('a booted data-volume clone whose create fails is a typed refusal that stil
       throw new Error('engine: connection lost')
     },
   })
-  assert.deepEqual(bareRefusal(await h.fork()), { kind: 'unavailable', reason: 'fork_volume_clone_failed' })
+  assert.deepEqual(bareRefusal(await h.fork()), {
+    kind: 'unavailable',
+    reason: 'fork_volume_clone_failed',
+  })
   assert.ok(created !== '')
   assert.ok(
     h.calls.some(a => a[0] === 'volume' && a[1] === 'rm' && a.includes(created)),

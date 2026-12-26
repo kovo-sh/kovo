@@ -316,7 +316,11 @@ for (const [label, fork] of [
   test(`${label} SQLite fork is refused when any other file vanishes mid-clone`, async t => {
     for (const file of UNRELATED) {
       assert.deepEqual(bareRefusal((await fork(t, [file])).outcome), REFUSED, file)
-      assert.deepEqual(bareRefusal((await fork(t, [...SIDECARS, file])).outcome), REFUSED, `${file} + journals`)
+      assert.deepEqual(
+        bareRefusal((await fork(t, [...SIDECARS, file])).outcome),
+        REFUSED,
+        `${file} + journals`,
+      )
     }
   })
 }
