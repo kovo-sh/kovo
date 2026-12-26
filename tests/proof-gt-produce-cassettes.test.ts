@@ -40,6 +40,8 @@ const TARGET = 'quuxly-ledger'
 const SPELLED = /quuxly[^a-z0-9]?ledger/i
 const SECRET = 'S3cretHunter2Value'
 const RUN_ID = 'run-private-0001'
+/** The runs directory (the default pulse id); no keyed `<kind>-<hex>` token can spell it. */
+const PULSE_DIR = 'private-pulse'
 const DB = `${TARGET}/white_box/data/kovo.sqlite`
 
 /** One recorded RBAC capsule whose wire names the target; `OWNER_FP` confirms, `MEMBER_FP` rejects. */
@@ -146,7 +148,7 @@ interface Bench {
 function bench(t: TestContext): Bench {
   const dir = mkdtempSync(join(tmpdir(), 'proof-gt-produce-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const runs = join(dir, 'pulse-7')
+  const runs = join(dir, PULSE_DIR)
   mkdirSync(runs)
   const out = join(dir, 'out')
   const targets = join(dir, 'targets.txt')
@@ -179,7 +181,7 @@ const cassettesOf = (path: string): Record<string, any>[] =>
 
 function assertAnonymous(text: string, where: string): void {
   assert.doesNotMatch(text, SPELLED, `${where} spells the target name`)
-  for (const s of [SECRET, RUN_ID, 'PRIVATE-', 'pulse-7'])
+  for (const s of [SECRET, RUN_ID, 'PRIVATE-', PULSE_DIR])
     assert.ok(!text.includes(s), `${where} leaks ${s}`)
 }
 
