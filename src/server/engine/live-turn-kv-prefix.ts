@@ -6,6 +6,7 @@
  * and tracks WHOLE-conversation prefix reuse between consecutive sent arrays (`conversationPrefixReuseBytes`,
  * `conversationPrefixInvalidations`) so `messages[2..N]` thrash is visible.
  */
+import { defineContract, post } from '../core/contracts/index.ts'
 import {
   hashContextPrefix,
   type AssistantReasoning,
@@ -80,6 +81,9 @@ export function decodeAssistantTurn(msg: ContextMessage): AssistantTurn | null {
   }
   return msg.content.trim() ? { text: msg.content, calls: [] } : { calls: [] }
 }
+
+/** The head a guarded turn sends is its branch's frozen one, byte for byte (an absorbed upstream rewrite included). */
+const FROZEN_HEAD_SENT = defineContract('engine.kv.frozen_head_sent', 'hard_abort')
 
 /** Default frozen head: `messages[0]` (system prompt + static tool rules) and `messages[1]` (immutable branch dossier). */
 const KV_FROZEN_HEAD_MESSAGES = 2
@@ -219,6 +223,7 @@ export function createKvPrefixGuard(options: KvPrefixGuardOptions = {}): KvPrefi
       }
       const sentHash = hashContextPrefix(out.slice(0, prefixN))
       if (sentHash !== state.hash) mutations += 1
+      post(FROZEN_HEAD_SENT, sentHash === state.hash, { turn, drifted: driftedIndexes.length, mutations })
       lastHash = sentHash
       const firstDrift = driftedIndexes.length > 0 && !state.drifted
       if (firstDrift) state.drifted = true

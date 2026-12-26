@@ -12,6 +12,13 @@ import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { resolveDataAccessObligationScanBudgets } from '../../core/budgets/run-safety-budgets-whitebox.ts'
+import {
+  ContractViolationError,
+  currentContractScope,
+  invariant,
+  recordRelayedViolation,
+  type ContractScope,
+} from '../../core/contracts/index.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
 import { buildRepoSourceIndex } from '../repo-walk.ts'
@@ -19,6 +26,7 @@ import { codeGraphFailureReason } from './failure-reason.ts'
 import { grammarForExt, GrammarExtSet } from './grammar-fields.ts'
 import { CallResolver, ImportPathResolver, type IndexedCall } from './resolve.ts'
 import { CODE_GRAPH_INDEX_SQL, CODE_GRAPH_SCHEMA_SQL } from './schema.ts'
+import { WORKER_SHARD_CONSERVED } from './shard-contract.ts'
 import type { BuildStats, ExtractedFile, ShardItem, ShardMessage, SkippedPath } from './types.ts'
 
 const WORKER_ENTRY = new URL('./worker-entry.ts', import.meta.url)
@@ -28,15 +36,25 @@ interface ParsePool {
   readonly files: ExtractedFile[]
   readonly skipped: SkippedPath[]
   readonly live: Set<Worker>
+  /** The run's contract scope at the build's start: a thread's `message` event has no ambient one of its own. */
+  readonly scope: ContractScope | null
+  /** Worker threads whose files were all accounted for. */
+  conserved: number
   stopped: boolean
+}
+
+export function openParsePool(): ParsePool {
+  const scope = currentContractScope()
+  return { files: [], skipped: [], live: new Set(), scope, conserved: 0, stopped: false }
 }
 
 /**
  * Parse a prefix of `shard` in one worker and resolve with how many files it settled (always >= 1). A file that throws,
  * or that was in flight when the thread died (memory limit, WASM abort), settles as a `parse_failed` skip. Only a worker
- * that dies before `ready` rejects: that is the parser install, not the repository.
+ * that dies before `ready` rejects: that is the parser install, not the repository. So does one whose runtime contract
+ * tripped, once the violation is recorded in the run's scope.
  */
-function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number> {
+export function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number> {
   return new Promise((res, rej) => {
     const w = new Worker(WORKER_ENTRY, { workerData: { shard } })
     pool.live.add(w)
@@ -48,7 +66,13 @@ function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number
       pool.skipped.push({ path: shard[settled]!.rel, reason: 'parse_failed', detail })
       settled++
     }
-    w.on('message', (msg: ShardMessage) => {
+    w.on('message', (raw: unknown) => {
+      const breach = recordRelayedViolation(raw, pool.scope)
+      if (breach !== null) {
+        if (breach.severity !== 'diagnostic') fatal ??= new ContractViolationError(breach)
+        return
+      }
+      const msg = raw as ShardMessage
       switch (msg.kind) {
         case 'ready':
           phase = 'parsing'
@@ -62,7 +86,7 @@ function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number
           skipInFlight(msg.reason)
           return
         case 'worker_failed':
-          fatal = new Error(`code-graph parser worker failed: ${msg.reason}`, { cause: msg.stack })
+          fatal ??= new Error(`code-graph parser worker failed: ${msg.reason}`, { cause: msg.stack })
           return
         default:
           assertNever(msg, 'code-graph shard message')
@@ -80,6 +104,7 @@ function runWorker(shard: readonly ShardItem[], pool: ParsePool): Promise<number
       else if (phase === 'starting') rej(new Error(`code-graph parser worker failed: ${cause}`))
       else {
         if (phase === 'parsing' && settled < shard.length) skipInFlight(cause)
+        pool.conserved++
         res(settled)
       }
     })
@@ -97,11 +122,11 @@ async function runShard(shard: readonly ShardItem[], pool: ParsePool): Promise<v
 async function parseAll(
   items: readonly ShardItem[],
   signal: AbortSignal | null,
-): Promise<Pick<ParsePool, 'files' | 'skipped'>> {
+): Promise<Pick<ParsePool, 'files' | 'skipped' | 'conserved'>> {
   const k = Math.min(availableParallelism(), items.length)
   const shards: ShardItem[][] = Array.from({ length: k }, () => [])
   items.forEach((f, i) => shards[i % k]!.push(f))
-  const pool: ParsePool = { files: [], skipped: [], live: new Set(), stopped: false }
+  const pool = openParsePool()
   const stop = (): Promise<unknown> => {
     pool.stopped = true
     return Promise.all([...pool.live].map(w => w.terminate()))
@@ -117,6 +142,9 @@ async function parseAll(
   } finally {
     signal?.removeEventListener('abort', onAbort)
   }
+  const settled = pool.files.length + pool.skipped.length
+  const facts = { settled, given: items.length }
+  invariant(WORKER_SHARD_CONSERVED, settled === items.length, facts, pool.scope)
   const [first] = pool.skipped
   if (first && pool.files.length === 0)
     throw new Error(
@@ -379,6 +407,7 @@ export async function buildCodeGraph(
     walkTruncated: index.truncated,
     oversizeSkipped: index.oversizeSkipped,
     skipped: Object.fromEntries(countByReason(skipped)),
+    workerShards: parse.conserved,
     parseErrorFiles: parsed.filter(f => f.parseErrors > 0).length,
     walkMs: Math.round(tWalk - t0),
     parseMs: Math.round(tParse - tWalk),

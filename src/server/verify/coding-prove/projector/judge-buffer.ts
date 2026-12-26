@@ -11,6 +11,7 @@
  * Fail closed: a judge that throws holds nothing, a preparation that throws never reaches its commit, and a confirmation
  * no evaluation of the pass backs is never sealed.
  */
+import { defineContract, maskedFact, pre } from '../../../core/contracts/index.ts'
 import type { ProveKernelSnapshotPort } from '../prove-host-port-seams.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
@@ -19,6 +20,9 @@ import {
   tapSettlement,
 } from '../prove-settlement-tenancy-tap.ts'
 import type { JudgePort } from './kernel-kis-judge.ts'
+
+/** A pass seals a confirmation only when one of its own kernel evaluations returned it. */
+const KERNEL_BACKED = defineContract('verify.prove.pre_kernel_never_confirmed', 'soundness')
 
 /** One finished kernel evaluation: its value, and its effects until a commit releases them (at most once). */
 export interface HeldJudgment<T> {
@@ -129,8 +133,10 @@ export function openJudgeBuffer(live: JudgePort): JudgeBuffer {
     },
     commit,
     seal: standing => {
-      if (standing.confirmed && !backed.has(standing))
-        throw new Error(`confirmation without a kernel evaluation (${standing.reasonCode})`)
+      pre(KERNEL_BACKED, !standing.confirmed || backed.has(standing), {
+        evaluations: pass.length,
+        reason: maskedFact(standing.reasonCode),
+      })
       return {
         commit: () => {
           commit()
