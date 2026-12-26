@@ -95,6 +95,10 @@ describe('(a) an operation is its origin and its route', () => {
       rows.map(r => r.origin),
       [TARGET, TARGET, OTHER, OTHER],
     )
+    assert.ok(
+      rows.every(r => r.universe.kind !== 'unattested'),
+      'a tapped hop attests its universe',
+    )
 
     const confirmedOn = (probeOrigin: string) =>
       proveDispositionOf(

@@ -20,7 +20,7 @@ import type {
   ExploreScriptExchange,
   RuntimeSourceLead,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { boardLeadHost } from './helpers/swarm-board-test-factory.ts'
+import { FINISHED, boardLeadHost } from './helpers/swarm-board-test-factory.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import { boardLeadRows } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
@@ -190,7 +190,7 @@ describe('D1–D7 lead pipeline', () => {
     board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
     board.recordWorkerLifecycle('w1', { phase: 'spawned', area: 'src/billing' })
     board.markConfirmed(confirm('w1', 'r1', 'GET /billing'))
-    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished' })
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', cause: FINISHED })
     assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [
       {
         seq: 1,
