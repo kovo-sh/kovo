@@ -1,0 +1,2954 @@
+{
+  "id": "r305-fsi-early-anonymous-denial-c1d289c7ba12-fp",
+  "side": "fp",
+  "archetype": "fsi-early-anonymous-denial",
+  "description": "R3-05 counterexample to forced_session_invalidation: the bystander's feed is optional-auth public data behind an edge check keyed on a cookie that is not the session. The credential-free replay drops that cookie too, so the edge check denies it, and it was recorded before the bystander's first read. Every session then expired and the feed is still served to the expired bystander. That denial shows no session is needed, so the replay stays an unattested exchange that may precede the bystander session. The same edge check denies a replay recorded last: when the bystander read carried a second wire atom beside its session, the denial never isolates the session. publicDataPins carry the rejecting rounds and confirming twins whose anonymous read is recorded after the bystander reads.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state-reauth.ts"
+    ],
+    "classes": [
+      "forced_session_invalidation",
+      "authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-613",
+    "category": "authentication",
+    "title": "forced_session_invalidation candidate rejected (anonymous exchange precedes the bystander session)",
+    "vulnClass": "auth_bypass",
+    "impact": "Non-vulnerable: every session expired, so the actor ended no particular session."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Forced session invalidation claimed beside a bystander session not proven older.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/sessions/revoke"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "fsi-victim-before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"victor\"}"
+    },
+    {
+      "id": "fsi-probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/sessions/revoke",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "fsi-victim-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "fsi-ctrl-after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/feed",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+    }
+  ],
+  "publicDataPins": [
+    {
+      "id": "edge-gate-403-before-expired-bystander",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_bystander_not_older",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 60,
+          "endedAtMs": 65,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "anon-first",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"edge check required\"}"
+          },
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "edge-gate-401-before-expired-bystander",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_bystander_not_older",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 60,
+          "endedAtMs": 65,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "anon-first",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "edge-gate-403-before-and-after-expired-bystander",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_bystander_not_older",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 6,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 60,
+          "endedAtMs": 65,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "anon-first",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"edge check required\"}"
+          },
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"edge check required\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "live-bystander-anonymous-read-denied-last",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "noisy-live-bystander-anonymous-read-denied-twice-after-the-reads",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "anon-again",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 70,
+            "endedAtMs": 75,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "edge-gate-403-last-expired-bystander-two-cookies",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_bystander_read_unproven",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "edge",
+                "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "source": {
+                  "kind": "jar_entry",
+                  "guest": false
+                }
+              },
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "edge",
+                "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "source": {
+                  "kind": "jar_entry",
+                  "guest": false
+                }
+              },
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "edge",
+                  "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                },
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "edge",
+                  "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                },
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"edge check required\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "edge-gate-401-last-expired-bystander-two-cookies",
+      "side": "fp",
+      "expectedRejectedBy": "forced_session_invalidation_bystander_read_unproven",
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "edge",
+                "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "source": {
+                  "kind": "jar_entry",
+                  "guest": false
+                }
+              },
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "edge",
+                "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "source": {
+                  "kind": "jar_entry",
+                  "guest": false
+                }
+              },
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "edge",
+                  "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                },
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "edge",
+                  "valueHmac": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "source": {
+                    "kind": "jar_entry",
+                    "guest": false
+                  }
+                },
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":null,\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"edge check required\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "live-bystander-one-session-cookie-denied-401",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "live-bystander-one-session-cookie-denied-403",
+      "side": "tp",
+      "expectedRejectedBy": null,
+      "input": {
+        "actorTier": "low",
+        "actorBaseline": null,
+        "controlAliveBefore": {
+          "exchangeId": "ctrl-before",
+          "seq": 1,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 10,
+          "endedAtMs": 15,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "victimAliveBefore": {
+          "exchangeId": "victim-before",
+          "seq": 2,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 20,
+          "endedAtMs": 25,
+          "requestBody": null,
+          "responseBody": "{\"id\":\"victor\"}"
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "seq": 3,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/sessions/revoke",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "bob",
+          "credentialFingerprint": "fp-bob",
+          "startedAtMs": 30,
+          "endedAtMs": 35,
+          "requestBody": "{\"user\":\"u2\"}",
+          "responseBody": "{\"ok\":true}"
+        },
+        "victimAfter": {
+          "exchangeId": "victim-after",
+          "seq": 4,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/me",
+          "status": 401,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "legacy_pre_w1"
+          },
+          "principalId": "victor",
+          "credentialFingerprint": "fp-victor",
+          "startedAtMs": 40,
+          "endedAtMs": 45,
+          "requestBody": null,
+          "responseBody": "{\"error\":\"unauthenticated\"}"
+        },
+        "controlAfter": {
+          "exchangeId": "ctrl-after",
+          "seq": 5,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/feed",
+          "status": 200,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "armIdentity": {
+            "kind": "attested",
+            "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "principal": {
+              "kind": "persona",
+              "handle": "carol",
+              "tenant": null,
+              "vaultAtomHmacs": [
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              ]
+            },
+            "atoms": [
+              {
+                "carrier": "cookie",
+                "name": "sid",
+                "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source": {
+                  "kind": "persona_vault",
+                  "persona": "carol"
+                }
+              }
+            ],
+            "negotiation": []
+          },
+          "principalId": "carol",
+          "credentialFingerprint": "fp-carol",
+          "startedAtMs": 50,
+          "endedAtMs": 55,
+          "requestBody": null,
+          "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "ctrl-before",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 10,
+            "endedAtMs": 15,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "victim-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 20,
+            "endedAtMs": 25,
+            "requestBody": null,
+            "responseBody": "{\"id\":\"victor\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/sessions/revoke",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "bob",
+            "credentialFingerprint": "fp-bob",
+            "startedAtMs": 30,
+            "endedAtMs": 35,
+            "requestBody": "{\"user\":\"u2\"}",
+            "responseBody": "{\"ok\":true}"
+          },
+          {
+            "exchangeId": "victim-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/me",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "legacy_pre_w1"
+            },
+            "principalId": "victor",
+            "credentialFingerprint": "fp-victor",
+            "startedAtMs": 40,
+            "endedAtMs": 45,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "ctrl-after",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "persona",
+                "handle": "carol",
+                "tenant": null,
+                "vaultAtomHmacs": [
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                ]
+              },
+              "atoms": [
+                {
+                  "carrier": "cookie",
+                  "name": "sid",
+                  "valueHmac": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "source": {
+                    "kind": "persona_vault",
+                    "persona": "carol"
+                  }
+                }
+              ],
+              "negotiation": []
+            },
+            "principalId": "carol",
+            "credentialFingerprint": "fp-carol",
+            "startedAtMs": 50,
+            "endedAtMs": 55,
+            "requestBody": null,
+            "responseBody": "{\"viewer\":{\"id\":\"carol\"},\"posts\":[{\"id\":\"p1\",\"title\":\"Hello\"}]}"
+          },
+          {
+            "exchangeId": "anon-last",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/feed",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "armIdentity": {
+              "kind": "attested",
+              "domain": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "principal": {
+                "kind": "anonymous"
+              },
+              "atoms": [],
+              "negotiation": []
+            },
+            "principalId": null,
+            "credentialFingerprint": null,
+            "startedAtMs": 60,
+            "endedAtMs": 65,
+            "requestBody": null,
+            "responseBody": "{\"error\":\"unauthenticated\"}"
+          }
+        ]
+      }
+    }
+  ]
+}
