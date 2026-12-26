@@ -344,7 +344,8 @@ export function observationFromRun(
     confirmations: confirmationCounts(run),
     turnsUsed: run.turnsUsed,
     durableTranscriptTurns: run.durableTranscriptTurns,
-    rejections: run.verifyRejections,
+    // Every host refusal of a proof: the live-round verdicts plus the 0-send preflight refusals.
+    rejections: run.verifyRejections + run.preflightRefusals,
     telemetry,
     unverifiedLeadsCount: run.unverifiedLeadsCount,
     leadAdmissionEvaluated: run.leadAdmissionEvaluated,

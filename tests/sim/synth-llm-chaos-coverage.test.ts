@@ -97,6 +97,7 @@ const RUN: Omit<
   turnsUsed: 2,
   durableTranscriptTurns: 2,
   verifyRejections: 1,
+  preflightRefusals: 0,
   verifyConfirmations: 0,
   unverifiedLeadsCount: 0,
   leadAdmissionEvaluated: 0,
