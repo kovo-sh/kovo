@@ -140,6 +140,8 @@ function scanStub(node: unknown, d: number, a: StubScan): void {
       ) {
         const c: StubScan = { n: 0, dom: 0, f: 0, walk: a.walk }
         scanStub(v, d + 1, c)
+        // A clipped child is unread: a missing anchor or signal proves nothing, only substance it already saw counts.
+        if (a.walk.clipped && !(c.f & S_SUB)) return
         if (c.f & S_SUB || (c.n > 0 && (!(c.f & S_ANCHOR) || !(c.f & S_SIGNAL)))) {
           a.f |= S_SUB
           return
