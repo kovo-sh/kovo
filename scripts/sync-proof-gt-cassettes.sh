@@ -7,9 +7,9 @@
 #
 # The ONE implementation is scripts/lib/pool-cassette-sync.mts (also run by kovo-dispatch before Proof-GT jobs):
 # hosts are every non-`local` pool registry node (KOVO_POOL_CONFIG names an explicit compute-pool.json); an
-# unchanged bundle set (sha256 sentinel over name+size+mtime, read back over ssh) skips the rsync.
+# unchanged bundle set (content sha256 of the published manifest and bundles, probed over ssh) skips the rsync.
 #
-# Output: one `SYNC_OK <host>[ (unchanged)]` / `SYNC_FAIL <host> step=<probe|rsync|sentinel> exit=<n>` line per
+# Output: one `SYNC_OK <host> manifest=<id>[ (unchanged)]` / `SYNC_FAIL <host> step=<probe|rsync|publish> exit=<n>` line per
 # host, then `SYNC_SUMMARY ok=<n> fail=<n>`. Exit 0 all ok, 1 any host failed, 2 usage / missing file / registry.
 # Env: KOVO_SSH_BIN (ssh binary; tests inject a shim), KOVO_RSYNC_BIN, KOVO_SSH_CONNECT_TIMEOUT (default 10).
 set -euo pipefail

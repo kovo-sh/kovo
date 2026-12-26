@@ -12,17 +12,19 @@
  *   usage / host-fault exits 64 / 75, OOM, spawn error, ENOBUFS, kill signal, timeout, exit 76 / 126 / 127, a base
  *   grader that cannot be materialized): it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts),
  *   never a blame and never a cached red main.
+ * - the bundle is pinned first (proof-gt-bundle-pin.mts): the replay reads the immutable file behind the alias, so a pool
+ *   sync mid-replay never swaps it, and a dangling or digest-mismatched bundle is `inconclusive`, never replayed.
  * - bundle absent (fresh devbox / node without private cassettes): `status=skipped_no_cassettes`, non-fatal.
- * Every kernel-lane run emits one `PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=<ms> status=<status>` telemetry line.
+ * Every kernel-lane run emits one `PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=<ms> [bundle_sha=<sha256-16>] status=<status>` line.
  */
 import type { SpawnSyncReturns } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
 import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './kovo-paths.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { pinProofGtBundle } from './proof-gt-bundle-pin.mts'
 import { PROOF_GT_REPLAY_EXITS } from './proof-gt-replay-exits.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { kernelLaneOf } from './kernel-lane.mts'
@@ -93,14 +95,20 @@ export function proofGtTreeReplayFailure(
   const now = deps.now ?? Date.now
   const log = deps.log ?? ((line: string) => void process.stderr.write(`${line}\n`))
   const started = now()
+  const alias = proofGtCassetteBundle(deps.env)
+  const pin = pinProofGtBundle(alias)
+  const bundleSha = pin.kind === 'ready' ? ` bundle_sha=${pin.sha256.slice(0, 16)}` : ''
   const emit = (status: ProofGtReplayStatus, extra = '') =>
-    log(`${PROOF_GT_REPLAY_TAG} elapsed_ms=${now() - started} status=${status}${extra}`)
-  const bundle = proofGtCassetteBundle(deps.env)
-  if (!existsSync(bundle)) {
-    emit('skipped_no_cassettes', ` cassettes=${bundle}`)
+    log(`${PROOF_GT_REPLAY_TAG} elapsed_ms=${now() - started}${bundleSha} status=${status}${extra}`)
+  if (pin.kind === 'absent') {
+    emit('skipped_no_cassettes', ` cassettes=${alias}`)
     return conclusive(null)
   }
-  const args = ['--cassettes', bundle, '--fail-on-fp']
+  if (pin.kind === 'broken') {
+    emit('inconclusive', ' fault=setup')
+    return inconclusive('setup', `proof-gt-replay: ${pin.detail}`)
+  }
+  const args = ['--cassettes', pin.path, '--fail-on-fp']
   const grader = { base, entry: REPLAY_SCRIPT, args, subject: ['src'] }
   const r = runBasePinnedGrader(grader, {
     cwd: wt,

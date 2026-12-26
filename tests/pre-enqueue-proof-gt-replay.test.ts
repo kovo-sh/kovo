@@ -15,7 +15,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,6 +30,12 @@ import {
   proofGtCassetteBundle,
   proofGtReplayFailure,
 } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
+import {
+  bundleFileName,
+  PIN_BUNDLE_SHELL,
+  pinProofGtBundle,
+  sha256Hex,
+} from '../scripts/lib/proof-gt-bundle-pin.mts'
 import { parseTreeResult } from '../scripts/lib/pre-enqueue-tree-result.mts'
 import { proofGtReplay } from '../scripts/lib/pre-enqueue-tree-check.mts'
 
@@ -129,7 +137,10 @@ test('a kernel diff with the bundle runs proof-gt-replay --fail-on-fp and passes
     assert.equal(r.fail, null)
     assert.deepEqual(r.argv, ['--cassettes', r.bundle, '--fail-on-fp'])
     assert.equal(r.lines.length, 1)
-    assert.match(r.lines[0]!, /^PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=\d+ status=pass$/)
+    assert.match(
+      r.lines[0]!,
+      /^PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=\d+ bundle_sha=[0-9a-f]{16} status=pass$/,
+    )
   }
 })
 
@@ -387,4 +398,49 @@ test('a candidate kernel that throws on a cassette is refused with proof-gt-repl
     r.verdict.kind === 'conclusive' ? r.verdict.value?.reason : undefined,
     'proof-gt-replay',
   )
+})
+
+test('a synced alias is replayed through its immutable bundle; a bad one is inconclusive, never replayed or skipped', () => {
+  const { wt, argvFile, base } = tree('pinned')
+  const dir = cassettes('pinned', false)
+  const alias = join(dir, 'latest.jsonl.gz')
+  const name = bundleFileName(sha256Hex('bundle bytes'), 'latest.jsonl.gz')
+  const path = join(dir, 'bundles', name)
+  mkdirSync(join(dir, 'bundles'))
+  writeFileSync(path, 'bundle bytes')
+  symlinkSync(`bundles/${name}`, alias)
+  const gate = () => {
+    rmSync(argvFile, { force: true })
+    const lines: string[] = []
+    const env = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir, STUB_EXIT: '0' }
+    const prep = { main: base, changedFiles: [KERNEL_FILE] }
+    const verdict = proofGtReplayFailure(wt, prep, { env, log: l => lines.push(l) })
+    return { verdict, line: lines.join('\n'), replayed: existsSync(argvFile) }
+  }
+  /** The pool-node (shell) spelling of the same pin. */
+  const shellPin = (cassette: string) => {
+    const script = ['set -eu', 'cassettes=$1', ...PIN_BUNDLE_SHELL, 'echo "$pinned $published"']
+    return spawnSync('sh', ['-c', script.join('\n'), 'sh', cassette], { encoding: 'utf8' })
+  }
+
+  const good = gate()
+  assert.equal(good.verdict.kind, 'conclusive')
+  assert.match(good.line, new RegExp(` bundle_sha=${name.slice(0, 16)} status=pass$`))
+  const argv = JSON.parse(readFileSync(argvFile, 'utf8')) as string[]
+  assert.deepEqual(argv, ['--cassettes', realpathSync(path), '--fail-on-fp'])
+  assert.equal(shellPin(alias).stdout, `${realpathSync(path)} ${name}\n`)
+  const plain = join(dir, 'plain.jsonl')
+  writeFileSync(plain, 'operator file')
+  assert.equal(shellPin(plain).stdout, `${realpathSync(plain)} \n`)
+
+  const breaks = [() => writeFileSync(path, 'other bytes'), () => rmSync(path)]
+  for (const breakIt of breaks) {
+    breakIt()
+    assert.equal(pinProofGtBundle(alias).kind, 'broken')
+    const bad = gate()
+    assert.ok(bad.verdict.kind === 'inconclusive' && bad.verdict.fault === 'setup')
+    assert.match(bad.line, /status=inconclusive fault=setup$/)
+    assert.equal(bad.replayed, false)
+    assert.equal(shellPin(alias).status, 75)
+  }
 })
