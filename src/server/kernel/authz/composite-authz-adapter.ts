@@ -664,9 +664,10 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
     responseLeaves(e) !== null &&
     namesObject(e)
   const showsObject = (e: E): boolean => recordsNaming(e, atoms).length > 0
-  const readback = isEntryReadOperation(term)
-    ? undefined
-    : cited(post ?? []).find(rb => isOwnerRead(rb) && showsObject(rb) && before(term, rb))
+  const ownerReadbacks = isEntryReadOperation(term)
+    ? []
+    : cited(post ?? []).filter(rb => isOwnerRead(rb) && before(term, rb))
+  const readback = ownerReadbacks.find(showsObject)
   const baseline =
     readback &&
     sealed.rows.find(({ e }) => {
@@ -691,6 +692,17 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   })
   if (against !== null) return refused(against)
   const anonymous = strays.filter(e => h.isCredentialless(e))
+  // The owner's own reads leave the object unobserved: none after the write shows it, or the one before it does not decode.
+  const isUnreadBaseline = (e: E): boolean =>
+    readback !== undefined &&
+    h.sameAccount(e, setup) &&
+    isHttp2xx(e.step.status) &&
+    responseLeaves(e) === null &&
+    before(setup, e) &&
+    before(e, term) &&
+    sameWireRequest(e, readback)
+  const isUnshown = readback === undefined && ownerReadbacks.length > 0
+  if (isUnshown || strays.some(isUnreadBaseline)) return refused('owner_planted_object_unobserved')
   if (control === undefined || strays.some(isStray)) return { kind: 'not_claimed' }
   if (anonymous.some(e => isPublicSighting(e, term, secrets))) return { kind: 'not_claimed' }
 
@@ -736,5 +748,5 @@ export function evaluateCompositeAuthzTerminal<E extends Entry>(
   }
   const moved =
     baseline !== undefined && chain.movedSinceBaseline(readback, term) && movedFrom(baseline)
-  return rewritten || moved ? qualified : { kind: 'not_claimed' }
+  return rewritten || moved ? qualified : refused('owner_planted_object_unchanged')
 }
