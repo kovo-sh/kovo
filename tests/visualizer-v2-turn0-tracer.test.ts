@@ -131,6 +131,7 @@ function memoryAttempts() {
   return {
     events,
     open: () => new StepAttempt(sink, 'run-1', 'persona_auth', clock),
+    openSurfaceMap: () => new StepAttempt(sink, 'run-1', 'surface_map', clock),
     advance: (ms: number) => void (now += ms),
     breakSink: (value: boolean) => void (broken = value),
   }
@@ -249,7 +250,7 @@ test('an older run without records claims nothing', () => {
   const { phase } = turn0([{ kind: 'persona.authenticated', detail: { handle: 'user_a' } }])
   const label = { kind: 'not_recorded', label: 'not recorded for this run' }
   assert.deepEqual(phase.state, label)
-  assert.equal(phase.steps.length, 5)
+  assert.equal(phase.steps.length, 6)
   for (const step of phase.steps) assert.deepEqual(step.state, label)
 })
 
@@ -319,4 +320,167 @@ test('the server entry answers both timeline paths and leaves every other reques
   assert.equal(answer(`${run}/events`), undefined)
   assert.equal(answer(`${run}/timeline`, 'POST'), undefined)
   assert.equal(answer('/'), undefined)
+})
+
+/** The recorded detail of every step, as its page reads it back from the stored events. */
+const detailsOf = (events: readonly RunTimelineEvent[]) =>
+  turn0(events)
+    .step('surface_map')
+    .steps.map(row => buildTimelineStepPage(events, false, row.stepId)?.detail)
+
+const asIs = { run: () => undefined, failed: () => null, scrub: (text: string) => text }
+
+test("surface mapping is Turn-0's second step, and each of its six atomic steps reads back as recorded", () => {
+  const memory = memoryAttempts()
+  assert.deepEqual(
+    turn0([]).phase.steps.map(step => step.name),
+    [
+      'Run persona auth preflight',
+      "Map the target's surface",
+      'Provision workspaces and shared plane',
+      'Build the tree-sitter code graph',
+      'Seed routes and publish manuals',
+      "Render Root's Turn-0 brief",
+    ],
+  )
+  const subdomains = {
+    kind: 'subdomains_found' as const,
+    result: {
+      kind: 'ran' as const,
+      queriedDomainCount: 1,
+      discoveredCount: 3,
+      admittedCount: 2,
+      warnings: ['certificate log timed out'],
+    },
+  }
+  const repos = {
+    kind: 'mounted_repos_read' as const,
+    result: { kind: 'ran' as const, repoCount: 1, fileCount: 40, warnings: [] },
+  }
+  const declared = {
+    kind: 'declared_surface_loaded' as const,
+    result: {
+      kind: 'ran' as const,
+      specCount: 2,
+      unparsedSpecCount: 1,
+      endpointCount: 12,
+      parameterCount: 30,
+      graphqlRouteCount: 4,
+      warnings: [],
+    },
+  }
+  const probe = {
+    kind: 'origin_probed' as const,
+    origin: ORIGIN,
+    requests: [{ method: 'GET', path: '/', status: 403, durationMs: 18 }],
+    result: { kind: 'answered' as const },
+  }
+  const saved = {
+    kind: 'endpoint_map_saved' as const,
+    result: { kind: 'ran' as const, endpointCount: 16, parameterCount: 30, warnings: [] },
+  }
+  const served = {
+    kind: 'served_specs_checked' as const,
+    result: {
+      kind: 'ran' as const,
+      originCount: 2,
+      requestCount: 9,
+      transportErrorCount: 0,
+      specCount: 1,
+      endpointCount: 5,
+      parameterCount: 6,
+      stops: [{ origin: 'https://api.app-a.example', reason: 'request_ceiling' as const }],
+      warnings: [],
+    },
+  }
+  const attempt = memory.openSurfaceMap()
+  attempt.trace({ ...asIs, atom: { kind: subdomains.kind }, succeeded: () => subdomains })
+  attempt.trace({ ...asIs, atom: { kind: repos.kind }, succeeded: () => repos })
+  attempt.trace({ ...asIs, atom: { kind: declared.kind }, succeeded: () => declared })
+  attempt.trace({ ...asIs, atom: { kind: probe.kind, origin: ORIGIN }, succeeded: () => probe })
+  attempt.trace({ ...asIs, atom: { kind: saved.kind }, succeeded: () => saved })
+  attempt.trace({ ...asIs, atom: { kind: served.kind }, succeeded: () => served })
+
+  const { timeline, step } = turn0(memory.events)
+  assert.deepEqual([timeline.unreadableRecords, timeline.lostWrites], [0, 0])
+  assert.deepEqual(
+    step('surface_map').steps.map(row => row.name),
+    [
+      'find subdomains',
+      'read the mounted repositories',
+      'load declared API specs and GraphQL routes',
+      `probe ${ORIGIN}`,
+      'save the endpoint map',
+      'look for API specs the target serves',
+    ],
+  )
+  assert.deepEqual(detailsOf(memory.events), [subdomains, repos, declared, probe, saved, served])
+})
+
+test('a surface step that fails or is skipped keeps its reason', () => {
+  const memory = memoryAttempts()
+  const attempt = memory.openSurfaceMap()
+  const unreachable = {
+    kind: 'origin_probed' as const,
+    origin: ORIGIN,
+    requests: [{ method: 'GET', path: '/', status: null, durationMs: 5_000 }],
+    result: { kind: 'unreachable' as const, reason: 'transport_error:TimeoutError' },
+  }
+  const stopped = {
+    ...unreachable,
+    requests: [],
+    result: { kind: 'stopped' as const, reason: 'circuit_open' as const },
+  }
+  for (const detail of [unreachable, stopped]) {
+    const call = {
+      atom: { kind: detail.kind, origin: ORIGIN },
+      run: () => {
+        throw new Error(`no answer ${TOKEN}`)
+      },
+      succeeded: () => detail,
+      failed: () => detail,
+      scrub: (text: string) => text.replaceAll(TOKEN, '[redacted]'),
+    }
+    assert.throws(() => attempt.trace(call), /no answer/)
+  }
+  const skipped = {
+    kind: 'subdomains_found' as const,
+    result: { kind: 'skipped' as const, reason: 'not_public_target' as const },
+  }
+  attempt.trace({ ...asIs, atom: { kind: skipped.kind }, succeeded: () => skipped })
+
+  const step = turn0(memory.events).step('surface_map')
+  assert.ok(step.state.kind === 'recorded' && step.state.outcome === 'failed')
+  assert.deepEqual(
+    step.steps.map(row => row.state.kind),
+    ['failed', 'failed', 'succeeded'],
+  )
+  assert.deepEqual(detailsOf(memory.events), [unreachable, stopped, skipped])
+  assert.equal(JSON.stringify(memory.events).includes(TOKEN), false)
+})
+
+test('a probe record carrying a header, a body or an unknown stop reason is refused, not shown', () => {
+  const request = { method: 'GET', path: '/', status: 200, durationMs: 1 }
+  const probe = { kind: 'origin_probed', origin: ORIGIN, requests: [request] }
+  const answered = { kind: 'answered' }
+  const unreadable = (detail: Record<string, unknown>) => {
+    const ended = {
+      v: 1,
+      stepId: 'step-1',
+      attemptId: 'attempt-1',
+      kind: 'origin_probed',
+      name: `probe ${ORIGIN}`,
+      startedAt: 1_000,
+      durationMs: 1,
+      outcome: { kind: 'succeeded', detail },
+      lostWrites: 0,
+    }
+    return buildRunTimeline([{ kind: 'timeline.step_ended', detail: ended }], false)
+      .unreadableRecords
+  }
+  assert.equal(unreadable({ ...probe, result: answered }), 0)
+  const withHeader = { ...request, headers: { authorization: `Bearer ${TOKEN}` } }
+  assert.equal(unreadable({ ...probe, requests: [withHeader], result: answered }), 1)
+  assert.equal(unreadable({ ...probe, body: PASSWORD, result: answered }), 1)
+  assert.equal(unreadable({ ...probe, result: { kind: 'stopped', reason: 'other' } }), 1)
 })
