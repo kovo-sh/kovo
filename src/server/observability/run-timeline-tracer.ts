@@ -13,7 +13,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { liveHostRuntime, type HostRuntime } from '../core/fx/host-runtime.ts'
 import { redact } from '../redact.ts'
-import { buildLoopPhase, LOOP_EVENT_KINDS, type LoopPhase } from './loop-timeline.ts'
+import { LoopReader, type LoopPhase } from './loop-timeline-reader.ts'
+import { LOOP_EVENT_KINDS } from './loop-timeline.ts'
 import {
   buildPostLoopPhase,
   POST_LOOP_EVENT_KINDS,
@@ -546,7 +547,7 @@ export function buildRunTimeline(
   clean: (text: string) => string = text => redact(text),
 ): RunTimeline {
   const { steps: stored, lostWrites, unreadableRecords } = readRecords(events)
-  const loop = buildLoopPhase(events, runIsExecuting)
+  const loop = new LoopReader(events, runIsExecuting)
   const postLoop = buildPostLoopPhase(events, clean)
   const rows = atomicRows(stored, runIsExecuting)
   const rowsOf = (key: Turn0StepKey) => rows.filter(row => ATOMIC_STEPS[row.kind].step === key)
@@ -570,7 +571,7 @@ export function buildRunTimeline(
   return {
     phases: [
       { kind: 'built', key: 'turn0', name: 'Turn-0', state, steps },
-      loop.phase,
+      loop.phase(),
       postLoop.phase,
     ],
     lostWrites: lostWrites + loop.lostWrites + postLoop.lostWrites,

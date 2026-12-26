@@ -5,7 +5,7 @@
  *                                                    `?start=&end=` picks turns as `Array.prototype.slice` does
  *   GET /api/runs/$runId/timeline/$stepId            one atomic step with its full detail
  *
- * A run without loop records (it is older than they are) shows its Root from the saved transcript alone. That says what
+ * A run without loop records (it is older than they are) shows its agents from the saved transcript alone. That says what
  * was done and when each turn was saved, but not when anything started: such rows are `from_transcript`.
  *
  * Without the dev setting every request gets the same 404, before the run is looked up.
@@ -20,18 +20,21 @@ import { parseSessionId } from '../../core/ids/custody-ids.ts'
 import { requireRedactionKeyring } from '../../core/result/stage-result.ts'
 import { isRootConversationId } from '../../engine/coding-swarm/types.ts'
 import {
-  buildAgentTurns,
-  buildLoopStepPage,
-  buildTurnSteps,
-  LOOP_EVENT_KINDS,
+  LoopReader,
+  SHARED_CALL_ID,
+  type AgentLifeStep,
+  type AgentRef,
   type LoopPhase,
-  type LoopStepDetail,
   type LoopStepPage as RecordedStepPage,
   type LoopStepRow,
   type LoopTurnRow,
   type SavedToolCall,
   type SavedTranscript,
   type SavedTurn,
+  type TurnStepDetail,
+} from '../../observability/loop-timeline-reader.ts'
+import {
+  LOOP_EVENT_KINDS,
   type ServedModelCall,
   type TranscriptRef,
 } from '../../observability/loop-timeline.ts'
@@ -57,7 +60,7 @@ import {
 } from '../../session-query/index.ts'
 import type { Store } from '../../store.ts'
 
-export type { LoopSpan, LoopStepRow } from '../../observability/loop-timeline.ts'
+export type { AgentLifeStep, LoopSpan, LoopStepRow } from '../../observability/loop-timeline-reader.ts'
 
 /** What the saved transcript says about time. Null: not recorded. */
 interface SavedTimes {
@@ -97,9 +100,10 @@ export interface LoopStepPage extends Omit<RecordedStepPage, 'row'> {
 export interface ChatStep {
   readonly row: LoopStepPage['row']
   readonly detail:
-    | Exclude<LoopStepDetail, { kind: 'tool_called' }>
+    | Exclude<TurnStepDetail, { kind: 'tool_called' }>
     | {
         readonly kind: 'tool_called'
+        readonly startedAgent: AgentRef | null
         readonly saved: SavedTranscript<Pick<SavedToolCall, 'arguments'>>
       }
 }
@@ -115,6 +119,9 @@ export interface AgentChat {
   /** Every turn the agent has, returned here or not. */
   readonly turnCount: number
   readonly turns: readonly ChatTurn[]
+  /** A sub-worker's steps before its first turn and after its last one, whichever turns are returned. */
+  readonly opening: readonly AgentLifeStep[]
+  readonly closing: readonly AgentLifeStep[]
 }
 
 export type RunTimelineQuery =
@@ -159,7 +166,7 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
     case 'timeline': {
       const timeline = buildRunTimeline(events, executing, clean)
       return answer(
-        hasLoopRecords ? timeline : withSavedRoot(timeline, readSavedRoot(store, runId)),
+        hasLoopRecords ? timeline : withSavedAgents(timeline, readSavedAgents(store, runId)),
         'Run not found.',
       )
     }
@@ -169,8 +176,8 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
       const { agentId } = query
       const readTurn = savedTurnReader(store.directory, secretsOf)
       const chat = hasLoopRecords
-        ? buildAgentChat(events, executing, agentId, range.data, readTurn)
-        : savedRootChat(readSavedRoot(store, runId), agentId, range.data, secretsOf)
+        ? buildAgentChat(new LoopReader(events, executing), agentId, range.data, readTurn)
+        : savedAgentChat(readSavedAgents(store, runId), agentId, range.data, secretsOf)
       return answer(chat, 'Agent not found.')
     }
     case 'step': {
@@ -178,11 +185,11 @@ export function runTimelineResponse(openStore: () => Store, query: RunTimelineQu
         buildTimelineStepPage(events, executing, query.stepId) ??
         buildPostLoopStepPage(events, query.stepId, clean) ??
         (hasLoopRecords
-          ? buildLoopStepPage(
-              ...([events, executing, query.stepId] as const),
+          ? new LoopReader(events, executing).stepPage(
+              query.stepId,
               savedTurnReader(store.directory, secretsOf),
             )
-          : savedStepPage(readSavedRoot(store, runId), query.stepId, secretsOf))
+          : savedStepPage(readSavedAgents(store, runId), query.stepId, secretsOf))
       return answer(page, 'Step not found.')
     }
   }
@@ -196,49 +203,50 @@ const turnOffset = z
   .nullable()
   .transform(offset => offset ?? undefined)
 
-const turnKeySchema = z.object({ attemptId: z.string(), turn: z.number() })
+type TurnRange = readonly [start: number | undefined, end: number | undefined]
 
 /** The chosen turns of one agent, or null when the run recorded no such agent. */
 function buildAgentChat(
-  events: readonly RunTimelineEvent[],
-  executing: boolean,
+  loop: LoopReader,
   agentId: string,
-  range: readonly [start: number | undefined, end: number | undefined],
+  range: TurnRange,
   readTurn: (ref: TranscriptRef) => SavedTranscript<SavedTurn>,
 ): AgentChat | null {
-  const all = buildAgentTurns(events, executing, agentId)
-  if (!all) return null
-  // Each turn is then read from its own records, so a page costs its own turns and not the whole run once per step.
-  const groups = Map.groupBy(events, ({ detail }) => {
-    const key = turnKeySchema.safeParse(detail)
-    return key.success ? `${key.data.attemptId} ${key.data.turn}` : null
-  })
-  const recordsOf = new Map(
-    [...groups.values()].flatMap(records =>
-      (buildAgentTurns(records, false, agentId) ?? []).map(turn => [turn.id, records] as const),
-    ),
-  )
-  const turns = all
+  const chat = loop.chat(agentId)
+  if (!chat) return null
+  const { opening, closing } = chat
+  const turns = chat.turns
     .map((turn, index) => ({ ...turn, position: index + 1 }))
     .slice(...range)
-    .map(({ id: turnId, name, state, position }): ChatTurn => {
-      const records = recordsOf.get(turnId) ?? []
-      const running = state.end.kind === 'running'
-      const steps = (buildTurnSteps(records, running, turnId) ?? []).flatMap(({ stepId }) => {
-        const page = buildLoopStepPage(records, running, stepId, readTurn)
-        return page ? [chatStepOf(page.row, page.detail)] : []
+    .map(({ name, state, position, stepIds }): ChatTurn => {
+      const steps = stepIds.flatMap(stepId => {
+        const page = loop.stepPage(stepId, readTurn)
+        return page && isTurnStep(page.detail) ? [chatStepOf(page.row, page.detail)] : []
       })
       return { position, name, state, steps }
     })
-  return { turnCount: all.length, turns }
+  return { turnCount: chat.turns.length, turns, opening, closing }
 }
 
-function chatStepOf(row: ChatStep['row'], detail: LoopStepDetail): ChatStep {
+function isTurnStep(detail: RecordedStepPage['detail']): detail is TurnStepDetail {
+  switch (detail.kind) {
+    case 'updates_read':
+    case 'model_asked':
+    case 'tool_called':
+      return true
+    case 'agent_started':
+    case 'workspace_opened':
+    case 'agent_stopped':
+      return false
+  }
+}
+
+function chatStepOf(row: ChatStep['row'], detail: TurnStepDetail): ChatStep {
   if (detail.kind !== 'tool_called') return { row, detail }
-  const { kind, saved } = detail
-  if (saved.kind !== 'saved') return { row, detail: { kind, saved } }
+  const { kind, startedAgent, saved } = detail
+  if (saved.kind !== 'saved') return { row, detail: { kind, startedAgent, saved } }
   const value = { arguments: saved.value.arguments }
-  return { row, detail: { kind, saved: { kind: 'saved', value } } }
+  return { row, detail: { kind, startedAgent, saved: { kind: 'saved', value } } }
 }
 
 const unavailable = (reason: string) => ({ kind: 'unavailable', reason }) as const
@@ -321,22 +329,26 @@ function redactedTurn(turn: SessionTurn, secrets: NamedSecret[]): SavedTurn {
   }
 }
 
-// --- Runs without loop records: the Root from the saved transcript ---------------------------------------------------
+// --- Runs without loop records: every agent from the saved transcript ------------------------------------------------
 
-/** One Root turn and the transcript file it is in. */
-interface RootTurn {
+/** One turn and the transcript file it is in. */
+interface SavedAgentTurn {
   readonly file: SessionId
   readonly turn: SessionTurn
 }
-interface SavedRoot {
+interface SavedAgent extends AgentRef {
   /** Oldest first. */
-  readonly turns: readonly RootTurn[]
+  readonly turns: readonly SavedAgentTurn[]
+}
+interface SavedAgents {
+  /** The Root, then the sub-workers in the order the host numbered them: nothing says when one started. */
+  readonly agents: readonly SavedAgent[]
   /** Transcripts and transcript rows that could not be read: turns may be missing. */
   readonly unreadable: number
 }
 
-function readSavedRoot(store: Store, runId: string): SavedRoot {
-  const sessions: RootTurn[][] = []
+function readSavedAgents(store: Store, runId: string): SavedAgents {
+  const sessions: SavedAgentTurn[][] = []
   let unreadable = 0
   for (const name of store.session.collectRunCleanupFiles(runId).sessionIds) {
     const file = parseSessionId(name)
@@ -349,47 +361,78 @@ function readSavedRoot(store: Store, runId: string): SavedRoot {
       if (session.kind === 'absent') continue
       unreadable += session.unreadableRows
       // One file holds every agent of the run, each under `<runId>:<conversation ID>`.
-      const own = session.turns.filter(
-        ({ branchId }) =>
-          branchId?.startsWith(`${runId}:`) &&
-          isRootConversationId(branchId.slice(runId.length + 1)),
-      )
+      const own = session.turns.filter(({ branchId }) => branchId?.startsWith(`${runId}:`))
       if (own.length) sessions.push(own.map(turn => ({ file, turn })))
     } catch (error) {
       if (!(error instanceof SessionDbUnreadableError)) throw error
       unreadable += 1
     }
   }
-  const savedAt = ([first]: RootTurn[]) => first?.turn.timestamp ?? 0
-  return { turns: sessions.sort((a, b) => savedAt(a) - savedAt(b)).flat(), unreadable }
+  const savedAt = ([first]: SavedAgentTurn[]) => first?.turn.timestamp ?? 0
+  sessions.sort((a, b) => savedAt(a) - savedAt(b))
+  const root: SavedAgentTurn[] = []
+  /** Per sub-worker ID, one list per file: a resumed run names its sub-workers from `w1` again. */
+  const workers = new Map<string, SavedAgentTurn[][]>()
+  for (const session of sessions) {
+    const byAgent = Map.groupBy(session, ({ turn }) => {
+      // A fresh-context restart adds `.r<n>` to the agent's conversation ID.
+      const conversation = turn.branchId!.slice(runId.length + 1)
+      return isRootConversationId(conversation) ? null : conversation.split('.', 1)[0]!
+    })
+    for (const [workerId, turns] of byAgent) {
+      if (workerId === null) root.push(...turns)
+      else workers.set(workerId, [...(workers.get(workerId) ?? []), turns])
+    }
+  }
+  const named = (agentId: string, label: string, turns: SavedAgentTurn[]): SavedAgent => {
+    const { length } = turns
+    return { id: agentId, name: `${label} (${length} ${length === 1 ? 'turn' : 'turns'})`, turns }
+  }
+  const byNumber = new Intl.Collator('en', { numeric: true })
+  const agents = [
+    ...(root.length ? [named('root', 'Root', root)] : []),
+    ...[...workers]
+      .sort(([a], [b]) => byNumber.compare(a, b))
+      .flatMap(([workerId, lists]) =>
+        lists.map((turns, index) =>
+          index === 0
+            ? named(workerId, workerId, turns)
+            : named(`${workerId}~${index + 1}`, `${workerId}, again`, turns),
+        ),
+      ),
+  ]
+  return { agents, unreadable }
 }
 
-function withSavedRoot(timeline: RecordedTimeline, { turns, unreadable }: SavedRoot): RunTimeline {
-  const count = turns.length
-  const name = `Root (${count} ${count === 1 ? 'turn' : 'turns'})`
-  const saved = {
-    state: FROM_TRANSCRIPT,
-    agents: [{ id: 'root', name, state: FROM_TRANSCRIPT }],
-  } as const
+function withSavedAgents(
+  timeline: RecordedTimeline,
+  { agents, unreadable }: SavedAgents,
+): RunTimeline {
+  const rows = agents.map(({ id: agentId, name }) => ({
+    ...{ id: agentId, name, state: FROM_TRANSCRIPT, stop: null },
+  }))
   return {
     ...timeline,
     unreadableRecords: timeline.unreadableRecords + unreadable,
     phases: timeline.phases.map(phase =>
-      phase.kind === 'loop' && count > 0 ? { ...phase, ...saved } : phase,
+      phase.kind === 'loop' && rows.length
+        ? { ...phase, state: FROM_TRANSCRIPT, agents: rows }
+        : phase,
     ),
   }
 }
 
 const savedTurnName = (index: number): string => `Turn ${index + 1}`
 
-function savedRootChat(
-  { turns }: SavedRoot,
+function savedAgentChat(
+  { agents }: SavedAgents,
   agentId: string,
-  range: readonly [start: number | undefined, end: number | undefined],
+  range: TurnRange,
   secretsOf: SecretsOf,
 ): AgentChat | null {
-  if (agentId !== 'root' || !turns.length) return null
-  const chosen = turns
+  const agent = agents.find(candidate => candidate.id === agentId)
+  if (!agent) return null
+  const turns = agent.turns
     .map((saved, index) => ({ saved, index }))
     .slice(...range)
     .map(({ saved, index }): ChatTurn => {
@@ -401,29 +444,33 @@ function savedRootChat(
         steps: savedSteps(saved, secretsOf()).map(({ row, detail }) => chatStepOf(row, detail)),
       }
     })
-  return { turnCount: turns.length, turns: chosen }
+  return { turnCount: agent.turns.length, turns, opening: [], closing: [] }
 }
 
 function savedStepPage(
-  { turns }: SavedRoot,
+  { agents }: SavedAgents,
   stepId: string,
   secretsOf: SecretsOf,
 ): LoopStepPage | null {
-  const index = turns.findIndex(saved =>
-    [null, ...saved.turn.toolCalls.keys()].some(call => savedStepId(saved, call) === stepId),
-  )
-  const saved = turns[index]
-  const step = saved && savedSteps(saved, secretsOf()).find(({ row }) => row.stepId === stepId)
-  if (!step) return null
-  return {
-    ...step,
-    agent: { id: 'root', name: 'Root' },
-    turn: { id: `saved-turn-${index + 1}`, name: savedTurnName(index) },
+  for (const { id: agentId, name, turns } of agents) {
+    const index = turns.findIndex(saved =>
+      [null, ...saved.turn.toolCalls.keys()].some(call => savedStepId(saved, call) === stepId),
+    )
+    const saved = turns[index]
+    const step = saved && savedSteps(saved, secretsOf()).find(({ row }) => row.stepId === stepId)
+    if (!step) continue
+    return {
+      ...step,
+      agent: { id: agentId, name },
+      turn: { id: `saved-turn-${index + 1}`, name: savedTurnName(index) },
+      systemPrompt: null,
+    }
   }
+  return null
 }
 
 /** The same for every read of a transcript. A digest, because call IDs may hold characters a URL path cannot. */
-function savedStepId({ file, turn }: RootTurn, callIndex: number | null): string {
+function savedStepId({ file, turn }: SavedAgentTurn, callIndex: number | null): string {
   const call = callIndex === null ? null : [callIndex, turn.toolCalls[callIndex]?.id]
   const key = JSON.stringify([file, turn.entryId, turn.turn, call])
   return `saved-${createHash('sha256').update(key).digest('hex')}`
@@ -431,9 +478,9 @@ function savedStepId({ file, turn }: RootTurn, callIndex: number | null): string
 
 /** A turn's reply, then its tool calls in the order the model gave them. `secrets` null withholds every text. */
 function savedSteps(
-  saved: RootTurn,
+  saved: SavedAgentTurn,
   secrets: NamedSecret[] | null,
-): { readonly row: SavedStepRow; readonly detail: LoopStepDetail }[] {
+): { readonly row: SavedStepRow; readonly detail: TurnStepDetail }[] {
   const { turn } = saved
   const clean = (text: string): string => (secrets ? redact(text, secrets) : '(withheld)')
   const texts = secrets && redactedTurn(turn, secrets)
@@ -470,18 +517,13 @@ function savedSteps(
       detail: {
         kind: 'tool_called',
         toolCallId: clean(call.id),
+        startedAgent: null,
         saved: twin ? SHARED_CALL_ID : text ? available(text) : WITHHELD,
       },
     } as const
   })
   return [reply, ...calls]
 }
-
-const SHARED_CALL_ID = {
-  kind: 'unavailable',
-  reason:
-    'The model gave two calls of this turn the same ID, so the transcript cannot tell them apart.',
-} as const
 
 function savedCallState({ result }: SessionToolCall): SavedStepRow['state'] {
   const kind = 'from_transcript'

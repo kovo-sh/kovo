@@ -1,6 +1,6 @@
 /**
- * Run timeline, continuous loop: records what the Root did in every turn (the text Kovo added, the model call, each tool
- * call) and reads those records back as agent, turn and atomic-step rows.
+ * Run timeline, continuous loop: records what the Root and every sub-worker did in each turn (the text Kovo added, the
+ * model call, each tool call), and why each sub-worker started and stopped. `loop-timeline-reader.ts` reads it back.
  *
  * The recorder only observes: it returns the call's own promise, adds no await and changes no message, and a failed trace
  * write is counted, never thrown. Records hold no model reply and no tool argument or output; they name the durable
@@ -12,18 +12,16 @@ import { isRunRefusal } from '../core/budgets/turn-gate.ts'
 import type { HostRuntime } from '../core/fx/host-runtime.ts'
 import {
   describeError,
-  NOT_RECORDED,
   stepErrorSchema,
   TEXT_WITHHELD,
-  type AtomicState,
-  type NotRecorded,
-  type RunTimelineEvent,
   type RunTimelineSink,
 } from './step-record.ts'
 
-const STARTED_EVENT = 'timeline.loop_step_started'
-const ENDED_EVENT = 'timeline.loop_step_ended'
-export const LOOP_EVENT_KINDS: readonly string[] = [STARTED_EVENT, ENDED_EVENT]
+export const STARTED_EVENT = 'timeline.loop_step_started'
+export const ENDED_EVENT = 'timeline.loop_step_ended'
+export const SYSTEM_PROMPT_EVENT = 'timeline.loop_system_prompt'
+export const LOOP_EVENT_KINDS: readonly string[] = [STARTED_EVENT, ENDED_EVENT, SYSTEM_PROMPT_EVENT]
+export const ROOT_AGENT_ID = 'root'
 
 const count = z.number().int().nonnegative()
 
@@ -37,7 +35,61 @@ const transcriptRefSchema = z.strictObject({
 })
 export type TranscriptRef = z.infer<typeof transcriptRefSchema>
 
+const heldLeadSchema = z.strictObject({ seq: count, route: z.string().nullable() })
+/** A board lead an agent held without settling it. */
+export type HeldLead = z.infer<typeof heldLeadSchema>
+
+const agentStartSchema = z.strictObject({
+  kind: z.literal('agent_started'),
+  role: z.enum(['finder', 'prover']),
+  area: z.string(),
+  /** The request the lead it follows names. */
+  route: z.string().nullable(),
+  start: z.discriminatedUnion('by', [
+    z.strictObject({ by: z.literal('root'), toolCallId: z.string() }),
+    /** Kovo starts one prover per open lead. */
+    z.strictObject({ by: z.literal('kovo') }),
+  ]),
+  lead: z.strictObject({ seq: count, postedBy: z.string() }).nullable(),
+  brief: z.string(),
+  /** Every sub-worker of an attempt has the same system prompt, saved once as a `SYSTEM_PROMPT_EVENT`. */
+  systemPromptId: z.string(),
+})
+export type AgentStart = z.infer<typeof agentStartSchema>
+
+/** Why a sub-worker stopped, as the engine says it (`WorkerStopCause`). */
+const stopCauseSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('session_ended'),
+    status: z.enum(['finished', 'empty_response']),
+  }),
+  z.strictObject({ kind: z.literal('stopped_by_root') }),
+  z.strictObject({ kind: z.literal('run_stopped'), status: z.enum(['budget', 'aborted']) }),
+  z.strictObject({
+    kind: z.literal('infra_outage'),
+    status: z.enum(['provider_outage', 'isolated_sandbox']),
+  }),
+  z.strictObject({
+    kind: z.literal('worker_error'),
+    status: z.enum(['unexpected', 'failed', 'launch_failed']),
+  }),
+])
+type StopCause = z.infer<typeof stopCauseSchema>
+
+const agentStopSchema = z.strictObject({
+  kind: z.literal('agent_stopped'),
+  cause: stopCauseSchema,
+  /** Its last reply, or what it died of. */
+  report: z.string(),
+  confirmed: z.array(z.strictObject({ oracle: z.string(), receiptId: z.string() })).readonly(),
+  unsettled: z.array(heldLeadSchema).readonly(),
+})
+export type AgentStop = z.infer<typeof agentStopSchema>
+
 const stepSchema = z.discriminatedUnion('kind', [
+  agentStartSchema,
+  z.strictObject({ kind: z.literal('workspace_opened') }),
+  agentStopSchema,
   z.strictObject({ kind: z.literal('updates_read') }),
   z.strictObject({ kind: z.literal('model_asked'), reply: transcriptRefSchema }),
   z.strictObject({
@@ -48,7 +100,7 @@ const stepSchema = z.discriminatedUnion('kind', [
     turn: transcriptRefSchema,
   }),
 ])
-type LoopStep = z.infer<typeof stepSchema>
+export type LoopStep = z.infer<typeof stepSchema>
 
 const servedSchema = z.strictObject({
   model: z.string(),
@@ -66,39 +118,58 @@ const resultSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('updates_read'), texts: z.array(z.string()) }),
   z.strictObject({ kind: z.literal('model_asked'), served: servedSchema }),
   z.strictObject({ kind: z.literal('tool_called') }),
+  z.strictObject({ kind: z.literal('agent_started') }),
+  z.strictObject({ kind: z.literal('workspace_opened'), folder: z.string() }),
+  z.strictObject({ kind: z.literal('agent_stopped') }),
 ])
 type LoopResult = z.infer<typeof resultSchema>
 
-const stopReasonSchema = z.enum(['run_stopped', 'budget_spent'])
+const cutOffSchema = z.enum(['run_stopped', 'budget_spent', 'deadline_passed', 'stopped_by_root'])
+/** What cut an agent off. */
+export type AgentCutOff = z.infer<typeof cutOffSchema>
+/** `empty_replies`: the provider kept answering with nothing. */
+const stopReasonSchema = z.enum([...cutOffSchema.options, 'empty_replies'])
+export type StopReason = z.infer<typeof stopReasonSchema>
 const outcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('succeeded'), result: resultSchema }),
   z.strictObject({ kind: z.literal('failed'), error: stepErrorSchema }),
-  /** Cut off by the end of the run, which is no failure of the step. */
+  /** Cut off by the end of the run or by the Root, which is no failure of the step. */
   z.strictObject({ kind: z.literal('stopped'), reason: stopReasonSchema }),
 ])
 type LoopOutcome = z.infer<typeof outcomeSchema>
 
-const startedSchema = z.strictObject({
+export const startedSchema = z.strictObject({
   v: z.literal(1),
   stepId: z.string(),
+  /** One per bridge session. A resumed run opens another, and names its sub-workers from `w1` again. */
   attemptId: z.string(),
-  agentId: z.literal('root'),
-  /** 1-based. A model call the provider refused for length is asked again within the same turn. */
-  turn: z.number().int().positive(),
+  /** `ROOT_AGENT_ID`, or the sub-worker's ID. */
+  agentId: z.string(),
+  /**
+   * 1-based; null for a sub-worker's start, workspace and stop, which are outside its turns. A model call the provider
+   * refused for length is asked again within the same turn.
+   */
+  turn: z.number().int().positive().nullable(),
   step: stepSchema,
   /** Epoch milliseconds. */
   startedAt: z.number(),
 })
 /** Repeats the start record, so a lost start write never loses the outcome. */
-const endedSchema = startedSchema.extend({
+export const endedSchema = startedSchema.extend({
   /** Monotonic. */
   durationMs: z.number().nonnegative(),
   outcome: outcomeSchema,
   /** Trace writes this attempt had lost by the time of this record. */
   lostWrites: count,
 })
-type StartedRecord = z.infer<typeof startedSchema>
-type EndedRecord = z.infer<typeof endedSchema>
+export type StartedRecord = z.infer<typeof startedSchema>
+export type EndedRecord = z.infer<typeof endedSchema>
+
+export const systemPromptSchema = z.strictObject({
+  v: z.literal(1),
+  systemPromptId: z.string(),
+  text: z.string(),
+})
 
 // --- Recording ---------------------------------------------------------------------------------------------------
 
@@ -133,6 +204,22 @@ export interface LoopAgent {
   readonly scrub: (text: string) => string
 }
 
+/** A sub-worker as the host starts it. Its texts are scrubbed here. */
+export interface StartedAgent
+  extends Omit<LoopAgent, 'kind'>, Omit<AgentStart, 'kind' | 'systemPromptId'> {
+  readonly agentId: string
+  /** What cut it off; read only once `signal` is aborted. */
+  readonly cutOffBy: () => AgentCutOff
+}
+
+/** A sub-worker's steps outside its turns. */
+export interface LoopAgentLife {
+  /** Runs `open` at once and returns its own promise. */
+  workspace<T>(open: () => Promise<T>, folderOf: (opened: T) => string): Promise<T>
+  /** Closes the agent's records; only the first call counts. */
+  stopped(facts: () => Omit<AgentStop, 'kind'>): void
+}
+
 /** A message the host appended to an agent's conversation. */
 export interface HostMessage {
   readonly sessionId: string
@@ -143,12 +230,14 @@ export interface HostMessage {
 }
 
 export interface LoopTimeline {
-  /** Opened after the agent's opening message, which Turn-0 records. */
+  /** Records the start of a sub-worker, before its session exists. */
+  startAgent(agent: StartedAgent): LoopAgentLife
+  /** Opened after the agent's opening message: Turn-0 records the Root's, `startAgent` a sub-worker's brief. */
   openAgent(agent: LoopAgent): LoopAgentRecorder
   hostMessage(message: HostMessage): void
 }
 
-/** Sub-workers are not recorded yet. */
+/** The recorder of a sub-worker session that was never announced with `startAgent`. */
 export const UNRECORDED_AGENT: LoopAgentRecorder = {
   beginTurn: () => {},
   ask: (_replyIndex, run) => run(),
@@ -164,77 +253,189 @@ export function openLoopTimeline(
   transcriptFile: string,
   clock: Clock,
 ): LoopTimeline {
-  let root: RootRecorder | null = null
+  const writer = new RecordWriter(sink, runId, clock)
+  const systemPromptId = randomUUID()
+  let systemPromptSaved = false
+  /** The live agents by session: a sub-worker leaves when it stops. */
+  const agents = new Map<string, AgentRecorder>()
   return {
+    startAgent: agent => {
+      const { sessionId } = agent
+      const recorder = new AgentRecorder(writer, transcriptFile, agent)
+      agents.set(sessionId, recorder)
+      recorder.started(agent, systemPromptId)
+      return {
+        workspace: (open, folderOf) => recorder.workspace(open, folderOf),
+        stopped: facts => {
+          if (agents.get(sessionId) !== recorder) return
+          agents.delete(sessionId)
+          recorder.stopped(facts)
+        },
+      }
+    },
     openAgent: agent => {
-      if (agent.kind === 'subworker') return UNRECORDED_AGENT
-      root = new RootRecorder({ sink, runId, transcriptFile, clock, agent })
-      return root
+      if (agent.kind === 'root') {
+        const cutOffBy = () => 'run_stopped' as const
+        const root = { ...agent, agentId: ROOT_AGENT_ID, cutOffBy }
+        agents.set(agent.sessionId, new AgentRecorder(writer, transcriptFile, root))
+      }
+      const recorder = agents.get(agent.sessionId)
+      recorder?.open()
+      return recorder ?? UNRECORDED_AGENT
     },
     hostMessage: message => {
-      if (root?.sessionId === message.sessionId) root.hostMessage(message)
+      const recorder = agents.get(message.sessionId)
+      if (!recorder) return
+      if (message.role === 'system' && !systemPromptSaved && recorder.agentId !== ROOT_AGENT_ID)
+        systemPromptSaved = writer.write(() => [
+          SYSTEM_PROMPT_EVENT,
+          'The system prompt every sub-worker shares',
+          { v: 1, systemPromptId, text: recorder.scrubbed(message.text) },
+        ])
+      recorder.hostMessage(message)
     },
   }
 }
 
-interface RootRecorderDeps {
-  readonly sink: RunTimelineSink
-  readonly runId: string
-  readonly transcriptFile: string
-  readonly clock: Clock
-  readonly agent: LoopAgent
+type Instant = { readonly wall: number; readonly monotonic: number }
+
+/** Writes one bridge session's records and counts the ones it lost. */
+class RecordWriter {
+  readonly attemptId = randomUUID()
+  private readonly sink: RunTimelineSink
+  private readonly runId: string
+  private readonly clock: Clock
+  private lostWrites = 0
+
+  constructor(sink: RunTimelineSink, runId: string, clock: Clock) {
+    this.sink = sink
+    this.runId = runId
+    this.clock = clock
+  }
+
+  now(): Instant {
+    return { wall: this.clock.wallNow(), monotonic: this.clock.monotonicNow() }
+  }
+
+  start(started: StartedRecord): void {
+    this.write(() => [STARTED_EVENT, `${labelOf(started)}: started`, started])
+  }
+
+  end(startedOf: () => StartedRecord, from: number, outcomeOf: () => LoopOutcome): void {
+    const durationMs = Math.max(0, this.clock.monotonicNow() - from)
+    this.write(() => {
+      const started = startedOf()
+      const outcome = outcomeOf()
+      const ended: EndedRecord = { ...started, durationMs, outcome, lostWrites: this.lostWrites }
+      return [ENDED_EVENT, `${labelOf(started)}: ${outcome.kind}`, ended]
+    })
+  }
+
+  /** False when the record was lost. */
+  write(record: () => [kind: string, message: string, detail: Record<string, unknown>]): boolean {
+    try {
+      this.sink.event(this.runId, ...record())
+      return true
+    } catch {
+      this.lostWrites += 1 // reported by the attempt's next record; a trace write never fails the run
+      return false
+    }
+  }
 }
 
-class RootRecorder implements LoopAgentRecorder {
-  private readonly attemptId = randomUUID()
-  private readonly d: RootRecorderDeps
-  private lostWrites = 0
+type RecordedAgent = Omit<LoopAgent, 'kind'> & Pick<StartedAgent, 'agentId' | 'cutOffBy'>
+
+class AgentRecorder implements LoopAgentRecorder {
+  private readonly writer: RecordWriter
+  private readonly transcriptFile: string
+  private readonly agent: RecordedAgent
+  private opened = false
   private turn = 1
-  private turnFrom: { readonly wall: number; readonly monotonic: number }
+  private turnFrom: Instant
   /** Host messages the model has not been asked with yet. */
   private unread: string[] = []
   private reply: TranscriptRef
 
-  constructor(d: RootRecorderDeps) {
-    this.d = d
-    this.turnFrom = this.now()
+  constructor(writer: RecordWriter, transcriptFile: string, agent: RecordedAgent) {
+    this.writer = writer
+    this.transcriptFile = transcriptFile
+    this.agent = agent
+    this.turnFrom = writer.now()
     this.reply = this.refAt(0)
   }
 
-  get sessionId(): string {
-    return this.d.agent.sessionId
+  get agentId(): string {
+    return this.agent.agentId
+  }
+
+  started({ role, area, route, start, lead, brief }: StartedAgent, systemPromptId: string): void {
+    this.instant(
+      () => ({
+        ...{ kind: 'agent_started', role, start, lead, systemPromptId },
+        area: this.scrubbed(() => area),
+        route: route === null ? null : this.scrubbed(() => route),
+        brief: this.scrubbed(() => brief),
+      }),
+      () => ({ kind: 'succeeded', result: { kind: 'agent_started' } }),
+    )
+  }
+
+  workspace<T>(open: () => Promise<T>, folderOf: (opened: T) => string): Promise<T> {
+    return this.observe({ kind: 'workspace_opened' }, null, open, opened => ({
+      kind: 'workspace_opened',
+      folder: this.scrubbed(() => folderOf(opened)),
+    }))
+  }
+
+  stopped(factsOf: () => Omit<AgentStop, 'kind'>): void {
+    let cause: StopCause
+    this.instant(
+      () => {
+        const facts = factsOf()
+        cause = facts.cause
+        const report = this.scrubbed(() => facts.report)
+        const unsettled = facts.unsettled.map(({ seq, route }) => ({
+          seq,
+          route: route === null ? null : this.scrubbed(() => route),
+        }))
+        return { kind: 'agent_stopped', ...facts, report, unsettled }
+      },
+      () => this.stopOutcomeOf(cause),
+    )
+  }
+
+  /** Messages count from here on: the opening ones are recorded elsewhere. */
+  open(): void {
+    this.opened = true
+    this.turnFrom = this.writer.now()
   }
 
   hostMessage({ role, text }: HostMessage): void {
-    if (role === 'system') {
+    if (!this.opened) return
+    if (role === 'system')
       this.unread = [] // a fresh conversation: the model never reads what the closed one was still owed
-      return
-    }
-    try {
-      this.unread.push(this.d.agent.scrub(text()))
-    } catch {
-      this.unread.push(TEXT_WITHHELD)
-    }
+    else this.unread.push(this.scrubbed(text))
   }
 
   beginTurn(turn: number): void {
     this.turn = turn
-    this.turnFrom = this.now()
+    this.turnFrom = this.writer.now()
   }
 
   ask<R extends ModelResponse>(replyIndex: number, run: () => Promise<R>): Promise<R> {
     const texts = this.unread
     this.unread = []
-    const updates = this.started({ kind: 'updates_read' }, this.turnFrom.wall)
-    this.end(updates, this.turnFrom.monotonic, () => ({
-      kind: 'succeeded',
-      result: { kind: 'updates_read', texts },
-    }))
+    const updates = this.record({ kind: 'updates_read' }, this.turn, this.turnFrom.wall)
+    this.writer.end(
+      () => updates,
+      this.turnFrom.monotonic,
+      () => ({ kind: 'succeeded', result: { kind: 'updates_read', texts } }),
+    )
     this.reply = this.refAt(replyIndex)
-    return this.observe({ kind: 'model_asked', reply: this.reply }, run, res => ({
+    return this.observe({ kind: 'model_asked', reply: this.reply }, this.turn, run, res => ({
       kind: 'model_asked',
       served: {
-        model: this.d.agent.scrub(res.model),
+        model: this.agent.scrub(res.model),
         finishReason: res.finishReason,
         toolCallCount: res.toolCalls.length,
         inputTokens: res.usage.inputTokens,
@@ -248,22 +449,34 @@ class RootRecorder implements LoopAgentRecorder {
   tool<T>(call: ToolCall, run: () => Promise<T>): Promise<T> {
     const step = {
       kind: 'tool_called' as const,
-      toolName: this.scrubbed(call.function.name),
+      toolName: this.scrubbed(() => call.function.name),
       toolCallId: call.id,
       turn: this.reply,
     }
-    return this.observe(step, run, () => ({ kind: 'tool_called' }))
+    return this.observe(step, this.turn, run, () => ({ kind: 'tool_called' }))
+  }
+
+  /** Text without the run's secrets, or a note that it could not be cleaned. */
+  scrubbed(text: () => string): string {
+    try {
+      return this.agent.scrub(text())
+    } catch {
+      return TEXT_WITHHELD
+    }
   }
 
   private observe<T>(
     step: LoopStep,
+    turn: number | null,
     run: () => Promise<T>,
     resultOf: (value: T) => LoopResult,
   ): Promise<T> {
-    const { wall, monotonic } = this.now()
-    const started = this.started(step, wall)
-    this.write(() => [STARTED_EVENT, `${labelOf(started)}: started`, started])
-    const fail = (error: unknown): void => this.end(started, monotonic, () => this.failureOf(error))
+    const { wall, monotonic } = this.writer.now()
+    const started = this.record(step, turn, wall)
+    this.writer.start(started)
+    const end = (outcomeOf: () => LoopOutcome): void =>
+      this.writer.end(() => started, monotonic, outcomeOf)
+    const fail = (error: unknown): void => end(() => this.failureOf(error))
     let result: Promise<T>
     try {
       result = run()
@@ -272,60 +485,71 @@ class RootRecorder implements LoopAgentRecorder {
       throw error
     }
     // Observed on the side: the caller awaits the original promise, so its rejection stays the caller's to handle.
-    void result.then(
-      value => this.end(started, monotonic, () => ({ kind: 'succeeded', result: resultOf(value) })),
-      fail,
-    )
+    void result.then(value => end(() => ({ kind: 'succeeded', result: resultOf(value) })), fail)
     return result
   }
 
+  /** A step outside the turns that takes no time: one record. */
+  private instant(stepOf: () => LoopStep, outcomeOf: () => LoopOutcome): void {
+    const { wall, monotonic } = this.writer.now()
+    this.writer.end(() => this.record(stepOf(), null, wall), monotonic, outcomeOf)
+  }
+
   private failureOf(error: unknown): LoopOutcome {
-    if (this.d.agent.signal.aborted) return { kind: 'stopped', reason: 'run_stopped' }
+    if (this.agent.signal.aborted) return { kind: 'stopped', reason: this.agent.cutOffBy() }
     if (isRunRefusal(error)) return { kind: 'stopped', reason: 'budget_spent' }
-    return { kind: 'failed', error: describeError(error, this.d.agent.scrub) }
+    return { kind: 'failed', error: describeError(error, this.agent.scrub) }
   }
 
-  private started(step: LoopStep, startedAt: number): StartedRecord {
-    const { attemptId, turn } = this
-    return { v: 1, stepId: randomUUID(), attemptId, agentId: 'root', turn, step, startedAt }
-  }
-
-  private end(started: StartedRecord, from: number, outcomeOf: () => LoopOutcome): void {
-    const durationMs = Math.max(0, this.d.clock.monotonicNow() - from)
-    this.write(() => {
-      const outcome = outcomeOf()
-      const ended: EndedRecord = { ...started, durationMs, outcome, lostWrites: this.lostWrites }
-      return [ENDED_EVENT, `${labelOf(started)}: ${outcome.kind}`, ended]
-    })
-  }
-
-  private write(record: () => [kind: string, message: string, detail: StartedRecord]): void {
-    try {
-      this.d.sink.event(this.d.runId, ...record())
-    } catch {
-      this.lostWrites += 1 // reported by the attempt's next record; a trace write never fails the run
+  private stopOutcomeOf(cause: StopCause): LoopOutcome {
+    switch (cause.kind) {
+      case 'session_ended':
+        return cause.status === 'finished'
+          ? { kind: 'succeeded', result: { kind: 'agent_stopped' } }
+          : { kind: 'stopped', reason: 'empty_replies' }
+      case 'stopped_by_root':
+        return { kind: 'stopped', reason: 'stopped_by_root' }
+      case 'run_stopped':
+        return {
+          kind: 'stopped',
+          reason: cause.status === 'budget' ? 'budget_spent' : this.agent.cutOffBy(),
+        }
+      case 'infra_outage':
+      case 'worker_error': {
+        const { kind: name, status: code } = cause
+        return { kind: 'failed', error: { name, code, message: DEATHS[code] } }
+      }
     }
   }
 
-  private scrubbed(text: string): string {
-    try {
-      return this.d.agent.scrub(text)
-    } catch {
-      return TEXT_WITHHELD
-    }
+  private record(step: LoopStep, turn: number | null, startedAt: number): StartedRecord {
+    const { attemptId } = this.writer
+    const { agentId } = this
+    return { v: 1, stepId: randomUUID(), attemptId, agentId, turn, step, startedAt }
   }
 
   private refAt(index: number): TranscriptRef {
-    return { file: this.d.transcriptFile, branch: this.sessionId, index }
-  }
-
-  private now() {
-    return { wall: this.d.clock.wallNow(), monotonic: this.d.clock.monotonicNow() }
+    return { file: this.transcriptFile, branch: this.agent.sessionId, index }
   }
 }
 
-function nameOf(step: LoopStep): string {
+/** What a dead agent died of; its report has the full error. */
+const DEATHS = {
+  provider_outage: 'The model provider stopped answering.',
+  isolated_sandbox: 'Its sandbox stopped answering.',
+  unexpected: 'It hit an unexpected error.',
+  failed: 'It hit an error that also ended the run.',
+  launch_failed: 'It could not be started.',
+} as const
+
+export function nameOf(step: LoopStep): string {
   switch (step.kind) {
+    case 'agent_started':
+      return 'start the agent'
+    case 'workspace_opened':
+      return 'open its workspace'
+    case 'agent_stopped':
+      return 'stop the agent'
     case 'updates_read':
       return 'read updates from Kovo'
     case 'model_asked':
@@ -334,320 +558,8 @@ function nameOf(step: LoopStep): string {
       return step.toolName
   }
 }
-const labelOf = ({ turn, step }: StartedRecord): string => `Root turn ${turn}, ${nameOf(step)}`
 
-// --- Reading -----------------------------------------------------------------------------------------------------
-
-type LoopStepState =
-  | AtomicState
-  | {
-      readonly kind: 'stopped'
-      readonly durationMs: number
-      readonly reason: z.infer<typeof stopReasonSchema>
-    }
-
-export interface LoopStepRow {
-  readonly stepId: string
-  readonly kind: LoopStep['kind']
-  readonly name: string
-  readonly startedAt: number
-  readonly state: LoopStepState
-}
-
-/** The time a group of steps covers. `unknown`: a step in it never finished, so it has no end. */
-export interface LoopSpan {
-  readonly kind: 'recorded'
-  readonly outcome: 'running' | 'succeeded' | 'failed' | 'stopped'
-  readonly startedAt: number
-  readonly end:
-    | { readonly kind: 'at'; readonly at: number }
-    | { readonly kind: 'running' }
-    | { readonly kind: 'unknown'; readonly lastSeenAt: number }
-}
-
-export interface LoopTurnRow {
-  readonly id: string
-  readonly name: string
-  readonly state: LoopSpan
-}
-
-/** One agent's summary. Its turns, and their steps, are read on their own. */
-interface LoopAgentRow {
-  readonly id: 'root'
-  readonly name: string
-  readonly state: LoopSpan
-}
-
-export interface LoopPhase {
-  readonly kind: 'loop'
-  readonly key: 'continuous_loop'
-  readonly name: 'Continuous loop'
-  readonly state: LoopSpan | NotRecorded
-  readonly agents: readonly LoopAgentRow[]
-}
-
-/** A part of the durable transcript a step points to, or why it cannot be shown. */
-export type SavedTranscript<T> =
-  | { readonly kind: 'saved'; readonly value: T }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-
-export interface SavedToolCall {
-  readonly id: string
-  readonly arguments: string
-  /** Null when the transcript holds no result for the call. */
-  readonly output: string | null
-}
-/** One model turn as the transcript holds it, with secrets removed. */
-export interface SavedTurn {
-  readonly reasoning: string
-  readonly reply: string
-  readonly toolCalls: readonly SavedToolCall[]
-}
-
-export type LoopStepDetail =
-  | { readonly kind: 'updates_read'; readonly texts: readonly string[] }
-  | {
-      readonly kind: 'model_asked'
-      /** Null when the call returned no response. */
-      readonly served: ServedModelCall | null
-      readonly saved: SavedTranscript<Pick<SavedTurn, 'reasoning' | 'reply'>>
-    }
-  | {
-      readonly kind: 'tool_called'
-      readonly toolCallId: string
-      readonly saved: SavedTranscript<SavedToolCall>
-    }
-
-export interface LoopStepPage {
-  readonly row: LoopStepRow
-  readonly agent: { readonly id: 'root'; readonly name: 'Root' }
-  readonly turn: Pick<LoopTurnRow, 'id' | 'name'>
-  readonly detail: LoopStepDetail
-}
-
-type StoredStep =
-  | { readonly kind: 'open'; readonly record: StartedRecord }
-  | { readonly kind: 'ended'; readonly record: EndedRecord }
-
-function readRecords(events: readonly RunTimelineEvent[]) {
-  const steps = new Map<string, StoredStep>()
-  const lostByAttempt = new Map<string, number>()
-  let unreadableRecords = 0
-  for (const event of events) {
-    if (event.kind === ENDED_EVENT) {
-      const parsed = endedSchema.safeParse(event.detail)
-      if (!parsed.success) {
-        unreadableRecords += 1
-        continue
-      }
-      const record = parsed.data
-      steps.set(record.stepId, { kind: 'ended', record })
-      const lost = Math.max(lostByAttempt.get(record.attemptId) ?? 0, record.lostWrites)
-      lostByAttempt.set(record.attemptId, lost)
-    } else if (event.kind === STARTED_EVENT) {
-      const parsed = startedSchema.safeParse(event.detail)
-      if (parsed.success) steps.set(parsed.data.stepId, { kind: 'open', record: parsed.data })
-      else unreadableRecords += 1
-    }
-  }
-  const lostWrites = [...lostByAttempt.values()].reduce((sum, lost) => sum + lost, 0)
-  return { steps: [...steps.values()], lostWrites, unreadableRecords }
-}
-
-/** Steps by start time. Only an executing run, in its latest attempt, can have a running step. */
-function readSteps(events: readonly RunTimelineEvent[], runIsExecuting: boolean) {
-  const { steps, ...losses } = readRecords(events)
-  const attempts = [...new Set(steps.map(({ record }) => record.attemptId))]
-  const latest = runIsExecuting ? attempts.at(-1) : undefined
-  const read = steps
-    .map(stored => ({ stored, row: rowOf(stored, latest) }))
-    .sort((a, b) => a.row.startedAt - b.row.startedAt)
-  return { steps: read, attempts, ...losses }
-}
-type ReadStep = ReturnType<typeof readSteps>['steps'][number]
-
-function rowOf(stored: StoredStep, runningAttempt: string | undefined): LoopStepRow {
-  const { stepId, step, startedAt, attemptId } = stored.record
-  const row = { stepId, kind: step.kind, name: nameOf(step), startedAt }
-  if (stored.kind === 'open') {
-    const state: LoopStepState =
-      attemptId === runningAttempt
-        ? { kind: 'running' }
-        : { kind: 'did_not_finish', label: 'did not finish' }
-    return { ...row, state }
-  }
-  const { durationMs, outcome } = stored.record
-  switch (outcome.kind) {
-    case 'succeeded':
-      return { ...row, state: { kind: 'succeeded', durationMs } }
-    case 'failed':
-      return { ...row, state: { kind: 'failed', durationMs, error: outcome.error } }
-    case 'stopped':
-      return { ...row, state: { kind: 'stopped', durationMs, reason: outcome.reason } }
-  }
-}
-
-function spanOf(steps: readonly ReadStep[]): LoopSpan | NotRecorded {
-  if (!steps.length) return NOT_RECORDED
-  let startedAt = Infinity
-  let lastSeenAt = -Infinity
-  const seen = new Set<LoopStepState['kind']>()
-  for (const { row } of steps) {
-    seen.add(row.state.kind)
-    startedAt = Math.min(startedAt, row.startedAt)
-    const took = 'durationMs' in row.state ? row.state.durationMs : 0
-    lastSeenAt = Math.max(lastSeenAt, row.startedAt + took)
-  }
-  const outcome =
-    seen.has('failed') || seen.has('did_not_finish')
-      ? 'failed'
-      : seen.has('running')
-        ? 'running'
-        : seen.has('stopped')
-          ? 'stopped'
-          : 'succeeded'
-  const end = seen.has('running')
-    ? ({ kind: 'running' } as const)
-    : seen.has('did_not_finish')
-      ? ({ kind: 'unknown', lastSeenAt } as const)
-      : ({ kind: 'at', at: lastSeenAt } as const)
-  return { kind: 'recorded', outcome, startedAt, end }
-}
-
-const turnIdOf = ({ record }: StoredStep): string => `turn-${record.attemptId}-${record.turn}`
-
-/** A resumed run opens another attempt whose turns count from 1 again: number the attempts to tell them apart. */
-function turnNameOf({ record }: StoredStep, attempts: readonly string[]): string {
-  const attempt = attempts.length > 1 ? ` (attempt ${attempts.indexOf(record.attemptId) + 1})` : ''
-  return `Turn ${record.turn}${attempt}`
-}
-
-/** The phase with its agents' summaries: no turn and no step. */
-export function buildLoopPhase(
-  events: readonly RunTimelineEvent[],
-  runIsExecuting: boolean,
-): {
-  readonly phase: LoopPhase
-  readonly lostWrites: number
-  readonly unreadableRecords: number
-} {
-  const { steps, lostWrites, unreadableRecords } = readSteps(events, runIsExecuting)
-  const state = spanOf(steps)
-  const turns = new Set(steps.map(({ stored }) => turnIdOf(stored))).size
-  const agents: LoopAgentRow[] =
-    state.kind === 'recorded'
-      ? [{ id: 'root', name: `Root (${turns} ${turns === 1 ? 'turn' : 'turns'})`, state }]
-      : []
-  const head = { kind: 'loop', key: 'continuous_loop', name: 'Continuous loop' } as const
-  return { phase: { ...head, state, agents }, lostWrites, unreadableRecords }
-}
-
-/** Every turn of one agent, or null when the run recorded no such agent. */
-export function buildAgentTurns(
-  events: readonly RunTimelineEvent[],
-  runIsExecuting: boolean,
-  agentId: string,
-): LoopTurnRow[] | null {
-  const { steps, attempts } = readSteps(events, runIsExecuting)
-  const own = steps.filter(({ stored }) => stored.record.agentId === agentId)
-  if (!own.length) return null
-  return [...Map.groupBy(own, ({ stored }) => turnIdOf(stored))].flatMap(([id, children]) => {
-    const state = spanOf(children)
-    if (state.kind !== 'recorded') return []
-    return [{ id, name: turnNameOf(children[0]!.stored, attempts), state }]
-  })
-}
-
-/** Every step of one turn, or null when the run recorded no such turn. */
-export function buildTurnSteps(
-  events: readonly RunTimelineEvent[],
-  runIsExecuting: boolean,
-  turnId: string,
-): LoopStepRow[] | null {
-  const rows = readSteps(events, runIsExecuting)
-    .steps.filter(({ stored }) => turnIdOf(stored) === turnId)
-    .map(({ row }) => row)
-  return rows.length ? rows : null
-}
-
-/** One step with its full detail, or null when the loop recorded no such step. */
-export function buildLoopStepPage(
-  events: readonly RunTimelineEvent[],
-  runIsExecuting: boolean,
-  stepId: string,
-  readTurn: (ref: TranscriptRef) => SavedTranscript<SavedTurn>,
-): LoopStepPage | null {
-  const { steps, attempts } = readSteps(events, runIsExecuting)
-  const found = steps.find(({ row }) => row.stepId === stepId)
-  if (!found) return null
-  const { stored, row } = found
-  return {
-    row,
-    agent: { id: 'root', name: 'Root' },
-    turn: { id: turnIdOf(stored), name: turnNameOf(stored, attempts) },
-    detail: detailOf(stored, sharesCallId(stored, steps), readTurn),
-  }
-}
-
-/** True when the model reused one call ID within a turn: the transcript then cannot say which call is which. */
-function sharesCallId({ record }: StoredStep, steps: readonly ReadStep[]): boolean {
-  const { step } = record
-  if (step.kind !== 'tool_called') return false
-  const twins = steps.filter(({ stored }) => {
-    const other = stored.record
-    return (
-      other.step.kind === 'tool_called' &&
-      other.step.toolCallId === step.toolCallId &&
-      other.step.turn.index === step.turn.index &&
-      other.attemptId === record.attemptId
-    )
-  })
-  return twins.length > 1
-}
-
-function detailOf(
-  stored: StoredStep,
-  sharedCallId: boolean,
-  readTurn: (ref: TranscriptRef) => SavedTranscript<SavedTurn>,
-): LoopStepDetail {
-  const { step } = stored.record
-  const result =
-    stored.kind === 'ended' && stored.record.outcome.kind === 'succeeded'
-      ? stored.record.outcome.result
-      : null
-  switch (step.kind) {
-    case 'updates_read':
-      return { kind: step.kind, texts: result?.kind === step.kind ? result.texts : [] }
-    case 'model_asked': {
-      const served = result?.kind === step.kind ? result.served : null
-      if (served === null) return { kind: step.kind, served, saved: NO_REPLY }
-      const saved = readTurn(step.reply)
-      if (saved.kind !== 'saved') return { kind: step.kind, served, saved }
-      const { reasoning, reply } = saved.value
-      return { kind: step.kind, served, saved: { kind: 'saved', value: { reasoning, reply } } }
-    }
-    case 'tool_called': {
-      const { toolCallId } = step
-      const saved = sharedCallId ? SHARED_CALL_ID : savedCall(readTurn(step.turn), toolCallId)
-      return { kind: step.kind, toolCallId, saved }
-    }
-  }
-}
-
-const NO_REPLY = { kind: 'unavailable', reason: 'The model returned no reply.' } as const
-const SHARED_CALL_ID = {
-  kind: 'unavailable',
-  reason:
-    'The model gave two calls of this turn the same ID, so the transcript cannot tell them apart.',
-} as const
-
-function savedCall(
-  turn: SavedTranscript<SavedTurn>,
-  toolCallId: string,
-): SavedTranscript<SavedToolCall> {
-  if (turn.kind !== 'saved') return turn
-  const call = turn.value.toolCalls.find(({ id }) => id === toolCallId)
-  return call
-    ? { kind: 'saved', value: call }
-    : { kind: 'unavailable', reason: 'The transcript holds no call with this ID.' }
+function labelOf({ agentId, turn, step }: StartedRecord): string {
+  const agent = agentId === ROOT_AGENT_ID ? 'Root' : agentId
+  return `${agent}${turn === null ? '' : ` turn ${turn}`}, ${nameOf(step)}`
 }

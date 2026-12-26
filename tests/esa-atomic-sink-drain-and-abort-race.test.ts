@@ -457,6 +457,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
       mode: 'prover',
       brief: 'verify',
       lead: UNANCHORED_LEAD,
+      start: { by: 'root', toolCallId: 'call_1', lead: null },
     })
     await pool.drain()
     const { reports } = await pool.wait(new AbortController().signal)

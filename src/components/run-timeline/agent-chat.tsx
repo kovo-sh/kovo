@@ -14,6 +14,7 @@ import {
   WF_NONE,
   WF_SPIN,
 } from '../run/views/workflow-inspector-parts.tsx'
+import { AgentLifeLine, PageLink, type AgentLinks } from './agent-life-line.tsx'
 import { unloadedTurns } from './chat-feed.ts'
 import { argumentsPreview, atomStatus, stepTimeTexts, turnBlocks } from './model.ts'
 import { turnTimeTexts, turnUsage, type ChatBlock } from './model.ts'
@@ -25,7 +26,7 @@ const NEAR = 24
 const TEXT = 'whitespace-pre-wrap [overflow-wrap:anywhere]'
 const SUBTLE = 'm-0 text-[11.5px] leading-[17px] text-fg-subtle'
 
-interface CardLinks {
+interface CardLinks extends AgentLinks {
   readonly stepHref: (stepId: string, turn: number) => string
   readonly onOpenStep: (stepId: string, turn: number) => void
 }
@@ -40,6 +41,8 @@ export function AgentChat({
   focusStepId,
   stepHref,
   onOpenStep,
+  agentHref,
+  onOpenAgent,
   onTurnChange,
   onClose,
 }: {
@@ -82,6 +85,18 @@ export function AgentChat({
   const chat = state.kind === 'ready' ? state.chat : null
   const unloaded = chat ? unloadedTurns(chat) : { earlier: 0, later: 0 }
   const allLoaded = useRef(false)
+  const lifeLines = (steps: NonNullable<typeof chat>['opening'], at: number) =>
+    steps.map(step => (
+      <AgentLifeLine
+        key={step.row.stepId}
+        step={step}
+        now={now}
+        href={stepHref(step.row.stepId, at)}
+        onOpen={() => onOpenStep(step.row.stepId, at)}
+        agentHref={agentHref}
+        onOpenAgent={onOpenAgent}
+      />
+    ))
 
   const report = () => {
     const last = chat?.turns.at(-1)
@@ -215,6 +230,7 @@ export function AgentChat({
           </div>
         )}
         <Unloaded which="earlier" count={unloaded.earlier} onLoad={() => ask('earlier')} />
+        {chat && !unloaded.earlier && lifeLines(chat.opening, 1)}
         {chat?.turns.map(chatTurn => (
           <div
             key={chatTurn.position}
@@ -230,9 +246,13 @@ export function AgentChat({
               now={isRunning(chatTurn) ? now : 0}
               stepHref={stepHref}
               onOpenStep={onOpenStep}
+              agentHref={agentHref}
+              onOpenAgent={onOpenAgent}
+              speaker={agentId === 'root' ? 'Root' : agentId}
             />
           </div>
         ))}
+        {chat && !unloaded.later && lifeLines(chat.closing, Math.max(1, chat.turnCount))}
         <Unloaded which="later" count={unloaded.later} onLoad={() => ask('later')} />
       </div>
       {chat && !atNewest && (
@@ -294,8 +314,9 @@ function dividerText(turn: ChatTurn, now: number): string {
 const Turn = memo(function Turn({
   turn,
   now,
+  speaker,
   ...links
-}: { turn: ChatTurn; now: number } & CardLinks) {
+}: { turn: ChatTurn; now: number; speaker: string } & CardLinks) {
   return (
     <section aria-label={turn.name} className="flex flex-col gap-2.5 pb-4">
       <h3
@@ -309,13 +330,25 @@ const Turn = memo(function Turn({
         {dividerText(turn, now)}
       </h3>
       {turnBlocks(turn).map((block, index) => (
-        <Block key={index} block={block} turn={turn.position} now={now} {...links} />
+        <Block
+          key={index}
+          {...{ block, now, speaker, ...links }}
+          turn={turn.position}
+        />
       ))}
     </section>
   )
 })
 
-function Message({ from, children }: { from: 'kovo' | 'agent'; children: ReactNode }) {
+function Message({
+  from,
+  speaker,
+  children,
+}: {
+  from: 'kovo' | 'agent'
+  speaker: string
+  children: ReactNode
+}) {
   return (
     <div
       data-from={from}
@@ -325,7 +358,7 @@ function Message({ from, children }: { from: 'kovo' | 'agent'; children: ReactNo
       )}
     >
       <span className="text-[11px] font-medium leading-none text-fg-subtle">
-        {from === 'kovo' ? 'Kovo' : 'Root'}
+        {speaker}
       </span>
       {children}
     </div>
@@ -336,8 +369,9 @@ function Block({
   block,
   turn,
   now,
+  speaker,
   ...links
-}: { block: ChatBlock; turn: number; now: number } & CardLinks) {
+}: { block: ChatBlock; turn: number; now: number; speaker: string } & CardLinks) {
   switch (block.kind) {
     case 'updates_not_recorded':
       return (
@@ -361,7 +395,7 @@ function Block({
                 {text}
               </p>
             ) : (
-              <Message key={index} from="kovo">
+              <Message key={index} from="kovo" speaker="Kovo">
                 <p data-raw-text="" className={cn('m-0', TEXT)}>
                   {text}
                 </p>
@@ -371,7 +405,7 @@ function Block({
         </>
       )
     case 'model':
-      return <Reply block={block} />
+      return <Reply block={block} speaker={speaker} />
     case 'tools': {
       const cards = block.calls.map(call => (
         <ToolCard key={call.row.stepId} call={call} turn={turn} now={now} {...links} />
@@ -396,12 +430,18 @@ function Block({
   }
 }
 
-function Reply({ block: { row, detail } }: { block: Extract<ChatBlock, { kind: 'model' }> }) {
+function Reply({
+  block: { row, detail },
+  speaker,
+}: {
+  block: Extract<ChatBlock, { kind: 'model' }>
+  speaker: string
+}) {
   const { state } = row
   switch (state.kind) {
     case 'running':
       return (
-        <Message from="agent">
+        <Message from="agent" speaker={speaker}>
           <span className="inline-flex items-center gap-2 text-fg-subtle">
             <span className={WF_SPIN} />
             Waiting for the model…
@@ -410,7 +450,7 @@ function Reply({ block: { row, detail } }: { block: Extract<ChatBlock, { kind: '
       )
     case 'failed':
       return (
-        <Message from="agent">
+        <Message from="agent" speaker={speaker}>
           <span className="font-medium text-danger">The model call failed</span>
           <FailureCallout text={errorText(state.error)} />
         </Message>
@@ -418,7 +458,7 @@ function Reply({ block: { row, detail } }: { block: Extract<ChatBlock, { kind: '
     case 'did_not_finish':
     case 'stopped':
       return (
-        <Message from="agent">
+        <Message from="agent" speaker={speaker}>
           <StatusLabel status={atomStatus(row)} />
         </Message>
       )
@@ -427,13 +467,13 @@ function Reply({ block: { row, detail } }: { block: Extract<ChatBlock, { kind: '
       const { saved } = detail
       if (saved.kind !== 'saved')
         return (
-          <Message from="agent">
+          <Message from="agent" speaker={speaker}>
             <p className={SUBTLE}>{saved.reason}</p>
           </Message>
         )
       const { reply, reasoning } = saved.value
       return (
-        <Message from="agent">
+        <Message from="agent" speaker={speaker}>
           {reply.trim() ? (
             <p data-raw-text="" className={cn('m-0', TEXT)}>
               {reply}
@@ -477,6 +517,8 @@ function ToolCard({
   now,
   stepHref,
   onOpenStep,
+  agentHref,
+  onOpenAgent,
 }: {
   call: Extract<ChatBlock, { kind: 'tools' }>['calls'][number]
   turn: number
@@ -484,13 +526,13 @@ function ToolCard({
 } & CardLinks) {
   const status = atomStatus(row)
   const failed = status.tone === 'failed'
-  const { saved } = detail
+  const { saved, startedAgent } = detail
   const onClick = (event: MouseEvent) => {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return // the browser opens the link in a new tab
     event.preventDefault()
     onOpenStep(row.stepId, turn)
   }
-  return (
+  const card = (
     <a
       href={stepHref(row.stepId, turn)}
       data-step={row.stepId}
@@ -524,5 +566,20 @@ function ToolCard({
       )}
       <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
     </a>
+  )
+  if (!startedAgent) return card
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {card}
+      <span className="min-w-0 pl-2.5 text-[12px] leading-[17px] text-fg-muted [overflow-wrap:anywhere]">
+        Started{' '}
+        <PageLink
+          href={agentHref(startedAgent.id)}
+          onOpen={() => onOpenAgent(startedAgent.id)}
+        >
+          {startedAgent.name}
+        </PageLink>
+      </span>
+    </div>
   )
 }

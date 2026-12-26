@@ -109,6 +109,22 @@ import type { WorkerMode } from './worker-mode.ts'
 
 // ---- Root orchestration port ----
 
+/** The board lead a sub-worker follows, and the session that posted it. */
+export interface FollowedLead {
+  readonly seq: number
+  readonly postedBy: string
+}
+
+/** Who started a sub-worker, and on what. */
+export type WorkerStart =
+  | {
+      readonly by: 'root'
+      /** The Root's `spawn_worker` call. */
+      readonly toolCallId: string
+      readonly lead: FollowedLead | null
+    }
+  | { readonly by: 'kovo'; readonly lead: FollowedLead }
+
 /** One sub-worker the Root launched (every one runs the full Script API). */
 export interface RootWorkerSpec {
   readonly workerId: string
@@ -118,6 +134,7 @@ export interface RootWorkerSpec {
   readonly brief: string
   /** The exact operation of the board lead it follows (`UNANCHORED_LEAD`: none named). */
   readonly lead: LeadAnchor
+  readonly start: WorkerStart
 }
 
 /** Host capabilities behind the Root's control tools (bound by `coordinator-engine.ts` over the worker pool). */
@@ -327,7 +344,7 @@ export class RootOrchestrator {
     if (typeof args === 'string') return output(args)
     switch (name) {
       case SPAWN_WORKER_PI_TOOL.name:
-        return output(this.spawn(args))
+        return output(this.spawn(args, call.id))
       case WAIT_FOR_WORKERS_PI_TOOL.name:
         return output(await this.wait(args))
       case MESSAGE_WORKER_PI_TOOL.name:
@@ -407,7 +424,7 @@ export class RootOrchestrator {
     return rootFooterFactsOf(this.surface(), events)
   }
 
-  private spawn(args: ToolArgs): string {
+  private spawn(args: ToolArgs, toolCallId: string): string {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
     const rawArea = nonEmpty(args.area)
@@ -439,6 +456,11 @@ export class RootOrchestrator {
       mode: 'finder',
       brief: opening,
       lead,
+      start: {
+        by: 'root',
+        toolCallId,
+        lead: focus.lead && { seq: focus.lead.seq, postedBy: focus.lead.workerId },
+      },
     })
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
     if (started && active >= openingWave) host.counter('root.spawn.burn_widened')

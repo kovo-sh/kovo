@@ -22,6 +22,7 @@ export const HOST_ONLY_TEST_WORKSPACES: MinimalSwarmRuntime['workspaces'] = {
 
 /** A loop timeline that records nothing. */
 export const UNRECORDED_LOOP: LoopTimeline = {
+  startAgent: () => ({ workspace: open => open(), stopped: () => {} }),
   openAgent: () => UNRECORDED_AGENT,
   hostMessage: () => {},
 }

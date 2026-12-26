@@ -49,7 +49,7 @@ export function StepDetailView({
             ...('turn' in page
               ? ([
                   ['Agent', page.agent.name],
-                  ['Turn', page.turn.name],
+                  ...(page.turn ? [['Turn', page.turn.name] as const] : []),
                 ] as const)
               : ([['Step', page.parent.name]] as const)),
             [row.startedAt === null ? 'When' : 'Started', started],
@@ -69,6 +69,15 @@ export function StepDetailView({
   )
 }
 
+type LoopState = LoopStepPage['row']['state']
+const CUT_OFF: Record<Extract<LoopState, { kind: 'stopped' }>['reason'], string> = {
+  run_stopped: 'This was cut off when the run stopped.',
+  budget_spent: 'This was cut off because the run’s budget was spent.',
+  deadline_passed: 'This was cut off when the run’s deadline passed.',
+  stopped_by_root: 'This was cut off because the Root stopped the agent.',
+  empty_replies: 'The agent was stopped because the model kept replying with nothing.',
+}
+
 function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['state'] }) {
   switch (state.kind) {
     case 'succeeded':
@@ -77,7 +86,7 @@ function Outcome({ state }: { state: (TimelineStepPage | LoopStepPage)['row']['s
     case 'running':
       return <p className={NOTE}>This step is still running. Its details appear when it ends.</p>
     case 'stopped':
-      return <p className={NOTE}>This step was cut off when the run stopped; it did not fail.</p>
+      return <p className={NOTE}>{CUT_OFF[state.reason]} That is not a failure.</p>
     case 'did_not_finish':
       return (
         <p className={cn(NOTE, 'text-danger')}>

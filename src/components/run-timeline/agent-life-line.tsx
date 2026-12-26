@@ -1,0 +1,159 @@
+/** A system line of a sub-agent's chat: how it was started, its workspace, and why it stopped. */
+import type { MouseEvent, ReactNode } from 'react'
+import type { AgentLifeStep } from '../../actions/run-timeline.ts'
+import { assertNever } from '../../shared/run-status.ts'
+import { cn } from '../run/tw.ts'
+import { Disclosure, DisclosureContent, DisclosureTrigger } from '../ui/disclosure.tsx'
+import { deathOf, leadsText, posterText, receiptsText, startText } from './agent-life.ts'
+import { atomStatus, stepTimeTexts } from './model.ts'
+import { StatusLabel } from './timeline-table.tsx'
+
+const TEXT = 'm-0 whitespace-pre-wrap [overflow-wrap:anywhere]'
+
+export interface AgentLinks {
+  readonly agentHref: (agentId: string) => string
+  readonly onOpenAgent: (agentId: string) => void
+}
+
+/** A link the page follows itself; with a modifier key the browser opens it in a new tab. */
+export function PageLink({
+  href,
+  onOpen,
+  children,
+  stepId,
+}: {
+  href: string
+  onOpen: () => void
+  children: ReactNode
+  /** Set on the link Back from that step's page returns to. */
+  stepId?: string
+}) {
+  const onClick = (event: MouseEvent) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey) return
+    event.preventDefault()
+    onOpen()
+  }
+  return (
+    <a
+      href={href}
+      data-step={stepId}
+      className="rounded-[3px] text-accent-text no-underline outline-none hover:underline focus:shadow-[0_0_0_1px_var(--sel-line)]"
+      onClick={onClick}
+    >
+      {children}
+    </a>
+  )
+}
+
+export function AgentLifeLine({
+  step: { row, detail },
+  now,
+  href,
+  onOpen,
+  ...links
+}: {
+  step: AgentLifeStep
+  now: number
+  /** The step's own page. */
+  href: string
+  onOpen: () => void
+} & AgentLinks) {
+  const status = atomStatus(row)
+  const own = (children: ReactNode) => (
+    <PageLink href={href} onOpen={onOpen}>
+      {children}
+    </PageLink>
+  )
+  return (
+    <div
+      data-system={detail.kind}
+      data-failed={status.tone === 'failed' || undefined}
+      className={cn(
+        'my-2 flex min-w-0 flex-col gap-1 border-l-2 py-0.5 pl-2.5 text-[12px] leading-[18px]',
+        status.tone === 'failed' ? 'border-danger text-danger' : 'border-line-2 text-fg-muted',
+      )}
+    >
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <PageLink href={href} onOpen={onOpen} stepId={row.stepId}>
+          {row.name}
+        </PageLink>
+        <StatusLabel status={status} />
+        <span className="tabular-nums text-fg-subtle">{stepTimeTexts(row, now).join(' · ')}</span>
+      </span>
+      <Facts detail={detail} death={deathOf(row)} ownPage={own} {...links} />
+    </div>
+  )
+}
+
+function Facts({
+  detail,
+  death,
+  ownPage,
+  agentHref,
+  onOpenAgent,
+}: {
+  detail: AgentLifeStep['detail']
+  death: string | null
+  ownPage: (children: ReactNode) => ReactNode
+} & AgentLinks) {
+  switch (detail.kind) {
+    case 'agent_started': {
+      const { lead, brief } = detail
+      const poster = lead?.postedBy.agent
+      return (
+        <>
+          <p className={TEXT}>Started by: {startText(detail)}</p>
+          {lead && (
+            <p className={TEXT}>
+              {/* The brief on that page quotes the lead in full. */}
+              Follows {ownPage(leadsText([lead]))}, posted by{' '}
+              {poster ? (
+                <PageLink href={agentHref(poster.id)} onOpen={() => onOpenAgent(poster.id)}>
+                  {posterText(lead)}
+                </PageLink>
+              ) : (
+                posterText(lead)
+              )}
+            </p>
+          )}
+          <Folded title="Brief" text={brief} />
+        </>
+      )
+    }
+    case 'workspace_opened':
+      return (death ?? detail.folder) && <p className={TEXT}>{death ?? detail.folder}</p>
+    case 'agent_stopped':
+      return (
+        <>
+          {death !== null && <p className={TEXT}>{death}</p>}
+          <p className={TEXT}>Confirmed: {receiptsText(detail.confirmed)}</p>
+          <p className={TEXT}>Leads left unsettled: {leadsText(detail.unsettled)}</p>
+          {detail.report ? (
+            <Folded
+              title={death === null ? 'Final report' : 'What went wrong'}
+              text={detail.report}
+            />
+          ) : (
+            <p className={TEXT}>It left no report.</p>
+          )}
+        </>
+      )
+    default:
+      return assertNever(detail)
+  }
+}
+
+function Folded({ title, text }: { title: string; text: string }) {
+  return (
+    <Disclosure>
+      <DisclosureTrigger className="-ml-1.5 w-fit px-1.5 py-1 text-[12px] text-fg-muted">
+        {title}
+      </DisclosureTrigger>
+      <DisclosureContent>
+        <p data-raw-text="" className={cn(TEXT, 'text-fg')}>
+          {text}
+        </p>
+      </DisclosureContent>
+    </Disclosure>
+  )
+}

@@ -107,6 +107,7 @@ describe('spawn_worker launches one worker kind', () => {
       'brief',
       'lead',
       'mode',
+      'start',
       'workerId',
     ])
   })

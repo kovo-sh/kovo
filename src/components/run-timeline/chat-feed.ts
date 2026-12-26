@@ -33,7 +33,7 @@ export function unloadedTurns({ turns, turnCount }: AgentChat) {
 function merge(chat: AgentChat, page: AgentChat): AgentChat {
   const byPosition = new Map([...chat.turns, ...page.turns].map(turn => [turn.position, turn]))
   return {
-    turnCount: page.turnCount,
+    ...page, // the steps around the turns come with every page
     turns: [...byPosition.values()].sort((a, b) => a.position - b.position),
   }
 }
