@@ -52,13 +52,13 @@ test('a prototype-named vault cookie keeps its SameSite attestation', () => {
           value: 'v',
           domain: 'app.example',
           path: '/',
-          issuedSameSite: 'none',
+          issuedSameSite: 'None',
         },
       ],
       jarCookies,
       reissued: new Set(),
     })
-  assert.deepEqual(Object.entries(attest([]) ?? {}), [['__proto__', 'none']])
-  const diverging = { name: '__proto__', sameSite: { kind: 'wire_attested', issued: 'lax' } } as const
+  assert.deepEqual(Object.entries(attest([]) ?? {}), [['__proto__', 'None']])
+  const diverging = { name: '__proto__', sameSite: { kind: 'wire_attested', issued: 'Lax' } } as const
   assert.equal(attest([diverging]), null)
 })
